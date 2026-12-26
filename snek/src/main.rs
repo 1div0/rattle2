@@ -875,8 +875,14 @@ impl Host {
                 let ended = report::ended(&step.name(), status, &step.command);
                 report.unparsed.push(ended);
             }
+            // Use the very source that this run saw, even if the checkout changed meanwhile.
+            report::attach_sources(&mut report, |file| {
+                let (name, path) = file.strip_prefix("/crates/")?.split_once('/')?;
+                let krate = known.get(&self.repo.root.join(folders.get(name)?))?;
+                let source = self.store.file(*krate.files.get(path)?).ok()?;
+                fs::read_to_string(source).ok()
+            });
             report::move_outside(&mut report, &folders);
-            report::attach_sources(&mut report, &self.repo.root);
             let log = report::log(&self.repo, &step.name(), &text)?;
             // A plan's crate with its tests has its own name.
             let tested = step.crate_name.strip_suffix("-tests");
@@ -1584,19 +1590,20 @@ fn json_command() -> Option<String> {
 }
 
 fn main() -> ExitCode {
-    let error = match Cli::try_parse() {
+    let (command, error) = match Cli::try_parse() {
         Ok(cli) => match run(cli) {
             Ok(code) => return code,
-            Err(error) => format!("{error:#}"),
+            Err(error) => (json_command(), format!("{error:#}")),
         },
         Err(error) => {
-            if !error.use_stderr() || json_command().is_none() {
+            let command = json_command();
+            if !error.use_stderr() || command.is_none() {
                 error.exit();
             }
-            error.to_string()
+            (command, error.to_string())
         }
     };
-    if let Some(command) = json_command() {
+    if let Some(command) = command {
         println!(
             "{}",
             serde_json::json!({"ok": false, "command": command, "error": error})

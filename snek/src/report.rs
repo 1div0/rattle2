@@ -7,8 +7,6 @@ use snek::goals::{Goal, Problem, Report};
 use snek::ledger::{LedgerRejection, Standing, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod test;
@@ -150,32 +148,19 @@ pub fn move_outside(report: &mut Report, folders: &BTreeMap<String, String>) {
     }
 }
 
-/// Attaches the source line of each goal, reading each path at most once for this failure.
-pub fn attach_sources(report: &mut Report, root: &Path) {
-    let mut files: BTreeMap<PathBuf, Option<Vec<String>>> = BTreeMap::new();
+/// Read each source at most once per failure, including those we cannot find.
+pub fn attach_sources(report: &mut Report, mut read: impl FnMut(&str) -> Option<String>) {
+    let mut files = BTreeMap::new();
     for goal in report.problems.iter_mut().flat_map(|it| &mut it.goals) {
-        let Some(file) = goal.file.as_deref() else {
+        let (Some(file), Some(line)) = (goal.file.as_deref(), goal.line) else {
             continue;
         };
-        let Some(line) = goal.line else { continue };
-        let path = Path::new(file);
-        if path.extension().and_then(|it| it.to_str()) != Some("rt") {
-            continue;
+        if file.ends_with(".rt") {
+            let source = files.entry(file).or_insert_with(|| read(file));
+            goal.source_line = source
+                .as_ref()
+                .and_then(|it| Some(it.lines().nth(line.checked_sub(1)?)?.trim().to_owned()));
         }
-        let path = if path.is_absolute() {
-            path.to_owned()
-        } else {
-            root.join(path)
-        };
-        let lines = files.entry(path.clone()).or_insert_with(|| {
-            fs::read_to_string(&path)
-                .ok()
-                .map(|it| it.lines().map(str::to_owned).collect())
-        });
-        goal.source_line = lines
-            .as_ref()
-            .and_then(|it| line.checked_sub(1).and_then(|index| it.get(index)))
-            .map(|it| it.trim().to_owned());
     }
 }
 

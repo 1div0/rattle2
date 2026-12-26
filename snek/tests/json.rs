@@ -33,5 +33,10 @@ fn a_clap_error_is_one_json_document_on_stdout() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["ok"], false);
     assert_eq!(value["command"], "check");
-    assert!(value["error"].as_str().unwrap().contains("value is required"));
+    assert!(
+        value["error"]
+            .as_str()
+            .unwrap()
+            .contains("value is required")
+    );
 }
