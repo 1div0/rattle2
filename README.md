@@ -1233,7 +1233,7 @@ What comes back can't be ignored by accident. `Step` lists all that a packet may
 - **A datagram counts to its address after its packets were read,** and not before, so one that moves the path counts there.
 - **A packet is noted for its ACK after its frames were read,** and not before. One of the handshake that the connection drops, as its source ID is wrong, isn't acknowledged.
 - A frame that isn't allowed is reported by the type that came, also for one of a family, such as `0x1d`.
-- **All bytes of a datagram count to its address,** with those of 0-RTT packets and of what no one can read.
+- **All bytes of a datagram count to its address,** including early-data packets and bytes that no one can read.
 - **A client neither keeps nor answers a packet without keys** that comes from another address than its server's.
 - A CE mark has a packet acknowledged at once only if that asks for an ACK, or two ends would answer each other's ACKs.
 - The number of a server's first packet is taken like all others, so a copy of it isn't read again.
