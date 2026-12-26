@@ -245,7 +245,9 @@ pub fn initial_keys(tls: u64, dst_cid: &[u8], is_server: bool) -> [u64; 6] {
 }
 
 pub fn zero_rtt_keys(tls: u64) -> Option<[u64; 6]> {
-    session(tls, |it| it.zero_rtt_keys()).flatten().map(add_level)
+    session(tls, |it| it.zero_rtt_keys())
+        .flatten()
+        .map(add_level)
 }
 
 pub fn next_keys(tls: u64) -> [u64; 4] {
