@@ -29,5 +29,5 @@ pub(crate) fn run(
         misses::explain(&host, &chains, outcome);
     }
     tidy(&host.store, limits);
-    finish(ran?, chosen.json, raw, false)
+    finish(ran?, chosen.json, raw)
 }

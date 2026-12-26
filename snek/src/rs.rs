@@ -7,7 +7,6 @@ use anyhow::{Context, Result, anyhow, ensure};
 use clap::{Args, Subcommand};
 use mir2rs::Goal;
 use serde::Deserialize;
-use serde::Serialize;
 use serde::de::IntoDeserializer;
 use serde::de::value::Error;
 use snek::Digest;
@@ -90,21 +89,6 @@ pub struct Emit {
     /// Print only the unsafe functions at these paths, and those that they call, of the program whose MIR is on stdin
     #[arg(long, value_name = "PATH", num_args = 1.., conflicts_with = "program")]
     entries: Vec<String>,
-    /// Print a machine-readable result.
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Serialize)]
-struct EmitOutput {
-    ok: bool,
-    command: &'static str,
-    crates: Vec<String>,
-    artifacts: Vec<String>,
-    entries: Vec<String>,
-    diagnostics: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    output: Option<String>,
 }
 
 fn runner(word: &str) -> Result<Runner, String> {
@@ -117,7 +101,6 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
     match task {
         Task::Emit(it) => match it.program {
             Some(program) => {
-                let is_json = it.json;
                 let (manifest, repo) = open()?;
                 let goal = if it.size { Goal::Size } else { Goal::Speed };
                 let exports = Some(&it.export[..]).filter(|it| !it.is_empty());
@@ -126,51 +109,18 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
                 let out = out.unwrap_or_else(|| repo.root.join(".tmp/generated").join(&program));
                 let files = rust(&folder, &program, goal, exports, Some(limits))?.files;
                 fs::create_dir_all(&out)?;
-                let mut artifacts = Vec::new();
                 for (name, text) in files {
                     let path = out.join(name);
                     fs::write(&path, text)
                         .with_context(|| format!("can't write {}", path.display()))?;
-                    artifacts.push(path.display().to_string());
                 }
-                if is_json {
-                    println!(
-                        "{}",
-                        crate::json(&EmitOutput {
-                            ok: true,
-                            command: "rs emit",
-                            crates: vec![program],
-                            artifacts,
-                            entries: Vec::new(),
-                            diagnostics: Vec::new(),
-                            output: None,
-                        })?
-                    );
-                } else {
-                    println!("wrote {}", shown(&out, &repo.root));
-                }
+                println!("wrote {}", shown(&out, &repo.root));
                 Ok(())
             }
             None => {
                 let mut json = Vec::new();
                 std::io::stdin().read_to_end(&mut json)?;
-                let output = translate(&json, &it.entries)?;
-                if it.json {
-                    println!(
-                        "{}",
-                        crate::json(&EmitOutput {
-                            ok: true,
-                            command: "rs emit",
-                            crates: Vec::new(),
-                            artifacts: Vec::new(),
-                            entries: it.entries,
-                            diagnostics: Vec::new(),
-                            output: Some(output),
-                        })?
-                    );
-                } else {
-                    print!("{output}");
-                }
+                print!("{}", translate(&json, &it.entries)?);
                 Ok(())
             }
         },

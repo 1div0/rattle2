@@ -7,7 +7,6 @@ use mir2llvm::library::{self, Library};
 use mir2llvm::python::Abi;
 use mir2llvm::{Facts, Options, Target};
 use rattle_ir::proof;
-use serde::Serialize;
 use snek::manifest::{C, Manifest};
 use std::collections::BTreeSet;
 use std::fs;
@@ -47,23 +46,6 @@ pub struct Task {
     /// Have AddressSanitizer look at each access, for tests on this host
     #[arg(long, conflicts_with = "targets")]
     sanitize: bool,
-    /// Print a machine-readable result.
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Serialize)]
-struct Output {
-    ok: bool,
-    command: &'static str,
-    crates: Vec<String>,
-    artifacts: Vec<String>,
-    diagnostics: Vec<String>,
-}
-
-struct BuildOutput<'a> {
-    json: bool,
-    artifacts: &'a mut Vec<String>,
 }
 
 #[derive(Clone)]
@@ -91,31 +73,14 @@ pub fn run(task: Task) -> Result<()> {
         Some(it) => it.clone(),
         None => repo.root.join(".tmp/c").join(&name),
     };
-    let is_json = task.json;
-    let mut artifacts = Vec::new();
-    let mut output = BuildOutput {
-        json: is_json,
-        artifacts: &mut artifacts,
-    };
     if task.targets.is_empty() {
         let host = Target::host().context("this host needs a --target")?;
-        build(&repo, &manifest, &task, &name, host, &out, &mut output)?;
-    } else {
-        for target in task.targets.iter().flat_map(|it| &it.0) {
-            let out = out.join(target.name());
-            build(&repo, &manifest, &task, &name, *target, &out, &mut output)
-                .with_context(|| format!("for {}", target.name()))?;
-        }
+        return build(&repo, &manifest, &task, &name, host, &out);
     }
-    if is_json {
-        let output = Output {
-            ok: true,
-            command: "c",
-            crates: task.programs,
-            artifacts,
-            diagnostics: Vec::new(),
-        };
-        println!("{}", crate::json(&output)?);
+    for target in task.targets.iter().flat_map(|it| &it.0) {
+        let out = out.join(target.name());
+        build(&repo, &manifest, &task, &name, *target, &out)
+            .with_context(|| format!("for {}", target.name()))?;
     }
     Ok(())
 }
@@ -128,9 +93,7 @@ fn build(
     name: &str,
     target: Target,
     out: &Path,
-    output: &mut BuildOutput<'_>,
 ) -> Result<()> {
-    let is_json = output.json;
     let options = Options {
         target,
         facts: Facts::ALL,
@@ -156,7 +119,7 @@ fn build(
         let binding = crate::binding::of(c);
         let module = library::module(&folder, &binding, &options);
         let mut module = module.map_err(|it| anyhow!("{program}: {it}"))?;
-        if task.simd_report && !is_json {
+        if task.simd_report {
             let count = module.scalarized.len();
             println!(
                 "{program} for {}: {count} vector operations go lane by lane",
@@ -191,16 +154,12 @@ fn build(
     let all = [built.shared, built.archive].into_iter().chain(import);
     for path in all.chain(built.symbols) {
         let size = size(&path)?;
-        if is_json {
-            output.artifacts.push(path.display().to_string());
-        } else {
-            println!("wrote {}, of {size} bytes", path.display());
-        }
+        println!("wrote {}, of {size} bytes", path.display());
     }
     // Rattle's verdict is about the bodies that these take the place of.
     for program in &task.programs {
         let (folder, c) = of(manifest, program)?;
-        if !c.imports.is_empty() && !is_json {
+        if !c.imports.is_empty() {
             println!(
                 "conditional: what is proven holds here if C keeps the {} contracts in {}/imports.axioms",
                 c.imports.len(),

@@ -1325,7 +1325,7 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     let mode = Mode::Prove { executable: None };
     let ran = host.run(&chains, &mode, Policy::Reuse, Answers::Check)?;
     if !ran.0.ok {
-        return finish(ran, false, false, false);
+        return finish(ran, false, false);
     }
     release(&host, &folders)?;
     Ok(ExitCode::SUCCESS)
@@ -1407,12 +1407,9 @@ fn finish(
     ran: (Outcome, BTreeMap<String, String>),
     is_json: bool,
     is_raw: bool,
-    quiet: bool,
 ) -> Result<ExitCode> {
     let (outcome, folders) = ran;
-    if quiet {
-        // A mixed `snek test --json` run emits one envelope after both targets finish.
-    } else if is_json {
+    if is_json {
         println!("{}", json(&outcome)?);
     } else if is_raw {
         for failure in &outcome.failures {
@@ -1439,7 +1436,7 @@ fn finish(
 
 /// Has Rattle's interpreter run what the tests compare with, as `prove --check` does.
 #[cfg(all(unix, feature = "rs"))]
-fn interpret(words: &tester::Words, limits: Limits, is_json: bool) -> Result<ExitCode> {
+fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
     ensure!(words.cargo.is_empty(), "Rattle's interpreter runs no Cargo");
     let host = Host::open()?;
     let names = if words.crates.is_empty() {
@@ -1463,22 +1460,7 @@ fn interpret(words: &tester::Words, limits: Limits, is_json: bool) -> Result<Exi
     let mode = Mode::Prove { executable: None };
     let ran = host.run(&chains, &mode, policy, Answers::Check);
     tidy(&host.store, limits);
-    let ran = ran?;
-    if is_json {
-        let (outcome, _) = &ran;
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": outcome.ok,
-                "command": "test",
-                "crates": words.crates.clone(),
-                "artifacts": [],
-                "diagnostics": [],
-                "result": outcome,
-            })
-        );
-    }
-    finish(ran, is_json, false, words.json)
+    finish(ran?, false, false)
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
@@ -1516,11 +1498,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Inspect(cmd::inspect::Inspect::Mir { program, functions }) => {
             cmd::inspect::mir(program, functions)
         }
-        Task::Inspect(cmd::inspect::Inspect::Wide {
-            catalog,
-            programs,
-            json,
-        }) => cmd::inspect::wide(catalog, programs, json),
+        Task::Inspect(cmd::inspect::Inspect::Wide { catalog, programs }) => {
+            cmd::inspect::wide(catalog, programs)
+        }
         Task::List { program } => cmd::host::list(program),
         Task::Toolchain { root } => cmd::host::toolchain(root),
         Task::Pins { name } => cmd::host::pins(name),
@@ -1528,7 +1508,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Test(words) => {
             words.check()?;
             let interpreted = if words.is_interpreted() {
-                interpret(&words, limits, words.json && words.is_only_interpreted())?
+                interpret(&words, limits)?
             } else {
                 ExitCode::SUCCESS
             };

@@ -3,7 +3,6 @@
 use anyhow::{Context, Result, ensure};
 use rattle_ir::syntax::Program;
 use rattle_lower::mono::effects::Wide;
-use serde::Serialize;
 use std::collections::BTreeSet;
 
 /// What `just stdlib32` writes.
@@ -20,7 +19,6 @@ pub struct Catalog {
 }
 
 /// The functions of a program that need 64 bits.
-#[derive(Serialize)]
 pub struct Found {
     /// How many functions there are, and how many of them are the library's.
     all: usize,

@@ -328,21 +328,6 @@ fn what_c_has_only_the_address_of() {
     assert_eq!(own, all);
 }
 
-#[test]
-fn a_binding_missing_function_suggests_the_exact_impl_path() {
-    let interface =
-        rattle_fixtures::interface("c", "public_fn c::impl-T::f {\nresult \"u32\"\n}\n")
-            .expect("the interface");
-    let binding = Binding {
-        exports: [("T::f".to_owned(), "f".to_owned())].into(),
-        ..Binding::default()
-    };
-    let error = binding
-        .check(Some(&interface))
-        .expect_err("the missing function");
-    assert!(error.contains("did you mean `c::impl-T::f`"), "{error}");
-}
-
 /// Every function that a proven crate gives to JavaScript, whose signatures no test wrote.
 #[test]
 fn a_proven_crate() {

@@ -76,7 +76,6 @@ use std::ffi::OsStr;
 /// Runs the tests that these words ask for. `caches` is the folder with all caches of this user.
 pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     if !words.cargo.is_empty() {
-        ensure!(!words.json, "--json cannot be used with Cargo arguments");
         return cli::run_cargo(words);
     }
     let mut environment = inherited();
@@ -108,7 +107,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         is_arm_linux: host.arch == "aarch64" && host.os == "linux",
         lanes: cpus.div_euclid(8).max(2),
     };
-    if !chosen.skipped.is_empty() && !words.json {
+    if !chosen.skipped.is_empty() {
         let skipped = chosen
             .skipped
             .iter()
@@ -157,9 +156,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         let lanes = jobs.into_iter().map(|(target, parts)| {
             let lane = scope.spawn(move || {
                 let report = deciding::gate(tester, passes, target, parts, written);
-                if let Ok(report) = &report
-                    && !words.json
-                {
+                if let Ok(report) = &report {
                     println!("{}", report.text());
                 }
                 report
@@ -175,30 +172,14 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     });
     passes.forget();
     let (mut is_good, mut broken) = (true, Vec::new());
-    let mut diagnostics = Vec::new();
     for it in results {
         match it {
-            Ok(it) => {
-                is_good &= it.good;
-                diagnostics.extend(it.problems);
-            }
+            Ok(it) => is_good &= it.good,
             Err(error) => broken.push(format!("{error:#}")),
         }
     }
     std::io::stdout().flush()?;
     ensure!(broken.is_empty(), "{}", broken.join("\n"));
-    if words.json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": is_good,
-                "command": "test",
-                "crates": packages.into_iter().collect::<Vec<_>>(),
-                "artifacts": [],
-                "diagnostics": diagnostics,
-            })
-        );
-    }
     Ok(if is_good {
         ExitCode::SUCCESS
     } else {

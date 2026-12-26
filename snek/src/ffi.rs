@@ -5,7 +5,6 @@ use crate::bundle;
 use crate::repo::Repo;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, ValueEnum};
-use serde::Serialize;
 use snek::manifest::{Manifest, name_of};
 use snek_ffi::lock::Lock;
 use snek_ffi::rattle::names::Names;
@@ -46,23 +45,9 @@ pub struct Task {
     /// Let it break them
     #[arg(long, requires = "lock")]
     breaking: bool,
-    /// Print a machine-readable result.
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Serialize)]
-struct Output {
-    ok: bool,
-    command: &'static str,
-    crates: Vec<String>,
-    artifacts: Vec<String>,
-    diagnostics: Vec<String>,
 }
 
 pub fn run(task: Task) -> Result<()> {
-    let is_json = task.json;
-    let mut artifacts = Vec::new();
     let repo = Repo::find()?;
     let several = repo.root.join(&task.program);
     let is_several = several.join(snek_ffi::MANIFEST).exists();
@@ -87,50 +72,34 @@ pub fn run(task: Task) -> Result<()> {
     for lang in task.lang {
         match lang {
             Language::C => {
-                write(&out, snek_ffi::files(&library), is_json, &mut artifacts)?;
+                write(&out, snek_ffi::files(&library))?;
                 let names = names(&repo, &manifest, &library)?;
                 let files = snek_ffi::crossing(&library, &names).map_err(|it| anyhow!(it))?;
-                forget(
-                    &glue,
-                    &snek_ffi::rattle::crate_of(&library.name),
-                    &files,
-                    is_json,
-                    &mut artifacts,
-                )?;
-                write(&glue, Ok(files), is_json, &mut artifacts)?;
+                forget(&glue, &snek_ffi::rattle::crate_of(&library.name), &files)?;
+                write(&glue, Ok(files))?;
             }
             Language::Cpp => {
-                write(&out, snek_ffi::files(&library), is_json, &mut artifacts)?;
-                write(
-                    &out,
-                    snek_ffi::cpp::files(&library),
-                    is_json,
-                    &mut artifacts,
-                )?;
+                write(&out, snek_ffi::files(&library))?;
+                write(&out, snek_ffi::cpp::files(&library))?;
             }
             Language::Go => {
-                write(&out, snek_ffi::files(&library), is_json, &mut artifacts)?;
-                write(&out, snek_ffi::go::files(&library), is_json, &mut artifacts)?;
+                write(&out, snek_ffi::files(&library))?;
+                write(&out, snek_ffi::go::files(&library))?;
             }
             Language::Swift => {
                 let swift = snek_ffi::swift::files(&library).map_err(|it| anyhow!(it))?;
-                write(&out, snek_ffi::files(&library), is_json, &mut artifacts)?;
-                write(&out, Ok(swift), is_json, &mut artifacts)?;
+                write(&out, snek_ffi::files(&library))?;
+                write(&out, Ok(swift))?;
             }
             Language::Python => {
                 let library = read(Caller::Python)?;
                 let names = names(&repo, &manifest, &library)?;
                 let files = snek_ffi::python::crossing(&library, &names);
                 let files = files.map_err(|it| anyhow!(it))?;
-                write(
-                    &out.join("python"),
-                    snek_ffi::python::files(&library),
-                    is_json,
-                    &mut artifacts,
-                )?;
+                write(&out.join("python"), snek_ffi::python::files(&library))?;
                 let own = snek_ffi::rattle::python::crate_of(&library.name);
-                forget(&glue, &own, &files, is_json, &mut artifacts)?;
-                write(&glue, Ok(files), is_json, &mut artifacts)?;
+                forget(&glue, &own, &files)?;
+                write(&glue, Ok(files))?;
             }
         }
     }
@@ -138,22 +107,7 @@ pub fn run(task: Task) -> Result<()> {
     if task.lock {
         let text = library.lock().text().map_err(|it| anyhow!(it))?;
         fs::write(&lock, text).with_context(|| lock.display().to_string())?;
-        artifacts.push(lock.display().to_string());
-        if !is_json {
-            println!("wrote {}", lock.display());
-        }
-    }
-    if is_json {
-        println!(
-            "{}",
-            crate::json(&Output {
-                ok: true,
-                command: "ffi",
-                crates: vec![task.program],
-                artifacts,
-                diagnostics: Vec::new(),
-            })?
-        );
+        println!("wrote {}", lock.display());
     }
     Ok(())
 }
@@ -180,13 +134,7 @@ fn names(repo: &Repo, manifest: &Manifest, library: &Library) -> Result<Names> {
 
 /// Deletes the proofs that an earlier run wrote for this crate, if its functions need none now: Rattle refuses one that it didn't ask
 /// for.
-fn forget(
-    glue: &Path,
-    name: &str,
-    files: &Files,
-    is_json: bool,
-    artifacts: &mut Vec<String>,
-) -> Result<()> {
+fn forget(glue: &Path, name: &str, files: &Files) -> Result<()> {
     let own = format!("{name}/proofs/Invariants.antt");
     let path = glue.join(&own);
     if files.iter().any(|it| it.0 == own) || !path.exists() {
@@ -199,29 +147,18 @@ fn forget(
         path.display()
     );
     fs::remove_file(&path).with_context(|| path.display().to_string())?;
-    artifacts.push(path.display().to_string());
-    if !is_json {
-        println!("deleted {}", path.display());
-    }
+    println!("deleted {}", path.display());
     Ok(())
 }
 
-fn write(
-    out: &Path,
-    files: Result<Files, String>,
-    is_json: bool,
-    artifacts: &mut Vec<String>,
-) -> Result<()> {
+fn write(out: &Path, files: Result<Files, String>) -> Result<()> {
     for (path, text) in files.map_err(|it| anyhow!(it))? {
         let path = out.join(path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::write(&path, text).with_context(|| path.display().to_string())?;
-        artifacts.push(path.display().to_string());
-        if !is_json {
-            println!("wrote {}", path.display());
-        }
+        println!("wrote {}", path.display());
     }
     Ok(())
 }

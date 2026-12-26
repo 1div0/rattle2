@@ -27,7 +27,6 @@ pub mod marks;
 pub mod parse;
 pub mod pkg;
 pub mod proof;
-pub mod suggest;
 pub mod surface;
 pub mod syntax;
 pub mod types;

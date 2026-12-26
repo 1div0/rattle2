@@ -59,26 +59,6 @@ fn a_proven_crate() {
     assert_eq!(layout("slab::arena::GroupId"), (16, 8));
 }
 
-#[test]
-fn a_missing_function_suggests_the_exact_impl_path() {
-    let mut program = rattle_ir::syntax::Program::default();
-    program.functions.insert(
-        "c::impl-T::f".into(),
-        rattle_ir::syntax::Function {
-            hint: rattle_ir::syntax::Hint::default(),
-            generics: rattle_ir::syntax::Generics::default(),
-            locals: Vec::new(),
-            parameters: 0,
-            result: rattle_ir::syntax::Ty::Unit,
-            body: Ok(vec![rattle_ir::syntax::Statement::Return(
-                rattle_ir::syntax::Operand::Constant(0, rattle_ir::syntax::Ty::Unit),
-            )]),
-        },
-    );
-    let error = program.function("T::f").expect_err("the missing function");
-    assert!(error.contains("did you mean `c::impl-T::f`"), "{error}");
-}
-
 /// The hash in Git is of the package itself, so no other one passes for it.
 #[test]
 fn another_package_than_the_proofs() {
