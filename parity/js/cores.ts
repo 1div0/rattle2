@@ -122,8 +122,8 @@ export function checksForWeb(api, web, measure) {
 				}
 			}
 			return `wire ${reads} reads (${accepted} accepted, ${wider} wide), ${writes} writes (${skipped} wide excluded), ` +
-				await qmux(api, folder, host, measure) + ", " + await traces(api, folder, host) +
-				", no caller-facing moq/js operation for slab; moq_json and moq_msf still lack individual WasmGC bridges";
+				await qmux(api, folder, host, measure) + ", " + await traces(api, folder, host) + ", " + await applications(api, folder, host) +
+				", no caller-facing moq/js operation for slab; moq_json and moq_msf use application fixtures";
 		},
 	};
 }
@@ -156,6 +156,30 @@ async function traces(api, folder, host) {
 	}
 	if (seen.size !== 13 || !total) throw new Error("missing trace families");
 	return lines.length + " scripts, " + total + " trace bytes";
+}
+
+/** Replay the application fixtures for JSON and MSF in each engine. */
+async function applications(api, folder, host) {
+	const cases = [
+		["moq_json", ["frames_cases", "window_cases"], "json-cases.txt"],
+		["moq_msf", ["inits_cases", "tracks_cases", "values_cases"], "msf-cases.txt"],
+	] as const;
+	let total = 0;
+	for (const [crate, names, file] of cases) {
+		const allowed = new Set(names);
+		const seen = new Set<string>();
+		for (const line of (await host.text(folder + "/" + file)).trimEnd().split("\n")) {
+			const [name, hex, answer] = line.split(" ");
+			if (!allowed.has(name) || !hex || !answer) throw new Error(`${crate} malformed case ${line}`);
+			const got = api[crate][name](api.copy(bytesOf(hex)));
+			api.end();
+			if (got !== BigInt(answer)) throw new Error(`${crate} ${name} ${hex}: ${got} != ${answer}`);
+			seen.add(name);
+			total++;
+		}
+		if (seen.size !== names.length) throw new Error(`${crate} missing application case family`);
+	}
+	return `${total} JSON/MSF application cases`;
 }
 
 async function qmux(api, folder, host, measure) {
