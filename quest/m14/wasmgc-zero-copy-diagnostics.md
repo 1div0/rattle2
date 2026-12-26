@@ -25,7 +25,6 @@ Implementation:
 
 ## Required
 
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - lands the typed `snek js` wrapper that `RegionPool` and default export filtering extend
 
 ## Related
 

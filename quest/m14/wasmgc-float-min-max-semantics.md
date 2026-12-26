@@ -41,7 +41,6 @@ pub fn max_zero_bits() -> u64 { (-0.0_f64).max(0.0_f64).to_bits() }
 
 ## Related
 
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - shares the `mir2wasmgc` web backend and differential parity harness
 
 ## Hosts
 

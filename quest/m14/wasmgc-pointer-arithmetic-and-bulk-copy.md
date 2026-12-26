@@ -73,7 +73,6 @@ Non-goals: introducing a flat linear-memory representation for GC structs or cha
 
 ## Related
 
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - shares the `mir2wasmgc` web backend and differential parity harness
 
 ## Hosts
 

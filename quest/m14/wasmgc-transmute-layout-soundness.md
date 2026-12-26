@@ -64,7 +64,6 @@ Two verified silent wrong-code cases:
 
 ## Related
 
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - shares the `mir2wasmgc` web backend
 
 ## Hosts
 

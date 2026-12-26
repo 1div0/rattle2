@@ -2374,7 +2374,7 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 ### Beside moq's own TypeScript
 
-`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), at the commit that `moq_auth` ports: about 11,400 to the 19 of our `auth` functions that it has too, and about 1,200 to two of `mux`. It needs the network, so `just ci` doesn't run it. This is **tested** only. The errors there are texts without codes, so we compare whether it refuses, not why. It has no parser for Annex B or AV1 units to compare with.
+`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), at the commit that `moq_auth` ports: about 11,400 to the 19 of our `auth` functions that it has too, and about 1,200 to two of `mux`. It needs the network, so `just ci` doesn't run it. This is **tested** only. The errors there are texts without codes, so we compare whether it refuses, not why. It has no parser for Annex B or AV1 units to compare with. The paired wire corpus covers every message kind that has a `moq/js` codec, while Rust-only and decode-only operations remain explicitly labeled.
 
 [A rule](parity/js/compare.ts) explains each difference, and anything else fails. We copy none of them:
 
@@ -3973,8 +3973,8 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 
 | crate | WasmGC V1 `-O3` | `snek rs` wasm32 `-O3` | Ready to replace `moq/js`? |
 |---|---:|---:|---|
-| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. Only four lite message kinds have direct comparisons. |
-| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing replacement review remains open. |
+| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. The paired harness covers 55 message kinds, with endpoint-only and wide-number exclusions recorded. |
+| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing schemas now run on 747 recorded inputs. Fifty differences remain documented for expiry, legacy prefix spelling and list limits. |
 | `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Route scripts use the Rust network model as their reference. |
 | `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Direct timings cover fragment decoding only. |
 | `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`. |
@@ -3983,9 +3983,9 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The separate `parity/json` application test lacks a WasmGC bridge. |
 | `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. The separate `parity/msf` application test lacks a WasmGC bridge. |
 
-`just ffi-js` compares the generated package with [the pinned `moq/js` sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width) and 515 QMux integers. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
+`just ffi-js` compares the generated package with [the pinned `moq/js` sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, then checks 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width), 515 QMux integers and 382 paired wire messages spanning 55 kinds. The caller-facing auth schemas are also applied to 747 recorded inputs. The 50 schema differences are the known clock, legacy-prefix and list-limit boundaries, and are reported rather than hidden. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
 
-These paired measurements use the same accepted inputs on both sides, in nanoseconds per call, again in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. The five other cores lack a direct pairing in this harness.
+These paired measurements use the same accepted inputs on both sides, in nanoseconds per call, again in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. The remaining cores have no `moq/js` operation with the same caller-facing contract. Their WasmGC exports still run the recorded Rust application traces in all three engines, and the report keeps those operations separate from direct JS parity.
 
 | operation | WasmGC package | `moq/js` |
 |---|---:|---:|

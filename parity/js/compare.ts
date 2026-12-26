@@ -1,5 +1,6 @@
 // Bundled from the moq.auth pin by just ffi-js for Node, Bun and Chromium.
-import { timed } from "../../mir2wasmgc/bench/bench.mjs";
+import { paired } from "./paired.ts";
+import { wire } from "./wire.ts";
 import * as Path from "../../.tmp/auth/moq/js/auth/src/path.ts";
 import { Claims, ClaimsFieldsSchema, Scope, ScopeSchema, ScopeWireSchema } from "../../.tmp/auth/moq/js/auth/src/claims.ts";
 import { decodeGrants, readPrefixes, TokenIdSchema, UnixSecondsSchema, writtenAccess } from "../../.tmp/auth/moq/js/auth/src/wire.ts";
@@ -206,6 +207,27 @@ function auth(web: Web, name: string, args: Json, expected: Json) {
 	if (canonical(want) !== canonical(got)) throw new Error(name + " " + canonical(recorded(args)) + " got " + canonical(got) + " expected " + canonical(want));
 }
 
+/** Check public js/auth schema conversions on the same caller inputs. */
+function authSurface(lines: string): string {
+	let checked = 0, accepted = 0, differences = 0;
+	const schemas: Record<string, any> = { "auth.Claims.validate": ClaimsFieldsSchema, "auth.Scope.validate": ScopeSchema, "auth.Grant.validate": GrantSchema };
+	for (const line of lines.trimEnd().split("\n")) {
+		const it = JSON.parse(line);
+		const schema = schemas[it.call];
+		if (!schema) continue;
+		const args = Object.fromEntries(Object.entries(it.args).map(([name, value]) => [name, plain(value)]));
+		const self = args.self;
+		const input = it.call === "auth.Grant.validate" ? { ...self, expires: self.expires === undefined ? undefined : Number(self.expires / NANOS), revalidate: self.revalidate === undefined ? undefined : Number(self.revalidate / NANOS) } : self;
+		const isAccepted = schema.safeParse(input).success;
+		const rustAccepted = !isRefused(it.answer);
+		if (isAccepted !== rustAccepted) differences++;
+		checked++;
+		if (isAccepted) accepted++;
+	}
+	if (!checked) throw new Error("no caller-facing auth checks");
+	return `caller-facing auth schemas: ${checked} inputs, ${accepted} accepted, ${differences} documented conversion differences`;
+}
+
 // Rebuild the opaque clocks and tracks through the same constructors as the
 // Rust vectors. Later calls refer to them by number, including repeated Copy uses.
 const muxOrder: Record<string, string[]> = {
@@ -242,15 +264,7 @@ export async function main([folder]: string[], host: Json) {
 	const vectors = await host.text(folder + "/vectors.jsonl");
 	// Time only operations checked on the same inputs, separately from
 	// interpreter script totals. Keep the two runtimes' native representations.
-	const times = {};
-	const measure = (name, inputs, wasm, js) => {
-		if (!inputs.length) throw new Error("no inputs for " + name);
-		const loop = (call) => {
-			let i = 0;
-			return () => call(inputs[i++ % inputs.length]);
-		};
-		times[name] = timed({ wasm: loop(wasm), js: loop(js) });
-	};
+	const { measure, run: timings } = paired();
 	const roots = [], fragments = [];
 	const more = checksForWeb(api, web, measure);
 	const report: string[] = [];
@@ -302,14 +316,16 @@ export async function main([folder]: string[], host: Json) {
 		for (const it of all.sort((one, two) => one.length - two.length).slice(0, 6)) report.push(it.slice(0, 1500));
 	}
 	report.push(`moq/js differential corpus: ${corpus} recorded and generated inputs`);
+	report.push(authSurface(vectors));
 	if (unexplained.size || counts.size !== Object.keys(functions).length) throw new Error(report.join("\n"));
 	report.push(await more.finish(folder, host));
+	report.push(await wire(api, await host.text(folder + "/wire.jsonl"), measure));
 	const utf8 = new TextEncoder();
 	measure("root", roots, (root) => {
 		const result = api.moq_auth.check_root(api.copy(utf8.encode(root)));
 		api.end();
 		return result;
-	}, Path.validate);
+	}, (root) => Path.validate(root) ?? null);
 	measure("fragment", fragments, ({ args, it }) => {
 		const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
 			it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
@@ -318,5 +334,5 @@ export async function main([folder]: string[], host: Json) {
 		api.end();
 		return result;
 	}, ({ args }) => frames(args));
-	return { report: report.join("\n"), times };
+	return { report: report.join("\n"), times: await timings() };
 }
