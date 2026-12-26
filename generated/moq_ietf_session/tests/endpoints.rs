@@ -627,6 +627,15 @@ fn a_goaway_is_visible_and_stops_new_requests() {
             .subscribe("a", "v", Start::Oldest, None, 0, it.track)
             .is_none()
     );
+
+    let mut server = Alone::new(endpoint(false));
+    server.open(false, &goaway);
+    assert_eq!(
+        server.closed(),
+        Some("0x3"),
+        "clients cannot redirect: {:?}",
+        server.log
+    );
 }
 
 /// The groups that a publisher sent, by the bytes of its streams.
@@ -754,12 +763,14 @@ fn peer_request_ids_are_stream_owned() {
     );
 }
 
-/// REQUEST_UPDATE must retain the ID of the request stream it updates.
+/// REQUEST_UPDATE must use a fresh, higher ID with the peer's parity.
 #[test]
-fn peer_request_updates_keep_their_id() {
+fn peer_request_updates_require_fresh_ids() {
     let mut it = Alone::publisher(1);
     let stream = it.open(true, &asks(0, &[0])).0;
-    it.tell(stream, &changes(3, &[1, 0x11, 1]));
+    it.tell(stream, &changes(2, &[1, 0x11, 1]));
+    assert_eq!(it.closed(), None);
+    it.tell(stream, &changes(2, &[1, 0x11, 1]));
     assert_eq!(it.closed(), Some("0x4"));
 }
 

@@ -452,7 +452,12 @@ impl Session {
         let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
         let count = r.position();
         let (uri, timeout) = match read {
-            Ok(it) => (String::from(it.new_session_uri), it.timeout),
+            Ok(it) => {
+                if !self.is_client && !it.new_session_uri.is_empty() {
+                    return Err(SessionError::ProtocolViolation);
+                }
+                (String::from(it.new_session_uri), it.timeout)
+            }
             Err(error) => return wrong(error),
         };
         stream.inbox.skip(start.saturating_add(count));
