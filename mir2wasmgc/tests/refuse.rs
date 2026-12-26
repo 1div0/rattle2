@@ -195,6 +195,66 @@ fn memory_of_two_types() {
 }
 
 #[test]
+fn pointer_arithmetic_and_object_copy_refuse_partial_values() {
+    refuse(&[
+        (
+            "with_storage _6: t0 { _0 = size_of u32 _7 = bulk copy_bytes(_6, _6, _0) }",
+            "no translation for a part of a value in memory",
+        ),
+        (
+            "with_storage _6: t0 { _0 = size_of t1 _7 = bulk copy_bytes(_6, _6, _0) }",
+            "no translation for a part of a value in memory",
+        ),
+        (
+            "with_storage _6: t0 { _8 = address_of *(_6: t0).0.1 _8 = intrinsic offset(_8, 1:isize) }",
+            "no translation for a part of a value in memory",
+        ),
+    ]);
+
+    let mir = r#"
+        fn f() -> unit {
+            term t0 = Pair term t1 = Quad
+            let _0: non_null let _1: usize let _2: unit
+            with_storage _0: t0 {
+                _1 = size_of t1
+                _2 = bulk copy_bytes(_0, _0, _1)
+                return _2
+            }
+        }
+        type Pair { variant(u32, u32) }
+        type Quad { variant(u32, u32, u32, u32) }
+    "#;
+    let error = mir2wasmgc::translate(&parse(mir).expect("MIR"), &["f"], Options::default())
+        .expect_err("an oversized object copy");
+    assert!(
+        error.contains("no translation for a part of a value in memory"),
+        "{error}"
+    );
+
+    let mir = r#"
+        fn f() -> isize {
+            term t0 = Pair
+            let _0: non_null let _1: raw_pointer let _2: raw_pointer let _3: isize
+            with_storage _0: t0 {
+                _1 = address_of *(_0: t0).0.0
+                _2 = address_of *(_0: t0).0.1
+                _3 = intrinsic distance(_2, _1)
+                return _3
+            }
+        }
+        type Pair { variant(u32, u32) }
+    "#;
+    let error = mir2wasmgc::translate(&parse(mir).expect("MIR"), &["f"], Options::default())
+        .expect_err("a field distance");
+    assert!(
+        error.contains(
+            "no translation for a comparison of pointers to u32, one of which is to a field"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
 fn operators_without_a_rule() {
     refuse(&[
         ("_2 = neg u32 _2", "the operator `Neg` on `u32`"),

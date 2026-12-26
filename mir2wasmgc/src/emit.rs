@@ -85,6 +85,9 @@ pub struct Emitter<'t, 'p> {
     /// former would have more than one such array, so it can't be the latter.
     pub alone: HashSet<ShapeId>,
     pub compared: HashSet<ShapeId>,
+    /// Pointer variables that were made for an address inside a struct field, and the shapes compared by `Distance` through them.
+    pub field_cells: HashSet<Var>,
+    pub compared_fields: HashSet<ShapeId>,
     /// Whether this is in a constant, which can't call anything.
     pub is_constant: bool,
     /// Whether this is the second walk, which writes the code.
@@ -118,6 +121,8 @@ impl<'t, 'p> Emitter<'t, 'p> {
             helpers: HashMap::new(),
             alone: HashSet::new(),
             compared: HashSet::new(),
+            field_cells: HashSet::new(),
+            compared_fields: HashSet::new(),
             is_constant: false,
             is_final: false,
         }
@@ -212,11 +217,15 @@ impl<'t, 'p> Emitter<'t, 'p> {
 
     /// Says that `to` is a copy of `from`. The copy can be just an object where the other one is an array and an index.
     pub fn derive(&mut self, to: Var, from: Var) -> Result<()> {
+        let is_field = self.field_cells.contains(&from);
         for at in 0..2 {
             let (a, b) = (self.inside(to, at)?, self.inside(from, at)?);
             self.vars.unify(a, b)?;
         }
         self.vars.derive(to, from);
+        if is_field {
+            self.field_cells.insert(to);
+        }
         Ok(())
     }
 
@@ -555,6 +564,12 @@ impl<'t, 'p> Emitter<'t, 'p> {
             }
         }
         if let Some(it) = self.compared.iter().find(|it| self.alone.contains(it)) {
+            let name = &self.shapes.info(*it).name;
+            return Err(format!(
+                "no translation for a comparison of pointers to {name}, one of which is to a field"
+            ));
+        }
+        if let Some(it) = self.compared_fields.iter().next() {
             let name = &self.shapes.info(*it).name;
             return Err(format!(
                 "no translation for a comparison of pointers to {name}, one of which is to a field"
@@ -1395,37 +1410,39 @@ impl<'t, 'p> Emitter<'t, 'p> {
             return Err("no translation for a size of memory that nothing says the type of".into());
         };
         let own = own as i64;
-        let mut all: Option<Expr> = None;
-        let mut add = |it: Expr| {
-            all = Some(match all.take() {
-                None => it,
-                Some(all) => Expr::op(I::I32Add, [all, it]),
-            });
-        };
+        if bytes.more % own != 0 {
+            return Err("no translation for a part of a value in memory".into());
+        }
+        if bytes.terms.iter().all(|(_, times)| times % own == 0) {
+            let mut all = Expr::I32((bytes.more / own) as i32);
+            for (name, times) in &bytes.terms {
+                let it = named
+                    .get(name)
+                    .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
+                let it = Expr::op(I::I32WrapI64, [it.clone()]);
+                let it = match times / own {
+                    1 => it,
+                    times => Expr::op(I::I32Mul, [it, Expr::I32(times as i32)]),
+                };
+                all = Expr::op(I::I32Add, [all, it]);
+            }
+            return Ok(all);
+        }
+        let mut all = Expr::I64(bytes.more);
         for (name, times) in &bytes.terms {
             let it = named
                 .get(name)
                 .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
-            let low = |it: Expr| Expr::op(I::I32WrapI64, [it]);
-            let times_of = |it: Expr, times: i64| match times {
-                1 => it,
-                _ => Expr::op(I::I32Mul, [it, Expr::I32(times as i32)]),
-            };
-            add(match times % own {
-                0 => times_of(low(it.clone()), times / own),
-                _ => {
-                    let bytes = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
-                    low(Expr::op(I::I64DivS, [bytes, Expr::I64(own)]))
-                }
-            });
+            let term = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
+            all = Expr::op(I::I64Add, [all, term]);
         }
-        if bytes.more % own != 0 {
-            return Err("no translation for a part of a value in memory".into());
-        }
-        if bytes.more != 0 {
-            add(Expr::I32((bytes.more / own) as i32));
-        }
-        all.ok_or("a size of nothing".into())
+        let remainder = Expr::op(I::I64RemS, [all.clone(), Expr::I64(own)]);
+        // A non-divisible runtime sum cannot be represented as an element index. Make the
+        // divisor zero in that case so the generated module traps instead of truncating it.
+        let divisible = Expr::op(I::I64ExtendI32U, [Expr::op(I::I64Eqz, [remainder])]);
+        let divisor = Expr::op(I::I64Mul, [Expr::I64(own), divisible]);
+        let count = Expr::op(I::I64DivS, [all, divisor]);
+        Ok(Expr::op(I::I32WrapI64, [count]))
     }
 
     /// The place that a pointer leads to, for a value of a type.
