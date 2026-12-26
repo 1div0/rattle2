@@ -1020,7 +1020,10 @@ key.retire();                                                     // Without thi
 [`kuic_keys`](rattle/kuic_keys) holds every key of a connection in one linear [`Keyring`](rattle/kuic_keys/src/keyring.rt), from the first Initial to the last key update. It ports `packet_crypto.rs` and the functions of `connection/mod.rs` that change keys, at [`db25a88`](https://github.com/moq-dev/moq/tree/db25a8857684861cefd2bdd681d4ec310fd9c46d/rs/kuic).
 
 ```rust
-keys.install(space, level_keys, &mut session);                    // The handshake gave the keys of a level.
+if !keys.install(space, level_keys, &mut session) {               // Data needs the next packet keys too.
+    keys.retire();
+    return None;
+}
 let room = keys.prepare(space, &mut session);                     // Starts a key phase in time, and says if a packet has room.
 keys.seal(space, path, number, skipped, header, packet);          // Owes that `number` is above all that `path` used with this key.
 let opened = keys.open(&read, packet, &arrival, &mut session)?;   // Follows the peer into its next key phase.
@@ -1466,7 +1469,7 @@ No proof about one endpoint says that two go on, so `klaw` also has to find two 
 - To take back credit that a writer didn't use, ours builds the map of all such grants again, where `kuic` edits it in place. Both walk all of it. What a stream received is one `Vec`, so its growth now and then moves all that is queued in that stream.
 - What only QUIC needs isn't there, as retransmission, limits on the rate, and to quiesce. [QUIC's streams](#quic-streams) have it.
 
-We haven't compared speeds, and [nothing gives it to the web yet](quest/m14/web-cores.md).
+The [web benchmarks](#straight-to-webassembly-gc) compare recorded QMux scripts in WasmGC and Rust wasm32. They also check and time scalar varints against `moq/js`.
 
 ## QUIC streams
 
@@ -1536,13 +1539,16 @@ A native relay needs a TLS stack, an AEAD, and many datagrams in one system call
 
 [`native_kuic_provider`](rattle/native_kuic_provider) adds QUIC v1 Initial keys, Retry integrity, address tokens, reset signatures and key updates to that program. An endpoint owns one `Keeper` and lends it for each operation. Give each connection its own `Session`. A TLS write transfers the new keys once, after the bytes to send under the previous keys. Drop keys when retiring their level. A phase change replaces only packet keys. Calling `end` consumes the owner, so there is no stale ID to call through. Keep the replay cache alive for as long as its token secret, or rotate the secret when restarting. A full cache refuses new validations until an entry expires.
 
-The [translated endpoint and connection tests](generated/kuic_tls.rs) use the same [Rust implementation](native/src/provider.rs) through the test table. Rattle's native program exercises the [typed adapter](rattle/native_ffi/src/provider.rt) separately. The native relay still uses TCP. Linking the QUIC cores directly needs a change to their provider contracts. The pinned compiler cannot put a `Model` on an opaque foreign type or import ghost types in a foreign signature. The native adapter checks results without assuming the interpreter's deterministic answers about plaintext or signatures.
+The [native driver](rattle/native_ffi/src/bridge.rt) passes datagrams in memory between two endpoints on a single path. It runs the same [router](rattle/kuic_endpoint/src/endpoint.rt) and [connection](rattle/kuic_connection/src/edge.rt) as the translated programs. The router borrows the endpoint's keeper. A [connection](rattle/native_kuic_provider/src/connection.rt) owns its TLS session and draws its own randomness. It takes sealed validation tokens for the peer's IP at setup, so no reference to the keeper outlives a call. Retransmissions can use the same sealed bytes. A failed random draw stops the connection, while a normal close can still send its final packet and drain. The native relay still uses TCP.
+
+The [translated tests](generated/kuic_tls.rs) call the same [Rust implementation](native/src/provider.rs) through the test table. Only the interpreter and table implementations supply deterministic equations for opening packets and checking Retry. The shared contracts describe the answer of each call. A native opening must fit the payload, and the Retry checks on IDs, ordering and token length still apply regardless of the foreign verdict. No foreign axiom says which packet authenticates.
 
 | | |
 |---|---|
 | The program's MIR, headers and entries included, never panics, overflows or goes out of bounds | **Proven, if [46 axioms](rattle/native_ffi/native_ffi.verdict.axioms) hold.** One that is false voids all of it |
 | Those 46 foreign functions and drops stay within what they are given, give valid values, and return. Five clauses bound an entry count (twice), a plaintext length, a datagram range and a random draw | **Tested.** [These tests](native/tests/contracts) call them, with bad lengths where they take a slice, at the edge of a page that nobody may touch, on several threads, and for UDP with full buffers. The list says why each holds |
 | The [RFC 9001 vectors and token checks](native/tests/contracts/provider.rs), randomness bounds and replay rejection | **Tested.** No proof of entropy, cryptography or the foreign implementation |
+| Retry, handshake confirmation, protected datagrams in both directions, a key update, rejection of damaged packets and token replay, retransmission after losing NEW_TOKEN, and delivery of the close code and reason | **Tested** in the linked native image |
 | The handshake, that packets open and that tampered ones don't, GSO, GRO, and ECN on IPv4 and IPv6 | **Tested** over loopback |
 | The executable: Rattle's compiler, the link, libc, and the foreign code | Trusted. With an axiom, a verdict is only about the MIR |
 | No packet number is used twice with one key, which would [give away what it sealed](#the-key-that-seals) | **Proven,** if the same axioms hold, and `rustls` makes a nonce of the numbers as QUIC says. The benchmark, which sends nothing and isn't proven, does use them again |
@@ -3938,6 +3944,8 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | It refuses what it can't translate | **Tested**, [each construct by its name](mir2wasmgc/tests/refuse.rs) |
 | `mirtext` and the engine | Trusted |
 
+**Trust boundary for this web report.** Rattle proves only the pinned MIR contracts. The translator, WasmGC backend, generated wrapper, runtime, Node, Bun, Chromium, `moq/js` differential runner, whole-script traces and benchmark timings are tested. They are not part of Rattle's proof.
+
 - **`moq_mux_core` showed a mistake** that the other crates didn't: a struct whose one field is an enum without fields always got the first variant. It is fixed, and [a test](mir2wasmgc/tests/run/memory.mir) has it. Signed 128-bit arithmetic now covers all four time and edit exports.
 - **Two memories:** all that a program allocates is the garbage collector's, so there is no allocator to ship and nothing to free by hand. Only a slice of numbers that a host lends for a call is in a linear memory, where [`Lender`](mir2wasmgc/glue.mjs) copies it, or where a host has reserved room and wrote it in place. A `pure` module takes an array of the garbage collector's there, and has no linear memory.
 - **A slice is on one of the two.** A function that has one from the host and one of its own in the same place, as `moq_wire` does with `ietf`'s, gets a copy of the host's, and copies a `&mut` one back.
@@ -3961,11 +3969,43 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | `moq_json` | 15,788 |
 | `moq_msf` | 33,041 |
 
-Only `moq_auth` and `moq_wire` of these nine have timings in `just gc-bench`. The harness also measures `varint` and `comb`. The seven cores still missing a timing corpus are `moq_route`, `moq_mux_core`, `slab`, `moq_track`, `qmux`, `moq_json` and `moq_msf`. None of the nine is ready to replace `moq/js` until its application-specific inputs and engine performance are covered.
+`just gc-bench` checks the recorded cases against Rattle's interpreter before timing every fifth case of each function. Both timing tables use the fastest of seven samples for each operation. Each cell in the first table sums the function times in milliseconds for one run on ARM64 Linux with Binaryen 133. The order is Node (V8), Bun (JavaScriptCore), Chromium (V8).
 
-In one run of `nix develop --command quest gate just gc-bench` with the pinned MIR and Binaryen 133, the median for `gc V1 -O3` on `moq_wire` was 3.90 ms in Node, 4.02 ms in Bun (JavaScriptCore) and 3.49 ms in Chromium, versus 0.91 ms, 0.84 ms and 0.80 ms for the `mir2rs` Rust baseline. The scalar varint path was 24.4–28.2 ns for WasmGC and 63.3–113.8 ns for `moq/js` in Node, with the same comparison repeated in Bun and Chromium.
+| crate | WasmGC V1 `-O3` | `snek rs` wasm32 `-O3` | Ready to replace `moq/js`? |
+|---|---:|---:|---|
+| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. Only four lite message kinds have direct comparisons. |
+| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing replacement review remains open. |
+| `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Route scripts use the Rust network model as their reference. |
+| `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Direct timings cover fragment decoding only. |
+| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`. |
+| `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Track traces use the Rust network model as their reference. |
+| `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. The direct comparison covers scalar varints only. |
+| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The separate `parity/json` application test lacks a WasmGC bridge. |
+| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. The separate `parity/msf` application test lacks a WasmGC bridge. |
 
-The shipped-size check distinguishes a whole crate from one selected export. At `gc V1 -O3`, raw optimized `moq_wire` Wasm is 250,598 gzipped bytes for the recorded export set, 277,927 bytes for all exports, and 48,740 bytes for the single `moq_wire::messages::read` export. That export still includes all message kinds in its implementation, so it is not a player-message subset. Issue [#173](https://github.com/kixel-ai/rattle2/issues/173) remains open until a production player export set is reviewed. The benchmark's package table includes its 415-byte optimized glue. These raw figures do not include an application bundler.
+`just ffi-js` compares the generated package with [the pinned `moq/js` sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width) and 515 QMux integers. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
+
+These paired measurements use the same accepted inputs on both sides, in nanoseconds per call, again in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. The five other cores lack a direct pairing in this harness.
+
+| operation | WasmGC package | `moq/js` |
+|---|---:|---:|
+| Auth path validation | 69,236.3 / 1,398.1 / 64,854.4 | 526.9 / 213.0 / 1,036.0 |
+| Mux fragment decoding | 82,135.9 / 7,802.9 / 68,786.4 | 2,652.0 / 3,910.7 / 2,864.1 |
+| Lite07 datagram encoding | 130,821.4 / 188,000.7 / 108,942.3 | 1,101.1 / 607.4 / 1,457.1 |
+| QMux varint construction and access | 1,370.2 / 1,010.6 / 1,014.6 | 14.4 / 14.8 / 13.1 |
+
+Rattle proves contracts on its MIR only. The WasmGC backend, optimizer, wrappers, runtime, parity checks, JS and Wasm engines and benchmark-only dispatch changes are tested. This ARM64 run used fetched MIR and ran no prover.
+
+At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and all exports take 278,342, each including 415 bytes of benchmark glue. The following package sizes count the Wasm alone and the sum of the three separately compressed runtime files, including Wasm, before application bundling.
+
+| `moq_wire` package | gzipped Wasm bytes | gzipped runtime bytes |
+|---|---:|---:|
+| Read | 53,311 | 62,727 |
+| Read and write | 71,464 | 81,055 |
+| Seven kinds, read | 32,085 | 41,501 |
+| Seven kinds, read and write | 43,876 | 53,467 |
+
+The benchmark restricts message dispatch to Setup, Announce, Subscribe, Group, Datagram, Tracks and Goaway. It exercises all seven kinds and checks that Probe traps. Production exports are unchanged. Even the restricted read/write Wasm exceeds 40 kB, so [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
 
 `just gc-bench` compares it with `mir2rs` and with the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables here are what led to the pick, on an ARM server that others share. [This commit](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) measured them, and [this one](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47) `moq_auth` and `moq_wire` again, while `mir2js` was still there to compare with. The gzipped bytes are with the JavaScript to load each, of the exports that all kinds have. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
 
