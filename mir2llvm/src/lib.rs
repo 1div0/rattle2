@@ -33,6 +33,7 @@ mod entering;
 mod form;
 mod intrinsic;
 pub mod library;
+pub mod node;
 mod once;
 pub mod python;
 pub mod system;

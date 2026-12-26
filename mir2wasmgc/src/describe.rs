@@ -17,6 +17,7 @@ use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use rattle_typed::vars::Var;
 use serde::Serialize;
+use snek_ffi::typescript::public_name;
 use std::collections::HashMap;
 use wasm_encoder::ValType;
 
@@ -29,6 +30,8 @@ pub struct Description {
     /// Indexed like types. Private fields and invariants make a type opaque to the binding.
     pub names: Vec<String>,
     pub opaque: Vec<usize>,
+    /// Those with a private field. Only the low-level `split` looks into one.
+    pub private: Vec<usize>,
     pub copy: Vec<usize>,
     pub borrowed: Vec<usize>,
     pub writable: Vec<usize>,
@@ -126,11 +129,18 @@ fn differs(surface: &Surface) -> String {
     )
 }
 
-/// Keep historical facade paths in metadata for types re-exported by foundation crates.
-fn public_name(name: String) -> String {
-    name.replace("slab_store::store::", "slab::store::")
-        .replace("kuic_varint::coding::", "kuic_base::coding::")
-        .replace("kuic_varint::varint::", "kuic_base::varint::")
+/// The name of a type. A list to write to has another one than a list to read, as its handle does more.
+fn name_of(surface: &Surface) -> String {
+    let own = host::key(surface);
+    match surface {
+        Surface::Slice {
+            element,
+            is_mut: true,
+            ..
+        } => format!("[mut {}]", host::key(element)),
+        Surface::Option(it) => format!("Option<{}>", name_of(it)),
+        _ => own,
+    }
 }
 
 pub fn borrowed(surface: &Surface) -> bool {
@@ -351,7 +361,7 @@ impl<'i> Describer<'i> {
         let number = self.description.types.len();
         self.types.insert(own, number);
         self.description.types.push(Is::Hidden);
-        self.description.names.push(public_name(host::key(surface)));
+        self.description.names.push(public_name(&name_of(surface)));
         if let Surface::Named { path, .. } = surface {
             let shape = self.interface.types.get(path);
             if emitter.host_memory && shape.is_some_and(|it| it.is_linear()) {
@@ -364,6 +374,9 @@ impl<'i> Describer<'i> {
                     || it.variants.iter().flatten().any(|v| !v.ghosts.is_empty())
             }) {
                 self.description.opaque.push(number);
+            }
+            if shape.is_none_or(|it| it.fields.iter().any(|field| !field.is_public)) {
+                self.description.private.push(number);
             }
             if shape.is_some_and(|it| it.derives.iter().any(|d| d == "Copy")) {
                 self.description.copy.push(number);

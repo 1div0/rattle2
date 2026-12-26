@@ -8,6 +8,7 @@ pub mod platforms;
 pub mod replay;
 pub mod tools;
 
+use mir2llvm::node::Addon;
 use mir2llvm::python::Extension;
 use mir2llvm::{Binding, Module, Options, Request};
 use rattle_ir::pkg::Package;
@@ -25,6 +26,8 @@ pub struct Foreign {
     pub host: BTreeSet<String>,
     /// The tables of an extension of CPython's.
     pub python: Option<Extension>,
+    /// The functions of a Node-API addon.
+    pub node: Option<Addon>,
 }
 
 pub fn foreign(folder: &Path) -> Result<Foreign, String> {
@@ -45,6 +48,7 @@ pub fn foreign(folder: &Path) -> Result<Foreign, String> {
             .collect::<Vec<_>>()
     };
     let python = c.get("python").map(|it| it.clone().try_into::<Extension>());
+    let node = c.get("node").map(|it| it.clone().try_into::<Addon>());
     Ok(Foreign {
         binding: Binding {
             exports: names("exports"),
@@ -58,6 +62,7 @@ pub fn foreign(folder: &Path) -> Result<Foreign, String> {
         sources: list("sources").iter().map(|it| folder.join(it)).collect(),
         host: list("host").into_iter().collect(),
         python: python.transpose().map_err(|it| format!("{path:?}: {it}"))?,
+        node: node.transpose().map_err(|it| format!("{path:?}: {it}"))?,
     })
 }
 

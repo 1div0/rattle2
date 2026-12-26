@@ -19,7 +19,7 @@ Finish the caller-facing comparison with `moq/js` before graduating `moq_auth` a
 
 ## Related
 
-- [Node and React Native](/quest/m13/ffi-node-and-react-native.md) - shares the `snek-ffi` `.d.ts` generator contract
+- [Node and React Native](/README.md#node-and-react-native) - shares the `snek-ffi` `.d.ts` generator contract
 - [moq_wire: one read and write for all messages can't be tree-shaken](https://github.com/kixel-ai/rattle2/issues/173) - measure on the chosen web backend before splitting `moq_wire::read`
 
 ## Hosts

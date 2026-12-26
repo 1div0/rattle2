@@ -25,6 +25,11 @@ enum Language {
     Swift,
     /// A Python package, and the functions of its extension, as Rattle in `rattle/CRATE_py` and `rattle/CRATE_pyraw`
     Python,
+    /// A Node-API addon for Node, Bun and Deno, as Rattle in `rattle/CRATE_node` and `rattle/CRATE_node_raw`, and the JavaScript
+    /// package around it, with the API that `snek js` gives
+    Node,
+    /// The package of a TurboModule for React Native, with the API that `snek js` gives, and the same Rattle as for `node`
+    ReactNative,
 }
 
 #[derive(Args)]
@@ -98,6 +103,21 @@ pub fn run(task: Task) -> Result<()> {
                 let files = files.map_err(|it| anyhow!(it))?;
                 write(&out.join("python"), snek_ffi::python::files(&library))?;
                 let own = snek_ffi::rattle::python::crate_of(&library.name);
+                forget(&glue, &own, &files)?;
+                write(&glue, Ok(files))?;
+            }
+            Language::Node | Language::ReactNative => {
+                let names = names(&repo, &manifest, &library)?;
+                let files = snek_ffi::native::crossing(&library, &names);
+                let files = files.map_err(|it| anyhow!(it))?;
+                match lang {
+                    Language::ReactNative => write(
+                        &out.join("react-native"),
+                        snek_ffi::native::react::files(&library),
+                    )?,
+                    _ => write(&out.join("node"), snek_ffi::native::node(&library))?,
+                }
+                let own = snek_ffi::rattle::node::crate_of(&library.name);
                 forget(&glue, &own, &files)?;
                 write(&glue, Ok(files))?;
             }

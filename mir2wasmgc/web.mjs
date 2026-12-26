@@ -1,5 +1,23 @@
 // Low-level binding. Load the Wasm and JSON from the same trusted build as this file.
 // No raw exports, Wasm values or mutable descriptions escape the instance.
+import { bind, check, decode, regions } from "./shared.mjs";
+
+// Loads the Wasm and JSON beside this file, as the native packages of the same crates load theirs.
+export async function load() {
+	const at = (name) => new URL(name, import.meta.url);
+	if (at("").protocol === "file:") {
+		const fs = "node:fs/promises";
+		const { readFile } = await import(/* webpackIgnore: true */ /* @vite-ignore */ fs);
+		return instantiate(await readFile(at("index.wasm")), await readFile(at("index.json"), "utf8"));
+	}
+	const [wasm, json] = await Promise.all(["index.wasm", "index.json"].map(async (name) => {
+		const response = await fetch(at(name));
+		if (!response.ok) throw new Error(`${name}: ${response.status}`);
+		return response;
+	}));
+	return instantiate(await wasm.arrayBuffer(), await json.text());
+}
+
 export async function instantiate(wasm, json) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
 	const { functions, types, memories, bindings, opaque, copy: copyTypes, borrowed, writable } = JSON.parse(json);
@@ -21,63 +39,12 @@ export async function instantiate(wasm, json) {
 			}
 		},
 	});
-	const regions = new WeakMap();
-	const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-	const base = own.heap.value >>> 0;
-	let reserved = base;
-	let scratch = base;
-	let explicitEnd = base;
-	const temporary = new Set();
+	const memory = {
+		get buffer() { return own.memory.buffer; },
+		grow(bytes) { own.memory.grow(Math.ceil(bytes / 65536)); },
+	};
+	const { range, api } = regions(memory, own.heap.value >>> 0);
 	let trapped = false;
-
-	// Offsets are relative to the host heap. Reacquire .bytes after growing the memory.
-	function region(offset, length, isTemporary = false) {
-		if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 0 || length > 0x7fff_ffff)
-			throw new RangeError("invalid byte range");
-		const at = base + offset;
-		if (at < scratch && !isTemporary) throw new RangeError("region overlaps allocator-managed memory");
-		const end = at + length;
-		if (at >= 2 ** 32 || end > 2 ** 32) throw new RangeError("byte range past 4 GiB");
-		const more = end - own.memory.buffer.byteLength;
-		if (more > 0) own.memory.grow(Math.ceil(more / 65536));
-		const token = Object.freeze({
-			at,
-			length,
-			get bytes() {
-				if (!regions.has(token)) throw new TypeError("expired region");
-				return new Uint8Array(own.memory.buffer, at, length);
-			},
-		});
-		regions.set(token, { at, end, length });
-		if (!isTemporary) explicitEnd = Math.max(explicitEnd, end);
-		if (isTemporary) temporary.add(token);
-		return token;
-	}
-
-	function reserve(length) {
-		if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("invalid reserved length");
-		if (temporary.size) throw new TypeError("cannot reserve while a temporary copy is live");
-		const at = Math.max(reserved, scratch, explicitEnd);
-		const end = at + length;
-		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
-		const token = region(at - base, length);
-		scratch = reserved = Math.ceil(end / 16) * 16;
-		return token;
-	}
-
-	function copy(bytes) {
-		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
-		const source = bytes.slice();
-		const at = Math.max(scratch, explicitEnd);
-		const end = at + source.byteLength;
-		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
-		const target = region(at - base, source.byteLength, true);
-		scratch = Math.ceil(end / 16) * 16;
-		target.bytes.set(source);
-		return target;
-	}
-
-	function end() { for (const token of temporary) regions.delete(token); temporary.clear(); scratch = reserved; }
 
 	function invoke(name, ...args) {
 		if (trapped) throw new Error("instance trapped");
@@ -122,21 +89,10 @@ export async function instantiate(wasm, json) {
 	}
 
 	function scalar(t, value) {
-		if (t === "unit" && value === null) return [];
-		if (t === "boolean" && typeof value === "boolean") return [Number(value)];
-		if ((t === "single" || t === "double") && typeof value === "number" && !Number.isNaN(value)) return [value];
-		if (t.integer) {
-			const [bits, signed] = t.integer;
-			if (bits <= 32) {
-				const top = 2 ** (signed ? bits - 1 : bits);
-				if (!Number.isInteger(value) || value < (signed ? -top : 0) || value >= top) throw new RangeError("integer out of range");
-				return [value];
-			}
-			const wrap = signed ? BigInt.asIntN : BigInt.asUintN;
-			if (typeof value !== "bigint" || value !== wrap(bits, value)) throw new RangeError("bigint out of range");
-			return bits === 64 ? [value] : [BigInt.asIntN(64, value), value >> 64n];
-		}
-		if (typeof t === "string" && t !== "hidden") throw new TypeError("invalid scalar");
+		if (!check(t, value)) return;
+		if (t === "unit") return [];
+		if (t === "boolean") return [Number(value)];
+		return t.integer?.[0] === 128 ? [BigInt.asIntN(64, value), value >> 64n] : [value];
 	}
 
 	// Validate all uses before committing a move. No argument coercions or callbacks
@@ -162,16 +118,14 @@ export async function instantiate(wasm, json) {
 		function argument({ of, lent, is_changed }, value) {
 			const t = types[of];
 			if (lent !== null) {
-				const range = regions.get(value);
-				if (!range) throw new TypeError("expected a region from this instance");
-				const { at, end, length } = range;
+				const { at, end, length } = range(value);
 				if (ranges && length) {
 					for (const prior of ranges) {
 						if ((is_changed || prior.changed) && at < prior.end && prior.at < end) throw new TypeError("overlapping slice borrows");
 					}
 					ranges.push({ at, end, changed: is_changed });
 				}
-				if (t.text) utf8.decode(value.bytes);
+				if (t.text) decode(value.bytes);
 				return [at, length];
 			}
 			if (t.reference === undefined) return take(of, value);
@@ -244,23 +198,6 @@ export async function instantiate(wasm, json) {
 		return { tag: variant.name, fields };
 	}
 
-	function typedMake(of, tag, fields) {
-		const t = types[of];
-		const variant = t?.enum?.find((it) => it.name === tag) ?? (tag === "" && t?.struct);
-		if (!variant || !fields || typeof fields !== "object") throw new TypeError("wrong aggregate fields");
-		const values = variant.members.map(({ name }, index) => fields[name ?? `_${index}`]);
-		return make(of, tag, ...values);
-	}
-
-	function typedSplit(token) {
-		const of = get(token).of;
-		const result = split(token);
-		const values = Object.create(null);
-		const variant = types[of].struct ?? types[of].enum?.find((it) => it.name === result.tag);
-		if (variant) variant.members.forEach(({ name }, index) => { values[name ?? `_${index}`] = result.fields[index]; });
-		return { tag: result.tag, fields: values };
-	}
-
 	function copyIn(of, source) {
 		if (!Number.isInteger(of)) throw new TypeError("expected a type number");
 		const t = types[of];
@@ -272,7 +209,7 @@ export async function instantiate(wasm, json) {
 		const input = inputs();
 		const pointer = invoke(memory.new, items.length);
 		items.forEach((it, i) => invoke(memory.store, ...pointer, i, ...input.take(memory.of, it)));
-		if (t.string || t.text) utf8.decode(Uint8Array.from(items));
+		if (t.string || t.text) decode(Uint8Array.from(items));
 		return wrap(of, invoke(list.make, ...pointer, BigInt(items.length)), input.commit());
 	}
 
@@ -286,6 +223,14 @@ export async function instantiate(wasm, json) {
 		handles.delete(token);
 		if (item.loan) item.loan.ended = true;
 		return Array.from({ length }, (_, i) => wrap(memory.of, invoke(memory.load, ...pointer, i), item.loans, item.readOnly || !!t.slice));
+	}
+
+	function copyBytes(token) {
+		const t = types[get(token).of];
+		const list = t.vec ?? t.string ?? t.slice ?? t.text;
+		const [bits, signed] = types[memories[list?.memory]?.of]?.integer ?? [];
+		if (bits !== 8 || signed) throw new TypeError("no list of bytes");
+		return Uint8Array.from(copyOut(token));
 	}
 
 	// A returned &mut [u8] (e.g. StreamSlab::tail) lives in GC memory. No view
@@ -302,31 +247,15 @@ export async function instantiate(wasm, json) {
 		bytes.forEach((byte, i) => invoke(memory.store, ...pointer, i, byte));
 	}
 
-	// The same tree that printed the declarations selects every operation.
-	function bind(entry) {
-		if (!Array.isArray(entry)) {
-			return Object.freeze(Object.fromEntries(Object.entries(entry).map(([key, value]) => [key, bind(value)])));
-		}
-		const [op, index] = entry;
-		function checked(value) {
-			if (get(value).of !== index) throw new TypeError("wrong handle type");
-			return value;
-		}
-		switch (op) {
-			case "call": return (...args) => call(functions[index].export, ...args);
-			case "struct": return (fields) => typedMake(index, "", fields);
-			case "enum": return (tag, fields) => typedMake(index, tag, fields);
-			case "split": return (value) => typedSplit(checked(value));
-			case "copyIn": return (values) => copyIn(index, values);
-			case "copyOut": return (value) => copyOut(checked(value));
-			case "encode": return (text) => {
-				if (typeof text !== "string") throw new TypeError("expected a string");
-				return copyIn(index, new TextEncoder().encode(text));
-			};
-			case "decode": return (value) => utf8.decode(Uint8Array.from(copyOut(checked(value))));
-			default: throw new TypeError("unknown binding " + op);
-		}
-	}
-
-	return { region: (offset, length) => region(offset, length), reserve, copy, end, call, make, split, duplicate, copyIn, copyOut, copyInto, ...bind(bindings) };
+	const tree = bind(bindings, {
+		of: (token) => get(token).of,
+		call: (index, ...args) => call(functions[index].export, ...args),
+		variants: (of) => types[of].enum ?? [types[of].struct],
+		make,
+		split,
+		copyIn,
+		copyOut,
+		copyBytes,
+	});
+	return { ...api, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, ...tree };
 }

@@ -10,7 +10,7 @@ Non-goals: keeping `number | Limbs` (dropped in favor of `U53` + native `bigint`
 
 Decided 2026-12-26 (from throwaway WasmGC spike):
 - ✅ Lower multi-variant data enums to WasmGC `sub final` variant structs before adding per-message `moq_wire` splits, and add per-message player exports (`#173`) **only if** the post-filter, subtype-enum `moq_wire` lite-07 bundle still exceeds **40 kB gzipped** (spike baseline: test-harness exclusion dropped `moq_wire` from 280.6 kB to 71.5 kB gz, of which 18.1% of WAT lines were flat `Message` enum marshaling; 4-field `sub final` structs ran **3.2x faster on Chromium** [13.9 vs 44.8 ns], **6.6x faster on JSC/Bun** [43.2 vs 285.3 ns] at the boundary, and **17.5x faster on JSC internally** [0.20 vs 3.51 ns/iter]; hot-path framing alone is 2.2 kB gz). Rejected: splitting `moq_wire` before measuring subtype structs + harness filtering.
-- ✅ Cross proven `U53` (`<= 2^53 - 1`) scalars via `f64`/`i32` (3.8–4.8 ns across V8 and JSC, 3–5x faster than `BigInt` on JSC) and general 64/128-bit integers via native `bigint`, matching [Node and React Native](/quest/m13/ffi-node-and-react-native.md).
+- ✅ Cross proven `U53` (`<= 2^53 - 1`) scalars via `f64`/`i32` (3.8–4.8 ns across V8 and JSC, 3–5x faster than `BigInt` on JSC) and general 64/128-bit integers via native `bigint`, matching [Node and React Native](/README.md#node-and-react-native).
 
 Implementation:
 - **WasmGC subtype-struct enums (`mir2wasmgc/src/{shape.rs,memory.rs,body.rs,emit.rs,describe.rs}`):**
@@ -35,7 +35,7 @@ Implementation:
 
 ## Related
 
-- [Node and React Native by snek ffi](/quest/m13/ffi-node-and-react-native.md) - shares the `U53` + native `bigint` TypeScript surface
+- [Node and React Native](/README.md#node-and-react-native) - shares the `U53` + native `bigint` TypeScript surface
 
 ## Hosts
 

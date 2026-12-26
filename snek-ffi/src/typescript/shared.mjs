@@ -1,0 +1,146 @@
+// What the bindings over WebAssembly and over native code have in common. Generated packages have a copy of it.
+
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+// Checks a value of a type without a handle, and says whether it is of one. No check converts anything.
+export function check(t, value) {
+	if (typeof t === "object") {
+		if (!t.integer) return false;
+		const [bits, signed] = t.integer;
+		if (bits <= 32) {
+			const top = 2 ** (signed ? bits - 1 : bits);
+			if (!Number.isInteger(value) || value < (signed ? -top : 0) || value >= top) throw new RangeError("integer out of range");
+		} else if (typeof value !== "bigint" || value !== (signed ? BigInt.asIntN : BigInt.asUintN)(bits, value)) {
+			throw new RangeError("bigint out of range");
+		}
+		return true;
+	}
+	switch (t) {
+		case "unit": if (value === null) return true; break;
+		case "boolean": if (typeof value === "boolean") return true; break;
+		case "single": if (typeof value === "number" && Math.fround(value) === value) return true; break;
+		case "double": if (typeof value === "number" && !Number.isNaN(value)) return true; break;
+		default: return false;
+	}
+	throw new TypeError("invalid scalar");
+}
+
+export function decode(bytes) {
+	return utf8.decode(bytes);
+}
+
+// Byte ranges of a memory with `base` bytes that are not the host's, a `buffer`, and `grow(bytes)` for at least that many more.
+// Offsets are relative to the base. Reacquire .bytes after growing the memory.
+export function regions(memory, base = 0) {
+	const ranges = new WeakMap();
+	const temporary = new Set();
+	let reserved = base;
+	let scratch = base;
+	let explicitEnd = base;
+
+	function region(offset, length, isTemporary = false) {
+		if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 0 || length > 0x7fff_ffff)
+			throw new RangeError("invalid byte range");
+		const at = base + offset;
+		if (at < scratch && !isTemporary) throw new RangeError("region overlaps allocator-managed memory");
+		const end = at + length;
+		if (at >= 2 ** 32 || end > 2 ** 32) throw new RangeError("byte range past 4 GiB");
+		const more = end - memory.buffer.byteLength;
+		if (more > 0) memory.grow(more);
+		const token = Object.freeze({
+			at,
+			length,
+			get bytes() {
+				if (!ranges.has(token)) throw new TypeError("expired region");
+				return new Uint8Array(memory.buffer, at, length);
+			},
+		});
+		ranges.set(token, { at, end, length });
+		if (isTemporary) temporary.add(token);
+		else explicitEnd = Math.max(explicitEnd, end);
+		return token;
+	}
+
+	function reserve(length) {
+		if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("invalid reserved length");
+		if (temporary.size) throw new TypeError("cannot reserve while a temporary copy is live");
+		const at = Math.max(reserved, scratch, explicitEnd);
+		const end = at + length;
+		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
+		const token = region(at - base, length);
+		scratch = reserved = Math.ceil(end / 16) * 16;
+		return token;
+	}
+
+	function copy(bytes) {
+		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
+		// Growing the memory may detach what the bytes are of.
+		const source = bytes.slice();
+		const at = Math.max(scratch, explicitEnd);
+		const end = at + source.byteLength;
+		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
+		const target = region(at - base, source.byteLength, true);
+		scratch = Math.ceil(end / 16) * 16;
+		target.bytes.set(source);
+		return target;
+	}
+
+	function end() {
+		for (const token of temporary) ranges.delete(token);
+		temporary.clear();
+		scratch = reserved;
+	}
+
+	return {
+		range(token) {
+			const range = ranges.get(token);
+			if (!range) throw new TypeError("expected a region from this instance");
+			return range;
+		},
+		api: { region: (offset, length) => region(offset, length), reserve, copy, end },
+	};
+}
+
+// The same tree that printed the declarations selects every operation. `own` has those by number: `of(token)`, `call(function, ...args)`,
+// `make(type, tag, ...fields)`, `split(token)`, `copyIn(type, items)`, `copyOut(token)`,
+// `copyBytes(token)`, and `variants(type)` with the members of each.
+export function bind(bindings, own) {
+	function make(of, tag, fields) {
+		const variant = own.variants(of).find((it) => it.name === tag);
+		if (!variant || !fields || typeof fields !== "object") throw new TypeError("wrong aggregate fields");
+		return own.make(of, tag, ...variant.members.map(({ name }, index) => fields[name ?? `_${index}`]));
+	}
+
+	function split(of, token) {
+		const { tag, fields } = own.split(token);
+		const values = Object.create(null);
+		const variant = own.variants(of).find((it) => it.name === tag);
+		variant.members.forEach(({ name }, index) => { values[name ?? `_${index}`] = fields[index]; });
+		return { tag, fields: values };
+	}
+
+	function visit(entry) {
+		if (!Array.isArray(entry)) return Object.freeze(Object.fromEntries(Object.entries(entry).map(([key, value]) => [key, visit(value)])));
+		const [op, index] = entry;
+		function checked(value) {
+			if (own.of(value) !== index) throw new TypeError("wrong handle type");
+			return value;
+		}
+		switch (op) {
+			case "call": return (...args) => own.call(index, ...args);
+			case "struct": return (fields) => make(index, "", fields);
+			case "enum": return (tag, fields) => make(index, tag, fields);
+			case "split": return (value) => split(index, checked(value));
+			case "copyIn": return (values) => own.copyIn(index, values);
+			case "copyOut": return (value) => own.copyOut(checked(value));
+			case "copyBytes": return (value) => own.copyBytes(checked(value));
+			case "encode": return (text) => {
+				if (typeof text !== "string") throw new TypeError("expected a string");
+				return own.copyIn(index, new TextEncoder().encode(text));
+			};
+			case "decode": return (value) => decode(own.copyBytes(checked(value)));
+			default: throw new TypeError("unknown binding " + op);
+		}
+	}
+	return visit(bindings);
+}

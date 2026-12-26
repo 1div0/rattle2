@@ -17,6 +17,7 @@ use std::fmt::Write;
 
 mod functions;
 pub mod names;
+pub mod node;
 pub mod python;
 #[cfg(test)]
 mod test;

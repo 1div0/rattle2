@@ -4,9 +4,10 @@
 mod kit;
 
 use mir2llvm::library::check_axioms;
+use mir2llvm::node::{Addon, Host};
 use mir2llvm::python::Abi;
 use mir2llvm::{AXIOMS, Binding, Facts, Options, Request, Target};
-use rattle_ir::interface::Interface;
+use rattle_ir::interface::{Interface, Type};
 use rattle_ir::parse::parse;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
@@ -486,6 +487,14 @@ fn an_opaque_type_is_only_an_address() {
         made.unwrap_or_else(|it| panic!("{written}: {it}"));
     }
     let within = |outer: &str| format!("t::Owned term t2 = t::Token term t3 = {outer}");
+    let result = within("core::result::Result<t0, t2>").replace("t::Owned", "non_null");
+    let made = to_c(
+        &result,
+        "\"Result<&Object, Token>\" \"t::Object\" \"t::Token\"",
+        OPAQUE,
+        OPAQUE_SHAPES,
+    );
+    made.expect("null is the error");
     for (ty, written, message) in [
         (
             "t::Object",
@@ -498,9 +507,15 @@ fn an_opaque_type_is_only_an_address() {
             "in C: it is only a field there",
         ),
         (
-            &within("core::result::Result<t0, t2>"),
-            "\"Result<&Object, Token>\" \"t::Object\" \"t::Token\"",
-            "in C: a reference there needs an `Option`",
+            &result,
+            "\"Result<&Token, Token>\" \"t::Token\" \"t::Token\"",
+            "a struct needs `repr(C)`",
+        ),
+        (
+            &within("core::result::Result<t0, t1>")
+                .replace("t::Owned term t2 = t::Token", "non_null term t2 = u32"),
+            "\"Result<&Object, u8>\" \"t::Object\"",
+            "an error without bytes",
         ),
         (
             &within("core::result::Result<t1, t0>"),
@@ -966,6 +981,117 @@ fn an_import_that_no_host_has_is_refused() {
             Ok(_) => assert!(is_there, "{symbol}"),
             Err(error) => assert!(!is_there && error.contains(symbol), "{symbol}: {error}"),
         }
+    }
+}
+
+/// What `slab_node`'s module and its addon give, once `change` made its `[c]` another.
+fn addon(
+    host: Host,
+    change: impl FnOnce(&mut Addon, &mut Binding, &mut Interface),
+) -> Result<(String, BTreeSet<String>), String> {
+    let folder = folder("slab_node");
+    let mut foreign = kit::foreign(&folder).expect("its `[c]`");
+    let mut addon = foreign.node.take().expect("its `[c.node]`");
+    let Package {
+        program,
+        mut interface,
+    } = proof::package(&folder).expect("`just fetch` gets it");
+    let exports: Vec<String> = foreign.binding.exports.keys().cloned().collect();
+    let request = Request {
+        exports: &exports,
+        binding: Some(&foreign.binding),
+        interface: Some(&interface),
+        ..Request::default()
+    };
+    let mut module = mir2llvm::translate(&program, &request, &Options::default())?;
+    change(&mut addon, &mut foreign.binding, &mut interface);
+    let calls = addon.add(&mut module, &foreign.binding, &interface, host)?;
+    Ok((module.text, calls))
+}
+
+/// A process loads one addon by names that all of them have. A program that several are part of tells them apart.
+#[test]
+fn an_addon_names_what_its_host_calls() {
+    let (text, calls) = addon(Host::Process, |_, _, _| ()).expect("an addon");
+    assert!(calls.contains("napi_create_external"), "{calls:?}");
+    assert!(text.contains("define ptr @napi_register_module_v1("));
+    let (own, own_calls) = addon(Host::Program("one"), |_, _, _| ()).expect("an addon");
+    assert!(own.contains("define ptr @one_napi_register_module_v1("));
+    let named: BTreeSet<String> = calls.iter().map(|it| format!("one_{it}")).collect();
+    assert_eq!(own_calls, named);
+    // Nothing else differs, and none is left without its name.
+    assert_eq!(own.replace("@one_", "@"), text);
+    assert!(!own.contains("@napi_") && !own.contains("@node_api_"));
+    assert_eq!(
+        Host::Program("one").entries(),
+        [
+            "one_napi_register_module_v1",
+            "one_node_api_module_get_api_version_v1"
+        ]
+    );
+}
+
+/// JavaScript calls each function through the same few lines of ours, which know only one signature.
+#[test]
+fn an_addon_refuses_what_its_calls_do_not_fit() {
+    type Change = fn(&mut Addon, &mut Binding, &mut Interface);
+    fn first(addon: &mut Addon) -> &mut String {
+        addon.functions.values_mut().next().expect("a function")
+    }
+    let cases: [(&str, Change); 10] = [
+        (
+            "callback signature for slab_node::types::end",
+            |it, _, _| {
+                *first(it) = "slab_node::types::end".into();
+            },
+        ),
+        ("callback signature for slab_node::nothing", |it, _, _| {
+            *first(it) = "slab_node::nothing".into();
+        }),
+        ("callback signature", |it, _, interface| {
+            let own = interface.functions.get_mut(first(it)).expect("a function");
+            own.is_unsafe = true;
+        }),
+        ("callback signature", |it, _, interface| {
+            let own = interface.functions.get_mut(first(it)).expect("a function");
+            own.clauses.push("requires".into());
+        }),
+        ("callback signature", |it, _, interface| {
+            let own = interface.functions.get_mut(first(it)).expect("a function");
+            // One of another call.
+            let Some(Type::Reference { lifetime, .. }) =
+                own.parameters.last_mut().map(|it| &mut it.ty)
+            else {
+                panic!("a value of JavaScript's");
+            };
+            *lifetime = "'static".into();
+        }),
+        ("finalizer signature", |it, _, _| {
+            it.end = Some("slab_node::values::free".into());
+        }),
+        (
+            "nothing drops what the values of JavaScript's have",
+            |it, _, _| it.end = None,
+        ),
+        ("invalid Node-API function name", |it, _, _| {
+            let (_, path) = it.functions.pop_first().expect("a function");
+            it.functions.insert("a\"".into(), path);
+        }),
+        (
+            "nothing is known as mir2llvm_node_nulls",
+            |_, binding, _| {
+                let own = binding.imports.get_mut("napi_raw::null");
+                *own.expect("an import") = "mir2llvm_node_nulls".into();
+            },
+        ),
+        ("no addon has malloc", |_, binding, _| {
+            let own = binding.imports.get_mut("napi_raw::null");
+            *own.expect("an import") = "malloc".into();
+        }),
+    ];
+    for (message, change) in cases {
+        let error = addon(Host::Process, change).expect_err(message);
+        assert!(error.contains(message), "{message}: {error}");
     }
 }
 

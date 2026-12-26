@@ -15,6 +15,16 @@ snek-ffi-libraries *names:
 snek-ffi-python *names:
     quest gate snek-ffi/python/test.sh {{ names }}
 
+# Test what `snek ffi` writes for Node, Bun, Deno and React Native, or only one part: replay, misuse, consumer.
+[group('ffi')]
+snek-ffi-javascript *parts:
+    quest gate snek-ffi/javascript/test.sh {{ parts }}
+
+# Run the same in an app of React Native's: `make` it on any host, then `android` in an emulator, or `ios` in a simulator on a Mac.
+[group('ffi')]
+snek-ffi-app step:
+    quest gate snek-ffi/javascript/app.sh {{ step }}
+
 # Compare the TypeScript and Python of rattle2-moq's library with its Rust, or only one: typescript, python.
 [group('ffi')]
 ffi-test *languages:
@@ -43,6 +53,11 @@ ffi-measure:
 [group('bench')]
 snek-ffi-python-measure:
     quest gate snek-ffi/python/measure.sh
+
+# Time the same calls through what `snek ffi` writes for Node, rust2's binding and WebAssembly, count the copies, and size the addons.
+[group('bench')]
+snek-ffi-javascript-measure:
+    quest gate snek-ffi/javascript/measure.sh
 
 # Time the same calls from Rust.
 [group('bench')]

@@ -8,6 +8,7 @@ mod refused;
 
 use snek_ffi::go;
 use snek_ffi::lock::FILE;
+use snek_ffi::native;
 use snek_ffi::python;
 use snek_ffi::rattle::names::Names;
 use snek_ffi::{Caller, Library};
@@ -112,6 +113,55 @@ fn shapes_that_go_refuses() {
     }
 }
 
+/// Each shape that JavaScript has no binding for is refused by its function, whether the package is for Node or for React Native.
+#[test]
+fn shapes_that_javascript_refuses() {
+    let library = boundary(Caller::C, None).unwrap_or_else(|error| panic!("{error}"));
+    let error = native::node(&library).expect_err("a refusal");
+    let own = native::react::files(&library).expect_err("a refusal");
+    assert_eq!(error, own);
+    for (function, why) in [
+        ("Sample::raise", "it changes a plain value in place"),
+        ("Message::new", "it has an array"),
+        ("count_if", "it takes a callback"),
+        ("reverse", "it changes a list of JavaScript's in place"),
+        (
+            "after",
+            "it borrows a list of other than bytes from JavaScript",
+        ),
+        ("joined", "it takes a borrow in another value"),
+    ] {
+        let line = format!("no native binding for boundary::{function}: {why}");
+        assert!(error.lines().any(|it| it == line), "{line}\n{error}");
+    }
+}
+
+/// Both packages have one API, and the module of JSI has a name of its library's wherever two could clash.
+#[test]
+fn react_native_has_the_api_of_node() {
+    let library = snek_ffi::read(Path::new("../rattle/slab"), Caller::C)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let node = native::node(&library).expect("a package");
+    let react = native::react::files(&library).expect("a package");
+    let text = |files: &snek_ffi::Files, path: &str| {
+        let found = files.iter().find(|it| it.0 == path);
+        found.unwrap_or_else(|| panic!("no {path}")).1.clone()
+    };
+    for path in ["index.d.ts", "index.json"] {
+        assert_eq!(text(&node, path), text(&react, path), "{path}");
+    }
+    for (path, text) in &react {
+        for name in ["LIBRARY", "MODULE", "PACKAGE", "PLAIN"] {
+            assert!(
+                !path.contains(name) && !text.contains(name),
+                "{path} has {name}"
+            );
+        }
+    }
+    let module = text(&react, "cpp/slab_jsi.cpp");
+    assert!(module.contains("#define SNEK_NAME(name) slab_##name"));
+}
+
 /// The crates in rattle/ that have a library for others, with those below them.
 fn all_names() -> Names {
     let mut names = Names::default();
@@ -130,8 +180,9 @@ fn all_names() -> Names {
     names
 }
 
-/// The functions that Rattle proves for C and for CPython are what `snek ffi` writes now, and no body has an `unsafe`: what each of the runtime's types
-/// promises then holds, whatever is written here.
+/// The functions that Rattle proves for C, CPython and Node-API are what `snek ffi` writes now, and no body has an `unsafe`: what each of the runtime's types
+/// promises then holds, whatever is written here. For Node-API it is two, which say how long what an import gives is there, as an import
+/// has no name for that.
 #[test]
 fn glue() {
     let names = all_names();
@@ -150,18 +201,22 @@ fn glue() {
         "rattle/waits",
         "ffi",
     ];
-    let c = c.map(|it| (it, Caller::C));
-    for (given, caller) in c.into_iter().chain(python.map(|it| (it, Caller::Python))) {
+    let all = (c.map(|it| (it, "c", Caller::C)).into_iter())
+        .chain(python.map(|it| (it, "python", Caller::Python)))
+        .chain(["rattle/moq_wire", "rattle/slab"].map(|it| (it, "node", Caller::C)));
+    for (given, language, caller) in all {
         let library = snek_ffi::read(&Path::new("..").join(given), caller)
             .unwrap_or_else(|error| panic!("{error}"));
-        let (language, own, files) = match caller {
-            Caller::C => (
-                "c",
+        let (own, files) = match language {
+            "c" => (
                 snek_ffi::rattle::crate_of(&library.name),
                 snek_ffi::crossing(&library, &names),
             ),
-            Caller::Python => (
-                "python",
+            "node" => (
+                snek_ffi::rattle::node::crate_of(&library.name),
+                native::crossing(&library, &names),
+            ),
+            _ => (
                 snek_ffi::rattle::python::crate_of(&library.name),
                 python::crossing(&library, &names),
             ),
@@ -195,7 +250,7 @@ fn glue() {
                 "{} is left over",
                 path.display()
             );
-            // CPython's own functions take the place of these, and `mir2llvm` refuses what only they may call.
+            // CPython's own functions, or Node-API's, take the place of these, and `mir2llvm` refuses what only they may call.
             if path.file_name().is_some_and(|it| it == "models.rt") {
                 continue;
             }
@@ -209,6 +264,12 @@ fn glue() {
                 .iter()
                 .any(|it| line.starts_with(it));
                 let code = line.split("//").next().unwrap_or_default();
+                // The declaration of an import has no body.
+                let is_said = is_said
+                    || (line.starts_with("    pub unsafe fn ") && line.ends_with(';'))
+                    || ["value(env, js)", "store(env, it)"]
+                        .iter()
+                        .any(|it| code.trim() == format!("unsafe {{ {own}_raw::{it} }}"));
                 assert!(
                     is_said || !code.contains("unsafe"),
                     "{}:{} may forge what the types promise",

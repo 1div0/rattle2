@@ -14,7 +14,7 @@ use rattle_ir::types::Types;
 use rattle_lower::export::ExportSchema;
 use rattle_lower::mono::effects::EffectFlags;
 use rattle_lower::mono::{Request, lower};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, String>;
@@ -43,6 +43,8 @@ pub fn collect(source: &mir2rs::Library) -> Result<(Api, Sources)> {
 pub struct Sources {
     pub types: HashMap<Vec<String>, String>,
     pub functions: HashMap<Vec<String>, String>,
+    /// The types that are `Copy`.
+    pub copies: HashSet<Vec<String>>,
     /// The number `T` for each type that borrows a `&[T]` in a private field, by its path in Rattle. The type has a `from_parts` that
     /// makes one of the slice, and an `into_parts` that gives the slice back.
     pub parts: BTreeMap<String, String>,
@@ -54,6 +56,8 @@ fn sources(name: &str, made: &api::Api) -> Sources {
         let all = start.chain(parts.iter().copied());
         all.map(str::to_string).collect()
     };
+    let copies = made.types.iter().filter(|it| it.is_copy);
+    let copies = copies.map(|it| place(&it.module, &[&it.name])).collect();
     let types = made.types.iter();
     let types: HashMap<_, _> = types
         .map(|it| (place(&it.module, &[&it.name]), it.path.clone()))
@@ -71,6 +75,7 @@ fn sources(name: &str, made: &api::Api) -> Sources {
     Sources {
         types,
         functions,
+        copies,
         parts: BTreeMap::new(),
     }
 }

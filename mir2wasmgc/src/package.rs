@@ -56,5 +56,6 @@ pub fn package(sources: Vec<Source>, out: &Path) -> Result<(), String> {
         fs::write(out.join(file), &declarations).map_err(io)?;
     }
     fs::write(out.join("index.mjs"), include_str!("../web.mjs")).map_err(io)?;
+    fs::write(out.join("shared.mjs"), snek_ffi::typescript::SHARED).map_err(io)?;
     Ok(())
 }

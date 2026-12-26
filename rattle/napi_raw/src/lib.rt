@@ -1,0 +1,159 @@
+//! Node-API, which Node, Bun and Deno have, and its rules about it as types and contracts. `mir2llvm` calls it with no C of ours in
+//! between.
+//!
+//! - A value of JavaScript's is a `&'s Js`, which lives as long as the scope `'s` of the call that has it.
+//! - Whoever is on JavaScript's thread, in such a scope, has an [`Env`], and each function asks for it.
+//! - What may run code of JavaScript's asks for `&mut Env`, and bytes of JavaScript's borrow the `Env`. So nothing can detach or change
+//!   those while Rattle reads them.
+//! - What may fail gives a [`Raised`] then, which has to be used up. No status is seen outside of `mir2llvm`.
+//!
+//! Rattle's compiler refuses code that breaks one of those, unless it is `unsafe`, and its proofs go on from the contracts.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use core::marker::PhantomData;
+use core::num::MaybeNan;
+
+/// The environment, which only one thread uses. Only Node-API knows what is in one.
+pub struct Env<'s> {
+    here: PhantomData<&'s mut Js>,
+}
+
+/// A value of JavaScript's. Only its engine knows what is in one.
+#[derive(Drop)]
+pub struct Js {
+    here: PhantomData<*mut ()>,
+}
+
+/// That an exception is pending, which JavaScript gets as the call returns this. It has no bytes.
+pub struct Raised {
+    set: (),
+}
+
+/// Whether something was done, or an exception is pending.
+#[repr(transparent)]
+pub struct Done {
+    number: i32,
+}
+
+impl Done {
+    /// The only way to use one, which tells the two apart.
+    #[total]
+    pub fn finish(self) -> Result<(), Raised> {
+        let Done { number } = self;
+        if number == 0 { Ok(()) } else { Err(Raised { set: () }) }
+    }
+}
+
+/// A `bigint`: its sign, how many words of 64 bits it has, and the lowest two of them.
+#[repr(C)]
+#[derive(Clone, Copy, Drop)]
+pub struct Words {
+    pub is_negative: i32,
+    pub count: usize,
+    pub low: u64,
+    pub high: u64,
+}
+
+// What `kind` gives, as `napi_valuetype` has it.
+pub const UNDEFINED: i32 = 0;
+pub const NULL: i32 = 1;
+pub const BOOLEAN: i32 = 2;
+pub const NUMBER: i32 = 3;
+pub const STRING: i32 = 4;
+pub const SYMBOL: i32 = 5;
+pub const OBJECT: i32 = 6;
+pub const FUNCTION: i32 = 7;
+pub const EXTERNAL: i32 = 8;
+pub const BIGINT: i32 = 9;
+
+// What `throw` makes.
+pub const TYPE_ERROR: i32 = 0;
+pub const RANGE_ERROR: i32 = 1;
+
+// A program defines a model of each, which Rattle has take no lifetimes. So a handle here says that it is `'static`, and only
+// `napi_values::raw`, which says how long it is, calls these.
+unsafe extern "Rattle" {
+    #[never_panics]
+    pub safe fn kind(env: &Env<'_>, js: &Js) -> i32;
+
+    #[never_panics]
+    pub unsafe fn null(env: &Env<'_>) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub unsafe fn boolean(env: &Env<'_>, value: bool) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub safe fn get_boolean(env: &Env<'_>, js: &Js) -> bool;
+
+    #[never_panics]
+    pub unsafe fn number(env: &Env<'_>, value: MaybeNan<f64>) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub safe fn get_number(env: &Env<'_>, js: &Js) -> MaybeNan<f64>;
+
+    #[never_panics]
+    pub safe fn get_integer(env: &Env<'_>, js: &Js) -> i64;
+
+    #[never_panics]
+    pub unsafe fn bigint(env: &Env<'_>, is_negative: bool, low: u64, high: u64) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub safe fn get_bigint(env: &Env<'_>, js: &Js) -> Words;
+
+    #[never_panics]
+    pub unsafe fn bytes(env: &Env<'_>, js: &Js) -> Option<&'static [u8]>;
+
+    #[never_panics]
+    pub unsafe fn copied(env: &Env<'_>, bytes: &[u8]) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub unsafe fn array(env: &Env<'_>, len: u32) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub safe fn length(env: &Env<'_>, js: &Js) -> i64;
+
+    #[never_panics]
+    pub unsafe fn item(env: &mut Env<'_>, array: &Js, at: u32) -> Result<&'static Js, Raised>;
+
+    #[never_panics]
+    pub safe fn put(env: &mut Env<'_>, array: &Js, at: u32, item: &Js) -> Done;
+
+    #[never_panics]
+    pub safe fn throw(env: &Env<'_>, class: i32, message: &[u8]) -> Raised;
+}
+
+/// What the models of those functions are made of. All of it is `unsafe`, as a crate that calls it can forge what the types stand for.
+pub mod model {
+    use super::{Done, Js, Raised, Words};
+    use core::marker::PhantomData;
+
+    unsafe extern "Rattle" {
+        #[total]
+        pub safe fn only_in_models();
+    }
+
+    #[total]
+    pub unsafe fn done() -> Done {
+        only_in_models();
+        Done { number: 0 }
+    }
+
+    #[total]
+    pub unsafe fn raise() -> Raised {
+        only_in_models();
+        Raised { set: () }
+    }
+
+    #[total]
+    pub unsafe fn words() -> Words {
+        only_in_models();
+        Words { is_negative: 0, count: 0, low: 0, high: 0 }
+    }
+
+    pub unsafe fn js() -> &'static Js {
+        only_in_models();
+        Box::leak(Box::new(Js { here: PhantomData }))
+    }
+}

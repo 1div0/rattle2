@@ -334,6 +334,11 @@ pub struct C {
     /// Keep accepting the same manifest when the LLVM backend is not built.
     #[cfg(not(feature = "llvm"))]
     pub python: Option<toml::Value>,
+    /// The functions of a Node-API addon, which are among the exports. `snek c --node` makes it.
+    #[cfg(feature = "llvm")]
+    pub node: Option<mir2llvm::node::Addon>,
+    #[cfg(not(feature = "llvm"))]
+    pub node: Option<toml::Value>,
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
