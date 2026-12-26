@@ -1,3 +1,4 @@
+import { patches } from "./track-hooks.ts";
 import { resolve } from "node:path";
 
 // The pinned moq/js corpus test contains the complete message codec table,
@@ -11,6 +12,12 @@ const result = await Bun.build({
 	plugins: [{
 		name: "moq corpus helpers",
 		setup(build) {
+			build.onLoad({ filter: /\/net\/moq\/js\/net\/src\/(track|group)\.ts$/ }, async ({ path }) => {
+				const patch = Object.entries(patches).find(([suffix]) => path.endsWith(suffix))?.[1];
+				const source = await Bun.file(path).text();
+				if (!patch || source.split(patch[0]).length !== 2) throw new Error("unexpected track source " + path);
+				return { contents: source.replace(...patch), loader: "ts" };
+			});
 			build.onLoad({ filter: /\/net\/src\/lite\/corpus\.test\.ts$/ }, async ({ path }) => {
 				const source = await Bun.file(path).text();
 				const between = (from: string, to: string) => {

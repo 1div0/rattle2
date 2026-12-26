@@ -3,7 +3,10 @@
 export function paired() {
 	const pending: (() => Promise<void>)[] = [];
 	const times = {};
+	const names = new Set();
 	function measure(name, inputs, wasm, js) {
+		if (names.has(name)) throw new Error("duplicate measurement " + name);
+		names.add(name);
 		if (!inputs.length) throw new Error("no inputs for " + name);
 		pending.push(async () => {
 			const samples = { wasm: [], js: [] };

@@ -31,8 +31,16 @@ ffi-js:
     quest gate cargo run -q --profile cache --manifest-path parity/net/Cargo.toml -- web-wire >.tmp/js/wire.jsonl
     quest gate cargo run -q --profile cache --manifest-path parity/net/Cargo.toml -- web >.tmp/js/traces.txt
     cp rattle/qmux/mir/calls.txt .tmp/js/qmux.txt
+    cp rattle/moq_route/mir/calls.txt .tmp/js/route.txt
+    node -e 'process.stdout.write(JSON.stringify(require("./.tmp/auth/moq/rs/moq-auth/tests/corpus.json").grants))' >.tmp/js/grants.json
+    rattle/snek.sh upstream parity/json
+    parity/npm.sh json pako
+    rattle/snek.sh upstream parity/msf
+    parity/npm.sh msf zod pako
     cp rattle/moq_json/mir/cases.txt .tmp/js/json-cases.txt
     cp rattle/moq_msf/mir/cases.txt .tmp/js/msf-cases.txt
+    quest gate cargo run --profile fuzz --manifest-path parity/json/Cargo.toml -- scripts 1000 >.tmp/js/json-scripts.jsonl
+    quest gate cargo run --profile fuzz --manifest-path parity/msf/Cargo.toml -- catalogs 1000 >.tmp/js/msf-catalogs.jsonl
     cargo run -q --release -p rattle2-moq --example vectors -- rattle/moq_wire/mir/cases.txt >.tmp/js/vectors.jsonl
     quest gate rattle/snek.sh js moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
     quest gate bun parity/js/build.ts

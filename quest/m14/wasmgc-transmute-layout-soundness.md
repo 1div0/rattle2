@@ -62,10 +62,6 @@ Two verified silent wrong-code cases:
 - Add refusal tests in [`mir2wasmgc/tests/refuse.rs`](/mir2wasmgc/tests/refuse.rs) covering both `COrder -> DefaultOrder` and `S1(E1) -> S2(E2)` (as well as multi-field `struct W1 { e: E1, x: u8 } -> struct W2 { e: E2, x: u8 }`), and confirm existing valid transmutes (`MaybeUninit<T> <-> T`, `Float <-> MaybeNan`, `RawPointer <-> NonNull`, `#[repr(C)]` identical-layout newtypes/structs, `[u8; N] <-> int`, tag enum `-> int`) still pass in [`mir2wasmgc/tests/programs.rs`](/mir2wasmgc/tests/programs.rs) and [`mir2wasmgc/tests/crates.rs`](/mir2wasmgc/tests/crates.rs).
 - **Proven vs tested:** Rattle proves 64-bit MIR; `mir2wasmgc`, `mir2rs`, and JS/Wasm engines are tested only. Run `just ci` on `linux` or `macos`.
 
-## Related
-
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - shares the `mir2wasmgc` web backend
-
 ## Hosts
 
 - linux - runs from MIR unit/parity fixtures without Rattle, so `azure-arm`, `fedora`, or `desktop`
