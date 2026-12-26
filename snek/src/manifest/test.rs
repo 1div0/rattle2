@@ -164,7 +164,7 @@ fn a_mistake_is_refused_and_named() {
         ),
         (
             &[("a", "deps = [\"b\"]")],
-            Error::NoDepHint("a".to_owned(), "b".to_owned(), ["a".to_owned()].into()),
+            Error::NoDep("a".to_owned(), "b".to_owned(), ["a".to_owned()].into()),
         ),
         (
             &[("a", "deps = [\"b\"]"), ("b", "deps = [\"a\"]")],
@@ -228,6 +228,12 @@ fn unknown_names_suggest_close_matches_without_listing_every_crate() {
     assert!(error.contains("snek status"));
     assert!(!error.contains("crate_249"));
 
+    let many = manifest.folder("crate_").unwrap_err().to_string();
+    assert!(
+        many.contains("did you mean `crate_0`, `crate_1`, `crate_2`, `crate_3`, `crate_4`?"),
+        "{many}"
+    );
+
     let pin = root().pin("moq.wir").unwrap_err().to_string();
     assert!(pin.contains("did you mean `moq.wire`"), "{pin}");
 
@@ -235,6 +241,7 @@ fn unknown_names_suggest_close_matches_without_listing_every_crate() {
         .unwrap_err()
         .to_string();
     assert!(dependency.contains("did you mean `clock`"), "{dependency}");
+    assert!(!dependency.contains("snek status"), "{dependency}");
 }
 
 #[test]
@@ -278,7 +285,7 @@ fn only_a_commit_is_a_pin() {
     for name in ["wire", "moq", "moq."] {
         let refused = root.pin(name).unwrap_err().to_string();
         assert!(
-            refused.contains("moq.wire") && refused.contains("snek pins"),
+            refused.contains("moq.wire") && refused.contains("[upstream.*.pins]"),
             "{refused}"
         );
     }
@@ -286,7 +293,7 @@ fn only_a_commit_is_a_pin() {
         root.pin("kodecs.wire")
             .unwrap_err()
             .to_string()
-            .contains("snek pins")
+            .contains("[upstream.*.pins]")
     );
     let changed = |from: &str, to: &str| {
         assert_eq!(ROOT.matches(from).count(), 1, "{from}");
@@ -552,7 +559,7 @@ fn program_deps_are_resolved_and_checked() {
     let program = "program-deps = ['b']";
     assert_eq!(
         of(&[("a", program)]).unwrap_err(),
-        Error::NoDepHint("a".into(), "b".into(), ["a".into()].into())
+        Error::NoDep("a".into(), "b".into(), ["a".into()].into())
     );
     assert_eq!(
         of(&[("a", program), ("b", "deps = ['a']")]).unwrap_err(),

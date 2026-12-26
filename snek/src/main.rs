@@ -1589,27 +1589,28 @@ fn json_command() -> Option<String> {
     (requested && supports).then(|| path.join(" "))
 }
 
-fn main() -> ExitCode {
-    let (command, error) = match Cli::try_parse() {
-        Ok(cli) => match run(cli) {
-            Ok(code) => return code,
-            Err(error) => (json_command(), format!("{error:#}")),
-        },
-        Err(error) => {
-            let command = json_command();
-            if !error.use_stderr() || command.is_none() {
-                error.exit();
-            }
-            (command, error.to_string())
-        }
-    };
-    if let Some(command) = command {
+fn json_error(error: &str) {
+    if let Some(command) = json_command() {
         println!(
             "{}",
             serde_json::json!({"ok": false, "command": command, "error": error})
         );
-    } else {
-        eprintln!("error: {error}");
     }
-    ExitCode::from(2)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        if error.use_stderr() {
+            json_error(&error.to_string());
+        }
+        error.exit()
+    });
+    match run(cli) {
+        Ok(code) => code,
+        Err(error) => {
+            json_error(&format!("{error:#}"));
+            eprintln!("error: {error:#}");
+            ExitCode::from(2)
+        }
+    }
 }

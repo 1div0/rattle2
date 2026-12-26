@@ -479,10 +479,8 @@ pub enum Error {
     },
     /// Two crates have this name, or two have a package of this name.
     Same(String, [String; 2]),
-    /// This crate uses one that isn't there.
-    NoDep(String, String),
-    /// A missing dependency with the manifest's candidate names for a hint.
-    NoDepHint(String, String, Vec<String>),
+    /// This crate uses one that isn't there. Those that there are come with it.
+    NoDep(String, String, Vec<String>),
     /// This crate uses itself, through these.
     Cycle(Vec<String>),
     /// This crate has a stand-in for one that it doesn't use.
@@ -522,13 +520,10 @@ impl fmt::Display for Error {
                 write!(f, "two crates that `{program}` needs are named `{name}`")
             }
             Error::Same(name, [a, b]) => write!(f, "`{a}` and `{b}` are both `{name}`"),
-            Error::NoDep(it, dep) => {
-                write!(f, "`{it}` uses `{dep}`, which has no snek.toml")
-            }
-            Error::NoDepHint(it, dep, known) => {
+            Error::NoDep(it, dep, known) => {
                 write!(
                     f,
-                    "`{it}` uses `{dep}`, which has no snek.toml{} (run `snek status` to list all crates)",
+                    "`{it}` uses `{dep}`, which has no snek.toml{}",
                     suggestion(known, dep)
                 )
             }
@@ -587,7 +582,7 @@ impl fmt::Display for Error {
             Error::NoPin(it, known) => {
                 write!(
                     f,
-                    "no pin is named `{it}`{} (run `snek pins` to list all pins)",
+                    "no pin is named `{it}`{} (check the [upstream.*.pins] tables in the root snek.toml)",
                     suggestion(known, it)
                 )
             }
@@ -598,18 +593,23 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 fn suggestion(known: &[String], wanted: &str) -> String {
-    let found = names::suggestions(known.iter().map(String::as_str), wanted);
+    let names = known.iter().cloned().collect();
+    let near = names::near(&names, wanted);
+    if !near.is_close {
+        return String::new();
+    }
+    // A shared prefix works for --only, but a manifest needs the whole name.
+    let found: Vec<_> = near
+        .prefixes
+        .iter()
+        .filter(|it| names.contains(*it))
+        .take(5)
+        .map(|it| format!("`{it}`"))
+        .collect();
     if found.is_empty() {
         String::new()
     } else {
-        format!(
-            "; did you mean {}?",
-            found
-                .iter()
-                .map(|it| format!("`{it}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+        format!("; did you mean {}?", found.join(", "))
     }
 }
 
@@ -964,7 +964,7 @@ impl Manifest {
             for dep in entry.into_iter().flat_map(|it| &it.deps).chain(extra) {
                 if !all.crates.contains_key(dep) {
                     let known = all.crates.keys().cloned().collect();
-                    return Err(Error::NoDepHint(folder.to_owned(), dep.clone(), known));
+                    return Err(Error::NoDep(folder.to_owned(), dep.clone(), known));
                 }
                 visit(all, is_deep, &[], dep, open, found)?;
             }
