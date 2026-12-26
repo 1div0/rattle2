@@ -18,7 +18,7 @@ The 2026-12-26 spike showed `rattle_ir::pkg::program` (1.21s) and `rattle_lower:
   - Add an `emit_units(count: usize)` (or partitioned module emission) API in [`mir2llvm`](/mir2llvm) that deterministically partitions a `MonoProgram`'s functions across `N` `.ll` modules (sharing external declarations for cross-CGU calls, statics, and thread-locals; promoting cross-CGU-referenced internal symbols to `hidden` external linkage), then compiles all `N` `.ll` files to `.o` in parallel via `clang`/`llc` and links with `ld.lld`.
   - Keep single-module `mir2llvm::translate` unchanged for ordinary FFI libraries and `mir2llvm-tv`.
 - **Verification (proven vs tested):**
-  - **Proven:** nothing new. **Tested only:** add an integration test in [`mir2llvm/tests`](/mir2llvm/tests) compiling a multi-CGU (`N = 4`) Rattle program that calls a small Rust `staticlib` through `rattle_shim_*` (`Box<T>` opaque handles, `&str`/`&[u8]` slices, scalars, drops), verifying identical output to single-CGU emission on both `x86_64-linux` and `aarch64-linux`, plus a scale test confirming `N = 64` CGUs lowers and compiles cleanly with bounded memory.
+  - **Proven:** nothing new. **Tested only:** add an integration test in [`mir2llvm/tests`](/mir2llvm/tests) compiling a multi-CGU (`N = 4`) Rattle program that calls a small Rust `staticlib` through `rattle_shim_*` (`Box<T>` opaque handles, `&str`/`&[u8]` slices, scalars, drops), verifying identical output to single-CGU emission on both `x86_64-linux` and `aarch64-linux` (real 208k-function scale is verified directly on `compiler/cli/rattle` in [`arm64-rattle-build-and-parity.md`](/quest/m19/arm64-rattle-build-and-parity.md), without a synthetic `N = 64` CGU test).
 
 ## Related
 
