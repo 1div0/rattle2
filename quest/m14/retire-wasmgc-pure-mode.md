@@ -4,7 +4,7 @@
 
 Make hybrid split-memory WasmGC the single compilation mode of [`mir2wasmgc`](/mir2wasmgc/Cargo.toml) by deleting the dead pure-WasmGC mode (`Options::is_pure`, `Emitter::is_hybrid`, `host::arrays()`, and pure-only branches across the backend) and collapsing the 4-way `KINDS` test matrix in [`mir2wasmgc/tests/run/mod.rs`](/mir2wasmgc/tests/run/mod.rs) down to the single shipping hybrid-optimized mode (keeping a focused differential unit test for [`mir2wasmgc/src/drops.rs`](/mir2wasmgc/src/drops.rs)).
 
-Non-goals: removing `[js]` from [`rattle/collections/snek.toml`](/rattle/collections/snek.toml) (needed for `calls.txt` without a `generated/` crate), modifying linear-memory region ABI or `RegionPool` (owned by [`wasmgc-zero-copy-diagnostics.md`](/quest/m14/wasmgc-zero-copy-diagnostics.md) and [`wasmgc-region-stride-and-abi-contract.md`](/quest/m14/wasmgc-region-stride-and-abi-contract.md)), or changing `slab`'s export facade.
+Non-goals: removing `[js]` from [`rattle/collections/snek.toml`](/rattle/collections/snek.toml) (needed for `calls.txt` without a `generated/` crate), modifying linear-memory region ABI or `RegionPool` (owned by [`wasmgc-zero-copy-diagnostics.md`](/quest/m14/wasmgc-zero-copy-diagnostics.md)), or changing `slab`'s export facade.
 
 Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its JS/WasmGC harness are **tested** only against Rattle's interpreter.
 
