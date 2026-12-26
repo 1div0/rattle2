@@ -4,7 +4,7 @@ mod Open {𝓁} where
 from Prim.Native.Nat use ℕ
 from Rattle.kuic_keys.specs use Advanced, Counts, Follows, IsOpened, Keys, Numbers, Of, OnData, OpensWith, Opens, Stays, Tells, bit, one_more, tries
 from Rattle.kuic_keys.types use open-Opened as Opened, open-Refused as Refused
-from Rattle.kuic_packet.specs use Shows, number_of, phase_of, space_of
+from Rattle.kuic_packet.specs use Shows, number_of, phase_of, zero_rtt, space_of
 from Rattle.kuic_packet.types use SpaceId
 from Rattle.kuic_packets_in.specs.Numbers use Accepts, At, highest
 from Rattle.kuic_packets_in.specs.Shown use Refuses, Shown, Turns
@@ -75,7 +75,7 @@ mod _ {C O : Type 0} (opens : O → ℕ → ℕ → ℕ → List ℕ → Option 
        subst (λ number. At old.path.spaces new.path.spaces (space_of it.header) (Accepts number)) (sym number) there)
 
   by_peer : (old : State C O) (it : Shown) (high : Option ℕ) (number : ℕ) → high ≡ highest old.path.spaces (space_of it.header) → Numbers it.header high number
-      → IsOpened (tries opens reading.context.path.field-0 number it.header_len it.bytes) (Of old.keys (space_of it.header) (phase_of it.header))
+      → IsOpened (tries opens reading.context.path.field-0 number it.header_len it.bytes) (Of old.keys (space_of it.header) (zero_rtt it.header) (phase_of it.header))
       → (number len : ℕ) × Read opens reading arrived old it number len
   by_peer old it high number is names (key, of, opened) =
       let (len, by) = some_len (tries opens reading.context.path.field-0 number it.header_len it.bytes key) opened in

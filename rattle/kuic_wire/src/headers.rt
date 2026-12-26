@@ -95,6 +95,11 @@ fn note_protected(log: &mut Vec<u64>, header: &Protected) {
             log.push(*token_len as u64);
             log.push(*len);
         }
+        Protected::ZeroRtt { dst_cid, src_cid, len, version } => {
+            log.push(5);
+            note_ids(log, *dst_cid, *src_cid, *version);
+            log.push(*len);
+        }
         Protected::Handshake { dst_cid, src_cid, len, version } => {
             log.push(1);
             note_ids(log, *dst_cid, *src_cid, *version);
@@ -134,6 +139,10 @@ fn note_header(log: &mut Vec<u64>, header: &Header) {
     match header {
         Header::Initial { dst_cid, src_cid, version, .. } => {
             log.push(0);
+            note_ids(log, *dst_cid, *src_cid, *version);
+        }
+        Header::ZeroRtt { dst_cid, src_cid, version, .. } => {
+            log.push(5);
             note_ids(log, *dst_cid, *src_cid, *version);
         }
         Header::Handshake { dst_cid, src_cid, version, .. } => {

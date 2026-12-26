@@ -26,6 +26,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
     {
         let keys = session.initial_keys(cid, self.side);
         self.ring.install(SpaceId::Initial, keys, session);
+        if let Some(keys) = session.zero_rtt_keys() {
+            self.ring.install_zero_rtt(keys);
+        }
     }
 
     /// Queues what TLS says next, and installs the keys that it gives.

@@ -43,6 +43,8 @@ impl CidParser for FixedLength {
 pub enum Protected {
     /// The token is at `token_at` in the packet. `len` counts the packet number and all after it.
     Initial { dst_cid: ConnectionId, src_cid: ConnectionId, token_at: usize, token_len: usize, len: u64, version: u32 },
+    /// A 0-RTT packet. Its packet number and payload use the early-data keys.
+    ZeroRtt { dst_cid: ConnectionId, src_cid: ConnectionId, len: u64, version: u32 },
     Handshake { dst_cid: ConnectionId, src_cid: ConnectionId, len: u64, version: u32 },
     Retry { dst_cid: ConnectionId, src_cid: ConnectionId, version: u32 },
     Short { spin: bool, dst_cid: ConnectionId },
@@ -53,6 +55,7 @@ impl Protected {
     pub fn dst_cid(&self) -> ConnectionId {
         match self {
             Protected::Initial { dst_cid, .. }
+            | Protected::ZeroRtt { dst_cid, .. }
             | Protected::Handshake { dst_cid, .. }
             | Protected::Retry { dst_cid, .. }
             | Protected::Short { dst_cid, .. }
@@ -68,10 +71,17 @@ impl Protected {
     {
         match self {
             Protected::Initial { .. } => Some(SpaceId::Initial),
+            Protected::ZeroRtt { .. } => Some(SpaceId::Data),
             Protected::Handshake { .. } => Some(SpaceId::Handshake),
             Protected::Short { .. } => Some(SpaceId::Data),
             Protected::Retry { .. } | Protected::VersionNegotiate { .. } => None,
         }
+    }
+
+    pub fn is_zero_rtt(&self) -> bool
+        ensures { result ≡ specs.protected_early self.now }
+    {
+        matches!(self, Protected::ZeroRtt { .. })
     }
 
     pub fn has_long_header(&self) -> bool {
@@ -83,7 +93,7 @@ impl Protected {
 #[derive(Copy, Clone)]
 pub struct PartialDecode {
     header: Protected,
-    /// Where the packet starts in the datagram. Before it are 0-RTT packets, which are dropped unread.
+    /// Where the packet starts in the datagram.
     start: usize,
     /// How many bytes it has.
     len: usize,
@@ -95,39 +105,27 @@ pub struct PartialDecode {
 
 /// What one header gave.
 struct Read {
-    /// None for a 0-RTT packet, all of which was read.
-    header: Option<Protected>,
+    header: Protected,
     /// How many bytes were read.
     read: usize,
 }
 
 impl PartialDecode {
-    /// Reads the first packet of a datagram that isn't 0-RTT.
+    /// Reads one packet, leaving any coalesced packets for the next call.
     pub fn new<P: CidParser>(datagram: &[u8], parser: &P, grease_quic_bit: bool) -> Result<PartialDecode, PacketError>
         ensures { (it : _) → result ≡ Ok it → (it.start + it.len ≤ length datagram.now) × (0 < it.len) }
     {
-        let mut start = 0;
-        'packets: loop {
-            let packet = &datagram[start..];
-            let Read { header, read } = read_header(packet, parser, grease_quic_bit)?;
-            let Some(header) = header else {
-                start += read;
-                if start == datagram.len() {
-                    return Err(PacketError::ZeroRtt);
+        let Read { header, read } = read_header(datagram, parser, grease_quic_bit)?;
+        let len = match header {
+            Protected::Initial { len, .. } | Protected::ZeroRtt { len, .. } | Protected::Handshake { len, .. } => {
+                if len > (datagram.len() - read) as u64 {
+                    return Err(PacketError::InvalidHeader("packet too short to contain payload length"));
                 }
-                continue 'packets;
-            };
-            let len = match header {
-                Protected::Initial { len, .. } | Protected::Handshake { len, .. } => {
-                    if len > (packet.len() - read) as u64 {
-                        return Err(PacketError::InvalidHeader("packet too short to contain payload length"));
-                    }
-                    read + len as usize
-                }
-                _ => packet.len(),
-            };
-            return Ok(PartialDecode { header, start, len, read });
-        }
+                read + len as usize
+            }
+            _ => datagram.len(),
+        };
+        Ok(PartialDecode { header, start: 0, len, read })
     }
 
     pub fn header(&self) -> Protected
@@ -166,6 +164,10 @@ impl PartialDecode {
             Protected::Initial { dst_cid, src_cid, token_at, token_len, version, .. } => {
                 let (_, number, header_len) = show(packet, self.read, key)?;
                 (Header::Initial { dst_cid, src_cid, token_at, token_len, number, version }, header_len)
+            }
+            Protected::ZeroRtt { dst_cid, src_cid, version, .. } => {
+                let (_, number, header_len) = show(packet, self.read, key)?;
+                (Header::ZeroRtt { dst_cid, src_cid, number, version }, header_len)
             }
             Protected::Handshake { dst_cid, src_cid, version, .. } => {
                 let (_, number, header_len) = show(packet, self.read, key)?;
@@ -263,8 +265,8 @@ pub struct Long {
 pub enum Kind {
     /// `len` counts the packet number and all after it.
     Initial { token: Span, len: u64 },
-    /// It isn't supported, so all of it was read.
-    ZeroRtt,
+    /// 0-RTT uses the application packet-number space with a long header.
+    ZeroRtt { len: u64 },
     Handshake { len: u64 },
     Retry,
     VersionNegotiate { random: u8 },
@@ -334,13 +336,7 @@ fn read_kind(buf: &mut Reader<'_>, size: usize, first: u8) -> Result<Kind, Packe
             };
             Ok(Kind::Initial { token, len: get_var(buf)? })
         }
-        1 => {
-            let len = get_var(buf)?;
-            match take(buf, len) {
-                Ok(_) => Ok(Kind::ZeroRtt),
-                Err(_) => Err(PacketError::InvalidHeader("packet too short to contain payload length")),
-            }
-        }
+        1 => Ok(Kind::ZeroRtt { len: get_var(buf)? }),
         2 => Ok(Kind::Handshake { len: get_var(buf)? }),
         _ => Ok(Kind::Retry),
     }
@@ -349,14 +345,14 @@ fn read_kind(buf: &mut Reader<'_>, size: usize, first: u8) -> Result<Kind, Packe
 /// Reads a header up to the packet's number.
 fn read_header<P: CidParser>(packet: &[u8], parser: &P, grease_quic_bit: bool) -> Result<Read, PacketError>
     ensures {
-        (it : _) → result ≡ Ok it → (0 < it.read) × (it.read ≤ length packet.now) × (specs.read_token_end it.header ≤ it.read)
+        (it : _) → result ≡ Ok it → (0 < it.read) × (it.read ≤ length packet.now) × (specs.token_end it.header ≤ it.read)
     }
 {
     let it = match read_layout(packet, grease_quic_bit)? {
         Layout::Short { spin } => {
             let mut buf = Reader::new(&packet[1..]);
             let dst_cid = parser.parse(&mut buf)?;
-            return Ok(Read { header: Some(Protected::Short { spin, dst_cid }), read: packet.len() - buf.remaining() });
+            return Ok(Read { header: Protected::Short { spin, dst_cid }, read: packet.len() - buf.remaining() });
         }
         Layout::Long(it) => it,
     };
@@ -365,12 +361,14 @@ fn read_header<P: CidParser>(packet: &[u8], parser: &P, grease_quic_bit: bool) -
     let src_cid = ConnectionId::new(&packet[it.src_cid.at..it.src_cid.at + it.src_cid.len]);
     let header = match it.kind {
         Kind::Initial { token, len } => {
-            Some(Protected::Initial { dst_cid, src_cid, token_at: token.at, token_len: token.len, len, version })
+            Protected::Initial { dst_cid, src_cid, token_at: token.at, token_len: token.len, len, version }
         }
-        Kind::ZeroRtt => None,
-        Kind::Handshake { len } => Some(Protected::Handshake { dst_cid, src_cid, len, version }),
-        Kind::Retry => Some(Protected::Retry { dst_cid, src_cid, version }),
-        Kind::VersionNegotiate { random } => Some(Protected::VersionNegotiate { random, dst_cid, src_cid }),
+        Kind::ZeroRtt { len } => {
+            Protected::ZeroRtt { dst_cid, src_cid, len, version }
+        }
+        Kind::Handshake { len } => Protected::Handshake { dst_cid, src_cid, len, version },
+        Kind::Retry => Protected::Retry { dst_cid, src_cid, version },
+        Kind::VersionNegotiate { random } => Protected::VersionNegotiate { random, dst_cid, src_cid },
         Kind::Unsupported => return Err(PacketError::UnsupportedVersion { src_cid, dst_cid, version }),
     };
     Ok(Read { header, read: it.read })

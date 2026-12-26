@@ -4,8 +4,8 @@ mod Open {𝓁} where
 from Prim.Native.Nat use ℕ
 from Rattle.kio.types use clock-Instant
 from Rattle.kuic_fields.types use stream-Side as Side
-from Rattle.kuic_keys.specs use Advanced, Fails, Hidden, IsOpened, Keys, Numbers, Of, OnData, Opens, SameHandshake, Stays, bit, level, one_more, tries
-from Rattle.kuic_packet.specs use Shows, needs, number_of, phase_of, space_of, token_of
+from Rattle.kuic_keys.specs use Advanced, Fails, Hidden, IsOpened, Keys, Numbers, Of, OnData, Opens, SameHandshake, Stays, bit, receiving, one_more, tries
+from Rattle.kuic_packet.specs use Shows, needs, number_of, phase_of, zero_rtt, space_of, token_of
 from Rattle.kuic_packet.types use SpaceId, decode-Packet as Packet, encode-Header as Header
 from Rattle.kuic_packets_in.specs.Contents use unread
 from Rattle.kuic_packets_in.specs.Frames use is_client, some
@@ -61,13 +61,13 @@ mod _ {C O : Type 0} (opens : O → ℕ → ℕ → ℕ → List ℕ → Option 
   abbrev pub Read : State C O → Shown → (number len : ℕ) → Type 0
   Read old it number len =
       Names old it number
-      × Opens (tries opens reading.context.path.field-0 number it.header_len it.bytes) (Of old.keys (space_of it.header) (phase_of it.header)) len
+      × Opens (tries opens reading.context.path.field-0 number it.header_len it.bytes) (Of old.keys (space_of it.header) (zero_rtt it.header) (phase_of it.header)) len
 
   -- The key that it has to be of doesn't open it.
   abbrev pub Forged : State C O → Shown → Type 0
   Forged old it =
       (number : ℕ) × Names old it number
-      × Fails (tries opens reading.context.path.field-0 number it.header_len it.bytes) old.keys (space_of it.header) (phase_of it.header)
+      × Fails (tries opens reading.context.path.field-0 number it.header_len it.bytes) old.keys (space_of it.header) (zero_rtt it.header) (phase_of it.header)
 
   -- ---- What it changes
 
@@ -114,7 +114,7 @@ mod _ {C O : Type 0} (opens : O → ℕ → ℕ → ℕ → List ℕ → Option 
   Judged old new it (Step.Dropped Why.Token) = (new ≡ old) × in_handshake_of Side.Server reading × (space_of it.header ≡ SpaceId.Initial)
       × (token_of it.header it.bytes ≢ reading.token.now)
   Judged old new it (Step.Dropped Why.Unreadable) =
-      (new ≡ old) × ((numbers_at old.path.spaces (space_of it.header) ≡ None) ⊎ (level old.keys (space_of it.header) ≡ None))
+      (new ≡ old) × ((numbers_at old.path.spaces (space_of it.header) ≡ None) ⊎ (receiving old.keys (space_of it.header) (zero_rtt it.header) ≡ None))
   Judged old new it (Step.Dropped Why.Forged) =
       (new ≡ record old { keys = record old.keys { failures = one_more old.keys.failures } }) × (new.keys.failures ≤ old.keys.most_failures) × Forged old it
   Judged old new it (Step.Dropped Why.Repeated) =

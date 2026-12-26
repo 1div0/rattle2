@@ -4,7 +4,7 @@
 from Rattle.kuic_keys.types use open-EndPacket as EndPacket, open-Opened as Opened, open-OtherPhase as OtherPhase, open-Refused as Refused, open-Unprotected as Unprotected, phases-Mark as Mark
 from Rattle.kuic_fields.types use id-PathId as PathId
 from Rattle.kuic_packet.specs.Nonces use next
-from Rattle.kuic_packet.specs.Headers use Shows, StandsFor, needs, number_of, phase_of, space_of
+from Rattle.kuic_packet.specs.Headers use Shows, StandsFor, needs, number_of, phase_of, protected_early, space_of, zero_rtt
 from Rattle.kuic_packet.types use SpaceId, decode-PartialDecode as PartialDecode, encode-Header as Header
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤,
@@ -41,6 +41,7 @@ pub record Phases (O : Type 0) : Type 0 where
 pub record Keys (O : Type 0) : Type 0 where
   pub initial : Option (Level O)
   pub handshake : Option (Level O)
+  pub zero_rtt : Option (Level O)
   pub one_rtt : Option (Phases O)
   pub confirmed : Bool
   pub failures : ℕ
@@ -59,7 +60,12 @@ data_level None = None
 abbrev pub level : {O : Type 0} → Keys O → SpaceId → Option (Level O)
 level keys SpaceId.Initial = keys.initial
 level keys SpaceId.Handshake = keys.handshake
-level keys SpaceId.Data = data_level keys.one_rtt
+level keys SpaceId.Data = elim keys.one_rtt [ Some it ↦ Some it.level | None ↦ keys.zero_rtt ]
+
+-- Receiving must never try a 1-RTT key on an early packet (or vice versa).
+abbrev pub receiving : {O : Type 0} → Keys O → SpaceId → Bool → Option (Level O)
+receiving keys SpaceId.Data early = cond early keys.zero_rtt (data_level keys.one_rtt)
+receiving keys space _ = level keys space
 
 abbrev pub sent_at : {O : Type 0} → Option (Level O) → List (ℕ × ℕ)
 sent_at (Some it) = it.sent
@@ -142,7 +148,7 @@ Follows opens old new path header_len packet (Err _) = new ≡ old
 -- ---- All keys
 
 abbrev pub SameHandshake : {O : Type 0} → (old new : Keys O) → Type 0
-SameHandshake old new = (new.initial ≡ old.initial) × (new.handshake ≡ old.handshake) × (new.confirmed ≡ old.confirmed)
+SameHandshake old new = (new.initial ≡ old.initial) × (new.handshake ≡ old.handshake) × (new.confirmed ≡ old.confirmed) × (new.zero_rtt ≡ old.zero_rtt)
 
 abbrev pub OnData : {O : Type 0} → ((old new : Phases O) → Type 0) → (old new : Option (Phases O)) → Type 0
 OnData Holds (Some old) (Some new) = Holds old new
@@ -200,7 +206,7 @@ Counts old new result = Counted old new result × (new.most_failures ≡ old.mos
 -- Why the header of a packet can't be shown: its level has no keys, or it's too short for them.
 abbrev pub Hidden : {O : Type 0} → Keys O → PartialDecode → (len : ℕ) → Type 0
 Hidden keys partial len = elim (needs partial.header) [
-    Some space ↦ elim (level keys space) [ Some level ↦ len < partial.read + 4 + level.looks | None ↦ ⊤ ]
+    Some space ↦ elim (receiving keys space (protected_early partial.header)) [ Some level ↦ len < partial.read + 4 + level.looks | None ↦ ⊤ ]
     | None ↦ ⊥
   ]
 
@@ -224,10 +230,11 @@ abbrev pub OfData : {O : Type 0} → Option (Phases O) → (phase : Bool) → O 
 OfData (Some it) phase key = OfPhase it phase key
 OfData None phase key = ⊥
 
-abbrev pub Of : {O : Type 0} → Keys O → SpaceId → (phase : Bool) → O → Type 0
-Of keys SpaceId.Initial phase key = OfLevel keys.initial key
-Of keys SpaceId.Handshake phase key = OfLevel keys.handshake key
-Of keys SpaceId.Data phase key = OfData keys.one_rtt phase key
+abbrev pub Of : {O : Type 0} → Keys O → SpaceId → (early phase : Bool) → O → Type 0
+Of keys SpaceId.Initial _ phase key = OfLevel keys.initial key
+Of keys SpaceId.Handshake _ phase key = OfLevel keys.handshake key
+Of keys SpaceId.Data true _ key = OfLevel keys.zero_rtt key
+Of keys SpaceId.Data false phase key = OfData keys.one_rtt phase key
 
 -- What a key makes of a packet: how many bytes there are, or none if it isn't of that key.
 abbrev pub Tries : (O : Type 0) → Type 0
@@ -252,10 +259,11 @@ abbrev pub FailsData : {O : Type 0} → Tries O → Option (Phases O) → (phase
 FailsData try (Some it) phase = FailsPhase try it phase
 FailsData try None phase = ⊥
 
-abbrev pub Fails : {O : Type 0} → Tries O → Keys O → SpaceId → (phase : Bool) → Type 0
-Fails try keys SpaceId.Initial phase = FailsLevel try keys.initial
-Fails try keys SpaceId.Handshake phase = FailsLevel try keys.handshake
-Fails try keys SpaceId.Data phase = FailsData try keys.one_rtt phase
+abbrev pub Fails : {O : Type 0} → Tries O → Keys O → SpaceId → (early phase : Bool) → Type 0
+Fails try keys SpaceId.Initial _ phase = FailsLevel try keys.initial
+Fails try keys SpaceId.Handshake _ phase = FailsLevel try keys.handshake
+Fails try keys SpaceId.Data true _ = FailsLevel try keys.zero_rtt
+Fails try keys SpaceId.Data false phase = FailsData try keys.one_rtt phase
 
 -- One of these keys opens it, and to this many bytes.
 abbrev pub Opens : {O : Type 0} → Tries O → (Has : O → Type 0) → (len : ℕ) → Type 0
@@ -285,7 +293,7 @@ Numbers header highest number =
 
 -- Why a packet isn't read, when no key was tried.
 abbrev pub Untried : {O : Type 0} → Keys O → Header → (IsForged : Type 0) → Result Opened Refused → Type 0
-Untried keys header IsForged (Err Refused.NoKeys) = level keys (space_of header) ≡ None
+Untried keys header IsForged (Err Refused.NoKeys) = receiving keys (space_of header) (zero_rtt header) ≡ None
 Untried keys header IsForged (Err Refused.Unprotected) = number_of header ≡ None
 Untried keys header IsForged (Err Refused.Exhausted) = keys.failures ≤ keys.most_failures → IsForged
 Untried keys header IsForged _ = Unit {0}
@@ -294,9 +302,9 @@ abbrev pub Tells : {O : Type 0} → (opens : O → ℕ → ℕ → ℕ → List 
     (packet : List ℕ) → Result Opened Refused → Type 0
 Tells opens keys header path highest header_len packet result =
     (number : ℕ) × Numbers header highest number
-    × Judges (tries opens path number header_len packet) (Of keys (space_of header) (phase_of header))
-      (Fails (tries opens path number header_len packet) keys (space_of header) (phase_of header)) number result
-    × Untried keys header (Fails (tries opens path number header_len packet) keys (space_of header) (phase_of header)) result
+    × Judges (tries opens path number header_len packet) (Of keys (space_of header) (zero_rtt header) (phase_of header))
+      (Fails (tries opens path number header_len packet) keys (space_of header) (zero_rtt header) (phase_of header)) number result
+    × Untried keys header (Fails (tries opens path number header_len packet) keys (space_of header) (zero_rtt header) (phase_of header)) result
 
 -- Whether a packet may be the first of a path: one of the 1-RTT keys opens it, with the number that its header stands for.
 abbrev pub Admits : {O : Type 0} → (opens : O → ℕ → ℕ → ℕ → List ℕ → Option ℕ) (keys : Keys O) → Header → (path : ℕ) (header_len : ℕ) (packet : List ℕ) → Type 0

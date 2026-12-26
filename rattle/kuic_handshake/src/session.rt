@@ -15,6 +15,14 @@ pub trait Session<H, S: PacketKey, O>: NextKeys<S, O> {
     fn initial_keys(&mut self, dst_cid: &ConnectionId, side: Side) -> LevelKeys<H, S, O>
         ensures { S-PacketKey.sent result.packet.seal ≡ [] };
 
+    /// Keys derived from a resumable TLS ticket. `None` means this provider has no ticket or deliberately refuses early data.
+    fn zero_rtt_keys(&mut self) -> Option<LevelKeys<H, S, O>>
+        ensures { elim result [ Some it ↦ S-PacketKey.sent it.packet.seal ≡ [] | None ↦ ⊤ ] }
+    { None }
+
+    /// Whether the peer accepted the early flight. Providers return `None` until TLS has made the decision.
+    fn early_data_accepted(&self) -> Option<bool> { None }
+
     /// Takes what came of the peer's TLS at a level, in order. Says whether it's known since this call what was negotiated.
     fn read(&mut self, space: SpaceId, bytes: &[u8]) -> Result<bool, TransportError>;
 
