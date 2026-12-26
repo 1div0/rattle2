@@ -165,17 +165,17 @@ fn waits_for_a_start(engine: &mut Engine, track: Id, checks: &mut Checks) {
     checks.that(put(engine, track, 0, 1));
     let newest = come(engine, track, 0, live(Some(0), None));
     let further = come(engine, track, 0, live(Some(3), None));
-    checks.that(reads(engine, newest) == []);
+    checks.that(reads(engine, newest).is_empty());
     checks.that(put(engine, track, 5, 1));
-    checks.that(reads(engine, newest) == []);
+    checks.that(reads(engine, newest).is_empty());
     wakes(engine);
     engine.start_live(track, 0, u64::MAX, 5, false);
     checks.that(wakes(engine));
     checks.that(reads(engine, newest) == [5]);
     // That says nothing of one that goes back further.
-    checks.that(reads(engine, further) == []);
+    checks.that(reads(engine, further).is_empty());
     engine.start_live(track, 3, u64::MAX, 4, false);
-    checks.that(reads(engine, further) == []);
+    checks.that(reads(engine, further).is_empty());
     checks.that(put(engine, track, 4, 1));
     checks.that(reads(engine, further) == [4, 5]);
 }
@@ -195,7 +195,7 @@ fn keeps_its_place(engine: &mut Engine, track: Id, checks: &mut Checks) {
     checks.that(reads(engine, reader) == [0, 1, 2, RANGE]);
     // Another distance is, and then the source has to say so again.
     ask(engine, it, live(Some(3), None));
-    checks.that(reads(engine, reader) == []);
+    checks.that(reads(engine, reader).is_empty());
 }
 
 /// Nobody who asks brings back a group that the publisher never makes, but one that was only given up.
@@ -233,8 +233,8 @@ fn too_old_for_some(engine: &mut Engine, track: Id, checks: &mut Checks) {
     engine.give_up_for(track, 1, 3, 4);
     checks.that(wakes(engine));
     checks.that(reads(engine, hasty) == [3]);
-    checks.that(reads(engine, patient) == []);
-    checks.that(reads(engine, bounded) == []);
+    checks.that(reads(engine, patient).is_empty());
+    checks.that(reads(engine, bounded).is_empty());
     checks.that(matches!(engine.missing(track, 0), Some(it) if it.first == 1 && it.last == 2 && it.stale == Some(4)));
     // Less than that takes nothing back.
     engine.give_up_for(track, 1, 3, 2);
@@ -251,13 +251,13 @@ fn ends(engine: &mut Engine, track: Id, checks: &mut Checks) {
     checks.that(put(engine, track, 0, 1) && put(engine, track, 2, 1));
     let reader = come(engine, track, 0, ALL);
     let past = come(engine, track, 7, ALL);
-    checks.that(reads(engine, reader) == [0] && reads(engine, past) == []);
+    checks.that(reads(engine, reader) == [0] && reads(engine, past).is_empty());
     wakes(engine);
     engine.pass(track, 5);
     engine.close_tail(track);
     checks.that(wakes(engine));
     checks.that(reads(engine, past) == [FINISHED]);
-    checks.that(reads(engine, reader) == []);
+    checks.that(reads(engine, reader).is_empty());
     checks.that(!put(engine, track, 7, 1));
     checks.that(put(engine, track, 1, 1));
     checks.that(reads(engine, reader) == [1, 2]);
@@ -279,7 +279,7 @@ fn brings_nothing_back(engine: &mut Engine, track: Id, checks: &mut Checks) {
     let Some(it) = reader else { return checks.that(false) };
     ask(engine, it, Range { priority: 9, ..live(Some(0), None) });
     checks.that(engine.missing(track, 0).is_none());
-    checks.that(reads(engine, reader) == []);
+    checks.that(reads(engine, reader).is_empty());
     // Who has none of them asks for all.
     come(engine, track, 0, ALL);
     checks.that(is_missing(engine, track, 0));
@@ -306,7 +306,7 @@ fn goes_on(engine: &mut Engine, track: Id, checks: &mut Checks) {
 fn stops_answering(engine: &mut Engine, track: Id, checks: &mut Checks) {
     checks.that(put(engine, track, 0, 1) && put(engine, track, 2, 1));
     let reader = come(engine, track, 0, live(Some(0), None));
-    checks.that(reads(engine, reader) == []);
+    checks.that(reads(engine, reader).is_empty());
     wakes(engine);
     engine.set_answers(track, false);
     checks.that(wakes(engine));
@@ -374,7 +374,7 @@ fn starts_after_the_answer(engine: &mut Engine, track: Id, checks: &mut Checks) 
     let open = come(engine, track, 0, live(Some(0), None));
     // A range that ends at 3 has none from there on, which starts no other one there.
     engine.start_live(track, 0, 3, 3, false);
-    checks.that(reads(engine, open) == []);
+    checks.that(reads(engine, open).is_empty());
 }
 
 // ---- Any script
