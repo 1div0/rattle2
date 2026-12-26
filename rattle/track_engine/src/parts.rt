@@ -150,6 +150,8 @@ pub(crate) struct Track {
     pub listed: bool,
     /// Whether evicted groups can be asked for again.
     pub fills: bool,
+    /// Whether they can by the source that it was opened with, which doesn't say what becomes of each.
+    pub fetches: bool,
     /// Whether the source says of each group that a reader asks for if it comes. Then no time gives one up for all.
     pub answers: bool,
     /// Whether its groups come from a peer, whose frames may touch the next group's start.

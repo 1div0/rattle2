@@ -48,7 +48,7 @@ pub fn script() -> String {
     call!(log, given_groups(3, 1, true));
     call!(log, given_groups(3, 2, false));
     call!(log, late_groups(3, 5));
-    for scene in 0u64..11 {
+    for scene in 0u64..14 {
         call!(log, settled_scene(scene));
     }
     log.into_text()

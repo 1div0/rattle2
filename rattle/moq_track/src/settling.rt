@@ -13,7 +13,7 @@ use track_parts::owed::Moment;
 /// Any script gives this or more if nothing is wrong, and less says which rule was broken.
 pub const WRONG: u64 = 100;
 /// How many scenes there are.
-pub const SCENES: u64 = 11;
+pub const SCENES: u64 = 14;
 
 /// What `reads` puts after the keys.
 const FINISHED: u64 = 1000;
@@ -155,7 +155,10 @@ fn scene(engine: &mut Engine, track: Id, number: u64, checks: &mut Checks) {
         7 => stops_answering(engine, track, checks),
         8 => finds_whole_groups(engine, track, checks),
         9 => says_what_they_want(engine, track, checks),
-        _ => starts_after_the_answer(engine, track, checks),
+        10 => starts_after_the_answer(engine, track, checks),
+        11 => is_over_once_nothing_is_late(engine, track, checks),
+        12 => passes_over_an_empty_track(engine, track, checks),
+        _ => passes_what_was_skipped(engine, track, checks),
     }
 }
 
@@ -264,6 +267,69 @@ fn ends(engine: &mut Engine, track: Id, checks: &mut Checks) {
     checks.that(matches!(engine.missing(track, 0), Some(it) if it.first == 3 && it.last == 4));
     engine.skip(track, 3, 5);
     checks.that(reads(engine, reader) == [FINISHED]);
+}
+
+/// The track is from 0 to 2, and 0 and 1 come after that. Whoever serves it on may not take it for over before they did.
+#[total]
+fn is_over_once_nothing_is_late(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    let Some(reader) = engine.open_reader(track, Some(0), u64::MAX, u64::MAX) else { return checks.that(false) };
+    engine.expect(track, 0);
+    checks.that(put(engine, track, 2, 1));
+    engine.close_tail(track);
+    checks.that(engine.is_over(track) == Some(false));
+    checks.that(matches!(engine.wait_any(reader, 1), Step::Wait(_)));
+    wakes(engine);
+    checks.that(put(engine, track, 0, 1));
+    checks.that(wakes(engine) && engine.is_over(track) == Some(false));
+    checks.that(matches!(engine.wait_any(reader, 2), Step::Wait(_)));
+    checks.that(put(engine, track, 1, 1));
+    checks.that(wakes(engine) && engine.is_over(track) == Some(true));
+    checks.that(matches!(engine.wait_any(reader, 3), Step::End(Ended::Finished)));
+    // One that was given up may come again.
+    engine.skip(track, 0, 1);
+    engine.recall(track, 3, 9);
+    checks.that(engine.is_over(track) == Some(true));
+    engine.reopen_tail(track);
+    checks.that(engine.is_over(track) == Some(false) && put(engine, track, 5, 1));
+    engine.close_tail(track);
+    checks.that(engine.is_over(track) == Some(false));
+    // Nobody brings 3 and 4 any more.
+    engine.set_answers(track, false);
+    checks.that(engine.is_over(track) == Some(true) && !put(engine, track, 3, 1));
+}
+
+/// The first group is 9, and the source goes on after that.
+#[total]
+fn passes_over_an_empty_track(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    engine.pass(track, 9);
+    checks.that(engine.lowest(track) == Some(0) && is_missing(engine, track, 0));
+    checks.that(put(engine, track, 9, 1));
+    let Some(other) = engine.open_track(None, 0, true) else { return checks.that(false) };
+    engine.set_answers(other, true);
+    engine.expect(other, 5);
+    engine.pass(other, 9);
+    // Nothing is missing before the first one.
+    checks.that(engine.lowest(other) == Some(5));
+    checks.that(matches!(engine.missing(other, 0), Some(it) if it.first == 5 && it.last == 8));
+    engine.close_track(other);
+}
+
+/// The publisher never makes 2 to 5, and the track goes on at 4. Giving them up as well changes nothing about that.
+#[total]
+fn passes_what_was_skipped(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1));
+    engine.declare_gap(track, 2, 6);
+    engine.pass(track, 4);
+    checks.that(is_missing(engine, track, 1) && !is_missing(engine, track, 2) && !is_missing(engine, track, 5));
+    engine.skip(track, 1, 8);
+    checks.that(matches!(engine.hole(track, 3), Some(it) if it.from == 3 && it.end == 6 && it.is_skip));
+    checks.that(matches!(engine.hole(track, 6), Some(it) if it.from == 6 && it.end == 8 && !it.is_skip));
+    come(engine, track, 0, ALL);
+    checks.that(is_missing(engine, track, 1) && !is_missing(engine, track, 3) && is_missing(engine, track, 6));
+    // The source that the track was opened with has evicted groups, whether another one answers or not.
+    engine.set_answers(track, false);
+    engine.reroute(track);
+    checks.that(!engine.has(track, 3));
 }
 
 /// The room is for a few groups. Those that a reader had already don't come again as it changes its mind of how urgent it is.
@@ -537,7 +603,10 @@ fn play(engine: &mut Engine, track: Id, bytes: &[u8]) -> u64 {
             8 => engine.skip(track, key, end),
             9 => engine.declare_gap(track, key, end),
             10 => engine.give_up_for(track, key, end, op / 16),
-            11 => engine.pass(track, key),
+            11 => {
+                engine.pass(track, key);
+                asks = true;
+            }
             12 => {
                 now = now.saturating_add(more / 32);
                 engine.advance(now);
@@ -575,6 +644,9 @@ fn play(engine: &mut Engine, track: Id, bytes: &[u8]) -> u64 {
     let broken = serve(engine, track, &mut seats, &mut hash);
     if broken != 0 {
         return broken;
+    }
+    if engine.is_over(track) != Some(true) {
+        return 7;
     }
     'left: for it in seats.iter() {
         if !matches!(engine.poll(it.reader, 0), Step::End(_)) {

@@ -250,6 +250,7 @@ impl Engine {
             queued: false,
             listed: false,
             fills,
+            fetches: fills,
             answers: false,
             received: false,
             readers: 0,
@@ -310,6 +311,7 @@ impl Engine {
             queued: _,
             listed: _,
             fills: _,
+            fetches: _,
             answers: _,
             received: _,
             readers: _,
@@ -441,7 +443,7 @@ impl Engine {
         let Some(it) = self.tracks.get_mut(track) else { return };
         // One group that is here came, and isn't lost.
         if end - from > 1 || it.line.get(from).is_none() {
-            it.holes.lose(from, end - 1);
+            it.holes.give_up(from, end - 1);
             it.look_back(&mut self.woken);
         }
     }

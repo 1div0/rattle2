@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.track_parts.crate.given use
+    holes-impl-Holes-give_up-given,
     group-impl-Group-close-given, group-impl-Group-drop_head-given, group-impl-Group-keep-given, group-impl-Group-shed-given, group-move_all-given, owed-due-given,
     owed-settle_all-given, tail-cancel-given, timeline-impl-Timeline-close_gaps-given,
     timeline-impl-Timeline-expire-given, timeline-impl-Timeline-finish-given, timeline-impl-Timeline-fold_old-given, timeline-impl-Timeline-reopen-given,
@@ -16,6 +17,12 @@ abbrev pub owed-settle_all {𝓁} : (generics : _) → owed-settle_all-given {�
 owed-settle_all generics = record {
   owed = λ now. now.woken.old ++ wakers now.owed.old ≡ now.args.woken.old ++ wakers now.args.owed.old;
   owed-measure = λ now. length now.owed;
+}
+
+abbrev pub holes-impl-Holes-give_up {𝓁} : holes-impl-Holes-give_up-given {𝓁, _}
+holes-impl-Holes-give_up = record {
+  runs = λ _. 0 ≤ 0;
+  runs-measure = λ now. now.to + 1 - now.at;
 }
 
 abbrev pub tail-cancel {𝓁} : tail-cancel-given {𝓁, _}

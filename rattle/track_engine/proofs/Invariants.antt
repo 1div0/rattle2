@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.track_engine.crate.given use
-    answers-impl-Engine-give_up_for-given, answers-impl-Engine-revive-given, answers-impl-Engine-whole_from-given,
+    answers-impl-Engine-give_up_for-given, answers-impl-Engine-pass-given, answers-impl-Engine-revive-given, answers-impl-Engine-whole_from-given,
     engine-impl-Engine-end-given, engine-impl-Engine-write-given, moves-impl-Engine-reroute-given,
     outcome-impl-Engine-joins_at-given, outcome-impl-Engine-late_from-given,
     policy-impl-Engine-bill_gaps-given,
@@ -21,6 +21,12 @@ abbrev pub answers-impl-Engine-give_up_for {𝓁} : answers-impl-Engine-give_up_
 answers-impl-Engine-give_up_for = record {
   holes = λ _. 0 ≤ 0;
   holes-measure = λ now. now.end - now.key;
+}
+
+abbrev pub answers-impl-Engine-pass {𝓁} : answers-impl-Engine-pass-given {𝓁, _}
+answers-impl-Engine-pass = record {
+  skips = λ _. 0 ≤ 0;
+  skips-measure = λ now. 2 ^ 64 - now.key;
 }
 
 abbrev pub answers-impl-Engine-revive {𝓁} : answers-impl-Engine-revive-given {𝓁, _}

@@ -66,6 +66,22 @@ fn who_comes_after_the_answer_starts_at_the_newest_group() {
     plays(10);
 }
 
+#[test]
+fn a_track_is_over_once_nothing_is_late() {
+    plays(11);
+}
+
+#[test]
+fn an_empty_track_starts_where_the_source_goes_on() {
+    plays(12);
+}
+
+/// Nor does giving them up as well.
+#[test]
+fn going_on_brings_no_skipped_group_back() {
+    plays(13);
+}
+
 /// Random readers, groups and answers. Nobody gets a group twice, waits for one that is there, or is left waiting once all is
 /// settled. Less than 100 says which rule of `settling.rt` was broken.
 #[test]

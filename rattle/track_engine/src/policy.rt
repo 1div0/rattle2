@@ -256,7 +256,7 @@ impl Engine {
         self.ledger.change(&it.lost_bill, Entry::new(0, FREE, 0));
     }
 
-    /// Bills a track for its gaps. It gives up on the oldest if there is no room for them, or if there are too many.
+    /// Bills a track for its gaps, which changed. It gives up on the oldest if there is no room for them, or if there are too many.
     #[total]
     pub(crate) fn bill_gaps(&mut self, track: Id) {
         let Some(it) = self.tracks.get_mut(track) else { return };
@@ -266,12 +266,14 @@ impl Engine {
             let before = self.ledger.entry(&it.gaps_bill).bytes;
             if self.ledger.change(&it.gaps_bill, Entry::new(bytes, FREE, 0)) {
                 it.written = it.written.saturating_add(bytes.saturating_sub(before));
+                it.line.settle(&mut self.woken);
                 return;
             }
             if !it.line.pop_gap(&mut self.woken) {
                 break;
             }
         }
+        it.line.settle(&mut self.woken);
         self.ledger.change(&it.gaps_bill, Entry::new(0, FREE, 0));
     }
 

@@ -29,11 +29,16 @@ impl Engine {
         let Some(it) = self.tracks.get_mut(track) else { return };
         let is_new = answers && !it.answers;
         it.answers = answers;
-        it.fills = answers;
+        it.fills = answers || it.fetches;
         it.demand.renew();
         if !answers {
             // Nobody waits any more for what the source would say.
             it.line.wake(&mut self.woken);
+            if !it.line.is_open() {
+                // Nor does anything take a late group of a track that ended.
+                it.line.finish(&mut self.woken);
+                self.bill_gaps(track);
+            }
         }
         self.regrace(track);
         if is_new {
@@ -83,21 +88,36 @@ impl Engine {
         Some(Hole { first: hole.first.max(from), ..hole })
     }
 
-    /// The track goes on at `end`, whatever its source has before. What isn't here of that is late.
+    /// The track goes on at `end`, whatever its source has before. What isn't here of that is late, but for what the publisher
+    /// never makes.
     #[total]
     pub fn pass(&mut self, track: Id, end: u64) {
         let Some(it) = self.tracks.get_mut(track) else { return };
         it.line.pass(end, self.now, &mut self.woken);
+        let mut key = 0;
+        'skips: while key <= end {
+            let Some((first, last)) = it.holes.skipped(key) else { break };
+            let after = last.saturating_add(1);
+            if first > end || after <= first || after <= key {
+                break;
+            }
+            it.line.skip(first, after, &mut self.woken);
+            key = after;
+        }
         it.due.wall = it.due.wall.min(self.now.saturating_add(it.grace));
         self.due = self.due.min(it.due.wall);
         self.bill_gaps(track);
     }
 
-    /// The track ended where it is now. What is late may still come.
+    /// The track ended where it is now. What is late may still come if its source answers, and until then it isn't over.
     #[total]
     pub fn close_tail(&mut self, track: Id) {
         let Some(it) = self.tracks.get_mut(track) else { return };
-        it.line.close(&mut self.woken);
+        if it.answers {
+            it.line.close(&mut self.woken);
+        } else {
+            it.line.finish(&mut self.woken);
+        }
         self.wind_down(track);
     }
 

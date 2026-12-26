@@ -79,11 +79,11 @@ impl Engine {
         self.tracks.get(track)?.holes.after(count)
     }
 
-    /// Whether no more groups come. `None` if the track is gone.
+    /// Whether no more groups come, also no late ones. `None` if the track is gone.
     #[inline]
     #[total]
     pub fn is_over(&self, track: Id) -> Option<bool> {
-        Some(!self.tracks.get(track)?.line.is_open())
+        Some(self.tracks.get(track)?.line.is_over())
     }
 
     /// The lowest group that came, or the one that the publisher said it starts with. `None` if nobody knows yet.

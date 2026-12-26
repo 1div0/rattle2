@@ -230,8 +230,7 @@ impl Engine {
         }
         self.unpark(reader);
         let Some(track) = self.tracks.get_mut(id) else { return Step::End(Ended::Closed) };
-        // Any key that can't be here does, for whatever lands wakes all who wait there.
-        let Some(ticket) = track.line.park(u64::MAX, reader.slot(), waker) else { return Step::End(Ended::Finished) };
+        let Some(ticket) = track.line.park_any(reader.slot(), waker) else { return Step::End(Ended::Finished) };
         track.looks_back = true;
         if let Some(it) = self.readers.get_mut(reader) {
             it.parked = Some(Parked { place: Place::Tail, ticket, waker });

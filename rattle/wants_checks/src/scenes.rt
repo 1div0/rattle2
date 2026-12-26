@@ -243,6 +243,9 @@ fn refuses_what_breaks_the_draft(checks: &mut Checks) {
     checks.that(made(asked.edit(&[want(range(placed(5), None))], &mut met)) == Made::Change(1, 1, 0));
     checks.that(asked.hear(start(0, Some(3))) == Ok(Said::Nothing));
     checks.that(asked.is_started() && asked.look(5).0 && !asked.look(4).0);
+    // Nobody asked for what is before the range, as moq-net has it too.
+    checks.that(matches!(asked.hear(start(1, Some(2))), Ok(Said::Start { from: 5, .. })));
+    checks.that(asked.look(5).0 && !asked.look(4).0 && asked.owed(0) == Some((5, u64::MAX)));
 }
 
 fn reads_each_loss(checks: &mut Checks) {

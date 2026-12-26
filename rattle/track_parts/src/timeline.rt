@@ -78,6 +78,8 @@ pub struct Timeline {
     ahead: Option<(u64, u64)>,
     /// No gap that is gone was woken so often, so whoever waited in one doesn't take another of the same groups for it.
     spent: u64,
+    /// No group comes after those that are here or late. `tail` is only over once no late one can come either, as `settle` says.
+    ends: bool,
     ghost landed: { specs.KeysBelow tail.next groups },
     ghost behind: { specs.GapsBelow tail.next gaps },
     ghost apart: { specs.KeysOutside gaps groups },
@@ -87,7 +89,7 @@ pub struct Timeline {
 impl Timeline {
     #[total]
     pub fn new() -> Timeline {
-        Timeline { groups: BTreeMap::new(), tail: Tail::new(), gaps: VecDeque::new(), first: None, began: 0, origin: 0, newest: 0, oldest: u64::MAX, ahead: None, spent: 0 }
+        Timeline { groups: BTreeMap::new(), tail: Tail::new(), gaps: VecDeque::new(), first: None, began: 0, origin: 0, newest: 0, oldest: u64::MAX, ahead: None, spent: 0, ends: false }
     }
 
     #[inline]
@@ -121,7 +123,14 @@ impl Timeline {
     #[inline]
     #[total]
     pub fn is_open(&self) -> bool {
-        self.tail.is_open()
+        !self.ends
+    }
+
+    /// Whether no group comes any more, also no late one.
+    #[inline]
+    #[total]
+    pub fn is_over(&self) -> bool {
+        !self.tail.is_open()
     }
 
     #[inline]
@@ -203,7 +212,21 @@ impl Timeline {
         Landed::Newest { leaves_gap }
     }
 
-    /// The track goes on at `end`, whatever is there before. What isn't here of that is late.
+    /// The first group that is missing if all before `end` are, if the track isn't there yet.
+    #[total]
+    fn start_before(&self, end: u64) -> u64
+        requires { self.now.tail.next < end }
+        ensures { (self.now.tail.next ≤ result) × (result < end) }
+    {
+        let next = self.tail.next();
+        match self.first {
+            Some(first) if next == 0 && first < end => first,
+            _ => next,
+        }
+    }
+
+    /// The track goes on at `end`, whatever is there before. What isn't here of that is late, from where the track starts if that
+    /// is known.
     #[total]
     pub fn pass(&mut self, end: u64, now: u64, woken: &mut Vec<u64>)
         ensures { self.new.groups ≡ self.old.groups }
@@ -212,22 +235,39 @@ impl Timeline {
         if end <= next {
             return;
         }
+        let start = self.start_before(end);
         if next == 0 {
-            self.first = None;
+            self.first = Some(start);
         }
         self.tail.land(end, woken);
-        if let Some(gap) = Gap::new(next, end - 1, now, None, 0) {
+        if let Some(gap) = Gap::new(start, end - 1, now, None, 0) {
             self.gaps.push_back(gap);
             self.oldest = self.oldest.min(now);
         }
     }
 
-    /// No group comes after those that are here or late. The late ones still may.
+    /// No group comes after those that are here or late. The late ones still may. The caller settles it.
     #[total]
     pub fn close(&mut self, woken: &mut Vec<u64>)
         ensures { (self.new.groups ≡ self.old.groups) × (self.new.gaps ≡ self.old.gaps) }
     {
-        self.tail.finish(woken);
+        self.ends = true;
+        self.tail.wake(woken);
+    }
+
+    /// A track that ended is over once nothing is late, and isn't while something is. To call after its gaps changed.
+    #[total]
+    pub fn settle(&mut self, woken: &mut Vec<u64>)
+        ensures { (self.new.groups ≡ self.old.groups) × (self.new.gaps ≡ self.old.gaps) }
+    {
+        if !self.ends {
+            return;
+        }
+        if !self.gaps.is_empty() {
+            self.tail.reopen();
+        } else if self.tail.is_open() {
+            self.tail.finish(woken);
+        }
     }
 
     /// These may come after all, and whoever waits for one does so since `opened`. They are in order. One that has a group which
@@ -389,6 +429,7 @@ impl Timeline {
     pub fn finish(&mut self, woken: &mut Vec<u64>)
         ensures { (self.new.gaps ≡ []) × (self.new.tail.waiters ≡ []) }
     {
+        self.ends = true;
         self.tail.finish(woken);
         'gaps: while self.pop_gap(woken) {}
     }
@@ -398,6 +439,7 @@ impl Timeline {
     pub fn go_on(&mut self)
         ensures { (self.new.gaps ≡ self.old.gaps) × (self.new.groups ≡ self.old.groups) }
     {
+        self.ends = false;
         self.tail.reopen();
     }
 
@@ -534,7 +576,14 @@ impl Timeline {
     /// Waits for a group that the track isn't at yet. `None` if it is, or if none comes.
     #[total]
     pub fn park(&mut self, key: u64, reader: u32, waker: u64) -> Option<Ticket> {
-        self.tail.park(key, reader, waker)
+        if self.ends { None } else { self.tail.park(key, reader, waker) }
+    }
+
+    /// Waits until any group lands, also a late one. `None` if none does any more.
+    #[total]
+    pub fn park_any(&mut self, reader: u32, waker: u64) -> Option<Ticket> {
+        // Any key that can't be here does, for whatever lands wakes all who wait there.
+        self.tail.park(u64::MAX, reader, waker)
     }
 
     /// Waits for a late group. `None` if it isn't one.
@@ -588,7 +637,7 @@ impl Timeline {
     #[total]
     pub fn end_of(mut self, woken: &mut Vec<u64>) {
         self.finish(woken);
-        let Timeline { groups: _, tail, gaps, first: _, began: _, origin: _, newest: _, oldest: _, ahead: _, spent: _ } = self;
+        let Timeline { groups: _, tail, gaps, first: _, began: _, origin: _, newest: _, oldest: _, ahead: _, spent: _, ends: _ } = self;
         tail.end_of(woken);
         gaps.destroy_empty();
     }
