@@ -257,11 +257,50 @@ function wasmSection(id, payload) {
 	return [id, payload.length, ...payload];
 }
 
+function signedLeb(value) {
+	const bytes = [];
+	value |= 0;
+	for (;;) {
+		let byte = value & 0x7f;
+		value >>= 7;
+		const done = (value === 0 && (byte & 0x40) === 0) || (value === -1 && (byte & 0x40) !== 0);
+		if (!done) byte |= 0x80;
+		bytes.push(byte);
+		if (done) return bytes;
+	}
+}
+
+function i32Const(value) {
+	return [0x41, ...signedLeb(value)];
+}
+
+function i32Load(offset = 0) {
+	return [0x28, 2, offset];
+}
+
+function checkFirst(local, load, low, high = null) {
+	const code = [0x20, local, ...load, ...i32Const(low), 0x46];
+	if (high !== null) code.push(0x20, local, ...i32Load(4), ...i32Const(high), 0x46, 0x71);
+	return code;
+}
+
 function syntheticLentWasm() {
 	const type = (parameters) => [0x60, ...wasmVector(parameters), 1, 0x7f];
 	const types = [type([0x7f, 0x7f]), type([0x7f, 0x7f, 0x7f, 0x7f])];
 	const functions = [0, 0, 0, 0, 1];
-	const body = (local) => [4, 0, 0x20, local, 0x0b];
+	const body = (code) => [code.length + 2, 0, ...code, 0x0b];
+	const checkedLength = (code) => [...code, 0x20, 1, 0x6c];
+	const u16 = checkedLength(checkFirst(0, [0x2f, 1, 0], 0x1234));
+	const u32 = checkedLength(checkFirst(0, i32Load(), 0x12345678));
+	const u64 = checkedLength(checkFirst(0, i32Load(), 0x89abcdef, 0x01234567));
+	const f64 = checkedLength(checkFirst(0, i32Load(), 0, 0x3ff80000));
+	const pair = [
+		...checkFirst(0, i32Load(), 0x12345678),
+		0x04, 0x40,
+		0x20, 2, ...i32Const(0xdeadbeef), 0x36, 2, 0,
+		0x0b,
+		0x20, 3,
+	];
 	const exports = [
 		["memory", 2, 0],
 		["heap", 3, 0],
@@ -280,7 +319,7 @@ function syntheticLentWasm() {
 		...wasmSection(5, [1, 0, 1]),
 		...wasmSection(6, [2, 0x7f, 0, 0x41, 0x80, 0x08, 0x0b, 0x7e, 0, 0x42, 0, 0x0b]),
 		...wasmSection(7, exportBytes),
-		...wasmSection(10, wasmVector([body(1), body(1), body(1), body(1), body(3)])),
+		...wasmSection(10, wasmVector([body(u16), body(u32), body(u64), body(f64), body(pair)])),
 	]);
 }
 
@@ -302,10 +341,42 @@ function lentWidthChecks() {
 async function instantiateAndCheckWidths(wasm, json) {
 	const { instantiate } = await import("../web.mjs");
 	const api = await instantiate(wasm, json);
+	const values = {
+		u16: [0x1234, 0x5678, 0x9abc],
+		u32: [0x12345678, 0xabcdef01, 0x10203040],
+		u64: ["0x0123456789abcdef", "0x1122334455667788", "0x99aabbccddeeff00"],
+		f64: [1.5, 2.5, 3.5],
+	};
 	for (const [name, stride] of [["u16", 2], ["u32", 4], ["u64", 8], ["f64", 8]]) {
-		const region = api.region(128, stride * 3);
-		assert(api.call(name, region) === 3, `${name} element count`);
+		const surrounding = api.region(128 + stride * 8, stride * 5);
+		const target = api.region(128 + stride * 9, stride * 3);
+		surrounding.bytes.fill(0xcc);
+		const view = new DataView(target.bytes.buffer, target.bytes.byteOffset, target.bytes.byteLength);
+		values[name].forEach((value, index) => putElement(view, index * stride, name === "f64" ? "double" : { integer: [stride * 8, false] }, value));
+		const before = surrounding.bytes.slice();
+		assert(api.call(name, target) === 3, `${name} element count and value`);
+		assertEqual(surrounding.bytes, before, `${name} immutable canaries`);
 	}
+	const firstSurrounding = api.region(512, 20);
+	const secondSurrounding = api.region(640, 20);
+	const first = api.region(516, 12);
+	const second = api.region(644, 12);
+	firstSurrounding.bytes.fill(0xcc);
+	secondSurrounding.bytes.fill(0xcc);
+	const firstView = new DataView(first.bytes.buffer, first.bytes.byteOffset, first.bytes.byteLength);
+	const secondView = new DataView(second.bytes.buffer, second.bytes.byteOffset, second.bytes.byteLength);
+	for (const [view, values] of [[firstView, [0x12345678, 2, 3]], [secondView, [4, 5, 6]]]) {
+		values.forEach((value, index) => view.setUint32(index * 4, value, true));
+	}
+	const firstBefore = firstSurrounding.bytes.slice();
+	const secondBefore = secondSurrounding.bytes.slice();
+	assert(api.call("pair", first, second) === 3, "mutable u32 element count and input");
+	assert(secondView.getUint32(0, true) === 0xdeadbeef, "mutable u32 write");
+	assert(firstSurrounding.bytes.slice(0, 4).every((value) => value === 0xcc), "mutable u32 input canary");
+	assert(secondSurrounding.bytes.slice(0, 4).every((value) => value === 0xcc), "mutable u32 output prefix canary");
+	assert(secondSurrounding.bytes.slice(16).every((value) => value === 0xcc), "mutable u32 output suffix canary");
+	assert(firstSurrounding.bytes.slice(4).every((value, index) => value === firstBefore[index + 4]), "mutable u32 input values");
+	assert(secondSurrounding.bytes.slice(8).every((value, index) => value === secondBefore[index + 8]), "mutable u32 output tail");
 	const unaligned = api.region(130, 8);
 	refusesRange(() => api.call("u32", unaligned), "region offset");
 	const partial = api.region(192, 6);
@@ -317,6 +388,10 @@ async function instantiateAndCheckWidths(wasm, json) {
 
 function assert(ok, message) {
 	if (!ok) throw new Error(message);
+}
+
+function assertEqual(actual, expected, message) {
+	assert(actual.length === expected.length && actual.every((value, index) => value === expected[index]), message);
 }
 
 function refuses(run, why) {
