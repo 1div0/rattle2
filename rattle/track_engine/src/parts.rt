@@ -61,6 +61,12 @@ impl Cached {
         self.pins > 0 || (self.floor && self.bounded)
     }
 
+    /// Whether nobody answered yet what its source was asked for last.
+    #[total]
+    pub fn awaits(&self) -> bool {
+        self.asked && self.group.is_open() && (!self.answered || self.again)
+    }
+
     /// Whether readers are here for the answer to what they asked.
     #[inline]
     #[total]
@@ -144,6 +150,8 @@ pub(crate) struct Track {
     pub listed: bool,
     /// Whether evicted groups can be asked for again.
     pub fills: bool,
+    /// Whether the source says of each group that a reader asks for if it comes. Then no time gives one up for all.
+    pub answers: bool,
     /// Whether its groups come from a peer, whose frames may touch the next group's start.
     pub received: bool,
     /// How many readers it has, wherever they are.
@@ -241,6 +249,11 @@ pub(crate) struct Reader {
     pub parked: Option<Parked>,
     /// What it asks its publisher for.
     pub asks: Option<Range>,
+    /// If it asks for the newest groups, it wants all from this one on, whatever others ask for meanwhile. `None` as long as
+    /// that isn't known.
+    pub since: Option<u64>,
+    /// Its source said where that is. Before that, it is only the newest one that was here.
+    pub is_sure: bool,
     /// What it has on record elsewhere.
     pub record: Bill,
 }

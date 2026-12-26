@@ -1,0 +1,89 @@
+//! What a source that answers for its groups says, and what readers make of that: `rattle/moq_track/src/settling.rt`.
+
+use moq_track::{settled_cases, settled_scene};
+
+/// Each scene gives the number of its first check that failed.
+#[track_caller]
+fn plays(scene: u64) {
+    assert_eq!(settled_scene(scene), 0);
+}
+
+/// Older groups are here, and still it waits.
+#[test]
+fn a_live_reader_waits_until_the_source_says_where_it_starts() {
+    plays(0);
+}
+
+#[test]
+fn another_priority_or_end_keeps_the_place() {
+    plays(1);
+}
+
+/// One that was only given up may come after all.
+#[test]
+fn a_skipped_group_stays_skipped() {
+    plays(2);
+}
+
+#[test]
+fn an_old_group_is_lost_for_hasty_readers_only() {
+    plays(3);
+}
+
+/// What is missing before the end may still come.
+#[test]
+fn an_end_is_heard_by_who_waits_past_it() {
+    plays(4);
+}
+
+#[test]
+fn another_priority_brings_no_evicted_group_back() {
+    plays(5);
+}
+
+#[test]
+fn a_track_that_ended_can_go_on() {
+    plays(6);
+}
+
+#[test]
+fn nobody_waits_for_a_source_that_stopped_answering() {
+    plays(7);
+}
+
+#[test]
+fn only_whole_groups_count_as_here() {
+    plays(8);
+}
+
+#[test]
+fn live_readers_say_what_they_want_once() {
+    plays(9);
+}
+
+#[test]
+fn who_comes_after_the_answer_starts_at_the_newest_group() {
+    plays(10);
+}
+
+/// Random readers, groups and answers. Nobody gets a group twice, waits for one that is there, or is left waiting once all is
+/// settled. Less than 100 says which rule of `settling.rt` was broken.
+#[test]
+#[cfg_attr(miri, ignore = "the recorded cases are enough")]
+fn any_answers_settle_every_reader() {
+    let count = if cfg!(debug_assertions) { 1000 } else { 5000 };
+    let mut state: u64 = 17;
+    let mut next = || {
+        // SplitMix64
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut it = state;
+        it = (it ^ (it >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        it = (it ^ (it >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        it ^ (it >> 31)
+    };
+    for _ in 0..count {
+        let script: Vec<u8> = (0..next() % 200).map(|_| next() as u8).collect();
+        let hash = settled_cases(&script);
+        assert!(hash >= 100, "{hash} from {script:?}");
+    }
+}

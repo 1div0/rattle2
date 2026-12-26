@@ -204,6 +204,12 @@ impl Holes {
         }
     }
 
+    /// The first keys from this one on that the publisher never makes, up to the last one, whatever else was lost before them.
+    #[total]
+    pub fn skipped(&self, key: u64) -> Option<(u64, u64)> {
+        next_of(&self.skips, key)
+    }
+
     /// How many changes there were.
     #[inline]
     #[total]

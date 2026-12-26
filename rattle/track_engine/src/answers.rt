@@ -1,0 +1,334 @@
+//! Tracks whose source says of each group that a reader asks for whether it comes, as the peer of a subscription does.
+//!
+//! Such a group is late until then, and not gone, also if the track is past it since long. A reader's own patience still
+//! limits how long it waits.
+
+use crate::asks::retune;
+use crate::engine::Engine;
+use rangemap::one_sided::at_or_after;
+use track_demand::demand::{Order, Range, Start};
+use track_ledger::table::Id;
+use track_parts::owed::Moment;
+use track_parts::timeline::{Hole, Spot};
+
+/// What readers of a track's newest groups want.
+#[derive(Clone, Copy)]
+#[total]
+pub struct Since {
+    /// They want all from this group on. `None` as long as none is here that says so.
+    pub from: Option<u64>,
+    /// The source said so. Otherwise nobody knows yet, or they want all that there is.
+    pub is_sure: bool,
+    pub range: Range,
+}
+
+impl Engine {
+    /// Whether the source of this track answers from now on, and for evicted groups too. `demand` tells it what readers want.
+    #[total]
+    pub fn set_answers(&mut self, track: Id, answers: bool) {
+        let Some(it) = self.tracks.get_mut(track) else { return };
+        let is_new = answers && !it.answers;
+        it.answers = answers;
+        it.fills = answers;
+        it.demand.renew();
+        if !answers {
+            // Nobody waits any more for what the source would say.
+            it.line.wake(&mut self.woken);
+        }
+        self.regrace(track);
+        if is_new {
+            // What was given up without such a source may come after all.
+            self.reopen_all(track);
+        }
+    }
+
+    /// Whatever isn't here of what readers ask for may still come.
+    #[total]
+    fn reopen_all(&mut self, track: Id) {
+        let mut wants: Vec<(Range, Option<u64>, u64)> = Vec::new();
+        'readers: for slot in 0..self.readers.slots() {
+            let Some(reader) = self.readers.at(slot) else { continue };
+            let Some(it) = self.readers.get(reader) else { continue };
+            let Some(range) = it.asks else { continue };
+            if it.track != track {
+                continue;
+            }
+            let mut is_known = false;
+            'wants: for (other, since, next) in wants.iter_mut() {
+                if *other == range {
+                    *since = match (*since, it.since) {
+                        (Some(one), Some(other)) => Some(one.min(other)),
+                        (one, other) => one.or(other),
+                    };
+                    *next = (*next).min(it.next);
+                    is_known = true;
+                }
+            }
+            if !is_known {
+                wants.push((range, it.since, it.next));
+            }
+        }
+        'wants: for (range, since, next) in wants {
+            self.reopen(track, range, since, next);
+        }
+    }
+
+    /// The first groups from this one on that the source has to say something about. The `stale` ones it has only for a reader
+    /// that waits for longer than so many ticks, or that doesn't want all that comes after them.
+    #[total]
+    pub fn missing(&self, track: Id, from: u64) -> Option<Hole>
+        ensures { elim result [ Some it ↦ from ≤ it.first | None ↦ ⊤ ] }
+    {
+        let hole = self.tracks.get(track)?.line.late_from(from)?;
+        Some(Hole { first: hole.first.max(from), ..hole })
+    }
+
+    /// The track goes on at `end`, whatever its source has before. What isn't here of that is late.
+    #[total]
+    pub fn pass(&mut self, track: Id, end: u64) {
+        let Some(it) = self.tracks.get_mut(track) else { return };
+        it.line.pass(end, self.now, &mut self.woken);
+        it.due.wall = it.due.wall.min(self.now.saturating_add(it.grace));
+        self.due = self.due.min(it.due.wall);
+        self.bill_gaps(track);
+    }
+
+    /// The track ended where it is now. What is late may still come.
+    #[total]
+    pub fn close_tail(&mut self, track: Id) {
+        let Some(it) = self.tracks.get_mut(track) else { return };
+        it.line.close(&mut self.woken);
+        self.wind_down(track);
+    }
+
+    /// What the readers of the newest groups want by now, each kind of them once. They may have got that by a wider range of
+    /// others, which nobody asks for any more.
+    #[total]
+    pub fn since(&self, track: Id) -> Vec<Since> {
+        let mut found: Vec<Since> = Vec::new();
+        'readers: for slot in 0..self.readers.slots() {
+            let Some(reader) = self.readers.at(slot) else { continue };
+            let Some(it) = self.readers.get(reader) else { continue };
+            let Some(range) = it.asks else { continue };
+            if it.track != track {
+                continue;
+            }
+            let (from, is_sure) = match range.start {
+                // It goes back to the oldest group for each reader, wherever the first one here is.
+                Start::Live { min: None, .. } => (Some(it.next), false),
+                Start::Live { .. } => (it.since.map(|since| since.max(it.next)), it.is_sure),
+                _ => continue,
+            };
+            let mut is_known = false;
+            'found: for other in found.iter_mut() {
+                if other.range == range && other.is_sure == is_sure {
+                    other.from = match (other.from, from) {
+                        (Some(one), Some(other)) => Some(one.min(other)),
+                        (one, other) => one.or(other),
+                    };
+                    is_known = true;
+                }
+            }
+            if !is_known {
+                found.push(Since { from, is_sure, range });
+            }
+        }
+        found
+    }
+
+    /// The source starts here for readers of the newest groups that go back for so many ticks. It said so of a range that has none
+    /// from `high` on, which says nothing of those that end later if that is where it starts. If it said so `before` they came, they start at
+    /// the newest group that was here then, but not before that, unless nothing can come between the two.
+    #[total]
+    pub fn start_live(&mut self, track: Id, back: u64, high: u64, from: u64, before: bool) {
+        'readers: for slot in 0..self.readers.slots() {
+            let Some(reader) = self.readers.at(slot) else { continue };
+            let Some(it) = self.readers.get_mut(reader) else { continue };
+            let Some(Range { start: Start::Live { min: Some(min), max: _ }, end, .. }) = it.asks else { continue };
+            let ends = end.map_or(u64::MAX, |last| last.saturating_add(1));
+            if it.track == track && min == back && (ends <= high || from < high) && !it.is_sure {
+                let newest = it.since;
+                let since = match newest {
+                    Some(newest) if before => if self.is_next(track, newest, from) { newest } else { newest.max(from) },
+                    _ => from,
+                };
+                let Some(it) = self.readers.get_mut(reader) else { continue };
+                it.since = Some(since);
+                it.is_sure = true;
+                // It may wait for an older one.
+                let (end, budget) = (it.end, it.budget);
+                retune(it, end, budget, &mut self.woken);
+            }
+        }
+    }
+
+    /// Whether all of this group is here, and nothing is missing between it and `to`.
+    #[total]
+    fn is_next(&self, track: Id, key: u64, to: u64) -> bool {
+        let Some(end) = self.whole_to(track, key) else { return false };
+        let Some(it) = self.tracks.get(track) else { return false };
+        end >= to || matches!(it.line.find(end), Spot::Gone(next) if next >= to)
+    }
+
+    /// For how many ticks some reader waits for a late group. `None` if one always does.
+    #[total]
+    pub fn widest(&self, track: Id) -> Option<u64> {
+        self.tracks.get(track)?.demand.widest()
+    }
+
+    /// The last group here up to this time, if all of that is here, and the first key after it. If a group comes between that and
+    /// the time, that one has the time instead.
+    #[total]
+    pub fn whole_at(&self, track: Id, time: u64) -> Option<(u64, u64)> {
+        let key = self.group_in(track, 0, time, Order::Descending)?;
+        Some((key, self.whole_to(track, key)?))
+    }
+
+    /// The first group from this key on that is whole here, and the first key after it.
+    #[total]
+    pub fn whole_from(&self, track: Id, from: u64) -> Option<(u64, u64)>
+        ensures { elim result [ Some it ↦ (from ≤ it.0) × (it.0 < it.1) | None ↦ ⊤ ] }
+    {
+        let mut from = from;
+        'groups: while from < u64::MAX {
+            let key = self.group_in(track, from, u64::MAX, Order::Ascending)?.max(from);
+            if let Some(end) = self.whole_to(track, key) {
+                if key < end {
+                    return Some((key, end));
+                }
+            }
+            from = key.saturating_add(1);
+        }
+        None
+    }
+
+    /// The first key after a group, if that is whole.
+    #[total]
+    fn whole_to(&self, track: Id, key: u64) -> Option<u64> {
+        let cached = self.groups.get(self.tracks.get(track)?.line.get(key)?)?;
+        if cached.group.is_open() || cached.is_cut || cached.group.base() > 0 {
+            return None;
+        }
+        Some(cached.group.closes().unwrap_or(0).max(key.saturating_add(1)))
+    }
+
+    /// The source has the missing groups from `from` to before `end` only for a reader that waits for more than `age`, or that
+    /// doesn't want all that comes after them. The others go on without.
+    #[total]
+    pub fn give_up_for(&mut self, track: Id, from: u64, end: u64, age: u64) {
+        if from >= end {
+            return;
+        }
+        let Some(it) = self.tracks.get_mut(track) else { return };
+        let mut holes = Vec::new();
+        let mut key = from;
+        'holes: while key < end {
+            let Some(hole) = it.line.late_from(key) else { break };
+            if hole.first >= end {
+                break;
+            }
+            let last = hole.last.min(end - 1);
+            holes.push(Hole { first: hole.first.max(key), last, stale: Some(hole.stale.unwrap_or(0).max(age)) });
+            key = last.saturating_add(1).max(key + 1);
+        }
+        if holes.is_empty() {
+            return;
+        }
+        it.line.close_gaps(from, end - 1, &mut self.woken);
+        it.line.reopen(&holes, self.now);
+        self.bill_gaps(track);
+    }
+
+    /// Whatever isn't here of a range that a reader asks for may still come, or come again. If it is for the newest groups, that
+    /// is `since` this one. No reader of it goes back to before `next`. Whether there is any such group.
+    #[total]
+    pub(crate) fn reopen(&mut self, id: Id, range: Range, since: Option<u64>, next: u64) -> bool {
+        let (first, patience) = match range.start {
+            Start::Oldest => (0, u64::MAX),
+            Start::Time(time) => (self.group_in(id, 0, time, Order::Descending).unwrap_or(0), u64::MAX),
+            // Unless none is here, it starts at the newest of them or later.
+            Start::Live { min: Some(0), max } => (since.unwrap_or(0), max.unwrap_or(u64::MAX)),
+            // Only the source says where that is.
+            Start::Live { min: _, max } => (0, max.unwrap_or(u64::MAX)),
+        };
+        let first = first.max(next);
+        // As `session_tracks::wire::ticks` has it, for the tick in which the next one came may just have begun.
+        let budget = Moment::at(patience.saturating_add(1));
+        let end = range.end.map_or(u64::MAX, |last| last.saturating_add(1));
+        self.revive(id, first, end, Some(budget))
+    }
+
+    /// A track that ended goes on, as something brings it again.
+    #[total]
+    pub fn reopen_tail(&mut self, track: Id) {
+        if let Some(it) = self.tracks.get_mut(track) {
+            it.line.go_on();
+        }
+    }
+
+    /// The source of a subscription still brings these if they aren't here, though the track is past them.
+    #[total]
+    pub fn recall(&mut self, track: Id, first: u64, end: u64) {
+        let _ = self.revive(track, first, end, None);
+    }
+
+    /// Whatever isn't here of these may still come, unless it is too late for this `budget` or the publisher never makes it.
+    /// Whether there is any.
+    #[total]
+    fn revive(&mut self, id: Id, first: u64, end: u64, budget: Option<Moment>) -> bool {
+        let mut holes = Vec::new();
+        let mut key = first;
+        if let Some(before) = self.group_in(id, 0, first, Order::Descending) {
+            // It may have the first ones.
+            key = key.max(self.closes(id, before).unwrap_or(0));
+        }
+        let Some(it) = self.tracks.get(id) else { return false };
+        'keys: while key < end {
+            let next = match it.line.find(key) {
+                Spot::Here(group) => match self.groups.get(group) {
+                    Some(cached) => cached.group.closes().unwrap_or(0),
+                    None => 0,
+                },
+                Spot::Late { last, .. } => last.saturating_add(1),
+                Spot::Next => break,
+                Spot::Gone(next) => {
+                    let mut next = next.min(end).max(key + 1);
+                    // What the publisher never makes doesn't come, whoever asks.
+                    if let Some((first, last)) = it.holes.skipped(key) {
+                        if first <= key {
+                            key = last.saturating_add(1).max(key + 1);
+                            continue;
+                        }
+                        next = next.min(first).max(key + 1);
+                    }
+                    if budget.is_none_or(|it| self.patience_for_none(id, key, end, it).is_some()) {
+                        holes.push(Hole { first: key, last: next - 1, stale: None });
+                    }
+                    next
+                }
+            };
+            key = next.max(key + 1);
+        }
+        if holes.is_empty() {
+            return false;
+        }
+        if let Some(it) = self.tracks.get_mut(id) {
+            it.line.reopen(&holes, self.now);
+            // The source is asked for those that were evicted along with the others, and not for each once a reader gets there.
+            'holes: for hole in holes.iter() {
+                let mut from = hole.first;
+                'lost: while from <= hole.last && from < u64::MAX {
+                    let Some((key, _)) = at_or_after(&it.lost, &from) else { break };
+                    let key = *key;
+                    if key > hole.last {
+                        break;
+                    }
+                    it.lost.remove(&key);
+                    from = key.max(from).saturating_add(1);
+                }
+            }
+        }
+        self.bill_gaps(id);
+        true
+    }
+}

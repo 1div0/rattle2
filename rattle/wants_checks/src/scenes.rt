@@ -1,0 +1,297 @@
+//! One subscription at a time, by hand.
+
+use moq_coding::Order;
+use moq_lite::{
+    Anchor, Edge, Groups, Position, Range, RangeEdit, SubscribeDrop, SubscribeEnd, SubscribeOld, SubscribeResponse, SubscribeSkip,
+    SubscribeStart, Version,
+};
+use session_parts::cover::Cover;
+use session_wants::asked::{Asked, Edit, Loss, Said, TooLarge, Want};
+use std::time::Duration;
+
+/// How many scenes there are.
+pub const SCENES: u64 = 10;
+
+/// Counts what is checked, and keeps the first that failed.
+#[derive(Drop)]
+struct Checks {
+    count: u64,
+    failed: u64,
+}
+
+impl Checks {
+    fn that(&mut self, is_right: bool) {
+        self.count = self.count.saturating_add(1);
+        if !is_right && self.failed == 0 {
+            self.failed = self.count;
+        }
+    }
+}
+
+pub(crate) fn placed(group: u64) -> Option<Anchor> {
+    Some(Anchor::Absolute(Position { group, frame: 0 }))
+}
+
+pub(crate) fn range(start: Option<Anchor>, end: Option<Anchor>) -> Range {
+    Range { start, end, ..Range::OPEN }
+}
+
+pub(crate) fn want(range: Range) -> Want {
+    Want { range, base: None }
+}
+
+fn live(min: u64, max: Option<Duration>) -> Range {
+    range(Some(Anchor::Live { min: Some(Duration::from_millis(min)), max }), None)
+}
+
+/// With these groups in it, each from the first to before the second.
+fn cover(runs: &[(u64, u64)]) -> Cover {
+    let mut all = Cover::new();
+    'runs: for (start, end) in runs {
+        let _ = all.insert(*start, *end);
+    }
+    all
+}
+
+fn open(wants: &[Want], runs: &[(u64, u64)]) -> Option<Asked> {
+    Asked::open(Version::Lite07, 0, wants, cover(runs))
+}
+
+fn start(id: u64, start: Option<u64>) -> SubscribeResponse {
+    SubscribeResponse::Start(SubscribeStart { id, start, largest: Edge::Empty })
+}
+
+fn end(group: u64) -> SubscribeResponse {
+    SubscribeResponse::End(SubscribeEnd { group })
+}
+
+/// What an edit says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Made {
+    Same,
+    Nothing,
+    /// So many ranges leave, are new, and change in place.
+    Change(usize, usize, usize),
+    Failed,
+}
+
+fn made(edit: Result<Edit, TooLarge>) -> Made {
+    match edit {
+        Ok(Edit::Same) => Made::Same,
+        Ok(Edit::Nothing) => Made::Nothing,
+        Ok(Edit::Change(msg)) => match msg.ranges {
+            RangeEdit::Edit { remove, add, retune } => Made::Change(remove.len(), add.len(), retune.len()),
+            RangeEdit::Replace(_) => Made::Failed,
+        },
+        Err(TooLarge) => Made::Failed,
+    }
+}
+
+/// Plays one, and gives the number of its first check that failed, or 0.
+pub fn wants_scene(number: u64) -> u64 {
+    let mut checks = Checks { count: 0, failed: 0 };
+    match number {
+        0 => trims_both_ends(&mut checks),
+        1 => asks_for_nothing(&mut checks),
+        2 => keeps_its_ranges(&mut checks),
+        3 => joins_the_narrowest(&mut checks),
+        4 => joins_each_kind(&mut checks),
+        5 => goes_on_where_it_began(&mut checks),
+        6 => refuses_what_breaks_the_draft(&mut checks),
+        7 => reads_each_loss(&mut checks),
+        8 => owes_until_the_end(&mut checks),
+        _ => learns_what_there_is(&mut checks),
+    }
+    checks.failed
+}
+
+/// The groups that came at both ends aren't asked for, and one in the middle is again, as no range is split.
+fn trims_both_ends(checks: &mut Checks) {
+    let all = range(placed(2), placed(10));
+    let asked = open(&[want(all)], &[(0, 4), (5, 6), (8, 12)]);
+    let Some(asked) = asked else { return checks.that(false) };
+    checks.that(asked.ranges().as_slice() == [range(placed(4), placed(8))]);
+    // It came, so it isn't owed.
+    checks.that(asked.look(4) == (true, 5) && asked.look(5) == (false, 6) && asked.look(6) == (true, 8));
+    checks.that(!asked.look(3).0 && !asked.look(8).0);
+    checks.that(asked.owed(0) == Some((4, 5)) && asked.owed(5) == Some((6, 8)) && asked.owed(8).is_none());
+    // The last one that a time names is part of the range.
+    let timed = open(&[want(range(placed(0), Some(Anchor::Time(3))))], &[(3, 4)]);
+    checks.that(matches!(&timed, Some(it) if it.ranges().as_slice() == [range(placed(0), placed(3))]));
+    let whole = open(&[want(range(placed(0), Some(Anchor::Time(3))))], &[(4, 5)]);
+    checks.that(matches!(&whole, Some(it) if it.ranges().as_slice() == [range(placed(0), Some(Anchor::Time(3)))]));
+}
+
+fn asks_for_nothing(checks: &mut Checks) {
+    let all = range(placed(2), placed(5));
+    checks.that(open(&[want(all)], &[(2, 5)]).is_none());
+    checks.that(open(&[want(range(placed(5), placed(5)))], &[]).is_none());
+    let Some(mut asked) = open(&[want(all)], &[]) else { return checks.that(false) };
+    checks.that(asked.account(2, 5).is_none());
+    let mut met = Vec::new();
+    checks.that(made(asked.edit(&[want(range(placed(3), placed(5)))], &mut met)) == Made::Nothing);
+    // That one has nothing left, and it is known where it starts.
+    checks.that(met.len() == 1 && matches!(met.first(), Some(it) if it.base == Some(3)));
+}
+
+/// Another priority, order or patience changes a range in place, and the peer's answer still counts for it.
+fn keeps_its_ranges(checks: &mut Checks) {
+    let (hasty, patient) = (live(0, Some(Duration::from_millis(300))), live(0, None));
+    let other = range(placed(20), placed(30));
+    let Some(mut asked) = open(&[want(hasty), want(other)], &[]) else { return checks.that(false) };
+    checks.that(asked.hear(start(0, Some(7))).is_ok());
+    let mut met = Vec::new();
+    checks.that(made(asked.edit(&[want(other), want(hasty)], &mut met)) == Made::Same);
+    let urgent = Range { priority: 9, order: Order::Ascending, ..patient };
+    checks.that(made(asked.edit(&[want(urgent), want(other)], &mut met)) == Made::Change(0, 0, 1));
+    checks.that(asked.ranges().as_slice() == [urgent, other]);
+    checks.that(asked.has(&patient) == Some(Some(7)));
+    // What came doesn't trim a range that the peer has.
+    checks.that(asked.account(7, 9).is_none());
+    checks.that(made(asked.edit(&[want(urgent), want(other)], &mut met)) == Made::Same);
+    checks.that(!asked.look(8).0 && asked.look(9).0);
+    // A new one is trimmed, and the one that nobody wants leaves.
+    checks.that(made(asked.edit(&[want(range(placed(7), None)), want(other)], &mut met)) == Made::Change(1, 1, 0));
+    checks.that(asked.ranges().as_slice() == [other, range(placed(9), None)]);
+    checks.that(met.is_empty());
+}
+
+/// 66 ranges of a group each. Those at 20 and 22, and at 40 and 42, are closer to each other than the others.
+fn joins_the_narrowest(checks: &mut Checks) {
+    let mut wants = Vec::new();
+    'places: for at in 0..66 {
+        let first = match at {
+            64 => 22,
+            65 => 42,
+            at => at * 20,
+        };
+        let priority = if at == 64 { 5 } else { 0 };
+        wants.push(want(Range { priority, ..range(placed(first), placed(first + 1)) }));
+    }
+    let Some(asked) = open(wants.as_slice(), &[]) else { return checks.that(false) };
+    let all = asked.ranges();
+    checks.that(all.len() == 64);
+    // The more urgent policy counts for both.
+    checks.that(all.contains(&Range { priority: 5, ..range(placed(20), placed(23)) }));
+    checks.that(all.contains(&range(placed(40), placed(43))));
+    checks.that(all.contains(&range(placed(60), placed(61))));
+    'wants: for it in wants.iter() {
+        checks.that(match it.range.start {
+            Some(Anchor::Absolute(at)) => asked.look(at.group).0,
+            _ => false,
+        });
+    }
+}
+
+/// None of these has a gap to another, so all of a kind become one.
+fn joins_each_kind(checks: &mut Checks) {
+    let mut wants = Vec::new();
+    'ages: for at in 0..40 {
+        let max = Some(Duration::from_millis(at * 100));
+        wants.push(want(live(at * 100, max)));
+        wants.push(want(range(Some(Anchor::Joined { at: Position { group: 50 - at, frame: 0 }, max }), None)));
+    }
+    let Some(asked) = open(wants.as_slice(), &[]) else { return checks.that(false) };
+    let max = Some(Duration::from_millis(3900));
+    let joined = range(Some(Anchor::Joined { at: Position { group: 11, frame: 0 }, max }), None);
+    checks.that(asked.ranges().as_slice() == [live(3900, max), joined]);
+}
+
+/// A live range that left comes back where the peer said that it starts, and isn't asked for from a newer group on.
+fn goes_on_where_it_began(checks: &mut Checks) {
+    let max = Some(Duration::from_millis(300));
+    let Some(mut asked) = open(&[want(live(0, max))], &[]) else { return checks.that(false) };
+    checks.that(asked.hear(start(0, Some(7))).is_ok());
+    checks.that(asked.account(7, 9).is_none());
+    let mut met = Vec::new();
+    // It ends elsewhere, which is another range with the same start.
+    let bounded = Range { end: Some(Anchor::Time(20)), ..live(0, max) };
+    checks.that(made(asked.edit(&[want(bounded)], &mut met)) == Made::Change(1, 1, 0));
+    let rest = range(Some(Anchor::Joined { at: Position { group: 9, frame: 0 }, max }), Some(Anchor::Time(20)));
+    checks.that(asked.ranges().as_slice() == [rest]);
+    checks.that(asked.has(&bounded) == Some(Some(7)));
+    // All of it came, and then it is wanted for longer.
+    checks.that(asked.account(9, 21).is_none());
+    let other = want(range(placed(0), placed(2)));
+    checks.that(made(asked.edit(&[other], &mut met)) == Made::Change(1, 1, 0));
+    checks.that(made(asked.edit(&[other, Want { range: bounded, base: Some(7) }], &mut met)) == Made::Same);
+    checks.that(met.len() == 1);
+    checks.that(made(asked.edit(&[other, want(live(0, max))], &mut met)) == Made::Change(0, 1, 0));
+    let further = range(Some(Anchor::Joined { at: Position { group: 21, frame: 0 }, max }), None);
+    checks.that(asked.ranges().last() == Some(&further));
+}
+
+fn refuses_what_breaks_the_draft(checks: &mut Checks) {
+    let all = want(range(placed(0), None));
+    let lost = || SubscribeResponse::Drop(SubscribeDrop { groups: Groups { start: 1, end: 2 } });
+    let Some(mut asked) = open(&[all], &[]) else { return checks.that(false) };
+    // Nothing was answered yet.
+    checks.that(asked.hear(lost()).is_err());
+    checks.that(!asked.is_started());
+    // There is no such range.
+    checks.that(asked.hear(start(1, Some(0))).is_err());
+    let unknown = SubscribeResponse::Start(SubscribeStart { id: 0, start: Some(0), largest: Edge::Unknown });
+    checks.that(asked.hear(unknown).is_err());
+    checks.that(asked.hear(start(0, Some(0))).is_ok());
+    checks.that(asked.hear(start(0, Some(0))).is_err());
+    checks.that(asked.hear(lost()).is_ok());
+    checks.that(asked.hear(end(9)).is_ok());
+    checks.that(asked.hear(end(9)).is_err());
+    // The peer answers for a range before it hears that we took it back.
+    let mut met = Vec::new();
+    let Some(mut asked) = open(&[all], &[]) else { return checks.that(false) };
+    checks.that(made(asked.edit(&[want(range(placed(5), None))], &mut met)) == Made::Change(1, 1, 0));
+    checks.that(asked.hear(start(0, Some(3))) == Ok(Said::Nothing));
+    checks.that(asked.is_started() && asked.look(5).0 && !asked.look(4).0);
+}
+
+fn reads_each_loss(checks: &mut Checks) {
+    let Some(mut asked) = open(&[want(range(None, None))], &[]) else { return checks.that(false) };
+    let groups = Groups { start: 3, end: 6 };
+    let max_age = Duration::from_millis(300);
+    let begins = asked.hear(start(0, Some(1)));
+    checks.that(begins == Ok(Said::Start { low: 0, from: 1, is_oldest: true, back: None }));
+    checks.that(asked.hear(SubscribeResponse::Drop(SubscribeDrop { groups })) == Ok(Said::Lost(3, 6, Loss::Dropped)));
+    checks.that(asked.hear(SubscribeResponse::Skip(SubscribeSkip { groups })) == Ok(Said::Lost(3, 6, Loss::Skipped)));
+    let old = SubscribeResponse::Old(SubscribeOld { groups, max_age });
+    checks.that(asked.hear(old) == Ok(Said::Lost(3, 6, Loss::Old(max_age))));
+    // Saying so accounts for nothing by itself.
+    checks.that(asked.look(3).0);
+    checks.that(asked.hear(end(5)) == Ok(Said::End(5)));
+    checks.that(asked.hear(SubscribeResponse::Skip(SubscribeSkip { groups })) == Ok(Said::Lost(3, 5, Loss::Skipped)));
+    let past = Groups { start: 5, end: 9 };
+    checks.that(asked.hear(SubscribeResponse::Drop(SubscribeDrop { groups: past })) == Ok(Said::Nothing));
+}
+
+fn owes_until_the_end(checks: &mut Checks) {
+    let Some(mut bounded) = open(&[want(range(placed(1), placed(4)))], &[]) else { return checks.that(false) };
+    checks.that(!bounded.is_settled() && bounded.lowest() == 1);
+    checks.that(bounded.hear(start(0, Some(2))).is_ok());
+    // The peer has none before that.
+    checks.that(bounded.owed(0) == Some((2, 4)) && bounded.lowest() == 2);
+    checks.that(bounded.account(2, 4).is_none() && bounded.is_settled());
+    let Some(mut open) = open(&[want(range(placed(1), None))], &[]) else { return checks.that(false) };
+    checks.that(open.hear(start(0, Some(1))).is_ok() && open.account(1, 5).is_none());
+    // Another may follow, until it says that none does.
+    checks.that(!open.is_settled() && open.owed(0) == Some((5, u64::MAX)));
+    checks.that(open.hear(end(6)).is_ok());
+    checks.that(!open.is_settled() && open.owed(0) == Some((5, 6)));
+    checks.that(open.account(5, 6).is_none() && open.is_settled() && open.end() == Some(6));
+}
+
+/// The group that is known to be there and to start by a time is the first that a range from that time on may have.
+fn learns_what_there_is(checks: &mut Checks) {
+    let timed = range(Some(Anchor::Time(9)), None);
+    let Some(mut asked) = open(&[want(timed), want(range(placed(3), placed(6)))], &[]) else { return checks.that(false) };
+    checks.that(asked.look(0).0);
+    checks.that(asked.learn(2) == Some(0));
+    checks.that(!asked.look(1).0 && asked.look(2).0);
+    // One that is after the time says nothing of it, and nor does an older one.
+    checks.that(asked.learn(10).is_none() && asked.learn(1).is_none() && asked.look(2).0);
+    let heard = asked.hear(start(1, Some(4)));
+    checks.that(heard == Ok(Said::Start { low: 2, from: 4, is_oldest: false, back: None }));
+    checks.that(!asked.look(3).0 && asked.look(4).0 && asked.look(7).0);
+    let wish = asked.wish(5).0;
+    checks.that(matches!(wish, Some(it) if it.max.is_none() && it.is_bounded));
+    checks.that(matches!(asked.wish(7).0, Some(it) if !it.is_bounded));
+}

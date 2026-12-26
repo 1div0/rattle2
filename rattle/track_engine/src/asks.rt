@@ -3,7 +3,7 @@
 
 use crate::engine::{Engine, Event};
 use crate::parts::Reader;
-use track_demand::demand::Range;
+use track_demand::demand::{Order, Range, Start};
 use track_ledger::table::Id;
 use track_parts::owed::Moment;
 
@@ -36,7 +36,18 @@ impl Engine {
         if before == range {
             return;
         }
-        let track = it.track;
+        let (track, next, mut since) = (it.track, it.next, it.since);
+        // If it goes back as far as it did, it starts where it did.
+        if !is_same_start(before, range) {
+            since = match self.group_in(track, 0, u64::MAX, Order::Descending) {
+                Some(newest) => Some(newest.max(next)),
+                None => None,
+            };
+            if let Some(it) = self.readers.get_mut(reader) {
+                it.since = since;
+                it.is_sure = false;
+            }
+        }
         let Some(it) = self.tracks.get_mut(track) else { return };
         let had_moved = it.demand.has_moved();
         if let Some(range) = range {
@@ -45,14 +56,21 @@ impl Engine {
         if let Some(before) = before {
             it.demand.remove(before);
         }
-        if it.demand.has_moved() && !had_moved {
-            self.events.push_back(Event::Asked { track });
-        }
+        let mut has_news = it.demand.has_moved() && !had_moved;
+        let answers = it.answers;
         let is_left = it.demand.is_empty();
         if is_left {
             self.requeue(track);
         }
         self.regrace(track);
+        if let Some(range) = range {
+            has_news = answers && self.reopen(track, range, since, next) || has_news;
+            // The source says where that starts, even if others want the same.
+            has_news = has_news || answers && matches!(range.start, Start::Live { min: Some(_), .. });
+        }
+        if has_news {
+            self.events.push_back(Event::Asked { track });
+        }
     }
 
     /// What a track's readers ask for together, the most urgent first, if it may be something else than the last time.
@@ -72,12 +90,14 @@ impl Engine {
         self.wake_between(track, 0, u64::MAX);
     }
 
-    /// How long a missing group is waited for: as long as the most patient reader does, or for the usual time if none says.
+    /// How long a missing group is waited for: as long as the most patient reader does. If none says, that is for the usual
+    /// time, or until the source `answers`.
     #[total]
-    fn regrace(&mut self, track: Id) {
-        let usual = self.config.grace;
+    pub(crate) fn regrace(&mut self, track: Id) {
         let Some(it) = self.tracks.get_mut(track) else { return };
-        let widest = it.demand.widest().unwrap_or(u64::MAX).min(it.age.wall);
+        let usual = if it.answers { u64::MAX } else { self.config.grace };
+        let widest = it.demand.widest().unwrap_or(u64::MAX);
+        let widest = if it.answers { widest } else { widest.min(it.age.wall) };
         let grace = if usual == u64::MAX || widest == 0 || widest == u64::MAX { usual } else { widest };
         if it.grace == grace {
             return;
@@ -90,9 +110,19 @@ impl Engine {
     }
 }
 
+/// Whether both are for the newest groups and go back as far.
+#[total]
+fn is_same_start(one: Option<Range>, other: Option<Range>) -> bool {
+    match (one, other) {
+        (Some(Range { start: Start::Live { min: Some(one), .. }, .. }), Some(Range { start: Start::Live { min: Some(other), .. }, .. })) =>
+            one == other,
+        _ => false,
+    }
+}
+
 /// A reader is never left to wait for what it wanted before.
 #[total]
-fn retune(it: &mut Reader, end: u64, budget: Moment, woken: &mut Vec<u64>)
+pub(crate) fn retune(it: &mut Reader, end: u64, budget: Moment, woken: &mut Vec<u64>)
     ensures free { it.new.parked ≡ None }
     ensures woken { elim it.old.parked [ Some parked ↦ woken.new ≡ woken.old ++ [ parked.waker ] | None ↦ woken.new ≡ woken.old ] }
 {

@@ -1,0 +1,591 @@
+//! What a source that answers says of its groups, and what readers make of that: scenes by hand, and any script. moq-net has no
+//! such calls, so there is nothing to compare them with but these rules.
+
+use crate::words::at;
+use track_demand::demand::{Order, Range, Start};
+use track_engine::config::Config;
+use track_engine::engine::{Engine, Event};
+use track_engine::read::{Ended, Step};
+use track_ledger::table::Id;
+use track_parts::group::Frame;
+use track_parts::owed::Moment;
+
+/// Any script gives this or more if nothing is wrong, and less says which rule was broken.
+pub const WRONG: u64 = 100;
+/// How many scenes there are.
+pub const SCENES: u64 = 11;
+
+/// What `reads` puts after the keys.
+const FINISHED: u64 = 1000;
+const RANGE: u64 = 1001;
+
+/// No script has a later key.
+const KEYS: u64 = 40;
+const PAYLOAD: &[u8] = &[7; 512];
+
+/// Counts what is checked, and keeps the first that failed.
+#[derive(Drop)]
+#[total]
+struct Checks {
+    count: u64,
+    failed: u64,
+}
+
+impl Checks {
+    #[total]
+    fn that(&mut self, is_right: bool) {
+        self.count = self.count.saturating_add(1);
+        if !is_right && self.failed == 0 {
+            self.failed = self.count;
+        }
+    }
+}
+
+const ALL: Range = Range { start: Start::Oldest, end: None, priority: 0, order: Order::Ascending };
+
+/// For groups up to so many ticks before the newest one, that are at most `max` late.
+#[total]
+fn live(min: Option<u64>, max: Option<u64>) -> Range {
+    Range { start: Start::Live { min, max }, end: None, priority: 0, order: Order::Ascending }
+}
+
+/// The reader wants this from now on, as a session has it say so.
+#[total]
+fn ask(engine: &mut Engine, reader: Id, range: Range) {
+    let budget = match range.start {
+        Start::Live { min: _, max: Some(max) } => max.saturating_add(1),
+        _ => u64::MAX,
+    };
+    engine.set_budget(reader, Moment::at(budget));
+    engine.set_end(reader, match range.end {
+        Some(last) => last.saturating_add(1),
+        None => u64::MAX,
+    });
+    engine.ask(reader, Some(range));
+}
+
+#[total]
+fn come(engine: &mut Engine, track: Id, first: u64, range: Range) -> Option<Id> {
+    let reader = engine.open_reader(track, Some(first), u64::MAX, u64::MAX)?;
+    ask(engine, reader, range);
+    Some(reader)
+}
+
+/// A whole group of a frame. False if the engine takes none there.
+#[total]
+fn put(engine: &mut Engine, track: Id, key: u64, len: usize) -> bool {
+    let Some(group) = engine.begin(track, key) else { return false };
+    let bytes = PAYLOAD.split_at(len.min(512)).0;
+    engine.write_frame(group, Frame { bytes, left: 0, time: Some(key) });
+    engine.finish(group)
+}
+
+/// The groups that the reader gets before it has to wait, and how it ends.
+#[total]
+fn reads(engine: &mut Engine, reader: Option<Id>) -> Vec<u64> {
+    let mut keys = Vec::new();
+    let Some(reader) = reader else { return keys };
+    'polls: for _ in 0..500 {
+        match engine.poll(reader, 1) {
+            Step::Group(key) => keys.push(key),
+            Step::Wait(_) => break,
+            Step::End(why) => {
+                keys.push(match why {
+                    Ended::Finished => FINISHED,
+                    Ended::Range => RANGE,
+                    Ended::Closed => 1002,
+                });
+                break;
+            }
+            _ => {}
+        }
+    }
+    keys
+}
+
+/// Whether some waker came out. Takes them all.
+#[total]
+fn wakes(engine: &mut Engine) -> bool {
+    let mut any = false;
+    'woken: for _ in 0..engine.waking() {
+        any = engine.pop_woken().is_some() || any;
+    }
+    any
+}
+
+/// Whether the source has to say something of this group.
+#[total]
+fn is_missing(engine: &Engine, track: Id, key: u64) -> bool {
+    match engine.missing(track, key) {
+        Some(it) => it.first <= key,
+        None => false,
+    }
+}
+
+// ---- Scenes
+
+/// Plays one, and gives the number of its first check that failed, or 0.
+#[total]
+pub fn settled_scene(number: u64) -> u64 {
+    let config = Config::new(if number == 5 { 4096 } else { 1 << 20 }).with_expiry(u64::MAX).with_grace(u64::MAX);
+    let mut engine = Engine::new(config);
+    let mut checks = Checks { count: 0, failed: 0 };
+    match engine.open_track(None, 0, true) {
+        Some(track) => {
+            engine.set_answers(track, true);
+            scene(&mut engine, track, number, &mut checks);
+        }
+        None => checks.that(false),
+    }
+    checks.that(engine.is_billed());
+    engine.close();
+    checks.failed
+}
+
+#[total]
+fn scene(engine: &mut Engine, track: Id, number: u64, checks: &mut Checks) {
+    match number {
+        0 => waits_for_a_start(engine, track, checks),
+        1 => keeps_its_place(engine, track, checks),
+        2 => skips_for_good(engine, track, checks),
+        3 => too_old_for_some(engine, track, checks),
+        4 => ends(engine, track, checks),
+        5 => brings_nothing_back(engine, track, checks),
+        6 => goes_on(engine, track, checks),
+        7 => stops_answering(engine, track, checks),
+        8 => finds_whole_groups(engine, track, checks),
+        9 => says_what_they_want(engine, track, checks),
+        _ => starts_after_the_answer(engine, track, checks),
+    }
+}
+
+/// Older groups are here, but only the source knows where the newest ones start.
+#[total]
+fn waits_for_a_start(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1));
+    let newest = come(engine, track, 0, live(Some(0), None));
+    let further = come(engine, track, 0, live(Some(3), None));
+    checks.that(reads(engine, newest) == []);
+    checks.that(put(engine, track, 5, 1));
+    checks.that(reads(engine, newest) == []);
+    wakes(engine);
+    engine.start_live(track, 0, u64::MAX, 5, false);
+    checks.that(wakes(engine));
+    checks.that(reads(engine, newest) == [5]);
+    // That says nothing of one that goes back further.
+    checks.that(reads(engine, further) == []);
+    engine.start_live(track, 3, u64::MAX, 4, false);
+    checks.that(reads(engine, further) == []);
+    checks.that(put(engine, track, 4, 1));
+    checks.that(reads(engine, further) == [4, 5]);
+}
+
+/// Another priority or end isn't another start.
+#[total]
+fn keeps_its_place(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    let reader = come(engine, track, 0, live(Some(0), None));
+    engine.start_live(track, 0, u64::MAX, 0, false);
+    'keys: for key in 0..5 {
+        checks.that(put(engine, track, key, 1));
+    }
+    let Some(it) = reader else { return checks.that(false) };
+    ask(engine, it, Range { priority: 9, ..live(Some(0), None) });
+    checks.that(engine.since(track).iter().all(|it| it.is_sure));
+    ask(engine, it, Range { priority: 9, end: Some(2), ..live(Some(0), None) });
+    checks.that(reads(engine, reader) == [0, 1, 2, RANGE]);
+    // Another distance is, and then the source has to say so again.
+    ask(engine, it, live(Some(3), None));
+    checks.that(reads(engine, reader) == []);
+}
+
+/// Nobody who asks brings back a group that the publisher never makes, but one that was only given up.
+#[total]
+fn skips_for_good(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1) && put(engine, track, 4, 1));
+    let first = come(engine, track, 0, ALL);
+    checks.that(reads(engine, first) == [0]);
+    wakes(engine);
+    engine.declare_gap(track, 1, 3);
+    engine.skip(track, 3, 4);
+    checks.that(wakes(engine));
+    checks.that(reads(engine, first) == [4]);
+    let second = come(engine, track, 0, ALL);
+    checks.that(!is_missing(engine, track, 1) && !is_missing(engine, track, 2) && is_missing(engine, track, 3));
+    checks.that(reads(engine, second) == [0]);
+    engine.recall(track, 0, 4);
+    checks.that(!is_missing(engine, track, 2));
+    // It may be wrong.
+    checks.that(put(engine, track, 2, 1) && put(engine, track, 3, 1));
+    let third = come(engine, track, 0, ALL);
+    checks.that(reads(engine, third) == [0, 2, 3, 4]);
+}
+
+/// The source has a group no more for who waits for 3 ticks. Others may ask it again.
+#[total]
+fn too_old_for_some(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    let hasty = come(engine, track, 0, live(None, Some(3)));
+    let patient = come(engine, track, 0, live(None, Some(10)));
+    // It doesn't want all that comes after the group, so nothing makes that too late for it.
+    let bounded = come(engine, track, 0, Range { end: Some(2), ..live(None, Some(3)) });
+    checks.that(put(engine, track, 0, 1) && put(engine, track, 3, 1));
+    checks.that(reads(engine, hasty) == [0] && reads(engine, patient) == [0] && reads(engine, bounded) == [0]);
+    wakes(engine);
+    engine.give_up_for(track, 1, 3, 4);
+    checks.that(wakes(engine));
+    checks.that(reads(engine, hasty) == [3]);
+    checks.that(reads(engine, patient) == []);
+    checks.that(reads(engine, bounded) == []);
+    checks.that(matches!(engine.missing(track, 0), Some(it) if it.first == 1 && it.last == 2 && it.stale == Some(4)));
+    // Less than that takes nothing back.
+    engine.give_up_for(track, 1, 3, 2);
+    checks.that(matches!(engine.missing(track, 0), Some(it) if it.stale == Some(4)));
+    engine.give_up_for(track, 1, 3, 11);
+    checks.that(reads(engine, patient) == [3]);
+    engine.skip(track, 1, 3);
+    checks.that(reads(engine, bounded) == [RANGE]);
+}
+
+/// The track ends before 5. Who waits past that hears so, and what is missing before it may still come.
+#[total]
+fn ends(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1) && put(engine, track, 2, 1));
+    let reader = come(engine, track, 0, ALL);
+    let past = come(engine, track, 7, ALL);
+    checks.that(reads(engine, reader) == [0] && reads(engine, past) == []);
+    wakes(engine);
+    engine.pass(track, 5);
+    engine.close_tail(track);
+    checks.that(wakes(engine));
+    checks.that(reads(engine, past) == [FINISHED]);
+    checks.that(reads(engine, reader) == []);
+    checks.that(!put(engine, track, 7, 1));
+    checks.that(put(engine, track, 1, 1));
+    checks.that(reads(engine, reader) == [1, 2]);
+    checks.that(matches!(engine.missing(track, 0), Some(it) if it.first == 3 && it.last == 4));
+    engine.skip(track, 3, 5);
+    checks.that(reads(engine, reader) == [FINISHED]);
+}
+
+/// The room is for a few groups. Those that a reader had already don't come again as it changes its mind of how urgent it is.
+#[total]
+fn brings_nothing_back(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    let reader = come(engine, track, 0, live(Some(0), None));
+    engine.start_live(track, 0, u64::MAX, 0, false);
+    'keys: for key in 0..20 {
+        checks.that(put(engine, track, key, 512));
+        checks.that(reads(engine, reader) == [key]);
+    }
+    checks.that(!engine.has(track, 0) && engine.has(track, 19));
+    let Some(it) = reader else { return checks.that(false) };
+    ask(engine, it, Range { priority: 9, ..live(Some(0), None) });
+    checks.that(engine.missing(track, 0).is_none());
+    checks.that(reads(engine, reader) == []);
+    // Who has none of them asks for all.
+    come(engine, track, 0, ALL);
+    checks.that(is_missing(engine, track, 0));
+}
+
+/// A track that ended comes again.
+#[total]
+fn goes_on(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1));
+    engine.close_tail(track);
+    checks.that(!put(engine, track, 1, 1));
+    engine.reopen_tail(track);
+    let reader = come(engine, track, 0, ALL);
+    checks.that(reads(engine, reader) == [0]);
+    wakes(engine);
+    checks.that(put(engine, track, 1, 1));
+    checks.that(wakes(engine));
+    checks.that(reads(engine, reader) == [1]);
+}
+
+/// Nobody says where the newest groups start any more, so what is here has to do. Once somebody does again, what was given up
+/// meanwhile may come.
+#[total]
+fn stops_answering(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1) && put(engine, track, 2, 1));
+    let reader = come(engine, track, 0, live(Some(0), None));
+    checks.that(reads(engine, reader) == []);
+    wakes(engine);
+    engine.set_answers(track, false);
+    checks.that(wakes(engine));
+    engine.skip(track, 1, 2);
+    checks.that(reads(engine, reader) == [0, 2]);
+    come(engine, track, 0, ALL);
+    checks.that(!is_missing(engine, track, 1));
+    engine.set_answers(track, true);
+    checks.that(is_missing(engine, track, 1));
+}
+
+/// Of the groups 0, 1 and 3, the second one is still open.
+#[total]
+fn finds_whole_groups(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 0, 1));
+    let open = engine.begin(track, 1);
+    checks.that(open.is_some());
+    checks.that(put(engine, track, 3, 1));
+    checks.that(engine.whole_from(track, 0) == Some((0, 1)));
+    checks.that(engine.whole_from(track, 1) == Some((3, 4)));
+    checks.that(engine.whole_from(track, 4).is_none());
+    checks.that(engine.whole_at(track, 0) == Some((0, 1)));
+    checks.that(engine.whole_at(track, 2).is_none());
+    checks.that(engine.whole_at(track, 9) == Some((3, 4)));
+}
+
+/// Each kind of live reader once, from the first group that one of them wants.
+#[total]
+fn says_what_they_want(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    let newest = come(engine, track, 0, live(Some(0), None));
+    checks.that(matches!(engine.since(track).first(), Some(it) if it.from.is_none() && !it.is_sure));
+    engine.start_live(track, 0, u64::MAX, 3, false);
+    checks.that(put(engine, track, 3, 1) && put(engine, track, 4, 1));
+    checks.that(reads(engine, newest) == [3, 4]);
+    // The same, but it doesn't know yet where that is.
+    come(engine, track, 0, live(Some(0), None));
+    come(engine, track, 2, live(None, Some(5)));
+    come(engine, track, 1, live(None, Some(5)));
+    come(engine, track, 0, ALL);
+    let all = engine.since(track);
+    checks.that(all.len() == 3);
+    'all: for it in all.iter() {
+        let is_known = match (it.range.start, it.is_sure) {
+            (Start::Live { min: Some(0), .. }, true) => it.from == Some(5),
+            (Start::Live { min: Some(0), .. }, false) => it.from == Some(4),
+            (Start::Live { min: None, .. }, _) => it.from == Some(1) && !it.is_sure,
+            _ => false,
+        };
+        checks.that(is_known);
+    }
+    checks.that(engine.widest(track).is_none());
+}
+
+/// The source had said where the newest groups start before these came. So they start at the newest that is here, unless nothing
+/// can be between the two, or their range ends too late for what it said.
+#[total]
+fn starts_after_the_answer(engine: &mut Engine, track: Id, checks: &mut Checks) {
+    checks.that(put(engine, track, 2, 1) && put(engine, track, 4, 1));
+    let reader = come(engine, track, 0, live(Some(0), None));
+    engine.start_live(track, 0, u64::MAX, 2, true);
+    checks.that(reads(engine, reader) == [4]);
+    let next = come(engine, track, 0, live(Some(0), None));
+    engine.start_live(track, 0, u64::MAX, 5, true);
+    checks.that(reads(engine, next) == [4]);
+    let open = come(engine, track, 0, live(Some(0), None));
+    // A range that ends at 3 has none from there on, which starts no other one there.
+    engine.start_live(track, 0, 3, 3, false);
+    checks.that(reads(engine, open) == []);
+}
+
+// ---- Any script
+
+/// A reader, and what it had.
+#[derive(Clone, Copy)]
+struct Seat {
+    reader: Id,
+    range: Range,
+    /// It has to be woken before there is something for it.
+    waits: bool,
+    /// Another one each time that it is polled, and never one of another reader's.
+    waker: u64,
+    /// After the last group that it had.
+    next: u64,
+}
+
+#[total]
+fn wish(how: u64) -> Range {
+    let max = if how / 8 % 4 == 0 { None } else { Some(how / 8 % 4 * 3) };
+    Range {
+        start: match how % 8 {
+            0 | 1 => Start::Oldest,
+            2 => Start::Time(how / 8),
+            3 => Start::Live { min: None, max },
+            4 | 5 => Start::Live { min: Some(0), max },
+            _ => Start::Live { min: Some(3), max },
+        },
+        end: if how / 32 == 7 { Some(how % 32) } else { None },
+        priority: (how / 32 % 2) as i8,
+        order: Order::Ascending,
+    }
+}
+
+/// Polls each, also one that waits and wasn't woken, for which there has to be nothing then. Gives the rule that was broken, or 0.
+#[total]
+fn serve(engine: &mut Engine, track: Id, seats: &mut Vec<Seat>, hash: &mut u64) -> u64 {
+    let mut woken = Vec::new();
+    'rounds: for _ in 0..500 {
+        let mut is_idle = true;
+        'seats: for seat in seats.iter_mut() {
+            // What the last one did may have woken this one.
+            'woken: for _ in 0..engine.waking() {
+                if let Some(it) = engine.pop_woken() {
+                    woken.push(it);
+                }
+            }
+            let is_woken = !seat.waits || woken.contains(&seat.waker);
+            // With the same waker, one that is parked wouldn't look again.
+            seat.waker = seat.waker.wrapping_add(16);
+            let step = engine.poll(seat.reader, seat.waker);
+            // Who heard that it's over isn't woken if the track goes on after all.
+            let is_over = matches!(step, Step::End(_));
+            seat.waits = matches!(step, Step::Wait(_));
+            // If what came last between two groups is evicted, a missing one may be too late sooner than it was. Whoever waits for
+            // it still wakes when it would have been.
+            let is_early = matches!(step, Step::Skipped(_)) && matches!(seat.range.start, Start::Live { min: _, max: Some(_) });
+            if !is_woken && !seat.waits && !is_early {
+                return 1;
+            }
+            is_idle = is_idle && (seat.waits || is_over);
+            if let Step::Group(key) = step {
+                if key < seat.next {
+                    return 2;
+                }
+                seat.next = key.saturating_add(1);
+                *hash = hash.wrapping_mul(31).wrapping_add(seat.waker % 16).wrapping_mul(31).wrapping_add(key);
+            }
+        }
+        // Nothing that was dropped here is anywhere else.
+        'events: for _ in 0..100 {
+            match engine.pop_event() {
+                Some(Event::Fetch { track: _, key }) => {
+                    is_idle = false;
+                    engine.refuse(track, key);
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        if is_idle {
+            return 0;
+        }
+    }
+    3
+}
+
+/// Whether the source now has to answer for a group that the publisher never makes, and hadn't to before.
+#[total]
+fn revives(engine: &Engine, track: Id, before: &Vec<bool>) -> bool {
+    'keys: for key in 0..before.len() as u64 {
+        let is_new = is_missing(engine, track, key) && before.get(key as usize) == Some(&false);
+        if is_new && matches!(engine.hole(track, key), Some(it) if it.from <= key && it.is_skip) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Readers come, change and leave while a source says anything of any group. Nobody gets a group twice, waits for something that is
+/// there, or waits once all is settled.
+#[total]
+pub fn settled_cases(bytes: &[u8]) -> u64 {
+    let broken = settled_scene(at(bytes, 0) % SCENES);
+    if broken != 0 {
+        return broken;
+    }
+    let config = Config::new(if at(bytes, 0) < 64 { 3000 } else { 1 << 20 }).with_expiry(u64::MAX).with_grace(u64::MAX);
+    let mut engine = Engine::new(config);
+    let result = match engine.open_track(None, 0, true) {
+        Some(track) => play(&mut engine, track, bytes),
+        None => 1,
+    };
+    engine.close();
+    result
+}
+
+#[total]
+fn play(engine: &mut Engine, track: Id, bytes: &[u8]) -> u64 {
+    engine.set_answers(track, true);
+    let mut seats: Vec<Seat> = Vec::new();
+    let mut hash = 7;
+    let mut now: u64 = 0;
+    'steps: for step in 0..bytes.len().min(400) / 2 {
+        let (op, more) = (at(bytes, step.saturating_mul(2).saturating_add(1)), at(bytes, step.saturating_mul(2).saturating_add(2)));
+        let (key, end) = (more % 32, more % 32 + 1 + op / 64);
+        let index = (more % 8) as usize;
+        let seat = seats.get(index).copied();
+        let mut before = Vec::new();
+        'keys: for key in 0..KEYS {
+            before.push(is_missing(engine, track, key));
+        }
+        let mut asks = false;
+        match op % 16 {
+            0 | 1 | 2 | 3 => {
+                put(engine, track, key, if op / 128 == 1 { 512 } else { 1 });
+            }
+            4 => if seats.len() < 6 {
+                let range = wish(more);
+                if let Some(reader) = come(engine, track, op / 16, range) {
+                    // The first that nobody has.
+                    let mut spare: u64 = 0;
+                    'spares: for at in 0..8 {
+                        if !seats.iter().any(|it| it.waker % 16 == at) {
+                            spare = at;
+                        }
+                    }
+                    seats.push(Seat { reader, range, waits: false, waker: spare, next: 0 });
+                }
+                asks = true;
+            }
+            5 => if let Some(it) = seats.get_mut(index) {
+                it.range = wish(op / 16 * 16 + more / 16);
+                ask(engine, it.reader, it.range);
+                asks = true;
+            }
+            6 | 7 => if let Some(Seat { range: Range { start: Start::Live { min: Some(min), .. }, .. }, .. }) = seat {
+                engine.start_live(track, min, u64::MAX, more / 8, op / 16 % 4 == 0);
+            }
+            8 => engine.skip(track, key, end),
+            9 => engine.declare_gap(track, key, end),
+            10 => engine.give_up_for(track, key, end, op / 16),
+            11 => engine.pass(track, key),
+            12 => {
+                now = now.saturating_add(more / 32);
+                engine.advance(now);
+            }
+            13 => {
+                engine.recall(track, key, end);
+                asks = true;
+            }
+            14 => if op / 16 == 0 {
+                engine.close_tail(track);
+            } else {
+                engine.reopen_tail(track);
+            }
+            _ => if op / 16 == 0 {
+                engine.set_answers(track, false);
+                engine.set_answers(track, true);
+                asks = true;
+            } else if let Some(it) = seat {
+                engine.close_reader(it.reader);
+                seats.remove(index);
+            }
+        }
+        if asks && revives(engine, track, &before) {
+            return 4;
+        }
+        let broken = serve(engine, track, &mut seats, &mut hash);
+        if broken != 0 {
+            return broken;
+        }
+    }
+    // The source answers for all, and the track ends.
+    engine.pass(track, 64);
+    engine.skip(track, 0, 64);
+    engine.close_tail(track);
+    let broken = serve(engine, track, &mut seats, &mut hash);
+    if broken != 0 {
+        return broken;
+    }
+    'left: for it in seats.iter() {
+        if !matches!(engine.poll(it.reader, 0), Step::End(_)) {
+            return 5;
+        }
+    }
+    'close: for it in seats.iter() {
+        engine.close_reader(it.reader);
+    }
+    if !engine.is_billed() {
+        return 6;
+    }
+    hash.max(WRONG)
+}

@@ -108,7 +108,7 @@ impl Engine {
         let Some(it) = self.tracks.get(track) else { return key };
         let next = match it.line.find(key) {
             Spot::Gone(next) => next,
-            Spot::Late { opened, last } if opened.saturating_add(it.grace) <= self.now => last.saturating_add(1),
+            Spot::Late { opened, last, .. } if opened.saturating_add(it.grace) <= self.now => last.saturating_add(1),
             _ => return key,
         };
         match self.group_in(track, key, u64::MAX, Order::Ascending) {
@@ -175,6 +175,15 @@ impl Engine {
     #[total]
     pub fn closes(&self, track: Id, key: u64) -> Option<u64> {
         self.groups.get(self.tracks.get(track)?.line.get(key)?)?.group.closes()
+    }
+
+    /// Whether the group of this key is here.
+    #[total]
+    pub fn has(&self, track: Id, key: u64) -> bool {
+        match self.tracks.get(track) {
+            Some(it) => it.line.get(key).is_some(),
+            None => false,
+        }
     }
 
     /// Whether a group is here and its frames have times.
