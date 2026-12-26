@@ -25,12 +25,18 @@ Non-goals: adding `align > 8` pass-by-value aggregates to `mir2llvm`'s C ABI (wh
 
 ### Implementation
 
+Do not implement the two ABI/ownership policy changes below until both `## Waiting` choices are resolved by the maintainer; implement the chosen branch for each:
+
 - **Fixed-width 32-bit C enums across C, C++, Go, and Swift ([`snek-ffi/src/header.rs`](/snek-ffi/src/header.rs), [`snek-ffi/src/cpp.rs`](/snek-ffi/src/cpp.rs), [`snek-ffi/src/go.rs`](/snek-ffi/src/go.rs), [`snek-ffi/src/swift.rs`](/snek-ffi/src/swift.rs)):**
-  - Emit fixed-width `int32_t` enum definitions in `header.rs` per the settled decision in `## Waiting` (recommended: `enum NAME : int32_t` when C++ / C23 / Clang fixed-underlying-type extension is available, and `typedef int32_t NAME; enum { ... };` in C11 fallback, plus `_Static_assert(sizeof(NAME) == 4, ...)` on C11+ / `static_assert` on C++).
-  - Verify C++ (`cpp.rs`), cgo (`go.rs`), and Swift Clang-importer (`swift.rs`) type conversions against the updated header typedefs (adjusting any `C.enum_foo` vs `C.foo` cgo references if needed).
+  - Conditional on the first `## Waiting` decision:
+    - If **typed `enum NAME : int32_t` with C11 fallback** is chosen: emit `typedef enum NAME : int32_t { ... } NAME;` when C++ / C23 / Clang fixed-underlying-type support is available, and `typedef int32_t NAME; enum { ... };` in C11 fallback.
+    - If **unconditional `typedef int32_t NAME; enum { ... };`** is chosen: emit that form across all C standards (matching `snek_status` in `std.h`).
+  - In either case, emit `_Static_assert(sizeof(NAME) == 4, ...)` (C11+) / `static_assert` (C++), and update C++ (`cpp.rs`), cgo (`go.rs`), and Swift Clang-importer (`swift.rs`) type conversions against the chosen header typedefs (adjusting any `C.enum_foo` vs `C.foo` cgo references if needed).
 - **Eliminate silent `align > 8` opaque clamping ([`snek-ffi/src/collect.rs`](/snek-ffi/src/collect.rs), [`snek-ffi/src/ir.rs`](/snek-ffi/src/ir.rs)):**
-  - Apply the settled decision in `## Waiting` (recommended: promote opaque `Copy` types with `align > 8` to heap handles in `collect.rs::is_object`, matching `mir2llvm/src/abi.rs`'s max-align-8 C ABI invariant).
-  - Remove `.clamp(1, 8)` in [`snek-ffi/src/ir.rs`](/snek-ffi/src/ir.rs) (line 271) and fail closed (`Result` / explicit refusal) if any `Opaque` with `align > 8` or non-power-of-two alignment ever reaches `Opaque::unit`.
+  - Conditional on the second `## Waiting` decision:
+    - If **promote to heap handles** is chosen: update `collect.rs::is_object` so opaque `Copy` types with `align > 8` are treated as heap handles (keeping `mir2llvm/src/abi.rs`'s max-align-8 C ABI invariant intact).
+    - If **refuse** is chosen: return a clear diagnostic naming the type and alignment in `collect.rs` when an opaque `Copy` type has `align > 8`.
+  - In either case, remove `.clamp(1, 8)` in [`snek-ffi/src/ir.rs`](/snek-ffi/src/ir.rs) (line 271) and fail closed (`Result` / explicit refusal) if any `Opaque` with `align > 8` or non-power-of-two alignment ever reaches `Opaque::unit`.
 - **MSVC `[[nodiscard]]` macro ([`snek-ffi/src/header.rs`](/snek-ffi/src/header.rs), line 46):**
   - Update the preprocessor guard to check `(defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)` alongside `__cplusplus >= 201703L` and `__STDC_VERSION__ >= 202311L`.
 - **Tests:**
