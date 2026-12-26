@@ -1,0 +1,292 @@
+//! One early-data flight, against both rustls and a deterministic ticket
+//! provider. The latter can run under Miri, where rind is unavailable.
+
+use kuic_connection::{Connection, Fail, Lost};
+use stand_ins::provider::{self, HeaderKey, Level, PacketKey, Packets, RetryCheck, Session};
+
+use crate::net::{End, LATENCY, START, Setup, start};
+
+pub fn setup() -> Setup {
+    let mut setup = Setup::new();
+    setup.config.limits.max_streams = Some(1);
+    setup.config.limits.stream_receive_window = Some(12);
+    setup.config.datagram_receive_buffer = Some(64);
+    setup
+}
+
+pub fn flight(pair: &mut [End; 2], reject: bool) -> u64 {
+    let mut now = START;
+    // Separate the Initial from early application packets to reorder them.
+    // A large ClientHello may be split across paced Initials. Drain
+    // those through the pacing deadline before queuing the STREAM.
+    let hello = pair[0].alone(&mut now, START + 2 * LATENCY);
+    assert!(!hello.is_empty());
+    assert!(matches!(pair[0].conn.is_connected(), Ok(false)));
+    let Ok(Some(id)) = pair[0].conn.open(true, None, 0) else {
+        panic!("missing remembered grant")
+    };
+    assert!(matches!(
+        pair[0].conn.write(id, b"early stream"),
+        Ok(Some(12))
+    ));
+    assert!(matches!(pair[0].conn.write(id, b"overflow"), Ok(None)));
+    assert!(matches!(pair[0].conn.open(true, None, 0), Ok(None)));
+    assert!(pair[0].conn.finish(id).is_ok());
+    let most = pair[0]
+        .conn
+        .max_datagram_size()
+        .expect("saved DATAGRAM limit");
+    assert_eq!(most, 62);
+    assert!(matches!(
+        pair[0].conn.send_datagram(vec![1; most + 1], None, 0),
+        Err(Fail::TooLarge)
+    ));
+    // The receive queue charges another 32 bytes for each entry.
+    let payload = vec![2; 32];
+    assert!(pair[0].conn.send_datagram(payload.clone(), None, 0).is_ok());
+    let early = pair[0].send(now);
+    assert_eq!(early.len(), 1);
+    let packet = &early[0];
+    assert_eq!(packet.bytes[0] & 0xb0, 0x90);
+    let mut corrupt = packet.clone();
+    *corrupt.bytes.last_mut().unwrap() ^= 1;
+    now += LATENCY;
+    pair[1].receive(now, &corrupt);
+    pair[1].receive(now, packet);
+    assert!(pair[1].reads.is_empty());
+    for datagram in &hello {
+        pair[1].receive(now, datagram);
+    }
+    assert!(matches!(pair[1].conn.is_connected(), Ok(false)));
+    assert_eq!(pair[1].reads.len(), usize::from(!reject));
+    let datagram = pair[1]
+        .conn
+        .receive_datagram()
+        .ok()
+        .expect("connection alive");
+    assert_eq!(datagram, (!reject).then_some(payload));
+    pair[1].receive(now, packet);
+    assert_eq!(pair[1].reads.len(), usize::from(!reject));
+    assert!(matches!(pair[1].conn.receive_datagram(), Ok(None)));
+    // A rejection must retransmit with the first 1-RTT flight,
+    // without waiting for the lost-packet timer.
+    for side in [1, 0] {
+        let until = now + 2 * LATENCY;
+        let flight = pair[side].alone(&mut now, until);
+        assert!(!flight.is_empty());
+        now += LATENCY;
+        for datagram in &flight {
+            pair[1 - side].receive(now, datagram);
+        }
+    }
+    assert_eq!(pair[1].reads.len(), 1);
+    assert_eq!(pair[1].reads[0].1, b"early stream");
+    assert!(pair[1].reads[0].2);
+    assert!(matches!(pair[1].conn.receive_datagram(), Ok(None)));
+    now
+}
+
+// Test keys leave the header readable. Distinct tags catch use of the
+// wrong encryption level or packet number, and damage to the final byte.
+struct TestKey(u8);
+
+impl HeaderKey for TestKey {
+    fn sample_len(&self) -> u8 {
+        16
+    }
+    fn mask(&self, _: usize, _: &mut [u8], _: bool) {}
+}
+
+impl PacketKey for TestKey {
+    fn tag_len(&self) -> u8 {
+        16
+    }
+
+    fn seal(&self, _: u32, number: u64, packet: &mut [u8], _: usize) {
+        let (_, tag) = packet.split_last_chunk_mut::<16>().unwrap();
+        tag.fill(self.0 ^ number as u8);
+    }
+
+    fn open(&self, _: u32, number: u64, packet: &mut [u8], header_len: usize) -> Option<usize> {
+        let (body, tag) = packet.get(header_len..)?.split_last_chunk::<16>()?;
+        (*tag == [self.0 ^ number as u8; 16]).then_some(body.len())
+    }
+}
+
+fn level(id: u8) -> Level {
+    Level {
+        hide: Box::new(TestKey(id)),
+        show: Box::new(TestKey(id)),
+        packets: Packets {
+            seals: u64::MAX,
+            failures: u64::MAX,
+            seal: Box::new(TestKey(id)),
+            open: Box::new(TestKey(id)),
+        },
+    }
+}
+
+/// Each flight is a single byte. The transport parameters come from
+/// the test endpoint. No TLS or ticket cryptography runs here.
+struct Ticket {
+    server: bool,
+    reject: bool,
+    peer: Vec<u8>,
+    saved: Vec<u8>,
+    read: u8,
+    sent: u8,
+    taken: bool,
+}
+
+impl Session for Ticket {
+    fn initial_keys(&mut self, _: &[u8], _: bool) -> Level {
+        level(1)
+    }
+
+    fn zero_rtt_keys(&mut self) -> Option<Level> {
+        assert!(!self.taken);
+        assert!(!self.server || self.early_data_accepted() == Some(true));
+        self.taken = true;
+        Some(level(2))
+    }
+
+    fn early_data_accepted(&self) -> Option<bool> {
+        (self.read >= if self.server { 1 } else { 2 }).then_some(!self.reject)
+    }
+
+    fn next_keys(&mut self) -> Packets {
+        level(5).packets
+    }
+
+    fn read(&mut self, space: u8, bytes: &[u8]) -> Result<bool, (u64, String)> {
+        assert_eq!(space, self.read);
+        assert_eq!(bytes, &[space]);
+        self.read += 1;
+        Ok(self.read == 1)
+    }
+
+    fn write(&mut self, out: &mut Vec<u8>) -> Option<Level> {
+        let keys = match (self.server, self.sent, self.read) {
+            (false, 0, 0) => {
+                out.push(0);
+                None
+            }
+            (false, 1, 1) => Some(level(3)),
+            (false, 2, 2) => {
+                out.push(1);
+                Some(level(4))
+            }
+            (true, 0, 1) => {
+                out.push(0);
+                Some(level(3))
+            }
+            (true, 1, 1) => {
+                out.push(1);
+                Some(level(4))
+            }
+            _ => return None,
+        };
+        self.sent += 1;
+        keys
+    }
+
+    fn is_handshaking(&self) -> bool {
+        self.read < 2
+    }
+
+    fn params(&self) -> Option<Vec<u8>> {
+        Some(if self.read == 0 {
+            self.saved.clone()
+        } else {
+            self.peer.clone()
+        })
+    }
+
+    fn retry_check(&self) -> RetryCheck {
+        |_, _| false
+    }
+}
+
+fn ends(reject: bool, fresh: &Setup) -> [End; 2] {
+    let old = setup();
+    let (_, saved) = start(START, true, &old);
+    [false, true].map(|server| {
+        let (from, _) = start(START, server, if server { fresh } else { &old });
+        let (_, peer) = start(START, !server, if server { &old } else { fresh });
+        let session = provider::add_session(Box::new(Ticket {
+            server,
+            reject,
+            peer,
+            saved: saved.clone(),
+            read: 0,
+            sent: 0,
+            taken: false,
+        }));
+        let random = provider::add_random(|high| high / 2);
+        let tokens = provider::add_tokens(|_, _| None);
+        let it = Connection::new(
+            from,
+            if server { &fresh.config } else { &old.config },
+            session,
+            random,
+            tokens,
+        );
+        End::new(it.unwrap_or_else(|_| panic!("valid settings")), server)
+    })
+}
+
+// Four unopened packets fill Kept. An extra packet only gets through
+// when sent again after keys are installed. A bad tag consumes no number.
+fn full_queue() {
+    let [mut client, mut server] = ends(false, &setup());
+    let mut now = START;
+    let hello = client.alone(&mut now, START + 2 * LATENCY);
+    client.say(b"saved".to_vec());
+    let packets = client.send(now);
+    let mut bad = packets[0].clone();
+    *bad.bytes.last_mut().unwrap() ^= 1;
+    for _ in 0..4 {
+        server.receive(now, &bad);
+    }
+    server.receive(now, &packets[0]);
+    for packet in hello {
+        server.receive(now, &packet);
+    }
+    assert!(server.reads.is_empty());
+    server.receive(now, &packets[0]);
+    assert_eq!(server.reads[0].1, b"saved");
+}
+
+// Accepting a ticket cannot reduce a remembered grant, even if the
+// client has yet to use it.
+fn reduced_limits() {
+    for datagram in [true, false] {
+        let mut fresh = setup();
+        if datagram {
+            fresh.config.datagram_receive_buffer = None;
+        } else {
+            fresh.config.limits.stream_receive_window = Some(11);
+        }
+        let [mut client, mut server] = ends(false, &fresh);
+        let mut now = START;
+        for packet in client.alone(&mut now, START + 2 * LATENCY) {
+            server.receive(now, &packet);
+        }
+        for packet in server.alone(&mut now, START + 4 * LATENCY) {
+            client.receive(now, &packet);
+        }
+        assert!(matches!(client.lost(), Some(Lost::Fault(code, _, _)) if code.get() == 0x0a));
+    }
+}
+
+// The non-Miri TLS test calls this too, so the provider table is checked
+// for leaks only when no other test has an entry.
+#[cfg_attr(any(miri, not(target_pointer_width = "64")), test)]
+pub fn tickets() {
+    full_queue();
+    reduced_limits();
+    for reject in [false, true] {
+        flight(&mut ends(reject, &setup()), reject);
+    }
+    assert_eq!(provider::entries(), 0);
+}

@@ -23,17 +23,24 @@ impl Identity {
     /// Makes a new key, and signs its certificate with it.
     #[expect(clippy::new_without_default, reason = "each is another key")]
     pub fn new() -> Identity {
-        Identity(configs(true).ok())
+        Identity(configs(true, false).ok())
+    }
+
+    /// Opt in only for replay-safe traffic. Reuse this identity across
+    /// connections with compatible QUIC limits to share the ticket store.
+    pub fn resumable() -> Identity {
+        Identity(configs(true, true).ok())
     }
 
     /// The same test pair with an empty trust store, to exercise unknown_ca.
     pub fn untrusted() -> Identity {
-        Identity(configs(false).ok())
+        Identity(configs(false, false).ok())
     }
 }
 
 fn configs(
     trusts: bool,
+    early: bool,
 ) -> Result<(Arc<ClientConfig>, Arc<ServerConfig>), Box<dyn std::error::Error>> {
     let key = rind_rcgen::KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let mut params = CertificateParams::new(vec![NAME.into()])?;
@@ -51,12 +58,19 @@ fn configs(
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    // Each handshake is a whole one. A resumed client also has the server's old parameters before that sends any.
-    client.resumption = Resumption::disabled();
-    let server = ServerConfig::builder_with_provider(provider)
+    if early {
+        client.enable_early_data = true;
+    } else {
+        client.resumption = Resumption::disabled();
+    }
+    let mut server = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_single_cert(vec![certificate], key)?;
+    if early {
+        // QUIC uses its own flow control (RFC 9001 section 4.6.1).
+        server.max_early_data_size = u32::MAX;
+    }
     Ok((Arc::new(client), Arc::new(server)))
 }
 
@@ -70,6 +84,7 @@ pub struct Session {
     received: Option<u8>,
     known: bool,
     confirmed: bool,
+    early_taken: bool,
 }
 
 /// Keys waiting to be moved out exactly once. A key update only replaces packet keys.
@@ -96,6 +111,7 @@ impl Session {
             received: None,
             known: false,
             confirmed: false,
+            early_taken: false,
         }
     }
 
@@ -188,6 +204,35 @@ impl Session {
             self.confirmed = true;
         }
         true
+    }
+
+    /// A client can only seal, and a server can only open. Never export
+    /// a second sealing key from the same early traffic secret on Retry.
+    pub fn take_early(&mut self) -> Option<(HeaderKey, PacketKey)> {
+        if self.early_taken || self.is_done() {
+            return None;
+        }
+        let keys = self.tls.as_ref()?.zero_rtt_keys()?;
+        self.early_taken = true;
+        Some((HeaderKey(Some(keys.header)), PacketKey(Some(keys.packet))))
+    }
+
+    /// rustls removes the server's QUIC read secret on rejection.
+    pub fn early_data_accepted(&self) -> Option<bool> {
+        match self.tls.as_ref()? {
+            Connection::Client(client) if self.is_done() => Some(client.is_early_data_accepted()),
+            Connection::Server(server) if self.known => Some(server.zero_rtt_keys().is_some()),
+            _ => None,
+        }
+    }
+
+    /// Refuse a client's early flight without disabling ticket resumption.
+    pub fn reject_early_data(&mut self) {
+        if let Some(Connection::Server(server)) = &mut self.tls
+            && self.received.is_none()
+        {
+            server.reject_early_data();
+        }
     }
 
     pub fn take_keys(&mut self) -> Level {

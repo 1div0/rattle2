@@ -24,6 +24,7 @@ exports = [
   "kuic_endpoint::endpoint::impl-Endpoint::confirm",
   "kuic_endpoint::endpoint::impl-Endpoint::dial",
   "kuic_endpoint::endpoint::impl-Endpoint::dialed",
+  "kuic_endpoint::endpoint::impl-Endpoint::enable_zero_rtt",
   "kuic_endpoint::endpoint::impl-Endpoint::end",
   "kuic_endpoint::endpoint::impl-Endpoint::end_path",
   "kuic_endpoint::endpoint::impl-Endpoint::fail",

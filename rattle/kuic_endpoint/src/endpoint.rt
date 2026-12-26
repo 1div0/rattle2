@@ -74,6 +74,7 @@ pub struct Endpoint {
 pub struct Router {
     ids: Generator,
     config: Settings,
+    zero_rtt: bool,
     resets: Resets,
     /// The attempts, the connections, and all that leads to them. Of a connection, it keeps how many IDs of ours that got.
     members: Members<Item>,
@@ -164,6 +165,7 @@ fn build(config: Settings, ids: Generator, random: [u64; 4]) -> Router {
     Router {
         ids,
         config,
+        zero_rtt: false,
         resets: Resets::new(key),
         members: Members::new(seeds, limits),
         held: 0,
@@ -185,6 +187,12 @@ impl Endpoint {
     /// One that keeps nothing secret, for tests.
     pub fn insecure(config: &Settings, seed: u64) -> Result<Endpoint, Refused> {
         start(*config, Keeper::toy(), Chance::Toy(Draw(seed)))
+    }
+
+    /// Route early packets to existing attempts and connections. Enable
+    /// only for servers that accept replay-safe data with a TLS ticket.
+    pub fn enable_zero_rtt(&mut self) {
+        self.router.enable_zero_rtt();
     }
 
     /// Makes an attempt a connection, by what `Connection::new` made of what [`accept`](Self::accept) began. The connection takes the client's
@@ -341,6 +349,10 @@ impl Endpoint {
 }
 
 impl Router {
+    pub fn enable_zero_rtt(&mut self) {
+        self.zero_rtt = self.config.server.is_some();
+    }
+
     pub fn sizes(&self) -> Sizes
         ensures names { result.names ≤ 32 * result.owners }
         ensures strangers {
@@ -369,7 +381,7 @@ impl Router {
         if datagram.len() > self.config.max_udp_payload as usize {
             return Taken::Nothing;
         }
-        let decode = match PartialDecode::new(datagram, &FixedLength::new(self.ids.len()), self.config.grease) {
+        let decode = match PartialDecode::first(datagram, &FixedLength::new(self.ids.len()), self.config.grease, self.zero_rtt) {
             Ok(it) => it,
             // A shorter datagram gets no answer, which would be longer than what anyone can send in another's name.
             Err(PacketError::UnsupportedVersion { src_cid, dst_cid, version }) if self.config.server.is_some() && datagram.len() >= MIN_INITIAL => {

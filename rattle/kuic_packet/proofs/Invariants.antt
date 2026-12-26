@@ -2,9 +2,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.kuic_packet.crate.given use sent-impl-Sent-add-given, sent-impl-Sent-new-given
+from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌
+from Rattle.kuic_packet.crate.given use decode-impl-PartialDecode-first-given, sent-impl-Sent-add-given, sent-impl-Sent-new-given
 from RattleOwnership.Model use number, pair
+from native.List use length
 from std.List use []
+
+abbrev pub decode-impl-PartialDecode-first {𝓁} : (g : _) → decode-impl-PartialDecode-first-given {𝓁, _} g
+decode-impl-PartialDecode-first _ = record {
+  packets = λ now. now.start ≤ length now.args.datagram.now;
+  packets-measure = λ now. length now.args.datagram - now.start;
+}
 
 abbrev pub sent-impl-Sent-new {𝓁} : sent-impl-Sent-new-given {𝓁}
 sent-impl-Sent-new = record { new-ghosts = record { items = [] } }

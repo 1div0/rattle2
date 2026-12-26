@@ -87,7 +87,7 @@ impl Session<Mask, Seal, Opener> for Tls {
 
     fn early_data_accepted(&self) -> Option<bool> {
         match self {
-            Tls::Toy(_) => None,
+            Tls::Toy(_) => Some(false),
             Tls::Foreign { session, side: _ } => kuic_provider::early_data_accepted(session.id()),
         }
     }
