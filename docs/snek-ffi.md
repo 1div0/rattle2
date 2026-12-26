@@ -37,7 +37,7 @@ slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 
 | Claim | How we know |
 |---|---|
-| The crate's MIR has what [its section](../README.md#what-is-proven-and-what-is-only-tested) says | **Proven** by Rattle. That ends at the MIR: no proof covers the Rust, the glue, the runtime, C or C++ |
+| The crate's MIR has what [its section](testing.md) says | **Proven** by Rattle. That ends at the MIR: no proof covers the Rust, the glue, the runtime, C or C++ |
 | Each of the 1,481 C functions of `boundary`, `moq_wire`, `slab` and a small library written by hand does what Rattle's interpreter does | **Tested** by `snek-ffi/test.sh`, with AddressSanitizer in C and Rust: each call that the interpreter recorded. It fails if no test calls a function |
 | Each of the 1,644 C++ functions over them does too, and every value is freed once | **Tested** by the same calls from C++, also with AddressSanitizer |
 | A string, a list, a message and bytes go from one call into another with no copy | **Tested** in C, C++ and Go, by counting copies and allocations |
@@ -248,7 +248,7 @@ cache.push(group, slab.Bytes.view(b"next"))  # ends the borrow: each later use o
 
 | Claim | How we know |
 |---|---|
-| The crate's MIR has what [its section](../README.md#what-is-proven-and-what-is-only-tested) says | **Proven** by Rattle, and nothing after that is |
+| The crate's MIR has what [its section](testing.md) says | **Proven** by Rattle, and nothing after that is |
 | Each function of `moq_wire`, `slab` and `boundary` does what Rattle's interpreter does, but for the seven of `boundary` that Python refuses | **Tested** by `snek-ffi/python/test.sh` on CPython 3.11, 3.15 and 3.15 without a GIL: each recorded call, by position and by name, and 43,024 other inputs. AddressSanitizer checks the Rust and finds what leaks. It fails if nothing calls a function |
 | A string, a list, a message and bytes go from one call into another with no copy, and no call allocates without saying so | **Tested** there, by counting each allocation |
 | Threads may use one value, free it and read what it lent, all at once | **Tested** there too, with eight threads |
