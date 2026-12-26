@@ -30,6 +30,7 @@ Parked: parked/m16/native-quic-relay @ c59ce96b3ce60f5f635f40bfd8fe12b70a335352 
 
 ## Related
 
+- [Adopt Wave 1 `kixel-ai/rattle` stdlib bump](/quest/m19/adopt-wave1-fork-stdlib.md) - adds proven fallible `VecDeque`/`HashMap`/`Vec::try_zeroed` directly in `alloc`/`std` (with full `VecDeque`/`HashMap` APIs) for full `fallible_allocations` OOM-abort freedom on hot paths and retires `rattle/fallible_collections`
 - [What to do about memory](/rattle/GUIDE.md) - says who bounds what a peer grows, and how to rule out an abort
 
 ## Hosts
