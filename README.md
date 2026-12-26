@@ -33,6 +33,8 @@ This is an unofficial experiment, not affiliated with Anthropic. Plans are in [q
 | `kongest` decides the same as moq's own, in Rattle and in Rust | **Tested**, [inside moq](#inside-moq) too |
 | [`rangemap`](rattle/rangemap), sets and maps of ranges, holds the keys that its operations say, in as few ranges as can be | **Proven** by Rattle, about its MIR, [as below](#ranges) |
 | `rangemap` answers as Rust's [`rangemap`](https://github.com/jeffparsons/rangemap) does | **Tested**, [as below](#ranges) |
+| [`fallible_collections`](#collections-that-can-run-out-of-memory), a deque and a seeded hash map, hold what their operations say, and never abort for a lack of memory | **Proven** by Rattle, about its MIR, [as below](#collections-that-can-run-out-of-memory) |
+| `fallible_collections` answers as Rust's `VecDeque` and `HashMap` do, and gives an error for each allocation that is refused | **Tested**, [as below](#collections-that-can-run-out-of-memory) |
 | [`kuic_base`](#quic-base), QUIC's varints and range sets, reads back what it writes, and holds the numbers that its operations say | **Proven** by Rattle, about its MIR, [as below](#quic-base) |
 | `kuic_base` answers as moq's own `kuic` does | **Tested**, [as below](#quic-base) |
 | [`kuic_buffer`](#quic-buffers), what QUIC keeps of a stream on each side, gives back each byte that came, once and in order, and buffers no more than its window | **Proven** by Rattle, about its MIR, [as below](#quic-buffers) |
@@ -1020,7 +1022,10 @@ key.retire();                                                     // Without thi
 [`kuic_keys`](rattle/kuic_keys) holds every key of a connection in one linear [`Keyring`](rattle/kuic_keys/src/keyring.rt), from the first Initial to the last key update. It ports `packet_crypto.rs` and the functions of `connection/mod.rs` that change keys, at [`db25a88`](https://github.com/moq-dev/moq/tree/db25a8857684861cefd2bdd681d4ec310fd9c46d/rs/kuic).
 
 ```rust
-keys.install(space, level_keys, &mut session);                    // The handshake gave the keys of a level.
+if !keys.install(space, level_keys, &mut session) {               // Data needs the next packet keys too.
+    keys.retire();
+    return None;
+}
 let room = keys.prepare(space, &mut session);                     // Starts a key phase in time, and says if a packet has room.
 keys.seal(space, path, number, skipped, header, packet);          // Owes that `number` is above all that `path` used with this key.
 let opened = keys.open(&read, packet, &arrival, &mut session)?;   // Follows the peer into its next key phase.
@@ -1536,13 +1541,16 @@ A native relay needs a TLS stack, an AEAD, and many datagrams in one system call
 
 [`native_kuic_provider`](rattle/native_kuic_provider) adds QUIC v1 Initial keys, Retry integrity, address tokens, reset signatures and key updates to that program. An endpoint owns one `Keeper` and lends it for each operation. Give each connection its own `Session`. A TLS write transfers the new keys once, after the bytes to send under the previous keys. Drop keys when retiring their level. A phase change replaces only packet keys. Calling `end` consumes the owner, so there is no stale ID to call through. Keep the replay cache alive for as long as its token secret, or rotate the secret when restarting. A full cache refuses new validations until an entry expires.
 
-The [translated endpoint and connection tests](generated/kuic_tls.rs) use the same [Rust implementation](native/src/provider.rs) through the test table. Rattle's native program exercises the [typed adapter](rattle/native_ffi/src/provider.rt) separately. The native relay still uses TCP. Linking the QUIC cores directly needs a change to their provider contracts. The pinned compiler cannot put a `Model` on an opaque foreign type or import ghost types in a foreign signature. The native adapter checks results without assuming the interpreter's deterministic answers about plaintext or signatures.
+The [native driver](rattle/native_ffi/src/bridge.rt) passes datagrams in memory between two endpoints on a single path. It runs the same [router](rattle/kuic_endpoint/src/endpoint.rt) and [connection](rattle/kuic_connection/src/edge.rt) as the translated programs. The router borrows the endpoint's keeper. A [connection](rattle/native_kuic_provider/src/connection.rt) owns its TLS session and draws its own randomness. It takes sealed validation tokens for the peer's IP at setup, so no reference to the keeper outlives a call. Retransmissions can use the same sealed bytes. A failed random draw stops the connection, while a normal close can still send its final packet and drain. The native relay still uses TCP.
+
+The [translated tests](generated/kuic_tls.rs) call the same [Rust implementation](native/src/provider.rs) through the test table. Only the interpreter and table implementations supply deterministic equations for opening packets and checking Retry. The shared contracts describe the answer of each call. A native opening must fit the payload, and the Retry checks on IDs, ordering and token length still apply regardless of the foreign verdict. No foreign axiom says which packet authenticates.
 
 | | |
 |---|---|
 | The program's MIR, headers and entries included, never panics, overflows or goes out of bounds | **Proven, if [46 axioms](rattle/native_ffi/native_ffi.verdict.axioms) hold.** One that is false voids all of it |
 | Those 46 foreign functions and drops stay within what they are given, give valid values, and return. Five clauses bound an entry count (twice), a plaintext length, a datagram range and a random draw | **Tested.** [These tests](native/tests/contracts) call them, with bad lengths where they take a slice, at the edge of a page that nobody may touch, on several threads, and for UDP with full buffers. The list says why each holds |
 | The [RFC 9001 vectors and token checks](native/tests/contracts/provider.rs), randomness bounds and replay rejection | **Tested.** No proof of entropy, cryptography or the foreign implementation |
+| Retry, handshake confirmation, protected datagrams in both directions, a key update, rejection of damaged packets and token replay, retransmission after losing NEW_TOKEN, and delivery of the close code and reason | **Tested** in the linked native image |
 | The handshake, that packets open and that tampered ones don't, GSO, GRO, and ECN on IPv4 and IPv6 | **Tested** over loopback |
 | The executable: Rattle's compiler, the link, libc, and the foreign code | Trusted. With an axiom, a verdict is only about the MIR |
 | No packet number is used twice with one key, which would [give away what it sealed](#the-key-that-seals) | **Proven,** if the same axioms hold, and `rustls` makes a nonce of the numbers as QUIC says. The benchmark, which sends nothing and isn't proven, does use them again |
@@ -2102,6 +2110,36 @@ assert_eq!(store.get(&reader), Some(&b"hello"[..]));
 - **Instructions.** What runs for each reader is `slice`, `get` and `release`. They are `#[inline]`, which took two fifths off at 64 readers.
 - **Time.** At 64 readers the slabs run 0.8 times as many instructions as `segment.rs` in a quarter of the time. We think that is the locked add with which a `Bytes` counts its readers, where a `SliceRef` has a plain one, but this machine has no performance counters to show it.
 - **A full cache.** When its slabs run out it looks at all groups, and then frees a sixteenth of the slabs at once, so that few writes have to. Give it more slabs than `capacity` needs, and it never does.
+
+## Collections that can run out of memory
+
+Rattle's `VecDeque` and `HashMap` abort when there is no memory for a new element. [`rattle/fallible_collections`](rattle/fallible_collections) has two that give the element back instead, on the pinned Rattle as it is. [`FallibleDeque<T>`](rattle/fallible_collections/src/deque.rt) is a ring, and [`FallibleMap<K, V>`](rattle/fallible_collections/src/map.rt) a hash table with a seed from its host. Both are over `std::slot::Slots`.
+
+```rattle
+let mut waiting: FallibleDeque<Packet> = FallibleDeque::new();
+if let Err(packet) = waiting.try_push_back(packet) { shed(packet); }
+let mut peers: FallibleMap<u64, Peer> = FallibleMap::new(SeededState { key0, key1 });
+let Ok(had) = peers.try_insert(id, peer) else { return refuse() };
+```
+
+| Claim | How we know |
+|---|---|
+| **No operation aborts for a lack of memory.** A failed `try_reserve`, `try_push_back`, `try_push_front` or `try_insert` changes nothing, and the last three give back what they got | **Proven**, by [the list of what the crate may do](rattle/fallible_collections/specs/Allows.antt) and each `ensures`. A drop of a `T`, `K` or `V`, or a method of a `K` that isn't ours, may do whatever its own crate says |
+| The deque holds the list that its operations say, from either end | **Proven** ([`Rings.antt`](rattle/fallible_collections/specs/Rings.antt)) |
+| **The map has each key once,** `get`, `get_mut` and `remove` find a key exactly if it is there, and no operation changes what another key has | **Proven** ([`Maps.antt`](rattle/fallible_collections/specs/Maps.antt)). Its order isn't specified |
+| Dropping either one empties it first, so nothing in a slot leaks | **Proven** |
+| After `try_reserve(n)`, `n` more need no memory | **Tested** only, [with an allocator that refuses all](generated/fallible_collections/tests/refuse.rs). No contract says it, so a proof still has to handle each error |
+| No panic, no overflow and no index out of bounds, each function ends, and none makes a system call but for memory | **Proven**, for a 32-bit and a 64-bit `usize`, though `core`'s own proof is only about 64 bits |
+| A tag is the SipHash-2-4 of a key's bytes under the seed | **Proven**, by [`kuic_tokens`](rattle/kuic_tokens/src/siphash.rt). That a peer who doesn't know the seed can't pick keys that collide is **trusted** to SipHash, and that the seed is random and secret is up to the host |
+| The translation does what Rattle's interpreter does | **Tested** on [its inputs](rattle/fallible_collections/mir/cases.txt) in debug, release and AddressSanitizer, on [some of them](#which-cases-miri-runs) in Miri, and by hand on wasm32 and armv7, for which `just ci` [only builds it](#which-tests-run-on-32-bits) |
+| They answer as Rust's `VecDeque` and `HashMap` do | **Tested** on the same inputs, and on [100,000 random scripts](generated/fallible_collections/tests/cases.rs) for the deque and for each of two types of key, 1,000 of them in debug and 20 in Miri |
+| In the generated Rust a refused allocation is an error too, and nothing leaks | **Tested**, by [an allocator that refuses each allocation of a script in turn](generated/fallible_collections/tests/refuse.rs), alone or with all after it, and counts the blocks that are left. AddressSanitizer and Miri run it too |
+
+- **A key is its bytes.** [`MapKey`](rattle/fallible_collections/src/key.rt) gives them for `u32`, `u64`, `u128`, `[u8; N]`, `Vec<u8>` and `&[u8]`, so a borrowed key finds an owned one. Two types with the same bytes are the same key, so don't mix them in one map.
+- **Churn takes no memory.** A removal moves later entries back instead of leaving a mark, so only growth allocates. A quarter of the table stays free. A key that is new is probed for twice.
+- **Growth copies.** `Slots::try_grow` may abort by its own contract, so both take a new block and move all to it, and have two blocks for that long.
+- **Not here:** iteration, `retain`, shrinking and an entry API, nor the deque's `back`, `front_mut`, `back_mut`, `insert`, `remove` and access by index, which some users of `VecDeque` need first. Neither has a `destroy_empty`, so it has to hold values that are `Drop` to go away. Nothing bounds how much a peer makes you hold, so [the caller has to](rattle/GUIDE.md#memory). How long a probe gets isn't proven, and we haven't measured either against Rust's.
+- `mir2rs` exports no type parameters, so Rust gets [`ByteDeque` and `ByteMap`](rattle/fallible_collections/src/exported.rt), of byte strings.
 
 ## Workers
 
