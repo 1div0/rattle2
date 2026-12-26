@@ -65,8 +65,29 @@ impl Program {
         own.ok_or_else(|| match path.starts_with('#') {
             // No crate has it, so it has only a number.
             true => "no translation for a call of foreign code".into(),
-            false => format!("the function {path} isn't in the input"),
+            false => {
+                let hint = crate::suggest::paths(path, self.functions.keys().map(String::as_str));
+                format!(
+                    "the function {path} isn't in the input{}",
+                    suggestion(&hint)
+                )
+            }
         })
+    }
+}
+
+fn suggestion(paths: &[String]) -> String {
+    if paths.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; did you mean {}?",
+            paths
+                .iter()
+                .map(|it| format!("`{it}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     }
 }
 

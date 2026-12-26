@@ -109,7 +109,7 @@ pub(crate) fn run(
     }
     let ran = ran?;
     let said = ran.0.text(&ran.1);
-    let done = finish(ran, chosen.json, raw)?;
+    let done = finish(ran, chosen.json, raw, false)?;
     if let Some(tree) = tree
         && done == ExitCode::SUCCESS
         && Tree::of(&host).ok().as_ref() == Some(&tree)

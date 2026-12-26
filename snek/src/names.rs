@@ -12,6 +12,17 @@ mod test;
 /// How many names a suggestion has at most.
 const MOST: usize = 8;
 
+/// The closest names from a small list, capped for readable diagnostics.
+pub fn suggestions(names: impl IntoIterator<Item = impl AsRef<str>>, wanted: &str) -> Vec<String> {
+    let names: BTreeSet<String> = names.into_iter().map(|it| it.as_ref().to_owned()).collect();
+    let found = near(&names, wanted);
+    if found.is_close {
+        found.prefixes.into_iter().take(5).collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// The names of all functions in what Rattle's `bodies` step wrote of this crate.
 ///
 /// That has each path, such as `slab::impl-Slab-T::get`, after its length in LEB128. Nothing rests on this but suggestions.

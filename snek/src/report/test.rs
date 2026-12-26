@@ -68,6 +68,40 @@ fn a_goal_has_its_facts_and_how_to_answer_it() {
 }
 
 #[test]
+fn goals_have_trimmed_source_lines_in_text_and_json_when_the_file_exists() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("sample.rt");
+    std::fs::write(&source, "first\n    let x = a + b;   \nlast\n").unwrap();
+    let printed = format!(
+        "error: `f` has goals that are still open\n    --> {}:2:5\n    goal overflow, line 2 : a + b fits\n\n",
+        source.display()
+    );
+    let mut result = outcome("sample", &printed, false);
+    attach_sources(&mut result.failures[0].report, folder.path());
+    let text = result.text(&BTreeMap::new());
+    assert!(
+        text.contains("  goal overflow, line 2 : a + b fits\n    | let x = a + b;\n"),
+        "{text}"
+    );
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(
+        value["failures"][0]["problems"][0]["goals"][0]["source_line"],
+        "let x = a + b;"
+    );
+
+    std::fs::remove_file(&source).unwrap();
+    let mut missing = outcome("sample", &printed, false);
+    attach_sources(&mut missing.failures[0].report, folder.path());
+    assert!(!missing.text(&BTreeMap::new()).contains("    | "));
+    let value = serde_json::to_value(&missing).unwrap();
+    assert!(
+        value["failures"][0]["problems"][0]["goals"][0]
+            .get("source_line")
+            .is_none()
+    );
+}
+
+#[test]
 fn a_whole_crate_shows_only_its_first_goals_in_full() {
     let (broad, narrow) = (
         text("track_parts", TRACK_PARTS, false),

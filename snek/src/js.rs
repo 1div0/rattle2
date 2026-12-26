@@ -4,6 +4,7 @@ use crate::repo::Repo;
 use anyhow::{Result, anyhow};
 use clap::Args;
 use mir2wasmgc::Source;
+use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Args)]
@@ -14,6 +15,18 @@ pub struct Task {
     /// Destination for index.wasm, index.json, index.mjs, index.d.ts and index.d.mts
     #[arg(long, value_name = "FOLDER", default_value = ".tmp/js")]
     out: PathBuf,
+    /// Print a machine-readable result.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Serialize)]
+struct Output {
+    ok: bool,
+    command: &'static str,
+    crates: Vec<String>,
+    artifacts: Vec<String>,
+    diagnostics: Vec<String>,
 }
 
 pub fn run(task: Task) -> Result<()> {
@@ -24,5 +37,28 @@ pub fn run(task: Task) -> Result<()> {
         let path = repo.folder(manifest.folder(name)?);
         sources.push(Source::read(&path).map_err(|it| anyhow!(it))?);
     }
-    mir2wasmgc::package(sources, &task.out).map_err(|it| anyhow!(it))
+    mir2wasmgc::package(sources, &task.out).map_err(|it| anyhow!(it))?;
+    if task.json {
+        let artifacts = [
+            "index.wasm",
+            "index.json",
+            "index.mjs",
+            "index.d.ts",
+            "index.d.mts",
+        ]
+        .into_iter()
+        .map(|it| task.out.join(it).display().to_string())
+        .collect();
+        println!(
+            "{}",
+            crate::json(&Output {
+                ok: true,
+                command: "js",
+                crates: task.crates,
+                artifacts,
+                diagnostics: Vec::new(),
+            })?
+        );
+    }
+    Ok(())
 }

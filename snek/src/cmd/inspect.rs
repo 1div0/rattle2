@@ -1,5 +1,6 @@
 use super::super::*;
 use clap::Subcommand;
+use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
@@ -21,7 +22,27 @@ pub enum Inspect {
         catalog: Option<PathBuf>,
         #[arg(value_name = "CRATE")]
         programs: Vec<String>,
+        /// Print a machine-readable result.
+        #[arg(long)]
+        json: bool,
     },
+}
+
+#[derive(Serialize)]
+struct WideOutput {
+    ok: bool,
+    command: &'static str,
+    crates: Vec<String>,
+    entries: Vec<WideEntry>,
+    diagnostics: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct WideEntry {
+    #[serde(rename = "crate")]
+    name: String,
+    #[serde(flatten)]
+    found: wide::Found,
 }
 
 pub(crate) fn mir(program: String, functions: Vec<String>) -> Result<ExitCode> {
@@ -33,7 +54,11 @@ pub(crate) fn mir(program: String, functions: Vec<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub(crate) fn wide(catalog: Option<PathBuf>, programs: Vec<String>) -> Result<ExitCode> {
+pub(crate) fn wide(
+    catalog: Option<PathBuf>,
+    programs: Vec<String>,
+    is_json: bool,
+) -> Result<ExitCode> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
     let catalog = catalog.unwrap_or_else(|| repo.root.join(wide::CATALOG));
@@ -44,13 +69,32 @@ pub(crate) fn wide(catalog: Option<PathBuf>, programs: Vec<String>) -> Result<Ex
         true => manifest.programs().map(|it| it.0.to_owned()).collect(),
         false => programs,
     };
-    for name in programs {
-        let bytes = mir_of(&repo, &manifest, &name)?;
+    let mut entries = Vec::new();
+    for name in &programs {
+        let bytes = mir_of(&repo, &manifest, name)?;
         let program = pkg::program(&bytes).map_err(|it| anyhow::anyhow!(it))?;
-        let found = catalog.check(&program);
-        print!(
+        let found = catalog
+            .check(&program)
+            .with_context(|| format!("in {name}"))?;
+        if is_json {
+            entries.push(WideEntry {
+                name: name.clone(),
+                found,
+            });
+        } else {
+            print!("{}", found.text(name));
+        }
+    }
+    if is_json {
+        println!(
             "{}",
-            found.with_context(|| format!("in {name}"))?.text(&name)
+            crate::json(&WideOutput {
+                ok: true,
+                command: "inspect wide",
+                crates: programs,
+                entries,
+                diagnostics: Vec::new(),
+            })?
         );
     }
     Ok(ExitCode::SUCCESS)

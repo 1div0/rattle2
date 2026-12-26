@@ -103,14 +103,22 @@ impl Binding {
                 return Err(format!("the name {name} of {path} is for the runtime"));
             }
             if !interface.functions.contains_key(path) {
-                return Err(format!("{path} isn't a public function"));
+                let hint =
+                    rattle_ir::suggest::paths(path, interface.functions.keys().map(String::as_str));
+                return Err(format!(
+                    "{path} isn't a public function{}",
+                    suggestion(&hint)
+                ));
             }
         }
         for path in self.imports.keys() {
             if !interface.imports.contains_key(path) {
+                let hint =
+                    rattle_ir::suggest::paths(path, interface.imports.keys().map(String::as_str));
                 return Err(format!(
-                    "{path} isn't declared in an `unsafe extern \"Rattle\"`, so C's {} can't take its place",
-                    self.imports[path]
+                    "{path} isn't declared in an `unsafe extern \"Rattle\"`, so C's {} can't take its place{}",
+                    self.imports[path],
+                    suggestion(&hint)
                 ));
             }
         }
@@ -191,5 +199,20 @@ impl Binding {
             }
         }
         Ok(())
+    }
+}
+
+fn suggestion(paths: &[String]) -> String {
+    if paths.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; did you mean {}?",
+            paths
+                .iter()
+                .map(|it| format!("`{it}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     }
 }

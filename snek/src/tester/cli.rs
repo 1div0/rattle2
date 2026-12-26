@@ -20,6 +20,9 @@ pub struct Words {
     /// Take no earlier pass, and record none
     #[arg(long, env = "RATTLE2_NO_CACHE", value_parser = clap::builder::FalseyValueParser::new())]
     pub no_cache: bool,
+    /// Print a machine-readable result.
+    #[arg(long)]
+    pub json: bool,
     /// Run Cargo with these arguments in this folder instead, as the one target does. No pass counts
     #[arg(last = true, value_name = "CARGO_ARGUMENT", conflicts_with = "crates")]
     pub cargo: Vec<OsString>,

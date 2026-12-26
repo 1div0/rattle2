@@ -82,6 +82,7 @@ use snek::plan::{Aim, Claim, Crate, Kind, Level, Logic, Mode, Plan, Printing, St
 use snek::session::{Policy, Session, State, Toolchain};
 use snek::{answers, goals};
 use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 use std::fs;
 use std::io::Write;
 use std::num::NonZero;
@@ -876,6 +877,7 @@ impl Host {
                 report.unparsed.push(ended);
             }
             report::move_outside(&mut report, &folders);
+            report::attach_sources(&mut report, &self.repo.root);
             let log = report::log(&self.repo, &step.name(), &text)?;
             // A plan's crate with its tests has its own name.
             let tested = step.crate_name.strip_suffix("-tests");
@@ -1323,7 +1325,7 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     let mode = Mode::Prove { executable: None };
     let ran = host.run(&chains, &mode, Policy::Reuse, Answers::Check)?;
     if !ran.0.ok {
-        return finish(ran, false, false);
+        return finish(ran, false, false, false);
     }
     release(&host, &folders)?;
     Ok(ExitCode::SUCCESS)
@@ -1405,9 +1407,12 @@ fn finish(
     ran: (Outcome, BTreeMap<String, String>),
     is_json: bool,
     is_raw: bool,
+    quiet: bool,
 ) -> Result<ExitCode> {
     let (outcome, folders) = ran;
-    if is_json {
+    if quiet {
+        // A mixed `snek test --json` run emits one envelope after both targets finish.
+    } else if is_json {
         println!("{}", json(&outcome)?);
     } else if is_raw {
         for failure in &outcome.failures {
@@ -1434,7 +1439,7 @@ fn finish(
 
 /// Has Rattle's interpreter run what the tests compare with, as `prove --check` does.
 #[cfg(all(unix, feature = "rs"))]
-fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
+fn interpret(words: &tester::Words, limits: Limits, is_json: bool) -> Result<ExitCode> {
     ensure!(words.cargo.is_empty(), "Rattle's interpreter runs no Cargo");
     let host = Host::open()?;
     let names = if words.crates.is_empty() {
@@ -1458,7 +1463,22 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
     let mode = Mode::Prove { executable: None };
     let ran = host.run(&chains, &mode, policy, Answers::Check);
     tidy(&host.store, limits);
-    finish(ran?, false, false)
+    let ran = ran?;
+    if is_json {
+        let (outcome, _) = &ran;
+        println!(
+            "{}",
+            serde_json::json!({
+                "ok": outcome.ok,
+                "command": "test",
+                "crates": words.crates.clone(),
+                "artifacts": [],
+                "diagnostics": [],
+                "result": outcome,
+            })
+        );
+    }
+    finish(ran, is_json, false, words.json)
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
@@ -1496,9 +1516,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Inspect(cmd::inspect::Inspect::Mir { program, functions }) => {
             cmd::inspect::mir(program, functions)
         }
-        Task::Inspect(cmd::inspect::Inspect::Wide { catalog, programs }) => {
-            cmd::inspect::wide(catalog, programs)
-        }
+        Task::Inspect(cmd::inspect::Inspect::Wide {
+            catalog,
+            programs,
+            json,
+        }) => cmd::inspect::wide(catalog, programs, json),
         Task::List { program } => cmd::host::list(program),
         Task::Toolchain { root } => cmd::host::toolchain(root),
         Task::Pins { name } => cmd::host::pins(name),
@@ -1506,7 +1528,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Test(words) => {
             words.check()?;
             let interpreted = if words.is_interpreted() {
-                interpret(&words, limits)?
+                interpret(&words, limits, words.json && words.is_only_interpreted())?
             } else {
                 ExitCode::SUCCESS
             };
@@ -1562,11 +1584,100 @@ fn mir_of(repo: &Repo, manifest: &Manifest, name: &str) -> Result<Vec<u8>> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let args: Vec<String> = env::args().collect();
+    let is_json = args.iter().skip(1).any(|it| it == "--json");
+    let command = command_name(&args);
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            if is_json {
+                json_error(&command, error.to_string());
+            } else {
+                error.exit();
+            }
+            return ExitCode::from(2);
+        }
+    };
+    match run(cli) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("error: {error:#}");
+            if is_json {
+                json_error(&command, format!("{error:#}"));
+            } else {
+                eprintln!("error: {error:#}");
+            }
             ExitCode::from(2)
         }
     }
+}
+
+fn command_name(args: &[String]) -> String {
+    let roots = [
+        "check",
+        "prove",
+        "lookup",
+        "status",
+        "explain",
+        "fetch",
+        "upload",
+        "lines",
+        "inspect",
+        "list",
+        "parity",
+        "record",
+        "drift",
+        "upstream",
+        "toolchain",
+        "pins",
+        "test",
+        "bench",
+        "rs",
+        "js",
+        "ffi",
+        "c",
+        "cache",
+    ];
+    let subcommands = [
+        "mir",
+        "wide",
+        "emit",
+        "materialize",
+        "verify-package",
+        "translator-digest",
+        "bench",
+        "inspect",
+        "packages",
+    ];
+    let mut command = None;
+    let mut subcommand = None;
+    for arg in args.iter().skip(1) {
+        if arg.starts_with('-') {
+            continue;
+        }
+        if command.is_none() && roots.contains(&arg.as_str()) {
+            command = Some(arg.as_str());
+        } else if command.is_some_and(|it| matches!(it, "inspect" | "rs" | "cache"))
+            && subcommands.contains(&arg.as_str())
+        {
+            subcommand = Some(arg.as_str());
+            break;
+        }
+    }
+    match (command, subcommand) {
+        (Some(command), Some(subcommand)) => format!("{command} {subcommand}"),
+        (Some(command), None) => command.to_owned(),
+        _ => "snek".to_owned(),
+    }
+}
+
+fn json_error(command: &str, error: String) {
+    println!(
+        "{}",
+        serde_json::json!({
+            "ok": false,
+            "command": command,
+            "error": error,
+            "diagnostics": [],
+        })
+    );
 }

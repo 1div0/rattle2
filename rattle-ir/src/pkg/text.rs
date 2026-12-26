@@ -25,9 +25,21 @@ pub fn some(items: &[Item], functions: &[String]) -> Result<String, String> {
     let mut text = Text::default();
     let mut named = Vec::new();
     for name in functions {
-        let function = own
-            .get(name.as_str())
-            .ok_or_else(|| format!("the package has no function {name}"))?;
+        let function = own.get(name.as_str()).ok_or_else(|| {
+            let hint = crate::suggest::paths(name, own.keys().copied());
+            let hint = if hint.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; did you mean {}?",
+                    hint.iter()
+                        .map(|it| format!("`{it}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            format!("the package has no function {name}{hint}")
+        })?;
         text.function(function);
         add_named(&function.generics.terms, &mut named);
         add_opened(&function.body, &mut named);

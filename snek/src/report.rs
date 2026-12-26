@@ -7,6 +7,8 @@ use snek::goals::{Goal, Problem, Report};
 use snek::ledger::{LedgerRejection, Standing, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod test;
@@ -145,6 +147,35 @@ pub fn move_outside(report: &mut Report, folders: &BTreeMap<String, String>) {
         for goal in &mut problem.goals {
             goal.file = goal.file.as_ref().map(|it| outside(it, folders));
         }
+    }
+}
+
+/// Attaches the source line of each goal, reading each path at most once for this failure.
+pub fn attach_sources(report: &mut Report, root: &Path) {
+    let mut files: BTreeMap<PathBuf, Option<Vec<String>>> = BTreeMap::new();
+    for goal in report.problems.iter_mut().flat_map(|it| &mut it.goals) {
+        let Some(file) = goal.file.as_deref() else {
+            continue;
+        };
+        let Some(line) = goal.line else { continue };
+        let path = Path::new(file);
+        if path.extension().and_then(|it| it.to_str()) != Some("rt") {
+            continue;
+        }
+        let path = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            root.join(path)
+        };
+        let lines = files.entry(path.clone()).or_insert_with(|| {
+            fs::read_to_string(&path)
+                .ok()
+                .map(|it| it.lines().map(str::to_owned).collect())
+        });
+        goal.source_line = lines
+            .as_ref()
+            .and_then(|it| line.checked_sub(1).and_then(|index| it.get(index)))
+            .map(|it| it.trim().to_owned());
     }
 }
 
@@ -346,6 +377,9 @@ fn problem<'a>(
             .map(|it| format!(", line {it}"))
             .unwrap_or_default();
         let _ = writeln!(text, "  goal {}{line} : {}", goal.goal, goal.claim);
+        if let Some(source) = &goal.source_line {
+            let _ = writeln!(text, "    | {source}");
+        }
         for hint in &goal.hints {
             let _ = writeln!(text, "    -- {hint}");
         }
