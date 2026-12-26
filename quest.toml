@@ -416,7 +416,7 @@ after = ["mir"]
 run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/plans-standing" cargo test -p parity --test standing'
 
 # That LLVM's objects of `mir2llvm` compute what Rattle's interpreter recorded, keep to their memory and every fact, that C
-# calls a library of `c_abi` as `clang` would and CPython one of `cpython_bytes`, that C uses `ffi_runtime` as `ffi_cases` lends it, that
+# calls a library of `c_abi` as `clang` would and CPython one of `cpython_bytes`, that a program in one module or several calls Rust as `rustc` would, that C uses `ffi_runtime` as `ffi_cases` lends it, that
 # the runtime works here, that each target's library is as its packagers want it, and that debuggers get the right lines of it. Its replays call the others through the Rust API that `mir2rs` writes, so a change to that runs it too. A change to `mirtext` does when it changes the MIR, whose hash is in `mir/`.
 [tests.mir2llvm]
 tier = "gate"
@@ -466,6 +466,7 @@ paths = [
   "rattle/h264_transform/snek.toml",
   "rattle/h264_transform/src/calls.rt",
   "rattle/h264_transform/src/cases.rt",
+  "rattle/hosted/example/src/**",
   "rattle/moq_track/mir/**",
   "rattle/moq_track/snek.toml",
   "rattle/moq_track/src/calls.rt",

@@ -1,0 +1,69 @@
+//! Writes the MIR of a whole program that calls Rust, such as Rattle's own compiler, with the shim that each of its
+//! `extern "Rust"` functions calls. `make.py` adds the modules of `rattle/mirtext` that write MIR, so both write it alike.
+//!
+//! No proof covers this. `rattle-ir/src/pkg/hosted.rs` reads what it writes, and no reader of a proven crate's package does.
+
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod json;
+mod names;
+mod print;
+mod shims;
+
+use base::{IdVec, ItemId};
+use codegen::Unit;
+use crate::json::object;
+use limits::CompilationConfig;
+use mir_library::Bodies;
+use object::Rope;
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+/// As in `compiler/cli/src/mir_file.rt`: the limits and `main`, then the crates and an optimizer's hints.
+type MirFile = ((CompilationConfig, ItemId), (IdVec<(), Unit>, Rope));
+
+/// The one that `rattle-ir/src/pkg/hosted.rs` reads. It stands where a crate's package has a `schema_version`, so that neither
+/// reader takes the other's.
+const HOSTED_VERSION: u32 = 1;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    match execute(&words) {
+        Ok(text) => match io::stdout().write_all(text.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[unconfined]
+fn execute(words: &[String]) -> Result<String, String> {
+    if words.len() < 2 {
+        return Err(String::from("usage: hosted_mir FILE FUNCTION..."));
+    }
+    let path = &words[0];
+    let bytes = fs::read(path).map_err(|error| format!("can't read {path}: {error}"))?;
+    let Ok(file) = encoding::from_bytes::<MirFile>(&bytes) else {
+        return Err(format!("{path} isn't a file of MIR"));
+    };
+    let (_, (crates, hints)) = file;
+    let units = crates.as_slice();
+    let Ok(hints) = encoding::list_from_bytes::<Bodies>(hints.to_vec().as_slice()) else {
+        return Err(format!("the hints in {path} are damaged"));
+    };
+
+    let wanted = &words[1..];
+    let parts = [
+        (String::from("hosted_version"), format!("{HOSTED_VERSION}")),
+        (String::from("program"), print::items(units, &hints, wanted)?),
+        (String::from("shims"), shims::reached(units, wanted)?),
+    ];
+    Ok(format!("{}\n", object(&parts)?))
+}
