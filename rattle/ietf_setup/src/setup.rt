@@ -2,7 +2,6 @@
 
 use moq_coding::coding::Encoder;
 use moq_coding::{Version, ietf};
-use moq_framing::handshake::Setup;
 use moq_ietf::{Parameters, option};
 
 /// The largest number of request updates advertised by this driver.

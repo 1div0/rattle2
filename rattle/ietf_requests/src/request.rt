@@ -51,8 +51,7 @@ impl Ids {
         true
     }
 
-    /// The endpoint's parity, retained with the allocator for proof and callers.
-    /// Whether a request can be issued by this endpoint.
+    /// Whether a request can be issued by this endpoint's parity.
     pub fn owns(&self, request: u64) -> bool {
         request < REQUESTS_END && ((request % 2 == 0) == self.is_client)
     }

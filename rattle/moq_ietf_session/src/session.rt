@@ -87,11 +87,11 @@ pub struct Session {
     /// We opened the connection, so our requests have even numbers, and the peer's odd ones.
     pub(crate) is_client: bool,
     pub(crate) requests: Ids,
-    /// The request ID owned by each peer request stream. The table is bounded by stream capacity.
+    /// The current request ID owned by each peer request stream. The table is bounded by stream capacity.
     pub(crate) peer_requests: BTreeMap<u64, u64>,
     /// The peer sent GOAWAY and will accept no new requests.
     pub(crate) peer_goaway: bool,
-    /// The redirect URI and timeout from the peer's GOAWAY.
+    /// The redirect URI and timeout from the peer's first GOAWAY. A zero timeout has no deadline.
     pub(crate) peer_goaway_uri: String,
     pub(crate) peer_goaway_timeout: u64,
     /// Whether the application has been told about the peer's GOAWAY.
@@ -245,8 +245,8 @@ impl Session {
         None
     }
 
-    /// Subscribes to groups of a track, which go to `track` of the engine. `None` if there are too many streams, or if the names
-    /// can't be sent.
+    /// Subscribes to groups of a track, which go to `track` of the engine. `None` if there are too many streams, the peer sent
+    /// GOAWAY, or if the names can't be sent.
     pub fn open(&mut self, engine: &mut Engine, broadcast: &str, name: &str, start: Start, wish: Wish, track: Id) -> Option<Id> {
         let broadcast = Path::new(broadcast).ok()?;
         if self.is_closed || self.peer_goaway || self.streams.room(false, true) == 0 {

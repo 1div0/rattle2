@@ -225,10 +225,18 @@ fn bounded_stream_and_request_ids_interoperate_both_ways() {
                 .endpoint
                 .subscribe("a/b", "video", Start::Oldest, None, 0, sink)
                 .unwrap();
-            assert!(driver.endpoint.update(stream, 1, Some(1)));
-            assert!(driver.endpoint.update(stream, 2, Some(2)));
-            assert!(driver.endpoint.update(stream, 3, Some(3)));
-            driver.run();
+            until(&mut driver, |it| {
+                it.endpoint.update(stream, 1, Some(1)).then_some(())
+            })
+            .await;
+            until(&mut driver, |it| {
+                it.endpoint.update(stream, 2, Some(2)).then_some(())
+            })
+            .await;
+            until(&mut driver, |it| {
+                it.endpoint.update(stream, 3, Some(3)).then_some(())
+            })
+            .await;
             assert_eq!(driver.closed, None);
         });
     }

@@ -591,6 +591,18 @@ impl Session {
     }
 
     fn hear_update(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
+        if kind == GoAway::ID {
+            let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+            let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+            let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
+            let count = r.position();
+            if let Err(error) = read {
+                return wrong(error);
+            }
+            let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
+            stream.inbox.skip(start.saturating_add(count));
+            return Ok(Heard::More);
+        }
         if kind != SubscribeUpdate::ID {
             return Err(SessionError::ProtocolViolation);
         }
@@ -625,6 +637,16 @@ impl Session {
     fn hear_answer(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
         let until = self.grace();
         let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
+        if kind == GoAway::ID {
+            let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+            let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
+            let count = r.position();
+            if let Err(error) = read {
+                return wrong(error);
+            }
+            stream.inbox.skip(start.saturating_add(count));
+            return Ok(Heard::More);
+        }
         let Role::Subscription(it) = &mut stream.role else { return Ok(Heard::Enough) };
         if it.is_done() {
             // Nothing follows that.
