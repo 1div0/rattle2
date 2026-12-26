@@ -19,7 +19,7 @@ for mode in release asan; do
 	passes='default<O2>'
 	if [[ $mode == asan ]]; then
 		flags=(--asan)
-		sanitize=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+		sanitize=("-fsanitize=address,undefined" "-fno-sanitize-recover=all")
 		passes+=,asan
 	fi
 	"${CARGO_TARGET_DIR:-target}/debug/examples/emit" --target "$target" --mir .tmp/hosted.json \

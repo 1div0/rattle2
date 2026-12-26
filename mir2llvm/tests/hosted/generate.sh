@@ -8,6 +8,7 @@ diff -u "$fixture/expected.txt" .tmp/hosted.native
 for tool in mirtext corpus interpret; do
 	rattle/sandbox.sh --offline --proofs python3 -I /ours/steps.py "$tool"
 done
+# shellcheck disable=SC2016 # The sandbox script expands its own paths.
 rattle/sandbox.sh --offline --read-proofs --ro-bind "$PWD/$fixture" /fixture bash -euc '
 	/stdlib/rattle bodies --output /tmp/hosted.rtb --crate-name hosted --library-crates core,os,access,heap,global,alloc,std \
 		--interface /stdlib/crates/core.rti --interface /stdlib/crates/std.rti \
