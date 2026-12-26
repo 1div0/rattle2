@@ -41,7 +41,6 @@ Non-goals: proving Rattle's stdlib for 32-bit targets (Rattle's proof remains 64
 ## Related
 
 - [Migrate mir2rs onto rattle-ir](/quest/m13/mir2rs-on-rattle-ir.md) - later `mir2rs` IR migration; this fix is independent and lands directly in `mir2rs` and `mir2rs-rt`
-- [Refuse 16-byte enum tags cleanly in rattle-ir and mir2llvm](/quest/m12/ir-tag128-refusal.md) - sibling enum layout soundness fix
 
 ## Hosts
 
