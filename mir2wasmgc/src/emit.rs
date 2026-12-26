@@ -941,6 +941,28 @@ impl<'t, 'p> Emitter<'t, 'p> {
         Ok(made)
     }
 
+    fn has_static_values(values: &[Vec<Val>]) -> bool {
+        values.iter().any(|it| Self::has_static_parts(it))
+    }
+
+    fn has_static_parts(parts: &[Val]) -> bool {
+        parts
+            .iter()
+            .flat_map(|it| &it.code)
+            .any(Self::has_static_expr)
+    }
+
+    fn has_static_expr(expr: &Expr) -> bool {
+        match expr {
+            Expr::Static(_) => true,
+            Expr::Elements(_, values, _) => Self::has_static_values(values),
+            Expr::Op(_, operands) | Expr::Call(_, operands) => {
+                operands.iter().any(Self::has_static_expr)
+            }
+            _ => false,
+        }
+    }
+
     fn place_static(&mut self, path: &str, var: Var) -> Result<Vec<Expr>> {
         let (item, own) = self.static_type(path)?;
         let environment = self.terms(&item.terms);
@@ -1217,6 +1239,18 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 ..value
             });
         }
+        let unknown = vars.iter().try_fold(false, |unknown, &var| {
+            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
+        })?;
+        // A constant can be recast before its destination has shared its pointer
+        // target. Preserve its symbolic static until that target is known, so an
+        // array pointer gets both its block and index operands.
+        if unknown && Self::has_static_parts(&value.parts) {
+            return Ok(Value {
+                vars: vars.to_vec(),
+                ..value
+            });
+        }
         let codes = self.codes(&value, vars)?;
         let parts = value.parts.into_iter().zip(codes);
         Ok(Value {
@@ -1294,6 +1328,12 @@ impl<'t, 'p> Emitter<'t, 'p> {
         times: u64,
         vars: &[Var],
     ) -> Result<Expr> {
+        let unknown = vars.iter().try_fold(false, |unknown, &var| {
+            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
+        })?;
+        if unknown && Self::has_static_values(values) {
+            return Ok(Expr::Elements(element, values.to_vec(), times));
+        }
         let array = self.array_type(element, vars)?;
         let info = self.shapes.info(element).clone();
         let reps = self.reps(element, vars)?;
