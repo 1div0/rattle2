@@ -250,7 +250,7 @@ pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) 
     let mut result = 0;
     let mut packed = 1;
     while mask != 0 {
-        let place = mask & mask.wrapping_neg();
+        let place = mask.isolate_lowest_one();
         let (from, to) = if DEPOSIT {
             (packed, place)
         } else {
