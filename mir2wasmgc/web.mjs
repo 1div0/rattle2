@@ -64,7 +64,7 @@ export async function instantiate(wasm, json) {
 	function reserve(length) {
 		if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("invalid reserved length");
 		if (temporary.size) throw new TypeError("cannot reserve while a temporary copy is live");
-		const at = Math.max(reserved, scratch, explicitEnd);
+		const at = Math.max(reserved, scratch, Math.ceil(explicitEnd / 16) * 16);
 		const end = at + length;
 		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
 		const token = region(at - base, length);
@@ -75,7 +75,7 @@ export async function instantiate(wasm, json) {
 	function copy(bytes) {
 		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
 		const source = bytes.slice();
-		const at = Math.max(scratch, explicitEnd);
+		const at = Math.max(scratch, Math.ceil(explicitEnd / 16) * 16);
 		const end = at + source.byteLength;
 		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
 		const target = region(at - base, source.byteLength, true);

@@ -44,11 +44,13 @@ export class Web extends Values {
 
 	argument({ of, lent }, json) {
 		if (lent === null) return super.argument({ of, lent }, json);
-		const bytes = this.types[of].text ? new TextEncoder().encode(json) : bytesOf(json);
+		const bytes = encodeLent(this.types, this.memories, of, json);
+		const stride = this.memories[lent].linear;
+		this.next = Math.ceil(this.next / stride) * stride;
 		const region = this.own.region(this.next, bytes.length);
 		this.next += bytes.length;
 		region.bytes.set(bytes);
-		return { given: [region], after: () => hexOf(region.bytes) };
+		return { given: [region], after: (wanted) => decodeLent(this.types, this.memories, of, region.bytes, wanted) };
 	}
 
 	call(path, ...args) {
@@ -110,10 +112,63 @@ export class Web extends Values {
 	}
 }
 
+function encodeLent(types, memories, of, json) {
+	const t = types[of];
+	if (t.text) return new TextEncoder().encode(json);
+	if (typeof json === "string") return bytesOf(json);
+	if (!Array.isArray(json)) throw new TypeError("expected a lent slice recording");
+	const list = t.slice;
+	const memory = memories[list.memory];
+	const element = types[memory.of];
+	const stride = memory.linear;
+	const bytes = new Uint8Array(json.length * stride);
+	const view = new DataView(bytes.buffer);
+	json.forEach((value, index) => putElement(view, index * stride, element, value));
+	return bytes;
+}
+
+function putElement(view, at, type, value) {
+	if (type.integer) {
+		const [bits, signed] = type.integer;
+		if (bits === 8) return signed ? view.setInt8(at, Number(value)) : view.setUint8(at, Number(value));
+		if (bits === 16) return signed ? view.setInt16(at, Number(value), true) : view.setUint16(at, Number(value), true);
+		if (bits === 32) return signed ? view.setInt32(at, Number(value), true) : view.setUint32(at, Number(value), true);
+		return signed ? view.setBigInt64(at, BigInt(value), true) : view.setBigUint64(at, BigInt(value), true);
+	}
+	if (type === "single") return view.setFloat32(at, Number(value), true);
+	if (type === "double") return view.setFloat64(at, Number(value), true);
+	throw new TypeError("unsupported lent recording element");
+}
+
+function decodeLent(types, memories, of, bytes, wanted) {
+	const t = types[of];
+	if (t.text) return hexOf(bytes);
+	const memory = memories[t.slice.memory];
+	const element = types[memory.of];
+	if (element.integer?.[0] === 8 && !element.integer[1]) return hexOf(bytes);
+	const stride = memory.linear;
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	return Array.from({ length: bytes.byteLength / stride }, (_, index) => getElement(view, index * stride, element));
+}
+
+function getElement(view, at, type) {
+	if (type.integer) {
+		const [bits, signed] = type.integer;
+		if (bits === 8) return signed ? view.getInt8(at) : view.getUint8(at);
+		if (bits === 16) return signed ? view.getInt16(at, true) : view.getUint16(at, true);
+		if (bits === 32) return signed ? view.getInt32(at, true) : view.getUint32(at, true);
+		return String(signed ? view.getBigInt64(at, true) : view.getBigUint64(at, true));
+	}
+	if (type === "single") return view.getFloat32(at, true);
+	if (type === "double") return view.getFloat64(at, true);
+	throw new TypeError("unsupported lent recording element");
+}
+
 export async function main([input], host) {
-	const { folder, crates, motion, first, second, lent } = JSON.parse(input);
+	const { folder, crates, motion, first, second, lent, widths } = JSON.parse(input);
 	if (first && second) return contractChecks(first, second, host);
-	if (lent) return lentChecks(lent, host);
+	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
+	if (widths) return lentWidthChecks();
 	const { instantiate } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
@@ -151,17 +206,26 @@ async function contractChecks(first, second, host) {
 	const changed = JSON.parse(json);
 	changed.contract = (changed.contract[0] === "0" ? "1" : "0") + changed.contract.slice(1);
 	await reject(JSON.stringify(changed));
-	changed.schema = 2;
-	await reject(JSON.stringify(changed));
+	const schema = JSON.parse(json);
+	schema.schema = 2;
+	await reject(JSON.stringify(schema));
 	await reject(await host.text(second + "/index.json"));
 	return true;
 }
 
-async function lentChecks(folder, host) {
+async function lentChecks(folder, crate, host) {
 	const { instantiate } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
 	const api = await instantiate(await host.bytes(folder + "/index.wasm"), json);
+	const selected = new Set(["scalar_read_varints"]);
+	const recorded = (await host.text(crate + "/mir/calls.txt"))
+		.split("\n")
+		.filter((line) => line && selected.has(JSON.parse(line).call))
+		.join("\n") + "\n";
+	const replayed = await replay(new Web(api, description), description.functions, (name) =>
+		name === "calls.txt" ? recorded : host.text(crate + "/mir/" + name), []);
+	assert(replayed.wrong === 0 && replayed.calls === 1, "numeric lent slices differ from Rattle");
 	const fn = description.functions.find((it) => it.call === "scalar_read_varints");
 	const bytes = api.region(16384, 3);
 	bytes.bytes.set([1, 2, 3]);
@@ -179,7 +243,75 @@ async function lentChecks(folder, host) {
 	refusesRange(() => api.call(fn.export, bytes, partial), "region byte length");
 	const overlap = api.region(16384, 16);
 	refuses(() => api.call(fn.export, overlap, overlap), "overlapping slice");
+	api.region(32768, 3);
+	assert(api.reserve(16).at % 16 === 0, "managed allocation alignment");
 	api.split(result);
+	return true;
+}
+
+function wasmVector(items) {
+	return [items.length, ...items.flat()];
+}
+
+function wasmSection(id, payload) {
+	return [id, payload.length, ...payload];
+}
+
+function syntheticLentWasm() {
+	const type = (parameters) => [0x60, ...wasmVector(parameters), 1, 0x7f];
+	const types = [type([0x7f, 0x7f]), type([0x7f, 0x7f, 0x7f, 0x7f])];
+	const functions = [0, 0, 0, 0, 1];
+	const body = (local) => [4, 0, 0x20, local, 0x0b];
+	const exports = [
+		["memory", 2, 0],
+		["heap", 3, 0],
+		["contract", 3, 1],
+		["u16", 0, 0],
+		["u32", 0, 1],
+		["u64", 0, 2],
+		["f64", 0, 3],
+		["pair", 0, 4],
+	];
+	const exportBytes = wasmVector(exports.map(([name, kind, index]) => [name.length, ...name.split("").map((it) => it.charCodeAt(0)), kind, index]));
+	return new Uint8Array([
+		0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+		...wasmSection(1, wasmVector(types)),
+		...wasmSection(3, wasmVector(functions)),
+		...wasmSection(5, [1, 0, 1]),
+		...wasmSection(6, [2, 0x7f, 0, 0x41, 0x80, 0x08, 0x0b, 0x7e, 0, 0x42, 0, 0x0b]),
+		...wasmSection(7, exportBytes),
+		...wasmSection(10, wasmVector([body(1), body(1), body(1), body(1), body(3)])),
+	]);
+}
+
+function lentWidthChecks() {
+	const names = ["u16", "u32", "u64", "f64"];
+	const strides = [2, 4, 8, 8];
+	const memories = strides.map((linear) => ({ of: 1, pointer: 1, linear, new: null, load: null, store: null }));
+	const functions = names.map((name, lent) => ({ call: name, export: name, parameters: [{ of: 0, lent, is_changed: false }], result: 1 }));
+	functions.push({
+		call: "pair",
+		export: "pair",
+		parameters: [{ of: 0, lent: 1, is_changed: false }, { of: 0, lent: 1, is_changed: true }],
+		result: 1,
+	});
+	const description = JSON.stringify({ schema: 1, contract: "0000000000000000", functions, types: [{ slice: { memory: 0 } }, { integer: [32, false] }, "unit"], memories, bindings: {}, opaque: [], copy: [], borrowed: [], writable: [] });
+	return instantiateAndCheckWidths(syntheticLentWasm(), description);
+}
+
+async function instantiateAndCheckWidths(wasm, json) {
+	const { instantiate } = await import("../web.mjs");
+	const api = await instantiate(wasm, json);
+	for (const [name, stride] of [["u16", 2], ["u32", 4], ["u64", 8], ["f64", 8]]) {
+		const region = api.region(128, stride * 3);
+		assert(api.call(name, region) === 3, `${name} element count`);
+	}
+	const unaligned = api.region(130, 8);
+	refusesRange(() => api.call("u32", unaligned), "region offset");
+	const partial = api.region(192, 6);
+	refusesRange(() => api.call("u32", partial), "region byte length");
+	const overlap = api.region(256, 8);
+	refuses(() => api.call("pair", overlap, overlap), "overlapping slice");
 	return true;
 }
 

@@ -2,7 +2,7 @@
 mod run;
 
 use mir2wasmgc::{Source, package};
-use run::{Engine, everywhere, here, source};
+use run::{Engine, everywhere, source};
 use serde_json::json;
 use std::fs;
 use std::process::Command;
@@ -221,15 +221,22 @@ fn abi_contract_rejects_stale_metadata_and_swapped_modules() {
 #[test]
 fn lent_element_stride_checks_and_counts() {
     let folder = tempfile::tempdir().unwrap();
-    let mut source = Source::read(&here().join("../rattle/wire_simd")).unwrap();
-    source.exports.retain(|path| {
+    let mut wire = Source::read(&source("wire_simd")).unwrap();
+    wire.exports.retain(|path| {
         path.ends_with("wire_simd::scalar_read_varints")
             || path.ends_with("wire_simd::impl-Read::count")
             || path.ends_with("wire_simd::impl-Read::used")
     });
-    package(vec![source], folder.path()).unwrap();
-    let given = json!({"lent":folder.path()});
+    package(vec![wire], folder.path()).unwrap();
+    let given = json!({"lent":folder.path(),"crate":source("wire_simd")});
     for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
+
+#[test]
+fn lent_stride_widths() {
+    for seen in everywhere("web.mjs", &json!({"widths":true}).to_string()) {
         assert_eq!(seen, true);
     }
 }
