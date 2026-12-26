@@ -12,19 +12,23 @@ use std::time::SystemTime;
 /// The runner uses the same number of readers for the compiler as for the crates.
 const READERS: usize = 8;
 
-fn folder(pins: &Pins, sandbox: &Sandbox) -> Result<PathBuf> {
-    let key = Digest::of_parts([
+fn key(pins: &Pins, sandbox: &Sandbox) -> Digest {
+    Digest::of_parts([
         bundle::bootstrap_key().as_bytes(),
         sandbox.digest().as_bytes(),
         pins.compiler.as_bytes(),
         pins.commit.as_bytes(),
         pins.stdlib_hash.as_bytes(),
-    ]);
-    Ok(cache()?.join("runners").join(key.to_string()))
+    ])
 }
 
 /// A manually named runner needs no cache. Without hints it checks the same hash in one thread.
-pub(super) fn find(pins: &Pins, sandbox: &Sandbox, to: &Path) -> Result<Option<(Digest, Vec<u8>)>> {
+pub(super) fn find(
+    store: &Store,
+    pins: &Pins,
+    sandbox: &Sandbox,
+    to: &Path,
+) -> Result<Option<(Digest, Vec<u8>)>> {
     match std::env::var_os("SNEK_RUNNER").filter(|it| !it.is_empty()) {
         Some(it) if it == "rust" => Ok(None),
         Some(it) => {
@@ -38,7 +42,7 @@ pub(super) fn find(pins: &Pins, sandbox: &Sandbox, to: &Path) -> Result<Option<(
             Ok(Some((hash(to)?, Vec::new())))
         }
         None => {
-            let dir = folder(pins, sandbox)?;
+            let dir = store.runner(key(pins, sandbox))?;
             loaded(&dir, Some(to)).map(Some).with_context(|| format!(
                 "missing or damaged native runner at {}. Run `snek toolchain` to build it, or set SNEK_RUNNER=rust", dir.display()
             ))
@@ -72,6 +76,8 @@ fn loaded(dir: &Path, to: Option<&Path>) -> Result<(Digest, Vec<u8>)> {
         fs::read(dir.join("sha256"))? == seal.as_bytes(),
         "the runner or its states changed"
     );
+    // A successful setup check or a run keeps the installed toolchain current.
+    let _ = File::open(dir).and_then(|it| it.set_modified(SystemTime::now()));
     Ok((digest, hints))
 }
 
@@ -105,7 +111,7 @@ pub(crate) fn install(pins: &Pins) -> Result<()> {
     }
     let store = Store::open(&cache()?, SystemTime::now())?;
     let sandbox = Sandbox::new(&caches()?, pins, &store)?;
-    let dir = folder(pins, &sandbox)?;
+    let dir = store.runner(key(pins, &sandbox))?;
     let parent = dir.parent().context("a runner lives in the cache")?;
     fs::create_dir_all(parent)?;
     let lock = File::create(dir.with_extension("lock"))?;

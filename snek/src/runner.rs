@@ -319,7 +319,7 @@ impl Program {
     ) -> Result<Option<Self>> {
         // `snek prove snek_runner` replaces its own program.
         let path = store.scratch().join("runner");
-        let Some((digest, hints)) = setup::find(pins, sandbox, &path)? else {
+        let Some((digest, hints)) = setup::find(store, pins, sandbox, &path)? else {
             return Ok(None);
         };
         let mut host = Message::default();

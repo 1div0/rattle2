@@ -465,6 +465,44 @@ fn it_only_deletes_what_is_from_snek() {
 }
 
 #[test]
+fn native_tools_expire_by_age_unless_pinned() {
+    let root = TempDir::new().unwrap();
+    let store = open(&root, 0);
+    let key = Digest::of(b"runner");
+    let runner = store.runner(key).unwrap();
+    let lock = runner.with_extension("lock");
+    let orphan = runner.with_file_name(format!("{}.lock", Digest::of(b"failed")));
+    let status = root.path().join("status").join(key.to_string());
+    fs::create_dir_all(&runner).unwrap();
+    fs::write(runner.join("snek_runner"), "program").unwrap();
+    fs::create_dir(root.path().join("status")).unwrap();
+    for path in [&lock, &orphan, &status] {
+        fs::File::create(path)
+            .unwrap()
+            .set_modified(day(0))
+            .unwrap();
+    }
+    fs::File::open(&runner)
+        .unwrap()
+        .set_modified(day(0))
+        .unwrap();
+    let limits = Limits { size: 0, ..days(3) };
+    tidy(&root, limits, 3);
+    assert!(status.exists() && orphan.exists());
+    let dry = collect(root.path(), limits, day(4), true).unwrap();
+    assert_eq!(dry.copies, 2);
+    assert!(status.exists() && orphan.exists());
+    assert_eq!(tidy(&root, limits, 4), dry);
+    assert!(!status.exists() && !orphan.exists());
+    assert!(runner.exists() && lock.exists());
+    drop(store);
+    let dry = collect(root.path(), limits, day(4), true).unwrap();
+    assert_eq!((dry.copies, dry.freed), (2, 7));
+    assert_eq!(tidy(&root, limits, 4), dry);
+    assert!(!runner.exists() && !lock.exists());
+}
+
+#[test]
 fn a_dry_run_says_the_same_and_deletes_nothing() {
     let root = TempDir::new().unwrap();
     assert_eq!(

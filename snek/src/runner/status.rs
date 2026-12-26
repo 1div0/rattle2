@@ -68,6 +68,8 @@ impl Look {
             runner.folders,
         );
         if checksum(body, session, &told.history).is_some_and(|it| it.as_bytes() == seal) {
+            let _ =
+                File::open(&self.path).and_then(|it| it.set_modified(std::time::SystemTime::now()));
             return Some(Verdicts(saved.verdicts, Vec::new()));
         }
         // This is a new question. Start over for the native answer.
