@@ -1,0 +1,13 @@
+rattle2 is licensed under either of
+
+- the Apache License, Version 2.0 (LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0), or
+- the MIT license (LICENSE-MIT or https://opensource.org/licenses/MIT),
+
+at your option.
+
+A directory with a LICENSE, COPYING or NOTICE file of its own is under that license instead, as is the
+code it names. Most are ports of other projects, such as rattle/zlib/third_party, rattle/comb, migrate
+and .agents/skills/rattle. A generated crate takes the license of the Rattle crate it was generated from.
+
+Unless you state otherwise, any contribution you submit for inclusion in rattle2, as defined in the
+Apache-2.0 license, is dual licensed as above, without any additional terms or conditions.
