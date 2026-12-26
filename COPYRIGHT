@@ -12,7 +12,7 @@ These are under another license instead:
 - a file whose header names another license, and code that says it is adapted from Rattle, such as the
   proofs of rattle/fallible_collections. Those stay under Rattle's Apache-2.0 license (Copyright 2026
   Anthropic PBC);
-- generated/CRATE, which is translated from rattle/CRATE and has its license. Its Cargo.toml says which.
+- generated/CRATE, which is translated from rattle/CRATE and has its license.
 
 Unless you state otherwise, any contribution you submit for inclusion in rattle2, as defined in the
 Apache-2.0 license, is dual licensed as above, without any additional terms or conditions.
