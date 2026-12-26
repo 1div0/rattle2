@@ -366,6 +366,7 @@ impl Seeds<'_, '_> {
             | Intrinsic::OverflowingSub
             | Intrinsic::OverflowingMul
             | Intrinsic::WideningMul
+            | Intrinsic::WideningCarrylessMul
             | Intrinsic::FunnelShl
             | Intrinsic::FunnelShr
             | Intrinsic::Select

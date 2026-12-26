@@ -111,6 +111,12 @@ impl Body<'_, '_> {
                 let result = self.code.widening(*it, a, b, more)?;
                 return self.pair(&named, result);
             }
+            (Intrinsic::WideningCarrylessMul, [a, b], [it, ..])
+                if is_integer(it) && scalars.iter().all(|own| own == it) =>
+            {
+                let result = self.code.carryless(*it, a, b, true);
+                return self.pair(&named, result);
+            }
             (
                 Intrinsic::FunnelShl | Intrinsic::FunnelShr,
                 [high, low, amount],

@@ -1,5 +1,7 @@
 //! Operations on whole vectors. LLVM has a type for them, so the operators on their lanes are the scalars' own.
 
+mod sha256;
+
 use crate::Scalarized;
 use crate::body::Body;
 use crate::code::{Code, Kind, Scalar, U8, U32};
@@ -244,6 +246,39 @@ impl Body<'_, '_> {
                     return Err("no translation for a swizzle of other lanes than `u8`".into());
                 }
                 self.swizzle(from, &table, own, &indices)?
+            }
+            (Vector::Sha256Rounds(state, sums), Type::Simd(lane, 8))
+                if lane == self.emitter.types.known.u32 =>
+            {
+                let state = self.whole_as(state, own)?;
+                let sums = self.sha_words(sums, 4)?;
+                if self.code.options.has_sha256() {
+                    self.sha_rounds_hardware(&state, &sums)
+                } else {
+                    self.goes_by_lane(
+                        "sha256_rounds".into(),
+                        lane,
+                        8,
+                        "the target may lack SHA-256 instructions".into(),
+                    );
+                    self.sha_rounds_scalar(&state, &sums)
+                }
+            }
+            (Vector::Sha256Schedule(words), Type::Simd(lane, 4))
+                if lane == self.emitter.types.known.u32 =>
+            {
+                let words = self.sha_words(words, 16)?;
+                if self.code.options.has_sha256() {
+                    self.sha_schedule_hardware(&words)
+                } else {
+                    self.goes_by_lane(
+                        "sha256_schedule".into(),
+                        lane,
+                        4,
+                        "the target may lack SHA-256 instructions".into(),
+                    );
+                    self.sha_schedule_scalar(&words)
+                }
             }
             _ => return Err("a vector operation's result has another type".into()),
         }))

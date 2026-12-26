@@ -744,6 +744,25 @@ impl Body<'_, '_, '_> {
                 }
                 format!("{name}(simd::look_up(SET, {table}.0, {indices}.0, |it| it as usize))")
             }
+            (Vector::Sha256Rounds(state, words), Type::Simd(lane, 8)) => {
+                let u32 = self.emitter.types.intern(Type::Int(Int::U32));
+                self.same(lane, u32)?;
+                let (state, state_ty) = self.operand(state)?;
+                let (words, words_ty) = self.operand(words)?;
+                let simd4 = self.emitter.types.intern(Type::Simd(u32, 4));
+                let simd8 = self.emitter.types.intern(Type::Simd(u32, 8));
+                self.same(state_ty, simd8)?;
+                self.same(words_ty, simd4)?;
+                format!("{name}(rt::sha256_rounds({state}.0, {words}.0))")
+            }
+            (Vector::Sha256Schedule(words), Type::Simd(lane, 4)) => {
+                let u32 = self.emitter.types.intern(Type::Int(Int::U32));
+                self.same(lane, u32)?;
+                let (words, words_ty) = self.operand(words)?;
+                let simd16 = self.emitter.types.intern(Type::Simd(u32, 16));
+                self.same(words_ty, simd16)?;
+                format!("{name}(rt::sha256_schedule({words}.0))")
+            }
             _ => return Err("a vector operation's result has another type".into()),
         };
         self.set(local, &value);
@@ -1418,6 +1437,11 @@ impl Body<'_, '_, '_> {
                 let it = number_of(found.first())?;
                 let more: Vec<String> = more.iter().map(|it| it.to_string()).collect();
                 let value = ops::widening(it, a, b, &more)?;
+                self.pair(&named, value)?
+            }
+            (Intrinsic::WideningCarrylessMul, [a, b]) => {
+                let it = number_of(found.first())?;
+                let value = ops::widening_carryless(it, a, b);
                 self.pair(&named, value)?
             }
             (Intrinsic::FunnelShl | Intrinsic::FunnelShr, [high, low, amount])

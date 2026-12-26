@@ -39,6 +39,49 @@ fn brings_ssse3(feature: &str) -> bool {
 }
 
 impl Options {
+    /// LLVM calls PCLMULQDQ "pclmul" and groups PMULL under "aes". Use the same spelling
+    /// for both instruction selection and the function's target-features attribute.
+    pub(crate) fn llvm_features(&self) -> String {
+        self.features
+            .split(',')
+            .map(|flag| match (self.target.is_arm(), flag) {
+                (false, "+pclmulqdq") => "+pclmul",
+                (false, "-pclmulqdq") => "-pclmul",
+                (true, "+pmull") => "+aes",
+                (true, "-pmull") => "-aes",
+                _ => flag,
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Optional instructions require an explicit target feature. Honor later disables, including dependencies.
+    pub(crate) fn enabled(&self, feature: &str) -> bool {
+        self.features.split(',').fold(false, |on, flag| {
+            let Some(name) = flag.strip_prefix(['+', '-']) else {
+                return on;
+            };
+            if name == feature {
+                flag.starts_with('+')
+            } else if flag.starts_with('-')
+                && matches!(
+                    (feature, name),
+                    ("sha" | "pclmul", "sse" | "sse2")
+                        | ("aes" | "sha2", "neon" | "fp-armv8")
+                        | ("aes" | "sha2", "crypto")
+                )
+            {
+                false
+            } else {
+                on
+            }
+        })
+    }
+
+    pub(crate) fn has_sha256(&self) -> bool {
+        self.enabled(if self.target.is_arm() { "sha2" } else { "sha" })
+    }
+
     /// Whether code may have x86-64's `pshufb`. As in LLVM, the last feature that says something of it counts, and what `ssse3` needs
     /// takes it away.
     pub(crate) fn has_ssse3(&self) -> bool {

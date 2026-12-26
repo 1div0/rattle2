@@ -972,6 +972,97 @@ impl<'p> Walk<'_, 'p> {
             self.give(line, Reg::Term(found))?;
             return Ok(true);
         }
+        if matches!(
+            name,
+            "x86.bmi.pdep.32" | "x86.bmi.pdep.64" | "x86.bmi.pext.32" | "x86.bmi.pext.64"
+        ) {
+            let [a, b] = operands.as_slice() else {
+                return Err("wrong BMI2 operands".into());
+            };
+            let a = self.number(state, ty, a)?;
+            let b = self.number(state, ty, b)?;
+            let value = self.m.terms.move_bits(a, b, name.contains("pdep"));
+            self.give(line, Reg::Term(value))?;
+            return Ok(true);
+        }
+        if matches!(name, "x86.pclmulqdq" | "aarch64.neon.pmull64") {
+            let (a, b) = match (name, operands.as_slice()) {
+                ("x86.pclmulqdq", [a, b, which]) => {
+                    let which = self.number(state, &Ty::Int(8), which)?;
+                    let which = self
+                        .m
+                        .terms
+                        .known(which)
+                        .ok_or("pclmulqdq without a constant selector")?;
+                    let a = self.lanes_of(state, ty, a)?;
+                    let b = self.lanes_of(state, ty, b)?;
+                    (
+                        *a.get((which & 1) as usize).ok_or("wrong pclmulqdq lane")?,
+                        *b.get(((which >> 4) & 1) as usize)
+                            .ok_or("wrong pclmulqdq lane")?,
+                    )
+                }
+                ("aarch64.neon.pmull64", [a, b]) => {
+                    (self.number(state, ty, a)?, self.number(state, ty, b)?)
+                }
+                _ => return Err("wrong carryless product operands".into()),
+            };
+            let halves = self.m.terms.carryless(a, b);
+            let value = self.m.terms.concat(&halves);
+            let width = result.lane_bits()?;
+            let lanes = (0..result.lanes().ok_or("a carryless product without lanes")?)
+                .map(|i| Reg::Term(self.m.terms.extract(value, i * width, width)))
+                .collect();
+            self.give(line, Reg::Lanes(lanes))?;
+            return Ok(true);
+        }
+        if name.starts_with("x86.sha256") || name.starts_with("aarch64.crypto.sha256") {
+            let mut args = Vec::new();
+            for operand in operands {
+                let words: [T; 4] = self
+                    .lanes_of(state, ty, operand)?
+                    .try_into()
+                    .map_err(|_| "wrong SHA-256 lane count")?;
+                args.push(words);
+            }
+            let terms = &mut self.m.terms;
+            let words = match (name, args.as_slice()) {
+                ("x86.sha256rnds2", [[h, g, d, c], [f, e, b, a], sums]) => {
+                    let mut state = [*a, *b, *c, *d, *e, *f, *g, *h];
+                    for &sum in &sums[..2] {
+                        state = terms.sha_round(state, sum)
+                    }
+                    [state[5], state[4], state[1], state[0]]
+                }
+                ("aarch64.crypto.sha256h" | "aarch64.crypto.sha256h2", [first, second, sums]) => {
+                    let high = name.ends_with("h2");
+                    let ([a, b, c, d], [e, f, g, h]) = if high {
+                        (*second, *first)
+                    } else {
+                        (*first, *second)
+                    };
+                    let mut state = [a, b, c, d, e, f, g, h];
+                    for &sum in sums {
+                        state = terms.sha_round(state, sum)
+                    }
+                    let offset = if high { 4 } else { 0 };
+                    std::array::from_fn(|i| state[offset + i])
+                }
+                ("x86.sha256msg1" | "aarch64.crypto.sha256su0", [a, b]) => {
+                    let next = [a[1], a[2], a[3], b[0]];
+                    std::array::from_fn(|i| terms.schedule_start(a[i], next[i]))
+                }
+                ("x86.sha256msg2", [partial, last]) => terms.finish_schedule(*partial, *last),
+                ("aarch64.crypto.sha256su1", [start, middle, last]) => {
+                    let w7 = [middle[1], middle[2], middle[3], last[0]];
+                    let partial = std::array::from_fn(|i| terms.add(start[i], w7[i]));
+                    terms.finish_schedule(partial, *last)
+                }
+                _ => return Err(format!("no rule for {name} with these operands").into()),
+            };
+            self.give(line, Reg::Lanes(words.into_iter().map(Reg::Term).collect()))?;
+            return Ok(true);
+        }
         if name.starts_with("x86.ssse3.pshuf.b.128") {
             let table = self.lanes_of(state, ty, operands[0])?;
             let mut lanes = Vec::new();

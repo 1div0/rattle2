@@ -789,3 +789,28 @@ fn a_mean_of_bytes_is_one_step() {
         ],
     );
 }
+
+#[test]
+fn bit_operations() {
+    let mir = include_str!("../../mir2llvm/tests/bits.mir");
+    let entries = [
+        "rounds",
+        "schedule",
+        "deposit",
+        "extract_bits",
+        "product",
+        "wide",
+        "left",
+        "right",
+    ];
+    let main = include_str!("../../mir2llvm/tests/kit/bits_main.in");
+    let (folder, program) = build(mir, &entries, main);
+    succeeds(&mut Command::new(&program), folder.path());
+    succeeds(
+        Command::new("rustc")
+            .args(["--edition", "2024", "--cfg", "mir2rs_scalar", "-o"])
+            .args([&program, &folder.path().join("main.rs")]),
+        folder.path(),
+    );
+    succeeds(&mut Command::new(program), folder.path());
+}

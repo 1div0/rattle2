@@ -61,6 +61,45 @@ fn bytes_compare_in_order_and_without_a_sign() {
     assert_eq!(compare(b"", b""), 0);
 }
 
+#[test]
+fn bit_and_carryless_operations_match_reference_vectors() {
+    assert_eq!(rt::move_bits::<true>(0x36ee7c87, 0xbcd2f4d9), 0xa4d22019);
+    assert_eq!(rt::move_bits::<false>(0x36ee7c87, 0xbcd2f4d9), 0x375f1);
+    assert_eq!(
+        rt::carryless::<32>(0x36ee7c87, 0xbcd2f4d9).0 as u32,
+        0x742dfe8f
+    );
+    let (low, high) = rt::carryless::<32>(0x36ee7c87, 0xbcd2f4d9);
+    let mut reference = 0u64;
+    for bit in 0..32 {
+        if (0xbcd2f4d9u32 >> bit) & 1 != 0 {
+            reference ^= (0x36ee7c87u64) << bit;
+        }
+    }
+    assert_eq!(
+        (low as u32, high as u32),
+        (reference as u32, (reference >> 32) as u32)
+    );
+}
+
+#[test]
+fn sha_dispatch_matches_scalar_fips_schedule_steps() {
+    let state = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let words = [0x61626380, 0, 0, 0];
+    assert_eq!(
+        rt::sha256_rounds(state, words),
+        rt::sha256_rounds_scalar(state, words)
+    );
+    let schedule = std::array::from_fn(|index| (index as u32).wrapping_mul(0x01020304));
+    assert_eq!(
+        rt::sha256_schedule(schedule),
+        rt::sha256_schedule_scalar(schedule)
+    );
+}
+
 /// As in Rattle, whose `Bulk.antt` asks nothing of a pointer to no bytes. Miri runs this too.
 #[test]
 fn null_has_no_bytes_to_copy_or_fill() {

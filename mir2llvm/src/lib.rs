@@ -188,5 +188,9 @@ pub fn translate(
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    emit::emit(Types::new(program), request, options)
+    let options = Options {
+        features: options.llvm_features(),
+        ..options.clone()
+    };
+    emit::emit(Types::new(program), request, &options)
 }
