@@ -135,6 +135,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let Some(it) = retry(&asked, &plain.header, plain.bytes, plain.header_len, &self.session) else { return Ok(()) };
         self.names.ids.retry = Some(it.src_cid);
         self.names.ids.source = it.src_cid;
+        self.names.remembered = None;
         self.names.token = it.token;
         let window = self.parts.window();
         self.core.retry(now, it.src_cid, &mut self.session, &mut self.parts.packets, window, &self.parts.frequency);
