@@ -171,7 +171,7 @@ fn guarded_transmutes_and_enum_copies_on_both_pointer_widths() {
 }
 
 #[test]
-#[ignore = "run with the nightly shell's cargo-miri"]
+#[ignore = "nix develop .#nightly --command quest gate cargo test -p mir2rs --test runs strict_provenance_on_both_pointer_widths -- --ignored"]
 fn strict_provenance_on_both_pointer_widths() {
     let (folder, _) = width_fixture();
     let path = folder.path();
