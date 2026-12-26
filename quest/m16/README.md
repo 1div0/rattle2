@@ -14,6 +14,7 @@ High-upside bets that leverage Rattle's unique guarantees (linearity, `specs/All
 
 **Decisions**
 
+- Decided 2026-12-26: ✅ drop `m16/fallible-collections.md` (external `FallibleDeque`/`FallibleMap` workaround) now that [`m19`](/quest/m19/README.md) forks Rattle in `kixel-ai/rattle` and adds proven fallible `VecDeque`/`HashMap`/`Vec::try_zeroed` directly in `alloc`/`std` ([`kixel-ai/rattle#3`](https://github.com/kixel-ai/rattle/issues/3), [`/quest/m19/adopt-wave1-fork-stdlib`](/quest/m19/adopt-wave1-fork-stdlib.md)) (rejected: keeping the external `fallible_collections` crate as an interim workaround).
 - Decided 2026-12-25: ✅ run a bounded clean-room `kodecs-aac` kernel spike before committing full `kodecs-aac` production crates in `moq-dev/kodecs` ([moq-dev/kodecs#556](https://github.com/moq-dev/kodecs/issues/556)) (rejected: building a permanent shadow AAC codec in `rattle2`; rejected: starting full production `kodecs` quests without `f32`/`wasm32` SIMD & QMF measurements).
 - Decided 2026-12-25: ✅ go on the H.264 spike, for CABAC and motion compensation first ([moq-dev/kodecs#568](https://github.com/moq-dev/kodecs/issues/568)). Rejected: the full decoder immediately, and no go.
 - Decided 2026-12-23: ✅ plan these moonshots now, and defer pure-Rattle `moq_auth` JWT verify, hosting `moq.pro` verified cores in `rattle2` (later tracked directly in [moq-dev/moq.pro#7523](https://github.com/moq-dev/moq.pro/issues/7523)), and the `rind` `KeyedOnce` hybrid spike for now (keeping `rind` on Aeneas + Lean).
