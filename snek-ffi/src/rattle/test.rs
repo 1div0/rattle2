@@ -54,6 +54,15 @@ fn object(form: Form, sync: bool, methods: Vec<Function>) -> Object {
 
 /// The proofs that the C functions have, if any.
 fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
+    let files = glue(objects, functions).expect("the C functions");
+    let found = files
+        .into_iter()
+        .find(|it| it.0 == "c_c/proofs/Invariants.antt");
+    found.map(|it| it.1)
+}
+
+/// The C functions, or why there are none. `Own` has bytes in a private field, if it borrows.
+fn glue(objects: Vec<Object>, functions: Vec<Function>) -> Result<Files> {
     let api = Api {
         objects,
         functions,
@@ -61,6 +70,7 @@ fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
         ..Api::default()
     };
     let mut sources = Sources::default();
+    sources.parts.insert("c::Own".into(), "u8".into());
     sources
         .types
         .insert(vec!["c".into(), "Own".into()], "c::Own".into());
@@ -81,24 +91,25 @@ fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
     names.add("c", &folder).expect("a crate");
     std::fs::remove_dir_all(folder).expect("it is there");
     let abi = Abi::new(&api, "c").expect("an ABI");
-    let files = files(&abi, &sources, &names, 0, false).expect("the C functions");
-    let found = files
-        .into_iter()
-        .find(|it| it.0 == "c_c/proofs/Invariants.antt");
-    found.map(|it| it.1)
+    files(&abi, &sources, &names, 0, false)
 }
 
 /// It names exactly these, in its `use`, its types and its proofs, and what only a `Single` needs only with that.
 #[track_caller]
 fn has(text: Option<String>, wanted: &[&str]) {
     let text = text.expect("proofs");
-    for it in ["cross-Packed", "cross-Single", "object-Shared"] {
+    for it in [
+        "cross-Packed",
+        "cross-Single",
+        "object-Shared",
+        "retained-State",
+    ] {
         let count = if wanted.contains(&it) { 4 } else { 0 };
         let name = format!("ffi_runtime-{it}-is_parametric");
         assert_eq!(text.matches(&name).count(), count, "{it} in {text}");
     }
-    let is_single = wanted.contains(&"cross-Single");
-    assert_eq!(text.contains("length-map"), is_single, "{text}");
+    let has_length = wanted.contains(&"cross-Single") || wanted.contains(&"retained-State");
+    assert_eq!(text.contains("length-map"), has_length, "{text}");
 }
 
 #[test]
@@ -148,12 +159,100 @@ fn borrows() {
     let bytes = object(Form::List(Type::Int(Int::U8)), true, vec![]);
     has(
         proofs(vec![bytes], vec![size()]),
-        &["cross-Packed", "cross-Single", "object-Shared"],
+        &["cross-Packed"],
     );
     // The runtime has the proof about its own `Text`.
     let text = object(Form::String, true, vec![]);
+    assert_eq!(proofs(vec![text], vec![size()]), None);
+}
+
+fn borrowing(sync: bool, methods: Vec<Function>) -> Object {
+    Object {
+        lifetimes: 1,
+        ..object(Form::Hidden, sync, methods)
+    }
+}
+
+/// `fn run(bytes: &[u8]) -> Own<'_>`
+fn keeps(ok: Type) -> [Function; 1] {
+    [Function {
+        holds: true,
+        loans: vec![Some(Arg::Param(0))],
+        ..function(&["c", "run"], &[borrow(Type::Slice(1))], ok)
+    }]
+}
+
+fn bytes() -> Object {
+    Object {
+        path: vec!["c".into(), "Bytes".into()],
+        ..object(Form::List(Type::Int(Int::U8)), true, vec![])
+    }
+}
+
+#[test]
+fn a_value_that_borrows() {
+    let all = [
+        "cross-Packed",
+        "cross-Single",
+        "object-Shared",
+        "retained-State",
+    ];
+    let own = || borrowing(true, vec![]);
     has(
-        proofs(vec![text], vec![size()]),
-        &["cross-Single", "object-Shared"],
+        proofs(vec![own(), bytes()], keeps(Type::Object(0)).into()),
+        &all,
     );
+    // It ends before the use of what lent it, whatever the call does with it.
+    let methods = vec![
+        method("left", Receiver::Ref, &[], COUNT),
+        method("next", Receiver::Mut, &[], COUNT),
+        method("into_left", Receiver::Owned, &[], COUNT),
+    ];
+    let files = glue(vec![borrowing(true, methods)], vec![]).expect("the C functions");
+    let text = |name: &str| {
+        let all = files.iter().find(|it| it.0 == "c_c/src/of_own.rt");
+        let (_, all) = all.expect("its functions");
+        let at = all.find(&format!("fn c_Own_{name}(")).expect(name);
+        all[at..].split("\n}\n").next().expect(name).to_string()
+    };
+    for (name, ends) in [
+        ("left", "own.end(); hown.end();"),
+        ("next", "it.put_back();"),
+        ("into_left", "own.finish(); hown.end();"),
+    ] {
+        let text = text(name);
+        let call = text.find(&format!("c::Own::{name}(")).expect("the call");
+        assert!(text[call..].contains(ends), "{text}");
+    }
+}
+
+/// What the runtime can't keep, or C can't have, is refused by its name.
+#[test]
+fn values_that_borrow_and_are_refused() {
+    let why = |own: Object, functions: Vec<Function>| {
+        glue(vec![own, bytes()], functions).expect_err("it has none")
+    };
+    let takes = |ty: Type| vec![function(&["c", "run"], &[ty], COUNT)];
+    let optional = Type::Option(Box::new(Type::Object(0)));
+    let own = || borrowing(true, vec![]);
+    let error = why(own(), takes(optional.clone()));
+    assert!(error.contains("an optional value that borrows"), "{error}");
+    let error = why(own(), keeps(optional).into());
+    assert!(error.contains("inside another value"), "{error}");
+    let error = why(borrowing(false, vec![]), vec![]);
+    assert!(error.contains("isn't `Sync`"), "{error}");
+    let two = borrow(Type::Object(0));
+    let two = match two {
+        Type::Ref(_, it) => Type::Ref(Mutability::Mut, it),
+        it => it,
+    };
+    let both = vec![function(&["c", "run"], &[two.clone(), two], COUNT)];
+    let error = why(own(), both);
+    assert!(error.contains("changes two values that borrow"), "{error}");
+    let own = Object {
+        lifetimes: 2,
+        ..own()
+    };
+    let error = why(own, vec![]);
+    assert!(error.contains("more than one lifetime"), "{error}");
 }

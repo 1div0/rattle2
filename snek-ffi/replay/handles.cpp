@@ -6,6 +6,7 @@
 #include "test.h"
 
 #include <array>
+#include <atomic>
 #include <csignal>
 #include <sys/wait.h>
 #include <thread>
@@ -321,6 +322,83 @@ static void views() {
 	aborts([] { boundary::reverse(boundary::Bytes_mut(boundary_Bytes_view_mut(nullptr, 4))); });
 }
 
+// What borrows is an object too, which keeps its lender as it was, and the lender's memory after it.
+static void keeps() {
+	std::optional<Journal> journal = journal_of(7);
+	journal->push(8);
+	std::optional<boundary::Reader> reader = journal->reader();
+	static_assert(!std::is_copy_constructible_v<boundary::Reader>);
+	THROWS(journal->push(9), SNEK_STATUS_BORROWED);
+	CHECK(reader->next().value == 7);
+	Bytes_ref rest = reader->as_ref().rest();
+	CHECK(SAYS(rest, "\10"));
+	// One that moves goes on where it was.
+	boundary::Reader moved = std::move(*reader);
+	THROWS(reader->next(), SNEK_STATUS_MOVED);
+	CHECK(moved.next().value == 8 && !moved.next().some);
+	reader = std::move(moved);
+	reader.reset();
+	CHECK(boundary::hash(rest) == boundary::hash(BYTES(boundary, "\10")));
+	journal->push(9);
+	THROWS(boundary::hash(rest), SNEK_STATUS_OUTLIVED);
+	reader = journal->reader();
+	rest = reader->as_ref().rest();
+	journal.reset();
+	CHECK(SAYS(rest, "\7\10\11"));
+	THROWS(reader->next(), SNEK_STATUS_OUTLIVED);
+	THROWS(reader->as_ref().rest(), SNEK_STATUS_OUTLIVED);
+
+	Bytes bytes = BYTES(boundary, "\4ab").clone();
+	boundary::Slip slip = boundary::slip(bytes);
+	{
+		const boundary::Slip other = slip.as_ref().clone();
+		CHECK(boundary::slip_number(std::move(slip)) > 0);
+		THROWS(slip.as_ref().which(), SNEK_STATUS_MOVED);
+		THROWS(bytes.as_mut(), SNEK_STATUS_BORROWED);
+		CHECK(SAYS(other.as_ref().get_written_to().value(), "ab"));
+	}
+	CHECK(bytes.as_mut().len == 3);
+	CHECK(!boundary::Slip::new_blank().as_ref().get_written_to());
+}
+
+// Threads use what borrows while another ends its lender.
+static void outlives() {
+	for (int n = 0; n < 200; n++) {
+		Journal journal = journal_of(1);
+		for (uint8_t byte = 2; byte <= 40; byte++) journal.push(byte);
+		Bytes bytes = BYTES(boundary, "\4ab").clone();
+		boundary::Reader reader = journal.reader();
+		const boundary::Slip slip = boundary::slip(bytes);
+		std::atomic<bool> go = false;
+		const auto runs = [&go](auto body) {
+			return std::thread([&go, body = std::move(body)]() mutable {
+				while (!go) std::this_thread::yield();
+				try {
+					body();
+				} catch (const snek::error &it) {
+					CHECK(it.status() == SNEK_STATUS_OUTLIVED);
+				}
+			});
+		};
+		std::vector<std::thread> all;
+		all.push_back(runs([&] {
+			for (uint8_t byte = 1; byte <= 40; byte++) CHECK(reader.next().value == byte);
+			CHECK(!reader.next().some);
+		}));
+		for (int it = 0; it < 2; it++) {
+			all.push_back(runs([&] {
+				for (int i = 0; i < 20; i++) CHECK(slip.as_ref().clone().as_ref().get_written_to()->len == 2);
+			}));
+		}
+		all.push_back(runs([journal = std::move(journal), bytes = std::move(bytes)]() mutable {
+			const Journal ended = std::move(journal);
+			const Bytes gone = std::move(bytes);
+		}));
+		go = true;
+		for (auto &it : all) it.join();
+	}
+}
+
 static void threads() {
 	boundary::Counter counter = boundary::Counter::new_();
 	CHECK(counter.as_ref().add(1) == 1);
@@ -338,4 +416,6 @@ int main(void) {
 	at = "callbacks", callbacks();
 	at = "views", views();
 	at = "threads", threads();
+	at = "keeps", keeps();
+	at = "outlives", outlives();
 }

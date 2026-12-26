@@ -24,7 +24,7 @@ const _: () = if size_of::<Hold>() != 4 * 8 || align_of::<Hold>() != 8 { abort()
 pub unsafe fn moq_wire_contract() -> u64
     requires { ⊤ }
 {
-    0xf8235cb02d3b1f5d
+    0x8e5092bb0bcad8c6
 }
 
 pub unsafe fn moq_wire_status_message(status: i32) -> *const u8

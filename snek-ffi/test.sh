@@ -4,8 +4,8 @@
 # Calls every C function that `snek ffi` writes for `boundary`, `lent`, `moq_wire` and `slab` from C, and every C++ one from C++. It
 # makes each call that Rattle's interpreter recorded, in each form that the function has, and compares the answers. All of it runs with
 # AddressSanitizer, but for Go on a Mac. `go` makes the same calls of three of them with the package that `snek ffi --lang go`
-# writes, and also calls `cut`, which is written by hand. Swift replays moq_wire and slab and tests handle
-# lifetimes under AddressSanitizer and ThreadSanitizer. The full run checks that every C and C++ function is called.
+# writes, and also calls `cut`, which is written by hand. Swift replays moq_wire and slab, and tests the
+# lifetimes of handles and of what borrows from them, in `kept`, under AddressSanitizer and ThreadSanitizer. The full run checks that every C and C++ function is called.
 #
 # With arguments, it runs only the named tests and skips the C and C++ coverage checks.
 set -euo pipefail
@@ -36,6 +36,7 @@ needed=()
 ! wants handles || needed+=(lent=lent_c)
 ! wants moq_wire messages go swift || needed+=(moq_wire=moq_wire_c)
 ! wants slab go swift || needed+=(slab=slab_c)
+! wants swift || needed+=(kept=kept_c)
 libraries "${needed[@]}"
 
 # Handles, borrows and threads, as no recorded call has them. It ignores what refused calls return.
