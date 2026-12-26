@@ -22,7 +22,7 @@ Steps once [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783) land
 
 - moq-dev/moq: [Graduate moq_auth from rattle2 as native Rattle (rs/moq-auth + js/auth via snek js)](https://github.com/moq-dev/moq/issues/13783) lands on `moq-dev/moq` `main` (with both `rs/moq-auth` and `js/auth` built from Rattle and unique `parity/auth` vectors migrated). Check that issue `#13783` is closed on `moq-dev/moq`.
 
-## Required
+
 
 
 ## Related

@@ -37,7 +37,6 @@ pub fn is_maybe_nan(x: MaybeNan<f64>) -> bool { x.is_nan() }
 - Add end-to-end JS/Wasm tests in [`mir2wasmgc/tests/web.rs`](/mir2wasmgc/tests/web.rs) and [`mir2wasmgc/tests/web.mjs`](/mir2wasmgc/tests/web.mjs) covering plain `f32` / `f64` and `MaybeNan<f32>` / `MaybeNan<f64>` accepting and returning `NaN`.
 - **Proven vs tested:** Rattle proves 64-bit MIR; `mir2wasmgc`, `describe.rs`, `web.mjs`, `replay.mjs`, and JS/Wasm engines are tested only. Run `just ci` on `linux` or `macos`.
 
-## Related
 
 
 ## Hosts

@@ -39,7 +39,6 @@ pub fn max_zero_bits() -> u64 { (-0.0_f64).max(0.0_f64).to_bits() }
 - Add differential parity tests in [`mir2wasmgc/tests/programs.rs`](/mir2wasmgc/tests/programs.rs) comparing `to_bits()` against `mir2rs` for both `f32` and `f64` across `(+0.0, -0.0)`, `(-0.0, +0.0)`, `(NaN, 1.0)`, and `(1.0, NaN)` in Node and Bun. Do not add a `MaybeNan` payload test because those bits are unspecified.
 - **Proven vs tested:** Rattle proves 64-bit MIR; `mir2wasmgc`, `mir2rs`, and JS/Wasm engines are tested only. Run `just ci` on `linux` or `macos`.
 
-## Related
 
 
 ## Hosts
