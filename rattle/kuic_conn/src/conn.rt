@@ -108,6 +108,8 @@ pub(crate) struct Names {
     /// The address of ours that the peer said it sees, and how many we told it.
     pub(crate) observed: Option<ObservedAddress>,
     pub(crate) reports: u64,
+    /// The grants from a client's ticket, until live parameters replace them.
+    pub(crate) remembered: Option<crate::shake::Grants>,
     /// The peer wants to hear its address, and our settings let us tell it.
     pub(crate) tells: bool,
     ghost short: { length token < 2 ^ 62 },
@@ -134,7 +136,7 @@ impl Names {
     pub(crate) fn max_datagram(&self) -> Option<u64> {
         match &self.peer {
             Some(peer) => peer.max_datagram,
-            None => None,
+            None => self.remembered.and_then(|it| it.datagram),
         }
     }
 
@@ -277,6 +279,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
                 peer: None,
                 observed: None,
                 reports: 0,
+                remembered: None,
                 tells: false,
             },
             session,
@@ -295,6 +298,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             it.queue_tokens();
         }
         if side == Side::Client {
+            it.resume();
             if let Err(error) = it.write_crypto() {
                 it.end(now, Lost::Fault(error), true);
             }

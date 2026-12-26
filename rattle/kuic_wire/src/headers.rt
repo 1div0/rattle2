@@ -185,6 +185,13 @@ pub fn packet(datagram: &[u8], cid_len: usize, grease: bool, log: &mut Vec<u64>)
         };
         let (_, from) = left.split_at(it.start());
         let (packet, rest) = from.split_at(it.len());
+        if it.header().is_zero_rtt() {
+            if rest.is_empty() {
+                return note_drop(log, &PacketError::ZeroRtt);
+            }
+            left = rest;
+            continue;
+        }
         log.push(packet.len() as u64);
         log.push(rest.len() as u64);
         note_protected(log, &it.header());

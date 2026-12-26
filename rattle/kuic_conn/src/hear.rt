@@ -4,7 +4,7 @@ use kio::clock::Instant;
 use kongest::Controller;
 use kuic_core::Opening;
 use kuic_fields::{ConnectionId, PathId, Side};
-use kuic_frame::{Close, Frame, TransportError};
+use kuic_frame::{Close, Code, Frame, TransportError};
 use kuic_frames_out::Tokens;
 use kuic_handshake::{Session, is_same};
 use kuic_keys::OpenKey;
@@ -176,6 +176,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         ensures lasts { core_specs.Continues self.old.core self.new.core }
         ensures heard { specs.Hears self.old self.new }
     {
+        if sealed.is_zero_rtt() && self.is_client() {
+            return;
+        }
         let was_handshake = self.core.life().state().is_handshake();
         let step = self.open(now, arrived, sealed);
         if let Some(lost) = self.act(now, arrived, step) {
@@ -365,6 +368,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         if self.core.is_closed() {
             return self.late_data(packet);
         }
+        let early = packet.is_zero_rtt();
         let arrived = packet.arrived();
         self.on_opened(now, SpaceId::Data);
         // What the peer's rate earned by now, before the packet uses it up.
@@ -373,6 +377,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         'frames: loop {
             let done = match packet.next(&self.rules, &mut self.stats.frames_received) {
                 None => break,
+                Some(Ok(Frame::Ack(_) | Frame::Crypto(_) | Frame::PathResponse(_) | Frame::AckFrequency(_) | Frame::ImmediateAck | Frame::ObservedAddress(_))) if early => {
+                    Err(TransportError::new(Code::PROTOCOL_VIOLATION, "illegal frame in 0-RTT"))
+                }
                 Some(Ok(Frame::Close(it))) => {
                     // The rest of the packet still counts.
                     close = Some(Lost::of(&it));

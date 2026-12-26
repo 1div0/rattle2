@@ -107,10 +107,10 @@ pub fn begin<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey
         SpaceId::Initial => Header::Initial { dst_cid, src_cid, token_at: 0, token_len: token.len(), number: short, version },
         SpaceId::Handshake => Header::Handshake { dst_cid, src_cid, number: short, version },
         SpaceId::Data => {
-            if ring.sends_zero_rtt() {
+            if ask.is_client() && ring.sends_zero_rtt() {
                 Header::ZeroRtt { dst_cid, src_cid, number: short, version }
             } else {
-            let spin = if ask.envelope.spins { path.spin } else { sender.random.random_to(1) == 1 };
+                let spin = if ask.envelope.spins { path.spin } else { sender.random.random_to(1) == 1 };
                 Header::Short { spin, key_phase: ring.phase(), dst_cid, number: short }
             }
         }

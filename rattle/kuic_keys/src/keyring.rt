@@ -68,6 +68,11 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
         }
     }
 
+    /// Whether an early level is installed.
+    pub fn has_zero_rtt(&self) -> bool {
+        self.zero_rtt.is_some()
+    }
+
     /// Only a client sends at this level, until its first 1-RTT keys arrive.
     pub fn sends_zero_rtt(&self) -> bool {
         self.one_rtt.is_none() && self.zero_rtt.is_some()
@@ -110,14 +115,17 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
         }
     }
 
-    /// How many bytes of a 1-RTT packet are its header and tag. All tags have the 16 bytes that there may be before a cipher is
+    /// How many bytes of an application packet are its header and tag. All tags have the 16 bytes that there may be before a cipher is
     /// chosen.
     pub fn overhead_1rtt(&self, cid_len: u8, number_len: u8) -> usize {
         let tag = match self.level(SpaceId::Data) {
             Some(level) => level.sizes().tag,
             None => 16,
         };
-        1 + cid_len as usize + number_len as usize + tag
+        // 0-RTT also has the version, two CID lengths, a source CID
+        // (at most 20 bytes) and the long-header Length (at most four).
+        let extra = if self.sends_zero_rtt() { 4 + 2 + 20 + 4 } else { 0 };
+        1 + cid_len as usize + number_len as usize + tag + extra
     }
 
     /// The bit of a 1-RTT header that tells its key phase.

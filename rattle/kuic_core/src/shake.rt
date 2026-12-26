@@ -16,6 +16,8 @@ use kuic_timing::state::Handshake;
 use crate::all::confirm_all;
 use crate::core::Core;
 
+ghost { use Rattle.kuic_sent.specs as sent_specs };
+ghost { from Rattle.kuic_packet.types use SpaceId as Space };
 ghost { use Rattle.kuic_spaces.specs as space_specs };
 ghost { from Rattle.kuic_timing.specs use rank };
 
@@ -27,13 +29,20 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
         if let Some(keys) = session.initial_keys(cid, self.side) {
             self.ring.install(SpaceId::Initial, keys, session);
         }
-        // A resumable client may have application keys before the handshake. Keep
-        // them in their own linear level so packet numbers cannot be reused by
-        // the 1-RTT key phase, and so the server can install them only when its
-        // TLS provider has accepted the ticket.
-        if let Some(keys) = session.zero_rtt_keys() {
-            self.ring.install_zero_rtt(keys);
+    }
+
+    /// Called once for a ticket, never on Retry. A server installs only the
+    /// receive direction returned by its accepted TLS ticket.
+    pub fn start_zero_rtt<N: Session<H, S, O>>(&mut self, session: &mut N) -> bool
+        ensures lasts { specs.Continues self.old self.new }
+        ensures rest { self.new ≡ record self.old { ring = self.new.ring } }
+    {
+        if self.ring.has_zero_rtt() || (self.side == Side::Server && !self.ring.has(SpaceId::Data)) {
+            return false;
         }
+        let Some(keys) = session.zero_rtt_keys() else { return false };
+        self.ring.install_zero_rtt(keys);
+        true
     }
 
     /// Queues what TLS says next, and installs the keys that it gives.
@@ -121,6 +130,23 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
         let pto = self.slowest(SpaceId::Data, frequency);
         self.life.establish(now, pto);
         self.arm_keep_alive(frequency);
+    }
+
+    /// Settles application packets sent with 0-RTT keys when TLS has made its
+    /// decision. A rejected client flight is queued again under 1-RTT keys.
+    pub fn settle_zero_rtt<T: Streams>(&mut self, now: Instant, accepted: bool, packets: &mut PacketSpaces, streams: &mut T, frequency: &AckFrequencyState)
+        ensures lasts { specs.Continues self.old self.new }
+        ensures retired { self.new.ring.zero_rtt ≡ None }
+        ensures numbers { space_specs.SameNumbers self.old.route.path.spaces self.new.route.path.spaces }
+        ensures drained { accepted ≡ false → sent_specs.sent self.new.route.path.tracked Space.Data ≡ [] }
+        ensures kept { accepted ≡ true → self.new.route ≡ self.old.route }
+    {
+        self.ring.discard_zero_rtt();
+        if !accepted {
+            let context = self.context(now);
+            self.route.path.resend_in_flight(SpaceId::Data, 0, &mut packets.data.pending, streams);
+            discard(&mut self.route.path, context, SpaceId::Data, frequency);
+        }
     }
 
     /// The handshake is confirmed, so its keys are of no more use. Says whether that is new.

@@ -28,6 +28,10 @@ pub trait Session: Send {
     fn zero_rtt_keys(&mut self) -> Option<Level> {
         None
     }
+    /// Whether the peer accepted the early flight, once the handshake is done.
+    fn early_data_accepted(&self) -> Option<bool> {
+        None
+    }
     /// The keys of the next key phase of 1-RTT. The first call gives those after the ones that `write` gave.
     fn next_keys(&mut self) -> Packets;
     /// Takes what came of the peer's TLS at a level: 0 for Initial, 1 for Handshake and 2 for 1-RTT. Says whether it's known since this call
@@ -248,6 +252,10 @@ pub fn zero_rtt_keys(tls: u64) -> Option<[u64; 6]> {
     session(tls, |it| it.zero_rtt_keys())
         .flatten()
         .map(add_level)
+}
+
+pub fn early_data_accepted(tls: u64) -> Option<bool> {
+    session(tls, |it| it.early_data_accepted()).flatten()
 }
 
 pub fn next_keys(tls: u64) -> [u64; 4] {

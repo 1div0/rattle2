@@ -416,7 +416,7 @@ impl Router {
             if let Some(it) = self.members.find(&name[..end]) {
                 return Some(it);
             }
-            if let Protected::Initial { .. } = header {
+            if matches!(header, Protected::Initial { .. } | Protected::ZeroRtt { .. }) {
                 if let Some(it) = self.members.find(&names::first(&id)) {
                     return Some(it);
                 }

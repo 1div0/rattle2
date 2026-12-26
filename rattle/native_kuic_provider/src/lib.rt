@@ -122,16 +122,6 @@ impl Session {
         Keys::take(foreign::initial(dst, self.server))
     }
 
-    /// Session-ticket early keys are intentionally opt-in at the native boundary. The foreign TLS adapter currently has no safe way to
-    /// expose them, so callers fail closed and send the normal handshake flight.
-    pub fn zero_rtt_keys(&self) -> Option<Keys> {
-        None
-    }
-
-    pub fn early_data_accepted(&self) -> Option<bool> {
-        None
-    }
-
     pub fn is_retry(&self, dst: &[u8], packet: &[u8]) -> bool {
         foreign::is_retry(dst, packet)
     }

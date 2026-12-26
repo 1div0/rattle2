@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.kio.types use clock-Instant
 from Rattle.kuic_fields.types use stream-Side as Side
 from Rattle.kuic_keys.specs use Advanced, Fails, Hidden, IsOpened, Keys, Numbers, Of, OnData, Opens, SameHandshake, Stays, bit, receiving, one_more, tries
-from Rattle.kuic_packet.specs use Shows, needs, number_of, phase_of, zero_rtt, space_of, token_of
+from Rattle.kuic_packet.specs use Shows, needs, protected_early, number_of, phase_of, zero_rtt, space_of, token_of
 from Rattle.kuic_packet.types use SpaceId, decode-Packet as Packet, encode-Header as Header
 from Rattle.kuic_packets_in.specs.Contents use unread
 from Rattle.kuic_packets_in.specs.Frames use is_client, some
@@ -130,7 +130,7 @@ mod _ {C O : Type 0} (opens : O → ℕ → ℕ → ℕ → List ℕ → Option 
       Accepted old new it packet.contents.about × (new.kept ≡ old.kept) × Unread it packet.contents × (space_of it.header ≢ SpaceId.Data) × Returns it
   Judged old new it (Step.Data packet) =
       Accepted old new it packet.contents.about × (new.kept ≡ old.kept) × Unread it packet.contents × (space_of it.header ≡ SpaceId.Data)
-      × (reading.handshaking ≡ false)
+      × ((reading.handshaking ≡ false) ⊎ (zero_rtt it.header ≡ true))
   -- Only the peer ends the connection, by a packet that breaks the rules or that has no frame, or too many forged packets do.
   Judged old new it (Step.Fault _) =
       ((new ≡ record old { keys = record old.keys { failures = new.keys.failures } })
@@ -145,7 +145,8 @@ mod _ {C O : Type 0} (opens : O → ℕ → ℕ → ℕ → List ℕ → Option 
   Stops old new sealed (Step.Dropped Why.Unreadable) = (new ≡ old) × Hidden old.keys sealed.partial (length sealed.bytes.old)
   Stops old new sealed Step.Reset = (new ≡ old) × (reading.reset_token ≢ None)
   Stops old new sealed (Step.Locked kept) =
-      (new ≡ record old { kept = new.kept }) × Locks old.kept new.kept (locked sealed arrived) kept × in_handshake_of Side.Client reading
+      (new ≡ record old { kept = new.kept }) × Locks old.kept new.kept (locked sealed arrived) kept
+      × (reading.handshaking ≡ true) × ((reading.context.side ≡ Side.Client) ⊎ (protected_early sealed.partial.header ≡ true))
       × elim (needs sealed.partial.header) [ Some space ↦ rank reading.context.highest < rank space | None ↦ ⊥ ]
   Stops old new sealed _ = ⊥
 

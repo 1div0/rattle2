@@ -9,6 +9,8 @@ pub enum PacketError {
     /// The version isn't spoken here. A server may answer with those that are.
     UnsupportedVersion { src_cid: ConnectionId, dst_cid: ConnectionId, version: u32 },
     InvalidHeader(&'static str),
+    /// The datagram held only 0-RTT packets, which the wire harness drops.
+    ZeroRtt,
 }
 
 /// A header that breaks off.
@@ -34,6 +36,7 @@ impl fmt::Display for PacketError {
                 f.write_str("invalid header: ")?;
                 f.write_str(why)
             }
+            PacketError::ZeroRtt => f.write_str("only 0-RTT packets, which are dropped"),
         }
     }
 }

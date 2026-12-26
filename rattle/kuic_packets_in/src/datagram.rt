@@ -86,6 +86,10 @@ impl<'a> Datagram<'a> {
 }
 
 impl Sealed<'_> {
+    pub fn is_zero_rtt(&self) -> bool {
+        self.partial.header().is_zero_rtt()
+    }
+
     /// The ID that it was sent to. A connection drops those that go elsewhere than the first of their datagram (RFC 9000, section 12.2).
     pub fn dst_cid(&self) -> ConnectionId {
         self.partial.header().dst_cid()
