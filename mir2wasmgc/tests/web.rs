@@ -2,7 +2,7 @@
 mod run;
 
 use mir2wasmgc::{Source, package};
-use run::{Engine, everywhere, source};
+use run::{Engine, everywhere, here, source};
 use serde_json::json;
 use std::fs;
 use std::process::Command;
@@ -193,6 +193,42 @@ fn aliases() {
         .retain(|path| path.ends_with("::scalar_chroma"));
     package(vec![journal, motion], folder.path()).unwrap();
     let given = json!({"folder":folder.path(), "motion":source("h264_mc_spike")});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
+
+#[test]
+fn abi_contract_rejects_stale_metadata_and_swapped_modules() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    package(
+        vec![Source::read(&source("moq_wire")).unwrap()],
+        first.path(),
+    )
+    .unwrap();
+    package(
+        vec![Source::read(&source("moq_auth")).unwrap()],
+        second.path(),
+    )
+    .unwrap();
+    let given = json!({"first":first.path(),"second":second.path()});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
+
+#[test]
+fn lent_element_stride_checks_and_counts() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut source = Source::read(&here().join("../rattle/wire_simd")).unwrap();
+    source.exports.retain(|path| {
+        path.ends_with("wire_simd::scalar_read_varints")
+            || path.ends_with("wire_simd::impl-Read::count")
+            || path.ends_with("wire_simd::impl-Read::used")
+    });
+    package(vec![source], folder.path()).unwrap();
+    let given = json!({"lent":folder.path()});
     for seen in everywhere("web.mjs", &given.to_string()) {
         assert_eq!(seen, true);
     }

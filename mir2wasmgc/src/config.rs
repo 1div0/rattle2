@@ -356,7 +356,11 @@ fn web_argument(surface: &Surface) -> Result<()> {
         Surface::Slice {
             element, is_mut, ..
         } => match &**element {
-            Surface::Scalar(name) => name == "u8",
+            Surface::Scalar(name) => matches!(
+                name.as_str(),
+                "u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "u64" | "i64"
+            ),
+            Surface::Float(_) => true,
             Surface::Named { .. } => !is_mut,
             _ if borrowed(element) => false,
             _ => false,

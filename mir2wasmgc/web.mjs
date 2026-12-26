@@ -2,9 +2,16 @@
 // No raw exports, Wasm values or mutable descriptions escape the instance.
 export async function instantiate(wasm, json) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
-	const { functions, types, memories, bindings, opaque, copy: copyTypes, borrowed, writable } = JSON.parse(json);
+	const description = JSON.parse(json);
+	if (description.schema !== 1) throw new Error("unsupported index.json schema");
+	if (typeof description.contract !== "string" || !/^[0-9a-f]{16}$/i.test(description.contract))
+		throw new Error("invalid index.json ABI contract");
+	const { functions, types, memories, bindings, opaque, copy: copyTypes, borrowed, writable } = description;
 	const { instance } = await WebAssembly.instantiate(wasm);
 	const own = instance.exports;
+	const expected = BigInt(`0x${description.contract}`);
+	if (typeof own.contract?.value !== "bigint" || BigInt.asUintN(64, own.contract.value) !== expected)
+		throw new Error("index.wasm and index.json ABI contract mismatch");
 	const exports = new Map();
 	for (const fn of functions) {
 		fn.scalars = fn.parameters.every(({ of }) => types[of].integer || ["unit", "boolean", "single", "double"].includes(types[of]));
@@ -165,6 +172,10 @@ export async function instantiate(wasm, json) {
 				const range = regions.get(value);
 				if (!range) throw new TypeError("expected a region from this instance");
 				const { at, end, length } = range;
+				const stride = memories[lent]?.linear;
+				if (!Number.isInteger(stride) || stride < 1) throw new TypeError("lent slice has no linear element size");
+				if (at % stride !== 0) throw new RangeError("region offset is not aligned to element size");
+				if (length % stride !== 0) throw new RangeError("region byte length is not a multiple of element size");
 				if (ranges && length) {
 					for (const prior of ranges) {
 						if ((is_changed || prior.changed) && at < prior.end && prior.at < end) throw new TypeError("overlapping slice borrows");
@@ -172,7 +183,7 @@ export async function instantiate(wasm, json) {
 					ranges.push({ at, end, changed: is_changed });
 				}
 				if (t.text) utf8.decode(value.bytes);
-				return [at, length];
+				return [at, length / stride];
 			}
 			if (t.reference === undefined) return take(of, value);
 			const memory = memories[t.reference];

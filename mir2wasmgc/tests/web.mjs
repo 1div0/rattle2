@@ -111,7 +111,9 @@ export class Web extends Values {
 }
 
 export async function main([input], host) {
-	const { folder, crates, motion } = JSON.parse(input);
+	const { folder, crates, motion, first, second, lent } = JSON.parse(input);
+	if (first && second) return contractChecks(first, second, host);
+	if (lent) return lentChecks(lent, host);
 	const { instantiate } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
@@ -132,6 +134,55 @@ export async function main([input], host) {
 	return results;
 }
 
+async function contractChecks(first, second, host) {
+	const { instantiate } = await host.load(first + "/index.mjs");
+	const wasm = await host.bytes(first + "/index.wasm");
+	const json = await host.text(first + "/index.json");
+	await instantiate(wasm, json);
+	const reject = async (text) => {
+		try {
+			await instantiate(wasm, text);
+		} catch (error) {
+			if (error instanceof Error && (error.message.includes("schema") || error.message.includes("ABI contract mismatch"))) return;
+			throw error;
+		}
+		throw new Error("accepted stale ABI metadata");
+	};
+	const changed = JSON.parse(json);
+	changed.contract = (changed.contract[0] === "0" ? "1" : "0") + changed.contract.slice(1);
+	await reject(JSON.stringify(changed));
+	changed.schema = 2;
+	await reject(JSON.stringify(changed));
+	await reject(await host.text(second + "/index.json"));
+	return true;
+}
+
+async function lentChecks(folder, host) {
+	const { instantiate } = await host.load(folder + "/index.mjs");
+	const json = await host.text(folder + "/index.json");
+	const description = JSON.parse(json);
+	const api = await instantiate(await host.bytes(folder + "/index.wasm"), json);
+	const fn = description.functions.find((it) => it.call === "scalar_read_varints");
+	const bytes = api.region(16384, 3);
+	bytes.bytes.set([1, 2, 3]);
+	const values = api.region(16400, 16);
+	values.bytes.fill(0xaa);
+	const canary = api.region(16416, 8);
+	canary.bytes.fill(0xcc);
+	const result = api.call(fn.export, bytes, values);
+	assert(values.bytes.slice(0, 8).every((byte, at) => byte === (at === 0 ? 1 : 0)), "first element");
+	assert(values.bytes.slice(8, 16).every((byte, at) => byte === (at === 0 ? 2 : 0)), "second element");
+	assert(canary.bytes.every((byte) => byte === 0xcc), "lent slice overran its element count");
+	const unaligned = api.region(16386, 16);
+	refusesRange(() => api.call(fn.export, bytes, unaligned), "region offset");
+	const partial = api.region(16432, 6);
+	refusesRange(() => api.call(fn.export, bytes, partial), "region byte length");
+	const overlap = api.region(16384, 16);
+	refuses(() => api.call(fn.export, overlap, overlap), "overlapping slice");
+	api.split(result);
+	return true;
+}
+
 function assert(ok, message) {
 	if (!ok) throw new Error(message);
 }
@@ -141,6 +192,16 @@ function refuses(run, why) {
 		run();
 	} catch (e) {
 		if (e instanceof TypeError && (!why || e.message.includes(why))) return;
+		throw e;
+	}
+	throw new Error("accepted " + why);
+}
+
+function refusesRange(run, why) {
+	try {
+		run();
+	} catch (e) {
+		if (e instanceof RangeError && e.message.includes(why)) return;
 		throw e;
 	}
 	throw new Error("accepted " + why);
