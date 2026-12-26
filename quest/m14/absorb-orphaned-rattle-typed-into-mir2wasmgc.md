@@ -24,9 +24,6 @@ Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its absorbed analys
 2. **Delete dead `mir2js` abstractions in the absorbed modules:**
    - In `vars.rs`, delete `trait Unit` (`COUNTS_TELL`, `slots()`, `starts()`) and multi-slot prefix splitting (`short_counts`), operating directly on `mir2wasmgc`'s concrete pointer-graph node type.
    - In `facts.rs`, [`mir2wasmgc/src/ir.rs`](/mir2wasmgc/src/ir.rs), and [`mir2wasmgc/src/body.rs`](/mir2wasmgc/src/body.rs), replace JS expression strings (`ADDRESS = "rs.ADDRESS"`, `is_plain()`, `Val.name: String`) with a typed `FactKey` enum (`Local(usize)`, `Address`, etc.) so WasmGC locals are no longer stringified into JS identifiers.
-3. **Coordinate with [`rattle-ir-typed-invariants-and-ids.md`](/quest/m13/rattle-ir-typed-invariants-and-ids.md):**
-   - If `rattle-ir-typed-invariants-and-ids.md` lands first, preserve its canonical `instead.rs` hashing, `GraphKey`, and dense-ID `Flow` verbatim when moving the files into `mir2wasmgc`.
-   - If this quest lands first, update `rattle-ir-typed-invariants-and-ids.md`'s paths from `rattle-typed/` to `mir2wasmgc/`.
 
 ### Checks
 
@@ -37,7 +34,6 @@ Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its absorbed analys
 ## Related
 
 - [Retire mir2wasmgc pure-WasmGC mode and collapse 4-mode test matrix](/quest/m14/retire-wasmgc-pure-mode.md) - complementary dead-code removal in `mir2wasmgc`
-- [Replace pointer-identity maps and stringly MIR opcodes with typed IDs and enums](/quest/m13/rattle-ir-typed-invariants-and-ids.md) - also hardens `instead.rs`, `vars.rs`, and `flow.rs`
 - [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - primary consumer of `mir2wasmgc`
 
 ## Hosts
