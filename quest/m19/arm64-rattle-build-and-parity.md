@@ -2,7 +2,7 @@
 
 ## Goal
 
-Make [`rattle/sandbox.sh`](/rattle/sandbox.sh) and [`rattle/stdlib.sh`](/rattle/stdlib.sh) arch-aware for `aarch64-linux`, build native `aarch64-linux` executables for full `compiler/cli/rattle` (all 209 crates linked against native Cargo-built `antt-facade` + `antt.shims`), `mirtext`, `interpret`, `join`, `random_program`, and `rattle/lines` via `mir2llvm`, produce the `aarch64-linux` `stdlib-<sha>.tar.zst` bundle inside the sandbox on `azure-arm`, verify self-hosted ARM64 rebuilds, and prove byte-for-byte MIR parity against `x86_64-linux` `rattle`.
+Make [`rattle/sandbox.sh`](/rattle/sandbox.sh) and [`rattle/stdlib.sh`](/rattle/stdlib.sh) arch-aware for `aarch64-linux`, build native `aarch64-linux` executables for full `compiler/cli/rattle` (all 209 crates linked against native Cargo-built `antt-facade` + `antt.shims`), `mirtext`, `interpret`, and `rattle/lines` via `mir2llvm`, produce the `aarch64-linux` `stdlib-<sha>.tar.zst` bundle inside the sandbox on `azure-arm`, verify self-hosted ARM64 rebuilds, and prove byte-for-byte MIR parity against `x86_64-linux` `rattle`.
 
 Non-goals: modifying `snek` CLI/sandbox/cache/manifest rules or cutting `snek.toml` over to multi-arch pins (owned by [`/quest/m19/snek-multi-arch-proving`](/quest/m19/snek-multi-arch-proving.md)), or replacing `x86_64-linux` `bootstrap.sh`.
 
@@ -14,7 +14,7 @@ Non-goals: modifying `snek` CLI/sandbox/cache/manifest rules or cutting `snek.to
 - **ARM64 compiler build pipeline (`rattle/bootstrap-arm64.sh` or arch-aware `rattle/bootstrap.sh`):**
   - Export the 209-crate MIR + `antt.shims` of `compiler/cli/rattle` (initially seeded once from `x86_64-linux` `rattle`, and thereafter self-hosted directly by running the ARM64 `rattle` binary on `azure-arm`).
   - Build `antt-facade` + `antt.shims` as a static library on `aarch64-unknown-linux-gnu` (using stable `rustc`, without the x86-64 `memory.rs` override per [`kixel-ai/rattle#1`](https://github.com/kixel-ai/rattle/issues/1), and embedding `--build-id=sha1` for AnTT cache keying).
-  - Compile the 209-crate compiler MIR with `mir2llvm` (parallel CGUs at `-O2`/`-O3` on `azure-arm`), link against `libantt_facade.a` + the hosted C runtime via `ld.lld`, and also build `mirtext`, `interpret`, `join`, `random_program`, and `rattle/lines` through the same `mir2llvm` hosted path (`rattle/steps.py` / `rattle/lines/make.py`).
+  - Compile the 209-crate compiler MIR with `mir2llvm` (parallel CGUs at `-O2`/`-O3` on `azure-arm`), link against `libantt_facade.a` + the hosted C runtime via `ld.lld`, and also build `mirtext`, `interpret`, and `rattle/lines` through the same `mir2llvm` hosted path (`rattle/steps.py` / `rattle/lines/make.py`; skip unused helper binaries like `join`/`random_program` unless required by `just ci`).
 - **ARM64 `stdlib-<sha>.tar.zst` bundle (`rattle/stdlib.sh`):**
   - Because AnTT keys `.oantt` caches by linker `--build-id`, run `rattle/stdlib.sh` natively inside `rattle/sandbox.sh` on `azure-arm` with the new ARM64 `rattle` binary to check `checked_logic`, `checked_linux_logic`, and prove `core`, `os`, `access`, `heap`, `global`, `alloc`, and `std`, producing a deterministic `aarch64-linux` `stdlib-<sha>.tar.zst` tarball.
 - **Verification (proven vs tested):**
@@ -27,7 +27,6 @@ Non-goals: modifying `snek` CLI/sandbox/cache/manifest rules or cutting `snek.to
 ## Required
 
 - [/quest/m19/mir2llvm-hosted-runtime](/quest/m19/mir2llvm-hosted-runtime.md)
-- [/quest/m19/mir2llvm-parallel-cgus-and-rust-shims](/quest/m19/mir2llvm-parallel-cgus-and-rust-shims.md)
 
 ## Waiting
 
