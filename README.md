@@ -2395,6 +2395,14 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 | | Gives a negative time | 2 |
 | | Rounds to microseconds, where ours keeps the track's timescale | the rest |
 
+## Kotlin/JVM and Android
+
+`snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. Native entrypoints receive flat `Long` words and addresses into a native-order direct `ByteBuffer`. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps at most 64 unassigned results in a thread-local nursery.
+
+Rattle proves the MIR and the JNI wrapper crate subject to its single `jni_raw::address` host contract. The Kotlin and JVM layers are tested by [replay](snek-ffi/examples/replay), [HotSpot race tests](snek-ffi/kotlin/race.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
+
+Run `just snek-ffi-kotlin` for JVM replay, close races, cancellation and reader checks. Run `just snek-ffi-kotlin-measure` to print direct-JNI timings for the same 1,200-byte cache payload used by the rust2 comparison table below. JVM and ART measurements are kept separate.
+
 ## Other languages without rust2
 
 `snek ffi` writes the C, the C++, the [Go](#go), the [Swift](snek-ffi/swift/) or the [Python](#python) of a proven crate from [its package](#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](#who-may-use-a-handle), which Rattle proves too and [LLVM builds](#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go and Python. Its TypeScript stays on rust2 until [its quest](quest/m13/README.md).

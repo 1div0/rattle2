@@ -78,6 +78,7 @@ fn shapes_that_one_caller_does_not_get() {
             match caller {
                 Caller::C => snek_ffi::crossing(&library, &names),
                 Caller::Python => python::crossing(&library, &names),
+                Caller::Kotlin => snek_ffi::kotlin::crossing(&library, &names),
             }
         };
         assert!(write(None).is_ok(), "{:?}", write(None).err());
@@ -91,6 +92,7 @@ fn shapes_that_one_caller_does_not_get() {
             let why = match caller {
                 Caller::C => "borrow",
                 Caller::Python => path.rsplit("::").next().unwrap_or_default(),
+                Caller::Kotlin => "JNI",
             };
             assert!(error.contains(why), "{path}: {error}");
         }
@@ -151,7 +153,18 @@ fn glue() {
         "ffi",
     ];
     let c = c.map(|it| (it, Caller::C));
-    for (given, caller) in c.into_iter().chain(python.map(|it| (it, Caller::Python))) {
+    let kotlin = [
+        "rattle/slab",
+        "rattle/moq_auth",
+        "rattle/moq_wire",
+        "rattle/moq_track",
+        "snek-ffi/kotlin/gates",
+    ];
+    for (given, caller) in c
+        .into_iter()
+        .chain(python.map(|it| (it, Caller::Python)))
+        .chain(kotlin.map(|it| (it, Caller::Kotlin)))
+    {
         let library = snek_ffi::read(&Path::new("..").join(given), caller)
             .unwrap_or_else(|error| panic!("{error}"));
         let (language, own, files) = match caller {
@@ -164,6 +177,11 @@ fn glue() {
                 "python",
                 snek_ffi::rattle::python::crate_of(&library.name),
                 python::crossing(&library, &names),
+            ),
+            Caller::Kotlin => (
+                "kotlin",
+                snek_ffi::kotlin::crate_of(&library.name),
+                snek_ffi::kotlin::crossing(&library, &names),
             ),
         };
         let files = files.unwrap_or_else(|error| panic!("{error}"));

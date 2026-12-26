@@ -298,6 +298,9 @@ pub struct Rs {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct C {
+    /// Emit JNI entry points calling the MIR directly, using a per-thread result buffer.
+    #[serde(default)]
+    pub jni: bool,
     /// The functions that C can call, each with its name there.
     pub exports: BTreeMap<String, String>,
     /// The functions that a crate below only declares, each with the C function that is one. The program has a model of each, in
@@ -418,6 +421,8 @@ pub struct Ported<'a> {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Ffi {
+    /// Reader poll and wake queue, as paths from the crate root.
+    pub poll: Option<[String; 2]>,
     /// The exports that `snek-ffi` has no binding for, in any language. Its tests say why.
     #[serde(default)]
     pub refused: Vec<String>,

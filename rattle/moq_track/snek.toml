@@ -179,3 +179,6 @@ profile = "cache"
 "rs/moq-net/src/model/track/spans.rs" = "c9ddd2368cfdef50399cef5dc94f5ac058902bdc"
 "rs/moq-net/src/model/track/state.rs" = "cc05825ab9e3cc5ad089c3d8eb10abe34da894b0"
 "rs/moq-net/src/model/track/subscriber.rs" = "4417ede8f2c92968666f557ccd4274b13b6c8757"
+
+[ffi]
+poll = ["Engine::poll", "Engine::pop_woken"]

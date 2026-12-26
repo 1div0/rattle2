@@ -47,6 +47,18 @@ pub fn files(
 ) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names, may_panic);
     writer.library(contract);
+    operations(writer, false)
+}
+
+/// The same typed operations over ffi_runtime, with only JNI entry points in the resulting library.
+pub fn jni(abi: &Abi, sources: &Sources, names: &Names, may_panic: bool) -> Result<Files> {
+    let mut writer = Writer::new(abi, sources, names, may_panic);
+    writer.jni_access();
+    operations(writer, true)
+}
+
+fn operations(mut writer: Writer<'_>, jni: bool) -> Result<Files> {
+    let abi = writer.abi;
     writer.plain()?;
     let mut refused = Vec::new();
     for i in 0..abi.api.objects.len() {
@@ -59,8 +71,19 @@ pub fn files(
             refused.push(format!("no glue for {}: {error}", function.path.join("::")));
         }
     }
+    // A shared reference passed with Near::pass never constructs a Shared. Rattle asks
+    // for that goal when a function lends from or through the value.
+    if jni
+        && !abi.api.objects.iter().any(|it| it.form.is_sliced())
+        && !abi
+            .api
+            .all()
+            .any(|(_, it)| it.loans.iter().any(Option::is_some))
+    {
+        writer.generics.remove("object-Shared");
+    }
     match refused.is_empty() {
-        true => Ok(writer.finish()),
+        true => Ok(writer.finish_for(jni)),
         false => Err(refused.join("\n")),
     }
 }
@@ -204,8 +227,12 @@ impl<'a> Writer<'a> {
 }
 
 impl Writer<'_> {
-    fn finish(self) -> Files {
-        let name = crate_of(&self.abi.prefix);
+    fn finish_for(self, jni: bool) -> Files {
+        let name = if jni {
+            crate::kotlin::crate_of(&self.abi.prefix)
+        } else {
+            crate_of(&self.abi.prefix)
+        };
         let raw = raw_of(&self.abi.prefix);
         let has_raw = !self.callbacks.is_empty();
         let own = |of: &str| match has_raw {
@@ -238,6 +265,9 @@ impl Writer<'_> {
         let deps_of = |all: &BTreeSet<&str>| list("deps", all.iter().map(|it| it.to_string()));
         let below = deps_of(&deps);
         deps.insert("ffi_free");
+        if jni {
+            deps.insert("jni_raw");
+        }
         let mut files = Vec::new();
         let types_in = if has_raw { &raw } else { &name };
         if has_raw {
@@ -288,9 +318,19 @@ impl Writer<'_> {
             list(key, all.iter().map(|it| format!("{types_in}::types::{it}")))
         };
         let mut manifest = format!(
-            "# Written by `snek ffi`. Do not edit.\n{}\n[c]\nhandles = [\"ffi_runtime::call::Hold\", \"ffi_runtime::node::Node\"]\n",
+            "# Written by `snek ffi`. Do not edit.\n{}\n[c]\n",
             deps_of(&deps)
         );
+        if !jni {
+            manifest += "handles = [\"ffi_runtime::call::Hold\", \"ffi_runtime::node::Node\"]\n";
+        }
+        if jni {
+            manifest += "jni = true\n";
+            let text = format!(
+                "{AXIOMS}\naxiom jni_raw::address, of the symbol `GetDirectBufferAddress`\n    // Why: JNI returns the direct buffer address or null. Rattle never dereferences it.\n    #[never_panics]\n    pub safe fn address(env: *const u8, buffer: *const u8) -> *mut u8;\n"
+            );
+            files.push((format!("{name}/imports.axioms"), text));
+        }
         if has_raw {
             let all = self.callbacks.keys();
             let all =
@@ -318,14 +358,27 @@ impl Writer<'_> {
             }
             files.push((format!("{name}/imports.axioms"), axioms));
         }
+        if jni {
+            manifest += "\n[c.imports]\n\"jni_raw::address\" = \"GetDirectBufferAddress\"\n";
+        }
         manifest += "\n[c.exports]\n";
         for (path, c) in &self.exports {
-            let _ = writeln!(manifest, "\"{name}::{path}\" = \"{c}\"");
+            let symbol = if jni {
+                crate::kotlin::symbol(&self.abi.prefix, c)
+            } else {
+                c.clone()
+            };
+            let _ = writeln!(manifest, "\"{name}::{path}\" = \"{symbol}\"");
         }
         let mut main = format!(
             "{HEAD}//! The C functions of {crates}, which Rattle proves with them. `just c` makes the library.\n#![targets(\"x86_64-linux\")]\n\
              {mark}\n"
         );
+        if jni {
+            main = format!(
+                "{HEAD}//! JNI operations of {crates}. `mir2llvm` writes the JVM entry points.\n#![targets(\"x86_64-linux\")]\n{mark}\n"
+            );
+        }
         for it in modules.keys() {
             let public = if it == "models" { "" } else { "pub " };
             let _ = writeln!(main, "{public}mod {it};");
@@ -407,6 +460,95 @@ impl Writer<'_> {
         self.exports
             .insert(format!("{module}::{name}"), name.clone());
         Ok(())
+    }
+
+    fn jni_access(&mut self) {
+        self.line(
+            "jni",
+            r#"#[unsafe(defines(jni_raw::address))]
+fn model(_env: *const u8, _buffer: *const u8) -> *mut u8 {
+    std::ptr::null_mut()
+}
+
+pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
+    requires { ⊤ }
+{
+    jni_raw::address(env, buffer)
+}
+"#,
+        );
+        self.exports.insert("jni::address".into(), "address".into());
+        for (i, object) in self.abi.api.objects.iter().enumerate() {
+            if object.form.block() == Some(&Type::Int(crate::ir::Int::U64)) {
+                let ty = self.abi.object(i);
+                let name = format!("{ty}_read");
+                self.line("jni",format!(r#"pub unsafe fn {name}(source: {ty}_ref, index: usize, status: &mut i32) -> u64
+    requires {{ ⊤ }}
+{{
+    if source.lent.is_none() {{ *status = 6; return 0; }}
+    let held = match source.lent.begin() {{
+        Ok(it) => it,
+        Err(why) => {{ *status = call::code(why); return 0; }}
+    }};
+    let items = held.get();
+    let value = if index < items.len() {{ items[index] }} else {{ *status = 6; 0 }};
+    held.end();
+    value
+}}
+"#));
+                self.exports.insert(format!("jni::{name}"), name);
+            }
+            if !object.form.is_bytes() && object.form != Form::String {
+                continue;
+            }
+            let ty = self.abi.object(i);
+            for (suffix, borrow, get, dest, src, slice) in [
+                (
+                    "copy",
+                    "ref",
+                    if object.form == Form::String {
+                        "get().as_bytes()"
+                    } else {
+                        "get()"
+                    },
+                    "bytes",
+                    "value",
+                    "&mut [u8]",
+                ),
+                (
+                    "copy_mut",
+                    "mut",
+                    "get_mut()",
+                    "bytes",
+                    "value",
+                    "&mut [u8]",
+                ),
+                ("write", "mut", "get_mut()", "value", "bytes", "&[u8]"),
+            ] {
+                if borrow == "mut" && !object.form.is_bytes() {
+                    continue;
+                }
+                let name = format!("{ty}_{suffix}");
+                self.line("jni", format!(r#"pub unsafe fn {name}(source: {ty}_{borrow}, bytes: {slice}, status: &mut i32)
+    requires {{ ⊤ }}
+{{
+    if source.lent.is_none() {{ *status = 6; return; }}
+    let mut held = match source.lent.begin() {{
+        Ok(it) => it,
+        Err(why) => {{ *status = call::code(why); return; }}
+    }};
+    let value = held.{get};
+    if value.len() == bytes.len() {{
+        {dest}.copy_from_slice({src});
+    }} else {{
+        *status = 6;
+    }}
+    held.end();
+}}
+"#));
+                self.exports.insert(format!("jni::{name}"), name);
+            }
+        }
     }
 
     /// What every library has.

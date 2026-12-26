@@ -417,6 +417,7 @@ impl Cases {
                 .collect()
         };
         Binding {
+            jni: false,
             exports: names("f", "f"),
             opaque: ["t::Object".to_string()].into(),
             handles: BTreeSet::new(),

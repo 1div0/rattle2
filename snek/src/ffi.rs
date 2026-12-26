@@ -25,6 +25,8 @@ enum Language {
     Swift,
     /// A Python package, and the functions of its extension, as Rattle in `rattle/CRATE_py` and `rattle/CRATE_pyraw`
     Python,
+    /// Kotlin/JVM and Android wrappers with a direct JNI Rattle module
+    Kotlin,
 }
 
 #[derive(Args)]
@@ -98,6 +100,17 @@ pub fn run(task: Task) -> Result<()> {
                 let files = files.map_err(|it| anyhow!(it))?;
                 write(&out.join("python"), snek_ffi::python::files(&library))?;
                 let own = snek_ffi::rattle::python::crate_of(&library.name);
+                forget(&glue, &own, &files)?;
+                write(&glue, Ok(files))?;
+            }
+            Language::Kotlin => {
+                let library = read(Caller::Kotlin)?;
+                let kotlin = snek_ffi::kotlin::files(&library).map_err(|it| anyhow!(it))?;
+                let names = names(&repo, &manifest, &library)?;
+                let files =
+                    snek_ffi::kotlin::crossing(&library, &names).map_err(|it| anyhow!(it))?;
+                write(&out, Ok(kotlin))?;
+                let own = snek_ffi::kotlin::crate_of(&library.name);
                 forget(&glue, &own, &files)?;
                 write(&glue, Ok(files))?;
             }

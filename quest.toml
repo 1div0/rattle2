@@ -24,6 +24,7 @@ shell = [
   "nix/shells/android.nix",
   "nix/shells/bench.nix",
   "nix/shells/go.nix",
+  "nix/shells/kotlin.nix",
   "nix/shells/llvm.nix",
   "nix/shells/nightly.nix",
   "nix/shells/platforms.nix",
@@ -554,6 +555,7 @@ paths = [
   "rattle/**/snek.toml",
   "rattle/*/mir/**",
   "rattle/*/src/**",
+  "rattle/corpus/join/**",
   "rattle/*_c/**",
   "rattle/*_py/**",
   "rattle/*_pyraw/**",
@@ -945,6 +947,70 @@ run = '''
 export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
 snek-ffi/python/test.sh
+'''
+
+[tests.snek-ffi-kotlin]
+tier = "gate"
+paths = [
+  "nix/shells/llvm.nix",
+  "*/Cargo.toml",
+  "Cargo.*",
+  "flake.lock",
+  "generated/*/Cargo.toml",
+  "generated/build.rs",
+  "generated/lib.rs",
+  "generated/boundary/**",
+  "generated/moq_wire/**",
+  "generated/slab/**",
+  "generated/spike/**",
+  "mir2llvm/**",
+  "mir2rs/**",
+  "mir2rs-rt/**",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "rattle/**/snek.toml",
+  "rattle/**/src/lib.rt",
+  "rattle/*_kt/**",
+  "rattle/jni_raw/**",
+  "rattle/moq_auth/mir/**",
+  "rattle/moq_track/mir/**",
+  "rattle/moq_wire/mir/**",
+  "rattle/slab/mir/**",
+  "rattle/snek.sh",
+  "rattle/snek_runner/src/step.sh",
+  "rattle/waits/mir/**",
+  "rust-toolchain.toml",
+  "snek-ffi/**",
+  "nix/rattle-root.nix",
+  "nix/shells/kotlin.nix",
+  "snek.toml",
+  "snek/**",
+  "stand-ins/**",
+  # What is bundled in `snek`.
+  "rattle/corpus/join/**",
+  "rattle/ffi_free/**",
+  "rattle/ffi_parked/**",
+  "rattle/ffi_runtime/**",
+  "rattle/cpython/**",
+  "rattle/cpython_glue/**",
+  "rattle/cpython_raw/**",
+  "rattle/cpython_values/**",
+  "rattle/history/**",
+  "rattle/interpret.sh",
+  "rattle/interpret/**",
+  "rattle/lines/**",
+  "rattle/mirtext/**",
+  "rattle/print.sh",
+  "rattle/record/**",
+  "rattle/steps.py",
+  "flake.nix",
+  "nix/shells/default.nix",
+]
+after = ["snek", "mir"]
+run = '''
+export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
+nix develop .#kotlin --command snek-ffi/kotlin/test.sh
 '''
 
 # moq-lite's messages, the frame cache, and what `moq_auth` and `moq_mux_core` export, from TypeScript and Python.

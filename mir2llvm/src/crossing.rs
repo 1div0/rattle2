@@ -3,6 +3,8 @@
 //! Between our own functions a value goes as `form.rs` says, and C has the ways of `abi.rs`. Where those differ, a value goes
 //! through memory, which LLVM then removes.
 
+mod jni;
+
 use crate::abi::{self, Convention, Part, Value, Way};
 use crate::code::{Code, Kind, POINTER, Scalar, U64};
 use crate::emit::Emitter;
@@ -822,6 +824,9 @@ impl<'t> Emitter<'t> {
         let MonoSignature { parameters, result } = own;
         let source = self.unit.exports.signature(path);
         let source = source.ok_or("its interface lacks it")?;
+        if self.unit.exports.binding.is_some_and(|binding| binding.jni) {
+            return self.jni_export(symbol, id, source, &parameters, result);
+        }
         let boundary = self.boundary(source, &parameters, result, 0, false)?;
         let signature = self.signature(&parameters, result)?;
         let name = self.function(id);
@@ -975,6 +980,9 @@ impl<'t> Emitter<'t> {
     ) -> Result<Code<'t>> {
         let source = self.unit.exports.import(path);
         let source = source.ok_or("its interface lacks it")?;
+        if self.unit.exports.binding.is_some_and(|binding| binding.jni) {
+            return self.jni_import(code, path, symbol, parameters, result);
+        }
         // C's function is one of its arguments, and doesn't get itself.
         let is_called = symbol == CALLED;
         if is_called {

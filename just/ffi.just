@@ -15,6 +15,17 @@ snek-ffi-libraries *names:
 snek-ffi-python *names:
     quest gate snek-ffi/python/test.sh {{ names }}
 
+# Replay generated JNI bindings on HotSpot, including the Java caller, close races and coroutines.
+[group('ffi')]
+snek-ffi-kotlin *names:
+    quest gate cargo build -q -p snek -p snek-ffi --bin snek --example replay
+    SNEK_BIN="$PWD/${CARGO_TARGET_DIR:-target}/debug/snek" SNEK_FFI_REPLAY="$PWD/${CARGO_TARGET_DIR:-target}/debug/examples/replay" nix develop .#kotlin --command quest gate snek-ffi/kotlin/test.sh {{ names }}
+
+# The Android system image and KVM are only needed for this recipe.
+[group('ffi')]
+snek-ffi-kotlin-android:
+    just snek-ffi-kotlin android
+
 # Compare the TypeScript and Python of rattle2-moq's library with its Rust, or only one: typescript, python.
 [group('ffi')]
 ffi-test *languages:
@@ -48,3 +59,9 @@ snek-ffi-python-measure:
 [group('bench')]
 ffi-bench:
     nix develop .#bench --command quest gate swole bench -- -p rattle2-moq --bench calls
+
+[group('bench')]
+snek-ffi-kotlin-measure:
+    nix develop --command quest gate cargo build -q -p snek
+    nix develop .#llvm --command quest gate target/debug/snek c slab_kt --level 3 --out .tmp/kt-lib
+    SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" snek-ffi/kotlin/measure.sh

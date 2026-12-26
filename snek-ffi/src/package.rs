@@ -28,6 +28,8 @@ pub enum Caller {
     C,
     /// Python, whose extension calls the crate with no C function between.
     Python,
+    /// Kotlin and Java through the JVM native interface.
+    Kotlin,
 }
 
 /// What a crate's `snek.toml` says of its bindings. `snek` has the rest of it, and refuses a key that it doesn't know.
@@ -40,6 +42,8 @@ struct Manifest {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct Ffi {
+    /// Reader poll and wake queue, as paths from the crate root.
+    pub poll: Option<[String; 2]>,
     #[serde(default)]
     refused: Vec<String>,
     #[serde(default)]
@@ -74,7 +78,7 @@ fn manifest(folder: &Path) -> Result<Ffi> {
 pub fn refused(folder: &Path, caller: Caller) -> Result<Vec<String>> {
     let mut all = manifest(folder)?;
     all.refused.extend(match caller {
-        Caller::C => all.refused_by_c,
+        Caller::C | Caller::Kotlin => all.refused_by_c,
         Caller::Python => all.refused_by_python,
     });
     Ok(all.refused)
@@ -103,7 +107,21 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             }
         }
         sources.parts = all.parts;
+        sources.poll = all.poll;
         api.of_rattle(caller == Caller::C);
+        // The Rust bootstrap can derive Hash for plain values even when Rattle has no such implementation.
+        // Kotlin data classes provide their own hashCode. Never request a synthetic Rust hash from JNI.
+        if caller == Caller::Kotlin {
+            let methods = api
+                .records
+                .iter_mut()
+                .map(|it| &mut it.methods)
+                .chain(api.enums.iter_mut().map(|it| &mut it.methods))
+                .chain(api.objects.iter_mut().map(|it| &mut it.methods));
+            for all in methods {
+                all.retain(|it| it.access != crate::ir::Access::Hash);
+            }
+        }
         Ok(Library {
             name: source.name.clone(),
             api,

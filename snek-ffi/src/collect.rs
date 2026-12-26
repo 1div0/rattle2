@@ -41,6 +41,8 @@ pub fn collect(source: &mir2rs::Library) -> Result<(Api, Sources)> {
 /// name for aren't here, nor is what the glue adds.
 #[derive(Clone, Debug, Default)]
 pub struct Sources {
+    /// Reader poll method and the method returning queued wake tokens.
+    pub poll: Option<[String; 2]>,
     pub types: HashMap<Vec<String>, String>,
     pub functions: HashMap<Vec<String>, String>,
     /// The number `T` for each type that borrows a `&[T]` in a private field, by its path in Rattle. The type has a `from_parts` that
@@ -69,6 +71,7 @@ fn sources(name: &str, made: &api::Api) -> Sources {
     });
     let functions = functions.collect();
     Sources {
+        poll: None,
         types,
         functions,
         parts: BTreeMap::new(),

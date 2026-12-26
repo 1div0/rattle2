@@ -47,6 +47,7 @@ pub fn foreign(folder: &Path) -> Result<Foreign, String> {
     let python = c.get("python").map(|it| it.clone().try_into::<Extension>());
     Ok(Foreign {
         binding: Binding {
+            jni: c.get("jni").and_then(toml::Value::as_bool).unwrap_or(false),
             exports: names("exports"),
             imports: names("imports"),
             opaque: list("opaque").into_iter().collect(),
