@@ -8,12 +8,14 @@ Non-goals: executing native x86-64 ELFs (`native_relay`, `native_ffi`, `asm fn`)
 
 ## Plan
 
+Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(arch, compiler_sha256, stdlib_sha256)` entries from `snek.toml` into `sources.sha256` (preserving exact binary attestation for every pinned architecture while producing byte-identical `sources.sha256` on both `x86_64-linux` and `aarch64-linux`; rejected: omitting compiler binary hashes from `sources.sha256`; rejected: keeping separate per-architecture `sources.sha256` files).
+
 - **Multi-arch `[rattle]` pins in [`snek.toml`](/snek.toml) and [`snek/src/manifest.rs`](/snek/src/manifest.rs):**
-  - Point `SOURCE` in [`snek/src/toolchain.rs`](/snek/src/toolchain.rs) at `https://github.com/kixel-ai/rattle` (supporting per-arch `compiler` + `stdlib` SHA-256 entries for `x86_64-linux` and `aarch64-linux` in `snek.toml`, uploading both `stdlib` bundles to `https://mir.moq.dev`).
-  - **Critical hash-parity fix ([`snek/src/repo.rs`](/snek/src/repo.rs#L705-L707)):** `sources.sha256` currently hashes the host `rattle.compiler` binary hash and host `rattle.stdlib.sha256` tarball hash directly, which would differ between `x86_64-linux` and `aarch64-linux`. Switch `sources.sha256` to hash the canonical **platform-independent Rattle pin** (the `rattle.commit` + canonical stdlib crate/logic digest or sorted per-arch pin commitment) so `just mir --upload` on `azure-arm` and `azure-x64` produce **byte-identical** `mir/sources.sha256` and `mir/rpkg.sha256`, while `snek toolchain` and the local proof ledger/cache continue keying on the exact host `compiler` + `stdlib` SHA-256.
-- **Sandbox & Nix support on `aarch64-linux`:**
+  - Point `SOURCE` in [`snek/src/toolchain.rs`](/snek/src/toolchain.rs) at `https://github.com/kixel-ai/rattle`, add per-arch `compiler` + `stdlib` SHA-256 entries for `x86_64-linux` and `aarch64-linux` in `snek.toml`, and upload both `stdlib` bundles to `https://mir.moq.dev`.
+  - **Cross-arch `sources.sha256` attestation ([`snek/src/repo.rs`](/snek/src/repo.rs#L705-L707)):** replace the single-host `rattle.compiler` / `rattle.stdlib.sha256` lines in `sources.sha256` with `rattle.commit` plus the sorted `(arch, compiler_sha256, stdlib_sha256)` entries from `snek.toml` so `just mir --upload` on `azure-arm` and `azure-x64` produce **byte-identical** `mir/sources.sha256` and `mir/rpkg.sha256`, while `snek toolchain` and the local proof ledger/cache verify and key on the running host's exact `compiler` + `stdlib` SHA-256.
+- **`snek` sandbox & Nix packaging on `aarch64-linux`:**
   - In [`flake.nix`](/flake.nix), pass `rattle-root` to `snek` on both `x86_64-linux` and `aarch64-linux` (not `x86_64-linux` only).
-  - In [`snek/src/sandbox.rs`](/snek/src/sandbox.rs) and [`rattle/sandbox.sh`](/rattle/sandbox.sh), detect the host dynamic loader (`ld-linux-x86-64.so.2` vs `ld-linux-aarch64.so.1`, and `lib` vs `lib64` symlinks) instead of hardcoding `usr/lib64/ld-linux-x86-64.so.2`.
+  - In [`snek/src/sandbox.rs`](/snek/src/sandbox.rs), detect the host dynamic loader (`ld-linux-x86-64.so.2` vs `ld-linux-aarch64.so.1`, and `lib` vs `lib64` symlinks) matching [`rattle/sandbox.sh`](/rattle/sandbox.sh) from [`/quest/m19/arm64-rattle-build-and-parity`](/quest/m19/arm64-rattle-build-and-parity.md).
   - In [`snek/src/main.rs`](/snek/src/main.rs#L1195), update `can_prove()` from `x86_64` Linux only to `x86_64` or `aarch64` Linux.
 - **Native-x86 execution spikes & `snek_runner`:**
   - Keep `native_relay`, `native_ffi`, and `asm fn` execution steps gated to `x86_64-linux` (their MIR proofs still run on `aarch64-linux`; only running the emitted x86-64 ELF requires `x86_64-linux`).
