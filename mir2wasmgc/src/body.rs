@@ -819,7 +819,6 @@ impl Body<'_, '_, '_> {
             self.emitter.is_on(to, Unit::Collected)?;
             if let Some(it) = at.field {
                 self.emitter.taken.insert(it);
-                self.emitter.field_cells.insert(to);
             }
         }
         let mut code = Vec::new();
@@ -1041,14 +1040,13 @@ impl Body<'_, '_, '_> {
                             )
                     })
                 };
-                if (object(var) || object(second.vars[0]))
-                    && sum.terms.is_empty()
-                    && self
-                        .emitter
-                        .cell(var)
-                        .is_none_or(|(_, bytes, _)| sum.more != bytes as i64)
-                {
-                    return Err("no translation for a part of a value in memory".into());
+                if (object(var) || object(second.vars[0])) && sum.terms.is_empty() {
+                    let Some((_, bytes, _)) = self.emitter.cell(var) else {
+                        return Err("no translation for a part of a value in memory".into());
+                    };
+                    if bytes == 0 || sum.more % bytes as i64 != 0 {
+                        return Err("no translation for a part of a value in memory".into());
+                    }
                 }
                 let is_one = self.emitter.cell(var).is_some_and(|(_, bytes, _)| {
                     bytes > 0 && sum.terms.is_empty() && sum.more == bytes as i64
@@ -1959,20 +1957,14 @@ impl Body<'_, '_, '_> {
                 self.go_on(at, &sum, to[0])?
             }
             (Intrinsic::Distance, [a, b]) if self.is_pointer(a.ty) => {
-                if let Some((shape, _, _)) = self.emitter.cell(a.vars[0])
-                    && (self.emitter.field_cells.contains(&a.vars[0])
-                        || self.emitter.field_cells.contains(&b.vars[0]))
-                {
-                    self.emitter.compared_fields.insert(shape);
-                }
                 self.emitter.same_memory(a.vars[0], b.vars[0])?;
-                if let Some((shape, _, _)) = self.emitter.cell(a.vars[0]) {
-                    self.emitter.compared.insert(shape);
-                }
                 for it in [a, b] {
                     self.emitter.vars.count(it.vars[0]);
                 }
                 self.made(isize, |own| {
+                    if let Some((shape, _, _)) = own.emitter.cell(a.vars[0]) {
+                        own.emitter.compared.insert(shape);
+                    }
                     let Some((_, bytes, _)) = own.emitter.cell(a.vars[0]) else {
                         return Err(
                             "no translation for a distance in memory of an unknown type".into()

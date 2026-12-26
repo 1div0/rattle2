@@ -3,9 +3,10 @@ const said = (run) => {
 		run();
 		return "fine";
 	} catch (error) {
-		return error instanceof WebAssembly.RuntimeError && /unreachable/i.test(error.message)
-			? "unreachable"
-			: String(error);
+		if (error instanceof WebAssembly.RuntimeError) {
+			return /unreachable/i.test(error.message) ? "unreachable" : "trap";
+		}
+		return String(error);
 	}
 };
 
@@ -16,6 +17,9 @@ export async function main([given], host) {
 		found.push({
 			dangling: said(() => instance.exports.distance_dangling()),
 			distinct: said(() => instance.exports.distance_distinct()),
+			field: said(() => instance.exports.distance_field()),
+			misaligned: said(() => instance.exports.offset_misaligned(4n, 4n)),
+			oversized: said(() => instance.exports.oversized_object_copy()),
 		});
 	}
 	return found;
