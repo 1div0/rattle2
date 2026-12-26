@@ -101,7 +101,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
 
     /// The client starts again with the ID and the token of a Retry. Its numbers go on, so that no server sees one twice, and what the first
     /// Initial carried goes again.
-    pub fn retry<N: Session<H, S, O>>(&mut self, now: Instant, cid: ConnectionId, session: &mut N, packets: &mut PacketSpaces, window: u64, frequency: &AckFrequencyState)
+    pub fn retry<N: Session<H, S, O>, T: Streams>(&mut self, now: Instant, cid: ConnectionId, session: &mut N, packets: &mut PacketSpaces, streams: &mut T, window: u64, frequency: &AckFrequencyState)
         ensures lasts { specs.Continues self.old self.new }
         ensures phase { rank self.new.life.state.phase ≡ rank self.old.life.state.phase }
     {
@@ -110,6 +110,13 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
             None => None,
         };
         self.discard_initial(now, packets, window, frequency);
+        // Retry changes the destination and Initial keys only. Re-send
+        // reliable early frames with new numbers (RFC 9000, 17.2.3).
+        if self.ring.sends_zero_rtt() {
+            self.route.path.resend_in_flight(SpaceId::Data, 0, &mut packets.data.pending, streams);
+            let context = self.context(now);
+            discard(&mut self.route.path, context, SpaceId::Data, frequency);
+        }
         if let Some(numbers) = self.route.path.spaces.get_mut(SpaceId::Initial) {
             // The first message asks too.
             numbers.ping_pending = false;
