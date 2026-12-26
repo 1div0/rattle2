@@ -1647,6 +1647,8 @@ fn command_name(args: &[String]) -> String {
         "bench",
         "inspect",
         "packages",
+        "prune",
+        "verify",
     ];
     let mut command = None;
     let mut subcommand = None;
