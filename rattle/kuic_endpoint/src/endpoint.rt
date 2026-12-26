@@ -208,10 +208,10 @@ impl Endpoint {
                 return Err(Unmade::Invalid(why));
             }
         };
-        let mut bytes = first.bytes;
         if !self.router.zero_rtt {
-            self.router.remove_zero_rtt(&mut bytes);
+            it.disable_zero_rtt();
         }
+        let mut bytes = first.bytes;
         it.receive(&mut bytes, first.arrived);
         if it.is_closed() {
             if let Some(Lost::Fault(code, frame, reason)) = it.lost() {
@@ -223,9 +223,6 @@ impl Endpoint {
         let Some(later) = self.confirm(id) else { return Err(Unmade::Unknown) };
         'later: for next in later {
             let mut bytes = next.bytes;
-            if !self.router.zero_rtt {
-                self.router.remove_zero_rtt(&mut bytes);
-            }
             it.receive(&mut bytes, next.arrived);
         }
         Ok(it)
@@ -355,28 +352,6 @@ impl Endpoint {
 }
 
 impl Router {
-    fn remove_zero_rtt(&self, bytes: &mut Vec<u8>) {
-        let parser = FixedLength::new(self.ids.len());
-        let mut left = bytes.as_slice();
-        let mut kept = Vec::new();
-        for _ in 0..8 {
-            let Ok(partial) = PartialDecode::new(left, &parser, self.config.grease) else { break };
-            let end = partial.len();
-            let (packet, rest) = left.split_at(end);
-            if !partial.header().is_zero_rtt() {
-                kept.extend_from_slice(packet);
-            }
-            if rest.is_empty() {
-                *bytes = kept;
-                return;
-            }
-            left = rest;
-        }
-        if !kept.is_empty() {
-            *bytes = kept;
-        }
-    }
-
     pub fn enable_zero_rtt(&mut self) {
         self.zero_rtt = self.config.server.is_some();
     }

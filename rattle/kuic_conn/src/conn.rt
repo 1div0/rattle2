@@ -110,6 +110,8 @@ pub(crate) struct Names {
     pub(crate) reports: u64,
     /// The grants from a client's ticket, until live parameters replace them.
     pub(crate) remembered: Option<crate::shake::Grants>,
+    /// A server endpoint may decline early packets even with a shared ticket provider.
+    pub(crate) receives_early: bool,
     /// The peer wants to hear its address, and our settings let us tell it.
     pub(crate) tells: bool,
     ghost short: { length token < 2 ^ 62 },
@@ -280,6 +282,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
                 observed: None,
                 reports: 0,
                 remembered: None,
+                receives_early: side == Side::Server,
                 tells: false,
             },
             session,
@@ -304,6 +307,10 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             }
         }
         it
+    }
+
+    pub fn disable_zero_rtt(&mut self) {
+        self.names.receives_early = false;
     }
 
     pub fn is_client(&self) -> bool {

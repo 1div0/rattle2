@@ -137,7 +137,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         'packets: while let Some(sealed) = datagram.next(&ids, grease) {
             // A server cannot send 0-RTT. Skip it and any early data
             // already refused by TLS before choosing the destination.
-            if sealed.is_zero_rtt() && (self.is_client() || self.session.early_data_accepted() == Some(false)) {
+            if sealed.is_zero_rtt() && (!self.names.receives_early || self.session.early_data_accepted() == Some(false)) {
                 continue;
             }
             if !follows(&mut first, sealed.dst_cid()) {

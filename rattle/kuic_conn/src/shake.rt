@@ -135,7 +135,6 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let Some(it) = retry(&asked, &plain.header, plain.bytes, plain.header_len, &self.session) else { return Ok(()) };
         self.names.ids.retry = Some(it.src_cid);
         self.names.ids.source = it.src_cid;
-        self.names.remembered = None;
         self.names.token = it.token;
         let window = self.parts.window();
         self.core.retry(now, it.src_cid, &mut self.session, &mut self.parts.packets, window, &self.parts.frequency);
@@ -174,10 +173,10 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let is_client = self.is_client();
         if !is_client && before == SpaceId::Initial && self.core.highest() != SpaceId::Initial {
             // The client's first message has all that it says of itself.
-            self.take_params()?;
+            self.take_params(now)?;
             // A server provider releases its single early read key only
             // after authenticating the ticket and accepting early data.
-            if self.session.early_data_accepted() == Some(true) && !self.core.start_zero_rtt(&mut self.session) {
+            if self.names.receives_early && self.session.early_data_accepted() == Some(true) && !self.core.start_zero_rtt(&mut self.session) {
                 return Err(TransportError::new(Code::INTERNAL_ERROR, "missing accepted 0-RTT keys"));
             }
         }
@@ -185,11 +184,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             return Ok(());
         }
         if is_client {
-            if self.names.remembered.is_some() {
-                let accepted = self.session.early_data_accepted().unwrap_or(false);
-                self.core.settle_zero_rtt(now, accepted, &mut self.parts.packets, &mut self.parts.streams, &self.parts.frequency);
-            }
-            self.take_params()?;
+            self.take_params(now)?;
         } else {
             self.parts.packets.data.pending.handshake_done = true;
             self.confirm(now);
@@ -240,7 +235,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
     }
 
     /// Takes what the peer says of itself.
-    fn take_params(&mut self) -> Result<(), TransportError>
+    fn take_params(&mut self, now: Instant) -> Result<(), TransportError>
         ensures lasts { core_specs.Continues self.old.core self.new.core }
         ensures retry { self.new.names.ids.retry ≡ self.old.names.ids.retry }
     {
@@ -256,14 +251,20 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         if self.parts.config.max_paths.is_some() && params.initial_max_path_id().is_some() && is_unnamed {
             return Err(TransportError::new(Code::PROTOCOL_VIOLATION, "initial_max_path_id with an empty connection ID"));
         }
+        let grants = Grants::new(&params);
+        self.set_params(&params);
         if let Some(saved) = self.names.remembered.take() {
-            // Never retransmit a rejected flight against insufficient fresh
-            // credit. The application may already have written up to each grant.
-            if !Grants::new(&params).covers(&saved) {
+            let accepted = self.session.early_data_accepted().unwrap_or(false);
+            self.core.settle_zero_rtt(now, accepted, &mut self.parts.packets, &mut self.parts.streams, &self.parts.frequency);
+            if accepted && !grants.covers(&saved) {
                 return Err(TransportError::new(Code::PROTOCOL_VIOLATION, "reduced 0-RTT limits"));
             }
+            let datagram = self.max_datagram();
+            if !self.parts.streams.replace_ticket(grants.streams, datagram, &mut self.parts.packets.data.pending) {
+                return Err(TransportError::new(Code::FLOW_CONTROL_ERROR, "early writes exceed fresh limits"));
+            }
         }
-        self.set_params(&params);
+        self.parts.streams.set_params(grants.streams);
         // The peer may use more of our IDs by now.
         if let Some(peer) = &self.names.peer {
             let most = peer.most_ids as u16;
@@ -277,7 +278,6 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         ensures retry { self.new.names.ids.retry ≡ self.old.names.ids.retry }
     {
         let peer = Peer::new(params);
-        self.parts.streams.set_params(Grants::new(params).streams);
         let ours = match self.parts.config.max_idle_timeout() {
             Some(it) => it.into_inner(),
             None => 0,
