@@ -71,7 +71,9 @@ Non-goals: introducing a flat linear-memory representation for GC structs or cha
   - Add refusal/trap tests in [`mir2wasmgc/tests/refuse.rs`](/mir2wasmgc/tests/refuse.rs) and [`mir2wasmgc/tests/programs.rs`](/mir2wasmgc/tests/programs.rs) for partial `size_of::<u32>()` copy and oversized `size_of::<Quad>()` copy on `Lead::Object(Pair)`, misaligned `Offset` from a non-null `*mut u64`, differing null-block `Distance` indices, and `Distance(&p.b, &p.a)` on struct fields and distinct allocations.
 - **Proven vs tested:** Rattle proves 64-bit MIR; `mir2wasmgc`, `mir2rs`, and JS/Wasm engines are tested only. Run `just ci` on `linux` or `macos`.
 
+## Related
 
+- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - shares the `mir2wasmgc` web backend and differential parity harness
 
 ## Hosts
 

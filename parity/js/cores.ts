@@ -122,7 +122,8 @@ export function checksForWeb(api, web, measure) {
 				}
 			}
 			return `wire ${reads} reads (${accepted} accepted, ${wider} wide), ${writes} writes (${skipped} wide excluded), ` +
-				await qmux(api, folder, host, measure) + ", " + await traces(api, folder, host);
+				await qmux(api, folder, host, measure) + ", " + await traces(api, folder, host) +
+				", no caller-facing moq/js operation for slab, moq_json or moq_msf";
 		},
 	};
 }

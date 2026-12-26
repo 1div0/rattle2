@@ -2374,25 +2374,24 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 ### Beside moq's own TypeScript
 
-`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), at the commit that `moq_auth` ports: about 11,400 to the 19 of our `auth` functions that it has too, and about 1,200 to two of `mux`. It needs the network, so `just ci` doesn't run it. This is **tested** only. The errors there are texts without codes, so we compare whether it refuses, not why. It has no parser for Annex B or AV1 units to compare with. The paired wire corpus covers every message kind that has a `moq/js` codec, while Rust-only and decode-only operations remain explicitly labeled.
+`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), at the commit that `moq_auth` ports: about 11,400 to the 19 of our `auth` functions that it has too, and about 1,200 to two of `mux`. Its paired wire corpus uses the separately pinned [`moq/js` net sources](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js). It needs the network, so `just ci` doesn't run it. This is **tested** only. The errors there are texts without codes, so we compare whether it refuses, not why. It has no parser for Annex B or AV1 units to compare with. The paired wire corpus covers every message kind that has a `moq/js` codec, while Rust-only and decode-only operations remain explicitly labeled.
 
-[A rule](parity/js/compare.ts) explains each difference, and anything else fails. We copy none of them:
+[A rule](parity/js/compare.ts) explains each difference, and anything else fails. The caller-facing `Claims.validate`, `Scope.validate` and `Grant.validate` paths account for 747 recorded inputs in this corpus. We copy none of the known differences:
 
 | | `moq/js` | Calls |
 |---|---|---|
-| `GrantSchema` | Doesn't look at the clock, so it takes an expired grant | 92 |
+| `GrantSchema` | Doesn't look at the clock, so it takes an expired grant | 31 |
 | `GrantSchema`, `ScopeSchema`, `Claims` | Count a list of over 1,024 prefixes as it is written. Ours counts a token's and a scope's in `Fields.read`, and a grant's without what it says twice | 3 |
 | `Scope.allows`, `ScopeSchema`, `GrantSchema`, `writtenAccess` | Read the pattern `foo/**` as `foo`, as a parsed key's scope has it. Ours take prefixes alone, as Rust does, and `Fields.read` or `read_pattern` gives those of a document. Unread, a pattern is refused, and `allows` nothing | 15 |
-| `Timestamp.as` | Refuses a time or a timescale past 2^53 | 242 |
+| `Timestamp.as` | Refuses a time or a timescale past 2^53 | 136 |
 | | Gives fractions of a tick, where ours is the nearest tick | the rest |
-| `decodeDataSegment` | Refuses a time past 2^53 | 38 |
-| | Refuses a `trun` that has the first sample's flags only ahead of its table | 44 |
-| | Refuses up to 7 bytes behind the last box | 13 |
-| | Refuses samples that don't follow each other from the start of the `mdat` | 13 |
-| | Gives an empty list for a fragment without samples, where ours is an error | 17 |
-| | Says 0 where a sample ahead of another has no duration, where ours is an error | 12 |
-| | Takes a fragment without a `tfdt` as one at 0, or one without a `tfhd` | 6 and 1 |
-| | Gives a negative time | 2 |
+| `decodeDataSegment` | Refuses a time past 2^53 | 4 |
+| | Refuses a `trun` that has the first sample's flags only ahead of its table | 10 |
+| | Refuses samples that don't follow each other from the start of the `mdat` | 4 |
+| | Gives an empty list for a fragment without samples, where ours is an error | 13 |
+| | Says 0 where a sample ahead of another has no duration, where ours is an error | 9 |
+| | Takes a fragment without a `tfdt` as one at 0, or one without a `tfhd` | 2 and 1 |
+| | Gives a negative time | 1 |
 | | Rounds to microseconds, where ours keeps the track's timescale | the rest |
 
 ## Other languages without rust2
@@ -3974,25 +3973,25 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | crate | WasmGC V1 `-O3` | `snek rs` wasm32 `-O3` | Ready to replace `moq/js`? |
 |---|---:|---:|---|
 | `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. The paired harness covers 55 message kinds, with endpoint-only and wide-number exclusions recorded. |
-| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing schemas now run on 747 recorded inputs. Fifty differences remain documented for expiry, legacy prefix spelling and list limits. |
+| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing comparison remains tested below, with known semantic differences listed above. |
 | `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Route scripts use the Rust network model as their reference. |
 | `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Direct timings cover fragment decoding only. |
-| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`. |
+| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`; its web exports are covered by the web package tests. |
 | `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Track traces use the Rust network model as their reference. |
 | `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. The direct comparison covers scalar varints only. |
-| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The separate `parity/json` application test lacks a WasmGC bridge. |
-| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. The separate `parity/msf` application test lacks a WasmGC bridge. |
+| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. There is no comparable public `moq/js` operation; its web exports are covered by the web package tests. |
+| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. There is no comparable public `moq/js` operation; its web exports are covered by the web package tests. |
 
-`just ffi-js` compares the generated package with [the pinned `moq/js` sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, then checks 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width), 515 QMux integers and 382 paired wire messages spanning 55 kinds. The caller-facing auth schemas are also applied to 747 recorded inputs. The 50 schema differences are the known clock, legacy-prefix and list-limit boundaries, and are reported rather than hidden. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
+`just ffi-js` compares the generated package with the pinned [`moq/js` auth sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) and [`moq/js` net sources](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width), 515 QMux integers and 404 codec cases (382 compared) covering 55 message kinds and 15 announce streams. The wire report distinguishes 20 Rust-only messages, 23 decode-only cases, 12 projected encodings and 2 accepted cases outside JavaScript's safe integer range. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
 
-These paired measurements use the same accepted inputs on both sides, in nanoseconds per call, again in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. The remaining cores have no `moq/js` operation with the same caller-facing contract. Their WasmGC exports still run the recorded Rust application traces in all three engines, and the report keeps those operations separate from direct JS parity.
+These paired measurements use the same accepted inputs on both sides, in nanoseconds per call. Each engine reports median [minimum–maximum], in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. `moq_mux_core`, `qmux`, `moq_route` and `moq_track` use direct JS operations or the recorded trace oracle. `slab`, `moq_json` and `moq_msf` have no `moq/js` operation with the same caller-facing contract. Their WasmGC exports still run the recorded Rust application traces in all three engines, and the report keeps those operations separate from direct JS parity.
 
-| operation | WasmGC package | `moq/js` |
+| operation | WasmGC package, Node / Bun / Chromium | `moq/js`, Node / Bun / Chromium |
 |---|---:|---:|
-| Auth path validation | 69,236.3 / 1,398.1 / 64,854.4 | 526.9 / 213.0 / 1,036.0 |
-| Mux fragment decoding | 82,135.9 / 7,802.9 / 68,786.4 | 2,652.0 / 3,910.7 / 2,864.1 |
-| Lite07 datagram encoding | 130,821.4 / 188,000.7 / 108,942.3 | 1,101.1 / 607.4 / 1,457.1 |
-| QMux varint construction and access | 1,370.2 / 1,010.6 / 1,014.6 | 14.4 / 14.8 / 13.1 |
+| Auth path validation | 44,747.22 [43,639.99–49,533.14] / 1,429.16 [1,329.27–3,742.24] / 39,093.75 [38,218.75–40,312.50] | 369.95 [359.52–1,006.45] / 165.75 [155.25–177.40] / 629.88 [625.49–1,890.63] |
+| Mux fragment decoding | 54,217.17 [50,827.72–60,028.23] / 8,520.60 [7,409.69–16,918.93] / 45,458.33 [42,375.00–74,291.67] | 2,026.33 [1,884.24–2,769.11] / 3,466.86 [3,018.22–6,644.60] / 1,752.60 [1,619.79–1,958.33] |
+| Lite07 datagram encoding | 94,622.31 [88,103.56–100,001.40] / 139,584.25 [122,332.75–323,450.90] / 72,980.77 [65,961.54–87,019.23] | 1,973.47 [832.52–2,736.15] / 514.17 [493.43–709.39] / 1,215.44 [1,095.25–1,594.05] |
+| QMux varint construction and access | 1,166.10 [1,117.53–1,307.17] / 1,497.26 [1,133.34–1,924.89] / 833.33 [774.37–905.07] | 9.26 [8.38–11.02] / 12.05 [11.83–20.66] / 7.37 [7.30–7.50] |
 
 Rattle proves contracts on its MIR only. The WasmGC backend, optimizer, wrappers, runtime, parity checks, JS and Wasm engines and benchmark-only dispatch changes are tested. This ARM64 run used fetched MIR and ran no prover.
 

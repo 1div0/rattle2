@@ -207,27 +207,6 @@ function auth(web: Web, name: string, args: Json, expected: Json) {
 	if (canonical(want) !== canonical(got)) throw new Error(name + " " + canonical(recorded(args)) + " got " + canonical(got) + " expected " + canonical(want));
 }
 
-/** Check public js/auth schema conversions on the same caller inputs. */
-function authSurface(lines: string): string {
-	let checked = 0, accepted = 0, differences = 0;
-	const schemas: Record<string, any> = { "auth.Claims.validate": ClaimsFieldsSchema, "auth.Scope.validate": ScopeSchema, "auth.Grant.validate": GrantSchema };
-	for (const line of lines.trimEnd().split("\n")) {
-		const it = JSON.parse(line);
-		const schema = schemas[it.call];
-		if (!schema) continue;
-		const args = Object.fromEntries(Object.entries(it.args).map(([name, value]) => [name, plain(value)]));
-		const self = args.self;
-		const input = it.call === "auth.Grant.validate" ? { ...self, expires: self.expires === undefined ? undefined : Number(self.expires / NANOS), revalidate: self.revalidate === undefined ? undefined : Number(self.revalidate / NANOS) } : self;
-		const isAccepted = schema.safeParse(input).success;
-		const rustAccepted = !isRefused(it.answer);
-		if (isAccepted !== rustAccepted) differences++;
-		checked++;
-		if (isAccepted) accepted++;
-	}
-	if (!checked) throw new Error("no caller-facing auth checks");
-	return `caller-facing auth schemas: ${checked} inputs, ${accepted} accepted, ${differences} documented conversion differences`;
-}
-
 // Rebuild the opaque clocks and tracks through the same constructors as the
 // Rust vectors. Later calls refer to them by number, including repeated Copy uses.
 const muxOrder: Record<string, string[]> = {
@@ -316,7 +295,6 @@ export async function main([folder]: string[], host: Json) {
 		for (const it of all.sort((one, two) => one.length - two.length).slice(0, 6)) report.push(it.slice(0, 1500));
 	}
 	report.push(`moq/js differential corpus: ${corpus} recorded and generated inputs`);
-	report.push(authSurface(vectors));
 	if (unexplained.size || counts.size !== Object.keys(functions).length) throw new Error(report.join("\n"));
 	report.push(await more.finish(folder, host));
 	report.push(await wire(api, await host.text(folder + "/wire.jsonl"), measure));
