@@ -1687,3 +1687,6 @@ fn a_lookup_is_one_instruction_where_there_is_one() {
         );
     }
 }
+
+#[path = "hosted/translate.rs"]
+mod hosted;

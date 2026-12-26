@@ -22,7 +22,6 @@ The 2026-12-26 spike showed `rattle_ir::pkg::program` (1.21s) and `rattle_lower:
 
 ## Related
 
-- [Add hosted Linux runtime intrinsics to `mir2llvm`](/quest/m19/mir2llvm-hosted-runtime.md) - parallel prerequisite for running `compiler/cli/rattle`
 - [Build native `aarch64-linux` `rattle` via `mir2llvm` and verify MIR parity](/quest/m19/arm64-rattle-build-and-parity.md) - uses parallel CGUs and `antt.shims` linking
 
 ## Hosts

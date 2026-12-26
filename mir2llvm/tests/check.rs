@@ -7,6 +7,9 @@
 #[allow(dead_code, reason = "`emit.rs` uses the rest")]
 mod kit;
 
+#[path = "hosted/check.rs"]
+mod hosted;
+
 use kit::platforms::{self, Programs};
 use kit::replay::{self, SUBJECTS, Subject};
 use kit::tools::Runtimes;
@@ -76,7 +79,15 @@ fn check() -> Result<()> {
     if let Some(("platforms", wanted)) = words.split_first().map(|it| (it.0.as_str(), it.1)) {
         return run_platforms(root, wanted);
     }
-    let parts = ["gate", "c", "lines", "answers", "sanitizers", "targets"];
+    let parts = [
+        "gate",
+        "hosted",
+        "c",
+        "lines",
+        "answers",
+        "sanitizers",
+        "targets",
+    ];
     let unknown = |it: &&String| {
         !parts.contains(&it.as_str()) && !SUBJECTS.iter().any(|own| own.name == it.as_str())
     };
@@ -89,7 +100,7 @@ fn check() -> Result<()> {
     let names = SUBJECTS.each_ref().map(|it| it.name);
     let mut picked: Vec<&'static Subject> =
         SUBJECTS.iter().filter(|it| has(&names, it.name)).collect();
-    if words == ["c"] || words == ["lines"] {
+    if words == ["c"] || words == ["lines"] || words == ["hosted"] {
         // It has none of them.
         picked.clear();
     }
@@ -103,6 +114,12 @@ fn check() -> Result<()> {
     }
     if ["lines", "c", "gate"].iter().any(|it| has(&parts, it)) {
         jobs.extend(traces(root));
+    }
+    if cfg!(target_os = "linux") && (has(&parts, "gate") || has(&parts, "hosted")) {
+        jobs.push(Job {
+            name: "hosted".into(),
+            run: Box::new(hosted::check),
+        });
     }
     if has(&parts, "gate") {
         jobs.extend(gate(&replays, &runtimes));

@@ -32,6 +32,7 @@ const MOST_STATIC: u64 = 1 << 26;
 pub struct Emitter<'t> {
     pub unit: &'t LoweredUnit<'t>,
     pub types: &'t TypeTable,
+    pub is_hosted: bool,
     pub options: &'t Options,
     /// The declarations of the functions of C's that the program calls.
     pub imported: Vec<String>,
@@ -50,7 +51,11 @@ pub struct Emitter<'t> {
 }
 
 /// Lowers the program from the exports on, without the types that only C knows.
-fn lowered<'t>(mut types: Types<'t>, request: &Request<'t>) -> Result<LoweredUnit<'t>> {
+fn lowered<'t>(
+    mut types: Types<'t>,
+    request: &Request<'t>,
+    main: Option<&str>,
+) -> Result<LoweredUnit<'t>> {
     if let Some(it) = request.binding {
         it.check_types(types.program, request.interface)?;
         it.opaque.iter().for_each(|it| types.hide(it));
@@ -67,7 +72,15 @@ fn lowered<'t>(mut types: Types<'t>, request: &Request<'t>) -> Result<LoweredUni
             .and_then(|()| exports.add(&mut types, path, &[]))
             .map_err(|error| format!("can't export {path}: {error}"))?;
     }
+    let mut entries = Vec::new();
+    if let Some(path) = main {
+        entries.push((path.to_owned(), vec![]));
+        if types.program.functions.contains_key(crate::hosted::DESTROY) {
+            entries.push((crate::hosted::DESTROY.into(), vec![]));
+        }
+    }
     let own = mono::Request {
+        entries: &entries,
         hooks: &[RuntimeHook::HasKept],
         ..mono::Request::default()
     };
@@ -89,8 +102,13 @@ fn check_callbacks(exports: &ExportSchema, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn emit(types: Types, request: &Request, options: &Options) -> Result<Module> {
-    let unit = &lowered(types, request)?;
+pub fn emit(
+    types: Types,
+    request: &Request,
+    options: &Options,
+    main: Option<&str>,
+) -> Result<Module> {
+    let unit = &lowered(types, request, main)?;
     let mut firsts = HashMap::new();
     for (id, it) in unit.program.functions() {
         firsts.entry(it.path).or_insert(id);
@@ -99,6 +117,7 @@ pub fn emit(types: Types, request: &Request, options: &Options) -> Result<Module
         unit,
         types: &unit.program.types,
         options,
+        is_hosted: main.is_some(),
         imported: Vec::new(),
         forms: HashMap::new(),
         debug: options.has_debug.then(|| Debug::new(options)),
@@ -124,7 +143,10 @@ pub fn emit(types: Types, request: &Request, options: &Options) -> Result<Module
         written += &emitter.write(it)?;
     }
     unit.program.compares.clone()?;
-    if unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
+    let drops = unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok();
+    if let Some(path) = main {
+        written += &emitter.hosted_entry(path, drops)?;
+    } else if drops {
         let why =
             "no translation for a thread local with a drop, which a thread of C's wouldn't run";
         return Err(why.to_string());

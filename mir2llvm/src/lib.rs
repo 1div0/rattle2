@@ -31,6 +31,7 @@ mod debug;
 mod emit;
 mod entering;
 mod form;
+pub mod hosted;
 mod intrinsic;
 pub mod library;
 mod once;
@@ -188,5 +189,5 @@ pub fn translate(
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    emit::emit(Types::new(program), request, options)
+    emit::emit(Types::new(program), request, options, None)
 }
