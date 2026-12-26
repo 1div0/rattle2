@@ -157,10 +157,7 @@ fn borrows() {
         )
     };
     let bytes = object(Form::List(Type::Int(Int::U8)), true, vec![]);
-    has(
-        proofs(vec![bytes], vec![size()]),
-        &["cross-Packed"],
-    );
+    has(proofs(vec![bytes], vec![size()]), &["cross-Packed"]);
     // The runtime has the proof about its own `Text`.
     let text = object(Form::String, true, vec![]);
     assert_eq!(proofs(vec![text], vec![size()]), None);
