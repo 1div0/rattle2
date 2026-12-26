@@ -1198,8 +1198,13 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         for ((it, rep), &part) in
                             value.parts.iter_mut().zip(&reps).zip(&member.parts)
                         {
-                            if it.code.iter().any(Self::has_static_expr) {
-                                continue;
+                            if form.is_enum
+                                && info.members.len() > 1
+                                && it.code.iter().any(Self::has_static_expr)
+                            {
+                                return Err(
+                                    "no translation for a static in a shared enum pointer".into()
+                                );
                             }
                             let whole = self.rep(&info.parts[part], &vars)?;
                             it.code = memory::widen(std::mem::take(&mut it.code), rep, &whole)?;
@@ -1331,6 +1336,12 @@ impl<'t, 'p> Emitter<'t, 'p> {
         times: u64,
         vars: &[Var],
     ) -> Result<Expr> {
+        let unknown = vars.iter().try_fold(false, |unknown, &var| {
+            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
+        })?;
+        if unknown && Self::has_static_values(values) {
+            return Ok(Expr::Elements(element, values.to_vec(), times));
+        }
         let array = self.array_type(element, vars)?;
         let info = self.shapes.info(element).clone();
         let reps = self.reps(element, vars)?;
@@ -1344,11 +1355,11 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         let path = path.clone();
                         self.static_code(&path, vars[part.pointers[0]])?
                     }
-                    [Expr::Elements(inner, values, times)] => {
+                    [Expr::Elements(inner, inner_values, inner_times)] => {
                         let (_, _, first) = part.arrays[0];
                         let count = self.shapes.info(*inner).pointers;
                         let vars = vars[first..first + count].to_vec();
-                        vec![self.elements(*inner, values, *times, &vars)?]
+                        vec![self.elements(*inner, inner_values, *inner_times, &vars)?]
                     }
                     code => code.to_vec(),
                 });
