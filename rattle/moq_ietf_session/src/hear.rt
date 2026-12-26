@@ -461,10 +461,12 @@ impl Session {
             Err(error) => return wrong(error),
         };
         stream.inbox.skip(start.saturating_add(count));
-        self.peer_goaway = true;
-        self.peer_goaway_uri = uri;
-        self.peer_goaway_timeout = timeout;
-        self.tell_goaway = true;
+        if !self.peer_goaway {
+            self.peer_goaway = true;
+            self.peer_goaway_uri = uri;
+            self.peer_goaway_timeout = timeout;
+            self.tell_goaway = true;
+        }
         Ok(Heard::More)
     }
 
