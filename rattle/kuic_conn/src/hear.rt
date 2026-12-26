@@ -379,7 +379,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         'frames: loop {
             let done = match packet.next(&self.rules, &mut self.stats.frames_received) {
                 None => break,
-                Some(Ok(Frame::Ack(_) | Frame::Crypto(_) | Frame::PathResponse(_) | Frame::AckFrequency(_) | Frame::ImmediateAck | Frame::ObservedAddress(_) | Frame::NewConnectionId(_) | Frame::RetireConnectionId(_))) if early => {
+                Some(Ok(Frame::Ack(_) | Frame::Crypto(_) | Frame::PathResponse(_) | Frame::AckFrequency(_) | Frame::ImmediateAck | Frame::ObservedAddress(_))) if early => {
                     Err(TransportError::new(Code::PROTOCOL_VIOLATION, "illegal frame in 0-RTT"))
                 }
                 Some(Ok(Frame::Close(it))) => {
