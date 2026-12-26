@@ -1237,7 +1237,7 @@ What comes back can't be ignored by accident. `Step` lists all that a packet may
 - **A client neither keeps nor answers a packet without keys** that comes from another address than its server's.
 - A CE mark has a packet acknowledged at once only if that asks for an ACK, or two ends would answer each other's ACKs.
 - The number of a server's first packet is taken like all others, so a copy of it isn't read again.
-- `qlog` and 0-RTT aren't ported. 0-RTT packets are skipped.
+- The pinned `kuic` skips 0-RTT packets. This port also supports [early data](#quic-early-data) when enabled. `qlog` stays in Rust.
 
 ## QUIC connection
 
@@ -1290,7 +1290,13 @@ while let Some(event) = it.next_event() { act(event) }
 - **Closing** (section 10.2)**:** it answers only packets that a key opened, and starts to drain by the peer's close or its stateless reset. Either way it's over after three probe timeouts at most, and that deadline never moves. The peer's idle timeout doesn't shorten it. If the caller says that nothing reaches the peer, a handshake is over at once, and a connection goes on.
 - **At the integrity limit of its keys** it closes with AEAD_LIMIT_REACHED (RFC 9001, section 6.6).
 
-0-RTT and `qlog` aren't ported.
+### QUIC early data
+
+Use `Endpoint::enable_zero_rtt()` on the server and a TLS provider that supports tickets on both ends. Only enable this for operations that are safe to replay. The provider owns the ticket store and must reject early data before the handshake if its remembered transport limits no longer apply. The [rustls test provider](native/src/tls.rs) opts in with `Identity::resumable()`.
+
+A client can use the ticket's stream and DATAGRAM grants before it receives the server's first flight. Only a known destination can receive a separate early packet at the endpoint. An existing connection can buffer up to four unopened packets of at most 65,535 bytes each, including ones that overtake the Initial. The server delivers early data only after TLS accepts it. On rejection the client queues reliable data for 1-RTT again. It never retransmits a DATAGRAM. This implementation closes if fresh limits cannot cover the remembered grants.
+
+The 64-bit MIR proof covers unique packet numbers per linear sealing key, the buffer bounds, retirement of the client's early key and removal of rejected packets from flight without resetting packet numbers. The provider must supply fresh keys. Ticket handling, the translation and delivery of retransmissions are [tested](generated/kuic_connection/tests/endpoints/early.rs). The pinned `kuic` disables early data, so the comparison covers the default behavior. [Resumption tests](generated/kuic_connection/tests/endpoints/tls.rs) exercise accepted and rejected tickets with rustls.
 
 ### Several paths
 
