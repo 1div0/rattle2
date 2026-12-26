@@ -284,6 +284,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallible_collections"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
+
+[[package]]
 name = "fanout"
 version = "0.0.0"
 dependencies = [
@@ -762,6 +770,14 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "toml",
+]
+
+[[package]]
+name = "mir2llvm_wide"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
 ]
 
 [[package]]

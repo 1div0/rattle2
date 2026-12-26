@@ -85,6 +85,23 @@ fn types_that_differ() {
     refuses("_0 = call t::f(_0)", "a call of t::f has other arguments");
 }
 
+#[test]
+fn refuses_a_tag_of_16_bytes() {
+    let mir =
+        "fn t::f(_0: t0) -> u32 { term t0 = t::Tag128 let _1: u32 _1 = variant_of _0 return _1 }
+        type t::Tag128 { variant() variant() discriminants [5, 9] tag u128 }";
+    let request = Request {
+        exports: &["t::f".to_string()],
+        ..Request::default()
+    };
+    let error = kit::translate(mir, &request, &Options::default())
+        .expect_err("16-byte enum tags are unsupported");
+    assert!(
+        error.contains("the type t::Tag128 has a tag of 16 bytes"),
+        "{error}"
+    );
+}
+
 /// Each kind of fact is in the module only if it is on, and never where a rule says that it doesn't hold.
 #[test]
 fn facts_are_off_unless_asked_for() {
@@ -1471,9 +1488,9 @@ fn the_ways_of_a_dyn_share_no_register() {
     }
 }
 
-/// A library has `wide.c` only for what LLVM can call of it.
+/// A library has `mir2llvm_wide` only for what LLVM can call of it.
 #[test]
-fn only_some_of_128_bits_calls_c() {
+fn only_some_of_128_bits_calls_wide() {
     let needs = |ty: &str, statement: &str| {
         let mir = format!(
             "fn t::f(_0: non_null) -> u32 {{ let _1: {ty} let _2: f64 let _3: u64
@@ -1669,4 +1686,18 @@ fn a_lookup_is_one_instruction_where_there_is_one() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn shipped_wide_package_matches_proven_hash() {
+    let hashes = include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256");
+    let expected = hashes
+        .lines()
+        .find_map(|line| line.strip_suffix("  rpkg.json"))
+        .expect("the proven wide package hash names rpkg.json");
+    let actual = proof::hash_of(include_bytes!("../src/mir2llvm_wide.rpkg.json"));
+    assert_eq!(
+        actual, expected,
+        "mir2llvm's embedded wide package drifted from the proven package"
+    );
 }
