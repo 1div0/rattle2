@@ -7,17 +7,17 @@
 | They read the same as kodecs' own | **Tested**, [in detail](#kodecs-parsers) |
 <!-- /proven -->
 
-Two parsers of [kodecs](https://github.com/moq-dev/kodecs) at [`17f1035`](https://github.com/moq-dev/kodecs/tree/17f1035e79815a7bc54e1acd9493c00362af6ce7) that read what a stranger sends: [`kodecs_h265`](src), for NAL units, parameter sets and slice headers, and [`kodecs_rtmp_wire`](../kodecs_rtmp_wire/src), for RTMP's handshake, chunks and AMF0, without its sessions.
+Two parsers of [kodecs](https://github.com/moq-dev/kodecs) at [`d640172`](https://github.com/moq-dev/kodecs/tree/d640172b92d25071eb54654c1d228330b40d1583) that read what a stranger sends: [`kodecs_h265`](src), for NAL units, parameter sets and slice headers, and [`kodecs_rtmp_wire`](../kodecs_rtmp_wire/src), for RTMP's handshake, chunks and AMF0, without its sessions.
 
 | Claim | How we know |
 |---|---|
 | Every function ends, and none panics, overflows, or reads out of bounds, whatever the bytes | **Proven** by Rattle, for `usize` of 32 and 64 bits. The standard library below it is only proven for x86-64 Linux |
 | AMF0 containers nest at most 64 deep, and so does our recursion | **Proven.** How much stack that takes isn't |
-| A peer's unfinished RTMP messages promise at most 64 MiB, on at most 256 chunk streams | **Proven**, as invariants of `Decoder` |
+| A peer's unfinished RTMP messages promise at most 64 MiB, on at most 256 chunk streams | **Proven**, as invariants of [`Decoder`](../kodecs_rtmp_wire/src/chunk.rt) |
 | Both read the same as kodecs' own, errors included | **Tested** by [`just parity kodecs_h265 kodecs_rtmp_wire`](../../parity/kodecs/src): once 63 million RTMP inputs and a million H.265 streams, and 100,000 of each in every run, both mutated from kodecs' own fixtures and made up |
 | AMF0 that was decoded once reads again without an error, and the distances between pictures fit in 32 bits | **Tested.** If not, it is an error and no panic |
 
-**The Rust is tested** on 504 recorded inputs, with kodecs' H.265 fixtures and RTMP captures among them: it, Rattle's interpreter and kodecs' own crates give the same answers in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7). Miri takes some of the short ones.
+**The Rust is tested** on [its](mir/cases.txt) [recorded inputs](../kodecs_rtmp_wire/mir/cases.txt), with kodecs' H.265 fixtures and RTMP captures among them: it, Rattle's interpreter and kodecs' own crates give the same answers in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7). Miri takes [some](../../docs/testing.md#which-cases-miri-runs).
 
 A few things differ from kodecs:
 

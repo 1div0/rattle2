@@ -1,5 +1,12 @@
 # Collections that can run out of memory
 
+<!-- proven -->
+| Claim | How we know |
+|---|---|
+| [`fallible_collections`](#collections-that-can-run-out-of-memory), a deque and a seeded hash map, hold what their operations say, and never abort for a lack of memory | **Proven** by Rattle, about its MIR, [in detail](#collections-that-can-run-out-of-memory) |
+| `fallible_collections` answers as Rust's `VecDeque` and `HashMap` do, and gives an error for each allocation that is refused | **Tested**, [in detail](#collections-that-can-run-out-of-memory) |
+<!-- /proven -->
+
 Rattle's `VecDeque` and `HashMap` abort when there is no memory for a new element. [`rattle/fallible_collections`](.) has two that give the element back instead, on the pinned Rattle as it is. [`FallibleDeque<T>`](src/deque.rt) is a ring, and [`FallibleMap<K, V>`](src/map.rt) a hash table with a seed from its host. Both are over `std::slot::Slots`.
 
 ```rattle
@@ -9,7 +16,6 @@ let mut peers: FallibleMap<u64, Peer> = FallibleMap::new(SeededState { key0, key
 let Ok(had) = peers.try_insert(id, peer) else { return refuse() };
 ```
 
-<!-- proven -->
 | Claim | How we know |
 |---|---|
 | **No operation aborts for a lack of memory.** A failed `try_reserve`, `try_push_back`, `try_push_front` or `try_insert` changes nothing, and the last three give back what they got | **Proven**, by [the list of what the crate may do](specs/Allows.antt) and each `ensures`. A drop of a `T`, `K` or `V`, or a method of a `K` that isn't ours, may do whatever its own crate says |
@@ -22,7 +28,6 @@ let Ok(had) = peers.try_insert(id, peer) else { return refuse() };
 | The translation does what Rattle's interpreter does | **Tested** on [its inputs](mir/cases.txt) in debug, release and AddressSanitizer, on [some of them](../../docs/testing.md#which-cases-miri-runs) in Miri, and by hand on wasm32 and armv7, for which `just ci` [only builds it](../../docs/testing.md#which-tests-run-on-32-bits) |
 | They answer as Rust's `VecDeque` and `HashMap` do | **Tested** on the same inputs, and on [100,000 random scripts](../../generated/fallible_collections/tests/cases.rs) for the deque and for each of two types of key, 1,000 of them in debug and 20 in Miri |
 | In the generated Rust a refused allocation is an error too, and nothing leaks | **Tested**, by [an allocator that refuses each allocation of a script in turn](../../generated/fallible_collections/tests/refuse.rs), alone or with all after it, and counts the blocks that are left. AddressSanitizer and Miri run it too |
-<!-- /proven -->
 
 - **A key is its bytes.** [`MapKey`](src/key.rt) gives them for `u32`, `u64`, `u128`, `[u8; N]`, `Vec<u8>` and `&[u8]`, so a borrowed key finds an owned one. Two types with the same bytes are the same key, so don't mix them in one map.
 - **Churn takes no memory.** A removal moves later entries back instead of leaving a mark, so only growth allocates. A quarter of the table stays free. A key that is new is probed for twice.

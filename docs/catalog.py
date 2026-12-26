@@ -149,15 +149,16 @@ class Repo:
             pinned = OTHERS.get(dirname(page))
             for where, line, is_proven in rows:
                 linked = {it[0] for link in links(line) if (it := target(page, link)) and it[0].endswith(".axioms")}
-                taken = set().union(*(axioms[it] for it in crates))
+                about = [it for it in crates if f"`{it}`" in line] or ([own] if own else [])
+                taken = set().union(*(axioms[it] for it in about))
                 if linked - taken:
-                    self.errors.append(f"{where}: links axioms that no crate of this table takes")
+                    self.errors.append(f"{where}: links axioms that no crate of this row takes")
                 if is_proven and taken - linked:
                     self.errors.append(f"{where}: only holds with {', '.join(sorted(taken - linked))}, and doesn't link that")
-                if is_proven and not crates and f"{dirname(page)}/{pinned}" not in self.files:
+                if is_proven and not about and f"{dirname(page)}/{pinned}" not in self.files:
                     self.errors.append(f"{where}: is `**Proven**` of no crate, and what isn't one is only tested")
                 if is_proven:
-                    proven.update([it for it in crates if f"`{it}`" in line] or ([own] if own else []))
+                    proven.update(about)
                 out.append(LINK.sub(lambda it: f"]({self.from_root(page, it[1])})", line))
         for crate, folder in self.crates.items():
             if (axioms[crate] or f"{folder}/mir/rpkg.sha256" in self.files) and crate not in proven:

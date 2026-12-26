@@ -89,11 +89,19 @@ class Catalog(unittest.TestCase):
         linked = "| `a` and `low` end | **Proven**, if [these](it.axioms) hold |"
         self.assertEqual(self.run_on(given | self.page(linked))[0], "")
 
+    def test_axioms_apply_only_to_the_crates_in_the_row(self):
+        given = {"rattle/a/it.axioms": ""}
+        first = "| `a` ends | **Proven** if [these](it.axioms) hold |"
+        second = "| `low` ends | **Proven** |"
+        self.assertEqual(self.run_on(given | self.page(first + "\n" + second))[0], "")
+        wrong = second.replace("ends", "ends with [these](it.axioms)")
+        self.refuses(given | self.page(first + "\n" + wrong), "no crate of this row takes")
+
     def test_axioms_of_another_crate(self):
         other = {"rattle/b/it.axioms": "", "rattle/b/snek.toml": ""}
         other["rattle/b/README.md"] = "# B\n\n" + TABLE.format("", "| It ends | **Proven**, if [these](it.axioms) hold |")
         self.assertEqual(self.run_on(other)[0], "")
-        self.refuses(other | self.page("| `a` and `low` end | **Proven**, if [these](../b/it.axioms) hold |"), "no crate of this table takes")
+        self.refuses(other | self.page("| `a` and `low` end | **Proven**, if [these](../b/it.axioms) hold |"), "no crate of this row takes")
 
     def test_foreign_code_without_axioms(self):
         self.refuses({"rattle/a/snek.toml": "[foreign]\n"}, "rattle/a:", "[foreign]")

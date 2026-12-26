@@ -13,7 +13,7 @@ Less than we expected. Proving `sum` and compiling our Rattle tools both worked 
 
 ```bash
 nix develop --command just ci   # every check, which on x86-64 Linux proves with Rattle what changed
-just toolchain                  # download the pinned Rattle and its proven standard library, 450 MB (needs `gh auth login`)
+just toolchain                  # download the pinned Rattle and its proven standard library, 450 MB
 just wait                       # prove rattle/wait, and run it
 just hls                        # prove rattle/hls, and run it
 just ffi-measure                # measure what TypeScript and Python cost: the .wasm's size, calls, copies and times
@@ -40,12 +40,13 @@ just mir                        # prove what we ship as Rust again, keep its MIR
 just upload                     # upload the MIR that this host proved, for hosts without Rattle
 just fetch                      # get the MIR that this host lacks
 just parity moq_wire            # compare a port with what it was ported from, on random inputs, or all of them without a name
-just record moq_wire            # record what the original answers again, for `just ci` to compare with
+just record moq_wire            # pick a crate's cases again, and record what the original answers to them, for `just mir` and `just ci` to compare with
 just size                       # compare how many bytes the translated crates and those they port add to a wasm32 program
 just msf-js                     # list where moq's own Rust and TypeScript differ on random MSF catalogs (needs the network)
 just track-js                   # give moq's own TypeScript the scripts of a track, beside moq-net (needs the network)
 just json-js                    # list where moq's own Rust and TypeScript send other frames of the same values (needs the network)
 just kodecs-syntax-streams      # compare the H.264 parser with kodecs' own on ITU-T's conformance streams
+just h264-cabac release         # test the CABAC engine inside kodecs-h264, with all conformance streams (debug, release or asan)
 just opus-range release         # test the range decoder inside kodecs-opus (debug, release or asan), or count its instructions (sim)
 just route-algebra              # translate the rule and cases of kixel-net's Agda proof again, which `just prove` checks
 just mux-tests                  # run moq-mux's own jitter tests with the port beside the real buffer
@@ -53,10 +54,9 @@ just webrtc-lockstep            # run moq-webrtc's own tests with the port besid
 just hls-export-tests           # run moq-hls's own tests and random broadcasts with the port beside each rendition
 just moq lockstep debug         # run moq's own tests on the translated kongest, or compare its instructions (just moq count kuic)
 just comb release               # test the comb filter inside kodecs-opus (debug, release or asan), or time it (sim or bench)
-just docs                       # write what the root README.md has of the other pages, and check every link
 just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
-just js spike                   # write the TypeScript of a crate to .tmp/typescript/spike, with js_std beside it (--debug adds checks)
-just js-bench                   # compare that with the WebAssembly of mir2rs and with moq's own JavaScript
+just js moq_auth moq_route      # compile one web package in .tmp/js
+just gc-bench                   # compare the WebAssembly GC of mir2wasmgc with mir2rs's and with moq/js (web: MoQ's loops through streams and WebCodecs)
 just mir2wasm                   # prove the compiler to WebAssembly, and rewrite and test its modules
 just mir2wasm-bench             # compare it with mir2rs, rustc and LLVM
 just llvm                       # compare the objects of mir2llvm with Rattle's interpreter
@@ -78,7 +78,6 @@ just test                       # test the Rust of all crates on each target tha
 just test slab --target asan    # do that for one crate on one target
 just miri                       # look for undefined behavior and leaks with Miri, in each crate that didn't pass before
 just miri -E 'package(slab)'    # do that for one crate or for tests by name, whatever passed before
-just miri-cases kongest kongest_cases  # choose again which recorded cases Miri runs of a test, once its answers changed
 just test-prove                 # test `snek` on true and false contracts, and with a damaged cache
 just test-external              # test it on a crate that uses those of other repositories
 just stdlib                     # prove the standard library from source instead, which takes minutes
@@ -88,4 +87,4 @@ just bootstrap                  # build the compiler from source instead, which 
 just on azure-x64 bootstrap     # run one on a copy on another host, where its results stay
 ```
 
-Rattle is pinned to one commit, and only ever runs in a sandbox that can't see your home directory: `snek`'s for each step of a proof, and our scripts' for the rest. It stays in `~/.cache/rattle2`.
+Rattle is [pinned](../snek.toml) to one commit, and only ever runs in a sandbox that can't see your home directory: [`snek`'s](../snek/src/sandbox.rs) for each step of a proof, and [our scripts'](../rattle/sandbox.sh) for the rest. It stays in `~/.cache/rattle2`.

@@ -8,14 +8,14 @@
 | The codecs do the same as moq's own | **Tested**, [in detail](#wire-codecs) |
 <!-- /proven -->
 
-moq's sans-IO core at [`e54eebe`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987), in seven crates: [`kio`](../kio)'s clock, [`kixel_net`](../kixel_net)'s paths, prefixes, identities, nodes, rates and grants, [`moq_coding`](../moq_coding)'s varints, versions, times and ledger, [`moq_framing`](../moq_framing)'s SETUP for either protocol, and the messages of [`moq_ietf`](../moq_ietf) (moq-transport drafts 18 to 23) and [`moq_lite`](../moq_lite) (moq-lite 01 to 07, and the link between two relays, `kixel-00-wip`, whose types of streams and datagrams start at 0x20 and whose messages are lite-07's). [`moq_wire`](.) is what Rust can call: the messages of moq-lite and of moq-transport as plain values, and paths.
+moq's sans-IO core at [`e54eebe`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987), in seven crates: [`kio`](../kio)'s clock, [`kixel_net`](../kixel_net)'s paths, prefixes, identities, nodes, rates and grants, [`moq_coding`](../moq_coding)'s varints, versions, times and ledger, [`moq_framing`](../moq_framing)'s SETUP for either protocol, and the messages of [`moq_ietf`](../moq_ietf) (moq-transport drafts 18 to 23) and [`moq_lite`](../moq_lite) (moq-lite 01 to 07, and the link between two relays, `kixel-00-wip`, whose types of streams and datagrams start at 0x20 and whose messages are lite-07's). [`moq_wire`](.) is what Rust can call: the messages of [moq-lite](src/messages.rt) and of [moq-transport](src/drafts.rt) as plain values, and [paths](src/path.rt).
 
 | Claim | How we know |
 |---|---|
 | Every function ends, and none panics, overflows, or reads out of bounds, whatever the bytes | **Proven** by Rattle, for `usize` of 32 and 64 bits. The standard library below it is only proven for x86-64 Linux |
 | A message reads back as it was written, and leaves the bytes behind it | **Proven** for those below, if the caller keeps what encoding doesn't check, which each message's `Keeps` says |
 | The same for all other messages | **Tested** |
-| What path prefixes grant | **Proven**, [in detail](../moq_auth/README.md#authorization) |
+| What path prefixes grant | **Proven**, [as below](../moq_auth/README.md#authorization) |
 | What [the ledger, live ranges, rates](src) and the rest answer | **Tested**. Their proofs only say that they end and don't panic |
 | Both do the same as moq's own crates | **Tested** by [`just parity moq_wire`](../../parity/net/src): 4.2 million messages, 3 million of them valid and at least 38,000 of each kind, 500,000 streams of announcements, and 500,000 random scripts for each of eleven other parts. Private parts of `moq-net` too, in a copy that has our tests in it |
 
@@ -27,7 +27,7 @@ moq's sans-IO core at [`e54eebe`](https://github.com/moq-dev/moq/tree/e54eebe875
 
 Not proven to read back, among others: moq-transport's `SUBSCRIBE`, `SUBSCRIBE_OK`, `PUBLISH` and `FETCH`, whose parameters are a sorted list, and moq-lite's `SETUP`, `SUBSCRIBE_UPDATE`, `TRACK_INFO`, announcements, and the relays that a track came through (`SUBSCRIBE_PATH` and `DATAGRAMS_PATH`). `SUBSCRIBE` is only proven for lite-07, and where a live join's limits are whole milliseconds, which is all that the wire has.
 
-**The Rust is tested** on 2,486 recorded inputs, with moq-net's fixtures and fuzz regressions among them: it, Rattle's interpreter and moq's own crates give the same answers in debug, release, AddressSanitizer, wasm32 and armv7. Miri takes every 24th of these, and [some](../../docs/testing.md#which-cases-miri-runs) of those that the interpreter ran.
+**The Rust is tested** on [its recorded inputs](mir/cases.txt), with moq-net's fixtures and fuzz regressions among them: it, Rattle's interpreter and moq's own crates give the same answers in debug, release, AddressSanitizer, wasm32 and armv7. Miri takes [some of these](../../docs/testing.md#which-cases-miri-runs).
 
 No contract speaks of defaults, or of what a log may show, such as a credential. Those are only **tested**, by the recorded inputs.
 

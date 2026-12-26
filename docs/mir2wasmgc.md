@@ -1,11 +1,11 @@
 # Straight to WebAssembly GC
 
-<!-- proven -->
+<!-- proven: collections -->
 | Claim | How we know |
 |---|---|
-| [`mir2wasmgc`](#straight-to-webassembly-gc), a prototype, translates MIR to WebAssembly that has the engine collect its garbage | **Tested**, [in detail](#straight-to-webassembly-gc), against Rattle's interpreter and `mir2rs` |
+| [`mir2wasmgc`](#straight-to-webassembly-gc), behind `snek js`, translates MIR to WebAssembly that has the engine collect its garbage | **Tested**, [in detail](#straight-to-webassembly-gc), against Rattle's interpreter and `mir2rs` |
+| [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
-
 
 [`snek js`](../snek/src/js.rs) compiles one or more proven crates into one package. [`mir2wasmgc`](../mir2wasmgc/src/lib.rs) joins their MIR and interfaces before inferring pointer types. That gives the app a single standard library, one linear memory and one GC heap. A `Vec<String>` returned by one crate can move into another without copying its contents. Separate instances reject each other's handles.
 
@@ -44,7 +44,7 @@ The [shared generator](../snek-ffi/src/typescript.rs) writes the declarations an
 - **A NaN loses the bits that say which it is,** once a program looks at them.
 - **It refuses** `HashMap`, whose table has two types in one block, `Wait` and `Wake`, addresses as numbers, comparisons and fills of anything but bytes, `dyn`, pointers to functions, thread locals, some operations on `i128` and `u128`, a float's remainder, `mul_add`, and vectors of any size but 16 to 64 bytes.
 
-### Sizes and times
+## Sizes and times
 
 `just js moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf` builds the [nine-crate test](../mir2wasmgc/tests/web.rs) with all exports. The Wasm is 3,278,111 bytes, or 1,311,410 bytes with `gzip -9n`. With `index.json` and `index.mjs`, the three runtime files total 1,347,876 bytes compressed separately. The two identical declaration files add 30,053 bytes each. The table uses the same compression for the Wasm of each crate built separately.
 
@@ -134,7 +134,7 @@ Bytes from a `Uint8Array` into a module, in ns:
   - A payload was to stay a `Uint8Array` that the module only refers to, by an `externref`. MIR has no type for one, and none of [the loops below](#through-streams-and-webcodecs) needs one, as no module there holds a payload between two calls. A host that keeps a payload in JavaScript lends just its header. That is [as fast on video](#through-streams-and-webcodecs) as having the payload in the module's memory, and a bit slower on audio.
 - **`mir2rs` is still smaller for `moq_wire`, by 38%, and four times as fast.** Its shortcomings on the web are the allocator that each package brings, a `free` for each object, and `rustc` in between, which [this repository's plan](../quest/m14/README.md) for the web rejected.
 
-### Through streams and WebCodecs
+## Through streams and WebCodecs
 
 A web page gets a payload from the browser and gives it back, which JavaScript does without a copy of its own. `just gc-bench web` times that, now beside `moq/js`'s varints. The tables here are beside `mir2js`, as [measured for the pick](https://github.com/kixel-ai/rattle2/commit/df24fcbe240c1cf63e052090c8328353343dd08d), in [handwritten loops](../mir2wasmgc/bench/web.mjs) that differ only in who has the bytes:
 
