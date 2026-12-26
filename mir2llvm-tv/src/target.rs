@@ -972,10 +972,12 @@ impl<'p> Walk<'_, 'p> {
             self.give(line, Reg::Term(found))?;
             return Ok(true);
         }
-        if matches!(
-            name,
-            "x86.bmi.pdep.32" | "x86.bmi.pdep.64" | "x86.bmi.pext.32" | "x86.bmi.pext.64"
-        ) {
+        if full.starts_with("llvm.")
+            && matches!(
+                name,
+                "x86.bmi.pdep.32" | "x86.bmi.pdep.64" | "x86.bmi.pext.32" | "x86.bmi.pext.64"
+            )
+        {
             let [a, b] = operands.as_slice() else {
                 return Err("wrong BMI2 operands".into());
             };
@@ -985,7 +987,7 @@ impl<'p> Walk<'_, 'p> {
             self.give(line, Reg::Term(value))?;
             return Ok(true);
         }
-        if matches!(name, "x86.pclmulqdq" | "aarch64.neon.pmull64") {
+        if full.starts_with("llvm.") && matches!(name, "x86.pclmulqdq" | "aarch64.neon.pmull64") {
             let (a, b) = match (name, operands.as_slice()) {
                 ("x86.pclmulqdq", [a, b, which]) => {
                     let which = self.number(state, &Ty::Int(8), which)?;
@@ -1016,7 +1018,9 @@ impl<'p> Walk<'_, 'p> {
             self.give(line, Reg::Lanes(lanes))?;
             return Ok(true);
         }
-        if name.starts_with("x86.sha256") || name.starts_with("aarch64.crypto.sha256") {
+        if full.starts_with("llvm.")
+            && (name.starts_with("x86.sha256") || name.starts_with("aarch64.crypto.sha256"))
+        {
             let mut args = Vec::new();
             for operand in operands {
                 let words: [T; 4] = self
