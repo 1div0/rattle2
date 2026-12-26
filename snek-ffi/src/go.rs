@@ -51,8 +51,9 @@ pub fn files_without(library: &crate::Library, left_out: &[&str]) -> Result<crat
 // Rattle proved the MIR of {crates} and of the C functions under this package. What LLVM makes of it, and the Go, are only tested.
 //
 // A `*T` owns a value that stays the library's. Free it, or leave that to the garbage collector. A `TRef` is a borrow of one, `&T`, and
-// keeps it from the collector: AsRef makes it, and functions lend others. Copy it freely. So does a `*T` whose value borrows. A function that takes a `*T` where Rattle
-// takes a `T` moves the value out, which frees it. Each call checks what it gets, and one that Rust's borrow checker would refuse
+// keeps it from the collector: AsRef makes it, and functions lend others. Copy it freely. A `*T` whose value borrows from another `*T`
+// keeps that one too, but once you Free the other, calls that would read it return ErrOutlived. A function that takes a `*T` where
+// Rattle takes a `T` moves the value out, which frees it. Each call checks what it gets, and one that Rust's borrow checker would refuse
 // returns ErrFreed, ErrExclusive, ErrBorrowed or ErrOutlived, and does nothing. Any goroutine may use all of them.
 //
 // Every other type is a plain value, which Go copies as it copies any. Go's `==` only compiles where it is Rattle's too: other

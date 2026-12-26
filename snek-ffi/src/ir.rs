@@ -234,7 +234,7 @@ impl Api {
                 _ => "self".into(),
             };
             all.push(format!(
-                "What it returns keeps `{name}` borrowed until it is freed, so nothing changes `{name}` before. If `{name}` is freed first, its memory stays, but uses of what it returns fail."
+                "What it returns keeps `{name}` borrowed until it is freed, so nothing changes or moves `{name}` before."
             ));
         }
         if function.receiver == Some(Receiver::Mut)
