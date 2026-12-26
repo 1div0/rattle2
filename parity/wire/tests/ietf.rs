@@ -209,7 +209,7 @@ fn bounded_stream_and_request_ids_interoperate_both_ways() {
                 1 << 16,
                 256,
                 16,
-                is_client,
+                !is_client,
                 Limits {
                     streams: 12,
                     groups: 1,
@@ -220,23 +220,30 @@ fn bounded_stream_and_request_ids_interoperate_both_ways() {
                 ..common::Theirs::default()
             };
             let (_session, mut driver) = link(theirs, is_client, 256, endpoint).await;
-            let sink = driver.endpoint.open_track().unwrap();
-            let stream = driver
-                .endpoint
-                .subscribe("a/b", "video", Start::Oldest, None, 0, sink)
-                .unwrap();
-            until(&mut driver, |it| {
-                it.endpoint.update(stream, 1, Some(1)).then_some(())
-            })
-            .await;
-            until(&mut driver, |it| {
-                it.endpoint.update(stream, 2, Some(2)).then_some(())
-            })
-            .await;
-            until(&mut driver, |it| {
-                it.endpoint.update(stream, 3, Some(3)).then_some(())
-            })
-            .await;
+            for key in 1..=3 {
+                let sink = driver.endpoint.open_track().unwrap();
+                let mut reader = Ours::new(&mut driver.endpoint, sink);
+                reader.wanted = small;
+                let start = if key == 1 {
+                    Start::Oldest
+                } else {
+                    Start::At(key - 1)
+                };
+                let stream = driver
+                    .endpoint
+                    .subscribe("a/b", "video", start, None, 0, sink)
+                    .unwrap();
+                until(&mut driver, |it| {
+                    (reader.read(&mut it.endpoint) == [key - 1]).then_some(())
+                })
+                .await;
+                assert!(driver.endpoint.update(stream, key as i8, Some(key + 1)));
+                write_small(&track, key);
+                until(&mut driver, |it| {
+                    reader.read(&mut it.endpoint).contains(&key).then_some(())
+                })
+                .await;
+            }
             assert_eq!(driver.closed, None);
         });
     }

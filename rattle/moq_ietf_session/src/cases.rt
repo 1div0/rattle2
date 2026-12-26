@@ -4,7 +4,7 @@
 use crate::edge::{Endpoint, Event, Group, Limits, Reader, Start, Step, Stream, Track};
 use ietf_requests::Ids;
 use session_checks::pair::{End, Event as Happened, Pair, write};
-use session_checks::script::{self, Script, Talk, groups, limits};
+use session_checks::script::{self, Script, Talk, fold, groups, limits};
 
 /// It says nothing that another session doesn't.
 impl End<()> for Endpoint {
@@ -20,7 +20,7 @@ impl End<()> for Endpoint {
             Event::Unsubscribed(it) => Happened::Unsubscribed(it),
             Event::Refused(it, code) => Happened::Refused(it, code),
             Event::Close(code) => Happened::Close(code),
-            Event::GoAway => Happened::Busy,
+            Event::GoAway => Happened::Heard(()),
             Event::Busy => Happened::Busy,
             Event::Idle => Happened::Idle,
         }
@@ -111,7 +111,12 @@ impl End<()> for Endpoint {
     }
 
     fn heed(&mut self, _it: (), _now: u64, hash: u64) -> u64 {
-        hash
+        let Some((uri, timeout)) = self.goaway() else { return hash };
+        let mut hash = fold(hash, 7);
+        for byte in uri.as_bytes() {
+            hash = fold(hash, *byte as u64);
+        }
+        fold(hash, timeout)
     }
 }
 

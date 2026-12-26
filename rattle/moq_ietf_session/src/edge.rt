@@ -231,7 +231,7 @@ impl Endpoint {
 
     // ---- The tracks that it publishes and subscribes to
 
-    /// Offers a track to the peer. False if the name isn't one, there are too many, or the peer sent GOAWAY.
+    /// Offers a track to the peer. False if the name isn't one or there are too many.
     pub fn publish(&mut self, broadcast: &str, name: &str, track: Track) -> bool {
         let Some(it) = self.it_mut() else { return false };
         it.session.publish(broadcast, name, track.id())

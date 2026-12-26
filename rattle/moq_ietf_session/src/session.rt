@@ -459,7 +459,7 @@ impl Session {
         }
     }
 
-    /// The peer's last GOAWAY, if one was received.
+    /// The peer's first GOAWAY, if one was received.
     pub fn goaway(&self) -> Option<(&str, u64)> {
         if self.peer_goaway {
             Some((self.peer_goaway_uri.as_str(), self.peer_goaway_timeout))

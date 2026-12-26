@@ -480,6 +480,9 @@ impl Session {
                 return Err(code::INVALID_REQUEST_ID);
             }
         }
+        if self.peer_requests.len() >= self.streams.share() as usize {
+            return Err(code::INVALID_REQUEST_ID);
+        }
         self.peer_requests.insert(id.serial(), request);
         Ok(())
     }
