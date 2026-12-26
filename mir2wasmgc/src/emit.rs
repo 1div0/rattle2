@@ -1199,7 +1199,8 @@ impl<'t, 'p> Emitter<'t, 'p> {
                             value.parts.iter_mut().zip(&reps).zip(&member.parts)
                         {
                             if form.is_enum
-                                && info.members.len() > 1
+                                && (info.parts[part].pointers.len() > 1
+                                    || info.parts[part].arrays.len() > 1)
                                 && it.code.iter().any(Self::has_static_expr)
                             {
                                 return Err(
@@ -1336,12 +1337,6 @@ impl<'t, 'p> Emitter<'t, 'p> {
         times: u64,
         vars: &[Var],
     ) -> Result<Expr> {
-        let unknown = vars.iter().try_fold(false, |unknown, &var| {
-            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
-        })?;
-        if unknown && Self::has_static_values(values) {
-            return Ok(Expr::Elements(element, values.to_vec(), times));
-        }
         let array = self.array_type(element, vars)?;
         let info = self.shapes.info(element).clone();
         let reps = self.reps(element, vars)?;
