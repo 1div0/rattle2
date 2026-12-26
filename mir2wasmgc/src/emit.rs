@@ -956,9 +956,6 @@ impl<'t, 'p> Emitter<'t, 'p> {
         match expr {
             Expr::Static(_) => true,
             Expr::Elements(_, values, _) => Self::has_static_values(values),
-            Expr::Op(_, operands) | Expr::Call(_, operands) => {
-                operands.iter().any(Self::has_static_expr)
-            }
             _ => false,
         }
     }
@@ -1201,6 +1198,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         for ((it, rep), &part) in
                             value.parts.iter_mut().zip(&reps).zip(&member.parts)
                         {
+                            if it.code.iter().any(Self::has_static_expr) {
+                                continue;
+                            }
                             let whole = self.rep(&info.parts[part], &vars)?;
                             it.code = memory::widen(std::mem::take(&mut it.code), rep, &whole)?;
                         }
@@ -1283,6 +1283,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     self.static_code(&path, vars[part.pointers[0]])?
                 }
                 [Expr::Elements(element, values, times)] => {
+                    let (_, _, first) = part.arrays[0];
+                    let count = self.shapes.info(*element).pointers;
+                    let vars = &vars[first..first + count];
                     let block = self.elements(*element, values, *times, vars)?;
                     vec![block]
                 }
@@ -1328,12 +1331,6 @@ impl<'t, 'p> Emitter<'t, 'p> {
         times: u64,
         vars: &[Var],
     ) -> Result<Expr> {
-        let unknown = vars.iter().try_fold(false, |unknown, &var| {
-            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
-        })?;
-        if unknown && Self::has_static_values(values) {
-            return Ok(Expr::Elements(element, values.to_vec(), times));
-        }
         let array = self.array_type(element, vars)?;
         let info = self.shapes.info(element).clone();
         let reps = self.reps(element, vars)?;

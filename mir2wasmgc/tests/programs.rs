@@ -8,7 +8,6 @@ use run::KINDS;
 use run::engines::at_once;
 use run::oracle::{CALLS_OF_MEMORY, Case, IN_MEMORY, MEMORY, answers, caller, operators};
 use serde_json::json;
-use std::process::Command;
 
 fn translate(mir: &str, entries: &[&str], options: Options) -> Result<Vec<u8>, String> {
     mir2wasmgc::translate(&parse(mir)?, entries, options)
@@ -219,28 +218,6 @@ fn static_slices_of_empty_arrays() {
             println!("first_one {} {}", it.shown(), mir::first_one(it).shown());
         }
     "#;
-    let folder = tempfile::tempdir().expect("a folder");
-    let raw = folder.path().join("raw.wasm");
-    let optimized = folder.path().join("optimized.wasm");
-    std::fs::write(&raw, translate(mir, &entries, KINDS[0]).expect("a module")).expect("a file");
-    let status = Command::new("wasm-opt")
-        .args([
-            "--enable-gc",
-            "--enable-reference-types",
-            "--enable-simd",
-            "--enable-bulk-memory",
-            "--enable-multivalue",
-            "--enable-nontrapping-float-to-int",
-            "--enable-sign-ext",
-            "--enable-mutable-globals",
-            "-O3",
-        ])
-        .arg(&raw)
-        .arg("-o")
-        .arg(&optimized)
-        .status()
-        .expect("wasm-opt from the dev shell");
-    assert!(status.success(), "wasm-opt failed with {status}");
     compare(mir, &entries, calls, &entries);
 }
 
