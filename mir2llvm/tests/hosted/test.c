@@ -84,6 +84,7 @@ int mir2llvm_main(void) {
   unsigned char *p = mir2llvm_map_pages(page);
   assert(p && !p[0]);
   p[0] = 123;
+  assert(!mir2llvm_remap_pages(p, page, page - 1) && p[0] == 123);
   assert(!mir2llvm_remap_pages(p, page, 0) && p[0] == 123);
   p = mir2llvm_remap_pages(p, page, page * 2);
   assert(p && p[0] == 123);

@@ -136,8 +136,8 @@ void mir2llvm_unmap_pages(void *start, size_t size) {
   if (size && munmap(start, size) != 0) abort();
 }
 void *mir2llvm_remap_pages(void *start, size_t size, size_t new_size) {
-  // A null result must leave the old mapping intact.
-  if (!size || !new_size) return NULL;
+  // Rattle only grows a mapping. A null result must leave the old mapping intact.
+  if (!size || !new_size || new_size < size) return NULL;
   void *memory = mremap(start, size, new_size, MREMAP_MAYMOVE);
   return memory == MAP_FAILED ? NULL : memory;
 }
