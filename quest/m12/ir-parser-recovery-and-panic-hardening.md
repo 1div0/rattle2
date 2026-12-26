@@ -4,7 +4,7 @@
 
 Eliminate all six verified unchecked-indexing and slice-split panics on malformed MIR or LLVM IR across [`rattle-typed`](/rattle-typed), [`mir2wasmgc`](/mir2wasmgc), [`mir2llvm`](/mir2llvm), and [`mir2llvm-tv`](/mir2llvm-tv); upgrade [`rattle-ir/src/parse.rs`](/rattle-ir/src/parse.rs) and [`rattle-ir/src/pkg/decode.rs`](/rattle-ir/src/pkg/decode.rs) with `//` comments, column-accurate spanned errors (fixing spanless EOF), item-level multi-error recovery, and deferred refusal on unreached function signatures; and replace the remaining opaque diagnostics outside [`compiler-structured-diagnostics.md`](/quest/m13/compiler-structured-diagnostics.md) (CPython callback checks and pointer-unification provenance).
 
-Non-goals: introducing `rattle_ir::Diagnostic` / `Diagnostics` across all backends or changing `mir2rs`'s monomorphizer (owned by [`compiler-structured-diagnostics.md`](/quest/m13/compiler-structured-diagnostics.md) and [`mir2rs-on-rattle-ir.md`](/quest/m13/mir2rs-on-rattle-ir.md)), refusing 16-byte enum tags (owned by [`ir-tag128-refusal.md`](/quest/m12/ir-tag128-refusal.md)), or changing Rattle's own compiler.
+Non-goals: introducing `rattle_ir::Diagnostic` / `Diagnostics` across all backends or changing `mir2rs`'s monomorphizer (owned by [`compiler-structured-diagnostics.md`](/quest/m13/compiler-structured-diagnostics.md) and [`mir2rs-on-rattle-ir.md`](/quest/m13/mir2rs-on-rattle-ir.md)), 16-byte enum tag refusal (already landed in #476), or changing Rattle's own compiler.
 
 ## Plan
 
@@ -46,7 +46,6 @@ Decided 2026-12-26:
 ## Related
 
 - [Replace string errors with structured compiler diagnostics and multi-error sinks](/quest/m13/compiler-structured-diagnostics.md) - converts backend `Result<T, String>` returns to `rattle_ir::Diagnostic` after `mir2rs-on-rattle-ir`; this quest fixes crashes, parser recovery, and orthogonal error sites immediately
-- [Refuse 16-byte enum tags cleanly in rattle-ir and mir2llvm](/quest/m12/ir-tag128-refusal.md) - sibling panic/UB refusal in `rattle-ir/src/layout.rs` and `mir2llvm/src/body.rs`
 - [Upgrade mir2llvm-tv failure traceability, counterexample decoding, and CLI reproducer export](/quest/m12/mir2llvm-tv-diagnostics-and-repro.md) - sibling `mir2llvm-tv` diagnostics work touching non-overlapping sections of `lockstep.rs`
 - [Export minimal standalone MIR and rpkg reproducers and preserve failing backend artifacts](/quest/m13/minimal-mir-reproducer-export.md) - consumes `//` line comments in exported `.mir` reproducers
 
