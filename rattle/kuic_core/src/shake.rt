@@ -27,6 +27,13 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
         if let Some(keys) = session.initial_keys(cid, self.side) {
             self.ring.install(SpaceId::Initial, keys, session);
         }
+        // A resumable client may have application keys before the handshake. Keep
+        // them in their own linear level so packet numbers cannot be reused by
+        // the 1-RTT key phase, and so the server can install them only when its
+        // TLS provider has accepted the ticket.
+        if let Some(keys) = session.zero_rtt_keys() {
+            self.ring.install_zero_rtt(keys);
+        }
     }
 
     /// Queues what TLS says next, and installs the keys that it gives.

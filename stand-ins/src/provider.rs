@@ -24,6 +24,10 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 pub trait Session: Send {
     /// The keys of Initial packets, by the ID that the client's first one went to.
     fn initial_keys(&mut self, dst_cid: &[u8], is_server: bool) -> Level;
+    /// Keys from a resumable TLS ticket, when the provider supports early data.
+    fn zero_rtt_keys(&mut self) -> Option<Level> {
+        None
+    }
     /// The keys of the next key phase of 1-RTT. The first call gives those after the ones that `write` gave.
     fn next_keys(&mut self) -> Packets;
     /// Takes what came of the peer's TLS at a level: 0 for Initial, 1 for Handshake and 2 for 1-RTT. Says whether it's known since this call
@@ -238,6 +242,10 @@ pub fn end(id: u64) {
 
 pub fn initial_keys(tls: u64, dst_cid: &[u8], is_server: bool) -> [u64; 6] {
     session(tls, |it| it.initial_keys(dst_cid, is_server)).map_or([0; 6], add_level)
+}
+
+pub fn zero_rtt_keys(tls: u64) -> Option<[u64; 6]> {
+    session(tls, |it| it.zero_rtt_keys()).flatten().map(add_level)
 }
 
 pub fn next_keys(tls: u64) -> [u64; 4] {
