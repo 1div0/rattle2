@@ -137,7 +137,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         self.names.ids.source = it.src_cid;
         self.names.token = it.token;
         let window = self.parts.window();
-        self.core.retry(now, it.src_cid, &mut self.session, &mut self.parts.packets, &mut self.parts.streams, window, &self.parts.frequency);
+        self.core.retry(now, it.src_cid, &mut self.session, &mut self.parts.packets, window, &self.parts.frequency);
         Ok(())
     }
 
