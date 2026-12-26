@@ -142,7 +142,7 @@ impl Body<'_, '_> {
                 (value, found[0])
             }
             // Only a hint.
-            (Intrinsic::Prefetch, [_], _) => return nothing,
+            (Intrinsic::Prefetch, [_], [POINTER]) => return nothing,
             (Intrinsic::SpinLoop, [], _) => {
                 let hint = match self.code.options.target.is_arm() {
                     true => "llvm.aarch64.isb(i32 15)",

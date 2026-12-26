@@ -1507,7 +1507,7 @@ impl Body<'_, '_, '_> {
                 (format!("rt::transmute::<{from}, {to}>({value})"), named[1])
             }
             // Only a hint.
-            (Intrinsic::Prefetch, [_]) => ("()".into(), unit),
+            (Intrinsic::Prefetch, [_]) if first_is_pointer => ("()".into(), unit),
             (Intrinsic::SpinLoop, []) => ("core::hint::spin_loop()".into(), unit),
             (Intrinsic::Offset, [at, bytes]) if first_is_pointer && found[1] == isize => {
                 (format!("{at}.wrapping_offset({bytes})"), pointer)

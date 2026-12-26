@@ -214,3 +214,30 @@ fn a_futex_wakes_as_many_as_asked_and_only_of_its_word() {
     });
     assert!(is_exact, "it woke more than it was asked to");
 }
+
+#[test]
+fn the_two_halves_of_bit_strings_meet_at_bit_64() {
+    let top = 1u128 << 127;
+    let boundary = 1u128 << 64;
+    for mask in [0, top, top | 1, boundary - 1, boundary, !0, !0 / 3] {
+        for x in [0, 1, top, boundary, boundary - 1, !0] {
+            let packed = rt::move_bits::<false>(x, mask);
+            assert_eq!(packed, rt::move_bits_scalar::<false>(x, mask));
+            assert_eq!(rt::move_bits::<true>(packed, mask), x & mask);
+            assert_eq!(
+                rt::move_bits::<true>(x, mask),
+                rt::move_bits_scalar::<true>(x, mask)
+            );
+            let mut expected = (0u128, 0u128);
+            for i in 0..128 {
+                if mask & (1 << i) != 0 {
+                    expected.0 ^= x << i;
+                    if i != 0 {
+                        expected.1 ^= x >> (128 - i);
+                    }
+                }
+            }
+            assert_eq!(rt::carryless::<128>(x, mask), expected);
+        }
+    }
+}
