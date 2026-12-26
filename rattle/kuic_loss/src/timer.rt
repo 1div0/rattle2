@@ -131,7 +131,9 @@ pub(crate) fn probe_due<C: Controller>(path: &Path<C>, context: Context, frequen
     requires { specs.Timed path.now }
     ensures { result ≡ None → (space : _) → specs.MayProbe context space → specs.Quiet path.now.tracked space }
 {
-    if path.tracked().current().ack_eliciting() == 0 && !peer_validated(context, &path.spaces) {
+    let handshake_quiet = !path.tracked().packets(SpaceId::Initial).is_some_and(|it| it.has_in_flight())
+        && !path.tracked().packets(SpaceId::Handshake).is_some_and(|it| it.has_in_flight());
+    if (path.tracked().current().ack_eliciting() == 0 || !context.confirmed && handshake_quiet) && !peer_validated(context, &path.spaces) {
         let space = if context.highest == SpaceId::Handshake { SpaceId::Handshake } else { SpaceId::Initial };
         if path.spaces.has(space) {
             return Some((context.now.saturating_add(backed_off(path, space, frequency)), space));

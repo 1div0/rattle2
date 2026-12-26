@@ -121,7 +121,10 @@ pub fn on_timeout<C: Controller>(path: &mut Path<C>, context: Context, shared: &
     }
     let Some((due, space)) = probe_due(path, context, shared.frequency) else { return Expiry { black_hole: false, silent: false } };
     // With nothing in flight the server may be held back by its limit, for which one is enough.
-    let is_deadlock = path.tracked().current().ack_eliciting() == 0 && !peer_validated(context, &path.spaces);
+    let handshake_quiet = !path.tracked().packets(SpaceId::Initial).is_some_and(|it| it.has_in_flight())
+        && !path.tracked().packets(SpaceId::Handshake).is_some_and(|it| it.has_in_flight());
+    let is_deadlock = (path.tracked().current().ack_eliciting() == 0 || !context.confirmed && handshake_quiet)
+        && !peer_validated(context, &path.spaces);
     let mut owed = if is_deadlock { 1 } else { 2 };
     if space != SpaceId::Data {
         // The whole flight goes again and not just the oldest packet of one space (RFC 9002, section 6.2.4), or a server would spend
