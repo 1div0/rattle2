@@ -19,7 +19,7 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
   - In [`snek/src/main.rs`](/snek/src/main.rs#L1195), update `can_prove()` from `x86_64` Linux only to `x86_64` or `aarch64` Linux.
 - **Native-x86 execution spikes & `snek_runner`:**
   - Keep `native_relay`, `native_ffi`, and `asm fn` execution steps gated to `x86_64-linux` (their MIR proofs still run on `aarch64-linux`; only running the emitted x86-64 ELF requires `x86_64-linux`).
-  - Decided 2026-12-26: ✅ keep Rust `snek` deciding on `aarch64-linux` in this quest (leaving `snek_runner` x86-64-only until a separate follow-up after [`/quest/m12/snek-native-rattle`](/quest/m12/snek-native-rattle.md) lands; rejected: coupling an ARM64 `mir2llvm`-built `snek_runner` into the multi-arch proving cutover).
+  - Decided 2026-12-26: ✅ keep Rust `snek` deciding on `aarch64-linux` in this quest (leaving `snek_runner` x86-64-only until a separate follow-up after [`/quest/m12/snek-native-rattle`](https://github.com/kixel-ai/rattle2/pull/470) lands; rejected: coupling an ARM64 `mir2llvm`-built `snek_runner` into the multi-arch proving cutover).
 - **Verification (proven vs tested):**
   - **Proven:** 64-bit MIR of every proved crate (verified by AnTT inside the sandbox).
   - **Tested only:** run full `just ci` on BOTH `azure-arm` and `azure-x64`, verify `snek prove --check` passes identically on both hosts against the same committed `mir/sources.sha256` / `mir/rpkg.sha256`, and test `snek/tests/standalone.sh` on `aarch64-linux`.
@@ -30,7 +30,7 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
 
 ## Related
 
-- [Let the native runner decide by default](/quest/m12/snek-native-rattle.md) - benefits from `aarch64-linux` `snek_runner` and faster ARM64 proving
+- [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - benefits from `aarch64-linux` `snek_runner` and faster ARM64 proving
 - [`kixel-ai/dotfiles#1750`](https://github.com/kixel-ai/dotfiles/issues/1750) - follow-up to place `kixel-ai/rattle2` primarily on `azure-arm` in `fleet.toml` and `HOSTS.md` once this lands
 
 ## Hosts

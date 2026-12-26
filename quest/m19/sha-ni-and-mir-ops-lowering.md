@@ -24,7 +24,7 @@ Because `Syntax.antt`, `compiler/mir`, and Rattle's MIR interpreter already defi
 ## Related
 
 - [Adopt Wave 1 `kixel-ai/rattle` stdlib bump](/quest/m19/adopt-wave1-fork-stdlib.md) - bumps `snek.toml` once `kixel-ai/rattle#2` lands and migrates/proves `rattle/sha256` + `snek_runner` onto these ops
-- [Let the native runner decide by default](/quest/m12/snek-native-rattle.md) - downstream consumer of the SHA-256 lowering
+- [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - downstream consumer of the SHA-256 lowering
 
 ## Hosts
 
