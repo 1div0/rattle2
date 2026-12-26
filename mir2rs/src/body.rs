@@ -744,24 +744,32 @@ impl Body<'_, '_, '_> {
                 }
                 format!("{name}(simd::look_up(SET, {table}.0, {indices}.0, |it| it as usize))")
             }
-            (Vector::Sha256Rounds(state, words), Type::Simd(lane, 8)) => {
-                let u32 = self.emitter.types.intern(Type::Int(Int::U32));
-                self.same(lane, u32)?;
-                let (state, state_ty) = self.operand(state)?;
-                let (words, words_ty) = self.operand(words)?;
-                let simd4 = self.emitter.types.intern(Type::Simd(u32, 4));
-                let simd8 = self.emitter.types.intern(Type::Simd(u32, 8));
-                self.same(state_ty, simd8)?;
-                self.same(words_ty, simd4)?;
+            (Vector::Sha256Rounds(state, words), Type::Simd(lane, 8))
+                if *self.emitter.types.get(lane) == Type::Int(Int::U32) =>
+            {
+                let simd4 = self.emitter.types.intern(Type::Simd(lane, 4));
+                let state = self
+                    .vector_operand(state, own)
+                    .map_err(|e| format!("sha256_rounds: {e}"))?;
+                let words = self
+                    .vector_operand(words, simd4)
+                    .map_err(|e| format!("sha256_rounds: {e}"))?;
                 format!("{name}(rt::sha256_rounds({state}.0, {words}.0))")
             }
-            (Vector::Sha256Schedule(words), Type::Simd(lane, 4)) => {
-                let u32 = self.emitter.types.intern(Type::Int(Int::U32));
-                self.same(lane, u32)?;
-                let (words, words_ty) = self.operand(words)?;
-                let simd16 = self.emitter.types.intern(Type::Simd(u32, 16));
-                self.same(words_ty, simd16)?;
+            (Vector::Sha256Schedule(words), Type::Simd(lane, 4))
+                if *self.emitter.types.get(lane) == Type::Int(Int::U32) =>
+            {
+                let simd16 = self.emitter.types.intern(Type::Simd(lane, 16));
+                let words = self
+                    .vector_operand(words, simd16)
+                    .map_err(|e| format!("sha256_schedule: {e}"))?;
                 format!("{name}(rt::sha256_schedule({words}.0))")
+            }
+            (Vector::Sha256Rounds(..), _) => {
+                return Err("sha256_rounds must give eight u32 lanes".into());
+            }
+            (Vector::Sha256Schedule(..), _) => {
+                return Err("sha256_schedule must give four u32 lanes".into());
             }
             _ => return Err("a vector operation's result has another type".into()),
         };
@@ -1439,8 +1447,23 @@ impl Body<'_, '_, '_> {
                 let value = ops::widening(it, a, b, &more)?;
                 self.pair(&named, value)?
             }
-            (Intrinsic::WideningCarrylessMul, [a, b]) => {
+            (Intrinsic::WideningCarrylessMul, [a, b]) if found[0] == found[1] => {
                 let it = number_of(found.first())?;
+                let &[pair] = named.as_slice() else {
+                    return Err(wrong());
+                };
+                if !self.emitter.is_struct(pair)? {
+                    return Err(wrong());
+                }
+                let fields = self.fields(pair, 0)?;
+                let low = fields.get(0).ok_or_else(wrong)?;
+                let types = &self.emitter.types;
+                if !types.get(low).is_unsigned_of(types.get(found[0]))
+                    || fields.get(1) != Some(found[0])
+                    || fields.get(2).is_some()
+                {
+                    return Err(wrong());
+                }
                 let value = ops::widening_carryless(it, a, b);
                 self.pair(&named, value)?
             }

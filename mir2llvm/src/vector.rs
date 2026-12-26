@@ -250,8 +250,12 @@ impl Body<'_, '_> {
             (Vector::Sha256Rounds(state, sums), Type::Simd(lane, 8))
                 if lane == self.emitter.types.known.u32 =>
             {
-                let state = self.whole_as(state, own)?;
-                let sums = self.sha_words(sums, 4)?;
+                let state = self
+                    .sha_words(state, 8)
+                    .map_err(|e| format!("sha256_rounds: {e}"))?;
+                let sums = self
+                    .sha_words(sums, 4)
+                    .map_err(|e| format!("sha256_rounds: {e}"))?;
                 if self.code.options.has_sha256() {
                     self.sha_rounds_hardware(&state, &sums)
                 } else {
@@ -267,7 +271,9 @@ impl Body<'_, '_> {
             (Vector::Sha256Schedule(words), Type::Simd(lane, 4))
                 if lane == self.emitter.types.known.u32 =>
             {
-                let words = self.sha_words(words, 16)?;
+                let words = self
+                    .sha_words(words, 16)
+                    .map_err(|e| format!("sha256_schedule: {e}"))?;
                 if self.code.options.has_sha256() {
                     self.sha_schedule_hardware(&words)
                 } else {
@@ -279,6 +285,12 @@ impl Body<'_, '_> {
                     );
                     self.sha_schedule_scalar(&words)
                 }
+            }
+            (Vector::Sha256Rounds(..), _) => {
+                return Err("sha256_rounds must give eight u32 lanes".into());
+            }
+            (Vector::Sha256Schedule(..), _) => {
+                return Err("sha256_schedule must give four u32 lanes".into());
             }
             _ => return Err("a vector operation's result has another type".into()),
         }))

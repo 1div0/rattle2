@@ -802,7 +802,10 @@ impl<'o> Code<'o> {
             Binary::RotateRight => self.intrinsic("fshr", it, &[a, a, b]),
             Binary::BitDeposit => self.move_bits(it, a, b, true),
             Binary::BitExtract => self.move_bits(it, a, b, false),
-            Binary::CarrylessMul => self.carryless(it, a, b, false)[0].clone(),
+            Binary::CarrylessMul => {
+                let [low, _] = self.carryless(it, a, b, false);
+                low
+            }
             Binary::ThreeWay => self.three_way(it, a, b),
             _ => return no_rule("the operator", op, it),
         })

@@ -338,7 +338,7 @@ pub fn carryless<const WIDTH: u32>(a: u128, b: u128) -> (u128, u128) {
     let (a0, b0) = (a as u64, b as u64);
     let low = product(a0, b0);
     if WIDTH < 128 {
-        return (low, low >> WIDTH);
+        return (low & ((1u128 << WIDTH) - 1), low >> WIDTH);
     }
     let (a1, b1) = ((a >> 64) as u64, (b >> 64) as u64);
     let middle = product(a0, b1) ^ product(a1, b0);
