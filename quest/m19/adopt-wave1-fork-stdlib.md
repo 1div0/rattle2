@@ -23,7 +23,6 @@ Non-goals: `stdlib32` (32-bit `core`/`alloc` proofs) or `std::process` (tracked 
 ## Required
 
 - [/quest/m19/snek-multi-arch-proving](/quest/m19/snek-multi-arch-proving.md)
-- [/quest/m19/sha-ni-and-mir-ops-lowering](/quest/m19/sha-ni-and-mir-ops-lowering.md)
 
 ## Waiting
 
