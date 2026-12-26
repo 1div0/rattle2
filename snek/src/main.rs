@@ -62,7 +62,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chains::{Chain, Crates, Folders};
 use checked::Tree;
 use clap::builder::{FalseyValueParser, NonEmptyStringValueParser};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use external::Externals;
 use mir::{Mirs, Named, Releases};
 use older::Older;
@@ -82,7 +82,6 @@ use snek::plan::{Aim, Claim, Crate, Kind, Level, Logic, Mode, Plan, Printing, St
 use snek::session::{Policy, Session, State, Toolchain};
 use snek::{answers, goals};
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fs;
 use std::io::Write;
 use std::num::NonZero;
@@ -1563,103 +1562,47 @@ fn mir_of(repo: &Repo, manifest: &Manifest, name: &str) -> Result<Vec<u8>> {
     })
 }
 
+/// Even on a parse error, only a subcommand that accepts --json may own the flag.
+/// Anything after -- belongs to the program that snek starts or is a positional.
+fn json_command() -> Option<String> {
+    let root = Cli::command();
+    let mut command = &root;
+    let mut path = Vec::new();
+    let mut requested = false;
+    for arg in std::env::args_os().skip(1).take_while(|it| it != "--") {
+        if arg == "--json" {
+            requested = true;
+        } else if let Some(sub) = arg.to_str().and_then(|it| command.find_subcommand(it)) {
+            path.push(sub.get_name());
+            command = sub;
+        }
+    }
+    let supports = command
+        .get_arguments()
+        .any(|it| it.get_long() == Some("json"));
+    (requested && supports).then(|| path.join(" "))
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
-    let is_json = args.iter().skip(1).any(|it| it == "--json");
-    let command = command_name(&args);
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
+    let error = match Cli::try_parse() {
+        Ok(cli) => match run(cli) {
+            Ok(code) => return code,
+            Err(error) => format!("{error:#}"),
+        },
         Err(error) => {
-            if is_json {
-                json_error(&command, error.to_string());
-            } else {
+            if !error.use_stderr() || json_command().is_none() {
                 error.exit();
             }
-            return ExitCode::from(2);
+            error.to_string()
         }
     };
-    match run(cli) {
-        Ok(code) => code,
-        Err(error) => {
-            if is_json {
-                json_error(&command, format!("{error:#}"));
-            } else {
-                eprintln!("error: {error:#}");
-            }
-            ExitCode::from(2)
-        }
+    if let Some(command) = json_command() {
+        println!(
+            "{}",
+            serde_json::json!({"ok": false, "command": command, "error": error})
+        );
+    } else {
+        eprintln!("error: {error}");
     }
-}
-
-fn command_name(args: &[String]) -> String {
-    let roots = [
-        "check",
-        "prove",
-        "lookup",
-        "status",
-        "explain",
-        "fetch",
-        "upload",
-        "lines",
-        "inspect",
-        "list",
-        "parity",
-        "record",
-        "drift",
-        "upstream",
-        "toolchain",
-        "pins",
-        "test",
-        "bench",
-        "rs",
-        "js",
-        "ffi",
-        "c",
-        "cache",
-    ];
-    let subcommands = [
-        "mir",
-        "wide",
-        "emit",
-        "materialize",
-        "verify-package",
-        "translator-digest",
-        "bench",
-        "inspect",
-        "packages",
-        "prune",
-        "verify",
-    ];
-    let mut command = None;
-    let mut subcommand = None;
-    for arg in args.iter().skip(1) {
-        if arg.starts_with('-') {
-            continue;
-        }
-        if command.is_none() && roots.contains(&arg.as_str()) {
-            command = Some(arg.as_str());
-        } else if command.is_some_and(|it| matches!(it, "inspect" | "rs" | "cache"))
-            && subcommands.contains(&arg.as_str())
-        {
-            subcommand = Some(arg.as_str());
-            break;
-        }
-    }
-    match (command, subcommand) {
-        (Some(command), Some(subcommand)) => format!("{command} {subcommand}"),
-        (Some(command), None) => command.to_owned(),
-        _ => "snek".to_owned(),
-    }
-}
-
-fn json_error(command: &str, error: String) {
-    println!(
-        "{}",
-        serde_json::json!({
-            "ok": false,
-            "command": command,
-            "error": error,
-            "diagnostics": [],
-        })
-    );
+    ExitCode::from(2)
 }
