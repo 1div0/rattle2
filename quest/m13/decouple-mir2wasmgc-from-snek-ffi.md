@@ -19,17 +19,21 @@ Proven vs tested: Rattle proves 64-bit MIR; `.d.ts` and dispatch-table generatio
 ### Implementation
 
 1. **Create a tiny `snek-ts` leaf workspace crate:**
-   - Move [`snek-ffi/src/typescript.rs`](/snek-ffi/src/typescript.rs) and its unit tests (`snek-ffi/src/typescript/test.rs`) into `snek-ts/src/lib.rs`, depending only on `serde` and `std` (chosen over placing it inside `rattle-lower` so `.d.ts` formatting edits never rebuild `mir2llvm` or `mir2rs`).
-   - Add `snek-ts` to root [`Cargo.toml`](/Cargo.toml).
-2. **Switch `mir2wasmgc` and `snek-ffi` onto `snek-ts`:**
+   - Move [`snek-ffi/src/typescript.rs`](/snek-ffi/src/typescript.rs) and its unit tests (`snek-ffi/src/typescript/test.rs`) into `snek-ts/src/lib.rs`, depending only on `serde` and `std` (chosen over placing it inside `rattle-lower` so `.d.ts` formatting edits never rebuild `mir2llvm` or `mir2rs`), with `[package.metadata.snek] role = "tool"`.
+   - Add `snek-ts` to root [`Cargo.toml`](/Cargo.toml) and add `../snek-ts` to `lib.fileset.unions` in [`snek/package.nix`](/snek/package.nix).
+2. **Switch `mir2wasmgc` and `snek-ffi` onto `snek-ts`, and wire gate coverage and docs:**
    - Replace `snek-ffi` with `snek-ts` in [`mir2wasmgc/Cargo.toml`](/mir2wasmgc/Cargo.toml) and update imports in [`mir2wasmgc/src/typescript.rs`](/mir2wasmgc/src/typescript.rs) and [`mir2wasmgc/src/package.rs`](/mir2wasmgc/src/package.rs).
    - Re-export `pub use snek_ts as typescript;` in [`snek-ffi/src/lib.rs`](/snek-ffi/src/lib.rs) (depending on `snek-ts` in [`snek-ffi/Cargo.toml`](/snek-ffi/Cargo.toml)) so in-flight Node/React Native work ([`ffi-node-and-react-native.md`](/quest/m13/ffi-node-and-react-native.md)) keeps working seamlessly.
-   - Update [`quest.toml`](/quest.toml) `[tests.mir2wasmgc]` input paths to watch `snek-ts/**` instead of `snek-ffi/**`, decoupling WasmGC gate invalidation from LLVM/FFI changes.
+   - Update [`quest.toml`](/quest.toml):
+     - Replace `"snek-ffi/**"` with `"snek-ts/**"` in `[tests.mir2wasmgc]` `paths`, decoupling WasmGC gate invalidation from LLVM/FFI changes.
+     - Add `"snek-ts/**"` to setup `inputs` and to `[tests.tools]`, `[tests.snek-ffi]`, `[tests.snek-ffi-c]`, `[tests.snek-ffi-libraries]`, `[tests.snek-ffi-python]`, and `[tests.ffi]` `paths`.
+     - Add `-p snek-ts` to `[tests.tools]` `run` and `[tests.snek-ffi]` `run` (`cargo test -p snek-ts -p snek-ffi`) so every gate run covering `snek-ts/**` executes the moved generator unit tests.
+   - Update [`README.md`](/README.md) (link to `snek-ffi/src/typescript.rs` -> `snek-ts/src/lib.rs`) and [`quest/m13/ffi-node-and-react-native.md`](/quest/m13/ffi-node-and-react-native.md) so documentation points to `snek-ts` (noting the `snek_ffi::typescript` re-export).
 
 ### Checks
 
 - Verify `cargo tree -p mir2wasmgc --edges normal` contains no `snek-ffi`, `mir2llvm`, `mir2rs`, or `rattle-lower` edge (leaving `mir2rs` strictly as a `[dev-dependencies]` test oracle).
-- Run `snek-ts` unit tests, `mir2wasmgc` tests, and `snek-ffi` tests (`just ci` / `quest test`).
+- Run `snek-ts` unit tests, `mir2wasmgc` tests, `snek-ffi` tests, and `quest check` (`just ci` / `quest test`).
 
 ## Related
 

@@ -24,11 +24,16 @@ Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its JS/WasmGC harne
 2. **Collapse `KINDS` in [`mir2wasmgc/tests/run/mod.rs`](/mir2wasmgc/tests/run/mod.rs) from 4 modes to 1:**
    - Remove both `is_pure: true` variants and the full-suite `is_optimized: false` sweep from `KINDS`, running full integration suites in the single shipping hybrid-optimized mode (`is_optimized: true`).
    - Add one targeted differential test exercising [`mir2wasmgc/src/drops.rs`](/mir2wasmgc/src/drops.rs) with `is_optimized: false` vs `true` on representative allocation/drop programs so destructor elision stays verified without doubling every crate and web suite across all JS engines.
+3. **Update pure-mode benchmark harnesses and [`README.md`](/README.md):**
+   - [`mir2wasmgc/bench/run.py`](/mir2wasmgc/bench/run.py) and [`mir2wasmgc/bench/bench.mjs`](/mir2wasmgc/bench/bench.mjs): remove `"pure V1 -O3"` from `KINDS`/`TIMED` and remove the `own.memory === undefined` (`$new_u8`/`$set_u8`) pure branch from `opened()`, so `just gc-bench` benchmarks only hybrid WasmGC modules.
+   - [`parity/aac/web.py`](/parity/aac/web.py) and [`parity/aac/web.mjs`](/parity/aac/web.mjs) (`just aac-web`): remove the pure-mode `mir2wasmgc` `collected()` comparison (mirroring how `mir2js` was removed after the completed `m16` AAC spike recorded its baseline at commit `bbcd7c6a`), keeping `just aac-web` working cleanly for `mir2rs` scalar vs `simd128`.
+   - [`README.md`](/README.md): update the `mir2wasmgc` hybrid/pure prose and the `just aac-web` note to reflect hybrid-only `mir2wasmgc` (preserving historical commit-pinned spike tables as dated snapshots).
 
 ### Checks
 
 - Run the full `mir2wasmgc` test suite (`programs`, `crates`, `web`, `refuse`) plus the targeted `drops.rs` differential test across all configured JS engines.
-- Confirm `grep -rn 'is_pure\|is_hybrid' mir2wasmgc/` returns zero matches.
+- Verify `just aac-web` and `mir2wasmgc/bench/run.py` (smoke/dry check or run) no longer invoke `pure` or `$new_u8`/`$new_i16`.
+- Confirm `grep -rn 'is_pure\|is_hybrid\|\$new_u8' mir2wasmgc/ parity/aac/` returns zero matches.
 
 ## Related
 

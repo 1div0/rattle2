@@ -18,18 +18,22 @@ Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its absorbed analys
 
 ### Implementation
 
-1. **Move `rattle-typed` into `mir2wasmgc` and delete `rattle-typed/`:**
+1. **Move `rattle-typed` into `mir2wasmgc` and remove all `rattle-typed` crate references:**
    - Move `flow.rs`, `fold.rs`, `instead.rs`, `instead.mir`, `vars.rs`, and `facts.rs` from `rattle-typed/src/` into `mir2wasmgc/src/` (and `rattle-typed/tests/flow.rs` into `mir2wasmgc/tests/`).
-   - Remove `rattle-typed` from [`mir2wasmgc/Cargo.toml`](/mir2wasmgc/Cargo.toml), root [`Cargo.toml`](/Cargo.toml), and [`quest.toml`](/quest.toml), and delete `rattle-typed/`.
+   - Remove `rattle-typed` from [`mir2wasmgc/Cargo.toml`](/mir2wasmgc/Cargo.toml) and root [`Cargo.toml`](/Cargo.toml), and delete `rattle-typed/`.
+   - Remove `../rattle-typed` from `lib.fileset.unions` in [`snek/package.nix`](/snek/package.nix).
+   - Remove `"rattle-typed"` from `embedded_rattle_paths()` in [`snek/src/tester/test.rs`](/snek/src/tester/test.rs).
+   - Remove `"rattle-typed/**"` from setup `inputs`, `[tests.tools]` `paths`, and `[tests.mir2wasmgc]` `paths`, and remove `-p rattle-typed` from `[tests.tools]` `run` in [`quest.toml`](/quest.toml).
+   - Update links to `rattle-typed` and `rattle-typed/src/instead.mir` in [`README.md`](/README.md) (pointing to `mir2wasmgc` and `mir2wasmgc/src/instead.mir`), and update any remaining open quest links referencing `rattle-typed/` (such as `quest/m14/wasmgc-pointer-arithmetic-and-bulk-copy.md` if still open when implemented).
 2. **Delete dead `mir2js` abstractions in the absorbed modules:**
    - In `vars.rs`, delete `trait Unit` (`COUNTS_TELL`, `slots()`, `starts()`) and multi-slot prefix splitting (`short_counts`), operating directly on `mir2wasmgc`'s concrete pointer-graph node type.
    - In `facts.rs`, [`mir2wasmgc/src/ir.rs`](/mir2wasmgc/src/ir.rs), and [`mir2wasmgc/src/body.rs`](/mir2wasmgc/src/body.rs), replace JS expression strings (`ADDRESS = "rs.ADDRESS"`, `is_plain()`, `Val.name: String`) with a typed `FactKey` enum (`Local(usize)`, `Address`, etc.) so WasmGC locals are no longer stringified into JS identifiers.
 
 ### Checks
 
-- Verify `rattle-typed/` is removed from the workspace and `mir2wasmgc` builds with no `rattle-typed` dependency.
-- Run the full `mir2wasmgc` test suite (`programs`, `crates`, `web`, `refuse`, plus absorbed `flow` tests) comparing every translated export against Rattle's interpreter across configured JS engines.
-- Confirm `grep -rn 'rs\.ADDRESS\|COUNTS_TELL\|short_counts' mir2wasmgc/` returns zero matches.
+- Verify `rattle-typed/` is removed from the workspace, `snek/package.nix` evaluates cleanly, and `snek`'s `tools` test suite (`snek/src/tester/test.rs`) passes.
+- Run the full `mir2wasmgc` test suite (`programs`, `crates`, `web`, `refuse`, plus absorbed `flow` tests) comparing every translated export against Rattle's interpreter across configured JS engines, and run `quest check`.
+- Confirm `grep -rn 'rs\.ADDRESS\|COUNTS_TELL\|short_counts\|rattle-typed\|rattle_typed' mir2wasmgc/ snek/ quest.toml README.md` returns zero stale references.
 
 ## Related
 
