@@ -28,16 +28,20 @@ Decided 2026-12-26:
 
 ### CLI ergonomics, `--json`, and `--dump-repro`
 
-- **[`mir2llvm-tv/src/main.rs`](/mir2llvm-tv/src/main.rs) (lines 141–205):**
+- **[`mir2llvm-tv/src/main.rs`](/mir2llvm-tv/src/main.rs) (lines 141–205) and [`mir2llvm-tv/src/subject.rs`](/mir2llvm-tv/src/subject.rs) (lines 22–75):**
   - Allow passing any crate folder or `.mir` file path on the command line even when absent from `coverage.toml` (only checking `coverage.toml` expectation diffs when the target is in `coverage.toml` or when running the full default suite).
-  - Add `--fn PREFIX` (repeatable) to run validation on only matching MIR function paths (printing fuzzy nearest-path suggestions when a prefix matches nothing).
+  - Define an explicit, non-vacuous entry set for arbitrary inputs outside `coverage.toml`:
+    - Add repeatable `--entry PATH` to select explicit entry points on standalone `.mir` files (or override exports on a crate).
+    - When `--entry` is omitted on a standalone `.mir` file, automatically derive the entry set from all non-generic functions in `program.functions` (`function.generics.parameters == 0`); on an arbitrary crate directory, use `[rs].exports` from `snek.toml` as `Subject::of_crate` already does.
+    - Add repeatable `--fn PREFIX` to filter the selected entry/checked functions by prefix/substring.
+    - Fail loudly with a non-zero exit status whenever the resulting selected set is empty (printing fuzzy nearest-path hints when `--fn PREFIX` or `--entry` matches nothing, or hinting `--entry` if a `.mir` file contains only generic functions), so `mir2llvm-tv` never vacuously succeeds without checking any function.
   - Add `--json [FILE]` outputting structured per-function results (`crate`, `function`, `verdict`, `elapsed_ms`, `findings: [{ kind, why, mir_function, mir_statement_index, mir_statement, rt_location, rt_source_line, llvm_block, llvm_inst_index, llvm_inst, model: [{ name, raw, decoded }] }]`), keeping existing `--report FILE` TSV unchanged for CI/scripts.
   - Add `--dump-repro FOLDER` writing one subdirectory per failing or timed-out function containing: `<fn>.ll` (the exact `-O0` LLVM IR module or function+decls validated), `<fn>.smt2` (the solver query), `<fn>.mir` (the single-file `.mir` source — using `rattle_ir::pkg::slice` if [`minimal-mir-reproducer-export.md`](/quest/m13/minimal-mir-reproducer-export.md) has landed, otherwise `text::some`/source text), and `repro.json` recording the exact `mir2llvm-tv` invocation and decoded finding.
 
 ### Verification (proven vs tested)
 
 - **Proven:** only 64-bit Rattle MIR. **SMT-validated:** `mir2llvm-tv` validates `MIR → -O0 LLVM IR` (leaving `opt`, `llc`, `crossing.rs` C ABI, and `runtime.c` tested only). **Tested only:** `rattle-ir` statement formatting, `mir2llvm-tv` reporting/decoding/CLI, and `--dump-repro`.
-- Add unit tests in `rattle-ir` and `mir2llvm-tv` covering: `Place::Display` containing MIR statement text + `.rt` excerpt + LLVM instruction, decoded signed/unsigned/float counterexamples with named parameters and struct field offsets, zero `{:?}` Debug output on unsupported unary/parameter-type errors, `--fn PREFIX` filtering and arbitrary `.mir` file invocation outside `coverage.toml`, `--json` schema parsing, and `--dump-repro` emitting re-runnable `.ll`/`.smt2`/`.mir` files on a planted mismatch fixture.
+- Add unit tests in `rattle-ir` and `mir2llvm-tv` covering: `Place::Display` containing MIR statement text + `.rt` excerpt + LLVM instruction, decoded signed/unsigned/float counterexamples with named parameters and struct field offsets, zero `{:?}` Debug output on unsupported unary/parameter-type errors, standalone `.mir` invocation outside `coverage.toml` (auto-deriving non-generic entries, explicit `--entry`, `--fn PREFIX` filtering, and failing non-zero on empty selection), `--json` schema parsing, and `--dump-repro` emitting re-runnable `.ll`/`.smt2`/`.mir` files on a planted mismatch fixture.
 - Run `just ci` on `linux` or `macos`.
 
 ## Related

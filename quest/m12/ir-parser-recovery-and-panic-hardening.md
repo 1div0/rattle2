@@ -2,7 +2,7 @@
 
 ## Goal
 
-Eliminate all six verified unchecked-indexing and slice-split panics on malformed MIR or LLVM IR across [`rattle-typed`](/rattle-typed), [`mir2wasmgc`](/mir2wasmgc), [`mir2llvm`](/mir2llvm), and [`mir2llvm-tv`](/mir2llvm-tv); upgrade [`rattle-ir/src/parse.rs`](/rattle-ir/src/parse.rs) and [`rattle-ir/src/pkg/decode.rs`](/rattle-ir/src/pkg/decode.rs) with `//` comments, column-accurate spanned errors (fixing spanless EOF), item-level multi-error recovery, and deferred refusal on unreached function signatures; and replace the remaining opaque diagnostics outside [`compiler-structured-diagnostics.md`](/quest/m13/compiler-structured-diagnostics.md) (CPython callback checks and pointer-unification provenance).
+Eliminate all six verified unchecked-indexing and slice-split panics on malformed MIR or LLVM IR across [`rattle-typed`](/rattle-typed), [`mir2wasmgc`](/mir2wasmgc), [`mir2llvm`](/mir2llvm), and [`mir2llvm-tv`](/mir2llvm-tv); upgrade [`rattle-ir/src/parse.rs`](/rattle-ir/src/parse.rs) and [`rattle-ir/src/pkg/decode.rs`](/rattle-ir/src/pkg/decode.rs) with `//` comments, column-accurate spanned errors (fixing spanless EOF), and item-level multi-error recovery; and replace the remaining opaque diagnostics outside [`compiler-structured-diagnostics.md`](/quest/m13/compiler-structured-diagnostics.md) (CPython callback checks and pointer-unification provenance).
 
 Non-goals: introducing `rattle_ir::Diagnostic` / `Diagnostics` across all backends or changing `mir2rs`'s monomorphizer (owned by [`compiler-structured-diagnostics.md`](/quest/m13/compiler-structured-diagnostics.md) and [`mir2rs-on-rattle-ir.md`](/quest/m13/mir2rs-on-rattle-ir.md)), 16-byte enum tag refusal (already landed in #476), or changing Rattle's own compiler.
 
@@ -10,7 +10,7 @@ Non-goals: introducing `rattle_ir::Diagnostic` / `Diagnostics` across all backen
 
 Decided 2026-12-26:
 - ✅ Land parser/decoder recovery, panic hardening, and standalone opaque-error fixes immediately without gating on [`mir2rs-on-rattle-ir.md`](/quest/m13/mir2rs-on-rattle-ir.md), because none of these touch `mir2rs`'s frozen monomorphizer and every one eliminates real crashes or debugging blind spots today (rejected: deferring panic fixes behind `m13/compiler-structured-diagnostics.md`).
-- ✅ Enforce `#[cfg_attr(not(test), deny(clippy::indexing_slicing))]` on the untrusted-IR boundary modules (`rattle-ir/src/parse.rs`, `rattle-ir/src/pkg/decode.rs`, `rattle-typed/src/flow.rs`, and `mir2llvm-tv/src/target.rs`) while keeping targeted checked accessors elsewhere (rejected: enabling `indexing_slicing` crate-wide across every internal table in one PR).
+- ✅ Keep unsupported function-signature type refusal eager in `parse.rs` and `decode.rs` (preserving `rattle_ir::syntax::Function`'s plain `Ty` fields with no placeholder types and keeping `.mir` text and `.rpkg` JSON decoding identical), while adding item-level multi-error accumulation across both so every damaged, duplicate, or refused item is reported in one pass (rejected: inserting placeholder `Ty` values into `Function.locals`/`result`, which consumers read before checking `Function.body`; rejected: changing `Function` / `Program` across frozen `mir2rs` before `mir2rs-on-rattle-ir`).
 
 ### Verified panics to turn into structured `Err`s
 
@@ -27,10 +27,10 @@ Decided 2026-12-26:
   - Skip `//` line comments in `lex()` (outside quoted strings) so `.mir` test fixtures and exported reproducers can carry human/agent provenance headers.
   - Record `(line, col)` on every `Token` (plus EOF line/col on `Parser`). Fix the completely spanless `ok_or("the text ends early")` at line 136 to report `line L:C: unexpected end of input` (naming the expected token/item when called from `expect()`), and include the enclosing item name (`fn foo`, `type Bar`, etc.) plus the offending source line and caret in `Parser::error()`.
   - Add top-level item synchronization in `parse()` (recovering to the next brace-depth-0 item keyword `fn`/`type`/`impl`/`static`/`thread_local`/`missing` on parse failure or duplicate item) so a malformed `.mir` file reports all item errors in a single pass instead of aborting on the first.
-  - Defer `self.refused` on function parameter types, return type, and generic terms into `Function.body = Err(...)` (matching body refusals at lines 473–480) so an unreached function with an unsupported signature type never aborts whole-file parsing.
-- **[`rattle-ir/src/pkg/decode.rs`](/rattle-ir/src/pkg/decode.rs) (lines 61–95, 206–227):**
-  - Defer `Fault::Refused` from `types(&it.parameters)`, `ty(it.result)`, and `generics(&it.generics)` into `Function.body = Err(...)` (matching `variables` and `body`), so an unreached function with an unsupported signature type in a `.rpkg.json` package never aborts whole-package decode before reachability pruning.
-  - Accumulate damaged/duplicate item errors across `decode::program()` before returning `Err` so a corrupted package reports every damaged item in one run.
+  - Keep body/variable refusals deferred into `Function.body = Err(...)` (matching existing lines 473–480) and keep signature/generic type refusals eager (with full item name + `line:col` span and multi-error continuation).
+- **[`rattle-ir/src/pkg/decode.rs`](/rattle-ir/src/pkg/decode.rs) (lines 26–70, 206–227):**
+  - Keep `Function.body = Err(...)` deferral for `variables`, `body`, and `entry` (coroutines) and keep signature/generic type refusals eager (preserving `rattle_ir::syntax::Function`'s plain `Ty` invariants without placeholders), while accumulating all damaged, duplicate, and signature-refused item errors across `decode::program()` before returning `Err` so a corrupted package reports every bad item in one run.
+  - Enforce `#[cfg_attr(not(test), deny(clippy::indexing_slicing))]` on the untrusted-IR boundary modules (`rattle-ir/src/parse.rs`, `rattle-ir/src/pkg/decode.rs`, `rattle-typed/src/flow.rs`, and `mir2llvm-tv/src/target.rs`).
 
 ### Opaque error upgrades outside `compiler-structured-diagnostics.md`
 
@@ -40,7 +40,7 @@ Decided 2026-12-26:
 ### Verification (proven vs tested)
 
 - **Proven:** only 64-bit Rattle MIR of input programs. **Tested only:** `rattle-ir`, `rattle-typed`, `mir2llvm`, `mir2wasmgc`, and `mir2llvm-tv`.
-- Add negative unit tests for every hardened panic site (out-of-bounds local after `return` in `rattle-typed::flow`, short `vars` slice in `mir2wasmgc::emit::special` and non-pointer `Storage` in `mir2wasmgc::body`, out-of-bounds/overlapping static pointer in `mir2llvm::emit`, out-of-bounds local in `mir2llvm-tv::lockstep`, short `llvm.memcpy` arg list in `mir2llvm-tv::target`), multi-error recovery and `//` comments + spanned EOF in `rattle-ir/src/parse.rs`, deferred unreached signature refusal in `decode.rs` and `parse.rs`, every distinct CPython callback rejection branch in `mir2llvm/src/python.rs`, and provenance output on conflicting pointer types in `rattle-typed/src/vars.rs`.
+- Add negative unit tests for every hardened panic site (out-of-bounds local after `return` in `rattle-typed::flow`, short `vars` slice in `mir2wasmgc::emit::special` and non-pointer `Storage` in `mir2wasmgc::body`, out-of-bounds/overlapping static pointer in `mir2llvm::emit`, out-of-bounds local in `mir2llvm-tv::lockstep`, short `llvm.memcpy` arg list in `mir2llvm-tv::target`), multi-error recovery and `//` comments + spanned EOF in `rattle-ir/src/parse.rs`, multi-item error accumulation in `decode.rs` and `parse.rs`, every distinct CPython callback rejection branch in `mir2llvm/src/python.rs`, and provenance output on conflicting pointer types in `rattle-typed/src/vars.rs`.
 - Run `just ci` on `linux` or `macos`.
 
 ## Related
