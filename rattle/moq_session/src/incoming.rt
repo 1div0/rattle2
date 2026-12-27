@@ -330,8 +330,20 @@ impl Session {
                     self.conclude(engine, key, number, Outcome::Refused(StreamError::Internal.to_code()));
                 }
             }
-            Turn::Finish(stream) => self.end_asker(engine, stream, false),
-            Turn::Cancel(stream) => self.end_asker(engine, stream, true),
+            Turn::Finish(stream) => {
+                let info = self.info_after_ask(stream);
+                self.end_asker(engine, stream, false);
+                if let Some(info) = info {
+                    self.end_info(info, false);
+                }
+            }
+            Turn::Cancel(stream) => {
+                let info = self.info_after_ask(stream);
+                self.end_asker(engine, stream, true);
+                if let Some(info) = info {
+                    self.end_info(info, false);
+                }
+            }
             Turn::Over(outcome) => self.conclude(engine, key, number, outcome),
         }
         true
@@ -426,6 +438,15 @@ impl Session {
     fn feed_at(&mut self, key: u64, number: u64) -> Option<&mut Feed> {
         let (feed, _) = self.incoming.get_mut(&key)?.numbered(number)?;
         Some(feed)
+    }
+
+    fn info_after_ask(&mut self, stream: Id) -> Option<Id> {
+        let (_, feed, on) = self.feed_of(stream)?;
+        if feed.told.is_some() && on.own.main.is_none() && on.own.fills.is_empty() {
+            feed.info
+        } else {
+            None
+        }
     }
 
     fn ask_or_end(&mut self, engine: &mut Engine, key: u64, number: u64, asked: Asked, is_fill: bool) {
