@@ -1,0 +1,36 @@
+# [XS] Release snek-v0.2.0 with bwrap-free ARM64 Linux proving
+
+## Goal
+
+Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) for bwrap-free multi-arch proving (`x86_64-linux` and `aarch64-linux`, keeping the 4-target release matrix `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`) and publish attested `snek-v0.2.0` archives from `main`, immediately unblocking downstream Rattle rewrites on `azure-arm` in [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) and [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) in parallel.
+
+Non-goals: expanding the release matrix to `x86_64-darwin` or `aarch64-windows`, macOS proving (ships in [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)), or publishing standalone non-`snek` releases on `kixel-ai/rattle` (tracked in [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8)).
+
+## Plan
+
+Decided 2026-12-26 (maintainer, `/quest-plan`):
+- ✅ Keep the existing 4-target `snek` release matrix (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`) and cut `snek-v0.2.0` once bwrap-free + `aarch64-linux` proving lands (rejected: adding `x86_64-darwin` or `aarch64-windows`).
+- ✅ Unblock `moq-dev/moq` Rattle setup ([`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480)) in parallel with `moq-dev/kodecs#642` / [`#679`](https://github.com/moq-dev/kodecs/issues/679) as soon as `snek-v0.2.0` ships (rejected: keeping `moq` waiting sequentially on `kodecs#539`).
+
+Steps:
+
+- Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes (line 121) to reflect that both `x86_64-linux` and `aarch64-linux` prove natively using pre-compiled `stdlib` bundles from `https://mir.moq.dev` with zero Nix and zero `bwrap`, and confirm `snek/tests/standalone.sh` exercises the archive on all four platforms.
+- Trigger `gh workflow run release.yml --ref main -f version=0.2.0` once [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md) and [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md) are merged on `main`.
+- Verify `gh release view snek-v0.2.0` lists all four `snek-<platform>.tar.gz` archives + `SHA256SUMS`, verify `gh attestation verify` passes, and verify the pre-compiled `aarch64-linux` and `x86_64-linux` `stdlib-<sha>.tar.zst` bundles fetch cleanly from `https://mir.moq.dev`.
+- Note what is proven vs tested: `snek-v0.2.0` packaging, standalone checks, and `mir.moq.dev` downloads are tested only; Rattle MIR proofs were checked on `x86_64-linux` and `aarch64-linux` prior to merge.
+
+## Waiting
+
+- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md) and [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md) land on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
+
+## Required
+
+- [Drop `bwrap` sandboxing and Nix `rattle-root` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
+- [Enable native `aarch64-linux` proving in `snek` and Nix](/quest/m19/snek-multi-arch-proving.md)
+
+## Related
+
+- [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) - unblocks `kodecs#642` and all `kodecs` Rattle rewrites on `azure-arm` once `snek-v0.2.0` ships
+- [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) - unblocks `moq-auth-rattle` and Wave 1 `moq` graduations on `azure-arm` in parallel once `snek-v0.2.0` ships
+- [`kixel-ai/dotfiles#1750`](https://github.com/kixel-ai/dotfiles/issues/1750) - places `kixel-ai/rattle2` primarily on `azure-arm`
+- [Release `snek-v0.3.0` with macOS proving and universal LLVM backend fallback](/quest/m19/release-snek-v0-3-0.md)
