@@ -66,6 +66,30 @@ fn opaque_copy_alignment() {
     }
 }
 
+/// JavaScript has a handle of such a value, and no C gets its bytes.
+#[test]
+fn opaque_copy_alignment_in_javascript() {
+    let folder = std::path::Path::new("../rattle/waits");
+    let mut library = crate::read(folder, crate::Caller::JavaScript).unwrap();
+    // JavaScript refuses some of the crate's others, for borrows that they keep.
+    library
+        .api
+        .functions
+        .retain(|it| it.path == ["waits", "ticket"]);
+    assert_eq!(library.api.functions.len(), 1);
+    for it in &mut library.api.objects {
+        it.methods.clear();
+    }
+    let mut names = crate::rattle::names::Names::default();
+    names.add("waits", folder).unwrap();
+    let files = crate::native::crossing(&library, &names).unwrap();
+    let raw = files.iter().find(|it| it.0 == "waits_node_raw/src/lib.rt");
+    let raw = &raw.unwrap().1;
+    assert!(raw.contains("(waits::gate::Ticket)"), "{raw}");
+    crate::native::node(&library).unwrap();
+    crate::native::react::files(&library).unwrap();
+}
+
 #[test]
 fn a_struct_without_fields() {
     let mut empty = opaque("Empty", "copy");

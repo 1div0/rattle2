@@ -1,0 +1,1 @@
+deps = ["ffi_runtime", "history", "napi_raw"]

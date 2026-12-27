@@ -61,6 +61,8 @@ in
         ../rattle/interpret.sh
         ../rattle/lines
         ../rattle/mirtext
+        ../rattle/napi_raw
+        ../rattle/napi_values
         ../rattle/print.sh
         ../rattle/record
         ../rattle/sha256

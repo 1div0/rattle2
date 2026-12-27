@@ -1,18 +1,19 @@
 # Other languages without rust2
 
-<!-- proven: waits lent kept moq_wire_c rattle2_moq_c sessions_c slab_c kept_c boundary_c lent_c boundary_py moq_wire_py rattle2_moq_py slab_py waits_py cpython_cases -->
+<!-- proven: waits lent kept moq_wire_c rattle2_moq_c sessions_c slab_c kept_c boundary_c lent_c boundary_py moq_wire_py rattle2_moq_py slab_py waits_py moq_wire_node slab_node cpython_cases -->
 | Claim | How we know |
 |---|---|
-| [`snek ffi`](#other-languages-without-rust2) gives C, C++, [Go](#go) and [Python](#python) the functions of a proven crate, and says which of them [never wait](#leaf-calls) | **Tested** against Rattle's interpreter, [in detail](#other-languages-without-rust2) |
+| [`snek ffi`](#other-languages-without-rust2) gives C, C++, [Go](#go), [Python](#python), [Node and React Native](#node-and-react-native) the functions of a proven crate, and says which of them [never wait](#leaf-calls) | **Tested** against Rattle's interpreter, [in detail](#other-languages-without-rust2) |
 | The binding test programs [`waits`](../rattle/waits) and [`lent`](../rattle/lent) never panic except for [`Tally::add` and `sum_after`](../rattle/lent/src/cases.rt) in `lent`, which call a callback that may panic | **Proven** by Rattle, about the MIR |
 | [`kept`](../rattle/kept), the binding test program for a value that borrows another, never panics | **Proven** by Rattle, about the MIR |
 | The C entry points in [`moq_wire_c`](../rattle/moq_wire_c), [`rattle2_moq_c`](../rattle/rattle2_moq_c), [`sessions_c`](../rattle/sessions_c), [`slab_c`](../rattle/slab_c), [`kept_c`](../rattle/kept_c) keep the underlying functions’ `requires` and add no panics | **Proven** by Rattle, about the MIR |
 | The C entry points in [`boundary_c`](../rattle/boundary_c), [`lent_c`](../rattle/lent_c) keep the underlying functions’ `requires` and add no panics | **Proven** by Rattle, about the MIR assuming the foreign contracts of [boundary_c](../rattle/boundary_c/imports.axioms), [lent_c](../rattle/lent_c/imports.axioms) |
 | The Python entry points in [`boundary_py`](../rattle/boundary_py), [`moq_wire_py`](../rattle/moq_wire_py), [`rattle2_moq_py`](../rattle/rattle2_moq_py), [`slab_py`](../rattle/slab_py), [`waits_py`](../rattle/waits_py) keep the underlying functions’ `requires` and stay in bounds | **Proven** by Rattle, about the MIR assuming the foreign contracts of [boundary_py](../rattle/boundary_py/imports.axioms), [moq_wire_py](../rattle/moq_wire_py/imports.axioms), [rattle2_moq_py](../rattle/rattle2_moq_py/imports.axioms), [slab_py](../rattle/slab_py/imports.axioms), [waits_py](../rattle/waits_py/imports.axioms) |
+| The Node-API entry points in [`moq_wire_node`](../rattle/moq_wire_node), [`slab_node`](../rattle/slab_node), which Node, Bun, Deno and React Native call, keep the underlying functions’ `requires`, stay in bounds and never overflow | **Proven** by Rattle, about the MIR assuming the 18 foreign contracts about Node-API of [moq_wire_node](../rattle/moq_wire_node/imports.axioms), [slab_node](../rattle/slab_node/imports.axioms) |
 | The hand-written CPython extension [`cpython_cases`](../rattle/cpython_cases) meets its Rattle contracts | **Proven** by Rattle, about the MIR assuming the foreign contracts of [cpython_cases](../rattle/cpython_cases/imports.axioms) |
 <!-- /proven -->
 
-`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift) or the [Python](#python) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go and Python. Its TypeScript stays on rust2 until [its quest](../quest/m13/README.md).
+`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift), the [Python](#python) or the [JavaScript](#node-and-react-native) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go and Python. Its TypeScript is rust2's, as Node's binding [refuses two of its functions](#node-and-react-native).
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
@@ -91,7 +92,7 @@ slab::Bytes copy = chunk.clone();
 **What it refuses, by name**, and the whole crate with it:
 
 - a type that isn't `Send`
-- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python calls Rattle directly, so it can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
+- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python, Node and React Native call Rattle directly, so they can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
 - a result that borrows from more than one value, from one that the call takes, or from a plain one
 - a result that borrows what borrows itself or isn't `Sync`, and a `&mut` in a result of anything but bytes
 - a type that keeps a borrow, inside another type, optional, or of what it got as a `&mut`. Its fields may have one slice that it borrows
@@ -302,6 +303,76 @@ cache.push(group, slab.Bytes.view(b"next"))  # ends the borrow: each later use o
 | Authorize a path | | | 1,399 ns | 908 ns | 915 ns | 1,566 ns | 976 ns |
 
 These are medians of nine rounds of CPU time on a shared and busy host, with CPython 3.15, so only compare them with each other. Python uses the shared handle lock. The [fast path for reads](../rattle/ffi_runtime/README.md#who-may-use-a-handle) applies to C-family callers.
+
+## Node and React Native
+
+`--lang node` writes a Node-API addon as Rattle, which Node, Bun and Deno load, and `--lang react-native` the package of a TurboModule over **the same Rattle**. Both have [the API of `snek js`](mir2wasmgc.md#straight-to-webassembly-gc), so a program goes from WebAssembly to native code by its import.
+
+```bash
+rattle/snek.sh ffi slab --lang node,react-native # both packages, and the Rattle addon in rattle/slab_node and rattle/slab_node_raw
+just mir slab_node                                 # prove it. Git has the result, so no later step needs Rattle
+to=.tmp/ffi/slab
+nix develop .#llvm --command bash -c "
+rattle/snek.sh c slab_node --name slab --node --out $to/node
+rattle/snek.sh c slab_node --name slab --react-native --target android-arm64 --target android-x64 --out $to/react-native/libs
+rattle/snek.sh c slab_node --name slab --react-native --target ios-arm64 --target ios-simulator-arm64 --out $to/react-native/libs/slab.xcframework"
+```
+
+```ts
+import { load } from "slab"; // or the package of `snek js`, or the one for React Native
+const api = await load();
+const { Cache } = api.slab;
+using cache = Cache.new(65536, 64, 1n << 20n); // dropped at the end of the block. A `u64` is a `bigint`, and a `u32` a `number`
+const track = api.types.Option_slab_cache_TrackId.split(Cache.open(cache)); // moves the fields out: a use of the `Option` now throws
+if (track.tag !== "Some") throw new Error("no room for a track");
+const group = api.types.Option_slab_arena_GroupId.split(Cache.begin(cache, track.fields._0));
+if (group.tag !== "Some") throw new Error("no room for a group");
+Cache.push(cache, api.duplicate(group.fields._0), api.view(frame)); // a `Uint8Array` where it lies. WebAssembly only has `api.copy`
+const chunk = api.types.Option_Slice_u8.split(Cache.chunk(cache, group.fields._0, 0)); // a borrow, and no copy
+if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // copies it to a `Uint8Array`
+```
+
+| Claim | How we know |
+|---|---|
+| The crate's MIR has what [its section](../README.md#what-is-proven-and-what-is-only-tested) says | **Proven** by Rattle |
+| A function that JavaScript calls uses the crate's only where its `requires` holds, stays in bounds and never overflows | **Proven** by Rattle about the MIR of [each addon](../rattle/slab_node), if [these 18 contracts](../rattle/slab_node/imports.axioms) hold. No contract says what a function gives back |
+| Who may use a value, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle) |
+| An engine keeps those 18 contracts | Assumed, from the documentation of Node-API. [`mir2llvm` writes](../mir2llvm/src/node.rs) their functions over its calls. For React Native, [one C++ file](../snek-ffi/src/native/react/cpp/snek_jsi.hpp), the same for every crate, has those calls over JSI |
+| Each function of `slab` and `moq_wire` does what Rattle's interpreter does: 506 calls, and 1,164 cases of their test functions | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) through the public API in Node 24, Bun, Deno, and Hermes with that C++ file, on Linux and a Mac. AddressSanitizer checks both libraries in Node and Hermes, and in Hermes also finds what is left at the end. It fails if nothing calls a function |
+| The same holds in an app of React Native 0.88.1 | **Tested once**, on 2026-12-26 by `just snek-ffi-app`, with a release build in an Android 36 emulator with pages of 16 KiB (x86-64) and in an iOS 27.2 simulator (ARM64). Nothing ran on a phone, and the gate runs neither |
+| One program compiles against the packages for Node, React Native and the web, and answers the same | **Tested** there, by `tsc --strict` on [`consumer.ts`](../snek-ffi/javascript/consumer.ts) |
+| No number is rounded, and a handle that moved, was freed, or is of another type, library or thread is refused | **Tested** there too, by [`misuse.mjs`](../snek-ffi/javascript/misuse.mjs), with `u64`s up to 2^64 - 1, and forged handles below the API |
+
+- **Numbers:** 64 and 128 bits are `bigint`s, and at most 32 bits `number`s. A result of at most 32 unsigned bits has the type `U53`. [No larger one does yet](../quest/m14/wasmgc-subtype-enums.md), also where a type says that it is at most 2^53 - 1. Any other argument throws, and none is converted.
+- **Each conversion is a call.** `view` lends JavaScript's bytes, `Vec_u8.make` and `String.make` copy to values of Rattle's, and `bytes` and `split` copy back.
+- **`[Symbol.dispose]()` drops a value**, also at the end of a `using`, and does nothing the second time. A value that the engine collects is dropped too. React Native does that at the next call, or when the runtime ends, since Hermes may collect on another thread.
+- **A handle belongs to one `load`.** A worker loads the library itself. React Native's module refuses every thread but the one that installed it, so it can't be called where React Native runs JavaScript on the UI thread.
+- **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
+- **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `rattle2-moq` have, and [a value that borrows another](#other-languages-without-rust2), which C, C++, Go, Swift and Python have. The package for Node has no `package.json` until [the packager](../quest/m13/ffi-release.md) writes one.
+
+**It copies a payload less than rust2's binding, and each call takes longer:** 2 times as long to copy a frame out, 4 to 10 times with a datagram, and up to 24 times to read a small message. rust2 makes a whole message into an object in one call. Here a message stays Rattle's, and each step into it is a call and mostly a handle, which `split` spells out. `just snek-ffi-javascript-measure` makes the same calls through both, in turn and in one process. Each starts from JavaScript's own values and looks at all that it gets:
+
+| With a payload of 1,200 bytes | Copies of it | By rust2 | `snek ffi` | rust2 | WebAssembly by `snek js` |
+|---|---:|---:|---:|---:|---:|
+| Call a method that gives a number | | | 141 ns | 25 ns | 703 ns |
+| Read a `GROUP` | | | 3.0 µs | 0.12 µs | 3.8 µs |
+| Write one | | | 4.0 µs | 0.66 µs | 4.1 µs |
+| Read one, and write it | | | 5.9 µs | 0.97 µs | 6.4 µs |
+| Read a datagram | 2 | 3 | 6.2 µs | 0.59 µs | 101 µs |
+| Write a datagram | 3 | 4 | 3.9 µs | 1.1 µs | 196 µs |
+| Read one, and write it again | 3 | 7 | 7.3 µs | 1.6 µs | 94 µs |
+| Put a frame in the cache | 1 | 2 | 420 ns | 125 ns | 3,731 ns |
+| Get one, copied | 1 | 2 | 2.5 µs | 1.1 µs | 86 µs |
+| Make a cache, and drop it | | | 640 ns | 100 ns | 609 ns |
+
+These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's lists of bytes cross one byte at a time.
+
+| Bytes of the addon for x86-64 Linux | `snek ffi` | rust2 |
+|---|---:|---:|
+| `slab` | 112,584 | 466,016 |
+| `moq_wire` | 1,513,768 | 875,872 |
+
+The static libraries for React Native have the same functions: 1.55 MB for `moq_wire` on ARM64 Android, and 1.64 MB on iOS.
 
 ## Leaf calls
 

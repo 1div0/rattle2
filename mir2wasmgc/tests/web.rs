@@ -236,7 +236,16 @@ fn lent_element_stride_checks_and_counts() {
 
 #[test]
 fn lent_stride_widths() {
-    for seen in everywhere("web.mjs", &json!({"widths":true}).to_string()) {
+    // The binding over a module that the test writes, with what it imports.
+    let folder = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("index.mjs", include_str!("../web.mjs")),
+        ("shared.mjs", snek_ffi::typescript::SHARED),
+    ] {
+        std::fs::write(folder.path().join(name), text).unwrap();
+    }
+    let given = json!({"widths":folder.path()});
+    for seen in everywhere("web.mjs", &given.to_string()) {
         assert_eq!(seen, true);
     }
 }
