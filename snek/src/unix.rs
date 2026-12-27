@@ -49,7 +49,6 @@ pub fn kill_process_group(pgid: i32, signal: Signal) -> io::Result<()> {
 }
 
 /// Send a signal to one process. Signal 0 checks whether it still exists.
-#[cfg(test)]
 pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
     // SAFETY: `kill` accepts any process id and signal number. No Rust references cross the FFI boundary.
     let result = unsafe { libc::kill(pid, signal.as_raw()) };

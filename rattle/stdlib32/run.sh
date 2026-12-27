@@ -64,6 +64,9 @@ results() {
 cp -r "$RATTLE_CACHE/src" "$work/source"
 # The source tree is shared read-only. Each patched checkout is mutable.
 chmod -R u+rwX "$work/source"
+# `try` also copies logic out of the frozen stdlib. Make the whole work tree
+# writable before the EXIT trap removes those private copies.
+trap 'chmod -R u+rwX "$work" 2>/dev/null || :; rm -rf "$work"' EXIT
 rm -rf "$work/source/rattle/build"
 
 # Two compilers: one that prints a census, and one whose `usize` has 32 bits. They can share the image, which has AnTT.

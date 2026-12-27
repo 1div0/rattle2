@@ -132,6 +132,41 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn inherited_group_timeout_kills_the_child() -> Result<()> {
+    const OWNER: &str = "SNEK_TEST_INHERITED_TIMEOUT";
+    if std::env::var_os(OWNER).is_some() {
+        process::inherit_process_group();
+        let root = tempfile::tempdir()?;
+        let sealed = Sealed {
+            stdlib: root.path().join("stdlib"),
+            checkout: root.path().join("checkout"),
+            commit: String::new(),
+            work_root: root.path().to_owned(),
+            code: CODE,
+        };
+        fs::create_dir(&sealed.stdlib)?;
+        fs::create_dir(&sealed.checkout)?;
+        let work = sealed.stage(Vec::new(), None, false)?;
+        let fifo = std::ffi::CString::new(work.path("tmp/hold").as_os_str().as_encoded_bytes())?;
+        // SAFETY: the path is NUL-terminated and valid for the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let mut cmd = work.command("/bin/sh");
+        cmd.args(["-c", "read line < tmp/hold"]);
+        let result =
+            process::test_output_with_limit(&mut cmd, std::time::Duration::from_millis(100))?;
+        assert_eq!(result.status.code(), Some(124));
+        return Ok(());
+    }
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("inherited_group_timeout_kills_the_child")
+        .env(OWNER, "1")
+        .spawn()?;
+    assert_eq!(child.wait()?.code(), Some(0));
+    Ok(())
+}
+
 #[test]
 fn expected_panics_match_only_the_reported_message() {
     let log = b"panicked: earlier\npanicked at src/lib.rt:4:6:\nlast panicked: later\n";
@@ -181,5 +216,34 @@ fn only_the_committed_axioms_pass() -> Result<()> {
     );
     assert!(text.contains("rests on other axioms"));
     assert!(text.contains("< axiom a::f"));
+    fs::write(
+        work.path("tmp/listed"),
+        "head\n\naxiom b::g\n    pub fn g();\n",
+    )?;
+    text.clear();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        1
+    );
+    assert!(text.contains("> axiom b::g"));
+    fs::remove_file(work.path("tmp/committed"))?;
+    fs::write(
+        work.path("tmp/listed"),
+        "head\n\naxiom a::f\n    pub fn f();\n",
+    )?;
+    text.clear();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        1
+    );
+    assert!(text.contains("> axiom a::f"));
     Ok(())
 }

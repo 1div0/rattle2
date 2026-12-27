@@ -11,7 +11,9 @@ use std::{
     thread,
 };
 
-static ACTIVE: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+// The normal worker gives each child its own process group. A native runner
+// already owns the group, so its children are tracked by PID instead.
+static ACTIVE: Mutex<BTreeSet<(i32, bool)>> = Mutex::new(BTreeSet::new());
 static INHERIT_GROUP: AtomicBool = AtomicBool::new(false);
 
 /// Native `snek_runner` already put this worker in the runner's process group.
@@ -30,8 +32,12 @@ fn watch() -> Result<()> {
             thread::spawn(move || {
                 if let Some(signal) = signals.forever().next() {
                     let groups = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
-                    for &id in groups.iter() {
-                        let _ = kill_process_group(id, Signal::KILL);
+                    for &(id, inherited) in groups.iter() {
+                        let _ = if inherited {
+                            crate::unix::kill_process(id, Signal::KILL)
+                        } else {
+                            kill_process_group(id, Signal::KILL)
+                        };
                     }
                     std::process::exit(128_i32.saturating_add(signal));
                 }
@@ -43,13 +49,22 @@ fn watch() -> Result<()> {
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-pub struct Group(i32);
+pub struct Group {
+    id: i32,
+    inherited: bool,
+}
 impl Drop for Group {
     fn drop(&mut self) {
         let mut groups = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
         #[cfg(unix)]
-        let _ = kill_process_group(self.0, Signal::KILL);
-        groups.remove(&self.0);
+        let _ = if self.inherited {
+            // The native runner owns the inherited group. Killing it here
+            // would also kill the worker and runner, so stop this child only.
+            crate::unix::kill_process(self.id, Signal::KILL)
+        } else {
+            kill_process_group(self.id, Signal::KILL)
+        };
+        groups.remove(&(self.id, self.inherited));
     }
 }
 
@@ -72,7 +87,8 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     {
         use std::os::unix::process::CommandExt;
         watch()?;
-        if !INHERIT_GROUP.load(Ordering::Acquire) {
+        let inherited = INHERIT_GROUP.load(Ordering::Acquire);
+        if !inherited {
             cmd.process_group(0);
         }
         {
@@ -93,8 +109,12 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
         .spawn()
         .with_context(|| format!("can't start {:?}", cmd.get_program()))?;
     let id = i32::try_from(child.id())?;
-    groups.insert(id);
-    Ok((child, Group(id)))
+    #[cfg(unix)]
+    let inherited = INHERIT_GROUP.load(Ordering::Acquire);
+    #[cfg(not(unix))]
+    let inherited = false;
+    groups.insert((id, inherited));
+    Ok((child, Group { id, inherited }))
 }
 
 pub fn output(cmd: &mut Command) -> Result<Output> {
@@ -104,6 +124,14 @@ pub fn output(cmd: &mut Command) -> Result<Output> {
 /// Preserve the pinned harness's per-test deadline (bazel/run_tests.sh).
 pub fn test_output(cmd: &mut Command) -> Result<Output> {
     capture(cmd, Some(std::time::Duration::from_secs(60)))
+}
+
+#[cfg(test)]
+pub(super) fn test_output_with_limit(
+    cmd: &mut Command,
+    limit: std::time::Duration,
+) -> Result<Output> {
+    capture(cmd, Some(limit))
 }
 
 fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Output> {
@@ -123,9 +151,10 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
             match receive.recv_timeout(limit) {
                 Ok(status) => status,
                 Err(_) => {
-                    // Dropping the group below kills the child and all of its
-                    // descendants. Keep a status so callers can report which
-                    // test timed out instead of losing the accumulated report.
+                    // Dropping the guard below kills the child. It also kills
+                    // descendants for an owned group, while an inherited child
+                    // relies on its parent-death signal. Keep a status so
+                    // callers can report which test timed out.
                     #[cfg(unix)]
                     {
                         use std::os::unix::process::ExitStatusExt;
