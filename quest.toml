@@ -176,6 +176,7 @@ paths = [
   "mir2wasmgc/tests/consumer.mts",
   "mir2llvm/src/*.c",
   "mir2llvm/tests/*.mir",
+  "mir2llvm/tests/kit/bits_main.in",
   "mir2llvm/tests/programs/**",
   "mir2llvm/tests/small.*",
   "mir2llvm/tests/stops.*",
@@ -231,6 +232,8 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "mir2llvm/src/**",
+  "mir2llvm/tests/bits.mir",
+  "mir2llvm/tests/kit/bits_main.in",
   # Which a test of `rattle-ir` reads.
   "mir2llvm/tests/shims/example.json",
   "mir2rs/**",
@@ -793,6 +796,8 @@ paths = [
   "rattle/moq_wire/snek.toml",
   "rattle/varint/mir/**",
   "rattle/varint/snek.toml",
+  "rattle/wire_simd/mir/**",
+  "rattle/wire_simd/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]

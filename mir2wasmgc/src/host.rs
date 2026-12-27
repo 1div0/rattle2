@@ -10,7 +10,7 @@ use crate::ir::{Expr, Function, Statement, Val, reference};
 use crate::memory::{Code, Lead, Place};
 use crate::module::Export;
 use crate::shape::{At, Leaf, Shape, ShapeId, Unit};
-use rattle_ir::interface::Interface;
+use rattle_ir::interface::{Interface, MUT_SLICE, SLICE, STR};
 use rattle_ir::surface::Surface;
 use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
@@ -209,13 +209,17 @@ impl Shared {
 
 /// The numbers that a parameter lends, if it is just a slice of some, and whether the function can change them.
 pub fn lent(emitter: &mut Emitter, ty: Id) -> Result<Option<(Id, bool)>> {
-    if let Type::Named(path, arguments) = emitter.types.get(ty)
-        && let ("core::slice::RefSlice" | "core::slice::MutSlice", Some(&element)) =
-            (path.as_str(), arguments.first())
-    {
-        let is_changed = path == "core::slice::MutSlice";
-        let is_number = Leaf::of(emitter.types.get(element)).is_some();
-        return Ok(is_number.then_some((element, is_changed)));
+    let Type::Named(path, arguments) = emitter.types.get(ty) else {
+        return Ok(None);
+    };
+    match (path.as_str(), arguments.as_slice()) {
+        (SLICE | MUT_SLICE, [element]) => {
+            let is_number = Leaf::of(emitter.types.get(*element)).is_some();
+            return Ok(is_number.then_some((*element, path == MUT_SLICE)));
+        }
+        // Only &str lends its inner slice. Other wrappers cross as handles.
+        (STR, []) => {}
+        _ => return Ok(None),
     }
     let form = emitter.form(ty)?;
     let [fields] = &form.fields[..] else {
@@ -325,6 +329,18 @@ impl Entry {
                 continue;
             };
             let (start, length) = (own[0].clone(), own[1].clone());
+            let lead = emitter.lead(vars[0])?;
+            let stride = match lead {
+                Lead::Linear(leaf) => Some(crate::memory::size(leaf)),
+                Lead::Elements(_) if emitter.is_hybrid => {
+                    let element = element(emitter, vars[0])?;
+                    match emitter.shapes.info(element).shape {
+                        Shape::Leaf(leaf) => Some(crate::memory::size(leaf)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             let is_long = match emitter.is_hybrid {
                 true => Expr::op(I::I32LtS, [length.clone(), Expr::I32(0)]),
                 false => {
@@ -333,7 +349,16 @@ impl Entry {
                 }
             };
             checks.push(Statement::If(is_long, vec![Statement::Unreachable], vec![]));
-            let pointer = match (emitter.lead(vars[0])?, emitter.is_hybrid) {
+            if let Some(stride) = stride {
+                let most = (i32::MAX as u32 / stride) as i32;
+                let too_many = Expr::op(I::I32GtU, [length.clone(), Expr::I32(most)]);
+                checks.push(Statement::If(
+                    too_many,
+                    vec![Statement::Unreachable],
+                    vec![],
+                ));
+            }
+            let pointer = match (lead, emitter.is_hybrid) {
                 (Lead::Linear(_), _) => vec![start],
                 (Lead::Elements(_), false) => vec![start, Expr::I32(0)],
                 (Lead::Elements(array), true) => {

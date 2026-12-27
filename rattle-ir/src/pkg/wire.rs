@@ -175,6 +175,8 @@ pub enum Vector<'a> {
     Fold(&'a str, Operand<'a>, Operand<'a>),
     Shuffle(Operand<'a>, Operand<'a>, Vec<usize>),
     Swizzle(Operand<'a>, Operand<'a>),
+    Sha256Rounds(Operand<'a>, Operand<'a>),
+    Sha256Schedule(Operand<'a>),
     /// One that no translator has a rule for.
     Other(&'a str),
 }

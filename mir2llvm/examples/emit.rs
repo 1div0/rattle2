@@ -4,6 +4,8 @@
 //!
 //! `--simd-report` writes each vector operation that goes lane by lane to standard error.
 //!
+//! For a Linux process use --hosted CRATE::main --mir PROGRAM.json with the output of mirtext program.
+//!
 //! For `bench/bench.py`, `--mir FILE` is the MIR instead, `--rust FOLDER` writes `mir2rs`'s files in place of ours, and
 //! `--package FOLDER` writes `bench.rs` and the Rust that calls our object, and prints what that has to export.
 
@@ -17,7 +19,7 @@ use std::path::{Path, PathBuf};
 fn main() -> Result<(), String> {
     let mut options = Options::default();
     let mut exports = Vec::new();
-    let (mut folder, mut mir, mut rust, mut package) = (None, None, None, None);
+    let (mut folder, mut mir, mut rust, mut package, mut hosted) = (None, None, None, None, None);
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or(format!("{argument} needs a value"));
@@ -43,12 +45,24 @@ fn main() -> Result<(), String> {
             "--checked" => options.is_checked = true,
             "--debug" => options.has_debug = true,
             "--asan" => options.is_sanitized = true,
+            "--hosted" => hosted = Some(value()?),
             "--export" => exports.push(value()?),
             "--mir" => mir = Some(value()?),
             "--rust" => rust = Some(PathBuf::from(value()?)),
             "--package" => package = Some(PathBuf::from(value()?)),
             _ => folder = Some(argument),
         }
+    }
+    if let Some(entry) = hosted {
+        if !exports.is_empty() || folder.is_some() || rust.is_some() || package.is_some() {
+            return Err("--hosted takes a program from --mir without library exports".into());
+        }
+        let path = mir.as_ref().ok_or("--hosted needs --mir PROGRAM.json")?;
+        let bytes = std::fs::read(path).map_err(|it| format!("{path}: {it}"))?;
+        let program = rattle_ir::pkg::program(&bytes)?;
+        let module = mir2llvm::hosted::translate(&program, &entry, &options)?;
+        print!("{}", module.text);
+        return Ok(());
     }
     let folder = folder.ok_or("which crate's folder?")?;
     let mut own = kit::Crate::read(Path::new(&folder))?;
