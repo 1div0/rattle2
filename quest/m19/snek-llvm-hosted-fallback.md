@@ -18,7 +18,7 @@ Implementation steps:
   - **Explicit LLVM toolchain contract:** check for required LLVM tools (`clang`, `opt`, `llc`, matching `mir2llvm/src/tools.rs`) ONLY when compiling a native executable via `mir2llvm` (NOT during ordinary proving/printing when prebuilt `rattle`/`mirtext`/`interpret`/`lines` in the `stdlib` bundle match current helper source hashes!). If `clang`/`opt`/`llc` are absent or incompatible on a standalone non-Nix machine, refuse loudly with an actionable diagnostic naming the missing tool(s) and required LLVM version.
   - **Host-based selection:**
     - `x86_64-linux`: use Rattle's verified native x86-64 backend automatically (keep `mir2llvm` cross-checking inside `snek` tests).
-    - Non-x86-64 hosts supported by `mir2llvm` hosted mode (`aarch64-linux`, other 64-bit LE Linux, and `aarch64-darwin` once [`/quest/m19/mir2llvm-darwin-hosted-runtime.md`](/quest/m19/mir2llvm-darwin-hosted-runtime.md) lands): compile and run Rattle binaries automatically via `mir2llvm` hosted mode.
+    - Non-x86-64 hosts supported by `mir2llvm` hosted mode (`aarch64-linux`, other 64-bit LE Linux, and `aarch64-darwin`): compile and run Rattle binaries automatically via `mir2llvm` hosted mode.
     - Crates using native x86-64 `asm fn` or unsupported syscalls: refuse loudly naming the construct.
 - **Wire every `snek` executable-running path cleanly:**
   - **MIR printing (`rattle/print.sh:20` / Rust printing step from `snek-drop-bwrap-sandbox.md`):** on `x86_64-linux`, keep running `./$crate >/dev/null` against the already-built x86-64 ELF; on non-x86-64 hosts, skip that discarded smoke execution (since stdout is discarded and `calls.txt`/`cases.txt` via `interpret` already exercise the crate's functions!) so `snek prove --check` and `snek prove --write` on ARM64 Linux, macOS, and `release.yml` runners need zero local LLVM (`opt`/`llc`).
@@ -32,7 +32,6 @@ Implementation steps:
 
 - [Build native `aarch64-linux` `rattle`, `mirtext`, `interpret`, and `lines` via `mir2llvm` and verify MIR parity](/quest/m19/arm64-rattle-build-and-parity.md) - exercises the hosted CGU build path on `compiler/cli/rattle`
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md) - requires this builder for `snek test` and helper fallback on `aarch64-linux`
-- [Add Darwin (macOS) hosted runtime support to `mir2llvm`](/quest/m19/mir2llvm-darwin-hosted-runtime.md) - extends this builder to `aarch64-darwin`
 - [Enable native `aarch64-darwin` proving on macOS via `mir2llvm`](/quest/m19/macos-arm64-proving.md) - requires this builder on macOS
 - [Let the native runner decide by default](/quest/m12/snek-native-rattle.md) - benefits from non-x86-64 `snek_runner` builds
 
