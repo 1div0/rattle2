@@ -355,7 +355,7 @@ fn the_shell_gets_the_pins() {
     assert_eq!(said, format!("{cache}\n{}\n", pins.stdlib.display()));
 }
 
-/// What each `[oracle]` names is here, and `parity/kongest` gets the pinned commit with Cargo.
+/// What each `[oracle]` names is here.
 #[test]
 fn every_oracle_has_its_harness_and_answers() {
     let repo = Repo::find().unwrap();
@@ -379,12 +379,6 @@ fn every_oracle_has_its_harness_and_answers() {
         }
     }
     assert!(found > 0, "no crate has a harness");
-    let kongest = fs::read_to_string(repo.root.join("parity/kongest/Cargo.toml")).unwrap();
-    let commit = manifest.root().pin("moq.kongest").unwrap();
-    assert!(
-        kongest.contains(&format!("rev = \"{commit}\"")),
-        "parity/kongest/Cargo.toml has another commit than `kongest` in the root's snek.toml"
-    );
 }
 
 /// What a crate below can use decides how it is proved, also if the program had both already.

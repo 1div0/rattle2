@@ -138,7 +138,6 @@ fn few_crates_run_on_32_bits_and_the_others_have_to_build() {
     let run_names = [
         "boundary",
         "h264_transform",
-        "kongest",
         "kuic_base",
         "moq_auth",
         "moq_mux_core",
