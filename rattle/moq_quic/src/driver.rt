@@ -537,7 +537,7 @@ impl Driver {
             self.accepts[kind(is_bidi)] = false;
             return;
         };
-        let priority = urgency(ANSWER, 0);
+        let priority = urgency(ANSWER, ORDERS - 1);
         if !self.links.insert_theirs(stream, is_bidi, priority) {
             self.fault();
             return;
