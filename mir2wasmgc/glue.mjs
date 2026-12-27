@@ -1,4 +1,4 @@
-/** Lends bytes to a hybrid module: puts them in its linear memory, where they stay until `end`. */
+/** Lends bytes to a module: puts them in its linear memory, where they stay until `end`. */
 export class Lender {
 	constructor({ memory, heap }) {
 		this.memory = memory;
