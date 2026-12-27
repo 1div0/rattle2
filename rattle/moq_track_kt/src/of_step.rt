@@ -20,3 +20,4 @@ pub unsafe fn moq_track_Step_eq(c_self: moq_track_Step, c_other: moq_track_Step)
     let given = &own == &a0;
     given
 }
+

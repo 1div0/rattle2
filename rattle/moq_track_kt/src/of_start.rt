@@ -20,3 +20,4 @@ pub unsafe fn moq_track_Start_eq(c_self: moq_track_Start, c_other: moq_track_Sta
     let given = &own == &a0;
     given
 }
+

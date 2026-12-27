@@ -20,3 +20,4 @@ pub unsafe fn moq_track_Newest_eq(c_self: moq_track_Newest, c_other: moq_track_N
     let given = &own == &a0;
     given
 }
+

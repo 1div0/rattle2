@@ -28,3 +28,4 @@ pub unsafe fn moq_track_Session_hash(c_self: moq_track::edge::Session) -> u64
     let given = std::hash::hash_one(&own);
     given
 }
+
