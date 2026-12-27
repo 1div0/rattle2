@@ -66,6 +66,8 @@ impl Look {
             runner.store,
             runner.sandbox,
             runner.folders,
+            #[cfg(feature = "llvm")]
+            None,
         );
         if checksum(body, session, &told.history).is_some_and(|it| it.as_bytes() == seal) {
             let _ =

@@ -39,9 +39,19 @@ pub fn translate_units(
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>> {
-    let request = Request::default();
-    let options = check(&request, options)?;
-    crate::units::emit_program(Types::new(program), &request, &options, count, Some(main))
+    translate_units_with_request(program, main, options, count, &Request::default())
+}
+
+/// The same hosted translation with explicit interface and foreign-function metadata.
+pub fn translate_units_with_request(
+    program: &Program,
+    main: &str,
+    options: &Options,
+    count: NonZeroUsize,
+    request: &Request,
+) -> Result<Vec<Module>> {
+    let options = check(request, options)?;
+    crate::units::emit_program(Types::new(program), request, &options, count, Some(main))
 }
 
 // The scalar operands of the pinned library's raw Linux calls. The trailing path sizes belong to Rattle's contracts.
@@ -59,6 +69,7 @@ const CALLS: &[(&str, &[Scalar])] = &[
     ("nanosleep", &[POINTER, POINTER]),
     ("newfstatat", &[U32, POINTER, POINTER, U32, U64]),
     ("openat", &[U32, POINTER, U32, U32, U64]),
+    ("pipe2", &[POINTER, U32]),
     ("pread64", &[U32, POINTER, U64, U64]),
     ("pwrite64", &[U32, POINTER, U64, U64]),
     ("read", &[U32, POINTER, U64]),
@@ -79,6 +90,9 @@ impl Body<'_, '_> {
         registers: &[&str],
         scalars: &[Scalar],
     ) -> Result<String> {
+        if name == "pipe2" && self.code.options.target == Target::MacArm64 {
+            return Err("no translation for the system call `pipe2` on macOS".into());
+        }
         let Some((_, expected)) = CALLS.iter().find(|(it, _)| *it == name) else {
             return Err(format!("no translation for the system call `{name}`"));
         };

@@ -19,6 +19,10 @@ repo=$(realpath "$(dirname "$0")/..")
 core=(prove check status explain fetch upload lookup list pins toolchain cache)
 if [ "$#" -gt 0 ] && [[ " ${core[*]} " == *" ${1} "* ]]; then
 	target_dir="${CARGO_TARGET_DIR:-$repo/.tmp/targets}/snek-core"
-	exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features --target-dir "$target_dir" -- "$@"
+	features=()
+	if [ "$(uname -m)" != x86_64 ]; then
+		features=(--features llvm)
+	fi
+	exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features "${features[@]}" --target-dir "$target_dir" -- "$@"
 fi
 exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek -- "$@"

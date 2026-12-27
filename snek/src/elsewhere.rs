@@ -39,7 +39,9 @@ pub fn status(chosen: &Chosen, target: Option<Target>) -> Result<()> {
             println!("{it}");
         }
     }
-    println!("Rattle runs only on x86-64 Linux, so nothing can be proven here");
+    println!(
+        "this host cannot run Rattle or hosted mir2llvm programs, so nothing can be proven or tested here"
+    );
     Ok(())
 }
 

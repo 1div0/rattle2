@@ -427,6 +427,13 @@ long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t) {
 long mir2llvm_sys_nanosleep(const void *time, void *left) {
   return result(syscall(SYS_nanosleep, time, left));
 }
+long mir2llvm_sys_pipe2(void *fds, unsigned flags) {
+  // Rattle uses x86-64 O_DIRECT. Reject unknown bits before translating it,
+  // since the ARM64 value would be an invalid flag on x86-64. O_EXCL is O_NOTIFICATION_PIPE.
+  if (flags & ~(O_CLOEXEC | O_NONBLOCK | O_EXCL | 0040000u)) return -EINVAL;
+  if (flags & 0040000u) flags = (flags & ~0040000u) | O_DIRECT;
+  return result(syscall(SYS_pipe2, fds, flags));
+}
 long mir2llvm_sys_pread64(unsigned fd, void *buffer, size_t size, size_t offset) {
   return result(syscall(SYS_pread64, fd, buffer, size, offset));
 }

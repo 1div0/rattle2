@@ -105,6 +105,10 @@ pub struct Report {
     /// The geometric mean over all entries of what native costs, divided by what LLVM costs.
     #[serde(skip_serializing_if = "Option::is_none")]
     native_to_llvm: Option<f64>,
+    /// The executable backend used for the primary measurements.
+    backend: &'static str,
+    #[serde(skip)]
+    hosted: bool,
 }
 
 /// A program of this checkout that Rattle can build and count.
@@ -125,6 +129,8 @@ struct Other {
     program: Digest,
     /// Whether Rattle's compiler built it.
     is_native: bool,
+    /// Whether this is the selected base commit rather than an LLVM comparison.
+    is_base: bool,
     /// Which entries it has.
     has: Vec<bool>,
 }
@@ -169,6 +175,7 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
             it.other = Some(Other {
                 program: compiled?,
                 is_native: false,
+                is_base: false,
                 has: vec![true; it.entries.len()],
             });
         }
@@ -185,7 +192,14 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
         Some(_) => Unit::Instructions,
         None => Unit::CpuNanoseconds,
     };
-    report(unit, base, &programs, &measured)
+    let mut report = report(unit, base, &programs, &measured)?;
+    report.hosted = host.uses_hosted();
+    report.backend = if host.uses_hosted() {
+        "mir2llvm"
+    } else {
+        "rattle-native"
+    };
+    Ok(report)
 }
 
 /// The function that the driver adds to the crate in this folder.
@@ -231,7 +245,11 @@ struct Built {
 
 /// Compiles each program with our `main`, and gives the MIR of what that runs too.
 fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
-    let (mut known, mut plan, mut names) = (BTreeMap::new(), Plan::new(), BTreeMap::new());
+    let (mut known, mut plan, mut names) = (
+        BTreeMap::new(),
+        Plan::new().for_hosted(host.uses_hosted()),
+        BTreeMap::new(),
+    );
     for (folder, entries) in wanted {
         let mut crates = host.read(&host.chain(folder)?, &mut known)?;
         names.extend(
@@ -249,8 +267,19 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
             .with_context(|| format!("can't measure {}", host.repo.path(folder)))?;
         *main = host.store.add_bytes(source.as_bytes())?;
         let mut add = |mode| plan.add(&crates, &mode, &host.logic, &host.tools, None);
-        add(Mode::Unproved)?;
-        if has_mir {
+        if host.uses_hosted() {
+            // The benchmark driver is intentionally unproved. Entry printing preserves that
+            // MIR and feeds it to the hosted builder without asking Rattle to prove arithmetic
+            // in the generated loop.
+            add(Mode::Entry {
+                // The hosted runtime invokes a zero-argument `main`; it reads the benchmark
+                // arguments through `std::env`, just like the native driver.
+                path: format!("{}::main", name_of(folder)),
+            })?;
+        } else {
+            add(Mode::Unproved)?;
+        }
+        if has_mir && !host.uses_hosted() {
             add(Mode::Entry {
                 path: entry(folder),
             })?;
@@ -259,7 +288,11 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
     let made = go(host, &plan, drive::JOBS, &names)?;
     let find = |folder: &str, kind: Kind| {
         let is_it = |it: &(StepId, &snek::plan::Step)| {
-            it.1.kind == kind && it.1.crate_name == name_of(folder)
+            it.1.kind == kind
+                && it.1.crate_name == name_of(folder)
+                && (!host.uses_hosted()
+                    || kind != Kind::Build
+                    || it.1.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD))
         };
         let step = plan.steps().find(is_it)?.0;
         made.get(&step)?.values().next().copied()
@@ -302,7 +335,8 @@ fn at_base(tree: &Tree, store: &Store, programs: &mut [Program]) -> Result<()> {
         let program = fs::read(host.store.file(built.native)?)?;
         it.other = Some(Other {
             program: store.add_bytes(&program)?,
-            is_native: true,
+            is_native: !host.uses_hosted(),
+            is_base: true,
             has: entries.iter().map(Option::is_some).collect(),
         });
     }
@@ -399,9 +433,9 @@ fn measure(
     programs: &[Program],
     valgrind: Option<&str>,
 ) -> Result<Vec<Vec<Measured>>> {
-    let (mut plan, mut asked) = (Plan::new(), Vec::new());
+    let (mut plan, mut asked) = (Plan::new().for_hosted(host.uses_hosted()), Vec::new());
     for it in programs {
-        let own = [(it.native, true)];
+        let own = [(it.native, !host.uses_hosted())];
         let other = it.other.iter().map(|it| (it.program, it.is_native));
         let of = |programs| Programs {
             crate_name: name_of(&it.folder).to_owned(),
@@ -468,7 +502,7 @@ fn report(
             let other = program.other.as_ref();
             let other = other
                 .filter(|it| it.has.get(index) == Some(&true))
-                .and_then(|it| Some((it.is_native, find(1)?)));
+                .and_then(|it| Some((it.is_base, it.is_native, find(1)?)));
             let mut entry = Entry {
                 path: path.clone(),
                 cost: own.cost,
@@ -476,11 +510,11 @@ fn report(
                 base_answers_differ: false,
             };
             match other {
-                Some((true, base)) => {
+                Some((true, _, base)) => {
                     entry.base = Some(base.cost);
                     entry.base_answers_differ = base.total != own.total;
                 }
-                Some((false, it)) => {
+                Some((false, _, it)) => {
                     ensure!(
                         it.total == own.total,
                         "LLVM's binary gives other answers for {path} than Rattle's"
@@ -508,6 +542,8 @@ fn report(
         rattle_native: Table { entries: native },
         native_to_llvm: native_to_llvm.transpose()?,
         snek_rs_rustc: (!llvm.is_empty()).then_some(Table { entries: llvm }),
+        hosted: false,
+        backend: "rattle-native",
     })
 }
 
@@ -530,7 +566,12 @@ impl Report {
     /// The tables for people, each with one compiler.
     pub fn text(&self) -> Result<String> {
         let mut text = String::new();
-        text.push_str(&self.table("Rattle-native", &self.rattle_native)?);
+        let title = if self.hosted {
+            "tested (mir2llvm)"
+        } else {
+            "Rattle-native"
+        };
+        text.push_str(&self.table(title, &self.rattle_native)?);
         if let (Some(llvm), Some(ratio)) = (&self.snek_rs_rustc, self.native_to_llvm) {
             write!(text, "\n{}", self.table("`snek rs` → `rustc`", llvm)?)?;
             writeln!(

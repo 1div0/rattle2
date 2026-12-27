@@ -124,7 +124,15 @@ static void io_checks(void) {
   memset(bytes, 0, sizeof bytes);
   assert(mir2llvm_sys_readv(fd, input, 2) == 8 && !memcmp(bytes, "aXYdefgh", 8));
   int pipe_fds[2];
+#ifdef __linux__
+  assert(mir2llvm_sys_pipe2(pipe_fds, 0200000) == -EINVAL);
+  assert(!mir2llvm_sys_pipe2(pipe_fds, O_CLOEXEC | 0040000));
+  assert(fcntl(pipe_fds[1], F_GETFL) & O_DIRECT);
+  assert(fcntl(pipe_fds[0], F_GETFD) & FD_CLOEXEC);
+  assert(fcntl(pipe_fds[1], F_GETFD) & FD_CLOEXEC);
+#else
   assert(!pipe(pipe_fds));
+#endif
   assert(write(pipe_fds[1], "pipe", 4) == 4);
   char pipe_first[4] = {0}, pipe_second[4] = {0};
   struct iovec pipe_input[] = {{.iov_base = pipe_first, .iov_len = 4},
