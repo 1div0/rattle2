@@ -45,7 +45,6 @@ in
         (lib.fileset.maybeMissing ../mir2rs-rt)
         ../rattle-ir
         ../rattle-lower
-        ../rattle-typed
         ../rattle/corpus/join
         ../rattle/cpython
         ../rattle/cpython_glue

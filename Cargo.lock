@@ -802,7 +802,6 @@ dependencies = [
  "mir2rs",
  "rattle-fixtures",
  "rattle-ir",
- "rattle-typed",
  "serde",
  "serde_json",
  "sha2",
@@ -1249,13 +1248,6 @@ name = "rattle-track"
 version = "0.0.0"
 dependencies = [
  "moq_track",
-]
-
-[[package]]
-name = "rattle-typed"
-version = "0.0.0"
-dependencies = [
- "rattle-ir",
 ]
 
 [[package]]

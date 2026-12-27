@@ -60,8 +60,8 @@ fn range(int: Int) -> (i64, i64) {
     }
 }
 
-/// The value of an integer constant from its bits, and its name.
-pub fn integer(int: Int, bits: u128) -> Result<(Expr, String)> {
+/// The Wasm bits of an integer constant and its value with the MIR signedness.
+pub fn integer(int: Int, bits: u128) -> Result<(Expr, i128)> {
     let width = int.bits();
     if width > 64 || bits >> width != 0 {
         return Err(format!("{bits} doesn't fit in `{}`", int.rust()));
@@ -71,11 +71,11 @@ pub fn integer(int: Int, bits: u128) -> Result<(Expr, String)> {
         true => ((bits as u64) << up) as i64 >> up,
         false => bits as u64 as i64,
     };
-    let text = match int.is_signed() {
-        true => value.to_string(),
-        false => (value as u64).to_string(),
+    let literal = match int.is_signed() {
+        true => i128::from(value),
+        false => bits as i128,
     };
-    Ok((number(width == 64, value), text))
+    Ok((number(width == 64, value), literal))
 }
 
 pub fn float_literal(format: Format, bits: u128) -> Result<Expr> {
