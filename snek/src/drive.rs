@@ -247,9 +247,15 @@ fn try_execute(
                 backend == hosted_llvm::BACKEND_DIGEST,
                 "hosted build was made by a different mir2llvm backend; rerun it"
             );
-            let level = match rest {
-                [] => 2,
-                [o3, whole] if o3 == "-O3" && whole == "--whole-program" => 3,
+            let (level, proven) = match rest {
+                [] => (2, true),
+                [unproved] if unproved == "--unproved" => (2, false),
+                [o3, whole] if o3 == "-O3" && whole == "--whole-program" => (3, true),
+                [o3, whole, unproved]
+                    if o3 == "-O3" && whole == "--whole-program" && unproved == "--unproved" =>
+                {
+                    (3, false)
+                }
                 _ => bail!("a hosted build has an unknown option"),
             };
             let hosted = hosted.context(
@@ -265,7 +271,8 @@ fn try_execute(
                 .next()
                 .context("a hosted build has no MIR package input")?;
             let package = fs::read(store.file(*package)?)?;
-            let executable = hosted.build(&package, entry, level, policy == Policy::Afresh)?;
+            let executable =
+                hosted.build(&package, entry, level, policy == Policy::Afresh, proven)?;
             let bytes = fs::read(executable)?;
             let digest = store.add_bytes(&bytes)?;
             let output = step

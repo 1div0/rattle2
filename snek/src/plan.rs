@@ -789,9 +789,14 @@ impl Plan {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
         if self.hosted && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. }) {
-            return Err(Error::Unsupported(
-                "hosted mir2llvm refuses foreign code and native images on this host".to_owned(),
-            ));
+            let detail = (name == "snek_runner")
+                .then_some(
+                    "; snek_runner uses foreign process syscalls unavailable to hosted mir2llvm",
+                )
+                .unwrap_or("");
+            return Err(Error::Unsupported(format!(
+                "hosted mir2llvm refuses foreign code and native images on this host{detail}"
+            )));
         }
         match mode {
             Mode::Tests if !last.has("src/lib.rt") => {
@@ -806,10 +811,8 @@ impl Plan {
                 return Err(Error::NotAProgram(last.folder.clone()));
             }
             Mode::Unproved if self.hosted => {
-                return Err(Error::Unsupported(
-                    "unproved hosted builds are unsupported on this host; use `snek prove` with an executable or a native host"
-                        .to_owned(),
-                ));
+                self.entry(&crates, last, &format!("{}::main", last.name()), tools);
+                return Ok(());
             }
             Mode::Unproved => {
                 self.build(&crates, last);
@@ -1256,7 +1259,14 @@ impl Plan {
         let step = self.push(draft.done(vec![printed.clone()]));
         if self.hosted {
             let executable = format!("/proofs/{}", last.name());
-            let command = words([HOSTED_BUILD, path, HOSTED_BACKEND_DIGEST]);
+            let command = words([
+                HOSTED_BUILD,
+                path,
+                HOSTED_BACKEND_DIGEST,
+                "-O3",
+                "--whole-program",
+                "--unproved",
+            ]);
             let hosted = self.push(Step {
                 kind: Kind::Build,
                 crate_name: last.name().to_owned(),
@@ -1620,7 +1630,6 @@ impl Plan {
                 tools.hosted_tooling.get("join"),
             ) {
                 let package_path = format!("/proofs/{name}.hosted.json");
-                let root = format!("/ours/{name}/src/main.rt");
                 let entry = format!("{name}::main");
                 let mut inputs: BTreeMap<_, From> = tools
                     .printing
@@ -1655,18 +1664,13 @@ impl Plan {
                         .iter()
                         .map(|(path, digest)| (path.clone(), From::File(*digest))),
                 );
+                let package_script = "cd /rattle/rattle && export=/tmp/compiler-export && \
+                    /rattle/rattle/bootstrap/export-compiler-mir.sh \"$export\" /stdlib/rattle && \
+                    python3 -I -c 'import sys; sys.path.insert(0, \"/ours\"); from pathlib import Path; from hosted import compiler; compiler.main(Path(\"/tmp/compiler-export\"), Path(\"/proofs\"), Path(\"/proofs/join\"), Path(\"/proofs/hosted_mir\"))'";
                 let package_step = self.push(Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
-                    command: words([
-                        "python3",
-                        "-I",
-                        "/ours/hosted/pack.py",
-                        name,
-                        &root,
-                        &entry,
-                        "os::thread_local::destroy_all",
-                    ]),
+                    command: words(["bash", "-euo", "pipefail", "-c", package_script]),
                     inputs,
                     outputs: vec![package_path.clone()],
                     has_checkout: true,
@@ -1675,7 +1679,7 @@ impl Plan {
                 let step = Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
-                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST]),
+                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
                     inputs: [(package_path, From::Step(package_step))].into(),
                     outputs: vec![output],
                     has_checkout: false,
@@ -1851,7 +1855,7 @@ impl Plan {
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
-                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST]),
+                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
                 inputs: [(package.1, From::Step(package.0))].into(),
                 outputs: vec![executable.clone()],
                 has_checkout: false,

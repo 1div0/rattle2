@@ -93,6 +93,7 @@ impl Builder {
         entry: &str,
         level: u32,
         force: bool,
+        proven: bool,
     ) -> Result<PathBuf> {
         let key = Digest::of_parts([
             b"snek hosted mir2llvm v2",
@@ -102,6 +103,7 @@ impl Builder {
             LLVM_MAJOR.to_string().as_bytes(),
             BACKEND_DIGEST.as_bytes(),
             level.to_string().as_bytes(),
+            &[proven as u8],
             mir2llvm::RUNTIME.as_bytes(),
             hosted::RUNTIME.as_bytes(),
         ]);
@@ -124,7 +126,7 @@ impl Builder {
             .map_err(|it| anyhow::anyhow!(it))?;
         let options = Options {
             target: self.target,
-            facts: mir2llvm::Facts::ALL,
+            facts: proven.then_some(mir2llvm::Facts::ALL).unwrap_or_default(),
             ..Options::default()
         };
         let mut modules =

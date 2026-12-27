@@ -9,7 +9,9 @@ pub(crate) fn run(chosen: Chosen, target: Option<Target>) -> Result<ExitCode> {
     }
     let repo = Repo::find()?;
     let pins = Repo::pins(repo.manifest()?.root(), &caches()?)?;
-    if !toolchain::is_here(&pins) || ensure_host_compiler_arch(&pins.stdlib.join("rattle")).is_err()
+    if !can_prove()
+        && (!toolchain::is_here(&pins)
+            || ensure_host_compiler_arch(&pins.stdlib.join("rattle")).is_err())
     {
         elsewhere::status(&chosen, target)?;
         return Ok(ExitCode::SUCCESS);

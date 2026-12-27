@@ -971,6 +971,10 @@ fn helper_source_hash(name: &str) -> Result<Digest> {
             };
             files.push((path.to_owned(), bytes.to_vec()));
         }
+        let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
+            bail!("snek has no bundled rattle/steps.py")
+        };
+        files.push((path.to_owned(), bytes.to_vec()));
     }
     if name == "join" {
         let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
@@ -1043,6 +1047,10 @@ fn helper_source_hash_at(checkout: &Path, name: &str) -> Result<Digest> {
                 fs::read(path)?,
             ));
         }
+        files.push((
+            "rattle/steps.py".to_owned(),
+            fs::read(root.join("steps.py"))?,
+        ));
     }
     if name == "join" {
         files.push((
