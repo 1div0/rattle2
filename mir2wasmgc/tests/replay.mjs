@@ -97,9 +97,11 @@ export class Values {
 			case "character":
 				return [json.codePointAt(0)];
 			case "single":
+			case "maybe_single":
 				view.setUint32(0, json);
 				return [view.getFloat32(0)];
 			case "double":
+			case "maybe_double":
 				view.setBigUint64(0, BigInt(json));
 				return [view.getFloat64(0)];
 			case "hidden":
@@ -179,9 +181,11 @@ export class Values {
 			case "character":
 				return String.fromCodePoint(values[0]);
 			case "single":
+			case "maybe_single":
 				view.setFloat32(0, values[0]);
 				return view.getUint32(0);
 			case "double":
+			case "maybe_double":
 				view.setFloat64(0, values[0]);
 				return String(view.getBigUint64(0));
 			case "hidden":

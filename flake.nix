@@ -51,10 +51,8 @@
         in
         {
           packages = {
-            # `snek` for any repository, which on x86-64 Linux comes with the /usr that Rattle runs on.
             snek = pkgs.callPackage ./snek/package.nix {
               version = self.shortRev or self.dirtyShortRev or "unknown";
-              rattle-root = if system == "x86_64-linux" then self.packages.${system}.rattle-root else null;
             };
             pythons = import ./nix/pythons.nix { inherit pkgs; };
             # Which no shell has, as only `just snek-ffi-javascript` runs it.

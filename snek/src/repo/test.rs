@@ -251,10 +251,10 @@ fn the_sources_are_all_that_the_mir_comes_from() {
     ]);
     expected.sort_unstable();
     expected.insert(0, "snek.toml");
+    expected.splice(1..1, ["SNEK_PRINT_DIGEST", "SNEK_INTERPRET_DIGEST"]);
     assert_eq!(names(&before), expected);
     // The programs are those of `snek`, whatever the repository has in their place.
-    let printing = bundle::ours("print.sh")[0].1;
-    assert!(before.contains(&format!("{}  rattle/print.sh\n", Digest::of(printing))));
+    assert!(!before.contains("rattle/print.sh"));
 
     // What the MIR and the answers depend on, and what they don't.
     for (file, text, is_same) in [
@@ -590,11 +590,7 @@ fn the_crates_can_be_in_another_folder() {
     );
     assert!(repo.is_ours("proofs/rt/p") && !repo.is_ours("proofs/rtx/p"));
     let sources = sources_of_p(&repo);
-    for path in [
-        "proofs/rt/p/src/main.rt",
-        "proofs/rt/record/src/lib.rt",
-        "rattle/print.sh",
-    ] {
+    for path in ["proofs/rt/p/src/main.rt", "proofs/rt/record/src/lib.rt"] {
         assert_eq!(sources.matches(&format!("  {path}\n")).count(), 1, "{path}");
     }
     let other = Digest::of(b"of something else").to_string();

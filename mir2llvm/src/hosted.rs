@@ -1,4 +1,4 @@
-//! A Linux program with its own process entry and Rattle threads.
+//! A Linux or Apple Silicon macOS program with its own process entry and Rattle threads.
 
 use crate::body::Body;
 use crate::code::{POINTER, Scalar, U32, U64};
@@ -9,34 +9,38 @@ use rattle_ir::types::{Result, Type, Types};
 use std::fmt::Write;
 use std::num::NonZeroUsize;
 
-/// Compile this separately with the host's Linux headers and link with [crate::RUNTIME] and pthreads.
+/// Compile this separately with the host's headers and link with [crate::RUNTIME] and pthreads.
 pub const RUNTIME: &str = include_str!("hosted.c");
 pub(crate) const DESTROY: &str = "os::thread_local::destroy_all";
 
+fn check(request: &Request, options: &Options) -> Result<Options> {
+    match options.target {
+        Target::LinuxX64 | Target::LinuxArm64 | Target::MacArm64 => crate::check(request, options),
+        target => Err(format!(
+            "no hosted runtime for {} ({})",
+            target.name(),
+            target.triple()
+        )),
+    }
+}
+
 /// Translates a complete program. Include os::thread_local::destroy_all when printing the MIR of a program with TLS drops.
 pub fn translate(program: &Program, main: &str, options: &Options) -> Result<Module> {
-    if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
-        return Err(format!("no hosted runtime for {}", options.target.name()));
-    }
     let request = Request::default();
-    let options = crate::check(&request, options)?;
+    let options = check(&request, options)?;
     emit::emit(Types::new(program), &request, &options, Some(main))
 }
 
-/// Translates a complete hosted program into deterministic parallel codegen
-/// units. The first unit contains the C entry points. All units are otherwise
-/// linkable independently and can be passed to [`crate::units::objects`].
+/// Translate one program for parallel compilation by [crate::units::objects].
+/// Only the first module defines the C entry points.
 pub fn translate_units(
     program: &Program,
     main: &str,
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>> {
-    if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
-        return Err(format!("no hosted runtime for {}", options.target.name()));
-    }
     let request = Request::default();
-    let options = crate::check(&request, options)?;
+    let options = check(&request, options)?;
     crate::units::emit_program(Types::new(program), &request, &options, count, Some(main))
 }
 

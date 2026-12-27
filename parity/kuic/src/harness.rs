@@ -73,12 +73,15 @@ fn shrink(script: Script, mut bytes: Vec<u8>) -> Vec<u8> {
 fn fuzz(scripts: &[Script], count: u64) {
     let threads = 8;
     std::thread::scope(|scope| {
+        let mut workers = Vec::new();
         for (index, &script) in scripts.iter().enumerate() {
+            let mut parts = Vec::new();
             for part in 0..threads {
-                scope.spawn(move || {
+                parts.push(scope.spawn(move || {
                     let mut random = Pcg64Mcg::seed_from_u64(index as u64 * 100 + part);
                     let mut answers = std::collections::HashSet::new();
-                    for round in 0..count / threads {
+                    let mut ran = 0_u64;
+                    for _ in 0..count / threads + u64::from(part < count % threads) {
                         let bytes = input(&mut random, 300);
                         let (real, port) = ((script.kuic)(&bytes), (script.port)(&bytes));
                         if real != port {
@@ -89,22 +92,31 @@ fn fuzz(scripts: &[Script], count: u64) {
                                 hex(&bytes)
                             );
                         }
-                        if round < 1000 {
+                        if ran < 1000 {
                             answers.insert(real);
                         }
+                        ran += 1;
                     }
-                    let rounds = count.min(1000 * threads) / threads;
-                    assert!(
-                        answers.len() as u64 * 100 > rounds * script.distinct,
-                        "{}: {} answers",
-                        script.name,
-                        answers.len()
-                    );
-                });
+                    let rounds = ran.min(1000);
+                    if rounds > 0 {
+                        assert!(
+                            answers.len() as u64 * 100 > rounds * script.distinct,
+                            "{}: {} answers",
+                            script.name,
+                            answers.len()
+                        );
+                    }
+                    ran
+                }));
             }
+            workers.push((script.name, parts));
+        }
+        for (name, parts) in workers {
+            let ran: u64 = parts.into_iter().map(|part| part.join().unwrap()).sum();
+            assert_eq!(ran, count, "{name}");
+            println!("{name}: kuic and the port agree on {ran} inputs");
         }
     });
-    println!("{count} inputs of each kind: kuic and the port agree");
 }
 
 /// Does what `snek parity` or `snek record` asks for, with the scripts of the crate that it names.

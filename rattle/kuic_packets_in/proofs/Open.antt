@@ -73,9 +73,9 @@ open-judge-returns-in-Err generics known =
       (subst (Tells opens old.keys it.header reading.context.path.field-0 known.if-any.highest it.header_len it.bytes) known.in-Err.is known.open.ensures.tells)
       known.refuse.ensures.value
 
-pub open-judge-returns-then-eq-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄ → ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ → ⦃the-array_range_set-ArrayRangeSet-read : array_range_set-ArrayRangeSet-read-Hidden {𝓁}⦄ → ⦃the-keyring-Keyring-read : keyring-Keyring-read-Hidden {𝓁}⦄ → ⦃the-keyring-Keyring-kept_invariants : keyring-Keyring-kept_invariants-Hidden {𝓁}⦄
-    → needs.open-judge-returns-then-eq-2-goal {𝓁}
-open-judge-returns-then-eq-2 generics known =
+pub open-judge-returns-then-not-is_zero_rtt {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_map-BTreeMap-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄ → ⦃the-collections-btree_set-BTreeSet-read : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄ → ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ → ⦃the-array_range_set-ArrayRangeSet-read : array_range_set-ArrayRangeSet-read-Hidden {𝓁}⦄ → ⦃the-keyring-Keyring-read : keyring-Keyring-read-Hidden {𝓁}⦄ → ⦃the-keyring-Keyring-kept_invariants : keyring-Keyring-kept_invariants-Hidden {𝓁}⦄
+    → needs.open-judge-returns-then-not-is_zero_rtt-goal {𝓁}
+open-judge-returns-then-not-is_zero_rtt generics known =
     let opens = generics.O-OpenKey.opens in
     let reading = known.args.reading.now in
     let arrived = known.args.arrived in
@@ -167,7 +167,7 @@ open-judge-returns generics known =
         subst (Judged opens reading arrived old new it) (sym way.value-is)
           (subst (λ contents. Judged opens reading arrived old new it (Step.Data record { contents = contents })) (sym begun)
             (accepted, kept, (refl, grind only (rest, len), grind only (rest)),
-             grind_qf only (of, known.eq-3.ensures.value, way.if-eq-3.is), grind_qf only (known.not-then-handshaking-2, known.eq-3.ensures.value, way.if-eq-3.is)))
+             grind_qf only (of, known.eq-3.ensures.value, way.if-eq-3.is), grind only (known.not-then-handshaking-2, known.eq-3.ensures.value, way.if-eq-3.is)))
       | inr way ↦
         subst (Judged opens reading arrived old new it) (sym way.value-is)
           (subst (λ contents. Judged opens reading arrived old new it (Step.Handshake record { contents = contents })) (sym begun)

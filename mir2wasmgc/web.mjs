@@ -18,6 +18,10 @@ export async function load() {
 	return instantiate(await wasm.arrayBuffer(), await json.text());
 }
 
+function isFloat(t) {
+	return t === "single" || t === "double" || t === "maybe_single" || t === "maybe_double";
+}
+
 export async function instantiate(wasm, json) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
 	const description = JSON.parse(json);
@@ -32,7 +36,7 @@ export async function instantiate(wasm, json) {
 		throw new Error("index.wasm and index.json ABI contract mismatch");
 	const exports = new Map();
 	for (const fn of functions) {
-		fn.scalars = fn.parameters.every(({ of }) => types[of].integer || ["unit", "boolean", "single", "double"].includes(types[of]));
+		fn.scalars = fn.parameters.every(({ of }) => types[of].integer || ["unit", "boolean"].includes(types[of]) || isFloat(types[of]));
 		fn.overlap = fn.parameters.length > 1 && fn.parameters.some((p) => p.lent !== null && p.is_changed);
 		exports.set(fn.export, fn);
 	}
@@ -50,7 +54,7 @@ export async function instantiate(wasm, json) {
 		get buffer() { return own.memory.buffer; },
 		grow(bytes) { own.memory.grow(Math.ceil(bytes / 65536)); },
 	};
-	const { range, api } = regions(memory, own.heap.value >>> 0);
+	const { range, highWater, api } = regions(memory, own.heap.value >>> 0);
 	let trapped = false;
 
 	function invoke(name, ...args) {
@@ -65,11 +69,64 @@ export async function instantiate(wasm, json) {
 		}
 	}
 
+	// Bulk copyIn, copyInto, copyOut and decode may grow memory. Reacquire region.bytes
+	// afterwards. Staging never reserves space or ends a live temporary region.
+	function stage(length, source) {
+		const at = Math.ceil(highWater() / 16) * 16;
+		const end = at + length;
+		if (end > 2 ** 32) throw new RangeError("byte range past 4 GiB");
+		const more = end - memory.buffer.byteLength;
+		if (more > 0) {
+			if (source?.buffer === memory.buffer) source = source.slice();
+			memory.grow(more);
+		}
+		const view = new Uint8Array(memory.buffer, at, length);
+		if (source) view.set(source);
+		return view;
+	}
+
+	const u8 = { integer: [8, false] };
+	function bytesOf(source) {
+		let bytes;
+		if (source instanceof Uint8Array) {
+			// Use a plain view before checking a loan. A subclass can override slice
+			// (Node's Buffer shares storage) or run user code in an accessor.
+			const { buffer, byteOffset, byteLength } = source;
+			if (byteLength > 0x7fff_ffff) throw new RangeError("array too long");
+			bytes = new Uint8Array(buffer, byteOffset, byteLength);
+			// Validation and storage must see the same bytes even with another writer.
+			if (!(bytes.buffer instanceof ArrayBuffer)) bytes = bytes.slice();
+		} else {
+			bytes = Uint8Array.from(source, (it) => {
+				check(u8, it);
+				return it;
+			});
+		}
+		if (bytes.byteLength > 0x7fff_ffff) throw new RangeError("array too long");
+		return bytes;
+	}
+
+	function isBytes(memory) {
+		const integer = types[memory?.of]?.integer;
+		return integer?.[0] === 8 && !integer[1];
+	}
+
+	function storeBytes(memory, pointer, bytes) {
+		const length = bytes.byteLength;
+		if (!length) return;
+		if (memory.store_bytes) {
+			const view = stage(length, bytes);
+			invoke(memory.store_bytes, ...pointer, view.byteOffset, length);
+		} else {
+			bytes.forEach((byte, i) => invoke(memory.store, ...pointer, i, byte));
+		}
+	}
+
 	function wrap(of, values, loans, readOnly = false) {
 		const t = types[of];
 		if (t === "unit") return null;
 		if (t === "boolean") return values[0] !== 0;
-		if (t === "single" || t === "double") return values[0];
+		if (isFloat(t)) return values[0];
 		if (t.integer) {
 			const [bits, signed] = t.integer;
 			if (bits <= 32) return signed ? values[0] : values[0] >>> 0;
@@ -96,6 +153,11 @@ export async function instantiate(wasm, json) {
 	}
 
 	function scalar(t, value) {
+		// All float tags permit NaN. Wasm rounds number arguments to f32 at the call.
+		if (isFloat(t)) {
+			if (typeof value !== "number") throw new TypeError("invalid scalar");
+			return [value];
+		}
 		if (!check(t, value)) return;
 		if (t === "unit") return [];
 		if (t === "boolean") return [Number(value)];
@@ -215,12 +277,19 @@ export async function instantiate(wasm, json) {
 		const list = t.vec ?? t.string ?? t.slice ?? t.text;
 		const memory = memories[list.memory];
 		if (memory.linear !== null) throw new TypeError("use a region for a direct loan");
+		if (isBytes(memory)) {
+			const bytes = bytesOf(source);
+			if (t.string || t.text) decode(bytes);
+			const length = bytes.byteLength;
+			const pointer = invoke(memory.new, length);
+			storeBytes(memory, pointer, bytes);
+			return wrap(of, invoke(list.make, ...pointer, BigInt(length)), []);
+		}
 		const items = Array.from(source);
 		if (items.length > 0x7fff_ffff) throw new RangeError("array too long");
 		const input = inputs();
 		const pointer = invoke(memory.new, items.length);
 		items.forEach((it, i) => invoke(memory.store, ...pointer, i, ...input.take(memory.of, it)));
-		if (t.string || t.text) decode(Uint8Array.from(items));
 		return wrap(of, invoke(list.make, ...pointer, BigInt(items.length)), input.commit());
 	}
 
@@ -231,31 +300,41 @@ export async function instantiate(wasm, json) {
 		const memory = memories[list.memory];
 		const pointer = invoke(list.split, ...item.values);
 		const length = Number(pointer.pop());
+		if (length < 0 || length > 0x7fff_ffff) throw new RangeError("array too long");
+		let result;
+		if (isBytes(memory) && memory.load_bytes && length) {
+			const view = stage(length);
+			invoke(memory.load_bytes, ...pointer, view.byteOffset, length);
+			result = view.slice();
+		} else if (isBytes(memory)) {
+			result = new Uint8Array(length);
+			for (let i = 0; i < length; i++) result[i] = invoke(memory.load, ...pointer, i)[0];
+		} else {
+			result = Array.from({ length }, (_, i) => wrap(memory.of, invoke(memory.load, ...pointer, i), item.loans, item.readOnly || !!t.slice));
+		}
 		handles.delete(token);
 		if (item.loan) item.loan.ended = true;
-		return Array.from({ length }, (_, i) => wrap(memory.of, invoke(memory.load, ...pointer, i), item.loans, item.readOnly || !!t.slice));
+		return result;
 	}
 
 	function copyBytes(token) {
 		const t = types[get(token).of];
 		const list = t.vec ?? t.string ?? t.slice ?? t.text;
-		const [bits, signed] = types[memories[list?.memory]?.of]?.integer ?? [];
-		if (bits !== 8 || signed) throw new TypeError("no list of bytes");
-		return Uint8Array.from(copyOut(token));
+		if (!isBytes(memories[list?.memory])) throw new TypeError("no list of bytes");
+		return copyOut(token);
 	}
 
 	// A returned &mut [u8] (e.g. StreamSlab::tail) lives in GC memory. No view
 	// of it can escape to the caller and outlive the loan.
 	function copyInto(token, source) {
-		const bytes = Array.from(source);
+		const bytes = bytesOf(source);
 		const item = get(token);
 		if (item.readOnly || !writable.includes(item.of)) throw new TypeError("not a mutable byte slice");
 		const list = types[item.of].slice;
 		const memory = memories[list.memory];
 		const pointer = invoke(list.split, ...item.values);
-		if (bytes.length > pointer.pop()) throw new RangeError("too many bytes");
-		for (const byte of bytes) scalar(types[memory.of], byte);
-		bytes.forEach((byte, i) => invoke(memory.store, ...pointer, i, byte));
+		if (bytes.byteLength > pointer.pop()) throw new RangeError("too many bytes");
+		storeBytes(memory, pointer, bytes);
 	}
 
 	const tree = bind(bindings, {
@@ -269,4 +348,33 @@ export async function instantiate(wasm, json) {
 		copyBytes,
 	});
 	return { ...api, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, ...tree };
+}
+
+// A fixed number of equal-sized reservations. Release only after the last consumer
+// is done, including any pending stream write. No implicit wraparound or growth.
+export class RegionPool {
+	#slots = new Set();
+	#free = [];
+
+	constructor(api, length, count = 1) {
+		if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(length) || length < 1)
+			throw new RangeError("invalid region pool size");
+		if (count * Math.ceil(length / 16) * 16 > 0xffff_fff0)
+			throw new RangeError("region pool past 4 GiB");
+		for (let i = 0; i < count; i++) {
+			const slot = api.reserve(length);
+			this.#slots.add(slot);
+			this.#free.push(slot);
+		}
+	}
+
+	acquire() {
+		if (!this.#free.length) throw new RangeError("region pool exhausted");
+		return this.#free.pop();
+	}
+
+	release(slot) {
+		if (!this.#slots.has(slot) || this.#free.includes(slot)) throw new TypeError("region not checked out from this pool");
+		this.#free.push(slot);
+	}
 }

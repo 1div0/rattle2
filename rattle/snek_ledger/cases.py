@@ -7,7 +7,7 @@ import random
 
 random.seed(1)
 
-RATTLE = "/stdlib/rattle"
+RATTLE = "stdlib/rattle"
 SPOILS = ["--trial", "--no-callees", "--only", "--unproved", "--tria", "--trial=1", "-O2", "-", "--axiom", "--image", "--foreign-stack"]
 
 
@@ -56,15 +56,15 @@ def proof(crates):
         return len(steps) - 1
 
     for it in range(crates):
-        source = [(f"/crates/c{it}/src/lib.rt", None)]
-        bodies.append(add(it, "bodies", source, [f"/c{it}.rtb", f"/c{it}.rtg"]))
-        theorem = add(it, "theorem", source + [(f"/crates/c{it}/proofs/Lib.antt", None)], [f"/c{it}.theorem"], ["--threads", "12"])
+        source = [(f"crates/c{it}/src/lib.rt", None)]
+        bodies.append(add(it, "bodies", source, [f"proofs/c{it}.rtb", f"proofs/c{it}.rtg"]))
+        theorem = add(it, "theorem", source + [(f"crates/c{it}/proofs/Lib.antt", None)], [f"proofs/c{it}.theorem"], ["--threads", "12"])
         if it + 1 < crates:
-            typings.append(add(it, "typing", [(f"/c{it}.theorem", theorem)], [f"/c{it}.typing"]))
+            typings.append(add(it, "typing", [(f"proofs/c{it}.theorem", theorem)], [f"proofs/c{it}.typing"]))
     last = crates - 1
-    inputs = [(f"/c{it}.rtb", step) for it, step in enumerate(bodies)]
-    inputs += [(f"/c{it}.typing", step) for it, step in enumerate(typings)] + [(f"/c{last}.theorem", theorem)]
-    verdict = add(last, "verdict", inputs, [f"/c{last}.mir", f"/c{last}.axioms"], ["--mir"])
+    inputs = [(f"proofs/c{it}.rtb", step) for it, step in enumerate(bodies)]
+    inputs += [(f"proofs/c{it}.typing", step) for it, step in enumerate(typings)] + [(f"proofs/c{last}.theorem", theorem)]
+    verdict = add(last, "verdict", inputs, [f"proofs/c{last}.mir", f"proofs/c{last}.axioms"], ["--mir"])
     return steps, verdict
 
 
@@ -75,7 +75,7 @@ def spoil(steps, needs):
     if kind == 0:
         step.words.insert(random.randrange(2, len(step.words) + 1), random.choice(SPOILS))
     elif kind == 1:
-        step.words[random.randrange(2)] = random.choice(["link", "bash", "", "/stdlib/rattl", "build", "typing"])
+        step.words[random.randrange(2)] = random.choice(["link", "bash", "", "stdlib/rattl", "build", "typing"])
     elif kind == 2:
         step.is_kept = True
     elif kind == 3:

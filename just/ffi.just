@@ -52,7 +52,7 @@ ffi-js:
     quest gate cargo run --profile fuzz --manifest-path parity/json/Cargo.toml -- scripts 1000 >.tmp/js/json-scripts.jsonl
     quest gate cargo run --profile fuzz --manifest-path parity/msf/Cargo.toml -- catalogs 1000 >.tmp/js/msf-catalogs.jsonl
     cargo run -q --release -p rattle2-moq --example vectors -- rattle/moq_wire/mir/cases.txt >.tmp/js/vectors.jsonl
-    quest gate rattle/snek.sh js moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
+    quest gate rattle/snek.sh js --include-tests moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
     quest gate bun parity/js/build.ts
     quest gate node ffi/browser.mjs --cores .tmp/js
 

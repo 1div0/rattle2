@@ -141,7 +141,8 @@ fn fuzz(count: u64) {
                     let mut random = Pcg64Mcg::seed_from_u64(part);
                     let mut answers = HashSet::new();
                     let mut stops = BTreeMap::<_, u64>::new();
-                    for _ in 0..count / threads {
+                    let mut ran = 0_u64;
+                    for _ in 0..count / threads + u64::from(part < count % threads) {
                         let input = Input::draw(&mut random, 300);
                         match judge(&input) {
                             Verdict::Same(answer) => {
@@ -152,8 +153,9 @@ fn fuzz(count: u64) {
                                 panic!("kuic and the port differ for {input}")
                             }
                         }
+                        ran += 1;
                     }
-                    (answers, stops)
+                    (answers, stops, ran)
                 })
             })
             .collect();
@@ -161,8 +163,10 @@ fn fuzz(count: u64) {
     });
     let mut answers = HashSet::new();
     let mut stops = BTreeMap::<_, u64>::new();
-    for (own, causes) in parts {
+    let mut observed = 0;
+    for (own, causes, ran) in parts {
         answers.extend(own);
+        observed += ran;
         for (cause, count) in causes {
             *stops.entry(cause).or_default() += count;
         }
@@ -171,8 +175,9 @@ fn fuzz(count: u64) {
         println!("{count} stop: {cause}");
     }
     let stopped: u64 = stops.values().sum();
+    assert_eq!(observed, count, "kuic connection: observed input count");
     println!(
-        "{count} inputs: kuic and the port agree, on {} ways for a connection to go, or until those {stopped} stop",
+        "{observed} inputs: kuic and the port agree, on {} ways for a connection to go, or until those {stopped} stop",
         answers.len()
     );
 }
