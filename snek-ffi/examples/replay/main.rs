@@ -206,7 +206,7 @@ fn write() -> Result<(), Error> {
             let api = snek_ffi::collect::with_parts(&library.api)?;
             python::program(&library.name, &api, refused, &calls, &answered, is_named)?
         }
-        "kotlin" => kotlin::program(&abi, &calls, &answered, &cases)?,
+        "kotlin" => kotlin::program(&abi()?, &calls, &answered, &cases)?,
         _ => return Err(usage.into()),
     };
     print!("{program}");
