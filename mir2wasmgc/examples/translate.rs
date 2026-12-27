@@ -6,8 +6,10 @@
 
 use mir2wasmgc::{Options, Source, describe, generate, translate};
 use rattle_ir::{parse, proof};
-use rattle_typed::instead;
 use std::path::Path;
+
+#[path = "../src/instead.rs"]
+mod instead;
 
 fn main() -> Result<(), String> {
     let all: Vec<String> = std::env::args().skip(1).collect();

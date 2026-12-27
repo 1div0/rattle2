@@ -290,10 +290,14 @@ static void alone(void) {
   mir2llvm_wake(&word, UINT32_MAX);
 }
 
+// Other programs may follow in the same process on iOS.
+static _Atomic bool finished;
+
 // A wake that gets lost makes the program wait forever.
 THREAD(watches, of) {
   (void)of;
   pauses(60);
+  if (atomic_load(&finished)) return 0;
   puts("runtime: it waits forever");
   exit(4);
 }
@@ -313,5 +317,6 @@ int main(void) {
   CHECK(mir2llvm_write(1, text, sizeof text - 1) == sizeof text - 1);
   CHECK(mir2llvm_write(2, text, 0) == 0);
   CHECK(mir2llvm_write(3, text, 1) == -9);
+  atomic_store(&finished, true);
   return failures == 0 ? 0 : 3;
 }

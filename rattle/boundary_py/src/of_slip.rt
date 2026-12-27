@@ -20,7 +20,7 @@ use std::slice::from_ref;
 pub fn f96_debug(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
     let own = read_Slip(python, this, "Slip.__repr__", "Slip.__repr__() argument 'self'")?;
     let given = cpython::detached(python, move || {
-        let kown = join_Slip(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Slip(own.rest(), own.items());
         let given = call::debug(&kown);
         own.end();
         given
@@ -31,7 +31,7 @@ pub fn f96_debug(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
 pub fn f97_which(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
     let own = read_Slip(python, this, "Slip.which", "Slip.which() argument 'self'")?;
     let given = {
-        let kown = join_Slip(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Slip(own.rest(), own.items());
         let given = match &kown { parcel::Slip::Blank => 0, parcel::Slip::Written { .. } => 1, };
         own.end();
         given
@@ -42,9 +42,8 @@ pub fn f97_which(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
 pub fn f98_new_blank(python: Python<'_>, _this: &Object) -> Result<Owned, Raised> {
     let given = {
         let (rest, items) = split_Slip(parcel::Slip::Blank);
-            kept::parts(Borrow::View(Some(items)), Some(rest))
+            kept::viewed(items, rest)
     };
-    let given = checked(python, "Slip.new_blank", given)?;
     give_Slip(python, given, None)
 }
 
@@ -72,7 +71,7 @@ pub fn f100_get_written_to(python: Python<'_>, this: &Object) -> Result<Owned, R
     let own = read_Slip(python, this, "Slip.get_written_to", "Slip.get_written_to() argument 'self'")?;
     let owner = own.owner(python);
     let given = {
-        let kown = join_Slip(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Slip(own.rest(), own.items());
         let mut is_some = false;
         let some = &mut is_some;
         let (own, lent) = own.lend(move |rest, it| match match &join_Slip(rest, it) { parcel::Slip::Written { to: it, .. } => Some(*it), _ => None } {
@@ -96,7 +95,7 @@ pub fn f100_get_written_to(python: Python<'_>, this: &Object) -> Result<Owned, R
 pub fn f101_get_written_stamp(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
     let own = read_Slip(python, this, "Slip.get_written_stamp", "Slip.get_written_stamp() argument 'self'")?;
     let given = {
-        let kown = join_Slip(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Slip(own.rest(), own.items());
         let given = match &kown { parcel::Slip::Written { stamp: it, .. } => Some(it.clone()), _ => None };
         own.end();
         given
@@ -108,7 +107,7 @@ pub fn f102_clone(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
     let own = read_Slip(python, this, "Slip.clone", "Slip.clone() argument 'self'")?;
     let owner = own.owner(python);
     let given = cpython::detached(python, move || {
-        let kown = join_Slip(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Slip(own.rest(), own.items());
         let mut rest = None;
         let some = &mut rest;
         let (own, lent) = own.lend(move |rest, it| {

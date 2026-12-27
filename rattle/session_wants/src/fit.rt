@@ -1,0 +1,140 @@
+//! Fewer ranges for more: moq-net's `lite/subscriber/fit.rs`.
+
+use crate::asked::Wanted;
+use crate::range::{bare, high, is_placed, longer, low, max_age, position, urgent};
+use moq_lite::{Anchor, Policy, Range};
+
+/// How many ranges a subscription has at most. An update that takes out all of them and adds as many still fits a pipe, with
+/// 49 bytes for each range at most and 9 for each Range ID.
+pub const RANGES_MAX: usize = 64;
+
+/// What two ranges join by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// It starts at a group or a time. Both are on one line, as a group's number is the time that it starts at.
+    Placed,
+    Oldest,
+    Live,
+    Joined,
+}
+
+fn kind(range: &Range) -> Kind {
+    match range.start {
+        None => Kind::Oldest,
+        Some(Anchor::Absolute(_)) | Some(Anchor::Time(_)) => Kind::Placed,
+        Some(Anchor::Live { .. }) => Kind::Live,
+        Some(Anchor::Joined { .. }) => Kind::Joined,
+    }
+}
+
+/// The first group or time that it names.
+fn first(range: &Range) -> u64 {
+    match range.start {
+        Some(Anchor::Time(at)) => at,
+        _ => low(range),
+    }
+}
+
+/// One range that has all that these two of one kind have, at the more urgent policy.
+fn join(one: &Wanted, other: &Wanted) -> Wanted
+    ensures one { (result.base ≤ one.now.base) × (one.now.high ≤ result.high) }
+    ensures other { (result.base ≤ other.now.base) × (other.now.high ≤ result.high) }
+{
+    let base = one.base.min(other.base);
+    let ends = one.high.max(other.high);
+    let (one, other) = (&one.range, &other.range);
+    let max = longer(max_age(one), max_age(other));
+    let start = match (one.start, other.start) {
+        (Some(Anchor::Live { min: one, max: _ }), Some(Anchor::Live { min: other, max: _ })) => {
+            Some(Anchor::Live { min: longer(one, other), max })
+        }
+        (Some(Anchor::Joined { at: one, max: _ }), Some(Anchor::Joined { at: other, max: _ })) => {
+            Some(Anchor::Joined { at: position(one.group.min(other.group)), max })
+        }
+        (Some(Anchor::Absolute(one)), Some(Anchor::Absolute(other))) => {
+            Some(Anchor::Absolute(position(one.group.min(other.group))))
+        }
+        // The group that has a time may start before it.
+        (Some(Anchor::Time(_)), Some(_)) | (Some(_), Some(Anchor::Time(_))) => Some(Anchor::Time(first(one).min(first(other)))),
+        _ => None,
+    };
+    let end = if high(one) < high(other) { other.end } else { one.end };
+    let policy: Policy = urgent(one.policy(), other.policy());
+    let range = Range { start, end, priority: policy.priority, order: policy.order };
+    Wanted { range, wish: bare(&range), base: base.min(low(&range)), low: low(&range), high: ends.max(high(&range)), is_placed: is_placed(&range) }
+}
+
+/// Joins ranges until there are `most` or fewer: first those with the narrowest gap between them, and then all of one kind.
+/// There are 4 kinds.
+pub fn fit(ranges: Vec<Wanted>, most: usize) -> Vec<Wanted>
+    ensures { (key : ℕ) → specs.takes_any ranges key ≡ true → specs.takes_any result key ≡ true }
+{
+    let mut placed: Vec<Wanted> = Vec::new();
+    let mut others: Vec<Wanted> = Vec::new();
+    'ranges: for it in ranges {
+        if kind(&it.range) == Kind::Placed { put(&mut placed, it) } else { others.push(it) }
+    }
+    'gaps: while placed.len().saturating_add(others.len()) > most && placed.len() > 1 {
+        let next = narrowest(&placed);
+        if next == 0 || next >= placed.len() {
+            break;
+        }
+        let other = placed.remove(next);
+        let joined = join(&placed[next - 1], &other);
+        placed[next - 1] = joined;
+    }
+    if placed.len().saturating_add(others.len()) > most {
+        others = gather(others);
+    }
+    placed.append(&mut others);
+    placed
+}
+
+/// Puts one among others, in the order of their starts.
+fn put(all: &mut Vec<Wanted>, it: Wanted)
+    ensures { (key : ℕ) → (specs.takes_any all.old key ≡ true) ⊎ (specs.takes it key ≡ true) → specs.takes_any all.new key ≡ true }
+{
+    let mut at = all.len();
+    'place: while at > 0 && first(&all[at - 1].range) > first(&it.range) {
+        at -= 1;
+    }
+    all.insert(at, it);
+}
+
+/// The one with the narrowest gap to the one before.
+fn narrowest(all: &[Wanted]) -> usize {
+    let mut best = 1;
+    let mut width = u64::MAX;
+    let mut end = 0;
+    'gaps: for at in 0..all.len() {
+        let gap = first(&all[at].range).saturating_sub(end);
+        if at > 0 && gap < width {
+            width = gap;
+            best = at;
+        }
+        end = high(&all[at].range).max(end);
+    }
+    best
+}
+
+/// One for each kind.
+fn gather(all: Vec<Wanted>) -> Vec<Wanted>
+    ensures { (key : ℕ) → specs.takes_any all key ≡ true → specs.takes_any result key ≡ true }
+{
+    let mut kinds: Vec<Wanted> = Vec::new();
+    'all: for it in all {
+        let mut is_in = false;
+        'kinds: for at in 0..kinds.len() {
+            if kind(&kinds[at].range) == kind(&it.range) {
+                let joined = join(&kinds[at], &it);
+                kinds[at] = joined;
+                is_in = true;
+                break;
+            }
+        }
+        if !is_in {
+            kinds.push(it);
+        }
+    }
+    kinds
+}

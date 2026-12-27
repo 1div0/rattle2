@@ -21,7 +21,7 @@ fi
 link=(-Xlinker -rpath -Xlinker "$libraries")
 if [ "$extension" = so ]; then link+=(-Xlinker -z -Xlinker separate-code); fi
 
-for name in slab moq_wire; do
+for name in slab moq_wire kept; do
 	dir=$out/$name-swift
 	source=$dir/swift/$name.swift
 	if [ "$(uname)" = Darwin ]; then
@@ -29,8 +29,8 @@ for name in slab moq_wire; do
 	fi
 	for mode in address thread; do
 		if [ "$mode" = thread ]; then
-			[ "$name" = slab ] || continue
-			lib=$out/plain-slab/libslab_c.a
+			[ "$name" != moq_wire ] || continue
+			lib=$out/plain-$name/lib${name}_c.a
 		else
 			lib=$libraries/lib${name}_c.$extension
 		fi
@@ -41,7 +41,11 @@ for name in slab moq_wire; do
 			swiftc "${args[@]}" -I "$dir" "$1" "$dir/binding.o" "$lib" "${link[@]}" -o "$dir/client"
 			"$dir/client"
 		}
-		if [ "$mode" = address ]; then client "$dir/replay.swift"; fi
-		if [ "$name" = slab ]; then client snek-ffi/swift/handles.swift; fi
+		# The interpreter calls nothing of `kept`.
+		if [ "$mode" = address ] && [ "$name" != kept ]; then client "$dir/replay.swift"; fi
+		case $name in
+		slab) client snek-ffi/swift/handles.swift ;;
+		kept) client snek-ffi/swift/kept.swift ;;
+		esac
 	done
 done

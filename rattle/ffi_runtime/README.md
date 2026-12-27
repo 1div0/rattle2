@@ -3,7 +3,7 @@
 <!-- proven: ffi_cases -->
 | Claim | How we know |
 |---|---|
-| [`ffi_runtime`](#who-may-use-a-handle), rules for values that C has a handle of, gives each value one exclusive user or any number that share it, and refuses a borrow whose value changed, moved or was freed. C, C++ and Go use it | **Proven** by Rattle, about its MIR, for any number of threads, [in detail](#who-may-use-a-handle) |
+| [`ffi_runtime`](#who-may-use-a-handle), rules for values that C has a handle of, gives each value one exclusive user or any number that share it, and refuses a borrow whose value changed, moved or was freed. C, C++, Go and Swift use it | **Proven** by Rattle, about its MIR, for any number of threads, [in detail](#who-may-use-a-handle) |
 | `ffi_cases`, a small library over it, does what its contracts say | **Proven** by Rattle, about its MIR |
 | A C program gets the right answers of it, and each value is dropped once | **Tested**, [in detail](#who-may-use-a-handle) |
 <!-- /proven -->
@@ -42,6 +42,8 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | What the value is after C wrote there | **Not proven**: a contract only says that it is a value of its type |
 | A call in the lane reads the value while nobody changes, moves or frees it, and whoever ends the use that stands is the only one to | **Proven**, from the lane's atomic up |
 | The block of a handle, which has the lane, outlives each call in it | Only **tested**, with AddressSanitizer, where a call and a free end at once. No contract speaks of the block then: the count of uses keeps it, and C's promise to free a handle once |
+| A value that borrows has a use of its lender of its own. A call that changes, moves or takes it gets it only when no other call uses it, and reads just what was lent. The count of calls that share it is that of the pieces that they hold | **Proven**, of [`Kept`](src/retained.rt) |
+| It is refused once its lender was freed, it is dropped before its use of the lender ends, and the last use frees a lender that C freed before | Only **tested**, with AddressSanitizer and LeakSanitizer, also where [C](../../snek-ffi/replay/handles.c), [C++](../../snek-ffi/replay/handles.cpp), [Go](../../snek-ffi/go/uses_test.go) and [Swift](../../snek-ffi/swift/kept.swift) race the lender's free with calls. That each such use is ended once is checked by Rattle's compiler, as it is linear |
 | A handle is one allocation | **Tested** by counting them, with AddressSanitizer |
 | A value is dropped once, and a refused call keeps what it was to take | Checked by the linear types of Rattle's compiler, and **tested** |
 | Nothing is parked at a node whose value nobody uses, so no freed handle is left behind there | **Proven**: [`IsLocked`](specs/Nodes.antt), an invariant of the node |
@@ -52,6 +54,7 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 **The claims and walks are what sees a mistake that the code and its specification share.** We planted 20 of those by hand, and 29 in one of the two, before a handle was one block. The proofs refused all but two, and 9 of them only by the claims and walks. No proof sees a `free` that leaks, which AddressSanitizer does, or a shared use that ends borrows for no reason, which the C program does. Nothing was planted in what is new since.
 
 - **The epoch has 64 bits and stops at the last one.** What is lent then is over from the start, so none ever stands again by chance.
+- **A value that borrows** is [a `Kept`](src/retained.rt): the use of its lender that goes on, and beside it the rest of the value. Each call makes the value of the two. A call that shares it reads the borrow for its own time, and one that changes it has it alone, and may only leave a part of what it borrowed.
 - **Orders of atomics:** the lane's are the only ones that a proof here names. Only the thread with the lock touches all other state, and the lock is Rattle's `KeyedMutex`.
 
 **`loom` tried each of these with two or three threads**, on small models before the Python runtime moved to `ffi_runtime`. The following claims now cover any number of threads.
