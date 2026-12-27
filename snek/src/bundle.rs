@@ -26,7 +26,12 @@ pub const PRINTING: [&str; 5] = [
 ];
 
 /// Hosted-only packer. It is embedded in the bundle, but does not affect a crate's MIR source hash.
-pub const HOSTED: [&str; 2] = ["hosted/pack.py", "hosted/compiler.py"];
+pub const HOSTED: [&str; 4] = [
+    "hosted/pack.py",
+    "hosted/compiler.py",
+    "hosted/make.py",
+    "hosted/src",
+];
 
 /// The folder that has them in the repository of `snek`. A program's `sources.sha256` names them so in every repository.
 const HOME: &str = "rattle";

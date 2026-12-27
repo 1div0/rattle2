@@ -65,6 +65,8 @@ in
         ../rattle/napi_values
         ../rattle/hosted/pack.py
         ../rattle/hosted/compiler.py
+        ../rattle/hosted/make.py
+        ../rattle/hosted/src
         ../rattle/print.sh
         ../rattle/record
         ../rattle/sha256
