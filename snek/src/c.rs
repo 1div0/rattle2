@@ -9,7 +9,7 @@ use mir2llvm::python::Abi;
 use mir2llvm::{Facts, Options, Target};
 use rattle_ir::proof;
 use snek::manifest::{C, Manifest};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -118,6 +118,7 @@ fn build(
         exports: BTreeSet::new(),
         host: BTreeSet::new(),
         may_take: BTreeSet::new(),
+        dlls: BTreeMap::new(),
         level: task.level,
         limit: LIMIT,
     };
@@ -139,10 +140,15 @@ fn build(
             let tables = c.python.as_ref();
             let tables = tables.with_context(|| format!("{program} has no [c.python]"))?;
             let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
-            let entry = tables.add(&mut module, &binding, &package.interface, &c.host, abi);
-            let entry = entry.map_err(|it| anyhow!("{program}: {it}"))?;
-            library.may_take.extend(entry.host);
-            library.exports.insert(entry.export);
+            let entry = tables.add(
+                &mut module,
+                target,
+                &binding,
+                &package.interface,
+                &c.host,
+                abi,
+            );
+            library.extend(entry.map_err(|it| anyhow!("{program}: {it}"))?);
             library.modules.push(module);
             continue;
         }
@@ -179,9 +185,14 @@ fn build(
         }
     }
     let mut built = library.build(&options, out).map_err(|it| anyhow!(it))?;
-    if task.node {
-        // All three tell an addon by this name.
-        let addon = out.join(format!("{name}.node"));
+    // All three tell an addon by this name, and CPython an extension on Windows.
+    let named = match task.python {
+        _ if task.node => Some("node"),
+        Some(_) if target.is_windows() => Some("pyd"),
+        _ => None,
+    };
+    if let Some(extension) = named {
+        let addon = out.join(format!("{name}.{extension}"));
         fs::rename(&built.shared, &addon).with_context(|| addon.display().to_string())?;
         built.shared = addon;
     }
