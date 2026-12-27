@@ -30,14 +30,17 @@ fn it_finds_each_kind_of_damage_and_a_look_believes_it() {
     fs::remove_file(&copy).unwrap();
     fs::write(&copy, "copiex").unwrap();
     fs::remove_file(object("gone")).unwrap();
-    // As if the disk had lost it, and no time had changed.
-    let digest = Digest::of(b"flipped");
-    let stamp = crate::seen::Stamp::of(&fs::metadata(object("flipped")).unwrap());
-    store.seen.note(digest, stamp, digest);
-    assert!(matches!(
-        store.look(keys[1], Trust::Stamps),
-        Found::Whole(_)
-    ));
+    #[cfg(unix)]
+    {
+        // As if the disk had lost it, and no time had changed.
+        let digest = Digest::of(b"flipped");
+        let stamp = crate::seen::Stamp::of(&fs::metadata(object("flipped")).unwrap());
+        store.seen.note(digest, stamp, digest);
+        assert!(matches!(
+            store.look(keys[1], Trust::Stamps),
+            Found::Whole(_)
+        ));
+    }
 
     let damaged = store.verify().unwrap().damaged;
     let paths = damaged.iter().map(|it| it.split(':').next().unwrap());

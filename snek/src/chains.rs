@@ -88,13 +88,13 @@ impl<'a> Crates<'a> {
             Folders::Tests => self.library_chain(folder),
             _ => self.chain(folder),
         };
-        if !words.iter().any(|it| it.contains('/')) {
+        if !words.iter().any(|it| it.contains(std::path::is_separator)) {
             let chain = |it: &String| resolve(self.manifest.folder(it)?);
             return words.iter().map(chain).collect();
         }
         let paths = words.iter().map(|it| {
             ensure!(
-                it.contains('/'),
+                it.contains(std::path::is_separator),
                 "`{it}` is a name and others are folders, so write ./{it} if it is one too"
             );
             fs::canonicalize(it).with_context(|| format!("no folder {it}"))
@@ -124,7 +124,7 @@ impl<'a> Crates<'a> {
         let inside = folder
             .strip_prefix(self.repo.root.join(&self.repo.crates_dir))
             .ok()?;
-        inside.to_str().filter(|it| self.manifest.has(it))
+        crate::repo::manifest_folder(self.manifest, inside)
     }
 
     fn read_one(&self, folder: &Path, reader: Reader<'_>) -> Result<Crate> {

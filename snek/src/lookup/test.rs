@@ -115,8 +115,8 @@ fn each_kind_of_declaration_is_read() {
     assert_eq!(second.import, "from lib use second");
     assert_eq!(second.signature, "pub first second :\n    ℕ\n    → ℕ");
     assert_eq!(
-        (second.file.as_str(), second.line),
-        ("logic/lib/src/Lib.antt", 11)
+        (Path::new(&second.file), second.line),
+        (Path::new("logic/lib/src/Lib.antt"), 11)
     );
     assert_eq!(one("ends--").import, "from lib use ends--");
     assert_eq!(one("short").signature, "abbrev pub short {κ} : ℕ → ℕ");
