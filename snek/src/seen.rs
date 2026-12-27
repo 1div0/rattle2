@@ -146,7 +146,7 @@ impl Seen {
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder)?;
         }
-        let lock = File::create(self.path.with_extension("lock"))?;
+        let lock = crate::store::open_lock(self.path.with_extension("lock"))?;
         lock.lock()?;
         let mut known = load(&self.path);
         for (name, noted) in changes {

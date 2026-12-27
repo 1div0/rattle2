@@ -4,7 +4,7 @@ use crate::repo::output;
 use anyhow::{Context, Result, bail, ensure};
 use snek::manifest::{Manifest, Ported, Sources, Upstream, name_of};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,7 +36,7 @@ pub fn prepare(root: &Path, manifest: &Manifest, harness: &str) -> Result<()> {
     let own = root.join(".tmp").join(name_of(harness));
     fs::create_dir_all(&own)?;
     // Two runs that get the same would break each other's.
-    let lock = File::create(own.with_extension("lock"))?;
+    let lock = crate::store::open_lock(own.with_extension("lock"))?;
     lock.lock()?;
     for (upstream, commits) in commits(manifest, &sources)? {
         let url = &manifest
@@ -132,6 +132,12 @@ fn get(folder: &Path, url: &str, commits: &[Commit]) -> Result<()> {
             );
         }
         let mut checkout = git(folder);
+        // Git for Windows can cache the absence of a blob that checkout
+        // itself fetches on demand from a filtered commit.
+        #[cfg(windows)]
+        if !it.is_whole {
+            checkout.args(["-c", "core.fscache=false"]);
+        }
         checkout.args(["checkout", "-q", "FETCH_HEAD"]);
         if !it.is_whole {
             checkout.arg("--").args(it.files.keys());

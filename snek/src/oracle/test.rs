@@ -94,8 +94,14 @@ fn command(work: Work, more: &str, is_package: bool) -> Vec<String> {
     let words = [command.get_program()]
         .into_iter()
         .chain(command.get_args());
-    let root = format!("{}/", repo.root.display());
-    let words = words.map(|it| it.to_str().unwrap().replace(&root, ""));
+    let words = words.map(|it| {
+        let path = Path::new(it);
+        path.strip_prefix(&repo.root)
+            .unwrap_or(path)
+            .to_str()
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
+    });
     words.collect()
 }
 

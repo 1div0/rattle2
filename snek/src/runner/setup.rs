@@ -136,7 +136,7 @@ pub(crate) fn install(pins: &Pins) -> Result<()> {
     let dir = store.runner(key(pins, &sandbox))?;
     let parent = dir.parent().context("a runner lives in the cache")?;
     fs::create_dir_all(parent)?;
-    let lock = File::create(dir.with_extension("lock"))?;
+    let lock = crate::store::open_lock(dir.with_extension("lock"))?;
     lock.lock()?;
     if loaded(&dir, None).is_ok() {
         return Ok(());

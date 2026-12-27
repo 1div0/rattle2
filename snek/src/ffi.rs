@@ -25,6 +25,8 @@ enum Language {
     Swift,
     /// A Python package, and the functions of its extension, as Rattle in `rattle/CRATE_py` and `rattle/CRATE_pyraw`
     Python,
+    /// Kotlin/JVM and Android wrappers with a direct JNI Rattle module
+    Kotlin,
     /// A Node-API addon for Node, Bun and Deno, as Rattle in `rattle/CRATE_node` and `rattle/CRATE_node_raw`, and the JavaScript
     /// package around it, with the API that `snek js` gives
     Node,
@@ -37,6 +39,7 @@ impl Language {
         match self {
             Language::C | Language::Cpp | Language::Go | Language::Swift => Caller::C,
             Language::Python => Caller::Python,
+            Language::Kotlin => Caller::Kotlin,
             Language::Node | Language::ReactNative => Caller::JavaScript,
         }
     }
@@ -122,6 +125,29 @@ pub fn run(task: Task) -> Result<()> {
                 let files = files.map_err(|it| anyhow!(it))?;
                 write(&out.join("python"), snek_ffi::python::files(library))?;
                 let own = snek_ffi::rattle::python::crate_of(&library.name);
+                forget(&glue, &own, &files)?;
+                write(&glue, Ok(files))?;
+            }
+            Language::Kotlin => {
+                if is_several {
+                    for (folder, entry) in manifest.entries() {
+                        if entry.ffi.as_ref().is_some_and(|ffi| ffi.poll.is_some())
+                            && library
+                                .api
+                                .crates
+                                .iter()
+                                .any(|name| name == name_of(folder))
+                        {
+                            bail!("Kotlin poll pair in {folder} needs a standalone binding");
+                        }
+                    }
+                }
+                let kotlin = snek_ffi::kotlin::files(library).map_err(|it| anyhow!(it))?;
+                let names = names(&repo, &manifest, library)?;
+                let files =
+                    snek_ffi::kotlin::crossing(library, &names).map_err(|it| anyhow!(it))?;
+                write(&out, Ok(kotlin))?;
+                let own = snek_ffi::kotlin::crate_of(&library.name);
                 forget(&glue, &own, &files)?;
                 write(&glue, Ok(files))?;
             }

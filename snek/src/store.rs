@@ -99,13 +99,16 @@ pub enum Trust {
 /// The shared cache, and this run's own folder in it.
 pub struct Store {
     root: PathBuf,
+    // After Drop saves seen, fields drop in declaration order. Close the handle before
+    // unlinking the lease, then close pins before removing the folder (Windows).
+    _lock: (File, tempfile::TempPath),
+    /// The keys and objects that no collection may delete while that is held, one on each line.
+    pins: Mutex<File>,
     /// Files by their hashes, which the sandboxes see: what this run made, and links to unpacked copies. It goes when the
     /// run ends.
     scratch: tempfile::TempDir,
-    /// Held as long as the folder is in use.
-    lock: (PathBuf, File),
-    /// The keys and objects that no collection may delete while that is held, one on each line.
-    pins: Mutex<File>,
+    /// Held through lease removal, so probes cannot open a file pending deletion on Windows.
+    gate: File,
     /// When this run started, which is when all that it uses was last used.
     now: SystemTime,
     has_grown: AtomicBool,
@@ -123,8 +126,7 @@ impl Drop for Store {
     fn drop(&mut self) {
         // Without it, the next look reads them again.
         let _ = self.seen.save(|it| self.object(it).exists());
-        // Another run would sweep it later.
-        let _ = fs::remove_file(&self.lock.0);
+        let _ = self.gate.lock_shared();
     }
 }
 
@@ -139,7 +141,7 @@ impl Store {
     /// Opens the cache in this folder for a run that starts now, and deletes what runs that were killed left.
     pub fn open(root: &Path, now: SystemTime) -> Result<Self> {
         let runs = root.join("runs");
-        for folder in ["objects", UNPACKED, "steps", "roots", "runs"] {
+        for folder in ["objects", UNPACKED, UNPACKING, "steps", "roots", "runs"] {
             let folder = root.join(folder);
             fs::create_dir_all(&folder)
                 .with_context(|| format!("can't create {}", folder.display()))?;
@@ -152,16 +154,18 @@ impl Store {
             .suffix(".lock")
             .tempfile_in(&runs)?;
         lock.as_file().lock()?;
-        let (file, path) = lock.keep()?;
-        let scratch = tempfile::Builder::new().prefix("").tempdir_in(&runs)?;
+        let scratch = tempfile::Builder::new()
+            .prefix(lock.path().file_stem().context("missing lease name")?)
+            .rand_bytes(0)
+            .tempdir_in(&runs)?;
         let pins = File::create_new(scratch.path().join(PINS))?;
-        // The lock's file names the folder that it guards.
-        fs::write(&path, scratch.path().as_os_str().as_encoded_bytes())?;
+        opening.unlock()?;
         Ok(Store {
             root: root.to_owned(),
-            scratch,
-            lock: (path, file),
+            _lock: lock.into_parts(),
             pins: Mutex::new(pins),
+            scratch,
+            gate: opening,
             now,
             has_grown: AtomicBool::new(false),
             unpacked: Mutex::default(),
@@ -249,10 +253,17 @@ impl Store {
             }
         }
         if !*is_there && !self.link(digest)? {
-            let packed = self.packed(digest)?;
-            // Of the runs that want it at once, one unpacks it, and the others wait for its copy.
-            packed.lock()?;
+            // Even a direct caller must pin the lock before opening it, so collection
+            // cannot unlink it under a waiter. Windows locks would also block readers
+            // of the object itself, including verify.
+            let gate = gate(&self.root)?;
+            gate.lock_shared()?;
+            self.pin(&gate, [digest])?;
+            drop(gate);
+            let lock = open_lock(self.root.join(UNPACKING).join(digest.to_string()))?;
+            lock.lock()?;
             if !self.link(digest)? {
+                let packed = self.packed(digest)?;
                 let mut file = self.temporary()?;
                 self.unpack(&packed, digest, &mut file)?;
                 self.share(digest, &self.place(digest, file)?)?;
@@ -271,7 +282,7 @@ impl Store {
         if !unless(io::ErrorKind::NotFound, fs::hard_link(&copy, &path))? {
             return Ok(false);
         }
-        let file = File::open(&path)?;
+        let file = for_stamp(&path)?;
         // Not the copy, which another run may have replaced by now.
         if hash(&file)? == digest {
             self.stamp(&file);
@@ -288,7 +299,7 @@ impl Store {
 
     /// Lets all runs link to a file of this run's folder, which is whole.
     fn share(&self, digest: Digest, path: &Path) -> Result<()> {
-        self.stamp(&File::open(path)?);
+        self.stamp(&for_stamp(path)?);
         // If another run was first, its copy is as good.
         if unless(
             io::ErrorKind::AlreadyExists,
@@ -397,7 +408,7 @@ impl Store {
     fn find(&self, key: Digest) -> Result<Option<Entry>> {
         let gate = gate(&self.root)?;
         gate.lock_shared()?;
-        let mut file = match File::open(self.entry(key)) {
+        let mut file = match for_stamp(&self.entry(key)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             file => file?,
         };
@@ -460,7 +471,7 @@ impl Store {
             copy(&mut File::open(self.file(*digest)?)?, &mut encoder)?;
             encoder.finish()?;
             // It replaces one that is damaged.
-            let packed = packed.persist(self.object(*digest))?;
+            let packed = publish(packed, &self.object(*digest))?;
             // Only a run writes there, and never into a file that is in its place.
             self.seen
                 .note(*digest, Stamp::of(&packed.metadata()?), *digest);
@@ -475,7 +486,7 @@ impl Store {
         let mut file = self.temporary()?;
         write!(file, "{}\n{text}", Digest::of(text.as_bytes()))?;
         self.stamp(file.as_file());
-        file.persist(path)?;
+        publish(file, path)?;
         Ok(())
     }
 
@@ -483,7 +494,7 @@ impl Store {
     #[cfg(test)]
     pub fn root(&self, flake: Digest) -> Option<String> {
         let path = self.root.join("roots").join(flake.to_string());
-        let mut file = File::open(path).ok()?;
+        let mut file = for_stamp(&path).ok()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).ok()?;
         let root = unsealed(&bytes).ok()?.to_owned();
@@ -494,6 +505,29 @@ impl Store {
     #[cfg(test)]
     pub fn set_root(&self, flake: Digest, root: &str) -> Result<()> {
         self.seal(&self.root.join("roots").join(flake.to_string()), root)
+    }
+}
+
+/// Windows needs write access to set the time. On Unix the copies are 0555.
+fn for_stamp(path: &Path) -> io::Result<File> {
+    File::options().read(true).write(cfg!(windows)).open(path)
+}
+
+/// Windows can deny replacement while another run has the target open. Only
+/// accept its publication if it wrote exactly what we would have written.
+fn publish(file: NamedTempFile, path: &Path) -> Result<File> {
+    match file.persist(path) {
+        Ok(file) => Ok(file),
+        #[cfg(windows)]
+        Err(error) if matches!(error.error.raw_os_error(), Some(5 | 32)) => {
+            if let Ok(existing) = File::open(path)
+                && hash(&existing)? == hash(&error.file.reopen()?)?
+            {
+                return Ok(existing);
+            }
+            Err(error.into())
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -553,13 +587,28 @@ pub fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64> {
 /// The folder of the copies.
 const UNPACKED: &str = "unpacked";
 
+/// Per-object locks, independent of the packed bytes.
+const UNPACKING: &str = "unpacking";
+
 /// The file in a run's folder that lists what it pins. No object has this name.
 const PINS: &str = "pins";
 
 /// The file whose lock a run shares while it pins something, and that a run that opens the cache or a collection has alone.
 fn gate(root: &Path) -> Result<File> {
     let path = root.join("opening");
-    File::create(&path).with_context(|| format!("can't open {}", path.display()))
+    open_lock(path)
+}
+
+/// Truncating a lock file on open conflicts with an existing lock on Windows.
+pub fn open_lock(path: impl AsRef<Path>) -> Result<File> {
+    let path = path.as_ref();
+    File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .with_context(|| format!("can't open {}", path.display()))
 }
 
 /// A run's lock and its folder. The kernel frees the lock when the run ends, however it does.
@@ -577,14 +626,24 @@ fn leases(runs: &Path) -> Result<(Vec<Lease>, Vec<Lease>)> {
             continue;
         }
         // Its run may delete it first.
-        let Ok(lock) = File::open(&path) else {
-            continue;
+        let mut lock = match File::options().read(true).write(true).open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            result => result.with_context(|| format!("can't probe {}", path.display()))?,
         };
-        let is_live = lock.try_lock().is_err();
-        let lease = Lease {
-            folder: PathBuf::from(fs::read_to_string(&path).unwrap_or_default()),
-            lock: path,
+        let is_live = match lock.try_lock() {
+            Ok(()) => false,
+            Err(fs::TryLockError::WouldBlock) => true,
+            Err(fs::TryLockError::Error(error)) => return Err(error.into()),
         };
+        let mut folder = path.with_extension("");
+        // Older runs wrote their unrelated scratch path into the lock. Only a
+        // dead lease can be read, through the handle that won the lock.
+        if !is_live && lock.metadata()?.len() != 0 {
+            let mut legacy = String::new();
+            lock.read_to_string(&mut legacy)?;
+            folder = PathBuf::from(legacy);
+        }
+        let lease = Lease { folder, lock: path };
         if is_live { &mut live } else { &mut dead }.push(lease);
     }
     Ok((live, dead))

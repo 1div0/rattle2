@@ -190,24 +190,27 @@ fn a_file_is_read_again_only_after_a_write() {
         // Each is another run.
         let open = || Mirs::new(folder.path(), kind);
         let path = open().path(digest);
+        #[cfg(unix)]
         crate::seen::test::settle(&path);
         assert!(!open().is_seen(digest));
         assert!(open().renew(digest));
-        assert!(open().is_seen(digest), "a run noted that it read it");
+        assert_eq!(open().is_seen(digest), cfg!(unix));
         assert!(open().renew(digest));
-        assert!(open().is_seen(digest), "a renewal keeps that");
+        assert_eq!(open().is_seen(digest), cfg!(unix));
 
         // After a day, a use is noted, and it is read once more.
         let old = SystemTime::now() - RENEWED * 2;
         let file = fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(old).unwrap();
+        #[cfg(unix)]
         crate::seen::test::settle(&path);
         assert!(open().renew(digest));
         let used = fs::metadata(&path).unwrap().modified().unwrap();
         assert!(used > old);
+        #[cfg(unix)]
         crate::seen::test::settle(&path);
         assert!(open().renew(digest));
-        assert!(open().is_seen(digest));
+        assert_eq!(open().is_seen(digest), cfg!(unix));
 
         // In place, of the same size, and with the old time.
         let whole = fs::read(&path).unwrap();

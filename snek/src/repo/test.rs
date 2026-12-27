@@ -1,5 +1,6 @@
 use super::*;
 use snek::explain::Was;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
@@ -66,6 +67,7 @@ fn a_crate_is_its_four_folders() {
     assert_eq!(of_program, ["src/foreign.rt", "src/main.rt"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_look_reads_what_a_run_does_and_sees_each_edit() {
     let (_folder, repo, store) = checkout();
@@ -106,6 +108,7 @@ fn a_look_reads_what_a_run_does_and_sees_each_edit() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_is_refused() {
     for link in ["src/key.rt", "specs"] {
@@ -157,6 +160,7 @@ fn a_record_with_more_in_it_is_refused() {
     assert!(repo.record(".tmp/a", Target::Mir).unwrap().is_none());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_replaces_a_link_and_follows_none() {
     let (_folder, repo, _store) = checkout();
@@ -300,7 +304,8 @@ fn a_crate_without_a_manifest_is_noticed() {
     fs::write(repo.root.join("rattle/new/snek.toml"), "dep = []").unwrap();
     let refused = repo.manifest().unwrap_err().to_string();
     assert!(
-        refused.contains("rattle/new/snek.toml") && refused.contains("unknown field `dep`"),
+        refused.contains(&repo.root.join("rattle/new/snek.toml").display().to_string())
+            && refused.contains("unknown field `dep`"),
         "{refused}"
     );
 }
@@ -344,6 +349,7 @@ fn a_crate_can_be_named_as_a_part() {
     assert_eq!(names, ["group/lemmas"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn the_shell_gets_the_pins() {
     let root: Root = toml::from_str(ROOT).unwrap();
@@ -476,13 +482,16 @@ fn the_sources_of_foreign_code_are_all_that_git_would_have() {
     git(&["add", "native"]);
     fs::remove_file(repo.root.join("native/b.c")).unwrap();
     assert_eq!(read(&["native"]).unwrap(), before);
-    symlink("/etc/passwd", repo.root.join("native/link")).unwrap();
-    let refused = read(&["native"]).unwrap_err().to_string();
-    assert!(
-        refused.ends_with("native/link is no file or folder"),
-        "{refused}"
-    );
-    fs::remove_file(repo.root.join("native/link")).unwrap();
+    #[cfg(unix)]
+    {
+        symlink("/etc/passwd", repo.root.join("native/link")).unwrap();
+        let refused = read(&["native"]).unwrap_err().to_string();
+        assert!(
+            refused.ends_with("native/link is no file or folder"),
+            "{refused}"
+        );
+        fs::remove_file(repo.root.join("native/link")).unwrap();
+    }
     for path in ["rattle/p/image.sh", "rattle/p/p.axioms"] {
         fs::remove_file(repo.root.join(path)).unwrap();
     }

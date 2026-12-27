@@ -4,7 +4,10 @@
 use kuic_connection::{Connection, Fail, Lost, Wake};
 use stand_ins::provider::{self, HeaderKey, Level, PacketKey, Packets, RetryCheck, Session};
 
-use crate::net::{End, LATENCY, START, Setup, start};
+use crate::net::{
+    CLIENT, CLIENT_AT, Datagram, End, LATENCY, SERVER, SERVER_AT, START, Setup, place, start,
+};
+use crate::toy;
 
 pub fn setup() -> Setup {
     let mut setup = Setup::new();
@@ -205,14 +208,23 @@ impl Session for Ticket {
     fn retry_check(&self) -> RetryCheck {
         |_, _| false
     }
+
+    // No key here ever encrypts, so no nonce comes twice.
+    fn multipath(&self) -> bool {
+        true
+    }
 }
 
 fn ends(reject: bool, fresh: &Setup) -> [End; 2] {
-    let old = setup();
-    let (_, saved) = start(START, true, &old);
+    ends_of(reject, &setup(), fresh)
+}
+
+/// The client has a ticket of a server that was set up like it is.
+fn ends_of(reject: bool, old: &Setup, fresh: &Setup) -> [End; 2] {
+    let (_, saved) = start(START, true, old);
     [false, true].map(|server| {
-        let (from, _) = start(START, server, if server { fresh } else { &old });
-        let (_, peer) = start(START, !server, if server { &old } else { fresh });
+        let (from, _) = start(START, server, if server { fresh } else { old });
+        let (_, peer) = start(START, !server, if server { old } else { fresh });
         let session = provider::add_session(Box::new(Ticket {
             server,
             reject,
@@ -260,6 +272,10 @@ fn full_queue() {
 // Deliver one flight per direction. The second exchange carries the
 // client's Finished and the server's HANDSHAKE_DONE.
 fn exchange([from, to]: &mut [End; 2], now: &mut u64) {
+    exchange_with(from, to, now);
+}
+
+fn exchange_with(from: &mut End, to: &mut End, now: &mut u64) {
     let until = *now + 2 * LATENCY;
     for packet in from.alone(now, until) {
         to.receive(*now, &packet);
@@ -310,7 +326,7 @@ fn reduced_limits() {
     pair[0].say(vec![1; 12]);
     let mut now = START;
     exchange(&mut pair, &mut now);
-    assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 3));
+    assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 1));
     assert!(pair[1].reads.is_empty());
 
     let mut fresh = setup();
@@ -321,6 +337,155 @@ fn reduced_limits() {
     exchange(&mut pair, &mut now);
     assert!(pair.iter().all(|end| end.conn.is_confirmed()));
     assert!(pair[0].lost().is_none());
+}
+
+/// The packets with a long header that a datagram starts with.
+fn handshake_of(bytes: &[u8]) -> &[u8] {
+    let mut rest = bytes;
+    while rest.first().is_some_and(|first| first & 0x80 != 0) {
+        let is_initial = rest[0] >> 4 & 3 == 0;
+        rest = &rest[5..];
+        for _ in 0..2 {
+            rest = &rest[1 + usize::from(rest[0])..];
+        }
+        if is_initial {
+            let token = toy::take(&mut rest) as usize;
+            rest = &rest[token..];
+        }
+        let len = toy::take(&mut rest) as usize;
+        rest = &rest[len..];
+    }
+    &bytes[..bytes.len() - rest.len()]
+}
+
+/// A server whose handshake is over, so that it negotiated all that it will, but that got no 1-RTT packet, and still reads 0-RTT.
+fn server_after(setup: &Setup) -> (End, u64) {
+    let [mut client, mut server] = ends_of(false, setup, setup);
+    let mut now = START;
+    exchange_with(&mut client, &mut server, &mut now);
+    let until = now + 2 * LATENCY;
+    for mut packet in client.alone(&mut now, until) {
+        let len = handshake_of(&packet.bytes).len();
+        packet.bytes.truncate(len);
+        if len != 0 {
+            server.receive(now, &packet);
+        }
+    }
+    assert!(server.conn.is_confirmed());
+    (server, now)
+}
+
+/// A client's packet with these frames, in 0-RTT or in 1-RTT.
+fn application(
+    is_early: bool,
+    number: u8,
+    payload: &[u8],
+    from: kuic_connection::Address,
+) -> Datagram {
+    // Enough for the header's key to look at.
+    let mut payload = payload.to_vec();
+    payload.resize(payload.len().max(4), 0);
+    let mut bytes = vec![if is_early { 0xd1 } else { 0x41 }];
+    if is_early {
+        bytes.extend([0, 0, 0, 1]);
+        for id in [SERVER, CLIENT] {
+            bytes.push(id.len() as u8);
+            bytes.extend(id);
+        }
+        bytes.extend(toy::varint(2 + payload.len() as u64 + 16));
+    } else {
+        bytes.extend(SERVER);
+    }
+    bytes.extend([0, number]);
+    bytes.extend(payload);
+    bytes.extend([if is_early { 2 } else { 4 } ^ number; 16]);
+    Datagram {
+        from,
+        to: SERVER_AT,
+        mark: None,
+        bytes,
+    }
+}
+
+const NOT_EARLY: [(&str, &[u8]); 17] = [
+    ("ACK", &[0x02, 0, 0, 0, 0]),
+    ("CRYPTO", &[0x06, 0, 1, 0]),
+    ("NEW_TOKEN", &[0x07, 1, 9]),
+    ("PATH_RESPONSE", &[0x1b, 1, 2, 3, 4, 5, 6, 7, 8]),
+    ("HANDSHAKE_DONE", &[0x1e]),
+    ("IMMEDIATE_ACK", &[0x1f]),
+    ("ACK_FREQUENCY", &[0x40, 0xaf, 0, 1, 25, 1]),
+    (
+        "OBSERVED_ADDRESS",
+        &[0x80, 0x9f, 0x81, 0xa6, 0, 10, 0, 0, 2, 15, 160],
+    ),
+    // Those of RFC 10069, which the server could read by now.
+    ("PATH_ACK", &[0x3e, 0, 0, 0, 0, 0]),
+    ("PATH_ABANDON", &[0x7e, 0x75, 1, 0]),
+    ("PATH_STATUS_BACKUP", &[0x7e, 0x76, 0, 1]),
+    ("PATH_STATUS_AVAILABLE", &[0x7e, 0x77, 0, 1]),
+    (
+        "PATH_NEW_CONNECTION_ID",
+        &[
+            0x7e, 0x78, 1, 0, 0, 4, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    ("PATH_RETIRE_CONNECTION_ID", &[0x7e, 0x79, 1, 0]),
+    ("MAX_PATH_ID", &[0x7e, 0x7a, 3]),
+    ("PATHS_BLOCKED", &[0x7e, 0x7b, 1]),
+    ("PATH_CIDS_BLOCKED", &[0x7e, 0x7c, 1, 0]),
+];
+
+/// 0-RTT that comes late has the frames of RFC 9000's table 3 and no others, also once more were negotiated.
+fn late_frames() {
+    let mut setup = setup();
+    setup.config.max_paths = Some(2);
+    for (name, frame) in NOT_EARLY {
+        let (mut server, now) = server_after(&setup);
+        server.receive(now, &application(true, 100, frame, CLIENT_AT));
+        let Some(Lost::Fault(code, _, reason)) = server.lost() else {
+            panic!("{name} was read");
+        };
+        assert_eq!(
+            (code.get(), &reason[..]),
+            (0x0a, "illegal frame in 0-RTT"),
+            "{name}"
+        );
+    }
+    let allowed: [&[u8]; 4] = [
+        &[0x01],
+        &[0x10, 1],
+        &[
+            0x18, 1, 0, 4, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+        ],
+        &[0x1a, 1, 2, 3, 4, 5, 6, 7, 8],
+    ];
+    for frame in allowed {
+        let (mut server, now) = server_after(&setup);
+        server.receive(now, &application(true, 100, frame, CLIENT_AT));
+        assert!(server.lost().is_none(), "{frame:x?}");
+    }
+    // The closes of the application and of the connection.
+    let (mut server, now) = server_after(&setup);
+    server.receive(now, &application(true, 100, &[0x1d, 7, 0], CLIENT_AT));
+    assert!(matches!(server.lost(), Some(Lost::PeerClosed(code, _)) if code.get() == 7));
+    let (mut server, now) = server_after(&setup);
+    server.receive(now, &application(true, 100, &[0x1c, 7, 0, 0], CLIENT_AT));
+    assert!(matches!(server.lost(), Some(Lost::PeerFault(code, ..)) if code.get() == 7));
+}
+
+/// 0-RTT may be delayed or replayed, so the newest packet moves the path only if it's 1-RTT.
+fn late_moves() {
+    let elsewhere = place(9);
+    for is_early in [true, false] {
+        let (mut server, mut now) = server_after(&setup());
+        server.receive(now, &application(is_early, 100, &[0x01], elsewhere));
+        assert!(server.lost().is_none());
+        let until = now + 4 * LATENCY;
+        let sent = server.alone(&mut now, until);
+        assert!(sent.iter().any(|it| it.to == CLIENT_AT));
+        assert_eq!(sent.iter().any(|it| it.to == elsewhere), !is_early);
+    }
 }
 
 // New grants must wake a blocked writer without waiting for MAX_STREAM_DATA.
@@ -350,6 +515,8 @@ fn raised_limits(reject: bool) {
 pub fn tickets() {
     full_queue();
     reduced_limits();
+    late_frames();
+    late_moves();
     for reject in [false, true] {
         raised_limits(reject);
         flight(&mut ends(reject, &setup()), reject);
