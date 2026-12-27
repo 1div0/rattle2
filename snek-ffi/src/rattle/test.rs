@@ -207,8 +207,8 @@ fn a_method_that_lends() {
         loans: vec![Some(Arg::Receiver)],
         ..method("count", Receiver::Ref, &[], borrow(COUNT))
     };
-    let files = glue(vec![object(Form::Hidden, true, vec![count])], vec![])
-        .expect("the C functions");
+    let files =
+        glue(vec![object(Form::Hidden, true, vec![count])], vec![]).expect("the C functions");
     let source = files
         .iter()
         .find(|it| it.0 == "c_c/src/of_own.rt")
