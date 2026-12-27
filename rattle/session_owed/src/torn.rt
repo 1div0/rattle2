@@ -1,0 +1,66 @@
+//! The groups that this side lost before it heard where they end.
+//!
+//! A group of a track with times ends far behind its key, and its stream says so last. A publisher whose stream was all read by
+//! the transport already doesn't hear that we stopped it, so it never names the keys that the group covered. `moq-net` waits a
+//! second for that, too, and then takes them for lost.
+
+ghost { use Rattle.session_parts.types as parts };
+
+use kio::clock::Instant;
+use session_parts::cover::RUNS_MAX;
+
+#[derive(Clone, Copy)]
+pub struct Lost {
+    pub key: u64,
+    /// Its publisher may still say more until then.
+    pub at: Instant,
+    /// It ends before this group at the latest, the first one after it that has a stream. `u64::MAX` as long as there is none.
+    pub until: u64,
+}
+
+#[derive(Drop)]
+pub struct Torn {
+    /// The first is the one that was lost first.
+    groups: Vec<Lost>,
+    ghost few: { length groups ≤ parts.cover-RUNS_MAX },
+}
+
+impl Torn {
+    pub fn new() -> Torn {
+        Torn { groups: Vec::new() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    /// Adds one if it is new. Without room, the oldest has no time any more, and comes back.
+    pub fn add(&mut self, lost: Lost) -> Option<Lost> {
+        if self.groups.iter().any(|it| it.key == lost.key) {
+            return None;
+        }
+        if self.groups.len() < RUNS_MAX {
+            self.groups.push(lost);
+            return None;
+        }
+        let oldest = self.groups.remove(0);
+        self.groups.push(lost);
+        Some(oldest)
+    }
+
+    /// The track has this group.
+    pub fn learn(&mut self, key: u64) {
+        'groups: for it in self.groups.iter_mut() {
+            if it.key < key && key < it.until {
+                it.until = key;
+            }
+        }
+    }
+
+    /// Takes the oldest.
+    pub fn pop(&mut self) -> Option<Lost>
+        ensures { (it : _) → result ≡ Some it → length self.new.groups < length self.old.groups }
+    {
+        if self.groups.is_empty() { None } else { Some(self.groups.remove(0)) }
+    }
+}

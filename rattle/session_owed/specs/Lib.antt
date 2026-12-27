@@ -1,0 +1,58 @@
+-- What a peer still has to say something about.
+
+from Prim.Native.Nat use ℕ
+from Rattle.session_owed.types use ask-Ask, asks-Asks, owing-Owing, owing-Rest
+from Rattle.session_wants.specs use asked_owes
+from Rattle.track_ledger.types use table-Id
+from RattleGenerated.Prelude use Bool, None, Option, Some, false, not, ⊤, ◌&&◌, ◌||◌, ◌≡◌
+from std.List use List, [], ◌∷◌
+
+pub from Rattle.session_parts.specs use has
+
+-- The group may still come by this subscription.
+abbrev pub owes : ask-Ask → ℕ → Bool
+owes it key = not it.is_over && asked_owes it.asked key
+
+abbrev pub by_any : List ask-Ask → ℕ → Bool
+by_any [] _ = false
+by_any (it ∷ rest) key = owes it key || by_any rest key
+
+abbrev pub by_one : Option ask-Ask → ℕ → Bool
+by_one (Some it) key = owes it key
+by_one None _ = false
+
+-- Or by some of a feed's.
+abbrev pub owed : asks-Asks → ℕ → Bool
+owed it key = by_one it.main key || by_any it.fills key
+
+abbrev pub owed_by : List asks-Asks → ℕ → Bool
+owed_by [] _ = false
+owed_by (it ∷ rest) key = owed it key || owed_by rest key
+
+-- Or by some of the others of its track.
+abbrev pub owed_by_rest : owing-Rest → ℕ → Bool
+owed_by_rest it key = owed_by it.before.now key || owed_by it.after.now key
+
+-- Or by any of the track's.
+abbrev pub owed_by_any : owing-Owing → ℕ → Bool
+owed_by_any it key = owed it.own.old key || owed_by_rest it.rest key
+
+-- ---- By another subscription than the one that has this stream
+
+abbrev pub AskBesides : table-Id → ℕ → ask-Ask → Type 0
+AskBesides stream key it = (it.stream ≡ stream → ⊥) → owes it key ≡ false
+
+abbrev pub FillsBesides : table-Id → ℕ → List ask-Ask → Type 0
+FillsBesides _ _ [] = ⊤
+FillsBesides stream key (it ∷ rest) = AskBesides stream key it × FillsBesides stream key rest
+
+abbrev pub MainBesides : table-Id → ℕ → Option ask-Ask → Type 0
+MainBesides stream key (Some it) = AskBesides stream key it
+MainBesides _ _ None = ⊤
+
+abbrev pub NoneBesides : table-Id → ℕ → asks-Asks → Type 0
+NoneBesides stream key it = MainBesides stream key it.main × FillsBesides stream key it.fills
+
+abbrev pub AllBesides : table-Id → ℕ → List asks-Asks → Type 0
+AllBesides _ _ [] = ⊤
+AllBesides stream key (it ∷ rest) = NoneBesides stream key it × AllBesides stream key rest

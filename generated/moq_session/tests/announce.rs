@@ -6,33 +6,9 @@ use moq_session::{
     Stream, Token,
 };
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+mod counting;
 
-struct Counting;
-
-thread_local! {
-    /// The bytes that this thread holds.
-    static HELD: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: `System` does it all.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        HELD.set(HELD.get().wrapping_add(layout.size()));
-        // SAFETY: As the caller promises.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        HELD.set(HELD.get().wrapping_sub(layout.size()));
-        // SAFETY: As the caller promises.
-        unsafe { System.dealloc(at, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
+use counting::HELD;
 
 /// Why the endpoint closes the connection.
 const VIOLATION: u32 = 0x3;
