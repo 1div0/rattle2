@@ -44,10 +44,7 @@ driver=${CARGO_TARGET_DIR:-$repo/target}/debug/examples/hosted
 	echo "error: cargo did not build $driver" >&2; exit 1
 }
 jobs=${JOBS:-$(nproc)}
-mkdir -p "$work/objects"
-"$driver" \
-	--mir "$mir" --main rattle::main --objects "$work/objects" --antt "$static" \
-	--output "$output" --jobs "$jobs" --level "${LEVEL:-2}"
+"$driver" "$mir" rattle::main "$jobs" "$output" "$static"
 
 sha256sum "$output"
 echo "$output was built from $mir with $jobs parallel LLVM codegen units" >&2

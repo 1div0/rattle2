@@ -20,11 +20,16 @@ USES += ["compiler/backend/object", "compiler/base", "compiler/encoding", "compi
 SHARED = ["json", "names", "print"]
 
 
-def main():
+def sources():
     source = Path("/tmp/hosted/src")
     shutil.copytree("/ours/hosted/src", source)
     for name in SHARED:
         shutil.copyfile(f"/ours/mirtext/src/{name}.rt", source / f"{name}.rt")
+    return source / "main.rt"
+
+
+def main():
+    root = sources()
     script = """
         source bootstrap/steps.sh
         for label; do crates "$label"; done | awk '!seen[$0]++' | while read -r crate; do
@@ -40,9 +45,10 @@ def main():
             rest.insert(0, str(steps.STDLIB / "listings.rt"))
         crates.append(f"{crate}={','.join(rest)}")
     uses = [re.split("[/:]", it)[-1] for it in USES]
-    crates.append(f"hosted_mir={source}/main.rt,core,std,{','.join(uses)}")
+    crates.append(f"hosted_mir={root},core,std,{','.join(uses)}")
     library = ",".join(steps.standard_library(Path("library")))
     steps.rattle("build", steps.PROOFS / "hosted_mir", "--unproved", "-O3", "--crate-name", "hosted_mir", "--library-crates", library, *crates)
 
 
-main()
+if __name__ == "__main__":
+    main()
