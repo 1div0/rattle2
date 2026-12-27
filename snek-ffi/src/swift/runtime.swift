@@ -17,12 +17,15 @@ private func check(_ status: Int32) throws {
 
 // A Swift owner is noncopyable. Each borrow retains this same allocation, including
 // through a hold or a concurrent call. The library checks moves and stale epochs.
+// A value that borrows retains what lent it, which goes after it. What it lends is of that one too.
 private final class Handle: @unchecked Sendable {
     let ptr: OpaquePointer
     let free: @convention(c) (OpaquePointer?) -> Void
-    init(_ ptr: OpaquePointer, _ free: @escaping @convention(c) (OpaquePointer?) -> Void) {
+    let keeps: Handle?
+    init(_ ptr: OpaquePointer, _ free: @escaping @convention(c) (OpaquePointer?) -> Void, keeps: Handle? = nil) {
         self.ptr = ptr
         self.free = free
+        self.keeps = keeps
     }
     deinit { free(ptr) }
 }

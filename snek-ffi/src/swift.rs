@@ -56,6 +56,19 @@ impl Names<'_> {
         named(&self.0.api.objects[i].path)
     }
 
+    /// Whether a value of this type borrows from another one.
+    fn borrows(self, i: usize) -> bool {
+        self.0.api.objects[i].lifetimes != 0
+    }
+
+    /// The type of the argument `arg`. The result can only keep a borrow of a whole owner.
+    fn argument(self, f: &Function, arg: Arg, t: &Type) -> Result<String> {
+        match t.base() {
+            Type::Object(i) | Type::Slice(i) if f.keeps() == Some(arg) => Ok(self.class(*i)),
+            _ => self.ty(t),
+        }
+    }
+
     fn span(self, i: usize) -> bool {
         let form = &self.0.api.objects[i].form;
         *form == Form::String || form.block().is_some()
@@ -283,9 +296,6 @@ impl Names<'_> {
             if it.form.is_bytes() {
                 claim(format!("{name}Mut"))?;
             }
-            if it.lifetimes != 0 {
-                return Err(format!("Swift cannot own a borrowing {name}"));
-            }
             self.object(i, out)?;
         }
         let mut parts = BTreeSet::new();
@@ -316,11 +326,16 @@ impl Names<'_> {
         let c = self.0.object(i);
         let p = &self.0.prefix;
         let form = &self.0.api.objects[i].form;
+        // One that borrows retains its lender, if it has any.
+        let (keeps, keep) = match self.borrows(i) {
+            true => (", keeps: Handle?", ", keeps: keeps"),
+            false => ("", ""),
+        };
         *out += &format!(
             "
 public struct {name}: ~Copyable, Sendable {{
     fileprivate let owner: Handle
-    fileprivate init(_ ptr: OpaquePointer) {{ owner = Handle(ptr, {c}_free) }}
+    fileprivate init(_ ptr: OpaquePointer{keeps}) {{ owner = Handle(ptr, {c}_free{keep}) }}
 "
         );
         if form.is_sliced() {
@@ -422,12 +437,14 @@ public struct {name}: ~Copyable, Sendable {{
         let mut views = vec![];
         let mut all = vec![];
         if let Some(t) = &receiver {
-            all.push(("self".into(), t));
+            all.push(("self".into(), Arg::Receiver, t));
         }
         let local = |name: &str| format!("arg_{name}");
-        all.extend(f.params.iter().map(|p| (local(&p.name), &p.ty)));
-        for ((v, t), (_, c)) in all.iter().zip(&sig.params) {
-            let ty = self.ty(t)?;
+        all.extend(
+            (f.params.iter().enumerate()).map(|(n, p)| (local(&p.name), Arg::Param(n), &p.ty)),
+        );
+        for ((v, at, t), (_, c)) in all.iter().zip(&sig.params) {
+            let ty = self.argument(f, *at, t)?;
             if v != "self" {
                 // Only the C call can commit a move. A refused call leaves
                 // every handle available to retry, including the receiver.
@@ -513,7 +530,26 @@ public struct {name}: ~Copyable, Sendable {{
                 args.push(format!("&{v}"));
             }
             let optional = t != t.some();
+            // The handle of an argument, and whether its value itself borrows.
+            let owner_of = |arg: Arg| -> Result<(String, bool)> {
+                let of = all.iter().find(|it| it.1 == arg);
+                let (v, _, t) = of.ok_or("Swift needs the owner of a returned borrow")?;
+                if views.contains(&v) {
+                    return Err("borrow returned from a Swift Span".into());
+                }
+                let borrows = matches!(t.base(), Type::Object(i) if self.borrows(*i));
+                Ok((format!("{v}.owner"), borrows))
+            };
             values.push(match c {
+                Ty::Handle { object, .. } if self.borrows(object) => {
+                    let keeps = match (f.keeps(), &f.access) {
+                        (Some(arg), _) => owner_of(arg)?.0,
+                        // A clone borrows the same.
+                        (None, Access::Clone) => owner_of(Arg::Receiver)?.0 + ".keeps",
+                        _ => "nil".into(),
+                    };
+                    format!("{}({v}!, keeps: {keeps})", self.class(object))
+                }
                 Ty::Handle { object, .. } => {
                     let name = self.class(object);
                     if optional {
@@ -523,22 +559,19 @@ public struct {name}: ~Copyable, Sendable {{
                     }
                 }
                 Ty::Ref(i) | Ty::Mut(i) => {
-                    let lender = match loan {
-                        Some(Arg::Receiver) => "self".into(),
-                        Some(Arg::Param(n)) => local(&f.params[n].name),
-                        _ => return Err("Swift needs the owner of a returned borrow".into()),
+                    // What borrows lends only what was lent to it, which stays without it.
+                    let lender = match owner_of(loan.unwrap_or(Arg::Static))? {
+                        (it, true) => format!("{it}.keeps ?? {it}"),
+                        (it, false) => it,
                     };
-                    if views.contains(&&lender) {
-                        return Err("borrow returned from a Swift Span".into());
-                    }
                     let name = self.class(i);
                     let made = if matches!(c, Ty::Mut(_)) {
-                        format!("{name}Mut(raw: {v}, owner: {lender}.owner)")
+                        format!("{name}Mut(raw: {v}, owner: {lender})")
                     } else {
                         if self.span(i) {
                             attr = "@_lifetime(immortal) ";
                         }
-                        format!("{name}Ref({v}, {lender}.owner)")
+                        format!("{name}Ref({v}, {lender})")
                     };
                     if optional {
                         format!("{v}.ptr == nil ? nil : {made}")
@@ -587,7 +620,7 @@ public struct {name}: ~Copyable, Sendable {{
         }
         let mut mode = "";
         if let Some(own) = owner {
-            let ty = self.ty(receiver.as_ref().unwrap_or(own))?;
+            let ty = self.argument(f, Arg::Receiver, receiver.as_ref().unwrap_or(own))?;
             *out += &format!("\nextension {ty} {{\n");
             if f.receiver.is_none() {
                 mode = "static ";

@@ -580,7 +580,26 @@ RATTLE
 exported ffi_bytes '"ffi_bytes::size"' <<'RATTLE'
 pub fn size(bytes: &[u8]) -> usize { bytes.len() }
 RATTLE
-crates=(ffi_plain ffi_handle ffi_part ffi_text ffi_bytes)
+exported ffi_kept '"ffi_kept::reader", "ffi_kept::next"' <<'RATTLE'
+#[derive(Drop)]
+pub struct Reader<'a> { rest: &'a [u8] }
+impl<'a> Reader<'a> {
+    pub fn from_parts(rest: &'a [u8]) -> Reader<'a> { Reader { rest } }
+    pub fn into_parts(self) -> &'a [u8] { self.rest }
+}
+pub fn reader(bytes: &[u8]) -> Reader<'_> { Reader { rest: bytes } }
+pub fn next(reader: &mut Reader<'_>) -> Option<u8> {
+    match reader.rest {
+        [first, rest @ ..] => {
+            reader.rest = rest;
+            Some(*first)
+        }
+        _ => None,
+    }
+}
+RATTLE
+printf '[ffi]\nparts = { "ffi_kept::Reader" = "u8" }\n' >>rattle/ffi_kept/snek.toml
+crates=(ffi_plain ffi_handle ffi_part ffi_text ffi_bytes ffi_kept)
 "$snek" prove --write "${crates[@]}" >"$work/log" 2>&1 || fail "the crates to write C functions for"
 for crate in "${crates[@]}"; do
 	"$snek" ffi "$crate" --lang c >"$work/log" 2>&1 || fail "the C functions of $crate"
@@ -595,8 +614,9 @@ cp rattle/ffi_bytes_c/proofs/Invariants.antt "$stale"
 [ ! -e rattle/ffi_plain_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for plain values"
 [ ! -e rattle/ffi_handle_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for a handle alone"
 [ "$(goals ffi_part)" = cross-Packed ] || fail "ffi_part has the proofs of $(goals ffi_part)"
-[ "$(goals ffi_text)" = 'cross-Single object-Shared' ] || fail "ffi_text has the proofs of $(goals ffi_text)"
-[ "$(goals ffi_bytes)" = 'cross-Packed cross-Single object-Shared' ] || fail "ffi_bytes has the proofs of $(goals ffi_bytes)"
+[ ! -e rattle/ffi_text_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for a text alone"
+[ "$(goals ffi_bytes)" = cross-Packed ] || fail "ffi_bytes has the proofs of $(goals ffi_bytes)"
+[ "$(goals ffi_kept)" = 'cross-Packed cross-Single object-Shared retained-State' ] || fail "ffi_kept has the proofs of $(goals ffi_kept)"
 "$snek" prove "${crates[@]/%/_c}" >"$work/log" 2>&1 || fail "the C functions"
 for crate in "${crates[@]}"; do says "rattle/${crate}_c: proven"; done
 

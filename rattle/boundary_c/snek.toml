@@ -31,8 +31,10 @@ pointers = [
   "boundary_raw::types::boundary_Kind",
   "boundary_raw::types::boundary_Message",
   "boundary_raw::types::boundary_Noisy",
+  "boundary_raw::types::boundary_Reader",
   "boundary_raw::types::boundary_Route",
   "boundary_raw::types::boundary_Shelf",
+  "boundary_raw::types::boundary_Slip",
   "boundary_raw::types::boundary_String",
   "boundary_raw::types::boundary_Vault",
   "boundary_raw::types::boundary_Vec_Acked",
@@ -54,8 +56,10 @@ borrows = [
   "boundary_raw::types::boundary_Kind_ref",
   "boundary_raw::types::boundary_Message_ref",
   "boundary_raw::types::boundary_Noisy_ref",
+  "boundary_raw::types::boundary_Reader_ref",
   "boundary_raw::types::boundary_Route_ref",
   "boundary_raw::types::boundary_Shelf_ref",
+  "boundary_raw::types::boundary_Slip_ref",
   "boundary_raw::types::boundary_String_ref",
   "boundary_raw::types::boundary_Vault_ref",
   "boundary_raw::types::boundary_Vec_Acked_ref",
@@ -129,6 +133,8 @@ borrows = [
 "boundary_c::functions::boundary_sent" = "boundary_sent"
 "boundary_c::functions::boundary_sentence" = "boundary_sentence"
 "boundary_c::functions::boundary_shelves" = "boundary_shelves"
+"boundary_c::functions::boundary_slip" = "boundary_slip"
+"boundary_c::functions::boundary_slip_number" = "boundary_slip_number"
 "boundary_c::functions::boundary_swapped" = "boundary_swapped"
 "boundary_c::functions::boundary_turn" = "boundary_turn"
 "boundary_c::functions::boundary_turned" = "boundary_turned"
@@ -189,6 +195,7 @@ borrows = [
 "boundary_c::of_journal::boundary_Journal_free" = "boundary_Journal_free"
 "boundary_c::of_journal::boundary_Journal_new" = "boundary_Journal_new"
 "boundary_c::of_journal::boundary_Journal_push" = "boundary_Journal_push"
+"boundary_c::of_journal::boundary_Journal_reader" = "boundary_Journal_reader"
 "boundary_c::of_journal::boundary_Journal_take" = "boundary_Journal_take"
 "boundary_c::of_kind::boundary_Kind_clone" = "boundary_Kind_clone"
 "boundary_c::of_kind::boundary_Kind_debug" = "boundary_Kind_debug"
@@ -221,6 +228,9 @@ borrows = [
 "boundary_c::of_noisy::boundary_Noisy_free" = "boundary_Noisy_free"
 "boundary_c::of_noisy::boundary_Noisy_new" = "boundary_Noisy_new"
 "boundary_c::of_only::boundary_Only_debug" = "boundary_Only_debug"
+"boundary_c::of_reader::boundary_Reader_free" = "boundary_Reader_free"
+"boundary_c::of_reader::boundary_Reader_next" = "boundary_Reader_next"
+"boundary_c::of_reader::boundary_Reader_rest" = "boundary_Reader_rest"
 "boundary_c::of_refused::boundary_Refused_debug" = "boundary_Refused_debug"
 "boundary_c::of_route::boundary_Route_clone" = "boundary_Route_clone"
 "boundary_c::of_route::boundary_Route_debug" = "boundary_Route_debug"
@@ -240,6 +250,14 @@ borrows = [
 "boundary_c::of_shelf::boundary_Shelf_get_journal" = "boundary_Shelf_get_journal"
 "boundary_c::of_shelf::boundary_Shelf_into_fields" = "boundary_Shelf_into_fields"
 "boundary_c::of_signal::boundary_Signal_size" = "boundary_Signal_size"
+"boundary_c::of_slip::boundary_Slip_clone" = "boundary_Slip_clone"
+"boundary_c::of_slip::boundary_Slip_debug" = "boundary_Slip_debug"
+"boundary_c::of_slip::boundary_Slip_free" = "boundary_Slip_free"
+"boundary_c::of_slip::boundary_Slip_get_written_stamp" = "boundary_Slip_get_written_stamp"
+"boundary_c::of_slip::boundary_Slip_get_written_to" = "boundary_Slip_get_written_to"
+"boundary_c::of_slip::boundary_Slip_new_blank" = "boundary_Slip_new_blank"
+"boundary_c::of_slip::boundary_Slip_new_written" = "boundary_Slip_new_written"
+"boundary_c::of_slip::boundary_Slip_which" = "boundary_Slip_which"
 "boundary_c::of_stamp::boundary_Stamp_debug" = "boundary_Stamp_debug"
 "boundary_c::of_stamp::boundary_Stamp_eq" = "boundary_Stamp_eq"
 "boundary_c::of_stamp::boundary_Stamp_hash" = "boundary_Stamp_hash"
