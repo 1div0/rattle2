@@ -8,8 +8,29 @@ fn relative_paths_reject_absolute_and_parent_escape() {
     assert!(relative("proofs/a/../b").is_err());
 }
 
+// A concurrent fork can inherit a writable descriptor while we stage a
+// script, making the immediately following exec fail with ETXTBSY on Linux.
+// Run these steps in a process where no other tests are spawning children.
 #[cfg(unix)]
 #[test]
+fn staged_executables() -> Result<()> {
+    const OWNER: &str = "SNEK_TEST_STAGED_EXECUTABLES";
+    if std::env::var_os(OWNER).is_some() {
+        staging_hides_siblings_and_freezes_inputs()?;
+        hosted_steps_use_staged_tools_and_scratch_outputs()?;
+        #[cfg(target_os = "linux")]
+        expected_panics_require_the_backend_signal_and_message()?;
+        return Ok(());
+    }
+    let status = Command::new(std::env::current_exe()?)
+        .args(["--exact", "sandbox::test::staged_executables"])
+        .env(OWNER, "1")
+        .status()?;
+    ensure!(status.success(), "staged executable tests failed: {status}");
+    Ok(())
+}
+
+#[cfg(unix)]
 fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let root = tempfile::tempdir()?;
@@ -245,5 +266,127 @@ fn only_the_committed_axioms_pass() -> Result<()> {
         1
     );
     assert!(text.contains("> axiom a::f"));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn hosted_steps_use_staged_tools_and_scratch_outputs() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: String::new(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    let tool = root.path().join("tool");
+    fs::write(&tool, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n")?;
+    let join = root.path().join("join");
+    fs::write(
+        &join,
+        "#!/bin/sh\ntest \"$*\" = 'tmp/whole app proofs/app.rtb'\n",
+    )?;
+    let work = sealed.stage(
+        vec![
+            ("proofs/mirtext", tool.clone()),
+            ("proofs/join", join),
+            ("proofs/.helper", tool.clone()),
+        ],
+        None,
+        false,
+    )?;
+    let run = |words: &[&str], output: &str| -> Result<String> {
+        let command = words.iter().copied().map(String::from).collect::<Vec<_>>();
+        let done = work.run(&command, &[output.into()], None, None, None, None)?;
+        assert_eq!(done.status, 0, "{}", done.text);
+        Ok(fs::read_to_string(work.path(destination(output)?))?)
+    };
+    assert_eq!(
+        run(&["copy-helper", "proofs/.helper"], "proofs/helper")?,
+        fs::read_to_string(tool)?
+    );
+    assert_eq!(
+        run(
+            &["hosted-entry", "app", "app::main", "proofs/app.rtb"],
+            "proofs/app.entry.json"
+        )?,
+        "program tmp/whole app::main os::thread_local::destroy_all\n"
+    );
+    assert_eq!(
+        run(
+            &[
+                "hosted-mirtext",
+                "package",
+                "proofs/app.mir",
+                "--",
+                "app::main"
+            ],
+            "proofs/app.hosted.json"
+        )?,
+        "package proofs/app.mir -- app::main\n"
+    );
+    // Only the native printing step requires the crate executable.
+    run(
+        &["hosted-print", "digest", "app", "", "", "", "", ""],
+        "proofs/app.printed",
+    )?;
+    assert!(
+        run(
+            &["print", "digest", "app", "", "", "", "", ""],
+            "proofs/app.printed"
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn expected_panics_require_the_backend_signal_and_message() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: String::new(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    let harness = root.path().join("harness");
+    fs::write(
+        &harness,
+        "#!/bin/sh\necho 'panicked: abc' >&2\nkill -\"$1\" $$\n",
+    )?;
+    let list = root.path().join("list");
+    for (op, signal) in [("test", "ILL"), ("hosted-test", "ABRT")] {
+        for (sent, message, expected) in [
+            (signal, "616263", 0),
+            (signal, "646566", 1),
+            (if signal == "ILL" { "ABRT" } else { "ILL" }, "616263", 1),
+        ] {
+            fs::write(&list, format!("{sent} example panics {message}\n"))?;
+            let work = sealed.stage(
+                vec![
+                    ("proofs/exe", harness.clone()),
+                    ("proofs/list", list.clone()),
+                ],
+                None,
+                false,
+            )?;
+            let result = work.run(
+                &[op.into(), "proofs/exe".into(), "proofs/list".into()],
+                &["proofs/report".into()],
+                None,
+                None,
+                None,
+                None,
+            )?;
+            assert_eq!(
+                result.status, expected,
+                "{op} {sent} {message}: {}",
+                result.text
+            );
+        }
+    }
     Ok(())
 }

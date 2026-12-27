@@ -163,6 +163,8 @@ pub struct Request<'t> {
     pub stand_ins: &'t [String],
     /// Where the functions are written, for `has_debug` and `has_simd_report`. Without it, a debugger sees only their names.
     pub lines: Option<&'t Lines>,
+    /// Additional functions that the program links from C, by their source path and C symbol.
+    pub foreign: &'t [(&'t str, &'t str)],
 }
 
 /// The name that C has for an export: `wire_simd::impl-Read::count` is `wire_simd_Read_count`.

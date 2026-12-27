@@ -66,3 +66,42 @@ fn a_library_for_c_is_kept_and_not_run() {
     let error = programs(&manifest, &words).unwrap_err().to_string();
     assert!(error.ends_with("whose snek.toml has no [rs]"), "{error}");
 }
+
+#[test]
+fn a_hosted_proof_without_a_verdict_records_the_program_and_retires_its_outputs() -> Result<()> {
+    let krate = |name: &str, root: &str, below: Vec<String>| Crate {
+        folder: format!("rattle/{name}"),
+        files: [(root.to_owned(), snek::Digest::of(b"source"))].into(),
+        below,
+        is_foreign: true,
+        of_program: BTreeSet::new(),
+    };
+    let library = krate("helper", "src/lib.rt", vec![]);
+    let runner = krate("snek_runner", "src/main.rt", vec!["helper".into()]);
+    let mut plan = Plan::new().for_hosted(true);
+    plan.add(
+        &[library, runner],
+        &Mode::HostedLinked { executable: None },
+        &Logic::default(),
+        &Tools::default(),
+        None,
+    )?;
+    assert!(plan.exports().is_empty());
+    let programs: Vec<_> = plan
+        .aims()
+        .iter()
+        .map(|aim| proof_program(&plan, aim))
+        .collect();
+    assert_eq!(programs, [None, Some("snek_runner")]);
+    let out = tempfile::tempdir()?;
+    for name in ["helper", "snek_runner", "snek_runner.mir"] {
+        fs::write(out.path().join(name), b"old")?;
+    }
+    let older = take_outputs(&plan, out.path())?;
+    assert!(!out.path().join("snek_runner").exists());
+    assert!(!out.path().join("snek_runner.mir").exists());
+    drop(older);
+    assert_eq!(fs::read(out.path().join("helper"))?, b"old");
+    assert_eq!(fs::read_dir(out.path())?.count(), 1);
+    Ok(())
+}

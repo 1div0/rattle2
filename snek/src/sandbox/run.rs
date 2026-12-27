@@ -4,9 +4,10 @@ pub(super) fn entry(
     work: &Work<'_>,
     args: &[String],
     outputs: &[String],
+    hosted: bool,
     text: &mut String,
 ) -> Result<u8> {
-    let ([name, path, bodies @ ..], [file]) = (args, outputs) else {
+    let ([name, path, bodies @ ..], [_]) = (args, outputs) else {
         bail!("invalid entry command")
     };
     let result = process::output(
@@ -17,11 +18,23 @@ pub(super) fn entry(
     if !result.status.success() {
         return finish(result, text);
     }
-    let result =
-        process::output(
-            work.executable("proofs/mirtext")?
-                .args(["program", "tmp/whole", path]),
-        )?;
+    let mut roots = vec!["program".to_owned(), "tmp/whole".to_owned(), path.clone()];
+    if hosted {
+        roots.push("os::thread_local::destroy_all".to_owned());
+    }
+    mirtext(work, &roots, outputs, text)
+}
+
+pub(super) fn mirtext(
+    work: &Work<'_>,
+    args: &[String],
+    outputs: &[String],
+    text: &mut String,
+) -> Result<u8> {
+    let [file] = outputs else {
+        bail!("invalid mirtext output")
+    };
+    let result = process::output(work.executable("proofs/mirtext")?.args(args))?;
     if !result.status.success() {
         return finish(result, text);
     }
@@ -106,11 +119,14 @@ pub(super) fn tests(
     work: &Work<'_>,
     args: &[String],
     outputs: &[String],
+    hosted: bool,
     text: &mut String,
 ) -> Result<u8> {
     let ([exe, list], [report]) = (args, outputs) else {
         bail!("invalid test command")
     };
+    // Rattle traps with SIGILL on x86. mir2llvm_abort calls abort() (SIGABRT).
+    let panic_status = if hosted { 134 } else { 132 };
     let tests = fs::read_to_string(work.path(list))?;
     let (mut passed, mut failed) = (0u64, 0u64);
     let mut report_text = String::new();
@@ -132,7 +148,7 @@ pub(super) fn tests(
         text.push_str(&String::from_utf8_lossy(&result.stderr));
         let ok = match (expected, status) {
             ("", 50) => true,
-            ("panics", 132) => {
+            ("panics", code) if code == panic_status => {
                 let wanted = words.next().unwrap_or_default();
                 panic_matches(&result.stderr, wanted)
             }
