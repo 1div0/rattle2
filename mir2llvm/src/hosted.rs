@@ -1,0 +1,134 @@
+//! A Linux program with its own process entry and Rattle threads.
+
+use crate::body::Body;
+use crate::code::{POINTER, Scalar, U32, U64};
+use crate::emit::{self, Emitter};
+use crate::{Module, Options, Request, Target};
+use rattle_ir::syntax::{Int, Program};
+use rattle_ir::types::{Result, Type, Types};
+use std::fmt::Write;
+
+/// Compile this separately with the host's Linux headers and link with [crate::RUNTIME] and pthreads.
+pub const RUNTIME: &str = include_str!("hosted.c");
+pub(crate) const DESTROY: &str = "os::thread_local::destroy_all";
+
+/// Translates a complete program. Include os::thread_local::destroy_all when printing the MIR of a program with TLS drops.
+pub fn translate(program: &Program, main: &str, options: &Options) -> Result<Module> {
+    if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
+        return Err(format!("no hosted runtime for {}", options.target.name()));
+    }
+    options.check()?;
+    emit::emit(
+        Types::new(program),
+        &Request::default(),
+        options,
+        Some(main),
+    )
+}
+
+// The scalar operands of the pinned library's raw Linux calls. The trailing path sizes belong to Rattle's contracts.
+const CALLS: &[(&str, &[Scalar])] = &[
+    ("clock_gettime", &[U32, POINTER]),
+    ("close", &[U32]),
+    ("fdatasync", &[U32]),
+    ("fstat", &[U32, POINTER]),
+    ("fsync", &[U32]),
+    ("ftruncate", &[U32, U64]),
+    ("getdents64", &[U32, POINTER, U32]),
+    ("lseek", &[U32, U64, U32]),
+    ("lstat", &[POINTER, POINTER, U64]),
+    ("mkdir", &[POINTER, U32, U64]),
+    ("nanosleep", &[POINTER, POINTER]),
+    ("newfstatat", &[U32, POINTER, POINTER, U32, U64]),
+    ("openat", &[U32, POINTER, U32, U32, U64]),
+    ("pread64", &[U32, POINTER, U64, U64]),
+    ("pwrite64", &[U32, POINTER, U64, U64]),
+    ("read", &[U32, POINTER, U64]),
+    ("readv", &[U32, POINTER, U64]),
+    ("renameat2", &[U32, POINTER, U32, POINTER, U32, U64, U64]),
+    ("report", &[POINTER, U64]),
+    ("sched_getaffinity", &[U32, U32, POINTER]),
+    ("statx", &[U32, POINTER, U32, U32, POINTER, U64]),
+    ("unlinkat", &[U32, POINTER, U32, U64]),
+    ("write", &[U32, POINTER, U64]),
+    ("writev", &[U32, POINTER, U64]),
+];
+
+impl Body<'_, '_> {
+    pub(crate) fn hosted_system_call(
+        &mut self,
+        name: &str,
+        registers: &[&str],
+        scalars: &[Scalar],
+    ) -> Result<String> {
+        let Some((_, expected)) = CALLS.iter().find(|(it, _)| *it == name) else {
+            return Err(format!("no translation for the system call `{name}`"));
+        };
+        if scalars != *expected {
+            return Err(format!("the system call `{name}` has other operands"));
+        }
+        let args: Vec<_> = scalars
+            .iter()
+            .zip(registers)
+            .map(|(ty, value)| format!("{} {value}", ty.text()))
+            .collect();
+        Ok(self.code.value(format_args!(
+            "call i64 @mir2llvm_sys_{name}({})",
+            args.join(", ")
+        )))
+    }
+}
+
+impl Emitter<'_> {
+    /// C calls the wrappers. Only these cross to the internal fastcc convention, including the indirect call on a new stack.
+    pub(crate) fn hosted_entry(&self, main: &str, drops: bool) -> Result<String> {
+        let program = &self.unit.program;
+        let entry = |path: &str, result| {
+            let id = program.function(path, &[])?;
+            let own = program[id].signature.as_ref().map_err(Clone::clone)?;
+            if !own.parameters.is_empty() || *self.types.get(own.result) != result {
+                return Err(format!(
+                    "the hosted function `{path}` must have type fn() -> {result:?}"
+                ));
+            }
+            Ok(self.function(id))
+        };
+        // Rattle lowers main (including std::process::ExitCode) to a zero-argument function returning u8.
+        let name = entry(main, Type::Int(Int::U8))?;
+        let destroy = if drops {
+            format!("  call fastcc void {}()\n", entry(DESTROY, Type::Unit)?)
+        } else {
+            String::new()
+        };
+        let mut text = format!(
+            "
+define i32 @mir2llvm_main() #0 {{
+  %code = call fastcc i8 {name}()
+  %status = zext i8 %code to i32
+  ret i32 %status
+}}
+define void @mir2llvm_destroy_locals() #0 {{
+{destroy}  ret void
+}}
+define void @mir2llvm_run(ptr %entry, ptr %argument) #0 {{
+  call fastcc void %entry(ptr %argument)
+  ret void
+}}
+@mir2llvm_inputs = external global ptr
+declare ptr @mir2llvm_map_pages(i64) nounwind
+declare void @mir2llvm_unmap_pages(ptr, i64) nounwind
+declare ptr @mir2llvm_remap_pages(ptr, i64, i64) nounwind
+declare zeroext i1 @mir2llvm_spawn(ptr, ptr, i64) nounwind
+"
+        );
+        for (name, parameters) in CALLS {
+            let args: Vec<_> = parameters.iter().map(|it| it.text()).collect();
+            let _ = writeln!(
+                text,
+                "declare i64 @mir2llvm_sys_{name}({}) nounwind",
+                args.join(", ")
+            );
+        }
+        Ok(text)
+    }
+}

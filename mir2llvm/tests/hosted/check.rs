@@ -1,0 +1,36 @@
+//! The parts of the Linux ABI that the standard library fixture cannot observe directly.
+
+use crate::kit::tools;
+use std::path::Path;
+use std::process::Command;
+
+pub fn check(folder: &Path) -> Result<String, String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let work = tempfile::tempdir_in(folder).map_err(|it| it.to_string())?;
+    let folder = work.path();
+    tools::save(folder.join("hosted.c"), mir2llvm::hosted::RUNTIME)?;
+    let test = tools::save(folder.join("test.c"), include_str!("test.c"))?;
+    let program = folder.join("check");
+    let mut clang = tools::clang(tools::host());
+    clang.args([
+        "-std=c23",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-pthread",
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+    ]);
+    tools::run(clang.arg(test).arg("-o").arg(&program))?;
+    let output = tools::run(
+        Command::new(program)
+            .current_dir(folder)
+            .env_clear()
+            .arg("two words"),
+    )?;
+    if output != "worker exit\nmain exit\n" {
+        return Err(format!("unexpected thread destructors: {output:?}"));
+    }
+    Ok(String::new())
+}
