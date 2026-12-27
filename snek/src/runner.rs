@@ -322,12 +322,6 @@ impl Program {
         pins: &Pins,
         only_look: bool,
     ) -> Result<Option<Self>> {
-        #[cfg(feature = "llvm")]
-        if crate::hosted_llvm::use_hosted() {
-            // Hosted plans build `snek_runner` through mir2llvm and its process C runtime. The
-            // native bootstrap runner is intentionally unused on these hosts.
-            return Ok(None);
-        }
         // `snek prove snek_runner` replaces its own program.
         let path = store.scratch().join("runner");
         let Some((digest, hints)) = setup::find(store, pins, sandbox, &path)? else {

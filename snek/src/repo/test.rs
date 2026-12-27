@@ -4,16 +4,6 @@ use snek::explain::Was;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
-#[test]
-fn toml_basic_strings_escape_values_toml_cannot_print_literally() {
-    let text = format!("skipped = [{}]", toml_basic_string("cafe\u{301}\n"));
-    let table: toml::Table = toml::from_str(&text).unwrap();
-    assert_eq!(
-        table["skipped"].as_array().unwrap()[0].as_str(),
-        Some("cafe\u{301}\n")
-    );
-}
-
 fn checkout() -> (TempDir, Repo, Store) {
     let folder = TempDir::new().unwrap();
     let root = fs::canonicalize(folder.path()).unwrap();
@@ -357,6 +347,35 @@ fn a_commit_from_before_the_key_skips_what_is_skipped_now() {
     let tree = Tree::of(&repo, Tree::commit(&repo, "HEAD").unwrap()).unwrap();
     let there = tree.repo().unwrap().manifest().unwrap();
     assert!(there.crates().eq(repo.manifest().unwrap().crates()));
+}
+
+/// So `--base` still compares with the commits from when only x86-64 Linux proved.
+#[test]
+fn an_older_commit_has_the_pins_of_x86_64_linux() {
+    let old = r#"
+targets = ["host"]
+repository = "o/r"
+upstream = {}
+[rattle]
+commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+[rattle.stdlib]
+release = "stdlib-3237c149"
+sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
+"#;
+    let now: toml::Table = toml::from_str(ROOT).unwrap();
+    let mut root = toml::from_str(old).unwrap();
+    adapt(&mut root, now.clone()).unwrap();
+    let there: Root = toml::from_str(&root.to_string()).unwrap();
+    let shell =
+        |root: &Root| Repo::pins_for(root, Path::new("/c"), "x86_64", "linux").map(|it| it.shell);
+    let ours = toml::from_str(ROOT).unwrap();
+    assert_eq!(shell(&there).unwrap(), shell(&ours).unwrap());
+    assert!(Repo::pins_for(&there, Path::new("/c"), "aarch64", "linux").is_err());
+    // One of now stays as it is.
+    let mut same = now.clone();
+    adapt(&mut same, now.clone()).unwrap();
+    assert_eq!(same, now);
 }
 
 #[test]

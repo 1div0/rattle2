@@ -623,7 +623,8 @@ impl Host {
         Ok(standing.named(&list)?)
     }
 
-    /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict.
+    /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict. A note also names
+    /// each that says which, where this host can't make the image that its verdict is about.
     fn without_images(&self, chains: Vec<Chain>) -> Result<(Vec<Chain>, Vec<Note>)> {
         let (mut known, mut kept, mut notes) = (BTreeMap::new(), Vec::new(), Vec::new());
         for chain in chains {
@@ -643,6 +644,14 @@ impl Host {
                         step: last.name().to_owned(),
                         text: why.to_owned(),
                     });
+                }
+                Some(last) if self.uses_hosted() && self.declared(&chain).is_some() => {
+                    let why = "its axioms aren't checked here: that takes its executable, on x86-64 Linux\n";
+                    notes.push(Note {
+                        step: last.name().to_owned(),
+                        text: why.to_owned(),
+                    });
+                    kept.push(chain);
                 }
                 _ => kept.push(chain),
             }

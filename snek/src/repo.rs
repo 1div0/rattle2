@@ -117,32 +117,6 @@ pub fn output(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8(done.stdout)?)
 }
 
-pub(crate) fn toml_basic_string(value: &str) -> String {
-    let mut escaped = String::from('"');
-    for character in value.chars() {
-        match character {
-            '\u{08}' => escaped.push_str("\\b"),
-            '\t' => escaped.push_str("\\t"),
-            '\n' => escaped.push_str("\\n"),
-            '\u{0C}' => escaped.push_str("\\f"),
-            '\r' => escaped.push_str("\\r"),
-            '"' => escaped.push_str("\\\""),
-            '\\' => escaped.push_str("\\\\"),
-            character if character.is_control() => {
-                let code = u32::from(character);
-                if code <= 0xFFFF {
-                    escaped.push_str(&format!("\\u{code:04X}"));
-                } else {
-                    escaped.push_str(&format!("\\U{code:08X}"));
-                }
-            }
-            character => escaped.push(character),
-        }
-    }
-    escaped.push('"');
-    escaped
-}
-
 /// Match the native relative path to its slash-separated name in the manifest.
 pub fn manifest_folder<'a>(manifest: &'a Manifest, inside: &'a Path) -> Option<&'a str> {
     #[cfg(windows)]
@@ -524,29 +498,10 @@ impl Tree {
             folder.path().join("snek.toml").exists(),
             "{commit} is from before each crate had a snek.toml"
         );
-        // One from before that key has the folders of now, and nothing said that they are skipped.
         let file = folder.path().join("snek.toml");
-        if !read_toml::<toml::Table>(&file)?.contains_key("skipped")
-            && let Some(skipped) =
-                read_toml::<toml::Table>(&repo.root.join("snek.toml"))?.get("skipped")
-        {
-            let skipped = skipped
-                .as_array()
-                .context("the root skipped setting isn't an array")?
-                .iter()
-                .map(|it| {
-                    it.as_str()
-                        .map(toml_basic_string)
-                        .context("the root skipped setting contains a non-string")
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let text = format!(
-                "skipped = [{}]\n{}",
-                skipped.join(", "),
-                fs::read_to_string(&file)?
-            );
-            fs::write(&file, text)?;
-        }
+        let mut root: toml::Table = read_toml(&file)?;
+        adapt(&mut root, read_toml(&repo.root.join("snek.toml"))?)?;
+        fs::write(&file, root.to_string())?;
         Ok(Tree { commit, folder })
     }
 
@@ -554,6 +509,28 @@ impl Tree {
     pub fn repo(&self) -> Result<Repo> {
         Repo::at(self.folder.path().to_owned())
     }
+}
+
+/// Gives the root `snek.toml` of an older commit the keys of now, as nobody can add them there.
+fn adapt(root: &mut toml::Table, now: toml::Table) -> Result<()> {
+    // One from before that key has the folders of now, and nothing said that they are skipped.
+    if let Some(skipped) = now.get("skipped") {
+        root.entry("skipped").or_insert_with(|| skipped.clone());
+    }
+    // One from before other hosts proved has the pins of x86-64 Linux alone.
+    if let Some(rattle) = root.get_mut("rattle").and_then(toml::Value::as_table_mut)
+        && let Some(compiler) = rattle.remove("compiler")
+    {
+        let bundle = rattle.remove("stdlib").context("it pins no stdlib")?;
+        let stdlib = bundle.get("sha256").context("its stdlib has no sha256")?;
+        let own = toml::Table::from_iter([
+            ("compiler".to_owned(), compiler),
+            ("stdlib".to_owned(), stdlib.clone()),
+        ]);
+        let hosts = toml::Table::from_iter([(Host::X64Linux.as_str().to_owned(), own.into())]);
+        rattle.insert("hosts".to_owned(), hosts.into());
+    }
+    Ok(())
 }
 
 /// The files behind each program of one manifest, each hashed once.

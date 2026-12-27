@@ -89,7 +89,7 @@ impl Fixture {
         format!(
             "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream.moq]\nurl = {}\n[upstream.moq.pins]\n{}",
             "0".repeat(40),
-            crate::repo::toml_basic_string(self.upstream().to_str().unwrap()),
+            toml::Value::from(self.upstream().to_str().unwrap()),
             pins.collect::<String>()
         )
     }

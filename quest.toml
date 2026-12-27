@@ -185,9 +185,15 @@ if rattle/snek.sh toolchain --can-prove; then
     # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.
     nix develop .#llvm --command rattle/snek.sh prove --executable native_klaw_handoff snek_runner
     handoff
-    # The Rust decides here, and the runner has to say the same.
-    rattle/snek.sh status --json > .tmp/rust.json
-    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json | diff .tmp/rust.json -
+    # The Rust decides here, and the runner has to say the same of each crate without a [foreign]. It refuses the others, as no
+    # verdict is about their x86-64 executables here.
+    own=$(git ls-files 'rattle/**/snek.toml' ':!rattle/corpus' ':!rattle/stdlib32' | xargs grep -L '^\\[foreign\\]' | xargs -n1 dirname)
+    rattle/snek.sh status --json $own > .tmp/rust.json
+    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json $own | diff .tmp/rust.json -
+    # The runner also has to refuse the plans of a planner that lies.
+    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" SNEK_WORKER="$SNEK_BIN" cargo test -q -p snek --bin snek runner:: -- --ignored
+    # One that fails must fail this too, or the Rust was compared with itself.
+    if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
   fi
 else
   rattle/snek.sh fetch

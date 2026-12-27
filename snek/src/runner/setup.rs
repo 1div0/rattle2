@@ -63,6 +63,8 @@ pub(super) fn find(
             fs::copy(path, to)?;
             Ok(Some((hash(to)?, Vec::new())))
         }
+        // Elsewhere the Rust decides, unless one that `mir2llvm` built is named, and `snek toolchain` installs none.
+        None if !crate::is_native() => Ok(None),
         None => {
             let dir = store.runner(key(pins, sandbox))?;
             loaded(&dir, Some(to)).map(Some).with_context(|| format!(
