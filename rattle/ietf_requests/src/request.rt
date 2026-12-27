@@ -1,0 +1,58 @@
+//! The request namespace is split by parity and bounded below 2^62.
+
+ghost { use Rattle.ietf_requests.types as types };
+
+/// The first request number outside the protocol's request namespace.
+pub const REQUESTS_END: u64 = 1 << 62;
+
+/// Whether `request` belongs to the peer of a session opened by `is_client`.
+pub fn is_peer(request: u64, is_client: bool) -> bool {
+    request < REQUESTS_END && ((request % 2 == 1) == is_client)
+}
+
+/// The next request number for one endpoint. IDs are consumed only by `advance`,
+/// so a failed encoding cannot silently break parity or monotonicity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Ids {
+    next: u64,
+    is_client: bool,
+    ghost parity: { next < types.request-REQUESTS_END → elim is_client [ true ↦ next % 2 ≡ 0 | false ↦ next % 2 ≡ 1 ] },
+}
+
+impl Ids {
+    pub fn new(is_client: bool) -> Ids
+        ensures { (result.is_client ≡ is_client) × (result.next ≡ cond is_client 0 1) }
+    {
+        Ids { next: if is_client { 0 } else { 1 }, is_client }
+    }
+
+    /// Starts at the final legal ID. Used by bounded limit tests.
+    pub fn last(is_client: bool) -> Ids {
+        Ids { next: if is_client { REQUESTS_END - 2 } else { REQUESTS_END - 1 }, is_client }
+    }
+
+    /// The next ID, if the namespace still has room.
+    pub fn peek(&self) -> Option<u64>
+        ensures {
+            (result ≡ None → types.request-REQUESTS_END ≤ self.now.next) ×
+            ((id : _) → result ≡ Some id → (id ≡ self.now.next) × (id < types.request-REQUESTS_END))
+        }
+    {
+        if self.next < REQUESTS_END { Some(self.next) } else { None }
+    }
+
+    /// Consumes the ID returned by `peek`. Returns false at the limit.
+    pub fn advance(&mut self) -> bool
+        ensures role { self.new.is_client ≡ self.old.is_client }
+        ensures step {
+            (result ≡ true → (self.old.next < types.request-REQUESTS_END) × (self.new.next ≤ types.request-REQUESTS_END) × (self.new.next > self.old.next)) ×
+            (result ≡ false → (types.request-REQUESTS_END ≤ self.old.next) × (self.new.next ≡ self.old.next))
+        }
+    {
+        if self.next >= REQUESTS_END {
+            return false;
+        }
+        self.next = (self.next + 2).min(REQUESTS_END);
+        true
+    }
+}

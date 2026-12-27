@@ -17,7 +17,7 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
 - **Enable `aarch64-linux` across `snek`, `quest.toml`, `standalone.sh`, and `release.yml`:**
   - In [`snek/src/main.rs`](/snek/src/main.rs#L1201), update `can_prove()` from `x86_64` Linux only to `x86_64` or `aarch64` Linux, and add a `--can-prove` flag to `snek toolchain` (exit 0 when `can_prove()` is true, exit 1 otherwise; needs no repository or download, replacing the removed `--root` flag) so scripts ask `snek` instead of hardcoding `uname` checks.
   - Update [`quest.toml`](/quest.toml#L147) (`[tests.prove]`) and [`snek/tests/standalone.sh`](/snek/tests/standalone.sh) to check `snek toolchain --can-prove` instead of hardcoding `Linux x86_64`, so `just ci` on `azure-arm` actually runs `snek prove --check` (not `snek fetch`) and `release.yml`'s `ubuntu-24.04-arm` job runs standalone proving with zero Nix, zero `bwrap`, and zero local LLVM tools!
-  - Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes (line 121) to advertise bwrap-free zero-Nix proving on both `x86_64-linux` and `aarch64-linux`, ready for [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md) to trigger the `0.2.0` cut immediately after merge.
+  - Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes (line 121) to advertise bwrap-free zero-Nix proving on both `x86_64-linux` and `aarch64-linux`, ready for [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) and [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md).
   - Ensure [`flake.nix`](/flake.nix) exposes `packages.aarch64-linux.snek` cleanly alongside `packages.x86_64-linux.snek` (with no `rattle-root` wrapper needed).
 - **Native-x86 execution spikes & `snek_runner`:**
   - Keep `native_relay`, `native_ffi`, and `asm fn` execution steps gated to `x86_64-linux` (their MIR proofs still run on `aarch64-linux`; only running the emitted x86-64 ELF requires `x86_64-linux`).
@@ -32,7 +32,8 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
 - [Use `mir2llvm` as universal non-x86-64 hosted executable backend in `snek`](/quest/m19/snek-llvm-hosted-fallback.md)
 ## Related
 
-- [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - publishes `snek-v0.2.0` right after this lands, unblocking `moq-dev/kodecs#679` and `moq-dev/moq#14480`
+- [Rename `kixel-ai/rattle2` to `kixel-ai/snek` before `release-snek-v0-2-0`](/quest/m19/rename-rattle2-to-snek.md) - runs right after this lands so `snek-v0.2.0` ships under `kixel-ai/snek`
+- [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - publishes `snek-v0.2.0` right after the rename lands, unblocking `moq-dev/kodecs#679` and `moq-dev/moq#14480`
 - [Enable native `aarch64-darwin` proving on macOS via `mir2llvm`](/quest/m19/macos-arm64-proving.md) - extends multi-arch proving to macOS
 - [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - benefits from `aarch64-linux` `snek_runner` and faster ARM64 proving
 - [`kixel-ai/dotfiles#1750`](https://github.com/kixel-ai/dotfiles/issues/1750) - follow-up to place `kixel-ai/rattle2` primarily on `azure-arm` in `fleet.toml` and `HOSTS.md` once this lands
