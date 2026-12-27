@@ -1145,7 +1145,17 @@ impl Plan {
         let entry = format!("{}::main", own.name);
         let mirtext = self.tool("mirtext", tools);
         let root = root_of(last, Role::Program);
-        let mut command = words(["/proofs/mirtext", "package", &path, &own.name, &root]);
+        let package_command = "package=$1; shift; /proofs/mirtext package \"$@\" >\"$package\"";
+        let mut command = words([
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            package_command,
+            "hosted-package",
+        ]);
+        command.push(package.clone());
+        command.extend([path.clone(), own.name.clone(), root]);
         command.extend([expansion.clone(), own.file("rti")]);
         let mut inputs = BTreeMap::from([
             (path.clone(), From::Step(mir)),

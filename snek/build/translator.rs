@@ -18,16 +18,17 @@ pub fn digest(root: &Path) -> io::Result<(String, Vec<PathBuf>)> {
 #[allow(dead_code)]
 pub fn hosted_digest(root: &Path) -> io::Result<(String, Vec<PathBuf>)> {
     let (digest, mut read) = digest_crates(root, &HOSTED_CRATES)?;
-    let path = root.join("snek/src/hosted_llvm.rs");
-    let bytes = fs::read(&path)?;
-    let name = "snek/src/hosted_llvm.rs";
     let mut hasher = Sha256::new();
     hasher.update(digest.as_bytes());
-    hasher.update((name.len() as u64).to_le_bytes());
-    hasher.update(name.as_bytes());
-    hasher.update((bytes.len() as u64).to_le_bytes());
-    hasher.update(bytes);
-    read.push(path);
+    for name in ["snek/src/hosted_llvm.rs", "rattle/snek_runner/process.c"] {
+        let path = root.join(name);
+        let bytes = fs::read(&path)?;
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+        read.push(path);
+    }
     let digest = hasher.finalize();
     Ok((digest.iter().map(|it| format!("{it:02x}")).collect(), read))
 }
