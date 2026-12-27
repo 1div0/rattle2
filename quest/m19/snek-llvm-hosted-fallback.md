@@ -30,7 +30,6 @@ Implementation steps:
 
 ## Related
 
-- [Build native `aarch64-linux` `rattle`, `mirtext`, `interpret`, and `lines` via `mir2llvm` and verify MIR parity](/quest/m19/arm64-rattle-build-and-parity.md) - exercises the hosted CGU build path on `compiler/cli/rattle`
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md) - requires this builder for `snek test` and helper fallback on `aarch64-linux`
 - [Add Darwin (macOS) hosted runtime support to `mir2llvm`](/quest/m19/mir2llvm-darwin-hosted-runtime.md) - extends this builder to `aarch64-darwin`
 - [Enable native `aarch64-darwin` proving on macOS via `mir2llvm`](/quest/m19/macos-arm64-proving.md) - requires this builder on macOS
