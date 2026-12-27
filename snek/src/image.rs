@@ -41,21 +41,6 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
                 cmd.env(name, value);
             }
         }
-        // Do not pass Cargo's relative compiler shim into the staged cwd.
-        // The host compiler remains available through the explicit PATH.
-        for name in [
-            "CC",
-            "HOST_CC",
-            "AR",
-            "HOST_AR",
-            "RANLIB",
-            "HOST_RANLIB",
-            "CC_FOR_BUILD",
-            "AR_FOR_BUILD",
-            "RANLIB_FOR_BUILD",
-        ] {
-            cmd.env_remove(name);
-        }
     }
     let output = process::output(&mut cmd)?;
     let mut messages = String::new();

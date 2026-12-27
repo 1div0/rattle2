@@ -325,8 +325,21 @@ impl Program {
             return Ok(None);
         };
         let mut host = Message::default();
-        let places = sandbox.places().iter();
-        places.for_each(|it| host.text(it.as_encoded_bytes()));
+        let (executable, places) = sandbox.places().split_last().context("missing worker")?;
+        places
+            .iter()
+            .for_each(|it| host.text(it.as_encoded_bytes()));
+        if only_look {
+            host.text(executable.as_encoded_bytes());
+        } else {
+            // Pin this exact executable for the whole proof. A concurrent
+            // build can replace or unlink it between worker invocations.
+            let worker = store.scratch().join("worker");
+            #[cfg(all(target_os = "linux", not(test)))]
+            let executable = "/proc/self/exe";
+            std::fs::copy(executable, &worker)?;
+            host.path(&worker);
+        }
         host.flag(only_look);
         host.number(hints.len() / 32);
         host.0.extend_from_slice(&hints);
