@@ -54,13 +54,13 @@ fn main() -> Result<(), String> {
     let mut link = tools::clang(options.target);
     link.args(["-std=c23", "-O2", "-pthread"]);
     if !options.target.is_apple() {
-        link.args(["-fuse-ld=lld", "-Wl,--build-id=sha1"]);
+        link.args(["-fuse-ld=lld", "-Wl,--build-id=sha1", "-ldl"]);
     }
     if sanitized {
         link.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
     }
     link.args(objects).arg(runtime).arg(hosted).args(libraries);
-    link.args(["-ldl", "-lm", "-o"]).arg(Path::new(output));
+    link.args(["-lm", "-o"]).arg(Path::new(output));
     tools::run_within(&mut link, Duration::MAX)?;
     Ok(())
 }
