@@ -1,5 +1,11 @@
 //! What the real `kio::clock::Instant` and `rand_pcg` give, for the stand-ins in `rattle/kio` and `rattle/rand_pcg`.
 
+#[cfg(test)]
+#[path = "../scripts.rs"]
+pub mod scripts;
+#[cfg(test)]
+mod test;
+
 use std::fmt::Write;
 use std::time::Duration;
 

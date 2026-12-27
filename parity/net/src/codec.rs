@@ -127,7 +127,10 @@ pub fn fuzz(count: u64) {
     let threads = 8;
     let parts: Vec<(Pool, Counts, u64)> = std::thread::scope(|scope| {
         let running: Vec<_> = (0..threads)
-            .map(|seed| scope.spawn(move || explore(count / threads, seed)))
+            .map(|part| {
+                let count = count / threads + u64::from(part < count % threads);
+                scope.spawn(move || explore(count, part))
+            })
             .collect();
         running
             .into_iter()
