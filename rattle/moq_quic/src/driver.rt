@@ -29,6 +29,7 @@ use qmux_half::End as Ended;
 use qmux_order::Wake;
 use qmux_streams::{ReadFail, Written};
 use session_edge::Stream;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 /// How long both sides have to agree on a version, in milliseconds. `moq-net` waits as long.
@@ -38,7 +39,7 @@ pub const PATIENCE: u64 = 30_000;
 const MILLISECOND: u64 = 1_000_000;
 
 /// The priority of answers to the peer, as the session gives its own requests. Groups with less could keep them waiting forever.
-const ANSWER: i8 = 127;
+const ANSWER: i64 = i64::MAX;
 
 /// Half of the orders that a priority has room for.
 const ORDERS: i64 = 1 << 55;
@@ -110,11 +111,12 @@ pub struct Driver {
     patience: Option<u64>,
     /// With which code and reason the connection has to be closed.
     closing: Option<(u32, Vec<u8>)>,
+    drain_until: Option<u64>,
 }
 
 /// The connection sends higher ones first. So does the session, first by priority, then by order.
 fn urgency(priority: i8, order: i64) -> i64 {
-    (priority as i64) * (2 * ORDERS) + (order.clamp(-ORDERS, ORDERS - 1) + ORDERS)
+    ((priority as i64) * (2 * ORDERS) + (order.clamp(-ORDERS, ORDERS - 1) + ORDERS)).min(ANSWER - 1)
 }
 
 /// A code of the peer's, which QUIC has more of than MoQ. One beyond those of MoQ is the last of them, which means nothing in it.
@@ -160,6 +162,7 @@ impl Driver {
             now,
             patience: None,
             closing: None,
+            drain_until: None,
         }
     }
 
@@ -205,6 +208,7 @@ impl Driver {
 
     /// Closes the connection with a code of the session, at any time.
     pub fn abort(&mut self, code: u32) {
+        self.drain_until = None;
         if self.closing.is_none() {
             let mut reason = String::new();
             // A String takes all that is written.
@@ -237,7 +241,7 @@ impl Driver {
 
     /// When `advance` has something to do.
     pub fn due(&self, session: &Endpoint) -> Option<Instant> {
-        let due = session.due().min(self.patience.unwrap_or(u64::MAX));
+        let due = self.drain_until.unwrap_or(session.due().min(self.patience.unwrap_or(u64::MAX)));
         if due == u64::MAX {
             return None;
         }
@@ -250,6 +254,18 @@ impl Driver {
     pub fn next<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop, N: Session<H, S, O> + Drop, R: Random + Drop, T: Tokens + Drop, F: Controllers<C> + Drop>(
         &mut self, conn: &mut Connection<C, H, S, O, N, R, T, F>, session: &mut Endpoint,
     ) -> Step {
+        if let Some(until) = self.drain_until {
+            if self.millis() < until && session.finish_by().is_some() {
+                let (streams, pending) = conn.streams_mut();
+                match streams.poll_quiesce(VarInt::from_u32(StreamError::Cancel.to_code()), &BTreeSet::new(), pending) {
+                    // Yield to the caller so it can transmit and receive acknowledgments.
+                    Ok(false) => return Step::Idle,
+                    Err(_) => return self.end(session, End::Lost, SessionError::Cancel.to_code()),
+                    Ok(true) => {}
+                }
+            }
+            self.abort(SessionError::Cancel.to_code());
+        }
         if let Some((code, reason)) = self.closing.take() {
             if self.phase == Phase::Over {
                 return Step::Busy;
@@ -311,6 +327,7 @@ impl Driver {
     /// Forgets the connection's streams, and has the session tell whoever waits for something of the peer.
     fn end(&mut self, session: &mut Endpoint, end: End, code: u32) -> Step {
         self.phase = Phase::Over;
+        self.drain_until = None;
         self.hello = None;
         self.links.clear();
         self.held = [None, None];
@@ -338,6 +355,13 @@ impl Driver {
         if self.phase == Phase::Running || self.phase == Phase::Over {
             let event = session.next();
             if event != Event::Idle {
+                if let Event::Close(code) = event {
+                    if self.phase == Phase::Running && code == SessionError::Cancel.to_code() && session.finish_by().is_some() {
+                        self.drain_until = session.finish_by();
+                        return Act::Did(Step::Busy);
+                    }
+                }
+                self.retry_held();
                 return Act::Did(self.heed(event, streams, pending));
             }
         }
@@ -411,7 +435,11 @@ impl Driver {
                 streams.release(id);
             }
         }
-        // There is room for another one.
+        self.retry_held();
+    }
+
+    // The session can free a slot after FIN when its reader makes room.
+    fn retry_held(&mut self) {
         self.accepts = [self.accepts[0] || self.held[0].is_some(), self.accepts[1] || self.held[1].is_some()];
     }
 
@@ -537,7 +565,7 @@ impl Driver {
             self.accepts[kind(is_bidi)] = false;
             return;
         };
-        let priority = urgency(ANSWER, ORDERS - 1);
+        let priority = ANSWER;
         if !self.links.insert_theirs(stream, is_bidi, priority) {
             self.fault();
             return;
