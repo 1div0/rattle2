@@ -1637,7 +1637,9 @@ impl Body<'_, '_, '_> {
             ));
         }
         self.made(bool, |own| {
-            let test = match (a.key(), b.key()) {
+            let test = match (own.facts.first(a.key()), own.facts.first(b.key())) {
+                // A bare GC reference has no index to retain a dangling pointer's address.
+                (FactKey::Dangling(x), FactKey::Dangling(y)) => Expr::I32((x == y).into()),
                 (_, FactKey::Dangling(0)) => own.is_null(a)?,
                 (FactKey::Dangling(0), _) => own.is_null(b)?,
                 _ => own.is_same(a, b)?,
