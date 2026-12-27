@@ -1,118 +1,249 @@
 use super::*;
-use std::sync::Barrier;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-fn shown() -> Shown<'static> {
-    let file = |name: &str| (PathBuf::from(name), Digest::of(name.as_bytes()));
-    Shown {
-        root: "/nix/store/1-root",
-        glibc: "/nix/store/2-glibc",
-        libraries: file("/run/libraries"),
-        passwd: file("/run/passwd"),
-        hosts: file("/run/hosts"),
-        stdlib: (Path::new("/cache/stdlib"), "3"),
-    }
-}
-
-fn digest(change: impl FnOnce(&mut Shown)) -> Digest {
-    let mut shown = shown();
-    change(&mut shown);
-    Sealed::new(&shown).digest("script")
-}
 
 #[test]
-fn the_key_has_all_that_a_step_sees() {
-    let same = digest(|_| ());
-    let other = Digest::of(b"other");
-    let changed = [
-        digest(|it| it.root = "/nix/store/4-root"),
-        digest(|it| it.glibc = "/nix/store/4-glibc"),
-        digest(|it| it.libraries.1 = other),
-        digest(|it| it.passwd.1 = other),
-        digest(|it| it.hosts.1 = other),
-        digest(|it| it.stdlib.1 = "4"),
-        Sealed::new(&shown()).digest("another script"),
-    ];
-    for digest in changed {
-        assert_ne!(digest, same);
-    }
-    // Each word is in it: every option, mount and variable.
-    for at in 0..Sealed::new(&shown()).keyed.len() {
-        let mut sealed = Sealed::new(&shown());
-        sealed.keyed.remove(at);
-        assert_ne!(sealed.digest("script"), same, "word {at}");
-    }
+fn relative_paths_reject_absolute_and_parent_escape() {
+    assert!(relative("proofs/input").is_ok());
+    assert!(relative("/proofs/input").is_err());
+    assert!(relative("../input").is_err());
+    assert!(relative("proofs/a/../b").is_err());
 }
 
+#[cfg(unix)]
 #[test]
-fn the_key_lacks_only_where_this_host_has_its_files() {
-    let moved = digest(|it| {
-        it.libraries.0 = "/elsewhere/1".into();
-        it.passwd.0 = "/elsewhere/2".into();
-        it.hosts.0 = "/elsewhere/3".into();
-        it.stdlib.0 = Path::new("/elsewhere/4");
-    });
-    assert_eq!(moved, digest(|_| ()));
+fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: "commit".to_owned(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    fs::create_dir(&sealed.checkout)?;
+    let compiler = sealed.stdlib.join("rattle");
+    fs::write(&compiler, b"#!/bin/sh\n[ \"$HOME:$TMPDIR:$RATTLE_COMMIT\" = home:tmp:commit ] || exit 1\ntest -e crates/example/src/sibling.rt || { echo sibling.rt >&2; exit 7; }\n")?;
+    mode(&compiler, 0o755)?;
+    fs::write(sealed.checkout.join("library"), "private")?;
+    freeze(&sealed.stdlib)?;
+    freeze(&sealed.checkout)?;
 
-    let Sealed { words, keyed } = Sealed::new(&shown());
-    assert_eq!(words.len(), keyed.len());
-    let differ: Vec<_> = words
-        .iter()
-        .zip(&keyed)
-        .filter(|(word, keyed)| word.as_encoded_bytes() != keyed.as_slice())
-        .map(|it| it.0.to_str().unwrap())
-        .collect();
-    let files = ["/run/libraries", "/run/passwd", "/run/hosts"];
-    assert_eq!(differ, [&files[..], &["/cache/stdlib"]].concat());
-}
-
-#[test]
-fn those_that_start_together_share_one_file() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("roots/libraries");
-    let (made, start) = (AtomicUsize::new(0), Barrier::new(8));
-    thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                start.wait();
-                let bytes = published(&path, || {
-                    made.fetch_add(1, Ordering::Relaxed);
-                    Ok(b"whole".to_vec())
-                });
-                assert_eq!(bytes.unwrap(), b"whole");
-            });
+    let source = root.path().join("main.rt");
+    fs::write(&source, "input")?;
+    fs::write(root.path().join("sibling.rt"), "undeclared\n")?;
+    let input = "crates/example/src/main.rt";
+    let work = sealed.stage(vec![(input, source.clone())], None, true)?;
+    let result = work.run(&["stdlib/rattle".into()], &[], None, None, None, None)?;
+    assert_eq!(result.status, 7, "{}", result.text);
+    assert!(result.outputs.is_empty());
+    assert!(result.text.contains("sibling.rt"));
+    assert_ne!(
+        fs::metadata(&source)?.ino(),
+        fs::metadata(work.path(input))?.ino()
+    );
+    for (path, bits, original) in [
+        (input, 0o444, source),
+        ("stdlib/rattle", 0o555, compiler),
+        ("rattle/library", 0o444, sealed.checkout.join("library")),
+    ] {
+        let path = work.path(path);
+        let before = fs::read(&original)?;
+        assert_eq!(fs::metadata(&path)?.mode() & 0o777, bits);
+        let parent = path.parent().unwrap();
+        assert_eq!(fs::metadata(parent)?.mode() & 0o777, 0o555);
+        // Root can bypass the mode bits.
+        if !root_user() {
+            assert_eq!(
+                fs::write(&path, "changed").unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            assert!(File::create(parent.join("extra")).is_err());
         }
-    });
-    assert_eq!(made.into_inner(), 1);
-    // The file and its lock.
-    assert_eq!(
-        fs::read_dir(folder.path().join("roots")).unwrap().count(),
-        2
-    );
-}
-
-#[test]
-fn a_file_that_is_there_is_never_replaced() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("libraries");
-    // One that doesn't know the lock is first.
-    let bytes = published(&path, || {
-        fs::write(&path, "first")?;
-        Ok(b"second".to_vec())
-    });
-    assert_eq!(bytes.unwrap(), b"first");
-    let bytes = published(&path, || anyhow::bail!("it is there"));
-    assert_eq!(bytes.unwrap(), b"first");
-}
-
-#[test]
-fn what_fails_leaves_no_file() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("libraries");
-    assert!(published(&path, || anyhow::bail!("no `ldconfig`")).is_err());
+        assert_eq!(fs::read(&original)?, before);
+    }
+    for name in ["stdlib", "rattle"] {
+        assert!(work.path(name).is_symlink());
+    }
+    let path = work.dir.path().to_owned();
+    sweep_stale(root.path())?;
+    assert!(path.exists());
+    drop(work);
     assert!(!path.exists());
+    thaw(root.path())?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn root_user() -> bool {
+    // SAFETY: geteuid takes no arguments.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read};
+    const OWNER: &str = "SNEK_TEST_GROUP_OWNER";
+    if let Some(path) = std::env::var_os(OWNER) {
+        let root = PathBuf::from(path);
+        let sealed = Sealed {
+            stdlib: root.clone(),
+            checkout: root.clone(),
+            commit: String::new(),
+            work_root: root,
+            code: CODE,
+        };
+        let work = sealed.stage(Vec::new(), None, false)?;
+        // Only the grandchild writes the readiness line. Its inherited stdout
+        // stays open until it is killed, even after the group leader exits.
+        let mut cmd = work.command("/bin/sh");
+        cmd.args(["-c", "(echo ready; read -r x < tmp/hold) & wait"]);
+        let fifo = std::ffi::CString::new(work.path("tmp/hold").as_os_str().as_encoded_bytes())?;
+        // SAFETY: the path is NUL-terminated and valid for the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (mut child, _group) = process::spawn(&mut cmd)?;
+        child.wait()?;
+        bail!("the step was not interrupted");
+    }
+    let root = tempfile::tempdir()?;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.args([
+        "interrupt_kills_descendants_and_next_start_sweeps_work",
+        "--nocapture",
+    ])
+    .env(OWNER, root.path())
+    .stdout(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.ends_with("ready\n") {
+        line.clear();
+        ensure!(out.read_line(&mut line)? > 0, "owner failed to start");
+    }
+    let pid = i32::try_from(child.id())?;
+    // SAFETY: signal only the test process just started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    assert_eq!(child.wait()?.code(), Some(128 + libc::SIGTERM));
+    assert_eq!(out.read_to_end(&mut Vec::new())?, 0);
+    assert_eq!(fs::read_dir(root.path())?.count(), 1);
+    sweep_stale(root.path())?;
+    assert_eq!(fs::read_dir(root.path())?.count(), 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn inherited_group_timeout_kills_the_child() -> Result<()> {
+    const OWNER: &str = "SNEK_TEST_INHERITED_TIMEOUT";
+    if std::env::var_os(OWNER).is_some() {
+        process::inherit_process_group();
+        let root = tempfile::tempdir()?;
+        let sealed = Sealed {
+            stdlib: root.path().join("stdlib"),
+            checkout: root.path().join("checkout"),
+            commit: String::new(),
+            work_root: root.path().to_owned(),
+            code: CODE,
+        };
+        fs::create_dir(&sealed.stdlib)?;
+        fs::create_dir(&sealed.checkout)?;
+        let work = sealed.stage(Vec::new(), None, false)?;
+        let fifo = std::ffi::CString::new(work.path("tmp/hold").as_os_str().as_encoded_bytes())?;
+        // SAFETY: the path is NUL-terminated and valid for the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let mut cmd = work.command("/bin/sh");
+        cmd.args(["-c", "/bin/sh -c 'read line < tmp/hold' & wait"]);
+        let result =
+            process::test_output_with_limit(&mut cmd, std::time::Duration::from_millis(100))?;
+        assert_eq!(result.status.code(), Some(124));
+        return Ok(());
+    }
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("inherited_group_timeout_kills_the_child")
+        .env(OWNER, "1")
+        .spawn()?;
+    assert_eq!(child.wait()?.code(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn expected_panics_match_only_the_reported_message() {
+    let log = b"panicked: earlier\npanicked at src/lib.rt:4:6:\nlast panicked: later\n";
+    assert!(run::panic_matches(log, "6c617374"));
+    assert!(!run::panic_matches(log, "6561726c696572"));
+    assert!(!run::panic_matches(log, "737263"));
+    assert!(run::panic_matches(b"prefix panicked: \xff\x00", "ff00"));
+    assert!(!run::panic_matches(b"panicked: \x0f\xf0", "ff"));
+    assert!(!run::panic_matches(b"unrelated signal", ""));
+}
+
+#[test]
+fn only_the_committed_axioms_pass() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: String::new(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    fs::create_dir(&sealed.checkout)?;
+    let work = sealed.stage(Vec::new(), None, false)?;
+    let listed = "head\n\naxiom a::f\n    pub fn f();\n";
+    let committed = "head\n\naxiom a::f\n    // Why: it does.\n    pub fn f();\n";
+    fs::write(work.path("tmp/listed"), listed)?;
+    fs::write(work.path("tmp/committed"), committed)?;
+    let mut text = String::new();
     assert_eq!(
-        published(&path, || Ok(b"whole".to_vec())).unwrap(),
-        b"whole"
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        0
     );
+    fs::write(work.path("tmp/listed"), "head\n")?;
+    text.clear();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        1
+    );
+    assert!(text.contains("rests on other axioms"));
+    assert!(text.contains("< axiom a::f"));
+    fs::write(
+        work.path("tmp/listed"),
+        "head\n\naxiom b::g\n    pub fn g();\n",
+    )?;
+    text.clear();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        1
+    );
+    assert!(text.contains("> axiom b::g"));
+    fs::remove_file(work.path("tmp/committed"))?;
+    fs::write(
+        work.path("tmp/listed"),
+        "head\n\naxiom a::f\n    pub fn f();\n",
+    )?;
+    text.clear();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        1
+    );
+    assert!(text.contains("> axiom a::f"));
+    Ok(())
 }

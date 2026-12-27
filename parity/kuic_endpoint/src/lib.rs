@@ -99,28 +99,34 @@ fn fuzz(count: u64) {
         let part = |part| {
             let mut random = Pcg64Mcg::seed_from_u64(part);
             let mut answers = HashSet::new();
-            for _ in 0..count / threads {
+            let mut ran = 0_u64;
+            for _ in 0..count / threads + u64::from(part < count % threads) {
                 let input = bytes(&mut random, 400);
                 if differs(real, port, &input) {
                     let input = shrink(real, port, input);
                     panic!("{name} differs for {}", hex(&input));
                 }
                 answers.insert(real(&input));
+                ran += 1;
             }
-            answers
+            (answers, ran)
         };
-        let answers = std::thread::scope(|scope| {
+        let (answers, observed) = std::thread::scope(|scope| {
             let parts: Vec<_> = (0..threads)
                 .map(|it| scope.spawn(move || part(it)))
                 .collect();
             let mut answers = HashSet::new();
+            let mut observed = 0;
             for it in parts {
-                answers.extend(it.join().expect("the same answers"));
+                let (own, ran) = it.join().expect("the same answers");
+                answers.extend(own);
+                observed += ran;
             }
-            answers
+            (answers, observed)
         });
+        assert_eq!(observed, count, "{name}: observed input count");
         println!(
-            "{name}: the same answers to {count} inputs, of which {} differ",
+            "{name}: the same answers to {observed} inputs, of which {} differ",
             answers.len()
         );
     }

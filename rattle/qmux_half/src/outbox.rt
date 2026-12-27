@@ -88,6 +88,20 @@ impl<S: Writes> Outbox<S> {
         self.max_data = self.max_data.max(max_data);
     }
 
+    /// Sets a fresh connection limit. It is valid only when already-written
+    /// bytes fit the new limit.
+    pub fn set_max_data(&mut self, max_data: u64) -> bool
+        ensures { self.new.sent ≡ self.old.sent }
+        ensures fits { result ≡ true ↔ self.old.sent ≤ max_data }
+        ensures limit { result ≡ true → self.new.max_data ≡ max_data }
+    {
+        if self.sent > max_data {
+            return false;
+        }
+        self.max_data = max_data;
+        true
+    }
+
     pub fn contains(&self, id: u64) -> bool {
         self.streams.contains_key(&id)
     }
@@ -153,6 +167,15 @@ impl<S: Writes> Outbox<S> {
     {
         let Some(Some(slot)) = self.streams.get_mut(&id) else { return false };
         slot.sending.is_open() && slot.out.raise(max_data)
+    }
+
+    /// Sets a fresh stream limit. It is valid only when already-written bytes
+    /// fit the new limit.
+    pub fn set_limit(&mut self, id: u64, max_data: u64) -> bool
+        ensures { self.new.sent ≡ self.old.sent }
+    {
+        let Some(Some(slot)) = self.streams.get_mut(&id) else { return true };
+        slot.out.set_limit(max_data)
     }
 
     /// Writes a frame with the next bytes of a stream, which may leave `space` bytes for all but its type and ID. It has as many

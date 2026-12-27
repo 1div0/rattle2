@@ -428,20 +428,6 @@ fn only_the_folder_of_a_killed_run_is_swept() {
 }
 
 #[test]
-fn a_damaged_root_is_asked_for_again() {
-    let root = TempDir::new().unwrap();
-    let store = open(root.path());
-    let flake = Digest::of(b"flake");
-    assert_eq!(store.root(flake), None);
-    store.set_root(flake, "/nix/store/root").unwrap();
-    assert_eq!(store.root(flake).as_deref(), Some("/nix/store/root"));
-    let path = root.path().join("roots").join(flake.to_string());
-    let text = fs::read_to_string(&path).unwrap();
-    fs::write(&path, text.replace("root", "boot")).unwrap();
-    assert_eq!(store.root(flake), None);
-}
-
-#[test]
 fn no_run_sweeps_one_that_starts() {
     let root = TempDir::new().unwrap();
     std::thread::scope(|scope| {

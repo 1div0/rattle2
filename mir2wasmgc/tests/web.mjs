@@ -165,7 +165,7 @@ function getElement(view, at, type) {
 }
 
 export async function main([input], host) {
-	const { folder, crates, motion, first, second, lent, widths } = JSON.parse(input);
+	const { folder, crates, motion, first, second, lent, widths, nan } = JSON.parse(input);
 	if (first && second) return contractChecks(first, second, host);
 	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
 	if (widths) return lentWidthChecks(widths, host);
@@ -174,6 +174,7 @@ export async function main([input], host) {
 	const description = JSON.parse(json);
 	const wasm = await host.bytes(folder + "/index.wasm");
 	const api = await instantiate(wasm, json);
+	if (nan) return nanChecks(api, description);
 	if (motion) return aliases(api, description, motion, host);
 	if (crates.length > 1) {
 		const { exercise } = await host.load(folder + "/consumer.mjs");
@@ -671,4 +672,16 @@ function shared(api, description) {
 	assert(api.types.Vec_String.split(strings).length === 0, "refusal left the list intact");
 	const validate = description.functions.find((it) => it.call === "Claims::validate");
 	assert(api.split(api.call(validate.export, arg)).tag === "Ok", "authorization of moved paths");
+}
+
+function nanChecks(api, { functions, types }) {
+	for (const name of ["single", "double", "maybe_single", "maybe_double"]) {
+		const fn = functions.find((it) => it.call === name);
+		assert(types[fn.parameters[0].of] === name && types[fn.result] === name, name + " descriptor");
+		const identity = api.nan[name];
+		assert(Number.isNaN(identity(NaN)), name + " NaN");
+		assert(identity(0.1) === (name.endsWith("single") ? Math.fround(0.1) : 0.1), name + " precision");
+		refuses(() => identity("NaN"), "invalid scalar");
+	}
+	return true;
 }

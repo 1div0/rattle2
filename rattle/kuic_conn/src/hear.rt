@@ -4,7 +4,7 @@ use kio::clock::Instant;
 use kongest::Controller;
 use kuic_core::Opening;
 use kuic_fields::{ConnectionId, PathId, Side};
-use kuic_frame::{Close, Frame, TransportError};
+use kuic_frame::{Close, Code, Frame, TransportError};
 use kuic_frames_out::Tokens;
 use kuic_handshake::{Session, is_same};
 use kuic_keys::OpenKey;
@@ -135,6 +135,11 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let mut first = None;
         let (mut datagram, credit) = Datagram::new(bytes);
         'packets: while let Some(sealed) = datagram.next(&ids, grease) {
+            // A server cannot send 0-RTT. Skip it and any early data
+            // already refused by TLS before choosing the destination.
+            if sealed.is_zero_rtt() && (!self.names.receives_early || self.session.early_data_accepted() == Some(false)) {
+                continue;
+            }
             if !follows(&mut first, sealed.dst_cid()) {
                 continue;
             }
@@ -178,6 +183,12 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
     {
         let was_handshake = self.core.life().state().is_handshake();
         let step = self.open(now, arrived, sealed);
+        // A server cannot use an authenticated 0-RTT packet after its first
+        // 1-RTT packet, even when that packet is buffered until the handshake
+        // finishes.
+        if self.core.side() == Side::Server && matches!(&step, Step::Early) {
+            self.core.discard_zero_rtt();
+        }
         if let Some(lost) = self.act(now, arrived, step) {
             let is_here = arrived.remote == self.core.route().path.data.remote;
             self.end(now, lost, is_here);
@@ -230,7 +241,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             Step::Dropped(_why) => None,
             Step::Locked { kept: _kept } => {
                 // The server's first answer may be lost rather than late.
-                if self.core.highest() == SpaceId::Initial {
+                if self.is_client() && self.core.highest() == SpaceId::Initial {
                     self.core.ask_theirs(now, &mut self.parts.packets, &mut self.parts.streams);
                 }
                 None
@@ -365,14 +376,21 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         if self.core.is_closed() {
             return self.late_data(packet);
         }
+        let early = packet.is_zero_rtt();
         let arrived = packet.arrived();
         self.on_opened(now, SpaceId::Data);
+        if !early && self.core.side() == Side::Server {
+            self.core.discard_zero_rtt();
+        }
         // What the peer's rate earned by now, before the packet uses it up.
         self.parts.streams.grant_receive_rate(now, &mut self.parts.packets.data.pending);
         let mut close = None;
         'frames: loop {
             let done = match packet.next(&self.rules, &mut self.stats.frames_received) {
                 None => break,
+                Some(Ok(Frame::Ack(_) | Frame::Crypto(_) | Frame::PathResponse(_) | Frame::AckFrequency(_) | Frame::ImmediateAck | Frame::ObservedAddress(_))) if early => {
+                    Err(TransportError::new(Code::PROTOCOL_VIOLATION, "illegal frame in 0-RTT"))
+                }
                 Some(Ok(Frame::Close(it))) => {
                     // The rest of the packet still counts.
                     close = Some(Lost::of(&it));

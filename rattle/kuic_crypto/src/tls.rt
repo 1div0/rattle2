@@ -78,6 +78,20 @@ impl Session<Mask, Seal, Opener> for Tls {
         })
     }
 
+    fn zero_rtt_keys(&mut self) -> Option<LevelKeys<Mask, Seal, Opener>> {
+        match self {
+            Tls::Toy(_) => None,
+            Tls::Foreign { session, side: _ } => kuic_provider::zero_rtt_keys(session.id()).map(foreign_level),
+        }
+    }
+
+    fn early_data_accepted(&self) -> Option<bool> {
+        match self {
+            Tls::Toy(_) => Some(false),
+            Tls::Foreign { session, side: _ } => kuic_provider::early_data_accepted(session.id()),
+        }
+    }
+
     fn read(&mut self, space: SpaceId, bytes: &[u8]) -> Result<bool, TransportError> {
         match self {
             Tls::Toy(toy) => match toy.read(level(space), bytes) {

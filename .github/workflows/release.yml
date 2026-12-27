@@ -118,5 +118,5 @@ jobs:
         run: |
           cd release
           gh release create "$TAG" --latest --target "$GITHUB_SHA" --title "$TAG" \
-            --notes "The \`snek\` of this commit for hosts without Nix. Only x86-64 Linux proves, and needs Nix or \`SNEK_RATTLE_ROOT\` for the /usr that Rattle runs on." \
+            --notes 'The `snek` of this commit for hosts without Nix. Only x86-64 Linux proves. `snek` stages each trusted step in a fresh read-only directory without `bwrap` or Nix `rattle-root`.' \
             snek-*.tar.gz SHA256SUMS

@@ -38,6 +38,7 @@ exports = [
   "kuic_connection::edge::impl-Connection::close",
   "kuic_connection::edge::impl-Connection::close_group",
   "kuic_connection::edge::impl-Connection::discard_unread",
+  "kuic_connection::edge::impl-Connection::disable_zero_rtt",
   "kuic_connection::edge::impl-Connection::ended",
   "kuic_connection::edge::impl-Connection::finish",
   "kuic_connection::edge::impl-Connection::give_back",

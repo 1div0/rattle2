@@ -18,6 +18,10 @@ export async function load() {
 	return instantiate(await wasm.arrayBuffer(), await json.text());
 }
 
+function isFloat(t) {
+	return t === "single" || t === "double" || t === "maybe_single" || t === "maybe_double";
+}
+
 export async function instantiate(wasm, json) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
 	const description = JSON.parse(json);
@@ -32,7 +36,7 @@ export async function instantiate(wasm, json) {
 		throw new Error("index.wasm and index.json ABI contract mismatch");
 	const exports = new Map();
 	for (const fn of functions) {
-		fn.scalars = fn.parameters.every(({ of }) => types[of].integer || ["unit", "boolean", "single", "double"].includes(types[of]));
+		fn.scalars = fn.parameters.every(({ of }) => types[of].integer || ["unit", "boolean"].includes(types[of]) || isFloat(types[of]));
 		fn.overlap = fn.parameters.length > 1 && fn.parameters.some((p) => p.lent !== null && p.is_changed);
 		exports.set(fn.export, fn);
 	}
@@ -122,7 +126,7 @@ export async function instantiate(wasm, json) {
 		const t = types[of];
 		if (t === "unit") return null;
 		if (t === "boolean") return values[0] !== 0;
-		if (t === "single" || t === "double") return values[0];
+		if (isFloat(t)) return values[0];
 		if (t.integer) {
 			const [bits, signed] = t.integer;
 			if (bits <= 32) return signed ? values[0] : values[0] >>> 0;
@@ -149,6 +153,11 @@ export async function instantiate(wasm, json) {
 	}
 
 	function scalar(t, value) {
+		// All float tags permit NaN. Wasm rounds number arguments to f32 at the call.
+		if (isFloat(t)) {
+			if (typeof value !== "number") throw new TypeError("invalid scalar");
+			return [value];
+		}
 		if (!check(t, value)) return;
 		if (t === "unit") return [];
 		if (t === "boolean") return [Number(value)];

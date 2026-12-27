@@ -266,3 +266,34 @@ fn lent_stride_widths() {
         assert_eq!(seen, true);
     }
 }
+
+#[test]
+fn scalar_float_nan_round_trips_in_javascript() {
+    let mut interface = String::new();
+    let mut mir = String::new();
+    let mut exports = Vec::new();
+    for (name, surface, ty) in [
+        ("single", "f32", "f32"),
+        ("double", "f64", "f64"),
+        ("maybe_single", "MaybeNan<f32>", "maybe_nan_f32"),
+        ("maybe_double", "MaybeNan<f64>", "maybe_nan_f64"),
+    ] {
+        let path = format!("nan::{name}");
+        interface.push_str(&format!(
+            "public_fn {path} {{\nparameter value \"{surface}\"\nresult \"{surface}\"\n}}\n"
+        ));
+        mir.push_str(&format!("fn {path}(_0: {ty}) -> {ty} {{ return _0 }}\n"));
+        exports.push(path);
+    }
+    let source = Source {
+        name: "nan".into(),
+        package: rattle_fixtures::package("nan", &interface, &mir).unwrap(),
+        exports,
+    };
+    let folder = tempfile::tempdir().unwrap();
+    package(vec![source], folder.path()).unwrap();
+    let given = json!({"folder":folder.path(), "nan": true});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
