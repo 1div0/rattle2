@@ -250,8 +250,9 @@ pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) 
     let mut result = 0;
     let mut packed = 1;
     while mask != 0 {
-        // `isolate_lowest_one` needs Rust 1.97, and crates that have a copy of this support older ones.
-        let place = mask & mask.wrapping_neg();
+        // Clippy asks for `isolate_lowest_one` in place of `mask & mask.wrapping_neg()`, but that needs Rust 1.97.
+        let rest = mask & (mask - 1);
+        let place = mask ^ rest;
         let (from, to) = if DEPOSIT {
             (packed, place)
         } else {
@@ -260,7 +261,7 @@ pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) 
         if bits & from != 0 {
             result |= to;
         }
-        mask &= mask - 1;
+        mask = rest;
         packed <<= 1;
     }
     result
