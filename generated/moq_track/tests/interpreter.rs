@@ -3,4 +3,4 @@
 
 const CASES: &str = include_str!("../../../rattle/moq_track/mir/cases.txt");
 
-record::agree! { CASES, moq_track: ahead_cases asked_cases datagram_cases heads_cases late_cases moves_cases engine_cases quiet_cases cache_cases wanted_cases }
+record::agree! { CASES, moq_track: ahead_cases asked_cases datagram_cases heads_cases late_cases moves_cases engine_cases quiet_cases cache_cases settled_cases wanted_cases }

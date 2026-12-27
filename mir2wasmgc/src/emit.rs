@@ -5,16 +5,16 @@
 //! writes the code.
 
 use crate::body::{Body, Value};
+use crate::facts::{FactKey, Facts, Sum};
+use crate::flow::{self, Flow};
 use crate::ir::{self, Expr, Function, Statement, Val, reference};
 use crate::memory::{self, Code, Lead, Place, Rep};
 use crate::ops;
 use crate::shape::{At, Class, Form, Info, Leaf, Shape, ShapeId, Shapes, Unit};
+use crate::vars::{Target, Var, Vars};
 use rattle_ir::layout::{Layout, Width};
 use rattle_ir::syntax::{self, Callee, Constant, Generic, Int, Term};
 use rattle_ir::types::{Environment, HEAP, Held, Id, Result, Type, Types, lookup};
-use rattle_typed::facts::{Facts, Sum};
-use rattle_typed::flow::{self, Flow};
-use rattle_typed::vars::{Target, Var, Vars};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use wasm_encoder::{Instruction as I, ValType};
@@ -51,12 +51,10 @@ pub struct Global {
 pub struct Emitter<'t, 'p> {
     pub types: &'t mut Types<'p>,
     pub shapes: Shapes,
-    pub vars: Vars<Unit>,
+    pub vars: Vars,
     pub gc: memory::Types,
     /// The fields whose addresses the program takes, by the struct, the variant and the number there.
     pub taken: HashSet<(ShapeId, usize, usize)>,
-    /// Whether the slices that a host gives are in linear memory.
-    pub is_hybrid: bool,
     /// A JavaScript caller can write the whole linear memory.
     pub host_memory: bool,
     /// Whether to leave out what `drops` finds.
@@ -92,14 +90,13 @@ pub struct Emitter<'t, 'p> {
 }
 
 impl<'t, 'p> Emitter<'t, 'p> {
-    pub fn new(types: &'t mut Types<'p>, is_hybrid: bool, is_optimized: bool) -> Self {
+    pub fn new(types: &'t mut Types<'p>, is_optimized: bool) -> Self {
         Emitter {
             types,
             shapes: Shapes::default(),
             vars: Vars::default(),
             gc: memory::Types::default(),
             taken: HashSet::new(),
-            is_hybrid,
             host_memory: false,
             is_optimized,
             frees: HashMap::new(),
@@ -416,9 +413,6 @@ impl<'t, 'p> Emitter<'t, 'p> {
 
     /// Whether a type has a slice of numbers, which can be in either memory.
     fn may_be_lent(&mut self, ty: Id) -> bool {
-        if !self.is_hybrid {
-            return false;
-        }
         let mut open = vec![ty];
         while let Some(it) = open.pop() {
             match self.types.get(it).clone() {
@@ -488,8 +482,8 @@ impl<'t, 'p> Emitter<'t, 'p> {
     /// Which pointers of a type are those of slices of numbers.
     pub fn lent(&mut self, ty: Id) -> Result<Vec<bool>> {
         let form = self.form(ty)?;
-        if !self.is_hybrid || form.pointers == 0 {
-            return Ok(vec![false; form.pointers]);
+        if form.pointers == 0 {
+            return Ok(Vec::new());
         }
         Ok(match self.types.get(ty).clone() {
             Type::Named(path, _)
@@ -812,9 +806,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 vec![Val::code(vec![Expr::I32((bits == 1).into())])]
             }
             (Some(Leaf::Int(int)), _) => {
-                let (code, name) = ops::integer(int, bits)?;
+                let (code, value) = ops::integer(int, bits)?;
                 vec![Val {
-                    name,
+                    key: FactKey::Constant(value),
                     code: vec![code],
                 }]
             }
@@ -830,7 +824,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     self.vars.count(vars[0]);
                 }
                 vec![Val {
-                    name: bits.to_string(),
+                    key: FactKey::Dangling(bits as i64),
                     code: vec![Expr::Dangling(bits as i64)],
                 }]
             }
@@ -941,6 +935,25 @@ impl<'t, 'p> Emitter<'t, 'p> {
         Ok(made)
     }
 
+    fn has_static_values(values: &[Vec<Val>]) -> bool {
+        values.iter().any(|it| Self::has_static_parts(it))
+    }
+
+    fn has_static_parts(parts: &[Val]) -> bool {
+        parts
+            .iter()
+            .flat_map(|it| &it.code)
+            .any(Self::has_static_expr)
+    }
+
+    fn has_static_expr(expr: &Expr) -> bool {
+        match expr {
+            Expr::Static(_) => true,
+            Expr::Elements(_, values, _) => Self::has_static_values(values),
+            _ => false,
+        }
+    }
+
     fn place_static(&mut self, path: &str, var: Var) -> Result<Vec<Expr>> {
         let (item, own) = self.static_type(path)?;
         let environment = self.terms(&item.terms);
@@ -1035,10 +1048,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 return Ok(Value {
                     ty: self.types.intern(Type::RawPointer),
                     vars: vec![own],
-                    parts: vec![Val {
-                        name: String::new(),
-                        code: vec![Expr::Static(path.as_str().into())],
-                    }],
+                    parts: vec![Val::code(vec![Expr::Static(path.as_str().into())])],
                     sum: None,
                 });
             }
@@ -1179,6 +1189,15 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         for ((it, rep), &part) in
                             value.parts.iter_mut().zip(&reps).zip(&member.parts)
                         {
+                            if form.is_enum
+                                && (info.parts[part].pointers.len() > 1
+                                    || info.parts[part].arrays.len() > 1)
+                                && it.code.iter().any(Self::has_static_expr)
+                            {
+                                return Err(
+                                    "no translation for a static in a shared enum pointer".into()
+                                );
+                            }
                             let whole = self.rep(&info.parts[part], &vars)?;
                             it.code = memory::widen(std::mem::take(&mut it.code), rep, &whole)?;
                         }
@@ -1217,6 +1236,18 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 ..value
             });
         }
+        let unknown = vars.iter().try_fold(false, |unknown, &var| {
+            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
+        })?;
+        // A constant can be recast before its destination has shared its pointer
+        // target. Preserve its symbolic static until that target is known, so an
+        // array pointer gets both its block and index operands.
+        if unknown && Self::has_static_parts(&value.parts) {
+            return Ok(Value {
+                vars: vars.to_vec(),
+                ..value
+            });
+        }
         let codes = self.codes(&value, vars)?;
         let parts = value.parts.into_iter().zip(codes);
         Ok(Value {
@@ -1249,6 +1280,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     self.static_code(&path, vars[part.pointers[0]])?
                 }
                 [Expr::Elements(element, values, times)] => {
+                    let (_, _, first) = part.arrays[0];
+                    let count = self.shapes.info(*element).pointers;
+                    let vars = &vars[first..first + count];
                     let block = self.elements(*element, values, *times, vars)?;
                     vec![block]
                 }
@@ -1307,11 +1341,11 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         let path = path.clone();
                         self.static_code(&path, vars[part.pointers[0]])?
                     }
-                    [Expr::Elements(inner, values, times)] => {
+                    [Expr::Elements(inner, inner_values, inner_times)] => {
                         let (_, _, first) = part.arrays[0];
                         let count = self.shapes.info(*inner).pointers;
                         let vars = vars[first..first + count].to_vec();
-                        vec![self.elements(*inner, values, *times, &vars)?]
+                        vec![self.elements(*inner, inner_values, *inner_times, &vars)?]
                     }
                     code => code.to_vec(),
                 });
@@ -1365,8 +1399,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         let own = self.rep(part, &vars)?;
                         code = memory::narrow(code, &whole, &own)?;
                     }
-                    let name = it.name.clone();
-                    parts.push(Val { name, code });
+                    parts.push(Val { key: it.key, code });
                 }
                 parts
             }
@@ -1381,12 +1414,12 @@ impl<'t, 'p> Emitter<'t, 'p> {
 
     // ---- Sizes
 
-    /// How many elements a number of bytes is, of what a pointer leads to. Each name in the sum has its code.
+    /// How many elements a number of bytes is, of what a pointer leads to. Each term in the sum has its code.
     pub fn count_of(
         &mut self,
         var: Var,
         bytes: &Sum,
-        named: &HashMap<String, Expr>,
+        named: &HashMap<FactKey, Expr>,
     ) -> Result<Expr> {
         if bytes.terms.is_empty() && bytes.more == 0 {
             return Ok(Expr::I32(0));
@@ -1395,37 +1428,52 @@ impl<'t, 'p> Emitter<'t, 'p> {
             return Err("no translation for a size of memory that nothing says the type of".into());
         };
         let own = own as i64;
-        let mut all: Option<Expr> = None;
-        let mut add = |it: Expr| {
-            all = Some(match all.take() {
-                None => it,
-                Some(all) => Expr::op(I::I32Add, [all, it]),
-            });
-        };
-        for (name, times) in &bytes.terms {
-            let it = named
-                .get(name)
-                .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
-            let low = |it: Expr| Expr::op(I::I32WrapI64, [it]);
-            let times_of = |it: Expr, times: i64| match times {
-                1 => it,
-                _ => Expr::op(I::I32Mul, [it, Expr::I32(times as i32)]),
-            };
-            add(match times % own {
-                0 => times_of(low(it.clone()), times / own),
-                _ => {
-                    let bytes = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
-                    low(Expr::op(I::I64DivS, [bytes, Expr::I64(own)]))
-                }
-            });
-        }
         if bytes.more % own != 0 {
             return Err("no translation for a part of a value in memory".into());
         }
-        if bytes.more != 0 {
-            add(Expr::I32((bytes.more / own) as i32));
+        if bytes.terms.iter().all(|(_, times)| times % own == 0) {
+            let mut all = Vec::new();
+            if bytes.more != 0 {
+                all.push(Expr::I32((bytes.more / own) as i32));
+            }
+            for (name, times) in &bytes.terms {
+                let it = named.get(name).ok_or_else(|| {
+                    format!("a number of bytes is of {name:?}, which has no code")
+                })?;
+                let it = Expr::op(I::I32WrapI64, [it.clone()]);
+                let it = match times / own {
+                    1 => it,
+                    times => Expr::op(I::I32Mul, [it, Expr::I32(times as i32)]),
+                };
+                all.push(it);
+            }
+            return all
+                .into_iter()
+                .reduce(|a, b| Expr::op(I::I32Add, [a, b]))
+                .ok_or("a size of nothing".into());
         }
-        all.ok_or("a size of nothing".into())
+        let mut all = Vec::new();
+        if bytes.more != 0 {
+            all.push(Expr::I64(bytes.more));
+        }
+        for (name, times) in &bytes.terms {
+            let it = named
+                .get(name)
+                .ok_or_else(|| format!("a number of bytes is of {name:?}, which has no code"))?;
+            let term = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
+            all.push(term);
+        }
+        let all = all
+            .into_iter()
+            .reduce(|a, b| Expr::op(I::I64Add, [a, b]))
+            .ok_or("a size of nothing")?;
+        let remainder = Expr::op(I::I64RemS, [all.clone(), Expr::I64(own)]);
+        // A non-divisible runtime sum cannot be represented as an element index. Make the
+        // divisor zero in that case so the generated module traps instead of truncating it.
+        let divisible = Expr::op(I::I64ExtendI32U, [Expr::op(I::I64Eqz, [remainder])]);
+        let divisor = Expr::op(I::I64Mul, [Expr::I64(own), divisible]);
+        let count = Expr::op(I::I64DivS, [all, divisor]);
+        Ok(Expr::op(I::I32WrapI64, [count]))
     }
 
     /// The place that a pointer leads to, for a value of a type.

@@ -76,6 +76,20 @@ impl Writer<'_> {
 
     /// What a handle of an object has.
     pub(super) fn held(&self, i: usize) -> Result<String> {
+        let object = &self.abi.api.objects[i];
+        if object.lifetimes > 0 {
+            if !object.sync {
+                let path = object.path.join("::");
+                return Err(format!(
+                    "{path} borrows from another value, and isn't `Sync`"
+                ));
+            }
+            return Ok(format!(
+                "Kept<{}, {}_rest>",
+                self.item(i)?,
+                self.abi.object(i)
+            ));
+        }
         let own = self.own(&Type::Object(i))?;
         Ok(match self.abi.api.objects[i].sync {
             true => own,

@@ -241,7 +241,7 @@ docs = "next($self, /)\n--\n\nThe first one that is left, which then isn't.\n\nP
 name = "from_fields"
 passes = "fast"
 path = "waits_py::of_exporter::f18_from_fields"
-docs = "from_fields(type, items)\n--\n\nA new `Exporter` of its fields.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `items` borrowed, and alive, until it is freed."
+docs = "from_fields(type, items)\n--\n\nA new `Exporter` of its fields.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `items` borrowed until it is freed, so nothing changes or moves `items` before."
 is_static = true
 
 [[c.python.classes.methods]]
@@ -360,7 +360,7 @@ docs = "below(count)\n--\n\nSo many numbers, from 0 down.\n\nAllocates a handle 
 name = "exporter"
 passes = "fast"
 path = "waits_py::functions::f32_exporter"
-docs = "exporter(items, number)\n--\n\nAllocates a handle for what it gives.\nWhat it returns keeps `items` borrowed, and alive, until it is freed."
+docs = "exporter(items, number)\n--\n\nAllocates a handle for what it gives.\nWhat it returns keeps `items` borrowed until it is freed, so nothing changes or moves `items` before."
 
 [[c.python.functions]]
 name = "is_level"

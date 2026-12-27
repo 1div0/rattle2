@@ -1,10 +1,10 @@
 //! Puts a module together: its types, functions and constants, each only once and with a number of its own.
 
 use crate::emit::{Emitter, Global};
+use crate::fold;
 use crate::ir::{self, Encoder, Expr, Function, Statement};
 use crate::memory::Defined;
 use rattle_ir::types::Result;
-use rattle_typed::fold;
 use std::collections::{BTreeSet, HashMap};
 use wasm_encoder::{
     ArrayType, CodeSection, CompositeInnerType, CompositeType, ConstExpr, DataSection, Encode,
@@ -170,8 +170,12 @@ struct Written {
 }
 
 /// The module's bytes.
-pub fn write(emitter: Emitter, exports: &[Export], has_names: bool) -> Result<Vec<u8>> {
-    let is_hybrid = emitter.is_hybrid;
+pub fn write(
+    emitter: Emitter,
+    exports: &[Export],
+    has_names: bool,
+    contract: Option<u64>,
+) -> Result<Vec<u8>> {
     let (functions, globals, data) = (emitter.functions, emitter.globals, emitter.data);
     let types: Result<Vec<Defined>> = emitter
         .gc
@@ -333,17 +337,15 @@ pub fn write(emitter: Emitter, exports: &[Export], has_names: bool) -> Result<Ve
     module.section(&declared);
 
     let heap = (DATA as usize + data.len()).next_multiple_of(16);
-    if is_hybrid {
-        let mut memories = MemorySection::new();
-        memories.memory(MemoryType {
-            minimum: heap.div_ceil(PAGE) as u64,
-            maximum: None,
-            memory64: false,
-            shared: false,
-            page_size_log2: None,
-        });
-        module.section(&memories);
-    }
+    let mut memories = MemorySection::new();
+    memories.memory(MemoryType {
+        minimum: heap.div_ceil(PAGE) as u64,
+        maximum: None,
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    module.section(&memories);
     let mut constants = GlobalSection::new();
     for it in &globals {
         if !is_constant(&it.value) {
@@ -362,20 +364,27 @@ pub fn write(emitter: Emitter, exports: &[Export], has_names: bool) -> Result<Ve
         constants.global(ty, &ConstExpr::raw(encoder.bytes));
     }
     let mut exported = ExportSection::new();
-    if is_hybrid {
-        // Where a host can put what it lends.
-        let ty = GlobalType {
-            val_type: ValType::I32,
-            mutable: false,
-            shared: false,
-        };
-        constants.global(ty, &ConstExpr::i32_const(heap as i32));
-        exported.export("memory", ExportKind::Memory, 0);
-        exported.export("heap", ExportKind::Global, globals.len() as u32);
+    // Where a host can put what it lends.
+    let ty = GlobalType {
+        val_type: ValType::I32,
+        mutable: false,
+        shared: false,
+    };
+    constants.global(ty, &ConstExpr::i32_const(heap as i32));
+    exported.export("memory", ExportKind::Memory, 0);
+    exported.export("heap", ExportKind::Global, globals.len() as u32);
+    if let Some(contract) = contract {
+        constants.global(
+            GlobalType {
+                val_type: ValType::I64,
+                mutable: false,
+                shared: false,
+            },
+            &ConstExpr::i64_const(contract as i64),
+        );
+        exported.export("contract", ExportKind::Global, globals.len() as u32 + 1);
     }
-    if !constants.is_empty() {
-        module.section(&constants);
-    }
+    module.section(&constants);
     for it in exports {
         let number = final_number[classes[places[&it.function]]];
         exported.export(&it.name, ExportKind::Func, number);

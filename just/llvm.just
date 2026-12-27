@@ -6,6 +6,11 @@ llvm *args:
     cargo build -p mir2llvm --example check
     nix develop .#llvm --command quest gate "${CARGO_TARGET_DIR:-target}/debug/examples/check" {{ args }}
 
+# Write the MIR of rattle/hosted/example and the source of its shims to mir2llvm/tests/shims again, or say with `--check` whether they are the same. It needs x86-64 Linux, where Rattle's compiler runs. No proof covers it.
+[group('test')]
+hosted *args:
+    quest gate rattle/hosted.sh {{ args }}
+
 # Check that what `mir2llvm` writes means what its MIR does, for all crates of mir2llvm-tv/coverage.toml or these, as with `just tv rattle/varint`.
 [group('test')]
 tv *crates:
@@ -25,7 +30,7 @@ c +arguments:
     cargo build -p snek
     nix develop .#llvm --command quest gate "${CARGO_TARGET_DIR:-target}/debug/snek" c {{ arguments }}
 
-# Run C programs with what `mir2llvm` writes for each target that this host runs, and only make those for the others. Names pick targets, and `windows-x64@HOST:/d/src` runs that one's over SSH, in a folder of its own below that one which it deletes again.
+# Run C programs on supported targets and only compile the rest. Use `ios-arm64@device` for a paired USB iPhone on a Mac, or `windows-x64@HOST:/d/src` for a temporary folder over SSH.
 [group('test')]
 platforms *targets:
     cargo build -p mir2llvm --example check

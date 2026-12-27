@@ -1,6 +1,6 @@
 # Tests and lints. `just ci` runs all that has to pass.
 
-# Test the Rust of all crates, or of these, on each target that this host runs or on those of `--target`, such as `just test slab --target asan,armv7`. What passed before is skipped.
+# Test the Rust of all crates, or of these, on each target that this host runs or on those of `--target`, such as `just test slab --target asan,wasm32`. What passed before is skipped.
 [group('test')]
 [positional-arguments]
 test *args:
@@ -38,7 +38,7 @@ fmt-check *files:
 test-prove: toolchain
     quest gate rattle/test.sh
 
-# Test the native program that decides for `snek` where `SNEK_RUNNER` names it, also with all of `just test-prove` and `just test-external`.
+# Test the default native runner, also with all of `just test-prove` and `just test-external`.
 [group('test')]
 test-runner: toolchain
     quest gate rattle/test_runner.sh rattle/test.sh rattle/test_external.sh

@@ -79,11 +79,12 @@ impl Engine {
         self.tracks.get(track)?.holes.after(count)
     }
 
-    /// Whether no more groups come. `None` if the track is gone.
+    /// Whether no more groups come, also no late ones. Those that the source gave up for as long as every range waits don't count,
+    /// but others do even if no range has them: only the source knows that it doesn't bring them. `None` if the track is gone.
     #[inline]
     #[total]
     pub fn is_over(&self, track: Id) -> Option<bool> {
-        Some(!self.tracks.get(track)?.line.is_open())
+        Some(self.tracks.get(track)?.line.is_over())
     }
 
     /// The lowest group that came, or the one that the publisher said it starts with. `None` if nobody knows yet.
@@ -131,7 +132,11 @@ impl Engine {
             if bent_at.saturating_add(own.wall) > self.now {
                 return from;
             }
-            low = bent;
+            // The out-of-order group and all above it may have been aborted. Only a surviving
+            // arrival can make the keys before it late. Above that arrival the order is still known.
+            if let Some((last, _)) = it.came.at_or_below(bent) {
+                low = last.max(from);
+            }
         }
         if self.is_past(it, low, own) { self.late_from(it, low, own) } else { low }
     }

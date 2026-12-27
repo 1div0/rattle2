@@ -108,7 +108,7 @@ impl Engine {
         let Some(it) = self.tracks.get(track) else { return key };
         let next = match it.line.find(key) {
             Spot::Gone(next) => next,
-            Spot::Late { opened, last } if opened.saturating_add(it.grace) <= self.now => last.saturating_add(1),
+            Spot::Late { opened, last, .. } if opened.saturating_add(it.grace) <= self.now => last.saturating_add(1),
             _ => return key,
         };
         match self.group_in(track, key, u64::MAX, Order::Ascending) {
@@ -158,7 +158,8 @@ impl Engine {
         Some(self.groups.get(group)?.key)
     }
 
-    /// The time that a live track is at: its newest frame's, or its newest group's if that is later. `None` if no group is here.
+    /// The later of the newest group's key and the latest frame of the newest group with a verified start.
+    /// `None` if no group is here.
     #[total]
     pub fn edge(&self, track: Id) -> Option<u64> {
         let newest = self.group_in(track, 0, u64::MAX, Order::Descending)?;
@@ -175,6 +176,15 @@ impl Engine {
     #[total]
     pub fn closes(&self, track: Id, key: u64) -> Option<u64> {
         self.groups.get(self.tracks.get(track)?.line.get(key)?)?.group.closes()
+    }
+
+    /// Whether the group of this key is here.
+    #[total]
+    pub fn has(&self, track: Id, key: u64) -> bool {
+        match self.tracks.get(track) {
+            Some(it) => it.line.get(key).is_some(),
+            None => false,
+        }
     }
 
     /// Whether a group is here and its frames have times.
@@ -221,8 +231,7 @@ impl Engine {
         }
         self.unpark(reader);
         let Some(track) = self.tracks.get_mut(id) else { return Step::End(Ended::Closed) };
-        // Any key that can't be here does, for whatever lands wakes all who wait there.
-        let Some(ticket) = track.line.park(u64::MAX, reader.slot(), waker) else { return Step::End(Ended::Finished) };
+        let Some(ticket) = track.line.park_any(reader.slot(), waker) else { return Step::End(Ended::Finished) };
         track.looks_back = true;
         if let Some(it) = self.readers.get_mut(reader) {
             it.parked = Some(Parked { place: Place::Tail, ticket, waker });

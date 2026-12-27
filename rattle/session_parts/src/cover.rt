@@ -24,13 +24,21 @@ impl Cover {
         self.keys.len()
     }
 
-    pub fn contains(&self, key: u64) -> bool {
+    pub fn contains(&self, key: u64) -> bool
+        ensures { result ≡ specs.has self.now key }
+    {
         self.keys.contains(key)
     }
 
     /// Accounts for the keys from `start` to before `end`. If that makes too many runs, it gives up the lowest groups between
     /// two of them, and says which: from the first to before the second.
-    pub fn insert(&mut self, start: u64, end: u64) -> Option<(u64, u64)> {
+    pub fn insert(&mut self, start: u64, end: u64) -> Option<(u64, u64)>
+        ensures {
+            (key : ℕ) → specs.has self.new key ≡ true
+                → (specs.has self.old key ≡ true) ⊎ ((start ≤ key) × (key < end))
+                  ⊎ elim result [ Some lost ↦ (lost.0 ≤ key) × (key < lost.1) | None ↦ ⊥ ]
+        }
+    {
         if start >= end {
             return None;
         }
@@ -41,8 +49,10 @@ impl Cover {
             if let Some(first) = keys.first() {
                 let from = (*first.end()).saturating_add(1);
                 if let Some(to) = Cover::after(&keys, from) {
-                    keys.insert(&(from..=to.saturating_sub(1).max(from)));
-                    lost = Some((from, to));
+                    if from < to {
+                        keys.insert(&(from..=to - 1));
+                        lost = Some((from, to));
+                    }
                 }
             }
         }
@@ -54,10 +64,49 @@ impl Cover {
         lost
     }
 
+    /// The same, but if that makes too many runs, it forgets the lowest one.
+    pub fn keep(&mut self, start: u64, end: u64)
+        ensures {
+            (key : ℕ) → specs.has self.new key ≡ true → (specs.has self.old key ≡ true) ⊎ ((start ≤ key) × (key < end))
+        }
+    {
+        if start >= end {
+            return;
+        }
+        let mut keys = std::mem::replace(&mut self.keys, RangeInclusiveSet::new());
+        keys.insert(&(start..=end - 1));
+        if keys.len() > RUNS_MAX {
+            if let Some(first) = keys.first() {
+                keys.remove(&first);
+            }
+        }
+        if keys.len() <= RUNS_MAX {
+            self.keys = keys;
+        }
+    }
+
     /// The start of the first run at or after `key`.
     fn after(keys: &RangeInclusiveSet, key: u64) -> Option<u64> {
         let run = keys.overlapping(&(key..=u64::MAX)).next()?;
         Some(*run.start())
+    }
+
+    /// The first key of those that it has without a gap up to before `end`.
+    pub fn first_of(&self, end: u64) -> u64
+        ensures { (result ≤ end) × specs.HasAll self.now result end }
+        ensures missing { 0 < result → specs.has self.now (result - 1) ≡ false }
+    {
+        let mut first = end;
+        // Runs never touch, so the second look finds none. That it looks proves it.
+        'runs: while first > 0 && self.contains(first - 1) {
+            let start = match self.keys.get(first - 1) {
+                Some(run) => *run.start(),
+                None => first,
+            };
+            // Its run has all of these, and this proves it.
+            first = if start < first && self.has_all(start, first) { start } else { first - 1 };
+        }
+        first
     }
 
     /// The first key from `start` to before `end` that it has.
@@ -68,29 +117,36 @@ impl Cover {
 
     /// The first key at or after `start` that it doesn't have.
     pub fn first_missing(&self, start: u64) -> u64
-        ensures { start ≤ result }
+        ensures { (start ≤ result) × specs.HasAll self.now start result }
+        ensures missing { result < 2 ^ 64 - 1 → specs.has self.now result ≡ false }
     {
-        match self.keys.get(start) {
-            Some(run) => (*run.end()).saturating_add(1).max(start),
-            None => start,
+        match self.missing(start, u64::MAX) {
+            Some((from, _)) => from,
+            None => u64::MAX,
         }
     }
 
     /// The first run of keys from `start` to before `end` that it doesn't have.
-    pub fn missing(&self, start: u64, end: u64) -> Option<(u64, u64)> {
-        let from = self.first_missing(start);
-        if from >= end {
+    pub fn missing(&self, start: u64, end: u64) -> Option<(u64, u64)>
+        ensures {
+            elim result [
+                Some run ↦ (start ≤ run.0) × (run.0 < run.1) × (run.1 ≤ end)
+                  × specs.HasAll self.now start run.0 × specs.HasNone self.now run.0 run.1
+                | None ↦ specs.HasAll self.now start end
+            ]
+        }
+    {
+        if start >= end {
             return None;
         }
-        let to = match Cover::after(&self.keys, from) {
-            Some(it) => it.min(end).max(from.saturating_add(1)),
-            None => end,
-        };
-        Some((from, to))
+        let gap = self.keys.gaps(&(start..=end - 1)).next()?;
+        Some((*gap.start(), (*gap.end()).saturating_add(1)))
     }
 
     /// Whether it has all from `start` to before `end`.
-    pub fn has_all(&self, start: u64, end: u64) -> bool {
+    pub fn has_all(&self, start: u64, end: u64) -> bool
+        ensures { result ≡ true → specs.HasAll self.now start end }
+    {
         start >= end || self.first_missing(start) >= end
     }
 }

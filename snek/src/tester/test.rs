@@ -93,7 +93,6 @@ fn embedded_rattle_paths(root: &Path) -> BTreeSet<String> {
         "mir2rs-rt",
         "rattle-ir",
         "rattle-lower",
-        "rattle-typed",
         "record",
         "snek",
     ] {
@@ -176,6 +175,7 @@ fn target(name: &str) -> Target {
         arch: "x86_64",
         os: "linux",
         triple: "x86_64-unknown-linux-gnu".to_owned(),
+        has_aarch32: false,
     };
     named(&host, name).unwrap()
 }

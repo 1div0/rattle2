@@ -109,6 +109,99 @@ fn succeeds(command: &mut Command, folder: &Path) -> String {
     String::from_utf8(output.stdout).expect("text")
 }
 
+/// The guarded transmute has a different matching arm on each target. Each enum goes through a by-value copy
+/// with unused bytes before its pointer is read back.
+fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    let mir = "
+        fn word(_0: usize) -> u64 {
+            let _1: usize let _2: bool let _3: u64 let _4: u32
+            _1 = size_of usize _2 = eq usize _1, 8:usize
+            cond _2 { _3 = intrinsic transmute<usize, u64>(_0) return _3 }
+            _4 = intrinsic transmute<usize, u32>(_0)
+            _3 = cast u32 -> u64 _4
+            return _3
+        }
+        fn pointers(_0: non_null) -> u8 {
+            term t0 = A::Eight term t1 = A::Sixteen term t2 = A::ThirtyTwo
+            let _1: t0 let _2: t1 let _3: t2 let _4: u8
+            _1 = construct t0.1(_0, 1:u64)
+            _1 = intrinsic black_box<t0>(_1)
+            _0 = extract _1.1.0
+            _2 = construct t1.1(_0, 2:u128)
+            _2 = intrinsic black_box<t1>(_2)
+            _0 = extract _2.1.0
+            _3 = construct t2.1(_0)
+            _3 = intrinsic black_box<t2>(_3)
+            _0 = extract _3.1.0
+            _4 = load *(_0: u8)
+            return _4
+        }
+        type A::Eight { variant() variant(non_null, u64) }
+        type A::Sixteen { variant() variant(non_null, u128) }
+        type A::ThirtyTwo { variant() variant(non_null) align 32 }";
+    let main = r#"
+        for word in [0, 7, usize::MAX] {
+            assert_eq!(mir::word(word), word as u64);
+        }
+        let mut byte = 37;
+        assert_eq!(mir::pointers(&raw mut byte), 37);"#;
+    build(mir, &["word", "pointers"], main)
+}
+
+#[test]
+fn guarded_transmutes_and_enum_copies_on_both_pointer_widths() {
+    let (folder, program) = width_fixture();
+    let path = folder.path();
+    succeeds(&mut Command::new(program), path);
+    check_32_bit_targets(path);
+}
+
+#[track_caller]
+fn check_32_bit_targets(path: &Path) {
+    // Generate code, since metadata alone doesn't instantiate the transmute's size assertion.
+    succeeds(
+        Command::new("rustc").args([
+            "--edition=2024",
+            "--target=armv7-unknown-linux-gnueabihf",
+            "--emit=obj",
+            "main.rs",
+        ]),
+        path,
+    );
+    succeeds(
+        Command::new("rustc").args(["--edition=2024", "--target=wasm32-wasip1", "main.rs"]),
+        path,
+    );
+    succeeds(Command::new("wasmtime").arg("main.wasm"), path);
+}
+
+#[test]
+#[ignore = "nix develop .#nightly --command quest gate cargo test -p mir2rs --test runs strict_provenance_on_both_pointer_widths -- --ignored"]
+fn strict_provenance_on_both_pointer_widths() {
+    let (folder, _) = width_fixture();
+    let path = folder.path();
+    std::fs::write(
+        path.join("Cargo.toml"),
+        r#"[package]
+name = "widths"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "widths"
+path = "main.rs"
+"#,
+    )
+    .unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"] {
+        succeeds(
+            Command::new("cargo")
+                .args(["miri", "run", "--offline", "--target", target])
+                .env("MIRIFLAGS", "-Zmiri-strict-provenance"),
+            path,
+        );
+    }
+}
+
 /// The locals that `mir2rs` starts as zeros, in a function that begins with these statements. rustc refuses to build a
 /// function that reads one of the others too early.
 #[track_caller]
@@ -788,4 +881,30 @@ fn a_mean_of_bytes_is_one_step() {
             ),
         ],
     );
+}
+
+#[test]
+fn bit_operations() {
+    let mir = include_str!("../../mir2llvm/tests/bits.mir");
+    let entries = [
+        "rounds",
+        "schedule",
+        "deposit",
+        "extract_bits",
+        "product",
+        "wide",
+        "left",
+        "right",
+    ];
+    let main = include_str!("../../mir2llvm/tests/kit/bits_main.in");
+    let (folder, program) = build(mir, &entries, main);
+    succeeds(&mut Command::new(&program), folder.path());
+    succeeds(
+        Command::new("rustc")
+            .args(["--edition", "2024", "--cfg", "mir2rs_scalar", "-o"])
+            .args([&program, &folder.path().join("main.rs")]),
+        folder.path(),
+    );
+    succeeds(&mut Command::new(program), folder.path());
+    check_32_bit_targets(folder.path());
 }

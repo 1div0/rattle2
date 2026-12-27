@@ -17,7 +17,7 @@ Deleting the repository isn't part of this. That can't be undone, so it is the m
   - `moq-dev/moq` previously planned its 0.23 [bindings](https://github.com/moq-dev/moq/blob/main/quest/0.23/ffi-exporter.md) and [JavaScript](https://github.com/moq-dev/moq/blob/main/quest/0.23/rust2-wasm/README.md) on rust2. On 2026-12-25 the maintainer decided to replace both with `rattle2` ([moq-dev/moq#13782](https://github.com/moq-dev/moq/issues/13782)): `snek js` replaces `rust2-wasm` now, and `moq-ffi` stays on UniFFI until [`snek ffi` v2](/quest/m18/README.md) replaces UniFFI directly. Confirm those `0.23` rust2 quests are retired in `moq-dev/moq` when auditing remaining consumers.
   - `kixel-ai/quest` [waits for `rust2-release`](https://github.com/kixel-ai/quest/blob/main/quest/m1/rust2-stable-releases.md), and our agents' rules name `vango test`.
 - File one issue in `kixel-ai/rust2` with the ledger, each user that is left, and what each needs. It calls rust2 ready to delete only if no user is left, and then recommends archiving it first, so that old pins and links still resolve.
-- Update the README, which names rust2 in its table of what is trusted and under [other languages](/README.md#other-languages).
+- Update the README, which names rust2 in its table of what is trusted and under [other languages](/docs/rust2.md#other-languages).
 
 **Decisions**
 
@@ -27,7 +27,6 @@ Deleting the repository isn't part of this. That can't be undone, so it is the m
 ## Required
 
 - [The packager](/quest/m13/ffi-release.md) - replaces rust2 for the eight native languages and provides the web npm pack target
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - replaces rust2 for the web with the picked backend's caller-facing TypeScript API
 
 ## Hosts
 

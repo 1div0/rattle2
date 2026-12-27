@@ -1,19 +1,31 @@
 //! With `player`, restrict the benchmark copy of moq_wire to seven kinds.
 //! With `package`, OUT is a directory with the optimized web binding for the selected exports.
-//! Writes a crate's module: `translate CRATE_FOLDER OUT [pure] [opt] [names] [described] [with=MIR] [only=PATH]...`. `described`
+//! Writes a crate's module: `translate CRATE_FOLDER OUT [opt] [names] [described] [with=MIR] [only=PATH]...`. `described`
 //! also writes `OUT.json`, and functions for a test to make each value. `with` adds a file of MIR that calls the crate's, whose lines
 //! that start with `//` are comments, and `only` then names functions of any of it.
 
 use mir2wasmgc::{Options, Source, describe, generate, translate};
 use rattle_ir::{parse, proof};
-use rattle_typed::instead;
 use std::path::Path;
+
+#[path = "../src/instead.rs"]
+mod instead;
 
 fn main() -> Result<(), String> {
     let all: Vec<String> = std::env::args().skip(1).collect();
     let [folder, out, flags @ ..] = &all[..] else {
         return Err("it takes a crate's folder and a file".into());
     };
+    for flag in flags {
+        if !matches!(
+            flag.as_str(),
+            "opt" | "names" | "described" | "package" | "player"
+        ) && !flag.starts_with("only=")
+            && !flag.starts_with("with=")
+        {
+            return Err(format!("unknown translate option: {flag}"));
+        }
+    }
     let has = |name: &str| flags.iter().any(|it| it == name);
     let mut source = Source::read(Path::new(folder))?;
     if has("player") {
@@ -41,7 +53,6 @@ fn main() -> Result<(), String> {
         .collect();
     let more = flags.iter().find_map(|it| it.strip_prefix("with="));
     let options = Options {
-        is_pure: has("pure"),
         is_optimized: has("opt"),
         has_names: has("names"),
     };

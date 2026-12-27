@@ -35,7 +35,7 @@ pub struct Collected {
     pub entries: usize,
     /// How many objects it deleted.
     pub objects: usize,
-    /// How many files it deleted that are quick to make again: unpacked copies of objects, and the Rust of `snek rs emit`.
+    /// How many other files it deleted, including unpacked copies, native tools and emitted Rust.
     pub copies: usize,
     /// How many bytes all of those had.
     pub freed: u64,
@@ -116,7 +116,57 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             held.copies.insert(digest, (meta.modified()?, meta.len()));
         }
     }
-    let (gone, collected) = choose(held, &pins, limits, now);
+    let (gone, mut collected) = choose(held, &pins, limits, now);
+    // Like sandbox roots, installed tools expire by age. A zero step budget must still allow
+    // the next proof to start. Count expired files in both real and dry runs.
+    let mut discard = |meta: &fs::Metadata| {
+        collected.copies = collected.copies.saturating_add(1);
+        collected.freed = collected.freed.saturating_add(meta.len());
+    };
+    let status = root.join("status");
+    if status.is_dir() {
+        for (key, meta) in files(&status, "")? {
+            if is_old(meta.modified()?, limits, now) {
+                discard(&meta);
+                if !is_dry {
+                    fs::remove_file(status.join(key.to_string()))?;
+                }
+            }
+        }
+    }
+    // A test checkout may borrow another cache's runners through a symlink.
+    let runners = root.join("runners");
+    if runners.is_dir() && !runners.is_symlink() {
+        // A failed bootstrap can leave just a lock. Even a waiting installer has pinned its key.
+        for (key, meta) in files(&runners, ".lock")? {
+            if pins.contains(&key) {
+                continue;
+            }
+            let dir = runners.join(key.to_string());
+            let used = match dir.metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => meta.modified()?,
+                found => found?.modified()?,
+            };
+            if is_old(used, limits, now) {
+                discard(&meta);
+                if !is_dry {
+                    fs::remove_file(dir.with_extension("lock"))?;
+                }
+            }
+        }
+        for (key, meta) in files(&runners, "")? {
+            if !meta.is_dir() || pins.contains(&key) || !is_old(meta.modified()?, limits, now) {
+                continue;
+            }
+            let dir = runners.join(key.to_string());
+            for file in fs::read_dir(&dir)? {
+                discard(&file?.metadata()?);
+            }
+            if !is_dry {
+                fs::remove_dir_all(dir)?;
+            }
+        }
+    }
     if is_dry {
         return Ok(collected);
     }

@@ -2,18 +2,19 @@
 
 mod run;
 
-use mir2wasmgc::{Options, Source};
+use mir2wasmgc::Source;
 use rattle_ir::parse::parse;
+use run::OPTIMIZED;
 
 /// Puts a statement in a function with a few locals, and translates it.
 fn translate(statement: &str) -> Result<(), String> {
     let mir = format!(
         "fn f(_0: usize, _1: non_null, _2: u32) -> usize {{
              term t0 = A::Pair term t1 = [u8; 4] term t2 = A::Choice term t3 = usize
-             term t4 = simd [u8; 16] term t5 = simd [u8; 64] term t6 = simd [u64; 4]
+             term t4 = simd [u8; 16] term t5 = simd [u8; 64] term t6 = simd [u64; 4] term t7 = [u64; 2]
              let _3: bool let _4: t0 let _5: f32 let _6: non_null let _7: unit let _8: raw_pointer let _9: t1 let _10: u8
              let _11: t2 let _12: maybe_nan_f32 let _13: u64 let _14: u128 let _15: i8
-             let _16: t4 let _17: t5 let _18: t6
+             let _16: t4 let _17: t5 let _18: t6 let _19: isize let _20: raw_pointer let _21: usize
              {statement} return _0
          }}
          fn g(_0: usize) -> usize {{ return _0 }}
@@ -21,7 +22,7 @@ fn translate(statement: &str) -> Result<(), String> {
          type A::Choice {{ variant() variant(u32) }}
          thread_local A::KEPT: usize {{ }}"
     );
-    mir2wasmgc::translate(&parse(&mir)?, &["f"], Options::default()).map(|_| ())
+    mir2wasmgc::translate(&parse(&mir)?, &["f"], OPTIMIZED).map(|_| ())
 }
 
 #[track_caller]
@@ -162,6 +163,51 @@ fn constructs_without_a_rule() {
     ]);
 }
 
+/// The same Wasm locals can describe different bytes, even inside another value.
+#[test]
+fn transmute_with_different_layouts() {
+    let mut accepted = Vec::new();
+    for (from, to) in [
+        ("COrder", "DefaultOrder"),
+        ("S1", "S2"),
+        ("W1", "W2"),
+        ("Outer1", "Outer2"),
+        ("maybe_uninit t0", "maybe_uninit t1"),
+        ("[t0; 2]", "[t1; 2]"),
+        ("u8", "i8"),
+        ("u16", "i16"),
+    ] {
+        let mir = format!(
+            "type COrder {{ variant(u8, u8, u16, u32) }}
+             type DefaultOrder {{ variant(u8, u8, u16, u32) order [3, 2, 0, 1] }}
+             type E1 {{ variant() variant(u8) discriminants [0, 1] tag u8 }}
+             type E2 {{ variant() variant(u8) discriminants [1, 0] tag u8 }}
+             type S1 {{ term t0 = E1 variant(t0) }}
+             type S2 {{ term t0 = E2 variant(t0) }}
+             type W1 {{ term t0 = E1 variant(t0, u8) }}
+             type W2 {{ term t0 = E2 variant(t0, u8) }}
+             type Outer1 {{ term t0 = E1 variant() variant(t0) tag u8 }}
+             type Outer2 {{ term t0 = E2 variant() variant(t0) tag u8 }}
+             fn f(_0: t2) -> t3 {{
+                 term t0 = E1 term t1 = E2
+                 term t2 = {from} term t3 = {to}
+                 let _1: t3
+                 _1 = intrinsic transmute<t2, t3>(_0)
+                 return _1
+             }}"
+        );
+        let program = parse(&mir).expect("MIR");
+        let (from, to) = (from.replace("t0", "E1"), to.replace("t1", "E2"));
+        let Err(error) = mir2wasmgc::translate(&program, &["f"], OPTIMIZED) else {
+            accepted.push((from, to));
+            continue;
+        };
+        let message = format!("no translation for a `transmute` from {from} to {to}");
+        assert!(error.contains(&message), "{error}");
+    }
+    assert!(accepted.is_empty(), "accepted {accepted:?}");
+}
+
 /// Two types in one block of memory, of which one isn't as the slots are.
 #[test]
 fn memory_of_two_types() {
@@ -190,6 +236,70 @@ fn memory_of_two_types() {
         (
             "_10 = load *(_1: u8).further(_0) _4 = load *(_1: t0)",
             "a pointer leads to two types",
+        ),
+    ]);
+}
+
+#[test]
+fn pointer_facts_do_not_stand_in_for_missing_addresses() {
+    refuse(&[
+        (
+            "with_storage _6: t0 {
+                _8 = intrinsic select<raw_pointer>(0:bool, _6, 8:raw_pointer)
+                _20 = 0:raw_pointer
+                _3 = eq raw_pointer _8, _20
+            }",
+            "a comparison of pointers to two types",
+        ),
+        (
+            "_8 = 8:raw_pointer
+             _20 = address_of *(_8: u64)
+             _19 = truncating_cast usize -> isize _0
+             _19 = sub.strict isize _19, 4:isize
+             _8 = intrinsic offset(_20, _19)
+             _3 = eq raw_pointer _8, 0:raw_pointer",
+            "offset from a dangling pointer",
+        ),
+        (
+            "with_storage _6: t7 {
+                with_storage _1: t7 {
+                    _21 = intrinsic addr(8:raw_pointer)
+                    _0 = add.strict usize _0, _21
+                    _0 = add.strict usize _0, 4:usize
+                    _7 = bulk copy_bytes(_1, _6, _0)
+                    _0 = 0:usize
+                }
+            }",
+            "an address as a number of bytes",
+        ),
+    ]);
+}
+
+#[test]
+fn pointer_arithmetic_and_object_copy_refuse_partial_values() {
+    refuse(&[
+        (
+            "with_storage _6: t0 { _0 = size_of u32 _7 = bulk copy_bytes(_6, _6, _0) }",
+            "no translation for a part of a value in memory",
+        ),
+        (
+            "with_storage _6: t0 { _0 = size_of t1 _7 = bulk copy_bytes(_6, _6, _0) }",
+            "no translation for a part of a value in memory",
+        ),
+        (
+            "with_storage _6: t0 { _8 = address_of *(_6: t0).0.1 _8 = intrinsic offset(_8, 1:isize) }",
+            "no translation for a part of a value in memory",
+        ),
+        // Even if 3*n + 2 can be aligned at runtime, the constant part must be a whole number of u32s.
+        (
+            "with_storage _6: t0 {
+                _8 = address_of *(_6: t0).0.1
+                _19 = truncating_cast usize -> isize _0
+                _19 = mul.strict isize _19, 3:isize
+                _19 = add.strict isize _19, 2:isize
+                _20 = intrinsic offset(_8, _19)
+            }",
+            "no translation for a part of a value in memory",
         ),
     ]);
 }
@@ -227,7 +337,7 @@ fn text_that_no_compiler_would_print() {
         ("_2 = _0", "u32"),
         ("_2 = 4294967296:u32", "doesn't fit"),
         ("_9 = _10", "[u8; 4]"),
-        ("_19 = _0", "there is no local _19"),
+        ("_22 = _0", "there is no local _22"),
         ("_2 = extract _4.0.7", "no field"),
         ("_2 = load *(_1: u32)[_0]", "isn't an array"),
         ("_0 = call h(_0)", "the function h isn't in the input"),
@@ -248,8 +358,7 @@ fn a_function_that_calls_itself_with_ever_larger_types() {
         fn g<t0>(_0: usize) -> usize { term t1 = A::One<t0> let _1: usize _1 = call g<t1>(_0) return _1 }
         type A::One<t0> { variant(t0) }";
     let program = parse(mir).expect("MIR");
-    let error =
-        mir2wasmgc::translate(&program, &["f"], Options::default()).expect_err("it has no end");
+    let error = mir2wasmgc::translate(&program, &["f"], OPTIMIZED).expect_err("it has no end");
     let message = "no translation for g, which needs a copy for each of endless types";
     assert!(error.contains(message), "{error}");
 }
@@ -259,7 +368,7 @@ fn a_function_that_calls_itself_with_ever_larger_types() {
 fn a_hash_map() {
     let mut own = Source::read(&run::source("moq_model")).expect("its proof");
     own.exports = vec!["moq_model::hashed".into()];
-    let error = mir2wasmgc::generate(&own, Options::default()).expect_err("a `HashMap`");
+    let error = mir2wasmgc::generate(&own, OPTIMIZED).expect_err("a `HashMap`");
     assert!(error.contains("std::collections::hash_table"), "{error}");
     assert!(error.contains("a pointer leads to two types"), "{error}");
 }
@@ -283,7 +392,7 @@ fn export(mir: &str, interface: &str) -> Result<(), String> {
         package: rattle_fixtures::package("c", interface, mir)?,
         exports: vec!["c::f".into()],
     };
-    mir2wasmgc::generate(&own, Options::default()).map(|_| ())
+    mir2wasmgc::generate(&own, OPTIMIZED).map(|_| ())
 }
 
 /// `instead.mir` has functions in place of some of Rattle's, and was written for just those.
