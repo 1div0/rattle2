@@ -98,17 +98,38 @@ pub fn run(args: &[String]) -> Result<()> {
                     );
                 }
                 let files = String::from_utf8(output.stdout)?;
+                let git_root = crate::workspace::canonicalize(
+                    String::from_utf8(
+                        std::process::Command::new("git")
+                            .current_dir(&workspace.root)
+                            .args(["rev-parse", "--show-toplevel"])
+                            .output()?
+                            .stdout,
+                    )?
+                    .trim(),
+                )?;
+                let root_changed = files.lines().any(|file| {
+                    let path = PathBuf::from(file);
+                    path == PathBuf::from("Cargo.toml") || path == PathBuf::from("Cargo.lock")
+                });
                 let selected: Vec<String> = workspace
                     .crates
                     .iter()
                     .filter(|c| {
-                        let relative = c.dir.strip_prefix(&workspace.root).unwrap_or(&c.dir);
+                        if root_changed {
+                            return true;
+                        }
+                        let relative = c.dir.strip_prefix(&git_root).unwrap_or(&c.dir);
                         files
                             .lines()
                             .any(|file| PathBuf::from(file).starts_with(relative))
                     })
                     .map(|c| c.name.clone())
                     .collect();
+                ensure!(
+                    !selected.is_empty(),
+                    "--changed {rev} did not touch a workspace crate"
+                );
                 scope_plan(&mut p, &workspace, &selected)?;
             }
             if let Some(name) = package {

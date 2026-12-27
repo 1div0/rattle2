@@ -412,7 +412,7 @@ impl Workspace {
     ) -> Result<Self> {
         if meta.as_ref().and_then(|m| m.get("release")).is_some() {
             bail!(
-                "snek.toml [release] in Cargo.toml is refused. Put release configuration in the root snek.toml [release]"
+                "[workspace.metadata.release] in Cargo.toml is refused. Put release configuration in the root snek.toml [release]"
             );
         }
         let workspace = Workspace {

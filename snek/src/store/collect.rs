@@ -89,9 +89,9 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
     let runs = root.join("runs");
     if !runs.exists() {
         // Release artifacts are independent of proof runs and must still obey cache limits.
-        let mut kept = 0_u64;
         let mut freed = 0_u64;
         let mut copies = 0_usize;
+        let mut entries = Vec::new();
         for folder in [
             root.join("release/rustdoc"),
             root.join("release/crates"),
@@ -104,18 +104,22 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
                 let entry = entry?;
                 let meta = entry.metadata()?;
                 let size = tree_size(&entry.path())?;
-                if is_old(meta.modified()?, limits, now) || limits.size == 0 {
-                    copies = copies.saturating_add(1);
-                    freed = freed.saturating_add(size);
-                    if !is_dry {
-                        if meta.is_dir() {
-                            fs::remove_dir_all(entry.path())?;
-                        } else {
-                            fs::remove_file(entry.path())?;
-                        }
+                entries.push((entry.path(), meta.modified()?, size));
+            }
+        }
+        entries.sort_by_key(|(_, at, _)| *at);
+        let mut kept: u64 = entries.iter().map(|(_, _, size)| *size).sum();
+        for (path, at, size) in entries {
+            if is_old(at, limits, now) || kept > limits.size {
+                kept = kept.saturating_sub(size);
+                copies = copies.saturating_add(1);
+                freed = freed.saturating_add(size);
+                if !is_dry {
+                    if path.is_dir() {
+                        fs::remove_dir_all(path)?;
+                    } else {
+                        fs::remove_file(path)?;
                     }
-                } else {
-                    kept = kept.saturating_add(size);
                 }
             }
         }
