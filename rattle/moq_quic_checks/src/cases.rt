@@ -49,7 +49,7 @@ fn protocol(byte: usize) -> Option<Vec<u8>> {
     }
 }
 
-fn endpoint(is_client: bool, few: usize) -> Endpoint {
+pub(crate) fn endpoint(is_client: bool, few: usize) -> Endpoint {
     let config = Config {
         limits: limits(few),
         ranges: RangeLimits::new(),

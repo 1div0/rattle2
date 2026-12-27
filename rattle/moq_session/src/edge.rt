@@ -1182,12 +1182,20 @@ impl Endpoint {
     /// Asks the peer to go to `uri`, or to connect again if that is empty, and closes the connection after so many
     /// milliseconds at the latest. False if that can't be said.
     pub fn goaway(&mut self, uri: &str, millis: Option<u64>) -> bool {
+        let finishing = self.finish_by.is_some();
         let Some(it) = self.it_mut() else { return false };
         let time = match millis {
             Some(it) => Some(Duration::from_millis(it)),
             None => None,
         };
-        it.session.goaway(&mut it.engine, uri, time)
+        if !it.session.goaway(&mut it.engine, uri, time) {
+            return false;
+        }
+        if finishing {
+            // Leave keeps the earlier deadline. A zero timeout ends it now.
+            self.finish_by = it.session.leave.due().map(|at| at.to_nanos().div_ceil(MILLISECOND));
+        }
+        true
     }
 
     /// Where the peer asked us to go.
@@ -1197,6 +1205,9 @@ impl Endpoint {
 
     /// Closes the connection once the peer has all that it asked for, or after a second.
     pub fn finish_session(&mut self) {
+        if self.finish_by.is_some() {
+            return;
+        }
         let Some(it) = self.it_mut() else { return };
         it.session.finish();
         self.finish_by = it.session.leave.due().map(|at| at.to_nanos().div_ceil(MILLISECOND));

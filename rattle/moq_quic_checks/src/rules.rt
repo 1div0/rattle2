@@ -12,6 +12,15 @@ const OFFER: [u8; 13] = [0x20, 0, 10, 1, 0xc0, 0, 0, 0, 0xff, 0x0d, 0xad, 0x07, 
 
 /// Which rule it is about comes first.
 pub fn rule_cases(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        let mut session = crate::cases::endpoint(false, 15);
+        session.finish_session();
+        if !session.goaway("", Some(100)) || session.finish_by() != Some(100) {
+            return 27;
+        }
+        session.abort_session(0);
+        return if session.finish_by().is_none() { WRONG } else { 28 };
+    }
     let mut script = Script { rest: bytes };
     if script.byte() % 2 == 0 { offers(&mut script) } else { answers(&mut script) }
 }
@@ -74,13 +83,18 @@ fn answers(script: &mut Script) -> u64 {
     let Some(beats) = talk.ends[from].open_datagrams() else { return 15 };
     talk.ends[from].publish_datagrams("a/b", &identity, "beat", 1, Some(1000), beats);
     let mut writing = Writing::new(source);
+    // Group 1 at priority 127 used to outrank the answer.
+    writing.begin(&mut talk.ends[from]);
+    writing.write(&mut talk.ends[from], 1);
+    writing.finish(&mut talk.ends[from]);
     writing.begin(&mut talk.ends[from]);
     writing.write(&mut talk.ends[from], 60_000);
     writing.finish(&mut talk.ends[from]);
 
     let Some(sink) = talk.ends[to].open_track() else { return 16 };
     let Some(reader) = talk.ends[to].open_reader(sink, None) else { return 17 };
-    if talk.ends[to].subscribe("a/b", None, "video", Start::Oldest, None, (script.byte() % 128) as i8, sink).is_none() {
+    let priority = if seed % 4 < 2 { 127 } else { (script.byte() % 128) as i8 };
+    if talk.ends[to].subscribe("a/b", None, "video", Start::At(1), None, priority, sink).is_none() {
         return 18;
     }
     let mut state = Reading::new();
@@ -108,8 +122,32 @@ fn answers(script: &mut Script) -> u64 {
         return 22;
     }
     // Half of it is still to come.
-    if state.whole > 0 || state.at > 30_000 {
+    if state.key != 1 || state.whole > 0 || state.at > 30_000 {
         return 23;
+    }
+    // Close with more than a congestion window still in flight. An announce stream must not be reset.
+    talk.ends[from].finish_track(source);
+    talk.ends[from].finish_datagrams(beats);
+    talk.ends[from].finish_session();
+    let deadline = talk.ends[from].finish_by();
+    'drain: for _ in 0..500 {
+        talk.run(end, 1);
+        talk.hash = read(&mut talk.ends[to], reader, &writing.wrote, &mut state, talk.hash);
+        if talk.overs[from].is_none() {
+            talk.ends[from].finish_session();
+            if deadline.is_none() || talk.ends[from].finish_by() != deadline {
+                return 24;
+            }
+        }
+        if talk.is_over() {
+            break;
+        }
+    }
+    if talk.is_stuck || talk.overs[from] != Some(End::Closed(0)) || talk.overs[to] != Some(End::Lost) {
+        return 25;
+    }
+    if state.is_wrong || state.whole != 1 || state.at != 60_000 {
+        return 26;
     }
     fold(talk.hash, state.at).max(WRONG)
 }

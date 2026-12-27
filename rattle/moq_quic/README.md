@@ -13,7 +13,9 @@
 
 ```rust
 let mut driver = Driver::new(is_client, now);
-// After anything that came in, and after any call of the session.
+// On each timer or input event, advance to the current time before polling.
+driver.advance(&mut session, now);
+// Poll after every call of the session too.
 loop {
     match driver.next(&mut conn, &mut session) {
         // What TLS agreed on, if anything.

@@ -3,6 +3,7 @@
 use crate::short::Short;
 use kuic_fields::StreamId;
 use session_edge::Stream;
+use std::collections::BTreeSet;
 
 /// One stream, for as long as the session knows it.
 #[derive(Clone, Copy)]
@@ -122,6 +123,17 @@ impl Links {
             Some(link) => Some(*link),
             None => None,
         }
+    }
+
+    /// Keeps every stream that belongs to the session while the connection drains.
+    pub fn keep(&self) -> BTreeSet<u64> {
+        let mut keep = BTreeSet::new();
+        'links: for link in self.all.values() {
+            if let Some(id) = link.id {
+                keep.insert(id.0.into_inner());
+            }
+        }
+        keep
     }
 
     fn get_mut(&mut self, stream: Stream) -> Option<&mut Link> {

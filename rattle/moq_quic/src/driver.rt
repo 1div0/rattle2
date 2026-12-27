@@ -111,7 +111,8 @@ pub struct Driver {
     patience: Option<u64>,
     /// With which code and reason the connection has to be closed.
     closing: Option<(u32, Vec<u8>)>,
-    drain_until: Option<u64>,
+    /// The session is done. Keep its open streams until CONNECTION_CLOSE, while finished streams drain.
+    draining: Option<BTreeSet<u64>>,
 }
 
 /// The connection sends higher ones first. So does the session, first by priority, then by order.
@@ -162,7 +163,7 @@ impl Driver {
             now,
             patience: None,
             closing: None,
-            drain_until: None,
+            draining: None,
         }
     }
 
@@ -208,7 +209,7 @@ impl Driver {
 
     /// Closes the connection with a code of the session, at any time.
     pub fn abort(&mut self, code: u32) {
-        self.drain_until = None;
+        self.draining = None;
         if self.closing.is_none() {
             let mut reason = String::new();
             // A String takes all that is written.
@@ -241,7 +242,11 @@ impl Driver {
 
     /// When `advance` has something to do.
     pub fn due(&self, session: &Endpoint) -> Option<Instant> {
-        let due = self.drain_until.unwrap_or(session.due().min(self.patience.unwrap_or(u64::MAX)));
+        let due = if self.draining.is_some() {
+            session.finish_by().unwrap_or(self.millis())
+        } else {
+            session.due().min(self.patience.unwrap_or(u64::MAX))
+        };
         if due == u64::MAX {
             return None;
         }
@@ -254,10 +259,10 @@ impl Driver {
     pub fn next<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop, N: Session<H, S, O> + Drop, R: Random + Drop, T: Tokens + Drop, F: Controllers<C> + Drop>(
         &mut self, conn: &mut Connection<C, H, S, O, N, R, T, F>, session: &mut Endpoint,
     ) -> Step {
-        if let Some(until) = self.drain_until {
-            if self.millis() < until && session.finish_by().is_some() {
+        if let Some(keep) = &self.draining {
+            if self.millis() < session.finish_by().unwrap_or(0) {
                 let (streams, pending) = conn.streams_mut();
-                match streams.poll_quiesce(VarInt::from_u32(StreamError::Cancel.to_code()), &BTreeSet::new(), pending) {
+                match streams.poll_quiesce(VarInt::from_u32(StreamError::Cancel.to_code()), keep, pending) {
                     // Yield to the caller so it can transmit and receive acknowledgments.
                     Ok(false) => return Step::Idle,
                     Err(_) => return self.end(session, End::Lost, SessionError::Cancel.to_code()),
@@ -327,7 +332,7 @@ impl Driver {
     /// Forgets the connection's streams, and has the session tell whoever waits for something of the peer.
     fn end(&mut self, session: &mut Endpoint, end: End, code: u32) -> Step {
         self.phase = Phase::Over;
-        self.drain_until = None;
+        self.draining = None;
         self.hello = None;
         self.links.clear();
         self.held = [None, None];
@@ -357,7 +362,7 @@ impl Driver {
             if event != Event::Idle {
                 if let Event::Close(code) = event {
                     if self.phase == Phase::Running && code == SessionError::Cancel.to_code() && session.finish_by().is_some() {
-                        self.drain_until = session.finish_by();
+                        self.draining = Some(self.links.keep());
                         return Act::Did(Step::Busy);
                     }
                 }

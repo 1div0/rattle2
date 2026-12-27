@@ -24,6 +24,9 @@ fn main() -> u8 {
     if flow < cases::WRONG {
         return 200 + flow.min(20) as u8;
     }
+    if rules::rule_cases(&[]) < cases::WRONG {
+        return 221;
+    }
     'rules: for script in [[0, 0, 0, 0, 0, 0], [0, 1, 3, 2, 1, 9], [1, 0, 3, 0, 0, 0], [1, 1, 100, 0, 0, 0]] {
         let rule = rules::rule_cases(&script);
         if rule < cases::WRONG {
