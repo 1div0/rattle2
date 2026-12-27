@@ -435,6 +435,15 @@ pub struct ThreadLocal {
     pub ty: Ty,
 }
 
+/// The function of Rust that an `extern "Rust"` function calls, which `rattle shims` writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shim {
+    /// Its name for a linker, with a hash of its own text.
+    pub symbol: String,
+    /// Which parameters are slices or strings, each of which it takes as an address and a length.
+    pub slices: Vec<bool>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub functions: BTreeMap<String, Function>,
@@ -442,6 +451,9 @@ pub struct Program {
     pub impls: BTreeMap<String, Impl>,
     pub statics: BTreeMap<String, Static>,
     pub thread_locals: BTreeMap<String, ThreadLocal>,
+    /// What each `extern "Rust"` function calls, by the function's path. Its body is a call of what has no MIR, so whoever doesn't look
+    /// here refuses it. Only a [hosted program](crate::pkg::hosted) has any.
+    pub shims: BTreeMap<String, Shim>,
 }
 
 /// The operands that a statement reads itself, and not those of the statements inside of it.

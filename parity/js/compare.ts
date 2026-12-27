@@ -1,22 +1,19 @@
-// Asks moq's own TypeScript what `ffi/test.sh` asks every language: `node compare.ts VECTORS MOQ_JS`, where MOQ_JS is the `js`
-// folder of moq. It has a rule for each way that they differ, counts what each rule explains, and fails on anything else.
-// `qmux.ts` is the companion for the recorded QMux scalar calls. Whole-script
-// QMux, route and track comparisons stay in the Rust parity harnesses, where
-// both sides expose their state after each step. The same corpus is consumed by
-// ffi/browser.mjs, which runs the caller-facing checks in Node, Bun and Chromium.
-
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
-const [vectors, folder] = process.argv.slice(2);
-const load = (path: string) => import(resolve(folder, path));
-const Path = await load("auth/src/path.ts");
-const { Claims, ClaimsFieldsSchema, Scope, ScopeSchema, ScopeWireSchema } = await load("auth/src/claims.ts");
-const { decodeGrants, readPrefixes, TokenIdSchema, UnixSecondsSchema, writtenAccess } = await load("auth/src/wire.ts");
-const { GrantSchema, LinkSchema, RefusalDetailSchema, RefusalSchema } = await load("auth/src/contract.ts");
-const { Prefix, Prefixes } = await load("net/src/prefix.ts");
-const { floorAt, Timestamp } = await load("net/src/time.ts");
-const { decodeDataSegment } = await load("hang/src/cmaf/decode.ts");
+// Bundled from the moq.auth pin by just ffi-js for Node, Bun and Chromium.
+import { paired } from "./paired.ts";
+import { wire } from "./wire.ts";
+import * as Path from "../../.tmp/auth/moq/js/auth/src/path.ts";
+import { Claims, ClaimsFieldsSchema, Scope, ScopeSchema, ScopeWireSchema } from "../../.tmp/auth/moq/js/auth/src/claims.ts";
+import { decodeGrants, paths, readPrefixes, TokenIdSchema, UnixSecondsSchema, writtenAccess } from "../../.tmp/auth/moq/js/auth/src/wire.ts";
+import { GrantSchema, LinkSchema, RefusalDetailSchema, RefusalSchema } from "../../.tmp/auth/moq/js/auth/src/contract.ts";
+import { Prefix, Prefixes } from "../../.tmp/auth/moq/js/net/src/prefix.ts";
+import { Timestamp } from "../../.tmp/auth/moq/js/net/src/time.ts";
+import { decodeDataSegment } from "../../.tmp/auth/moq/js/hang/src/cmaf/decode.ts";
+import { bytesOf, hexOf } from "../../mir2wasmgc/tests/replay.mjs";
+import { Web } from "../../mir2wasmgc/tests/web.mjs";
+import { canonical, checksForWeb } from "./cores.ts";
+import { jsonCases } from "./json.ts";
+import { msfCases } from "./msf.ts";
+import { route } from "./route.ts";
 
 type Json = any;
 const NANOS = 1_000_000_000n;
@@ -31,7 +28,7 @@ function plain(it: Json): Json {
 	if (it === null || typeof it !== "object") return it ?? undefined;
 	if (Array.isArray(it)) return it.map(plain);
 	if ("int" in it) return BigInt(it.int);
-	if ("hex" in it) return new Uint8Array(Buffer.from(it.hex, "hex"));
+	if ("hex" in it) return bytesOf(it.hex);
 	if ("enum" in it) return it.enum[1];
 	if ("pair" in it) return it.pair.map(plain);
 	if ("on" in it) return given.get(it.on);
@@ -55,6 +52,51 @@ const does = (run: () => unknown) => {
 const checks = (it: unknown) => (it === REFUSED ? REFUSED : null);
 const texts = (it: Json) => ({ publish: it.publish.toJSON(), subscribe: it.subscribe.toJSON() });
 const link = (it: Json) => (it.link === undefined ? null : it.link === "peer" ? "Peer" : "Upstream");
+
+// Exercise what a JS auth server passes and receives on the wire. A cap or
+// hidden-path exclusion cannot be dropped when converting to the flat Grant.
+function grants(api, web, fixtures, measure) {
+	const inputs = [];
+	let unsupported = 0, invalid = 0;
+	const seconds = (n) => {
+		if (n === undefined) return null;
+		const option = api.split(api.moq_auth.from_seconds(BigInt(n)));
+		if (option.tag !== "Some" || option.fields[0] !== BigInt(n) * NANOS) throw new Error("grant seconds " + n);
+		return String(option.fields[0]);
+	};
+	const prefixes = (items) => paths(items).map((pattern) => {
+		const result = web.invoke("moq_auth", "read_pattern", [pattern]);
+		if (result.Ok !== readPrefixes([pattern])[0]) throw new Error("grant prefix " + pattern);
+		return result.Ok;
+	});
+	function validate(grant) {
+		const { publish, subscribe, root, mounts, expires, revalidate, tier, label, metadata, dial, accept } = grant;
+		return web.invoke("moq_auth", "Grant::validate", [{
+			publish: prefixes(publish), subscribe: prefixes(subscribe), root: root ?? null,
+			dial: dial ?? [], accept: accept ?? [], mounts: Object.entries(mounts ?? {}),
+			expires: seconds(expires), revalidate: seconds(revalidate), tier: tier ?? null,
+			label: label ?? null, metadata: Object.entries(metadata ?? {}),
+		}, "0"]);
+	}
+	for (const { name, grant, valid } of fixtures) {
+		const parsed = GrantSchema.safeParse(grant);
+		if (parsed.success !== valid) throw new Error("JS grant " + name);
+		if (!valid) { invalid++; continue; }
+		const { link: role, peer, publish, subscribe } = grant;
+		const link = web.invoke("moq_auth", "read_link", [role ? role === "peer" ? "Peer" : "Upstream" : null, peer ?? null]);
+		const expected = parsed.data.link === undefined ? null : parsed.data.link === "peer" ? "Peer" : "Upstream";
+		if (link.Ok !== expected) throw new Error("grant link " + name);
+		if ([publish, subscribe].some((it) => it && !Array.isArray(it))) {
+			unsupported++;
+			continue;
+		}
+		if (validate(grant).Ok !== null) throw new Error("Wasm grant " + name);
+		inputs.push(grant);
+	}
+	if (!invalid || !unsupported) throw new Error("missing grant cases");
+	measure("grant", inputs, validate, (grant) => GrantSchema.parse(grant));
+	return "grant corpus " + inputs.length + " converted, " + invalid + " refused by schema, " + unsupported + " require richer access fields";
+}
 
 function frames({ data, shown, track }: Json): unknown {
 	const { timescale, is_video, defaults } = track;
@@ -95,10 +137,17 @@ const functions: Record<string, (args: Json) => unknown> = {
 		const read = passes(UnixSecondsSchema, Number(it.seconds));
 		return read === REFUSED ? null : { int: (BigInt(read) * NANOS).toString() };
 	},
+	"auth.expiry_seconds": (it) => ({ int: (BigInt(it.expires) / NANOS).toString() }),
+	"auth.not_before_seconds": (it) => ({ int: ((BigInt(it.not_before) + NANOS - 1n) / NANOS).toString() }),
+	"auth.cadence_seconds": (it) => ({ int: ((BigInt(it.cadence) + 500_000_000n) / NANOS).toString() }),
 	"auth.Claims.validate": (it) => checks(passes(ClaimsFieldsSchema, it.self)),
 	"auth.Claims.authorize": (it) => does(() => texts(Claims.authorize(it.self, it.path))),
 	"auth.Scope.validate": (it) => checks(passes(ScopeSchema, it.self)),
 	"auth.Scope.allows": (it) => Scope.allows(it.self, it.claims),
+	"auth.Scope.authorize": (it) => does(() => {
+		if (!Scope.allows(it.self, it.claims)) throw new Error("scope exceeded");
+		return texts(Claims.authorize(it.claims, it.path));
+	}),
 	"auth.Fields.read": (it) =>
 		does(() => {
 			const wire = passes(ScopeWireSchema, it.self);
@@ -109,9 +158,9 @@ const functions: Record<string, (args: Json) => unknown> = {
 		}),
 	"auth.Grant.validate": (it) => {
 		const { mounts, metadata, expires, revalidate, ...rest } = it.self;
-		const seconds = (it: bigint | undefined) => it && Number(it / NANOS);
+		const seconds = (it: bigint | undefined, offset = 0n) => it === undefined ? undefined : Number((it + offset) / NANOS);
 		const whole = { ...rest, mounts: Object.fromEntries(mounts), metadata: Object.fromEntries(metadata) };
-		return checks(passes(GrantSchema, { ...whole, expires: seconds(expires), revalidate: seconds(revalidate) }));
+		return checks(passes(GrantSchema, { ...whole, expires: seconds(expires), revalidate: seconds(revalidate, NANOS / 2n) }));
 	},
 	"mux.Timestamp.ticks": (it) => does(() => new Timestamp(Number(it.self.value), Number(it.self.scale.units)).as(Number(it.to.units))),
 	"mux.fragment_frames": frames,
@@ -137,7 +186,7 @@ const equal: Record<string, (args: Json, ours: Json, theirs: Json) => boolean> =
 				const { data: payload, timestamp, duration, keyframe } = theirs[at];
 				const micros = (it: Json) => (Number(it.int) * 1_000_000) / scale;
 				return (
-					same(Buffer.from(data.subarray(it.payload.start.int, it.payload.end.int)), Buffer.from(payload)) &&
+					hexOf(data.subarray(it.payload.start.int, it.payload.end.int)) === hexOf(payload) &&
 					Math.abs(timestamp - (shown ? micros(it.at) : Math.round(micros(it.at)))) <= slack + timestamp * Number.EPSILON &&
 					duration === (it.duration === null ? 0 : Math.round(micros(it.duration))) &&
 					keyframe === it.is_keyframe
@@ -190,45 +239,145 @@ const rules: Record<string, Rule[]> = {
 		["gives an empty list for a fragment without samples", (_, ours, theirs) => code(ours) === "NoSamples" && theirs.length === 0],
 		["says 0 where a sample ahead of another has no duration", takes("NoDuration")],
 		["takes a fragment without a `tfdt` as one at 0", takes("NoTfdt")],
-		["takes a fragment without a `tfhd`", (it, ours, theirs) => takes("Malformed")(it, ours, theirs) && !Buffer.from(it.data).includes("tfhd")],
+		["takes a fragment without a `tfhd`", (it, ours, theirs) => takes("Malformed")(it, ours, theirs) && !new TextDecoder().decode(it.data).includes("tfhd")],
 		["gives a negative time", (_, ours, theirs) => code(ours) === "TimeOverflow" && theirs.some((it: Json) => it.timestamp < 0)],
 	],
 };
 
-const [counts, taken, explained] = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
-const count = (all: Map<string, number>, it: string) => all.set(it, (all.get(it) ?? 0) + 1);
-const unexplained = new Map<string, string[]>();
-let corpus = 0;
-for (const line of readFileSync(vectors, "utf8").trimEnd().split("\n")) {
-	const it = JSON.parse(line);
-	if (it.op) continue;
-	corpus++;
-	const args = Object.fromEntries(Object.entries(it.args).map(([name, it]) => [name, plain(it)]));
-	if (it.gives) given.set(it.gives, args);
-	const run = functions[it.call];
-	if (!run) continue;
-	const theirs = run(args);
-	const refused = isRefused(it.answer) || (it.answer === null && nothing.has(it.call));
-	count(counts, it.call);
-	const agrees = refused || theirs === REFUSED ? refused && theirs === REFUSED : (equal[it.call] ?? ((_, one, two) => same(one, two)))(args, it.answer, theirs);
-	if (agrees) {
-		if (!refused) count(taken, it.call);
-		continue;
-	}
-	const rule = (rules[it.call] ?? []).find(([, explains]) => explains(args, it.answer, theirs, refusal));
-	if (rule) count(explained, `${it.call}: ${rule[0]}`);
-	else unexplained.set(it.call, [...(unexplained.get(it.call) ?? []), `${line}\n  moq/js: ${theirs === REFUSED ? refusal : JSON.stringify(theirs)}`]);
+// The recorder spells u64 as decimal strings. The FFI uses { int }.
+const recorded = (it: Json): Json => {
+	if (it === undefined) return null;
+	if (typeof it === "bigint") return String(it);
+	if (Array.isArray(it)) return it.map(recorded);
+	if (it && typeof it === "object") return Object.fromEntries(Object.entries(it).map(([k, v]) => [k, recorded(v)]));
+	return it;
+};
+function auth(web: Web, name: string, args: Json, expected: Json) {
+	const call = name.slice(5).replace(".", "::");
+	const order: Json = { "Scope::allows": ["self", "claims"], "Scope::authorize": ["self", "claims", "path"], "Grant::validate": ["self", "wall"],
+		"Claims::authorize": ["self", "path"], read_link: ["link", "peer"] };
+	const result = web.invoke("moq_auth", call, (order[call] ?? Object.keys(args)).map((key: string) => recorded(args[key])));
+	const want = ["from_seconds", "expiry_seconds", "not_before_seconds", "cadence_seconds"].includes(call) ? expected?.int ?? null : expected;
+	const got = result && typeof result === "object" ? ("Ok" in result ? result.Ok : { error: result.Err }) : result;
+	if (canonical(want) !== canonical(got)) throw new Error(name + " " + canonical(recorded(args)) + " got " + canonical(got) + " expected " + canonical(want));
 }
 
-for (const [call, all] of [...counts].sort()) {
-	const differ = [...explained].filter(([it]) => it.startsWith(`${call}: `));
-	const [same, not] = [taken.get(call) ?? 0, differ.reduce((sum, [, it]) => sum + it, 0)];
-	console.log(`${call}: ${all} calls, ${same} answers and ${all - same - not} refusals agree`);
-	for (const [it, many] of differ) console.log(`  ${many} ${it.slice(call.length + 2)}`);
+// Rebuild the opaque clocks and tracks through the same constructors as the
+// Rust vectors. Later calls refer to them by number, including repeated Copy uses.
+const muxOrder: Record<string, string[]> = {
+	"Timescale::new": ["units"],
+	"Defaults::new": ["size", "duration", "flags"],
+	"Timestamp::new": ["value", "scale"],
+	"Track::new": ["timescale", "is_video", "defaults"],
+	"Timestamp::ticks": ["self", "to"],
+	fragment_frames: ["data", "shown", "track"],
+};
+
+function mux(web: Web, it: Json) {
+	const name = it.call.slice(4).replace(".", "::");
+	const keys = muxOrder[name];
+	if (!keys) return;
+	const args = keys.map((key) => {
+		const arg = it.args[key];
+		if (arg?.on !== undefined) return { object: String(arg.on) };
+		if (name === "Defaults::new") return Number(arg.int);
+		return arg?.hex ?? arg?.int ?? arg;
+	});
+	const expected = it.gives ? { object: String(it.gives) } :
+		JSON.parse(JSON.stringify(it.answer, (_, v) => v?.int ?? v));
+	const result = web.invoke("moq_mux_core", name, args, expected);
+	const got = name === "fragment_frames" ? ("Ok" in result ? result.Ok : { error: result.Err }) : result;
+	if (canonical(got) !== canonical(expected)) throw new Error(JSON.stringify({ it, got }));
 }
-for (const [call, all] of unexplained) {
-	process.exitCode = 1;
-	console.log(`\n${call}: ${all.length} without a rule, such as`);
-	for (const it of all.sort((one, two) => one.length - two.length).slice(0, 6)) console.log(it.slice(0, 1500));
+
+export async function main([folder]: string[], host: Json) {
+	const { instantiate } = await host.load(folder + "/core/index.mjs");
+	const json = await host.text(folder + "/core/index.json");
+	const api = await instantiate(await host.bytes(folder + "/core/index.wasm"), json);
+	const web = new Web(api, JSON.parse(json));
+	const vectors = await host.text(folder + "/vectors.jsonl");
+	// Time only operations checked on the same inputs, separately from
+	// interpreter script totals. Keep the two runtimes' native representations.
+	const { measure, run: timings } = paired();
+	const roots = [], fragments = [], ticks = [], scopes = [];
+	const more = checksForWeb(api, web, measure);
+	const report: string[] = [];
+	const [counts, taken, explained] = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
+	const count = (all: Map<string, number>, it: string) => all.set(it, (all.get(it) ?? 0) + 1);
+	const unexplained = new Map<string, string[]>();
+	let corpus = 0;
+	for (const line of vectors.trimEnd().split("\n")) {
+		const it = JSON.parse(line);
+		if (it.op) {
+			if (it.op === "read") await more.read(it);
+			else if (it.op === "write") await more.write(it);
+			else if (it.op !== "cache" && it.op !== "step") throw new Error(it.op);
+			continue;
+		}
+		const args = Object.fromEntries(Object.entries(it.args).map(([name, it]) => [name, plain(it)]));
+		if (it.gives) given.set(it.gives, args);
+		if (it.call.startsWith("mux.")) mux(web, it);
+		const run = functions[it.call];
+		if (!run) continue;
+		corpus++;
+		if (it.call.startsWith("auth.")) auth(web, it.call, args, it.answer);
+		refusal = "";
+		const theirs = run(args);
+		const refused = isRefused(it.answer) || (it.answer === null && nothing.has(it.call));
+		count(counts, it.call);
+		const agrees = refused || theirs === REFUSED ? refused && theirs === REFUSED : (equal[it.call] ?? ((_, one, two) => same(one, two)))(args, it.answer, theirs);
+		if (agrees) {
+			if (!refused) {
+				count(taken, it.call);
+				if (it.call === "auth.check_root") roots.push(args.root);
+				if (it.call === "auth.Scope.authorize") scopes.push(args);
+				if (it.call === "mux.Timestamp.ticks") ticks.push({ args, it });
+				if (it.call === "mux.fragment_frames") fragments.push({ args, it });
+			}
+			continue;
+		}
+		const rule = (rules[it.call] ?? []).find(([, explains]) => explains(args, it.answer, theirs, refusal));
+		if (rule) count(explained, `${it.call}: ${rule[0]}`);
+		else unexplained.set(it.call, [...(unexplained.get(it.call) ?? []), `${line}\n  moq/js: ${theirs === REFUSED ? refusal : JSON.stringify(theirs)}`]);
+	}
+
+	for (const [call, all] of [...counts].sort()) {
+		const differ = [...explained].filter(([it]) => it.startsWith(`${call}: `));
+		const [same, not] = [taken.get(call) ?? 0, differ.reduce((sum, [, it]) => sum + it, 0)];
+		report.push(`${call}: ${all} calls, ${same} answers and ${all - same - not} refusals agree`);
+		for (const [it, many] of differ) report.push(`  ${many} ${it.slice(call.length + 2)}`);
+	}
+	for (const [call, all] of unexplained) {
+		report.push(`\n${call}: ${all.length} without a rule, such as`);
+		for (const it of all.sort((one, two) => one.length - two.length).slice(0, 6)) report.push(it.slice(0, 1500));
+	}
+	report.push(`moq/js differential corpus: ${corpus} recorded and generated inputs`);
+	if (unexplained.size || counts.size !== Object.keys(functions).length) throw new Error(report.join("\n"));
+	report.push(grants(api, web, JSON.parse(await host.text(folder + "/grants.json")), measure));
+	report.push(jsonCases(api, await host.text(folder + "/json-scripts.jsonl"), measure));
+	report.push(msfCases(web, await host.text(folder + "/msf-cases.txt"), await host.text(folder + "/msf-catalogs.jsonl"), measure));
+	report.push(route(web, await host.text(folder + "/route.txt"), measure));
+	report.push(await more.finish(folder, host));
+	report.push(await wire(api, await host.text(folder + "/wire.jsonl"), measure));
+	const utf8 = new TextEncoder();
+	measure("root", roots, (root) => {
+		const result = api.moq_auth.check_root(api.copy(utf8.encode(root)));
+		api.end();
+		return result;
+	}, (root) => Path.validate(root) ?? null);
+	measure("authorize", scopes, ({ self, claims, path }) => web.invoke("moq_auth", "Scope::authorize", [self, claims, path]),
+		functions["auth.Scope.authorize"]);
+	measure("ticks", ticks, ({ it }) => {
+		const take = (key) => api.duplicate(web.objects.get(String(it.args[key].on)));
+		return api.split(api.moq_mux_core.Timestamp.ticks(take("self"), take("to"))).fields[0];
+	}, ({ args }) => functions["mux.Timestamp.ticks"](args));
+	measure("fragment", fragments, ({ args, it }) => {
+		const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
+			it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
+		const track = api.duplicate(web.objects.get(String(it.args.track.on)));
+		const result = api.moq_mux_core.fragment_frames(api.copy(args.data), shown, track);
+		api.end();
+		return result;
+	}, ({ args }) => frames(args));
+	return { report: report.join("\n"), times: await timings() };
 }
-console.log(`moq/js differential corpus: ${corpus} recorded and generated inputs`);
