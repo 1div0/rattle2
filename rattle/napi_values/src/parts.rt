@@ -1,0 +1,46 @@
+//! Arrays, in which the fields of a value cross.
+
+use crate::error::{unexpected, unfit};
+use crate::raw::{self, Env, Js, Raised};
+
+/// The new array with one more of its items.
+pub fn put<'s>(env: &mut Env<'s>, array: &'s Js, at: u32, item: &'s Js) -> Result<(), Raised> {
+    raw::put(env, array, at, item).finish()
+}
+
+/// The length of a new array for so many items, each of which has a number of 32 bits.
+pub fn room(env: &Env<'_>, len: usize) -> Result<u32, Raised> {
+    match u32::try_from(len) {
+        Ok(it) => Ok(it),
+        Err(_) => Err(unfit(env, "the list", "length of an array")),
+    }
+}
+
+/// How many items an array has.
+pub fn count(env: &Env<'_>, js: &Js, at: &str) -> Result<u32, Raised> {
+    let count = raw::length(env, js);
+    if count < 0 {
+        return Err(unexpected(env, at, "an array", js));
+    }
+    match u32::try_from(count) {
+        Ok(it) => Ok(it),
+        Err(_) => Err(unfit(env, at, "length of an array")),
+    }
+}
+
+/// Refuses all but an array of so many items.
+pub fn check(env: &Env<'_>, js: &Js, len: u32, at: &str) -> Result<(), Raised> {
+    if count(env, js, at)? == len { Ok(()) } else { Err(unfit(env, at, "array with all of the fields")) }
+}
+
+/// Which variant a value is of, as a number or as the first item of an array.
+pub fn tag<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<u32, Raised> {
+    if raw::kind(env, js) == raw::NUMBER {
+        return crate::number::take_u32(env, js, at);
+    }
+    if count(env, js, at)? == 0 {
+        return Err(unfit(env, at, "variant"));
+    }
+    let first = raw::item(env, js, 0)?;
+    crate::number::take_u32(env, first, at)
+}

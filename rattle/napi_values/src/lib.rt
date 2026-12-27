@@ -1,0 +1,11 @@
+//! What an addon for Node-API makes of JavaScript's values, and gives as those. It converts nothing that would change: a number that the
+//! type lacks is refused, one of 64 bits or more is a `bigint`, and text crosses as the bytes of its UTF-8.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+pub mod error;
+pub mod lent;
+pub mod number;
+pub mod parts;
+pub mod raw;

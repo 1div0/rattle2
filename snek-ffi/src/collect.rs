@@ -14,13 +14,13 @@ use rattle_ir::types::Types;
 use rattle_lower::export::ExportSchema;
 use rattle_lower::mono::effects::EffectFlags;
 use rattle_lower::mono::{Request, lower};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, String>;
 
 /// What safe Rust can call of a proven crate, or of a library of several.
-pub fn collect(source: &mir2rs::Library) -> Result<(Api, Sources)> {
+pub fn collect(source: &mir2rs::Library, caller: crate::Caller) -> Result<(Api, Sources)> {
     let mut made = source.api()?;
     for it in &mut made.types {
         // Rust's type may have more, as `mir2rs` derives them where it can.
@@ -32,9 +32,28 @@ pub fn collect(source: &mir2rs::Library) -> Result<(Api, Sources)> {
         }
     }
     let mut api = convert(&source.name, &made, &effects(source, &made))?;
+    if caller == crate::Caller::C {
+        check_opaque(&api)?;
+    }
     api.crates.clone_from(&source.crates);
     let sources = sources(&source.name, &made);
     Ok((api, sources))
+}
+
+/// Python and JavaScript keep these values inside Rattle. Only the C family passes their bytes by value.
+pub(crate) fn check_opaque(api: &Api) -> Result<()> {
+    for record in &api.records {
+        if let Some(room) = record.opaque
+            && !room.fits_c()
+        {
+            return Err(format!(
+                "no C form of opaque `Copy` type {} with alignment {}. The C ABI supports only 1, 2, 4 or 8 bytes. Remove `Copy` or wrap it behind a handle",
+                record.path.join("::"),
+                room.align
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Where Rattle's source has each type and function of an [`Api`], by the path that the API has for it. Those that the crate has no
@@ -43,6 +62,8 @@ pub fn collect(source: &mir2rs::Library) -> Result<(Api, Sources)> {
 pub struct Sources {
     pub types: HashMap<Vec<String>, String>,
     pub functions: HashMap<Vec<String>, String>,
+    /// The types that are `Copy`.
+    pub copies: HashSet<Vec<String>>,
     /// The number `T` for each type that borrows a `&[T]` in a private field, by its path in Rattle. The type has a `from_parts` that
     /// makes one of the slice, and an `into_parts` that gives the slice back.
     pub parts: BTreeMap<String, String>,
@@ -54,6 +75,8 @@ fn sources(name: &str, made: &api::Api) -> Sources {
         let all = start.chain(parts.iter().copied());
         all.map(str::to_string).collect()
     };
+    let copies = made.types.iter().filter(|it| it.is_copy);
+    let copies = copies.map(|it| place(&it.module, &[&it.name])).collect();
     let types = made.types.iter();
     let types: HashMap<_, _> = types
         .map(|it| (place(&it.module, &[&it.name]), it.path.clone()))
@@ -71,6 +94,7 @@ fn sources(name: &str, made: &api::Api) -> Sources {
     Sources {
         types,
         functions,
+        copies,
         parts: BTreeMap::new(),
     }
 }

@@ -57,6 +57,9 @@
               rattle-root = if system == "x86_64-linux" then self.packages.${system}.rattle-root else null;
             };
             pythons = import ./nix/pythons.nix { inherit pkgs; };
+            # Which no shell has, as only `just snek-ffi-javascript` runs it.
+            inherit (pkgs) deno;
+            hermes = import ./nix/hermes.nix { inherit pkgs; };
           }
           // import ./nix/rattle-root.nix { inherit pkgs lib isLinux; };
         }

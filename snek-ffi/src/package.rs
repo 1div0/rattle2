@@ -22,12 +22,14 @@ pub struct Library {
 }
 
 /// What calls a library.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Caller {
     /// C, C++ and Go, through the C functions that Rattle proves.
     C,
     /// Python, whose extension calls the crate with no C function between.
     Python,
+    /// Node and React Native, whose addon does too.
+    JavaScript,
 }
 
 /// What a crate's `snek.toml` says of its bindings. `snek` has the rest of it, and refuses a key that it doesn't know.
@@ -91,7 +93,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             });
             found.ok_or(format!("it doesn't export {path}, which is to be left out"))?;
         }
-        let (mut api, mut sources) = collect(&source)?;
+        let (mut api, mut sources) = collect(&source, caller)?;
         let all = manifest(folder)?;
         for path in all.parts.keys() {
             if !sources.types.values().any(|it| it == path) {
@@ -99,7 +101,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             }
         }
         sources.parts = all.parts;
-        api.of_rattle(caller == Caller::C);
+        api.of_rattle(caller != Caller::Python);
         Ok(Library {
             name: source.name.clone(),
             api,

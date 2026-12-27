@@ -39,6 +39,58 @@ fn types() -> Vec<Named> {
 }
 
 #[test]
+fn opaque_copy_alignment() {
+    // waits::Ticket is an opaque Copy struct around a u128. Python calls Rattle directly.
+    let folder = std::path::Path::new("../rattle/waits");
+    let error = crate::read(folder, crate::Caller::C)
+        .err()
+        .expect("C must refuse Ticket");
+    assert!(
+        error.contains("Ticket")
+            && error.contains("alignment 16")
+            && error.contains("Remove `Copy`"),
+        "{error}"
+    );
+    let mut library = crate::read(folder, crate::Caller::Python).unwrap();
+    // A hand-written API can bypass collection, but still cannot emit a header.
+    for align in [0, 3, 16] {
+        let ticket = library
+            .api
+            .records
+            .iter_mut()
+            .find(|it| it.path.last().unwrap() == "Ticket")
+            .unwrap();
+        ticket.opaque.as_mut().unwrap().align = align;
+        let error = crate::files(&library).unwrap_err();
+        assert!(error.contains(&format!("alignment {align}")), "{error}");
+    }
+}
+
+/// JavaScript has a handle of such a value, and no C gets its bytes.
+#[test]
+fn opaque_copy_alignment_in_javascript() {
+    let folder = std::path::Path::new("../rattle/waits");
+    let mut library = crate::read(folder, crate::Caller::JavaScript).unwrap();
+    // JavaScript refuses some of the crate's others, for borrows that they keep.
+    library
+        .api
+        .functions
+        .retain(|it| it.path == ["waits", "ticket"]);
+    assert_eq!(library.api.functions.len(), 1);
+    for it in &mut library.api.objects {
+        it.methods.clear();
+    }
+    let mut names = crate::rattle::names::Names::default();
+    names.add("waits", folder).unwrap();
+    let files = crate::native::crossing(&library, &names).unwrap();
+    let raw = files.iter().find(|it| it.0 == "waits_node_raw/src/lib.rt");
+    let raw = &raw.unwrap().1;
+    assert!(raw.contains("(waits::gate::Ticket)"), "{raw}");
+    crate::native::node(&library).unwrap();
+    crate::native::react::files(&library).unwrap();
+}
+
+#[test]
 fn a_struct_without_fields() {
     let mut empty = opaque("Empty", "copy");
     empty.kind = Rc::new(Kind::Value(api::Value {
