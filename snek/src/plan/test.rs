@@ -81,6 +81,25 @@ fn hosted_runner_uses_the_unified_builder() {
             .inputs
             .contains_key("/proofs/snek_runner.hosted.json")
     );
+    let package = plan
+        .steps()
+        .find(|(_, step)| step.outputs == ["/proofs/snek_runner.hosted.json"])
+        .expect("hosted runner package");
+    assert_eq!(package.1.command.first().map(String::as_str), Some("bash"));
+    assert!(
+        package
+            .1
+            .command
+            .iter()
+            .any(|it| it.contains("mirtext package \"$@\" >\"$package\""))
+    );
+    assert!(
+        package
+            .1
+            .command
+            .windows(2)
+            .any(|it| { it[0] == "/proofs/snek_runner.mir" && it[1] == "snek_runner" })
+    );
     assert!(!plan.steps().any(|(_, step)| step.kind == Kind::Image));
     assert!(matches!(
         plan.aims().first().map(|it| &it.claim),
@@ -352,6 +371,51 @@ fn hosted_helpers_are_copied_with_their_attested_bytes() {
             .any(|it| it.contains("source hash mismatch"))
     );
     assert!(rebuilt.inputs.is_empty());
+}
+
+#[test]
+fn stale_hosted_helpers_are_packaged_before_the_unified_builder() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let mut tools = tools();
+    tools
+        .stale_helpers
+        .insert("interpret".to_owned(), file("stale source"));
+    tools
+        .hosted_tooling
+        .insert("hosted_mir".to_owned(), file("hosted MIR compiler"));
+    tools
+        .hosted_tooling
+        .insert("join".to_owned(), file("join compiler"));
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &PROVE, &logic(), &tools, Some(&printing()))
+        .unwrap();
+    let package = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["/proofs/interpret.hosted.json"])
+        .expect("stale helper package");
+    assert!(
+        package
+            .1
+            .command
+            .iter()
+            .any(|it| it.contains("from hosted import compiler"))
+    );
+    let build = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["/proofs/interpret"])
+        .expect("stale helper hosted build");
+    assert_eq!(
+        build.1.inputs.get("/proofs/interpret.hosted.json"),
+        Some(&From::Step(package.0))
+    );
+}
+
+#[test]
+fn print_skips_the_discarded_smoke_run_off_x86_linux() {
+    let script = include_str!("../../../rattle/print.sh");
+    assert!(script.contains("[ \"$(uname -s)\" = Linux ] && [ \"$(uname -m)\" = x86_64 ]"));
+    assert!(script.contains("\n\t\"./$crate\" >/dev/null\nfi"));
 }
 
 #[test]

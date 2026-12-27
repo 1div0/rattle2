@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use mir2llvm::{Options, Target, hosted, tools};
+use rattle_ir::interface::{Interface, Parameter, Signature, Type};
 use rattle_ir::pkg;
 use snek::Digest;
 use std::fs;
@@ -18,6 +19,71 @@ pub(crate) const LLVM_MAJOR: u32 = 23;
 /// Digest of the lowering and emission sources embedded by `snek`'s build script.
 pub(crate) const BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 const LIMIT: Duration = Duration::from_secs(120);
+
+/// Adds the C ABI declarations that `mirtext` intentionally leaves out of a package's
+/// `extern "Rattle"` imports. `mir2llvm` still needs their source signatures to lower
+/// calls, while `Request::foreign` supplies the symbols that the linker resolves.
+fn add_snek_runner_imports(interface: &mut Interface) -> Result<()> {
+    let words = Type::Named {
+        arguments: vec![Type::Scalar("u8".to_owned())],
+        lifetimes: vec!["'_0".to_owned()],
+        path: "core::slice::RefSlice".to_owned(),
+    };
+    let signature = |parameters: Vec<Parameter>| Signature {
+        clauses: Vec::new(),
+        docs: Vec::new(),
+        generics: Vec::new(),
+        is_total: false,
+        is_unsafe: false,
+        lifetimes: vec!["'_0".to_owned()],
+        owner: None,
+        parameters,
+        receiver: None,
+        result: Type::Scalar("i32".to_owned()),
+        source: Vec::new(),
+    };
+    let imports = [
+        (
+            "snek_runner::foreign::spawn",
+            signature(vec![
+                Parameter {
+                    name: "words".to_owned(),
+                    ty: words,
+                },
+                Parameter {
+                    name: "output".to_owned(),
+                    ty: Type::Scalar("i32".to_owned()),
+                },
+                Parameter {
+                    name: "errors".to_owned(),
+                    ty: Type::Scalar("i32".to_owned()),
+                },
+                Parameter {
+                    name: "cores".to_owned(),
+                    ty: Type::Scalar("i32".to_owned()),
+                },
+            ]),
+        ),
+        (
+            "snek_runner::foreign::wait",
+            signature(vec![Parameter {
+                name: "process".to_owned(),
+                ty: Type::Scalar("i32".to_owned()),
+            }]),
+        ),
+    ];
+    for (path, expected) in imports {
+        if let Some(found) = interface.imports.get(path) {
+            ensure!(
+                found == &expected,
+                "the {path} declaration differs from the hosted snek_runner ABI"
+            );
+        } else {
+            interface.imports.insert(path.to_owned(), expected);
+        }
+    }
+    Ok(())
+}
 
 /// The target for which this process can execute a hosted Rattle program.
 pub(crate) fn host_target() -> Result<Target> {
@@ -134,7 +200,7 @@ impl Builder {
         // `snek`'s verdict step emits the ordinary `mirtext program` JSON. Helper rebuild
         // packages may use `rattle/hosted` JSON because they cross an `extern "Rust"` boundary.
         // Accept both formats while keeping the format-specific readers strict.
-        let (program, interface) = match pkg::Package::read(package) {
+        let (program, mut interface) = match pkg::Package::read(package) {
             Ok(package) => (package.program, Some(package.interface)),
             Err(error) if entry.starts_with("snek_runner::") => {
                 bail!("snek_runner hosted package is not a full mirtext package: {error}")
@@ -146,6 +212,13 @@ impl Builder {
                 None,
             ),
         };
+        if entry.starts_with("snek_runner::") {
+            add_snek_runner_imports(
+                interface
+                    .as_mut()
+                    .context("snek_runner hosted package has no interface")?,
+            )?;
+        }
         let foreign = if entry.starts_with("snek_runner::") {
             &[
                 ("snek_runner::foreign::spawn", "snek_runner_spawn"),
@@ -282,5 +355,38 @@ mod test {
     fn hosted_fixture_is_a_valid_package() {
         let program = pkg::hosted(FIXTURE).unwrap();
         assert!(program.functions.contains_key("fixture::main"));
+    }
+
+    #[test]
+    fn snek_runner_imports_supply_mir2llvm_signatures() {
+        let mut interface = Interface::default();
+        add_snek_runner_imports(&mut interface).unwrap();
+        let program = rattle_ir::parse::parse(
+            r#"fn snek_runner::main() -> u8 {
+                let _0: i32
+                _0 = call "snek_runner::foreign::extern-wait"(1:i32)
+                return 0:u8
+            }
+            fn "snek_runner::foreign::extern-wait"(_0: i32) -> i32 { return 0:i32 }
+            "#,
+        )
+        .unwrap();
+        let request = mir2llvm::Request {
+            interface: Some(&interface),
+            foreign: &[("snek_runner::foreign::wait", "snek_runner_wait")],
+            ..mir2llvm::Request::default()
+        };
+        let options = Options {
+            target: Target::LinuxArm64,
+            ..Options::default()
+        };
+        hosted::translate_units_with_request(
+            &program,
+            "snek_runner::main",
+            &options,
+            NonZeroUsize::MIN,
+            &request,
+        )
+        .unwrap();
     }
 }
