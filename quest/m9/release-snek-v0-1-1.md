@@ -15,7 +15,7 @@ Non-goals: bumping `moq-dev/kodecs#642` or re-running its CI workflows (belongs 
 
 ## Waiting
 
-- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.1.1` after [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md) lands on `main`, and verify `gh release view snek-v0.1.1` has all four platform archives, `SHA256SUMS`, and build provenance attestations.
+- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.1.1` after [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md) lands on `main` **only if `snek-v0.2.0` has not already been published** (otherwise skip and delete this quest so `--latest` never regresses to `0.1.1`), and verify `gh release view snek-v0.1.1` has all four platform archives, `SHA256SUMS`, and build provenance attestations.
 
 ## Required
 

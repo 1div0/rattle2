@@ -2,14 +2,15 @@
 
 ## Goal
 
-Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes and standalone checks for native `aarch64-darwin` proving and automatic `mir2llvm` hosted executable execution on non-x86-64 hosts, and publish attested `snek-v0.3.0` archives from `main` for `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, and `x86_64-windows`.
+Publish attested `snek-v0.3.0` archives from `main` via [`.github/workflows/release.yml`](/.github/workflows/release.yml) (whose release notes are updated by [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md)) for `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, and `x86_64-windows`, shipping native Apple Silicon macOS proving and automatic `mir2llvm` hosted executable execution on non-x86-64 hosts.
 
-Non-goals: Windows proving, `x86_64-darwin` or `aarch64-windows` archives, or standalone non-`snek` releases on `kixel-ai/rattle` (tracked in [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8)).
+Non-goals: editing `.github/workflows/release.yml` (already completed in [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md)), Windows proving, `x86_64-darwin` or `aarch64-windows` archives, or standalone non-`snek` releases on `kixel-ai/rattle` (tracked in [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8)).
 
 ## Plan
 
-- Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes so they advertise native proving on `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` with zero Nix/bwrap and automatic `mir2llvm` execution on non-x86-64 hosts.
-- Trigger `gh workflow run release.yml --ref main -f version=0.3.0` once [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md) and [`/quest/m19/snek-llvm-hosted-fallback.md`](/quest/m19/snek-llvm-hosted-fallback.md) land on `main`.
+Steps once [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md) and [`/quest/m19/snek-llvm-hosted-fallback.md`](/quest/m19/snek-llvm-hosted-fallback.md) land on `main`:
+
+- Trigger `gh workflow run release.yml --ref main -f version=0.3.0` and wait for all four build jobs (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`, each verified by `snek/tests/standalone.sh`) and the `publish` job to succeed.
 - Verify `gh release view snek-v0.3.0` has all four platform archives + `SHA256SUMS` + passing `gh attestation verify`, and verify `snek toolchain` fetches the pre-compiled `aarch64-darwin` `stdlib` bundle cleanly from `https://mir.moq.dev`.
 - Note what is proven vs tested: release archives and standalone smoke tests are tested only; Rattle MIR proofs were checked across Linux and macOS prior to merge.
 
