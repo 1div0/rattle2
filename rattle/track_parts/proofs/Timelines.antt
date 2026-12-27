@@ -545,34 +545,30 @@ timeline-impl-Timeline-pass-invariant_of-self known =
     let is_next : known.next-next.result ≡ next = known.next-next.ensures.value in
     let later : next < end = omega (known.if-end-next.is, is_next) in
     let begins : (next ≤ known.start_before-start.result) × (known.start_before-start.result < end) = known.start_before-start.ensures.value in
-    let is_end : known.borrow-land-2.new.next ≡ end = omega (known.land.ensures.next, later) in
-    let landed = below_more next end old.groups (omega later) held.landed in
-    let behind = behind_more next end old.gaps (omega later) held.behind in
-    let above : KeysFrom end known.if-next-eq0.self-first old.groups =
+    let to : ℕ = known.borrow-land-2.new.next in
+    let reaches : end ≤ to = grind (known.after-match-ahead.branch, known.land.ensures.next, later) in
+    let landed = below_more next to old.groups (omega (later, reaches)) held.landed in
+    let behind = behind_more next to old.gaps (omega (later, reaches)) held.behind in
+    let above : KeysFrom to known.if-next-eq0.self-first old.groups =
       elim known.if-next-eq0.branch [
         | inl way ↦
           let empty : old.groups ≡ [] = none_below old.groups
             (subst (λ it. KeysBelow it old.groups) (omega (way.if-next-eq0.is, is_next)) held.landed) in
-          rw (way.self-first-is, empty) ((λ _. omega begins.1), tt)
-        | inr way ↦ rw way.self-first-is (from_more next end old.first old.groups (omega later) (omega (way.if-next-eq0.is, is_next)) held.above)
+          rw (way.self-first-is, empty) ((λ _. omega (begins.1, reaches)), tt)
+        | inr way ↦ rw way.self-first-is (from_more next to old.first old.groups (omega (later, reaches)) (omega (way.if-next-eq0.is, is_next)) held.above)
         ] in
-    let fine : GapsBelow end known.after-match-new.self-gaps × KeysOutside known.after-match-new.self-gaps old.groups =
+    let fine : GapsBelow to known.after-match-new.self-gaps × KeysOutside known.after-match-new.self-gaps old.groups =
       elim known.after-match-new.branch [
         | inl made ↦
-          let it = made.in-Some.field-0 in
+          let it = made.in-Some-new.field-0 in
           let is = subst (λ made. elim made [ Some it ↦ (it.first ≡ known.start_before-start.result) × (it.last ≡ end - 1) × (it.waiters ≡ []) | None ↦ end - 1 < known.start_before-start.result ])
-            made.in-Some.is known.new.ensures.value in
-          let one : Behind end it = (omega (is.0, is.1, begins.1), omega (is.1, later), subst (AllIn it.first it.last) (sym is.2) tt) in
-          put_in end old.gaps known.after-match-new.self-gaps it old.groups (made.self-gaps-is ∙ made.push_back.ensures.value) behind held.apart one
+            made.in-Some-new.is known.new.ensures.value in
+          let one : Behind to it = (omega (is.0, is.1, begins.1), omega (is.1, later, reaches), subst (AllIn it.first it.last) (sym is.2) tt) in
+          put_in to old.gaps known.after-match-new.self-gaps it old.groups (made.self-gaps-is ∙ made.push_back.ensures.value) behind held.apart one
             (apart_above next it old.groups held.landed (omega (is.0, begins.0)))
         | inr none ↦ rw none.self-gaps-is (behind, held.apart)
         ] in
-    record {
-      landed = subst (λ it. KeysBelow it old.groups) (sym is_end) landed;
-      behind = subst (λ it. GapsBelow it known.after-match-new.self-gaps) (sym is_end) fine.0;
-      apart = fine.1;
-      above = subst (λ it. KeysFrom it known.if-next-eq0.self-first old.groups) (sym is_end) above;
-    }
+    record { landed = landed; behind = fine.0; apart = fine.1; above = above; }
 
 pub timeline-has_any-returns {𝓁} : timeline-has_any-returns-goal {𝓁}
 timeline-has_any-returns known none gap first last =

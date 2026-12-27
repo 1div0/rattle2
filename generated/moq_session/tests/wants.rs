@@ -58,3 +58,9 @@ fn an_open_range_owes_until_the_end() {
 fn a_known_group_moves_where_a_time_starts() {
     plays(9);
 }
+
+/// Nor from a group that isn't there.
+#[test]
+fn an_answer_without_a_group_says_no_start() {
+    plays(10);
+}

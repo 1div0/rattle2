@@ -36,16 +36,26 @@ impl Engine {
         if before == range {
             return;
         }
-        let (track, next, mut since) = (it.track, it.next, it.since);
+        let (track, next, mut since, mut is_sure) = (it.track, it.next, it.since, it.is_sure);
         // If it goes back as far as it did, it starts where it did.
-        if !is_same_start(before, range) {
+        if !is_same_start(before, range, since) {
             since = match self.group_in(track, 0, u64::MAX, Order::Descending) {
                 Some(newest) => Some(newest.max(next)),
                 None => None,
             };
+            is_sure = false;
+            let answers = self.tracks.get(track).is_some_and(|it| it.answers);
+            if answers {
+                // It may wait for what the source says of the start that it had.
+                self.untie(reader);
+            }
             if let Some(it) = self.readers.get_mut(reader) {
                 it.since = since;
                 it.is_sure = false;
+                if answers {
+                    let (end, budget) = (it.end, it.budget);
+                    retune(it, end, budget, &mut self.woken);
+                }
             }
         }
         let Some(it) = self.tracks.get_mut(track) else { return };
@@ -65,7 +75,7 @@ impl Engine {
         self.regrace(track);
         self.settle_tail(track);
         if let Some(range) = range {
-            has_news = answers && self.reopen(track, range, since, next) || has_news;
+            has_news = answers && self.reopen(track, range, since, is_sure, next) || has_news;
             // The source says where that starts, even if others want the same.
             has_news = has_news || answers && matches!(range.start, Start::Live { min: Some(_), .. });
         }
@@ -111,13 +121,17 @@ impl Engine {
     }
 }
 
-/// Whether both are for the newest groups and go back as far.
+/// Whether a reader that starts `since` this group with the one range does so with the other: they go back as far. If the source
+/// had none for the one before its end, that says nothing of another end.
 #[total]
-fn is_same_start(one: Option<Range>, other: Option<Range>) -> bool {
-    match (one, other) {
-        (Some(Range { start: Start::Live { min: Some(one), .. }, .. }), Some(Range { start: Start::Live { min: Some(other), .. }, .. })) =>
-            one == other,
-        _ => false,
+fn is_same_start(one: Option<Range>, other: Option<Range>, since: Option<u64>) -> bool {
+    let (Some(one), Some(other)) = (one, other) else { return false };
+    match (one.start, other.start) {
+        (Start::Live { min: Some(back), .. }, Start::Live { min: Some(other_back), .. }) => {
+            let ends = one.end.map_or(u64::MAX, |last| last.saturating_add(1));
+            back == other_back && (one.end == other.end || since.is_none_or(|it| it < ends))
+        }
+        (one, other) => one == other,
     }
 }
 

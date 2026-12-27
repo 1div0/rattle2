@@ -59,7 +59,7 @@ struct Span {
     low: u64,
     /// The track has this group, and none before it comes by the range.
     floor: u64,
-    /// Where it starts, once the peer said so.
+    /// Where it starts, once the peer said so: after its end if there is no group for it.
     from: Option<u64>,
     /// The group that is there, if the peer said that there is one.
     found: Option<u64>,
@@ -81,6 +81,23 @@ impl Span {
         match self.from {
             Some(from) => from,
             None => self.low.max(self.floor),
+        }
+    }
+
+    /// Where a range with this start begins, if that is known. If the peer has no group for it, that says nothing of others with
+    /// another end, though `from` is after the end of this one then.
+    fn began(&self) -> Option<u64>
+        ensures { elim result [ Some base ↦ (self.now.base ≡ base) ⊎ (self.now.from ≡ Some base) | None ↦ ⊤ ] }
+    {
+        if self.base < self.low {
+            Some(self.base)
+        } else if self.found.is_some() {
+            self.from
+        } else if self.low > 0 && !matches!(self.wish.start, Some(Anchor::Time(_))) {
+            // It is placed at a group.
+            Some(self.base)
+        } else {
+            None
         }
     }
 
@@ -434,7 +451,7 @@ impl Asked {
 
     // ---- Changes
 
-    /// Where a range started that the peer resolved before. It wouldn't go back.
+    /// Where a range with this start began, if that is known from before. The peer wouldn't go back.
     fn began(&self, range: &Range, met: &[Want]) -> Option<u64>
         ensures { elim result [ Some base ↦ specs.Began self.now.spans met.now range.now base | None ↦ ⊤ ] }
     {
@@ -445,25 +462,23 @@ impl Asked {
             }
         }
         'spans: for span in self.spans.iter() {
-            if span.wish.start == start && span.from.is_some() {
-                return if span.base < span.low { Some(span.base) } else { span.from };
+            if span.wish.start == start {
+                if let Some(base) = span.began() {
+                    return Some(base);
+                }
             }
         }
         None
     }
 
     /// Whether the peer was asked for this range already, but for how urgent it is and how long it waits. If so, it is also said
-    /// from where on, if that is known.
+    /// from where on, if that is known. That is after its end if the peer has no group for it, which says nothing of ranges that
+    /// end elsewhere.
     pub fn has(&self, range: &Range) -> Option<Option<u64>> {
         let wish = bare(range);
         'spans: for span in self.spans.iter() {
             if span.wish == wish {
-                return Some(match span.from {
-                    _ if span.base < span.low => Some(span.base),
-                    // It is placed at a group.
-                    None if span.low > 0 && !matches!(span.wish.start, Some(Anchor::Time(_))) => Some(span.low),
-                    from => from,
-                });
+                return Some(span.began().or(span.from));
             }
         }
         None

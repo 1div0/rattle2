@@ -50,7 +50,7 @@ impl Engine {
     /// Whatever isn't here of what readers ask for may still come.
     #[total]
     fn reopen_all(&mut self, track: Id) {
-        let mut wants: Vec<(Range, Option<u64>, u64)> = Vec::new();
+        let mut wants: Vec<(Range, Option<u64>, bool, u64)> = Vec::new();
         'readers: for slot in 0..self.readers.slots() {
             let Some(reader) = self.readers.at(slot) else { continue };
             let Some(it) = self.readers.get(reader) else { continue };
@@ -59,22 +59,23 @@ impl Engine {
                 continue;
             }
             let mut is_known = false;
-            'wants: for (other, since, next) in wants.iter_mut() {
+            'wants: for (other, since, is_sure, next) in wants.iter_mut() {
                 if *other == range {
                     *since = match (*since, it.since) {
                         (Some(one), Some(other)) => Some(one.min(other)),
                         (one, other) => one.or(other),
                     };
+                    *is_sure = *is_sure && it.is_sure;
                     *next = (*next).min(it.next);
                     is_known = true;
                 }
             }
             if !is_known {
-                wants.push((range, it.since, it.next));
+                wants.push((range, it.since, it.is_sure, it.next));
             }
         }
-        'wants: for (range, since, next) in wants {
-            self.reopen(track, range, since, next);
+        'wants: for (range, since, is_sure, next) in wants {
+            self.reopen(track, range, since, is_sure, next);
         }
     }
 
@@ -260,14 +261,15 @@ impl Engine {
     }
 
     /// Whatever isn't here of a range that a reader asks for may still come, or come again. If it is for the newest groups, that
-    /// is `since` this one. No reader of it goes back to before `next`. Whether there is any such group.
+    /// is `since` this one, which only counts for those that go back further if the source said so and it `is_sure`. No reader of
+    /// it goes back to before `next`. Whether there is any such group.
     #[total]
-    pub(crate) fn reopen(&mut self, id: Id, range: Range, since: Option<u64>, next: u64) -> bool {
+    pub(crate) fn reopen(&mut self, id: Id, range: Range, since: Option<u64>, is_sure: bool, next: u64) -> bool {
         let (first, patience) = match range.start {
             Start::Oldest => (0, u64::MAX),
             Start::Time(time) => (self.group_in(id, 0, time, Order::Descending).unwrap_or(0), u64::MAX),
             // Unless none is here, it starts at the newest of them or later.
-            Start::Live { min: Some(0), max } => (since.unwrap_or(0), max.unwrap_or(u64::MAX)),
+            Start::Live { min: Some(back), max } if back == 0 || is_sure => (since.unwrap_or(0), max.unwrap_or(u64::MAX)),
             // Only the source says where that is.
             Start::Live { min: _, max } => (0, max.unwrap_or(u64::MAX)),
         };

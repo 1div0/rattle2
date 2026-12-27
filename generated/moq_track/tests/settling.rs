@@ -87,6 +87,28 @@ fn going_on_brings_no_skipped_group_back() {
     plays(14);
 }
 
+/// Nothing else says so if it waits as long as before.
+#[test]
+fn another_start_wakes_the_reader() {
+    plays(15);
+}
+
+#[test]
+fn going_on_makes_what_was_given_up_late() {
+    plays(16);
+}
+
+#[test]
+fn another_priority_or_end_brings_nothing_back_before_the_start() {
+    plays(17);
+}
+
+/// The source had none for it, which says nothing of where the newest groups start.
+#[test]
+fn a_later_end_needs_another_start() {
+    plays(18);
+}
+
 /// Random readers, groups and answers. Nobody gets a group twice, waits for one that is there, or is left waiting once all is
 /// settled. Less than 100 says which rule of `settling.rt` was broken.
 #[test]

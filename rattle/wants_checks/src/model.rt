@@ -202,32 +202,33 @@ fn check(asked: &Asked, peer: &Peer, wants: &[Want]) -> u64 {
     0
 }
 
-/// What the ranges become, and whether that is right. 0, or the rule that was broken.
-fn change(asked: &mut Asked, peer: &mut Peer, before: &[Want], wants: &[Want], met: &mut Vec<Want>) -> u64 {
+/// What the ranges become, and whether that is right. 0, or the rule that was broken. `None` if nothing is left to ask for, which
+/// ends the subscription.
+fn change(asked: &mut Asked, peer: &mut Peer, before: &[Want], wants: &[Want], met: &mut Vec<Want>) -> Option<u64> {
     let had = peer.ranges.numbered();
     let edit = asked.edit(wants, met);
     match edit {
-        Err(_) => 21,
-        Ok(Edit::Same) => 0,
+        Err(_) => Some(21),
+        Ok(Edit::Same) => Some(0),
         Ok(Edit::Nothing) => {
             // Each of them has nothing left to come.
             'met: for it in wants {
                 if let Some(from) = first(&it.range) {
                     'keys: for key in from..last(&it.range).min(KEYS) {
                         if !peer.has(key) {
-                            return 22;
+                            return Some(22);
                         }
                     }
                 }
             }
-            0
+            None
         }
         Ok(Edit::Change(msg)) => {
-            let Ok(applied) = peer.ranges.apply(msg.ranges) else { return 23 };
+            let Ok(applied) = peer.ranges.apply(msg.ranges) else { return Some(23) };
             if msg.priority != peer.ranges.top().priority || msg.order != peer.ranges.top().order {
-                return 24;
+                return Some(24);
             }
-            let Applied::Edit { retired, added, retuned: _ } = applied else { return 25 };
+            let Applied::Edit { retired, added, retuned: _ } = applied else { return Some(25) };
             // A range that is still wanted stays, if there was no need to join any.
             let mut stays = had.len() == before.len() && wants.len() <= 64;
             'before: for it in before {
@@ -238,14 +239,15 @@ fn change(asked: &mut Asked, peer: &mut Peer, before: &[Want], wants: &[Want], m
                 stays = stays && !before.iter().skip(at.saturating_add(1)).any(|other| is_same(&it.range, &other.range));
             }
             if stays && !retired.is_empty() {
-                return 26;
+                return Some(26);
             }
+            // One that was joined may start or end as one that the peer had, of which some came since.
             'added: for (_, range) in added.iter() {
-                if peer.is_loose(range) {
-                    return 27;
+                if wants.len() <= 64 && peer.is_loose(range) {
+                    return Some(27);
                 }
             }
-            0
+            Some(0)
         }
     }
 }
@@ -300,12 +302,12 @@ pub fn wants_cases(bytes: &[u8]) -> u64 {
             0 | 1 => {
                 let next = wishes(&mut script);
                 let had = met.len();
-                let broken = change(&mut asked, &mut peer, wants.as_slice(), next.as_slice(), &mut met);
-                if broken != 0 {
-                    return broken;
+                match change(&mut asked, &mut peer, wants.as_slice(), next.as_slice(), &mut met) {
+                    None => return hash.max(WRONG),
+                    Some(0) => {}
+                    Some(broken) => return broken,
                 }
                 hash = hash.wrapping_mul(31).wrapping_add(had as u64);
-                // If nothing is left to ask for, the peer still has what it had.
                 wants = next;
             }
             2 | 3 | 4 => {

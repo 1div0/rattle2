@@ -226,7 +226,7 @@ impl Timeline {
     }
 
     /// The track goes on at `end`, whatever is there before. What isn't here of that is late, from where the track starts if that
-    /// is known.
+    /// is known, also if it was said before that it never comes. Of those that were said to follow at `end`, none does.
     #[total]
     pub fn pass(&mut self, end: u64, now: u64, woken: &mut Vec<u64>)
         ensures { self.new.groups ≡ self.old.groups }
@@ -239,7 +239,14 @@ impl Timeline {
         if next == 0 {
             self.first = Some(start);
         }
-        self.tail.land(end, woken);
+        let mut to = end;
+        if let Some((first, after)) = self.ahead {
+            if first <= end {
+                self.ahead = None;
+                to = to.max(after);
+            }
+        }
+        self.tail.land(to, woken);
         if let Some(gap) = Gap::new(start, end - 1, now, None, 0) {
             self.gaps.push_back(gap);
             self.oldest = self.oldest.min(now);

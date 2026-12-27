@@ -10,7 +10,7 @@ use session_wants::asked::{Asked, Edit, Loss, Said, TooLarge, Want};
 use std::time::Duration;
 
 /// How many scenes there are.
-pub const SCENES: u64 = 10;
+pub const SCENES: u64 = 11;
 
 /// Counts what is checked, and keeps the first that failed.
 #[derive(Drop)]
@@ -100,7 +100,8 @@ pub fn wants_scene(number: u64) -> u64 {
         6 => refuses_what_breaks_the_draft(&mut checks),
         7 => reads_each_loss(&mut checks),
         8 => owes_until_the_end(&mut checks),
-        _ => learns_what_there_is(&mut checks),
+        9 => learns_what_there_is(&mut checks),
+        _ => knows_no_start_without_a_group(&mut checks),
     }
     checks.failed
 }
@@ -297,4 +298,30 @@ fn learns_what_there_is(checks: &mut Checks) {
     let wish = asked.wish(5).0;
     checks.that(matches!(wish, Some(it) if it.max.is_none() && it.is_bounded));
     checks.that(matches!(asked.wish(7).0, Some(it) if !it.is_bounded));
+}
+
+/// The peer has no group for a live range that ends at 20. That says nothing of where one starts that ends elsewhere.
+fn knows_no_start_without_a_group(checks: &mut Checks) {
+    let max = Some(Duration::from_millis(300));
+    let all = live(0, max);
+    let bounded = Range { end: Some(Anchor::Time(20)), ..all };
+    let mut met = Vec::new();
+    let Some(mut asked) = open(&[want(bounded)], &[]) else { return checks.that(false) };
+    checks.that(asked.has(&bounded) == Some(None));
+    checks.that(matches!(asked.hear(start(0, None)), Ok(Said::Start { low: 0, from: 21, .. })));
+    // Whoever wants the same has nothing before its end.
+    checks.that(asked.has(&bounded) == Some(Some(21)) && asked.has(&all).is_none());
+    checks.that(made(asked.edit(&[want(all)], &mut met)) == Made::Change(1, 1, 0));
+    checks.that(asked.ranges().as_slice() == [all]);
+    // It is known from before that these start at 7, whether the peer answered or not.
+    let joined = range(Some(Anchor::Joined { at: Position { group: 7, frame: 0 }, max }), None);
+    'answers: for is_answered in [false, true] {
+        let Some(mut asked) = open(&[Want { range: bounded, base: Some(7) }], &[]) else { return checks.that(false) };
+        if is_answered {
+            checks.that(asked.hear(start(0, None)).is_ok());
+        }
+        checks.that(asked.has(&bounded) == Some(Some(7)));
+        checks.that(made(asked.edit(&[want(all)], &mut met)) == Made::Change(1, 1, 0));
+        checks.that(asked.ranges().as_slice() == [joined]);
+    }
 }
