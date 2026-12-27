@@ -5,7 +5,13 @@ use std::{fs, path::Path, process::Command};
 const ABI_SCHEMA: u32 = 1;
 
 fn wasm_opt_version_is_supported(stdout: &[u8]) -> bool {
-    std::str::from_utf8(stdout).is_ok_and(|it| it.trim() == "wasm-opt version 133")
+    // The official Windows build includes the release tag after the version.
+    std::str::from_utf8(stdout).is_ok_and(|it| {
+        matches!(
+            it.trim(),
+            "wasm-opt version 133" | "wasm-opt version 133 (version_133)"
+        )
+    })
 }
 
 impl Module {
@@ -85,6 +91,12 @@ mod test {
     fn accepts_wasm_opt_lf_and_crlf() {
         assert!(wasm_opt_version_is_supported(b"wasm-opt version 133\n"));
         assert!(wasm_opt_version_is_supported(b"wasm-opt version 133\r\n"));
+        assert!(wasm_opt_version_is_supported(
+            b"wasm-opt version 133 (version_133)\r\n"
+        ));
+        assert!(!wasm_opt_version_is_supported(
+            b"wasm-opt version 133 (version_132)\r\n"
+        ));
         assert!(!wasm_opt_version_is_supported(b"wasm-opt version 132\n"));
     }
 }

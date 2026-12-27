@@ -89,10 +89,10 @@ pub fn folders(repo: &Repo, manifest: &Manifest, words: &[String]) -> Result<Vec
 pub fn named(repo: &Repo, manifest: &Manifest, word: &str) -> Result<String> {
     let by_name = manifest.folder(word);
     if by_name.is_err()
-        && word.contains('/')
+        && word.contains(std::path::is_separator)
         && let Ok(path) = fs::canonicalize(word)
         && let Ok(inside) = path.strip_prefix(fs::canonicalize(&repo.root)?.join(&repo.crates_dir))
-        && let Some(folder) = inside.to_str().filter(|it| manifest.has(it))
+        && let Some(folder) = repo::manifest_folder(manifest, inside)
     {
         return Ok(folder.to_owned());
     }

@@ -2,7 +2,7 @@
 //!
 //! A deleted entry is a miss, after which its step runs again. So this can cost time, and never changes what is proven.
 
-use super::{Entry, Lease, PINS, UNPACKED, gate, leases, sweep};
+use super::{Entry, Lease, PINS, UNPACKED, UNPACKING, gate, leases, sweep};
 use crate::mir::Kind;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -195,6 +195,15 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
     }
     for digest in gone.objects {
         fs::remove_file(root.join("objects").join(format!("{digest}.zst")))?;
+    }
+    // Also reclaim locks left by failed unpacks, even if no object remains.
+    let unpacking = root.join(UNPACKING);
+    if unpacking.is_dir() {
+        for (digest, _) in files(&unpacking, "")? {
+            if !pins.contains(&digest) {
+                fs::remove_file(unpacking.join(digest.to_string()))?;
+            }
+        }
     }
     for (flake, meta) in files(&root.join("roots"), "")? {
         if is_old(meta.modified()?, limits, now) {

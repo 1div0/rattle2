@@ -1,3 +1,6 @@
+// All these tests require a filesystem stamp.
+#![cfg(unix)]
+
 use super::*;
 use tempfile::TempDir;
 
