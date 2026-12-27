@@ -5,7 +5,7 @@
 // The harness is `mir2wasmgc`'s, as both bindings have the same calls. JSON says which part to `run`, and what that needs.
 import { Values, replay } from "../../mir2wasmgc/tests/replay.mjs";
 import { Web, main as checks } from "../../mir2wasmgc/tests/web.mjs";
-import { binding, started, trapped } from "./web/binding.mjs";
+import { binding, borrows, started, trapped } from "./web/binding.mjs";
 import { operators } from "./web/operators.mjs";
 import { runtime } from "./web/runtime.mjs";
 
@@ -116,5 +116,5 @@ function shared(given, host) {
 
 export function main([input], host) {
 	const { run, ...given } = JSON.parse(input);
-	return { replay: replays, operators, runtime, binding, trapped, shared }[run](given, host);
+	return { replay: replays, operators, runtime, binding, borrows, trapped, shared }[run](given, host);
 }

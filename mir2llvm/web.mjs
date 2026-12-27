@@ -41,6 +41,7 @@ export async function instantiate(wasm, json) {
 	const exports = new Map(functions.map((it) => [it.export, it]));
 	for (const it of functions) {
 		it.isDirect = it.parameters.every(({ of }) => isDirect(types[of]));
+		it.canBorrow = borrowed.has(it.result);
 		it.overlaps = it.parameters.length > 1 && it.parameters.some((p) => p.lent !== null && p.is_changed);
 	}
 
@@ -95,7 +96,7 @@ export async function instantiate(wasm, json) {
 	let window = null;
 
 	function region(at, length, more) {
-		const item = { at, end: at + length, length, view: null, arena, ...more };
+		const item = { at, end: at + length, length, view: null, loan: null, arena, ...more };
 		const token = Object.freeze({
 			at,
 			length,
@@ -124,6 +125,13 @@ export async function instantiate(wasm, json) {
 		if (!Number.isSafeInteger(length) || length < 0 || length > 0x7fff_ffff) throw new RangeError("invalid byte range");
 	}
 
+	/** Frees a region, and ends what still borrows from it. */
+	function giveBack(token, item) {
+		ends(item);
+		ranges.delete(token);
+		free(item.at, item.length, 16);
+	}
+
 	const regions = {
 		region(offset, length) {
 			checkLength(offset);
@@ -140,8 +148,7 @@ export async function instantiate(wasm, json) {
 			const item = range(token);
 			if (!item.isOwn) throw new TypeError("not a region of reserve()");
 			if (item.arena !== arena) throw new TypeError("a region from outside of the arena");
-			ranges.delete(token);
-			free(item.at, item.length, 16);
+			giveBack(token, item);
 		},
 		copy(source) {
 			if (!(source instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
@@ -156,9 +163,8 @@ export async function instantiate(wasm, json) {
 			for (const token of temporary) {
 				const item = ranges.get(token);
 				if (item.arena !== arena) continue;
-				ranges.delete(token);
 				temporary.delete(token);
-				free(item.at, item.length, 16);
+				giveBack(token, item);
 			}
 		},
 	};
@@ -187,7 +193,9 @@ export async function instantiate(wasm, json) {
 	/** A handle of the value at an address, whose block is the handle's from now on. */
 	function handle(of, at, loans, more) {
 		const token = Object.freeze(Object.create(prototype));
-		handles.set(token, { of, at, loans: borrowed.has(of) ? loans : [], readOnly: false, isOwn: false, loan: null, arena, ...more });
+		// One that can only be looked into has parts that are still another's.
+		const borrows = borrowed.has(of) || more?.readOnly;
+		handles.set(token, { of, at, loans: borrows ? loans : [], readOnly: false, isOwn: false, loan: null, arena, ...more });
 		return token;
 	}
 
@@ -373,8 +381,9 @@ export async function instantiate(wasm, json) {
 			};
 		}
 
-		function lend(token, { lent, of, is_changed }) {
-			const { at, end, length } = range(token);
+		function lend(token, { lent, of, is_changed }, canBorrow) {
+			const item = range(token);
+			const { at, end, length } = item;
 			const stride = memories[lent].linear;
 			if (at % stride !== 0) throw new RangeError("region offset is not aligned to element size");
 			if (length % stride !== 0) throw new RangeError("region byte length is not a multiple of element size");
@@ -385,6 +394,7 @@ export async function instantiate(wasm, json) {
 				slices.push({ at, end, is_changed });
 			}
 			if (types[of].text) decode(token.bytes);
+			if (canBorrow) loans.add(item.loan ??= { ended: false, unique: false });
 			return [at, length / stride];
 		}
 
@@ -429,7 +439,7 @@ export async function instantiate(wasm, json) {
 			fn.parameters.forEach((parameter, i) => {
 				const { of, lent, is_changed } = parameter;
 				const reference = types[of].reference;
-				if (lent !== null) given.push(...input.lend(args[i], parameter));
+				if (lent !== null) given.push(...input.lend(args[i], parameter, fn.canBorrow));
 				else if (reference !== undefined) {
 					const target = memories[reference].of;
 					if (isPlain(types[target])) number(target, args[i]);

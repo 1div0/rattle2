@@ -23,11 +23,7 @@ Steps once the `rs/moq-auth` half of [moq-dev/moq#13783](https://github.com/moq-
 
 ## Waiting
 
-- moq-dev/moq: `rs/moq-auth` (plus `kio`, `paths`, `kixel_net`) lands on `moq-dev/moq` `main` per [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) (`js/auth` decoupled behind the `mir2llvm -> wasm32` spike). Check `moq-dev/moq` `main` for native-Rattle `rs/moq-auth` and migrated `parity/auth` vectors.
-
-## Required
-
-- [Switch snek js from mir2wasmgc to mir2llvm's wasm32 target](/quest/m14/snek-js-on-mir2llvm.md) - settles the backend of `js/auth`
+- moq-dev/moq: `rs/moq-auth` (plus `kio`, `paths`, `kixel_net`) lands on `moq-dev/moq` `main` per [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) (`js/auth` follows [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md)). Check `moq-dev/moq` `main` for native-Rattle `rs/moq-auth` and migrated `parity/auth` vectors.
 
 ## Related
 

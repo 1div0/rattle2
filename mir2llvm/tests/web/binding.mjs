@@ -192,6 +192,48 @@ export async function binding({ folder }, host) {
 	return true;
 }
 
+/** What borrows from memory that is freed can't be read after, nor what was taken out of it. */
+export async function borrows({ folder }, host) {
+	const json = await host.text(folder + "/index.json");
+	const { api, live } = await started(folder, json, host);
+	const description = JSON.parse(json);
+	const numbered = (name) => description.types.findIndex(name);
+	const bytes = numbered((it) => it.vec);
+	const set = numbered((it) => it.struct);
+	const sets = numbered((it) => it.slice && description.memories[it.slice.memory].of === set);
+	assert(bytes >= 0 && set >= 0 && sets >= 0, "a description with each type");
+
+	const copied = api.t.same(api.copy(Uint8Array.of(1, 2, 3)));
+	assert(String(api.view(copied)) === "1,2,3", "a borrow of a region");
+	api.end();
+	refuses(TypeError, () => api.view(copied), "expired borrow");
+	refuses(TypeError, () => api.copyOut(copied), "expired borrow");
+	copied[Symbol.dispose]();
+	const region = api.reserve(3);
+	const lent = api.t.same(region);
+	const other = api.reserve(3);
+	api.release(other);
+	assert(api.copyOut(lent).length === 3, "another region's end is none of its own");
+	const last = api.t.same(region);
+	api.release(region);
+	refuses(TypeError, () => api.view(last), "expired borrow");
+	last[Symbol.dispose]();
+	assert(live() === 0, "nothing of a region is left");
+
+	const made = () => api.copyIn(sets, [api.make(set, "", api.copyIn(bytes, [7, 8, 9]))]);
+	const owner = made();
+	const [first] = api.copyOut(api.t.all(owner));
+	const [field] = api.split(first).fields;
+	assert(String(api.view(field)) === "7,8,9", "what a borrowed value has");
+	const [second] = api.copyOut(api.t.all(owner));
+	owner[Symbol.dispose]();
+	refuses(TypeError, () => api.view(field), "expired borrow");
+	refuses(TypeError, () => api.split(second), "expired borrow");
+	for (const it of [field, second]) it[Symbol.dispose]();
+	assert(live() === 0, "nothing of a slice is left");
+	return true;
+}
+
 /** After a trap nothing says what is in the memory, so the instance does nothing any more. */
 export async function trapped({ folder }, host) {
 	const json = await host.text(folder + "/index.json");
