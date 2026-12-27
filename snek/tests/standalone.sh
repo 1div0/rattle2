@@ -64,13 +64,14 @@ has slab_py cpython cpython_glue cpython_raw cpython_values ffi_free ffi_runtime
 if "$snek" drift >"$work/log" 2>&1; then fail "a repository without ports has a drift"; fi
 says 'none of these ports any file'
 
-if [ "$(uname -sm)" != "Linux x86_64" ]; then
+host=$(uname -sm)
+if [ "$host" != "Linux x86_64" ]; then
 	run status rattle/spike
 	says 'rattle/spike mir: unknown'
 	says 'and so has this host'
 	for words in prove check; do
 		if "$snek" "$words" spike >"$work/log" 2>&1; then fail "it can $words here"; fi
-		if [ "$(uname -sm)" = "Linux aarch64" ]; then
+		if [[ "$host" = "Linux aarch64" || "$host" = "Darwin arm64" ]]; then
 			grep -Eq 'pinned Rattle|matching hosted compiler|hosted mir2llvm' "$work/log" || fail "it doesn't explain the ARM64 refusal"
 		else
 			grep -Eq 'this host cannot run Rattle or hosted mir2llvm programs|hosted mir2llvm' "$work/log" || fail "it doesn't explain the unsupported-host refusal"
