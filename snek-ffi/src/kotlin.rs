@@ -442,6 +442,11 @@ impl Kotlin<'_> {
             offset += self.layout(t)?.size.next_multiple_of(8);
             args.push(word);
         }
+        if f.access == Access::Item {
+            // Rattle's list accessor aborts for an invalid index. Keep that
+            // native precondition from becoming a process-wide JVM abort.
+            setup += "        require(a1 in 0 until a0.size)\n";
+        }
         let mut values = vec![];
         for (t, loan) in f.slots() {
             let at = if direct { 0 } else { offset };
