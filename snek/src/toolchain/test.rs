@@ -6,9 +6,9 @@ fn bundled(folder: &Path, compiler: &str) -> (PathBuf, Pins) {
     fs::create_dir_all(&made).unwrap();
     fs::write(made.join("rattle"), compiler).unwrap();
     let tar = folder.join("stdlib.tar");
-    let mut command = Command::new("tar");
-    command.arg("-cf").arg(&tar).arg("-C");
-    output(command.arg(folder.join("made")).arg("stdlib")).unwrap();
+    let mut archive = tar::Builder::new(File::create(&tar).unwrap());
+    archive.append_dir_all("stdlib", &made).unwrap();
+    archive.finish().unwrap();
     let bundle = folder.join("stdlib.tar.zst");
     let packed = zstd::encode_all(&fs::read(tar).unwrap()[..], 1).unwrap();
     fs::write(&bundle, &packed).unwrap();
@@ -53,18 +53,6 @@ fn what_another_run_put_in_place_stays() {
     settle(&ours, &folder.path().join("free")).unwrap();
     assert!(!ours.exists());
     assert!(settle(&ours, &folder.path().join("none")).is_err());
-}
-
-/// The key of a step has only the path.
-#[test]
-fn a_root_that_can_change_is_refused() {
-    let folder = tempfile::tempdir().unwrap();
-    fs::create_dir(folder.path().join("usr")).unwrap();
-    let refused = in_store(folder.path()).unwrap_err().to_string();
-    assert!(
-        refused.contains("isn't a folder in Nix's store"),
-        "{refused}"
-    );
 }
 
 #[test]

@@ -479,9 +479,11 @@ impl Store {
         Ok(())
     }
 
-    /// Where Nix's store has the sandbox's root for a flake with this hash, if an earlier run asked.
+    /// The legacy root lease used by cache collection. It is unrelated to snek's staged runner.
+    #[cfg(test)]
     pub fn root(&self, flake: Digest) -> Option<String> {
-        let mut file = File::open(self.root.join("roots").join(flake.to_string())).ok()?;
+        let path = self.root.join("roots").join(flake.to_string());
+        let mut file = File::open(path).ok()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).ok()?;
         let root = unsealed(&bytes).ok()?.to_owned();
@@ -489,7 +491,7 @@ impl Store {
         Some(root)
     }
 
-    /// Remembers that.
+    #[cfg(test)]
     pub fn set_root(&self, flake: Digest, root: &str) -> Result<()> {
         self.seal(&self.root.join("roots").join(flake.to_string()), root)
     }

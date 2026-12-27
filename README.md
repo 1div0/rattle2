@@ -29,6 +29,8 @@ just docs                       # write the table and the index below from the p
 
 Only x86-64 Linux runs Rattle. Any other host gets the MIR and tests the rest. [Proving a crate](docs/proving.md) and [the guide](rattle/GUIDE.md) say how to write one, and [Development](docs/development.md#development) has all commands.
 
+Trusted proof steps run the pinned Rattle compiler in fresh relative staging directories with copied read-only inputs, fixed read-only links to the shared toolchain and a cleared environment. This prevents accidental relative reads and store mutation. It is not an OS mount namespace, so deliberate absolute host reads and network access are outside this boundary. Proofs need neither `bwrap` nor Nix `rattle-root`. [Our scripts](rattle/sandbox.sh) keep networkless `bwrap` for untrusted third-party corpora and a separate Nix environment for builds.
+
 ## Pages
 
 <!-- index: `just docs` writes this -->

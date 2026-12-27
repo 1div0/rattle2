@@ -24,6 +24,8 @@ rm -rf "$new/.git"
 compiler=$new/rattle/build/rattle
 # Rattle's code can write to this copy, so we take only the compiler from it, through a pipe.
 cp -r "$new" "$work/build"
+# The fetched source is immutable once cached. Build only in this private copy.
+chmod -R u+rwX "$work/build"
 # Only the downloads need the network.
 rattle/sandbox.sh --build "$work/build" /ours/fetch.sh
 # A share of the host. Stage 1 takes up to 4 GiB per job.

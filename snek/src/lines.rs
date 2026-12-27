@@ -98,14 +98,14 @@ pub fn of(host: &Host, folder: &str) -> Result<Lines> {
     let outputs = step.and_then(|it| made.get(&it.0));
     let outputs = outputs.context("a step that passed has an output")?;
     let read = |extension: &str| {
-        let path = format!("/proofs/{}.{extension}", name_of(folder));
+        let path = format!("proofs/{}.{extension}", name_of(folder));
         let digest: Digest = *outputs.get(&path).context("it wrote both")?;
         anyhow::Ok(fs::read(host.store.file(digest)?)?)
     };
     // What a step sees of each crate, and what that is here.
     let ours = names.iter();
-    let ours = ours.map(|(name, folder)| (format!("/crates/{name}/"), folder.clone()));
-    let library = ("/rattle/rattle/library/".to_owned(), "library".to_owned());
+    let ours = ours.map(|(name, folder)| (format!("crates/{name}/"), folder.clone()));
+    let library = ("rattle/rattle/library/".to_owned(), "library".to_owned());
     let folders: Vec<_> = ours.chain([library]).collect();
     let marked = pkg::program(&read("marked.json")?).map_err(|it| anyhow!(it))?;
     let marks = marks::marks(marked, &proven);
