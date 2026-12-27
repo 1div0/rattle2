@@ -545,8 +545,9 @@ impl Host {
             return Ok((Mode::Prove { executable }, Vec::new()));
         };
         let (foreign, missing) = self.repo.foreign(folder, it, &self.store, reader)?;
-        if self.uses_hosted() && executable.is_none() && folder == "snek_runner" {
-            return Ok((Mode::Prove { executable }, missing));
+        if self.uses_hosted() && folder == "snek_runner" {
+            drop(foreign);
+            return Ok((Mode::HostedLinked { executable }, missing));
         }
         Ok((Mode::Linked(foreign), missing))
     }
@@ -681,7 +682,8 @@ impl Host {
                 };
                 if self.uses_hosted()
                     && (matches!(mode, Mode::Foreign | Mode::Joined { .. })
-                        || matches!(mode, Mode::Linked(_)) && last.name() != "snek_runner")
+                        || matches!(mode, Mode::Linked(_) | Mode::HostedLinked { .. })
+                            && last.name() != "snek_runner")
                 {
                     // Hosted mir2llvm has no general foreign-image ABI. The runner is the one
                     // supported exception because its process imports have a hosted C runtime.

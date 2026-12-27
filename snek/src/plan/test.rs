@@ -68,8 +68,16 @@ fn hosted_runner_uses_the_unified_builder() {
     runner.is_foreign = true;
     let crates = stacked(&[runner]);
     let mut plan = Plan::new().for_hosted(true);
-    plan.add(&crates, &Mode::Linked(foreign()), &logic(), &tools(), None)
-        .unwrap();
+    plan.add(
+        &crates,
+        &Mode::HostedLinked {
+            executable: Some(Level::Default),
+        },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
     let hosted = plan
         .steps()
         .find(|(_, step)| step.command.first().map(String::as_str) == Some(HOSTED_BUILD))
@@ -115,7 +123,7 @@ fn hosted_runner_plain_proof_does_not_build_an_executable() {
     let mut plan = Plan::new().for_hosted(true);
     plan.add(
         &crates,
-        &Mode::Prove { executable: None },
+        &Mode::HostedLinked { executable: None },
         &logic(),
         &tools(),
         None,
@@ -125,6 +133,17 @@ fn hosted_runner_plain_proof_does_not_build_an_executable() {
         !plan
             .steps()
             .any(|(_, step)| { step.command.first().map(String::as_str) == Some(HOSTED_BUILD) })
+    );
+    assert!(
+        plan.aims()
+            .iter()
+            .any(|aim| { matches!(aim.claim, Claim::Conditional { .. }) })
+    );
+    assert!(
+        !plan
+            .aims()
+            .iter()
+            .any(|aim| matches!(aim.claim, Claim::Proven { .. }))
     );
 }
 

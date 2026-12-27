@@ -65,6 +65,7 @@ impl Action {
         match mode {
             Mode::Prove { .. }
             | Mode::Linked(_)
+            | Mode::HostedLinked { .. }
             | Mode::Joined {
                 axioms: Some(_), ..
             } => Action::Prove,
@@ -255,7 +256,9 @@ impl Asks {
             let chain = below.chain([one]).map(|it| self.at(it)).collect();
             let is_last = last.folder == aim.folder;
             let part = match (mode, declared) {
-                (Mode::Linked(_), Some(it)) if is_last => Part::Linked(it.clone()),
+                (Mode::Linked(_) | Mode::HostedLinked { .. }, Some(it)) if is_last => {
+                    Part::Linked(it.clone())
+                }
                 (
                     Mode::Joined {
                         image,

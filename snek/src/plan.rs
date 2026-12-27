@@ -131,6 +131,11 @@ pub enum Mode {
     Foreign,
     /// Link the foreign code of the last one, a program, and prove it, given just the axioms that are committed.
     Linked(Foreign),
+    /// Link the hosted runner's foreign contracts, optionally building its hosted executable.
+    HostedLinked {
+        /// How to compile the runner, if an executable was explicitly requested.
+        executable: Option<Level>,
+    },
     /// Add the last one to its image, which is the result of that link.
     Joined {
         /// That file.
@@ -789,7 +794,10 @@ impl Plan {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
         if self.hosted
-            && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. })
+            && matches!(
+                mode,
+                Mode::Foreign | Mode::Linked(_) | Mode::HostedLinked { .. } | Mode::Joined { .. }
+            )
             && name != "snek_runner"
         {
             return Err(Error::Unsupported(
@@ -846,7 +854,9 @@ impl Plan {
                 self.link(&crates, last, *image);
                 return Ok(());
             }
-            Mode::Joined { .. } | Mode::Linked(_) if !last.has("src/main.rt") => {
+            Mode::Joined { .. } | Mode::Linked(_) | Mode::HostedLinked { .. }
+                if !last.has("src/main.rt") =>
+            {
                 return Err(Error::NotAProgram(last.folder.clone()));
             }
             _ => {}
@@ -884,11 +894,12 @@ impl Plan {
             Mode::Linked(foreign) => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
                 self.prove(last, &mut own, &planned, logic);
-                if self.hosted && last.name() == "snek_runner" {
-                    self.hosted_linked(&crates, last, &own, &planned, logic, tools);
-                } else {
-                    self.linked(&crates, last, &own, &planned, logic, foreign);
-                }
+                self.linked(&crates, last, &own, &planned, logic, foreign);
+            }
+            Mode::HostedLinked { executable } => {
+                let mut own = self.plan(last, Role::Program, &planned, logic, false);
+                self.prove(last, &mut own, &planned, logic);
+                self.hosted_linked(&crates, last, &own, &planned, logic, tools, *executable);
             }
             _ if last.has("src/main.rt") => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
@@ -1134,10 +1145,25 @@ impl Plan {
         below: &[Planned],
         logic: &Logic,
         tools: &Tools,
+        executable_level: Option<Level>,
     ) {
         let path = own.file("mir");
         let mir = self.verdict(own, below, logic, &path, words(["--mir"]), None);
         self.export(format!("{}.mir", own.stem), mir, path.clone());
+
+        let mut proof = proof_of(below, own);
+        proof.push(mir);
+        self.aim(
+            &last.folder,
+            Claim::Conditional {
+                foreign: foreign_of(below, [own]),
+                axioms: None,
+            },
+            proof,
+        );
+        let Some(_level) = executable_level else {
+            return;
+        };
 
         let expansion_step = self.expansion(last, own, below);
         let expansion = own.file("expansion");
@@ -1211,16 +1237,6 @@ impl Plan {
             kept: None,
         });
         self.export(own.stem.clone(), hosted, executable);
-        let mut proof = proof_of(below, own);
-        proof.push(mir);
-        self.aim(
-            &last.folder,
-            Claim::Conditional {
-                foreign: foreign_of(below, [own]),
-                axioms: None,
-            },
-            proof,
-        );
         // The lowering and hosted C runtime are tested artifacts, so keep their build separate
         // from the conditional MIR proof.
         self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
