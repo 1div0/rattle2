@@ -272,6 +272,22 @@ fn hosted_executable_depends_on_the_mir_package() {
 }
 
 #[test]
+fn hosted_unproved_uses_the_unproved_output_name() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &Mode::Unproved, &logic(), &tools(), None)
+        .unwrap();
+    let build = plan
+        .steps()
+        .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(build.outputs, ["/proofs/b-unproved"]);
+    assert_eq!(plan.exports()[0].name, "b-unproved");
+}
+
+#[test]
 fn hosted_helpers_are_copied_with_their_attested_bytes() {
     let mut plan = Plan::new();
     plan.hosted = true;

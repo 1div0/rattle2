@@ -6,6 +6,7 @@ The first time, /tools has x86-64 join and hosted_mir. Their own packages let AR
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, "/ours")
@@ -33,7 +34,58 @@ def package(name, files, join, hosted_mir, out):
         subprocess.run([hosted_mir, whole, f"{name}::main", "os::thread_local::destroy_all"], stdout=file, check=True)
 
 
+def export_compiler(export, compiler=Path("/stdlib/rattle")):
+    """Export the pinned compiler's MIR without relying on a host-native compiler checkout.
+
+    The checkout mounted at /rattle is read-only. A writable copy is therefore used for the
+    generated table-listings, logic-hash and source-hash crates. AnTT is deliberately not run
+    here because the stdlib bundle already attests the generated listings source.
+    """
+    checkout = Path("/rattle/rattle")
+    listings = Path("/stdlib/listings.rt")
+    if not checkout.is_dir():
+        raise RuntimeError(f"no pinned Rattle checkout at {checkout}")
+    if not listings.is_file():
+        raise RuntimeError(f"no generated table listings at {listings}")
+    export = Path(export)
+    export.mkdir(parents=True, exist_ok=True)
+    source = Path(tempfile.mkdtemp(prefix="compiler-source-"))
+    try:
+        subprocess.run(["cp", "-a", str(checkout), str(source / "rattle")], check=True)
+        shutil.rmtree(source / "rattle/build", ignore_errors=True)
+        for sibling in ("antt", "x86-model"):
+            subprocess.run(["cp", "-a", f"/rattle/{sibling}", str(source / sibling)], check=True)
+        generated = source / "rattle/build/compiler"
+        (generated / "backend/abi/tables/listings/src").mkdir(parents=True)
+        (generated / "proving/logic-hashes/src").mkdir(parents=True)
+        (generated / "cli/source-hash/src").mkdir(parents=True)
+        shutil.copyfile(listings, generated / "backend/abi/tables/listings/src/lib.rt")
+
+        script = f"""
+set -euo pipefail
+source bootstrap/steps.sh
+hash_logic | compiler/proving/logic-hashes/quote.sh > build/compiler/proving/logic-hashes/src/lib.rt
+hash_compiler | compiler/cli/source-hash/quote.sh > build/compiler/cli/source-hash/src/lib.rt
+mkdir -p {export}
+for crate in $(crates compiler/cli/rattle); do
+    echo "$(name "$crate") $(for dependency in $(dependencies "$crate"); do name "$dependency"; done)"
+done > {export}/crates
+for crate in $(crates compiler/cli/rattle); do
+    source_step {compiler} {export} "$crate" interface
+    source_step {compiler} {export} "$crate" codegen-interface
+    source_step {compiler} {export} "$crate" mir
+done
+source_step {compiler} {export} compiler/antt shims
+(cd {export} && sha256sum crates *.mir antt.shims > SHA256SUMS)
+"""
+        subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=source / "rattle", check=True)
+    finally:
+        shutil.rmtree(source, ignore_errors=True)
+
+
 def main(export=Path("/export"), out=Path("/out"), join=Path("/tools/join"), hosted_mir=Path("/tools/hosted_mir")):
+    if not (export / "SHA256SUMS").is_file():
+        export_compiler(export)
     subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=export, check=True)
     crates = {}
     for line in (export / "crates").read_text().splitlines():

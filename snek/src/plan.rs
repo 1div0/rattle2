@@ -811,7 +811,14 @@ impl Plan {
                 return Err(Error::NotAProgram(last.folder.clone()));
             }
             Mode::Unproved if self.hosted => {
-                self.entry(&crates, last, &format!("{}::main", last.name()), tools);
+                let output = format!("{}-unproved", last.name());
+                self.entry(
+                    &crates,
+                    last,
+                    &format!("{}::main", last.name()),
+                    &output,
+                    tools,
+                );
                 return Ok(());
             }
             Mode::Unproved => {
@@ -819,7 +826,7 @@ impl Plan {
                 return Ok(());
             }
             Mode::Entry { path } => {
-                self.entry(&crates, last, path, tools);
+                self.entry(&crates, last, path, last.name(), tools);
                 return Ok(());
             }
             Mode::Marks { functions } => {
@@ -1227,7 +1234,14 @@ impl Plan {
     }
 
     /// Prints the MIR of a function and of all that it calls, with no proof.
-    fn entry(&mut self, crates: &[Crate], last: &Crate, path: &str, tools: &Tools) {
+    fn entry(
+        &mut self,
+        crates: &[Crate],
+        last: &Crate,
+        path: &str,
+        output_stem: &str,
+        tools: &Tools,
+    ) {
         let planned = self.compiled(crates, last);
         let join = self.join_tool(tools);
         let mirtext = self.tool("mirtext", tools);
@@ -1258,7 +1272,7 @@ impl Plan {
         }
         let step = self.push(draft.done(vec![printed.clone()]));
         if self.hosted {
-            let executable = format!("/proofs/{}", last.name());
+            let executable = format!("/proofs/{output_stem}");
             let command = words([
                 HOSTED_BUILD,
                 path,
@@ -1276,7 +1290,7 @@ impl Plan {
                 has_checkout: false,
                 kept: None,
             });
-            self.export(last.name().to_owned(), hosted, executable);
+            self.export(output_stem.to_owned(), hosted, executable);
             self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
         } else {
             self.aim(&last.folder, Claim::Unproved, vec![step]);
@@ -1664,9 +1678,7 @@ impl Plan {
                         .iter()
                         .map(|(path, digest)| (path.clone(), From::File(*digest))),
                 );
-                let package_script = "cd /rattle/rattle && export=/tmp/compiler-export && \
-                    /rattle/rattle/bootstrap/export-compiler-mir.sh \"$export\" /stdlib/rattle && \
-                    python3 -I -c 'import sys; sys.path.insert(0, \"/ours\"); from pathlib import Path; from hosted import compiler; compiler.main(Path(\"/tmp/compiler-export\"), Path(\"/proofs\"), Path(\"/proofs/join\"), Path(\"/proofs/hosted_mir\"))'";
+                let package_script = "python3 -I -c 'import sys; sys.path.insert(0, \"/ours\"); from pathlib import Path; from hosted import compiler; compiler.main(Path(\"/tmp/compiler-export\"), Path(\"/proofs\"), Path(\"/proofs/join\"), Path(\"/proofs/hosted_mir\"))'";
                 let package_step = self.push(Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),

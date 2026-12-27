@@ -61,74 +61,67 @@ wait "$antt"
 [ "$status" = 0 ] || exit "$status"
 mv "$work/listings.rt" "$work/bundle/stdlib/"
 
-# Hosted targets use these helpers directly. Build them once into the bundle, then attest the
-# exact source trees below so ordinary hosted printing needs no LLVM tools.
-mkdir -p "$work/helpers"
-for helper in mirtext interpret; do
-	rattle/sandbox.sh --offline --bind "$work/bundle/stdlib" /stdlib --bind "$work/helpers" /proofs \
-		python3 -I /ours/steps.py "$helper"
-done
-rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib --bind "$work/helpers" /proofs \
-	python3 -I /ours/lines/make.py
-cp "$work/helpers/"{mirtext,interpret,lines} "$work/bundle/stdlib/"
-
-# Build the two hosted package tools once. They are also shipped with the bundle so
-# a hosted plan can package a changed helper without executing an x86-only compiler.
-rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
-	--bind "$work/helpers" /proofs bash -euo pipefail -c '
-		python3 -I /ours/hosted/make.py
-		python3 -I -c '\''import sys; sys.path.insert(0, "/ours"); import steps; steps.make_on_compiler("join", "/ours/corpus/join/src/main.rt")'\''
-	'
-
-# Keep hosted MIR packages beside the helpers. Exporting the pinned compiler graph first gives
-# the packer every compiler crate that mirtext, interpret and lines import. These packages are
-# regenerated from the current helper sources, so a later source edit never reuses an old package.
-mkdir -p "$work/helpers/export"
-rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
-	--bind "$work/helpers" /out --bind "$work/helpers" /tools --bind "$work/helpers/export" /export \
-    bash -euo pipefail -c '
-        /rattle/rattle/bootstrap/export-compiler-mir.sh /export /stdlib/rattle
-		python3 -I /ours/hosted/compiler.py
-    '
-cp "$work/helpers/"*.hosted.json "$work/bundle/stdlib/"
-cp "$work/helpers/"{hosted_mir,join} "$work/bundle/stdlib/"
-
-# Never ship a helper that the target host cannot execute. The compiler bundle may have been
-# produced by a cross build, so source hashes alone do not attest the ELF machine.
 expected_machine=0
 case "$(uname -m)" in
 	x86_64) expected_machine=62 ;;
 	aarch64) expected_machine=183 ;;
 	*) echo "error: unsupported helper host architecture $(uname -m)" >&2; exit 1 ;;
 esac
-for helper in join hosted_mir mirtext interpret lines; do
-	magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/$helper" | tr -d ' \n')
-	machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/$helper" | tr -d ' \n')
-	[ "$magic" = 7f454c46 ] && [ "$machine" = "$expected_machine" ] || {
-		echo "error: $helper is ELF machine ${machine:-unknown}, expected $expected_machine for $(uname -m)" >&2
-		exit 1
-	}
-done
+compiler_magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/rattle" | tr -d ' \n')
+compiler_machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/rattle" | tr -d ' \n')
+if [ "$compiler_magic" = 7f454c46 ] && [ "$compiler_machine" = "$expected_machine" ]; then
+	# Hosted targets use these helpers directly. Build them once into the bundle, then attest the
+	# exact source trees below so ordinary hosted printing needs no LLVM tools.
+	mkdir -p "$work/helpers"
+	for helper in mirtext interpret; do
+		rattle/sandbox.sh --offline --bind "$work/bundle/stdlib" /stdlib --bind "$work/helpers" /proofs \
+			python3 -I /ours/steps.py "$helper"
+	done
+	rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib --bind "$work/helpers" /proofs \
+		python3 -I /ours/lines/make.py
+	cp "$work/helpers/"{mirtext,interpret,lines} "$work/bundle/stdlib/"
 
-: >"$work/bundle/stdlib/helpers.sha256"
-for helper in join hosted_mir mirtext interpret lines; do
-	case "$helper" in
-	join) files=(rattle/corpus/join/src/main.rt rattle/steps.py) ;;
-	hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt \
-		rattle/mirtext/src/json.rt rattle/mirtext/src/names.rt rattle/mirtext/src/print.rt rattle/steps.py) ;;
-	*)
-		mapfile -t files < <(find "rattle/$helper/src" -type f -print)
+	# Build the two hosted package tools once. They are also shipped with the bundle so
+	# a hosted plan can package a changed helper without executing an x86-only compiler.
+	rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
+		--bind "$work/helpers" /proofs bash -euo pipefail -c '
+			python3 -I /ours/hosted/make.py
+			python3 -I -c '\''import sys; sys.path.insert(0, "/ours"); import steps; steps.make_on_compiler("join", "/ours/corpus/join/src/main.rt")'\''
+		'
+
+	# Keep hosted MIR packages beside the helpers. The packer makes a writable compiler
+	# checkout and regenerates all compiler MIR it needs.
+	mkdir -p "$work/helpers/export"
+	rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
+		--bind "$work/helpers" /out --bind "$work/helpers" /tools --bind "$work/helpers/export" /export \
+		bash -euo pipefail -c '
+			python3 -I /ours/hosted/compiler.py
+		'
+	cp "$work/helpers/"*.hosted.json "$work/bundle/stdlib/"
+	cp "$work/helpers/"{hosted_mir,join} "$work/bundle/stdlib/"
+
+	: >"$work/bundle/stdlib/helpers.sha256"
+	for helper in join hosted_mir mirtext interpret lines; do
 		case "$helper" in
-		interpret) files+=(rattle/interpret.sh) ;;
-		lines) files+=(rattle/lines/make.py) ;;
+		join) files=(rattle/corpus/join/src/main.rt rattle/steps.py) ;;
+		hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt \
+			rattle/mirtext/src/json.rt rattle/mirtext/src/names.rt rattle/mirtext/src/print.rt rattle/steps.py) ;;
+		*)
+			mapfile -t files < <(find "rattle/$helper/src" -type f -print)
+			case "$helper" in
+			interpret) files+=(rattle/interpret.sh) ;;
+			lines) files+=(rattle/lines/make.py) ;;
+			esac
+			files+=(rattle/steps.py)
+			;;
 		esac
-		files+=(rattle/steps.py)
-		;;
-	esac
-	hash=$(printf '%s\n' "${files[@]}" | sort | xargs sha256sum | sha256sum)
-	hash=${hash%% *}
-	printf '%s %s\n' "$hash" "$helper" >>"$work/bundle/stdlib/helpers.sha256"
-done
+		hash=$(printf '%s\n' "${files[@]}" | sort | xargs sha256sum | sha256sum)
+		hash=${hash%% *}
+		printf '%s %s\n' "$hash" "$helper" >>"$work/bundle/stdlib/helpers.sha256"
+	done
+else
+	echo "warning: rattle compiler targets ELF machine ${compiler_machine:-unknown}, expected $expected_machine; skipping hosted helper packaging until a native compiler bundle is available" >&2
+fi
 
 # Every step starts without AnTT's cache, so nobody needs one. A file in both logics is stored once.
 # shellcheck disable=SC2016 # The inner Bash expands it.

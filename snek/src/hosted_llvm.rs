@@ -9,7 +9,7 @@ use rattle_ir::pkg;
 use snek::Digest;
 use std::fs;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -37,9 +37,16 @@ pub(crate) const fn use_hosted() -> bool {
 
 /// Checks the tools only on the path that is about to compile native code.
 pub(crate) fn check_tools() -> Result<()> {
+    check_tools_with_path(None)
+}
+
+fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
     for name in ["clang", "opt", "llc"] {
         let mut command = Command::new(name);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
         match command.arg("--version").output() {
             Ok(output) if output.status.success() => {
                 let text = String::from_utf8_lossy(&output.stdout);
@@ -177,6 +184,8 @@ impl Builder {
 mod test {
     use super::*;
 
+    const FIXTURE: &[u8] = br#"{"hosted_version":1,"program":[{"function":{"body":[{"return":["u8","0"]}],"entry":null,"generics":{"parameters":0,"terms":[]},"hint":[],"name":"fixture::main","parameters":[],"result":"u8","variables":[]}}],"shims":[]}"#;
+
     #[test]
     fn hosted_selection_keeps_x86_native_default() {
         assert_eq!(
@@ -191,5 +200,39 @@ mod test {
         assert!(
             check_tools().is_ok() || check_tools().unwrap_err().to_string().contains("LLVM 23")
         );
+    }
+
+    #[test]
+    fn an_empty_path_names_each_missing_tool() {
+        let path = tempfile::tempdir().unwrap();
+        let error = check_tools_with_path(Some(path.path()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("clang"), "{error}");
+        assert!(error.contains("opt"), "{error}");
+        assert!(error.contains("llc"), "{error}");
+        assert!(error.contains("LLVM 23"), "{error}");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[test]
+    fn builder_compiles_and_runs_a_hosted_fixture() {
+        if let Err(error) = check_tools() {
+            eprintln!("skipping hosted compilation fixture without LLVM: {error}");
+            return;
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let builder = Builder::new(cache.path().to_owned()).unwrap();
+        let executable = builder
+            .build(FIXTURE, "fixture::main", 2, true, false)
+            .unwrap();
+        let output = Command::new(executable).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn hosted_fixture_is_a_valid_package() {
+        let program = pkg::hosted(FIXTURE).unwrap();
+        assert!(program.functions.contains_key("fixture::main"));
     }
 }

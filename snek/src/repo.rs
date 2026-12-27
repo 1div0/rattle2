@@ -1043,7 +1043,7 @@ fn helper_source_hash_at(checkout: &Path, name: &str) -> Result<Digest> {
                 .strip_prefix(&root)
                 .context("helper source is outside rattle")?;
             files.push((
-                format!("rattle/{relative}").replace('\\', "/"),
+                format!("rattle/{}", relative.display()).replace('\\', "/"),
                 fs::read(path)?,
             ));
         }
