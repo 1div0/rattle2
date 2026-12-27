@@ -4,7 +4,7 @@
 | Claim | How we know |
 |---|---|
 | [`mir2llvm`](#straight-to-llvm) writes LLVM's IR without `rustc`, and its objects compute what the MIR says | **Tested**, [in detail](#straight-to-llvm) |
-| [`mir2llvm_wide`](../rattle/mir2llvm_wide) proves 128-bit integer division and conversion MIR | **Proven** by Rattle, about its MIR |
+| [`mir2llvm_wide`](../rattle/mir2llvm_wide) proves that its 128-bit integer calls never panic, always end, and divide by a nonzero divisor correctly | **Proven** by Rattle, about its MIR. What integer-to-float conversions and rounding give is only **tested** |
 | That IR, before LLVM optimizes it, means what the MIR does, for each function of ten crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [in detail](#each-function-against-its-mir) |
 | `mir2llvm` calls Rust by the shims that Rattle's compiler writes for `extern "Rust"`, and makes a large program as several modules at once | **Tested**, [as below](#a-program-that-calls-rust), on x86-64 and ARM64 Linux and ARM64 macOS |
 | With `--debug`, debuggers and crash reports show the lines of the `.rt` source in it, and the names of parameters | **Tested**, [in detail](#lines-for-a-debugger). No proof covers a line |
