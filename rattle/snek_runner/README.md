@@ -1,0 +1,39 @@
+# The runner in Rattle
+
+<!-- proven -->
+| Claim | How we know |
+|---|---|
+| `snek_runner` has no undefined behavior | **Proven** by Rattle, about its MIR, given [two axioms](snek_runner.verdict.axioms) about its C |
+| On x86-64 Linux [`snek_runner`](#the-runner-in-rattle) decides with those crates, about the files that it reads and the steps that it starts itself. It says what the Rust `snek` does of every crate here, and calls no plan that lies `proven` | **Tested**, [in detail](#the-runner-in-rattle). That it is safe is proven, given two axioms about its C |
+<!-- /proven -->
+
+On x86-64 Linux [`snek_runner`](.) decides with [the six crates](../snek_ledger/README.md#the-ledger-in-rattle) by default. Run `snek toolchain` once at setup and again when `snek` asks. Rust proves and links the bundled sources in a private checkout, even in a repository with no scripts of its own. The executable lives under `~/.cache/snek/runners/`, keyed by the sources, scripts, plan, sandbox and toolchain pins. A missing or damaged runner stops the command. Set `SNEK_RUNNER=rust` to use the bootstrap explicitly, or set `SNEK_RUNNER` to a matching runner executable to try a local build.
+
+Like the cached sandbox roots, installed runners and saved `status` answers expire after `--cache-days` without use. They sit outside the step cache’s size limit, so `snek cache prune --cache-gb 0` leaves a recently used runner available. A live run pins its runner and setup lock.
+
+**Editing the runner, one of the six crates or `sha256`.** Until their proofs close, use e.g. `SNEK_RUNNER=rust just check snek_plan --only NAME` or `SNEK_RUNNER=rust just prove snek_runner`. Otherwise even a trial starts by proving the edited runner at setup. Then unset the variable and run `just toolchain`.
+
+The Rust `snek` still reads each `snek.toml`, plans the steps, keeps the files of the cache and prints. It gives its plan to the runner, which believes none of it. The runner reads and hashes the crates, finds in their bytes which declare foreign code, checks each input of a step before the step reads it, starts each sandbox, hashes what comes out, writes and reads the receipts, and settles each claim. If the plan claims what its steps can't show, both exit with 2. Rust replays the steps and stops on a different key or standing. The runner also decides why steps ran in `prove` and `check`. A later `explain` prints those recorded reasons, even if the files have changed since.
+
+**What is proven** is all that [the plan's check](../snek_plan/README.md#the-plan-in-rattle), [the schedule](../snek_schedule/README.md#the-schedule-in-rattle) and [the standing](../snek_standing/README.md#the-standing-in-rattle) say of their arguments, and that the runner's own code has no undefined behavior. Its verdict is `conditional` on [two axioms](snek_runner.verdict.axioms) about [its C](process.c), which starts a process and waits for it.
+
+**What is only tested** is all that lies between those crates and the machine: that the runner hands them the files as they are and says what they answer, its sandbox, its receipts and that C.
+
+| [`test_runner.sh`](../test_runner.sh) | Has |
+|---|---|
+| [A planner that lies](../../snek/src/runner/test.rs) about crates that Rattle proves | It omits a file, says that only the program has it, swaps a hash, hides an `extern`, passes a trial off as a proof, or plans before an edit. The runner says `Wrong` each time, or that the step failed. A script to run outside of the sandbox that nobody asked for ends it before any step |
+| `snek status --json` of every crate here | The same bytes from both |
+| [The C](process_test.c) | Each part of both axioms that one process can try, with AddressSanitizer |
+
+`just test-runner` also runs all of [`test.sh`](../test.sh) and [`test_external.sh`](../test_external.sh) with it.
+
+| It trusts | For |
+|---|---|
+| Whoever asks | Which crates a claim is about, where they are, what each uses, and the `[foreign]` of a program. It takes these from the Rust, which reads them in each `snek.toml` |
+| The Rust `snek` | That it prints what the runner said, and [adds the condition of `[c.imports]`](../snek_standing/README.md#the-standing-in-rattle) |
+| The host | `bwrap`, `git`, what is in `/nix/store`, and the unpacked standard library, whose folder has its hash as its name. It does hash the compiler |
+| The cache | That a receipt there is of a step that ran. A hash finds damage, not a lie |
+
+**Checking the compiler.** Every proof reads all 112 MB. Setup saves seven intermediate SHA-256 states at block boundaries. [Eight workers](src/compiler.rt) hash adjacent parts in parallel, starting with the standard initial state. Each must reach the next worker's starting state and the last must reach the pinned digest. The states can be wrong only at the cost of refusing a run. Rattle proves the MIR of the [compression function](../sha256/src/lib.rt). Splitting the input, reading the file and checking the chain together are **tested**.
+
+**An unchanged `status`** can reuse the last native answer in this checkout. It uses file stamps for the compiler and cached objects, as it runs no step. It checks the plan, crates, toolchain and runner, looks up every receipt again, including misses, and compares the outputs and earlier records with those of that answer. A change asks the runner again. Rust still replays each key and checks every standing. No proof takes this shortcut.
