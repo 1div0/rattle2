@@ -280,7 +280,7 @@ So port them, in this order. "Lines" are `moq-net`'s, of code, at `e0c7a57f`, wi
 | `lite`: fills and what a track says of itself | 2,107, with the FETCH of old versions | 1 | the engine | What a track says of itself is [done](/rattle/moq_session/README.md#sessions), and the rest comes with [the ranges we ask for](/quest/m11/moq-lite-session/ranges-asked-feed.md) |
 | `lite`: datagrams | 793 | [`session_datagrams`](/rattle/session_datagrams) | [`track_datagrams`](/rattle/track_datagrams) | [Done](/rattle/moq_session/README.md#sessions), in 877 lines with [the session's part](/rattle/moq_session/src/datagrams.rt) |
 | `ietf`: one path as steps | | [`ietf_tracks`](/rattle/ietf_tracks), [`moq_ietf_session`](/rattle/moq_ietf_session) | | [Done](/rattle/moq_ietf_session/README.md#one-path-of-moq-transport), in 2,624 lines |
-| `ietf`: setup, requests and their updates | 4,071 | 3 | that path | |
+| `ietf`: setup, requests and their updates | 4,071 | [`ietf_setup`](/rattle/ietf_setup), [`ietf_requests`](/rattle/ietf_requests), [`moq_ietf_session`](/rattle/moq_ietf_session) | that path | [Implemented for SUBSCRIBE](/rattle/moq_ietf_session/README.md#requests-and-goaway). [Peer table and queue proofs](https://github.com/kixel-ai/rattle2/issues/534) remain |
 | `ietf`: namespaces | 1,696 | 1 to 2 | setup and requests | |
 | `ietf`: SUBSCRIBE and TRACK_STATUS, beyond that path | 4,855 with it | 2 | setup and requests, [`track_subscriber`](/rattle/track_subscriber) | |
 | `ietf`: PUBLISH and the list of tracks | 1,473 | 1 | namespaces | |
@@ -296,7 +296,7 @@ So port them, in this order. "Lines" are `moq-net`'s, of code, at `e0c7a57f`, wi
 - Subgroups. It sends each group as subgroup 0, whole and in order. It stops a stream with another subgroup or one whose first object isn't the group's first, and that group is lost.
 - Range filters are refused as `INVALID_FILTER`. An update may change the range, the priority and whether it is paused. It holds for the groups that start after it, and only a pause cuts those under way.
 - Tokens, what a peer may do, and its paths. `session_control` should fit, but wasn't tried.
-- GOAWAY is read and checked, and nothing follows from it.
+- After a session GOAWAY, the application can read the first redirect URI and timeout. New local subscriptions are refused and existing ones can finish. The session neither sends GOAWAY nor enforces its timeout.
 - The draft has no message for a group that won't come, so a reader waits for one until the track ends. How old a group may get, and the order of groups, could now come from [`track_subscriber`](/rattle/moq_track/README.md#tracks), which `ietf_tracks` doesn't use yet.
 - Drafts before 23.
 
