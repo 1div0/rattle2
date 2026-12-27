@@ -463,7 +463,8 @@ fn it_deletes_nothing_if_it_cannot_tell_what_a_run_uses() {
     assert!(error(&root).contains("older snek"));
     fs::write(&pins, "0123").unwrap();
     assert!(error(&root).contains("cut off"));
-    drop(run);
+    // Closing it isn't enough: a process that another test starts has a copy until it runs its program.
+    run.unlock().unwrap();
     assert_eq!(tidy(&root, NOTHING, 1).entries, 1);
 }
 
