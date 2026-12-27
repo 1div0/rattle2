@@ -318,7 +318,9 @@ fn reduced_limits() {
     let mut pair = ends(false, &fresh);
     let mut now = START;
     exchange(&mut pair, &mut now);
-    assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 0x0a));
+    exchange(&mut pair, &mut now);
+    assert!(pair.iter().all(|end| end.conn.is_confirmed()));
+    assert!(pair[0].lost().is_none());
 }
 
 // New grants must wake a blocked writer without waiting for MAX_STREAM_DATA.

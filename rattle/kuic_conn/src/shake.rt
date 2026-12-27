@@ -64,8 +64,7 @@ impl Grants {
         new.max_data >= old.max_data && new.max_bi >= old.max_bi && new.max_uni >= old.max_uni
             && new.limits.bidi_local >= old.limits.bidi_local && new.limits.bidi_remote >= old.limits.bidi_remote
             && new.limits.uni >= old.limits.uni && (!old.limits.reset_at || new.limits.reset_at)
-            && self.datagram.unwrap_or(0) >= saved.datagram.unwrap_or(0)
-            && self.max_udp_payload >= saved.max_udp_payload && self.ids >= saved.ids
+            && self.datagram.unwrap_or(0) >= saved.datagram.unwrap_or(0) && self.ids >= saved.ids
     }
 }
 
