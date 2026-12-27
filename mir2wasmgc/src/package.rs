@@ -19,7 +19,7 @@ pub fn package(sources: Vec<Source>, out: &Path) -> Result<(), String> {
         description: crate::describe::Description,
         schema: u32,
         contract: String,
-        bindings: snek_ffi::typescript::Bindings,
+        bindings: snek_ts::Bindings,
     }
     let index = serde_json::to_string(&Index {
         description,
@@ -67,7 +67,7 @@ pub fn package(sources: Vec<Source>, out: &Path) -> Result<(), String> {
         fs::write(out.join(file), &declarations).map_err(io)?;
     }
     fs::write(out.join("index.mjs"), include_str!("../web.mjs")).map_err(io)?;
-    fs::write(out.join("shared.mjs"), snek_ffi::typescript::SHARED).map_err(io)?;
+    fs::write(out.join("shared.mjs"), snek_ts::SHARED).map_err(io)?;
     Ok(())
 }
 

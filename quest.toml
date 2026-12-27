@@ -59,6 +59,7 @@ inputs = [
   "record/marks/Cargo.toml",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek/**",
 ]
 run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-ffi --example replay --example bind"
@@ -309,6 +310,7 @@ paths = [
   "record/**",
   "rust-toolchain.toml",
   "snek-ffi/*/Cargo.toml",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -336,7 +338,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
@@ -638,11 +640,12 @@ paths = [
   "rattle/*_raw/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "stand-ins/**",
 ]
 after = ["mir"]
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ffi'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi'
 
 # Every C function of four crates, called from C, C++ and Go, with AddressSanitizer. LLVM makes the libraries of proven MIR.
 [tests.snek-ffi-c]
@@ -681,6 +684,7 @@ paths = [
   "rattle/snek_standing/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -755,6 +759,7 @@ paths = [
   "rattle/snek_standing/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -862,7 +867,7 @@ paths = [
   "mir2rs/**",
   "mir2rs-rt/**",
   "mir2wasmgc/**",
-  "snek-ffi/**",
+  "snek-ts/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/boundary/mir/**",
@@ -1049,6 +1054,7 @@ paths = [
   "rattle/waits/mir/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "nix/rattle-root.nix",
   "nix/pythons.nix",
   "snek.toml",
@@ -1120,6 +1126,7 @@ paths = [
   "rattle/snek_standing/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "nix/rattle-root.nix",
   "nix/hermes.nix",
   "snek.toml",
@@ -1195,6 +1202,7 @@ paths = [
   "record/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
