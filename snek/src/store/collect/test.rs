@@ -464,6 +464,8 @@ fn it_only_deletes_what_is_from_snek() {
     assert!(ours.iter().all(|it| it.exists()));
 }
 
+// Only Linux installs the native runner. Backdating its directory this way requires Unix.
+#[cfg(unix)]
 #[test]
 fn native_tools_expire_by_age_unless_pinned() {
     let root = TempDir::new().unwrap();

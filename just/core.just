@@ -18,7 +18,9 @@ check-changed: toolchain
 # Find lemmas, specs and contracts of the pinned Rattle's libraries whose names have all these words, each with the line that imports it.
 [group('core')]
 [positional-arguments]
-lookup +words: toolchain
+lookup +words:
+    # Looking up lemmas must still work while the runner's own proofs are open.
+    SNEK_RUNNER=rust quest gate rattle/snek.sh toolchain
     rattle/snek.sh lookup "$@"
 
 # Prove crates of Rattle, by name or folder. A program's MIR goes to .tmp/proofs/NAME.mir.
@@ -31,7 +33,7 @@ prove +arguments: toolchain
 prove-changed: toolchain
     @crates=$(just/changed.sh crates); if [ -n "$crates" ]; then quest gate rattle/snek.sh prove $crates; else echo "no crate changed"; fi
 
-# Say which crates are proven, tested, only tried or stale, without running a proof.
+# After toolchain setup (which may prove the runner), report crate status without running their proofs.
 [group('core')]
 status *arguments: toolchain
     rattle/snek.sh status {{ arguments }}
