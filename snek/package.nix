@@ -61,6 +61,8 @@ in
         ../rattle/interpret.sh
         ../rattle/lines
         ../rattle/mirtext
+        ../rattle/napi_raw
+        ../rattle/napi_values
         ../rattle/print.sh
         ../rattle/record
         ../rattle/sha256
@@ -76,6 +78,7 @@ in
         ../rattle/steps.py
         ../snek
         ../snek-ffi
+        ../snek-ts
         ../snek.toml
       ];
     };

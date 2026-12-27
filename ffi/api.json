@@ -1,4 +1,4 @@
-{"library":"rattle2_moq","rules":2,"api":{
+{"library":"rattle2_moq","rules":3,"api":{
 "crates":[
   "moq_wire",
   "slab",

@@ -1,0 +1,197 @@
+//! Numbers, `boolean`, `null`, and bytes.
+
+use crate::error::{garbled, unexpected, unfit};
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use crate::raw::{self, Env, Js, Raised};
+
+#[inline]
+pub fn is_null(env: &Env<'_>, js: &Js) -> bool {
+    raw::kind(env, js) == raw::NULL
+}
+
+#[inline]
+pub fn give_unit<'s>(env: &Env<'s>, _value: ()) -> Result<&'s Js, Raised> {
+    raw::null(env)
+}
+
+pub fn take_unit(env: &Env<'_>, js: &Js, at: &str) -> Result<(), Raised> {
+    if is_null(env, js) { Ok(()) } else { Err(unexpected(env, at, "null", js)) }
+}
+
+#[inline]
+pub fn give_bool<'s>(env: &Env<'s>, value: bool) -> Result<&'s Js, Raised> {
+    raw::boolean(env, value)
+}
+
+pub fn take_bool(env: &Env<'_>, js: &Js, at: &str) -> Result<bool, Raised> {
+    if raw::kind(env, js) == raw::BOOLEAN {
+        Ok(raw::get_boolean(env, js))
+    } else {
+        Err(unexpected(env, at, "a boolean", js))
+    }
+}
+
+/// A whole number of at most 32 bits, or none for any other that is no more than a number.
+fn whole(env: &Env<'_>, js: &Js, at: &str) -> Result<Option<i64>, Raised> {
+    if raw::kind(env, js) != raw::NUMBER {
+        return Err(unexpected(env, at, "a number", js));
+    }
+    let number = raw::get_integer(env, js);
+    if number < -0x8000_0000 || number > 0xffff_ffff {
+        return Ok(None);
+    }
+    // Node-API dropped a fraction, and has 0 for a NaN.
+    let again = MaybeNan::<f64>::new(number as f64);
+    Ok(if again == raw::get_number(env, js) { Some(number) } else { None })
+}
+
+macro_rules! small {
+    ($($T:ident $take:ident $give:ident;)*) => {$(
+        pub fn $take(env: &Env<'_>, js: &Js, at: &str) -> Result<$T, Raised> {
+            let fits = match whole(env, js, at)? {
+                None => None,
+                Some(it) => <$T>::try_from(it).ok(),
+            };
+            match fits {
+                Some(it) => Ok(it),
+                None => Err(unfit(env, at, stringify!($T))),
+            }
+        }
+
+        #[inline]
+        pub fn $give<'s>(env: &Env<'s>, value: $T) -> Result<&'s Js, Raised> {
+            raw::number(env, MaybeNan::<f64>::new(value as f64))
+        }
+    )*};
+}
+
+small! {
+    u8 take_u8 give_u8;
+    u16 take_u16 give_u16;
+    u32 take_u32 give_u32;
+    i8 take_i8 give_i8;
+    i16 take_i16 give_i16;
+    i32 take_i32 give_i32;
+}
+
+/// The size and the sign of a `bigint` of at most 128 bits.
+fn big(env: &Env<'_>, js: &Js, at: &str) -> Result<Option<(bool, u128)>, Raised> {
+    if raw::kind(env, js) != raw::BIGINT {
+        return Err(unexpected(env, at, "a bigint", js));
+    }
+    let words = raw::get_bigint(env, js);
+    let is_negative = words.is_negative != 0;
+    Ok(match words.count {
+        0 => Some((false, 0)),
+        1 => Some((is_negative, words.low as u128)),
+        2 => Some((is_negative, (words.high as u128) << 64 | words.low as u128)),
+        _ => None,
+    })
+}
+
+pub fn take_u128(env: &Env<'_>, js: &Js, at: &str) -> Result<u128, Raised> {
+    match big(env, js, at)? {
+        Some((false, it)) => Ok(it),
+        // Some engines may keep the sign of a zero.
+        Some((true, 0)) => Ok(0),
+        _ => Err(unfit(env, at, "u128")),
+    }
+}
+
+pub fn take_i128(env: &Env<'_>, js: &Js, at: &str) -> Result<i128, Raised> {
+    match big(env, js, at)? {
+        Some((false, it)) if it <= 0x7fff_ffff_ffff_ffff_ffff_ffff_ffff_ffff => Ok(it.cast_signed()),
+        Some((true, 0)) => Ok(0),
+        // The lowest number has no positive one. `!(it - 1)` is `-it` in two's complement.
+        Some((true, it)) if it <= 0x8000_0000_0000_0000_0000_0000_0000_0000 => Ok((!(it - 1)).cast_signed()),
+        _ => Err(unfit(env, at, "i128")),
+    }
+}
+
+pub fn give_u128<'s>(env: &Env<'s>, value: u128) -> Result<&'s Js, Raised> {
+    raw::bigint(env, false, (value & 0xffff_ffff_ffff_ffff) as u64, (value >> 64) as u64)
+}
+
+pub fn give_i128<'s>(env: &Env<'s>, value: i128) -> Result<&'s Js, Raised> {
+    let size = value.unsigned_abs();
+    raw::bigint(env, value < 0, (size & 0xffff_ffff_ffff_ffff) as u64, (size >> 64) as u64)
+}
+
+macro_rules! large {
+    ($($T:ident $take:ident $give:ident $Wide:ident $all:ident;)*) => {$(
+        pub fn $take(env: &Env<'_>, js: &Js, at: &str) -> Result<$T, Raised> {
+            let fits = match big(env, js, at)? {
+                None => None,
+                Some((false, it)) => <$T>::try_from(it).ok(),
+                Some((true, it)) if it <= 0x8000_0000_0000_0000 => <$T>::try_from(-(it as i128)).ok(),
+                _ => None,
+            };
+            match fits {
+                Some(it) => Ok(it),
+                None => Err(unfit(env, at, stringify!($T))),
+            }
+        }
+
+        #[inline]
+        pub fn $give<'s>(env: &Env<'s>, value: $T) -> Result<&'s Js, Raised> {
+            $all(env, value as $Wide)
+        }
+    )*};
+}
+
+large! {
+    u64 take_u64 give_u64 u128 give_u128;
+    usize take_usize give_usize u128 give_u128;
+    i64 take_i64 give_i64 i128 give_i128;
+    isize take_isize give_isize i128 give_i128;
+}
+
+/// JavaScript's number has 64 bits. A NaN is one too.
+pub fn take_f64(env: &Env<'_>, js: &Js, at: &str) -> Result<MaybeNan<f64>, Raised> {
+    if raw::kind(env, js) == raw::NUMBER {
+        Ok(raw::get_number(env, js))
+    } else {
+        Err(unexpected(env, at, "a number", js))
+    }
+}
+
+#[inline]
+pub fn give_f64<'s>(env: &Env<'s>, value: MaybeNan<f64>) -> Result<&'s Js, Raised> {
+    raw::number(env, value)
+}
+
+/// One that an `f32` hasn't is refused, as only the caller knows how to round it: `Math.fround` does.
+pub fn take_f32(env: &Env<'_>, js: &Js, at: &str) -> Result<MaybeNan<f32>, Raised> {
+    let wide = take_f64(env, js, at)?;
+    let value: MaybeNan<f32> = wide.cast();
+    let again: MaybeNan<f64> = value.cast();
+    if again == wide || wide.is_nan() { Ok(value) } else { Err(unfit(env, at, "f32")) }
+}
+
+#[inline]
+pub fn give_f32<'s>(env: &Env<'s>, value: MaybeNan<f32>) -> Result<&'s Js, Raised> {
+    raw::number(env, value.cast())
+}
+
+/// The bytes of a `Uint8Array`, where they lie. While Rattle has them, no code of JavaScript's runs.
+pub fn bytes<'b, 's>(env: &'b Env<'s>, js: &'s Js, at: &str) -> Result<&'b [u8], Raised> {
+    match raw::bytes(env, js) {
+        Some(it) => Ok(it),
+        None => Err(unexpected(env, at, "a Uint8Array that no other thread shares", js)),
+    }
+}
+
+/// The same as text, which looks at all of it.
+pub fn text<'b, 's>(env: &'b Env<'s>, js: &'s Js, at: &str) -> Result<&'b str, Raised> {
+    match std::str::from_utf8(bytes(env, js, at)?) {
+        Ok(it) => Ok(it),
+        Err(_) => Err(garbled(env, at)),
+    }
+}
+
+/// A `Uint8Array` with a copy.
+#[inline]
+pub fn give_bytes<'s>(env: &Env<'s>, bytes: &[u8]) -> Result<&'s Js, Raised> {
+    raw::copied(env, bytes)
+}
