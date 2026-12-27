@@ -20,7 +20,11 @@ impl World {
     fn new() -> Self {
         let it = World {
             // Match the physical paths that child processes see through macOS's /tmp symlink.
+            #[cfg(unix)]
             folder: TempDir::new_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap(),
+            // Git for Windows rejects verbatim paths as command arguments.
+            #[cfg(not(unix))]
+            folder: TempDir::new().unwrap(),
         };
         for name in ["codecs", "base"] {
             let work = it.path(name);
@@ -73,7 +77,7 @@ impl World {
         ] {
             write(&root.join(path), text.as_bytes()).unwrap();
         }
-        Repo::at(root).unwrap()
+        Repo::at(fs::canonicalize(root).unwrap()).unwrap()
     }
 
     fn config(&self) -> Vec<String> {
