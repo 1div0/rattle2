@@ -27,6 +27,10 @@ toml = { workspace = true }
 name = "translate"
 path = "tests/translate.rs"
 
+[[test]]
+name = "units"
+path = "tests/units.rs"
+
 # It needs LLVM, which `just llvm` has.
 [[example]]
 name = "check"
