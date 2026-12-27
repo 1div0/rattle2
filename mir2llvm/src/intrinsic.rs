@@ -111,6 +111,27 @@ impl Body<'_, '_> {
                 let result = self.code.widening(*it, a, b, more)?;
                 return self.pair(&named, result);
             }
+            (Intrinsic::WideningCarrylessMul, [a, b], [it, ..])
+                if is_integer(it) && it.lanes.is_none() && found[0] == found[1] =>
+            {
+                let &[pair] = named.as_slice() else {
+                    return Err(wrong());
+                };
+                if !self.emitter.is_struct(pair)? {
+                    return Err(wrong());
+                }
+                let parts = self.emitter.parts(pair, 0)?;
+                let (low, _) = parts.get(0).ok_or_else(wrong)?;
+                let types = self.emitter.types;
+                if !types.get(low).is_unsigned_of(types.get(found[0]))
+                    || parts.get(1).map(|it| it.0) != Some(found[0])
+                    || parts.len() != 2
+                {
+                    return Err(wrong());
+                }
+                let result = self.code.carryless(*it, a, b, true);
+                return self.pair(&named, result);
+            }
             (
                 Intrinsic::FunnelShl | Intrinsic::FunnelShr,
                 [high, low, amount],
@@ -121,7 +142,7 @@ impl Body<'_, '_> {
                 (value, found[0])
             }
             // Only a hint.
-            (Intrinsic::Prefetch, [_], _) => return nothing,
+            (Intrinsic::Prefetch, [_], [POINTER]) => return nothing,
             (Intrinsic::SpinLoop, [], _) => {
                 let hint = match self.code.options.target.is_arm() {
                     true => "llvm.aarch64.isb(i32 15)",

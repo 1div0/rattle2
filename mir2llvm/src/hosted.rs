@@ -17,13 +17,9 @@ pub fn translate(program: &Program, main: &str, options: &Options) -> Result<Mod
     if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
         return Err(format!("no hosted runtime for {}", options.target.name()));
     }
-    options.check()?;
-    emit::emit(
-        Types::new(program),
-        &Request::default(),
-        options,
-        Some(main),
-    )
+    let request = Request::default();
+    let options = crate::check(&request, options)?;
+    emit::emit(Types::new(program), &request, &options, Some(main))
 }
 
 // The scalar operands of the pinned library's raw Linux calls. The trailing path sizes belong to Rattle's contracts.
