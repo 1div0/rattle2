@@ -62,11 +62,14 @@ fn shrink(real: Run, port: Run, mut script: Vec<u8>) -> Vec<u8> {
 pub fn fuzz(scripts: &[Script], count: u64, longest: usize) {
     let threads = 2;
     std::thread::scope(|scope| {
+        let mut workers = Vec::new();
         for (index, (name, real, port)) in scripts.iter().copied().enumerate() {
+            let mut parts = Vec::new();
             for part in 0..threads {
-                scope.spawn(move || {
+                parts.push(scope.spawn(move || {
                     let mut random = Pcg64Mcg::seed_from_u64(index as u64 * 100 + part);
-                    for _ in 0..count / threads {
+                    let mut ran = 0_u64;
+                    for _ in 0..count / threads + u64::from(part < count % threads) {
                         let mut script = vec![0; random.random_range(0..longest)];
                         random.fill_bytes(&mut script);
                         if fails(real, port, &script) {
@@ -81,15 +84,19 @@ pub fn fuzz(scripts: &[Script], count: u64, longest: usize) {
                                 port.len()
                             );
                         }
+                        ran += 1;
                     }
-                });
+                    ran
+                }));
             }
+            workers.push((name, parts));
+        }
+        for (name, parts) in workers {
+            let ran: u64 = parts.into_iter().map(|part| part.join().unwrap()).sum();
+            assert_eq!(ran, count, "{name}");
+            println!("scripts: the same answers to {ran} of {name}");
         }
     });
-    println!(
-        "scripts: the same answers to {count} of each of {:?}",
-        scripts.iter().map(|it| it.0).collect::<Vec<_>>()
-    );
 }
 
 /// Does what the words say, if they name one of these scripts: `again NAME BYTES` compares it once more with the bytes that

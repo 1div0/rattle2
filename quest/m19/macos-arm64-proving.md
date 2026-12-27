@@ -4,7 +4,7 @@
 
 Build native `aarch64-apple-darwin` executables for full `compiler/cli/rattle` (209 crates via `mir2llvm` + `libantt_static.a` with Mach-O `LC_UUID`), `mirtext`, `interpret`, and `lines` on `mini`, produce and upload the pre-compiled `aarch64-darwin` `stdlib-<sha>.tar.zst` bundle (including prebuilt `mirtext`, `interpret`, and `lines`) to `https://mir.moq.dev`, pin it in [`snek.toml`](/snek.toml), update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes, and enable native `snek prove` / `check` / `mir --upload` / `just ci` on Apple Silicon Macs with zero Nix, zero `bwrap`, and zero local LLVM tools needed for proving — verified by self-hosting and byte-for-byte MIR parity against Linux.
 
-Non-goals: `x86_64-darwin` proving, Windows proving, macOS `sandbox-exec` Seatbelt isolation (replaced by staged per-step temp directories + cleared env per [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md)), or cutting the `snek-v0.3.0` GitHub Release tag (owned by [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)).
+Non-goals: `x86_64-darwin` proving, Windows proving, macOS `sandbox-exec` Seatbelt isolation (replaced by staged per-step temp directories + cleared env per the bwrap-free staged runner), or cutting the `snek-v0.3.0` GitHub Release tag (owned by [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)).
 
 ## Plan
 
@@ -15,7 +15,7 @@ Implementation steps:
 
 - **macOS ARM64 compiler & `stdlib` build pipeline (reusing `rattle/bootstrap-arm64.sh` / unified `mir2llvm` builder):**
   - Build `libantt_static.a` for `aarch64-apple-darwin` via `kixel-ai/rattle`'s `rattle/bootstrap/build-static.sh` (using stable `rustc` on `mini` and Mach-O `LC_UUID` from [`kixel-ai/rattle#7`](https://github.com/kixel-ai/rattle/issues/7)).
-  - Compile the 209-crate `compiler/cli/rattle` MIR via `mir2llvm` parallel CGUs + Darwin `hosted.c` (`mir2llvm-darwin-hosted-runtime.md`), link with Apple `ld` / `lld` (preserving automatic `LC_UUID`), and build `mirtext`, `interpret`, and `lines` via the same path.
+  - Compile the 209-crate `compiler/cli/rattle` MIR via [`mir2llvm/examples/hosted.rs`](/mir2llvm/examples/hosted.rs) and the Darwin hosted runtime, then link it with Apple `ld` / `lld`; compile and link `mirtext`, `interpret`, and `lines` through the same hosted path.
   - Add a macOS staged (non-`bwrap`) execution path to [`rattle/stdlib.sh`](/rattle/stdlib.sh) and accept a configurable/relative `STDLIB` path in [`rattle/steps.py`](/rattle/steps.py) (defaulting to `/stdlib` under Linux `bwrap` so Linux `stdlib.sh` stays intact) so `rattle/stdlib.sh` runs natively on `mini` without trying to write to `/stdlib`. Check `checked_logic` + `checked_linux_logic` and prove `core..std`, package `rattle`, `mirtext`, `interpret`, `lines`, and `helpers.sha256` (matching `snek-multi-arch-proving.md`) inside the deterministic `aarch64-darwin` `stdlib-<sha>.tar.zst` bundle, and upload it to `https://mir.moq.dev`.
 - **Wire `aarch64-darwin` into [`snek`](/snek), [`snek.toml`](/snek.toml), [`quest.toml`](/quest.toml), and [`.github/workflows/release.yml`](/.github/workflows/release.yml):**
   - Add the `aarch64-darwin` `(compiler, stdlib)` SHA-256 entry to `[rattle]` in [`snek.toml`](/snek.toml) (matching the current `rattle.commit`) and refresh committed `mir/sources.sha256` (which lists all pinned `(arch-os, compiler, stdlib)` entries sorted so `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` emit byte-identical `sources.sha256`).
@@ -31,9 +31,7 @@ Implementation steps:
 
 ## Required
 
-- [Add Darwin (macOS) hosted runtime support to `mir2llvm`](/quest/m19/mir2llvm-darwin-hosted-runtime.md)
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
-- [Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
 - [Use `mir2llvm` as universal non-x86-64 hosted executable backend in `snek`](/quest/m19/snek-llvm-hosted-fallback.md)
 
 ## Waiting

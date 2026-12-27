@@ -29,9 +29,59 @@ ghost { from Rattle.kuic_timing.specs use rank };
 /// The TLS alert of a message that lacks the transport parameters (RFC 9001, section 8.2).
 const MISSING_EXTENSION: u8 = 0x6d;
 
+/// Only reusable limits, never the old connection's IDs, tokens, ACK
+/// parameters or path settings (RFC 9000 section 7.4.1, RFC 9221 section 3).
+#[derive(Copy, Clone)]
+pub(crate) struct Grants {
+    streams: Params,
+    pub(crate) datagram: Option<u64>,
+    pub(crate) max_udp_payload: u16,
+    ids: u64,
+}
+
+impl Grants {
+    fn new(params: &TransportParameters) -> Grants {
+        let limits = Limits {
+            bidi_local: params.initial_max_stream_data_bidi_local().into_inner(),
+            bidi_remote: params.initial_max_stream_data_bidi_remote().into_inner(),
+            uni: params.initial_max_stream_data_uni().into_inner(),
+            reset_at: params.reset_stream_at(),
+        };
+        let streams = Params {
+            limits,
+            max_data: params.initial_max_data().into_inner(),
+            max_bi: params.initial_max_streams_bidi().into_inner(),
+            max_uni: params.initial_max_streams_uni().into_inner(),
+        };
+        let datagram = params.max_datagram_frame_size().map(|it| it.into_inner());
+        let max_udp_payload = u16::try_from(params.max_udp_payload_size().into_inner()).unwrap_or(u16::MAX);
+        Grants { streams, datagram, max_udp_payload, ids: params.active_connection_id_limit().into_inner() }
+    }
+
+    fn covers(&self, saved: &Grants) -> bool {
+        let old = saved.streams;
+        let new = self.streams;
+        new.max_data >= old.max_data && new.max_bi >= old.max_bi && new.max_uni >= old.max_uni
+            && new.limits.bidi_local >= old.limits.bidi_local && new.limits.bidi_remote >= old.limits.bidi_remote
+            && new.limits.uni >= old.limits.uni && (!old.limits.reset_at || new.limits.reset_at)
+            && self.datagram.unwrap_or(0) >= saved.datagram.unwrap_or(0) && self.ids >= saved.ids
+    }
+}
+
 impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop, N: Session<H, S, O> + Drop, R: Random + Drop, T: Tokens + Drop, F: Controllers<C> + Drop>
     Connection<C, H, S, O, N, R, T, F>
 {
+    /// Only clients can send early. No valid remembered parameters means no grant.
+    pub(crate) fn resume(&mut self) {
+        let Ok(Some(params)) = self.session.params() else { return };
+        if self.core.start_zero_rtt(&mut self.session) {
+            let grants = Grants::new(&params);
+            self.core.limit_mtu(grants.max_udp_payload);
+            self.parts.streams.set_params(grants.streams);
+            self.names.remembered = Some(grants);
+        }
+    }
+
     /// Queues what TLS says next, and installs the keys that it gives.
     pub(crate) fn write_crypto(&mut self) -> Result<(), TransportError>
         ensures lasts { core_specs.Continues self.old.core self.new.core }
@@ -86,6 +136,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             return Err(Lost::VersionMismatch);
         }
         let Some(it) = retry(&asked, &plain.header, plain.bytes, plain.header_len, &self.session) else { return Ok(()) };
+        if self.names.remembered.is_some() {
+            self.core.resend_early(now, &mut self.parts.packets, &mut self.parts.streams, &self.parts.frequency);
+        }
         self.names.ids.retry = Some(it.src_cid);
         self.names.ids.source = it.src_cid;
         self.names.token = it.token;
@@ -126,13 +179,18 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let is_client = self.is_client();
         if !is_client && before == SpaceId::Initial && self.core.highest() != SpaceId::Initial {
             // The client's first message has all that it says of itself.
-            self.take_params()?;
+            self.take_params(now)?;
+            // A server provider releases its single early read key only
+            // after authenticating the ticket and accepting early data.
+            if self.names.receives_early && self.session.early_data_accepted() == Some(true) && !self.core.start_zero_rtt(&mut self.session) {
+                return Err(TransportError::new(Code::INTERNAL_ERROR, "missing accepted 0-RTT keys"));
+            }
         }
         if space != SpaceId::Handshake || self.session.is_handshaking() {
             return Ok(());
         }
         if is_client {
-            self.take_params()?;
+            self.take_params(now)?;
         } else {
             self.parts.packets.data.pending.handshake_done = true;
             self.confirm(now);
@@ -183,7 +241,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
     }
 
     /// Takes what the peer says of itself.
-    fn take_params(&mut self) -> Result<(), TransportError>
+    fn take_params(&mut self, now: Instant) -> Result<(), TransportError>
         ensures lasts { core_specs.Continues self.old.core self.new.core }
         ensures retry { self.new.names.ids.retry ≡ self.old.names.ids.retry }
     {
@@ -199,7 +257,20 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         if self.parts.config.max_paths.is_some() && params.initial_max_path_id().is_some() && is_unnamed {
             return Err(TransportError::new(Code::PROTOCOL_VIOLATION, "initial_max_path_id with an empty connection ID"));
         }
+        let grants = Grants::new(&params);
         self.set_params(&params);
+        if let Some(saved) = self.names.remembered.take() {
+            let accepted = self.session.early_data_accepted().unwrap_or(false);
+            self.core.settle_zero_rtt(now, accepted, &mut self.parts.packets, &mut self.parts.streams, &self.parts.frequency);
+            if accepted && !grants.covers(&saved) {
+                return Err(TransportError::new(Code::PROTOCOL_VIOLATION, "reduced 0-RTT limits"));
+            }
+            let datagram = if accepted { self.max_datagram() } else { None };
+            if !self.parts.streams.replace_ticket(grants.streams, datagram, &mut self.parts.packets.data.pending) {
+                return Err(TransportError::new(Code::FLOW_CONTROL_ERROR, "early writes exceed fresh limits"));
+            }
+        }
+        self.parts.streams.set_params(grants.streams);
         // The peer may use more of our IDs by now.
         if let Some(peer) = &self.names.peer {
             let most = peer.most_ids as u16;
@@ -213,18 +284,6 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         ensures retry { self.new.names.ids.retry ≡ self.old.names.ids.retry }
     {
         let peer = Peer::new(params);
-        let limits = Limits {
-            bidi_local: params.initial_max_stream_data_bidi_local().into_inner(),
-            bidi_remote: params.initial_max_stream_data_bidi_remote().into_inner(),
-            uni: params.initial_max_stream_data_uni().into_inner(),
-            reset_at: params.reset_stream_at(),
-        };
-        self.parts.streams.set_params(Params {
-            limits,
-            max_data: params.initial_max_data().into_inner(),
-            max_bi: params.initial_max_streams_bidi().into_inner(),
-            max_uni: params.initial_max_streams_uni().into_inner(),
-        });
         let ours = match self.parts.config.max_idle_timeout() {
             Some(it) => it.into_inner(),
             None => 0,

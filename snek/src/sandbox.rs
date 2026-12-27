@@ -1,210 +1,117 @@
-//! Runs a step in a sandbox that has its inputs, can't write to them, and gives its outputs back through a pipe.
-
-use crate::cores::Cores;
-use crate::repo::Pins;
-use crate::store::{Hashing, Store, copy, unless};
-use crate::toolchain;
-use anyhow::{Context, Result, ensure};
-use snek::Digest;
-use snek::frame::{Frames, Next};
-use snek::plan::{Kind, Step};
-use snek::session::{Outputs, Resolved};
-use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use tempfile::NamedTempFile;
-
+//! The pinned compiler and the programs we execute are trusted. A fresh directory
+//! catches accidental relative reads and keeps writes away from the shared store.
+use crate::{
+    cores::Cores,
+    repo::Pins,
+    store::{Hashing, Store, copy},
+};
+use anyhow::{Context, Result, bail, ensure};
+use snek::{
+    Digest,
+    plan::{Kind, Step},
+    session::{Outputs, Resolved},
+};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Component, Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+};
+use tempfile::{NamedTempFile, TempDir};
+mod interpret;
+mod marks;
+mod print;
+pub mod process;
+mod run;
 #[cfg(test)]
 mod test;
+mod tool;
+pub(crate) mod worker;
 
-const SCRIPT: &str = include_str!("../../rattle/snek_runner/src/step.sh");
-/// Far more than any header takes.
-const LONGEST_HEADER: u64 = 1 << 16;
-/// Where a step that asks for it sees the pinned Rattle's repository.
-const CHECKOUT: &str = "/rattle";
-/// Where a trial sees what an earlier one kept.
-const KEPT: &str = "/kept.tar";
+const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
+const CODE: &str = concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST"));
 
-pub struct Sandbox {
-    bwrap: PathBuf,
-    sealed: Sealed,
-    checkout: PathBuf,
-    /// Where all of that is on this host, in the order in which `rattle/snek_runner/src/seal.rt` reads it.
-    places: Vec<OsString>,
-    /// What the steps that run the interpreter share.
-    cores: Cores,
-}
-
-/// What every step sees besides its own inputs. Each word for `bwrap` comes with what the key has in its place, so nothing
-/// can be shown to a step that its key leaves out. What only starts a sandbox is in no key.
-struct Sealed {
-    words: Vec<OsString>,
-    keyed: Vec<Vec<u8>>,
-}
-
-/// The files of this host that every step sees.
-struct Shown<'a> {
-    /// Where the `/usr` of each is, in Nix's store, whose paths change with what is in them.
-    root: &'a str,
-    /// The folder in Nix's store with the root's loader.
-    glibc: &'a str,
-    /// The loader's cache, with its hash.
-    libraries: (PathBuf, Digest),
-    passwd: (PathBuf, Digest),
-    hosts: (PathBuf, Digest),
-    /// The proven standard library, with its pinned hash.
-    stdlib: (&'a Path, &'a str),
-}
-
-impl Sealed {
-    /// No network, an empty home and an empty /proofs. The output of a step has to leave through a pipe.
-    fn new(shown: &Shown) -> Self {
-        let mut it = Sealed {
-            words: Vec::new(),
-            keyed: Vec::new(),
-        };
-        for space in ["user", "ipc", "pid", "uts", "cgroup-try", "net"] {
-            it.say(&[&format!("--unshare-{space}")]);
-        }
-        it.say(&["--new-session", "--clearenv", "--chdir", "/"]);
-        for (name, value) in [
-            ("PATH", "/usr/bin"),
-            ("HOME", "/home/build"),
-            ("USER", "build"),
-            ("LANG", "C.UTF-8"),
-            ("TERM", "dumb"),
-            // `rattle/steps.py` reads it. The step's own key has the commit.
-            ("RATTLE_COMMIT", ""),
-        ] {
-            it.say(&["--setenv", name, value]);
-        }
-        let Shown { root, glibc, .. } = shown;
-        it.say(&["--ro-bind", "/nix/store", "/nix/store"]);
-        // The loader looks up libraries only in a cache beside its own files.
-        it.say(&["--tmpfs", &format!("{glibc}/etc")]);
-        it.show(&shown.libraries, &format!("{glibc}/etc/ld.so.cache"));
-        it.say(&["--ro-bind", &format!("{root}/usr"), "/usr"]);
-        for folder in ["bin", "lib", "lib64"] {
-            it.say(&["--symlink", &format!("usr/{folder}"), &format!("/{folder}")]);
-        }
-        it.show(&shown.passwd, "/etc/passwd");
-        it.show(&shown.hosts, "/etc/hosts");
-        it.say(&["--proc", "/proc", "--dev", "/dev"]);
-        for folder in ["/tmp", "/home/build", "/proofs"] {
-            it.say(&["--tmpfs", folder]);
-        }
-        it.bind(shown.stdlib.0, shown.stdlib.1.as_bytes(), "/stdlib");
-        it
-    }
-
-    /// Words that are the same on every host, or that name what they show.
-    fn say(&mut self, words: &[&str]) {
-        self.words.extend(words.iter().map(OsString::from));
-        self.keyed
-            .extend(words.iter().map(|it| it.as_bytes().to_vec()));
-    }
-
-    /// Shows what is at a path of this host, for which the key has `keyed`.
-    fn bind(&mut self, from: &Path, keyed: &[u8], to: &str) {
-        self.say(&["--ro-bind"]);
-        self.words.push(from.into());
-        self.keyed.push(keyed.to_vec());
-        self.say(&[to]);
-    }
-
-    fn show(&mut self, (file, digest): &(PathBuf, Digest), to: &str) {
-        self.bind(file, digest.as_bytes(), to);
-    }
-
-    /// The rest is the same for every step: where `run` puts what only some have, and what it starts.
-    fn digest(&self, script: &str) -> Digest {
-        let rest = [CHECKOUT, KEPT].into_iter().chain(runner(script));
-        let sealed = self.keyed.iter().map(Vec::as_slice);
-        Digest::of_parts(sealed.chain(rest.map(str::as_bytes)))
-    }
-}
-
-/// What a command did.
 pub struct Done {
     pub status: u8,
     pub outputs: Outputs,
-    /// All that it printed.
     pub text: String,
-    /// AnTT's cache, as an archive that only a sandbox opens.
     pub kept: Option<NamedTempFile>,
 }
-
-/// What starts in each sandbox, before the step's own words.
-fn runner(script: &str) -> [&str; 5] {
-    ["--", "bash", "-c", script, "snek"]
+pub struct Sandbox {
+    sealed: Sealed,
+    places: Vec<OsString>,
+    cores: Cores,
+}
+struct Sealed {
+    stdlib: PathBuf,
+    checkout: PathBuf,
+    commit: String,
+    work_root: PathBuf,
+    code: &'static str,
+}
+impl Sealed {
+    fn digest(&self) -> Digest {
+        Digest::of_parts([
+            LAYOUT.as_bytes(),
+            self.commit.as_bytes(),
+            self.code.as_bytes(),
+        ])
+    }
 }
 
 impl Sandbox {
-    /// `caches` is the folder with those of `rattle/sandbox.sh`, which shares the loader's cache with this.
-    pub fn new(caches: &Path, pins: &Pins, store: &Store) -> Result<Self> {
-        let bwrap = bwrap();
-        let root = root(caches, store)?;
-        let loader = Path::new(&root).join("usr/lib64/ld-linux-x86-64.so.2");
-        let loader = fs::canonicalize(&loader)
-            .with_context(|| format!("can't find {}", loader.display()))?;
-        let glibc = loader.ancestors().nth(2).and_then(Path::to_str);
-        let name = Path::new(&root).file_name().and_then(OsStr::to_str);
-        let (glibc, name) = glibc.zip(name).context("the root isn't in Nix's store")?;
-        let libraries = caches.join(format!("rattle2/roots/{name}.ld.so.cache"));
-        let libraries = published(&libraries, || find_libraries(&bwrap, &root))?;
-        let (user, group) = user()?;
-        // The steps see this run's own copies, which nothing replaces after they were hashed.
-        let own = |bytes: &[u8]| {
-            let digest = store.add_bytes(bytes)?;
-            Ok::<_, anyhow::Error>((store.file(digest)?, digest))
-        };
-        let shown = Shown {
-            root: &root,
-            glibc,
-            libraries: own(&libraries)?,
-            passwd: own(format!("build:x:{user}:{group}::/home/build:/bin/bash\n").as_bytes())?,
-            hosts: own(b"127.0.0.1 localhost\n")?,
-            stdlib: (&pins.stdlib, &pins.stdlib_hash),
-        };
-        let places: [&OsStr; 10] = [
-            bwrap.as_ref(),
-            root.as_ref(),
-            glibc.as_ref(),
-            shown.libraries.0.as_ref(),
-            shown.passwd.0.as_ref(),
-            shown.hosts.0.as_ref(),
-            pins.stdlib.as_ref(),
-            pins.stdlib_hash.as_ref(),
-            pins.checkout.as_ref(),
-            pins.commit.as_ref(),
-        ];
-        Ok(Sandbox {
-            places: places.map(OsStr::to_owned).into(),
-            sealed: Sealed::new(&shown),
-            bwrap,
+    pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
+        let work_root = caches.join("rattle2/snek");
+        fs::create_dir_all(&work_root)?;
+        sweep_stale(&work_root)?;
+        let sealed = Sealed {
+            stdlib: pins.stdlib.clone(),
             checkout: pins.checkout.clone(),
+            commit: pins.commit.clone(),
+            work_root,
+            code: if crate::scale() {
+                "scale stub (no proof)"
+            } else {
+                CODE
+            },
+        };
+        for folder in [&sealed.stdlib, &sealed.checkout] {
+            ensure!(folder.is_dir(), "missing {}", folder.display());
+            freeze(folder)?;
+        }
+        let worker = std::env::current_exe()?;
+        // Unit tests run inside libtest, which has no __step entry point.
+        #[cfg(test)]
+        let worker = std::env::var_os("SNEK_WORKER")
+            .map(PathBuf::from)
+            .unwrap_or(worker);
+        let places = vec![
+            pins.stdlib.clone().into(),
+            pins.stdlib_hash.clone().into(),
+            pins.checkout.clone().into(),
+            pins.commit.clone().into(),
+            sealed.code.into(),
+            worker.into(),
+        ];
+        Ok(Self {
+            sealed,
+            places,
             cores: Cores::new(thread::available_parallelism()?.get())?,
         })
     }
-
-    /// Where this host has what the sandboxes show, for the runner.
-    pub fn places(&self) -> &[OsString] {
-        &self.places
-    }
-
     pub fn cores(&self) -> &Cores {
         &self.cores
     }
-
-    /// What decides how a step runs, besides the step.
-    pub fn digest(&self) -> Digest {
-        self.sealed.digest(SCRIPT)
+    pub fn places(&self) -> &[OsString] {
+        &self.places
     }
-
-    /// Runs a step. An error is the sandbox's own, and says nothing about the step.
+    pub fn digest(&self) -> Digest {
+        self.sealed.digest()
+    }
     pub fn run(
         &self,
         step: &Step,
@@ -212,183 +119,363 @@ impl Sandbox {
         store: &Store,
         kept: Option<&Path>,
     ) -> Result<Done> {
-        let mut command = if step.kind == Kind::Answers {
-            self.cores.lend(&self.bwrap)?
-        } else {
-            let mut command = Command::new(&self.bwrap);
-            command.stdin(Stdio::null());
-            command
-        };
-        command.arg("--die-with-parent").args(&self.sealed.words);
-        let mut bind = |from: &Path, to: &str| {
-            command.arg("--ro-bind").arg(from).arg(to);
-        };
-        if step.has_checkout {
-            bind(&self.checkout, CHECKOUT);
-        }
-        for (path, digest) in &resolved.inputs {
-            bind(&store.file(*digest)?, path);
-        }
-        if let Some(kept) = kept {
-            bind(kept, KEPT);
-        }
-        command.args(runner(SCRIPT));
-        command.arg(step.kept.as_deref().unwrap_or_default());
-        command
-            .arg(step.outputs.len().to_string())
-            .args(&step.outputs)
-            .args(&step.command);
-
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("can't start {}", self.bwrap.display()))?;
-        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-        let (mut stdout, mut stderr) = (stdout.context("no stdout")?, stderr.context("no stderr")?);
-        let (sent, text) = thread::scope(|scope| {
-            let text = scope.spawn(move || {
-                let mut text = Vec::new();
-                stderr.read_to_end(&mut text).map(|_| text)
+        if crate::scale() {
+            let mut outputs = Outputs::new();
+            for name in &step.outputs {
+                let bytes = format!("scale-stub:{}:{}\n", step.name(), name)
+                    .as_bytes()
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .take(16384)
+                    .collect::<Vec<_>>();
+                let digest = Digest::of(&bytes);
+                let mut file = store.temporary()?;
+                file.write_all(&bytes)?;
+                store.add(digest, file)?;
+                outputs.insert(name.clone(), digest);
+            }
+            return Ok(Done {
+                status: 0,
+                outputs,
+                text: String::new(),
+                kept: None,
             });
-            let sent = receive(&mut stdout, step, store);
-            // The sandbox ends when nobody reads what it sends.
-            drop(stdout);
-            (sent, text.join())
-        });
-        let status = child.wait()?;
-        let text = text.map_err(|_| anyhow::anyhow!("the thread that reads stderr panicked"))??;
-        let text = String::from_utf8_lossy(&text).into_owned();
-        let sent = sent.with_context(|| text.clone())?;
-        ensure!(status.success(), "the sandbox ended with {status}: {text}");
-        Ok(Done { text, ..sent })
-    }
-}
-
-/// Ubuntu lets a program use a user namespace only if AppArmor has a profile for it. It has one for this path, and none for
-/// Nix's.
-fn bwrap() -> PathBuf {
-    let ours = Path::new("/usr/bin/bwrap");
-    let is_restricted =
-        fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-            .is_ok_and(|it| it.trim() == "1");
-    if is_restricted && ours.exists() {
-        ours.to_owned()
-    } else {
-        "bwrap".into()
-    }
-}
-
-/// Where Nix's store has the `/usr` of each sandbox.
-fn root(caches: &Path, store: &Store) -> Result<String> {
-    if let Some(root) = toolchain::given()? {
-        return Ok(root);
-    }
-    let flake = toolchain::flake()?;
-    if let Some(root) = store.root(flake).filter(|it| Path::new(it).exists()) {
-        return Ok(root);
-    }
-    let root = toolchain::root(caches)?;
-    store.set_root(flake, &root)?;
-    Ok(root)
-}
-
-/// What the loader's cache says for this root. Only the root and its own `ldconfig` decide that.
-fn find_libraries(bwrap: &Path, root: &str) -> Result<Vec<u8>> {
-    let mut command = Command::new(bwrap);
-    command
-        .args(["--unshare-all", "--die-with-parent", "--clearenv"])
-        .args(["--setenv", "PATH", "/usr/bin"])
-        .args(["--ro-bind", "/nix/store", "/nix/store"])
-        .args(["--ro-bind", &format!("{root}/usr"), "/usr"])
-        .args(["--symlink", "usr/lib64", "/lib64"])
-        .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
-        .args(["bash", "-c"])
-        .arg("ldconfig -C /tmp/cache -f /dev/null /usr/lib64 && cat /tmp/cache")
-        .stdin(Stdio::null());
-    let done = command
-        .output()
-        .with_context(|| format!("can't start {}", bwrap.display()))?;
-    ensure!(
-        done.status.success(),
-        "`ldconfig` failed: {}",
-        String::from_utf8_lossy(&done.stderr).trim()
-    );
-    Ok(done.stdout)
-}
-
-/// What is in this file, which one process makes if it isn't there, while the others wait. It is there whole or not at all,
-/// and never replaced, as `bwrap` can't bind a file that something is replacing.
-fn published(path: &Path, make: impl FnOnce() -> Result<Vec<u8>>) -> Result<Vec<u8>> {
-    if !path.exists() {
-        let folder = path.parent().context("it is in no folder")?;
-        fs::create_dir_all(folder)?;
-        // `rattle/sandbox.sh` takes the same lock.
-        let mut lock = path.as_os_str().to_owned();
-        lock.push(".lock");
-        let lock = File::create(lock)?;
-        lock.lock()?;
-        if !path.exists() {
-            let mut new = NamedTempFile::new_in(folder)?;
-            new.write_all(&make()?)?;
-            // A checkout from before the lock may be first.
-            unless(ErrorKind::AlreadyExists, fs::hard_link(new.path(), path))?;
         }
-    }
-    fs::read(path).with_context(|| format!("can't read {}", path.display()))
-}
-
-/// The user and group that a step has, as this process does.
-#[cfg(unix)]
-fn user() -> Result<(u32, u32)> {
-    Ok((crate::unix::geteuid(), crate::unix::getegid()))
-}
-
-#[cfg(not(unix))]
-fn user() -> Result<(u32, u32)> {
-    anyhow::bail!("Rattle runs only on Linux")
-}
-
-fn receive(stdout: &mut impl Read, step: &Step, store: &Store) -> Result<Done> {
-    let mut stdout = BufReader::with_capacity(1 << 20, stdout);
-    let mut frames = Frames::new(&step.outputs, step.kept.as_deref());
-    let (mut outputs, mut kept) = (Outputs::new(), None);
-    loop {
-        let mut header = String::new();
-        stdout
-            .by_ref()
-            .take(LONGEST_HEADER)
-            .read_line(&mut header)?;
-        let header = header
-            .strip_suffix('\n')
-            .context("the sandbox stopped before its end")?;
-        match frames.header(header)? {
-            Next::File { path, size } => {
+        let image = (step.kind == Kind::Image).then_some(step.crate_name.as_str());
+        let files = resolved
+            .inputs
+            .iter()
+            .map(|(name, d)| Ok((name.as_str(), store.file(*d)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let work = self.sealed.stage(files, image, step.has_checkout)?;
+        let result = work.run(
+            &step.command,
+            &step.outputs,
+            step.kept.as_deref(),
+            kept,
+            image,
+            Some(&self.cores.pipe),
+        )?;
+        let mut outputs = Outputs::new();
+        if result.status == 0 {
+            for name in &step.outputs {
                 let mut file = store.temporary()?;
                 let mut hashing = Hashing::new(&mut file);
-                let copied = copy(&mut stdout.by_ref().take(size), &mut hashing)?;
-                ensure!(copied == size, "the sandbox stopped inside {path}");
+                copy(&mut work.output(name)?, &mut hashing)?;
                 let digest = hashing.digest();
-                if step.kept.as_ref() == Some(&path) {
-                    kept = Some(file);
+                store.add(digest, file)?;
+                outputs.insert(name.clone(), digest);
+            }
+        }
+        Ok(Done { outputs, ..result })
+    }
+}
+
+pub fn relative(path: &str) -> Result<&Path> {
+    let it = Path::new(path);
+    ensure!(
+        !path.is_empty() && it.components().all(|it| matches!(it, Component::Normal(_))),
+        "invalid staged path {path}"
+    );
+    Ok(it)
+}
+
+fn mode(path: &Path, bits: u32) -> Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(bits))?;
+    Ok(())
+}
+
+fn freeze(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if fs::metadata(path)?.permissions().mode() & 0o777 == 0o555 {
+        return Ok(());
+    }
+    for it in fs::read_dir(path)? {
+        let it = it?;
+        if it.file_type()?.is_dir() {
+            freeze(&it.path())?;
+        } else if it.file_type()?.is_file() {
+            #[cfg(unix)]
+            mode(
+                &it.path(),
+                if it.metadata()?.permissions().mode() & 0o111 != 0 {
+                    0o555
                 } else {
-                    store.add(digest, file)?;
-                    outputs.insert(path, digest);
-                }
-            }
-            Next::End(status) => {
-                ensure!(
-                    stdout.fill_buf()?.is_empty(),
-                    "the sandbox sent more after its end"
-                );
-                return Ok(Done {
-                    status,
-                    outputs,
-                    text: String::new(),
-                    kept,
-                });
-            }
-            _ => {}
+                    0o444
+                },
+            )?;
         }
     }
+    mode(path, 0o555)
+}
+
+fn thaw(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        #[cfg(unix)]
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                thaw(&entry.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn sweep_stale(root: &Path) -> Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("work.")
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(lock) = OpenOptions::new().write(true).open(path.join(".lock")) else {
+            continue;
+        };
+        // PID liveness is not safe across PID namespaces. Ownership of this
+        // per-directory lock is the only condition used for sweeping.
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+    }
+    Ok(())
+}
+
+pub struct Work<'a> {
+    dir: TempDir,
+    commit: &'a str,
+    _lock: File,
+}
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        let _ = thaw(self.dir.path());
+    }
+}
+
+impl Sealed {
+    pub(crate) fn stage(
+        &self,
+        files: Vec<(&str, PathBuf)>,
+        image: Option<&str>,
+        has_checkout: bool,
+    ) -> Result<Work<'_>> {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("work.{}.", std::process::id()))
+            .tempdir_in(&self.work_root)?;
+        let lock = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(dir.path().join(".lock"))?;
+        lock.lock()?;
+        let work = Work {
+            dir,
+            commit: &self.commit,
+            _lock: lock,
+        };
+        for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
+            fs::create_dir(work.path(name))?;
+        }
+        for (path, from) in files {
+            let path = match image {
+                Some(name) => crate::image::place(name, path)?,
+                None => relative(path)?.to_owned(),
+            };
+            ensure!(
+                !path.starts_with("tmp") && !path.starts_with("kept") && !path.starts_with("home"),
+                "input in scratch space"
+            );
+            let to = work.path(&path);
+            fs::create_dir_all(to.parent().context("missing parent")?)?;
+            let mut file = File::create_new(&to)
+                .with_context(|| format!("staging {} from {}", to.display(), from.display()))?;
+            copy(&mut File::open(from)?, &mut file)?;
+            mode(&to, 0o444)?;
+        }
+        for entry in fs::read_dir(work.dir.path())? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && !["tmp", "home", "kept"]
+                    .iter()
+                    .any(|n| entry.file_name() == *n)
+            {
+                freeze(&entry.path())?;
+            }
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
+            if has_checkout {
+                std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
+            }
+        }
+        mode(work.dir.path(), 0o555)?;
+        Ok(work)
+    }
+}
+
+impl Work<'_> {
+    pub fn path(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    pub fn command(&self, name: &str) -> Command {
+        let mut cmd = Command::new(name);
+        cmd.current_dir(self.dir.path())
+            .env_clear()
+            .stdin(Stdio::null())
+            .env("HOME", "home")
+            .env("TMPDIR", "tmp")
+            .env("LANG", "C.UTF-8")
+            .env("TERM", "dumb")
+            .env("RATTLE_COMMIT", self.commit);
+        #[cfg(target_os = "linux")]
+        cmd.env(
+            "GLIBC_TUNABLES",
+            "glibc.malloc.top_pad=67108864:glibc.malloc.hugetlb=1:glibc.malloc.tcache_count=1000",
+        );
+        cmd
+    }
+    fn executable(&self, name: &str) -> Result<Command> {
+        mode(&self.path(relative(name)?), 0o555)?;
+        Ok(self.command(name))
+    }
+    fn output(&self, name: &str) -> Result<File> {
+        let file = self.path(destination(name)?);
+        ensure!(
+            fs::symlink_metadata(&file)
+                .with_context(|| format!("step passed without output {name}"))?
+                .is_file(),
+            "invalid output {name}"
+        );
+        Ok(File::open(file)?)
+    }
+    fn run(
+        &self,
+        words: &[String],
+        outputs: &[String],
+        kept: Option<&str>,
+        before: Option<&Path>,
+        image: Option<&str>,
+        cores: Option<&File>,
+    ) -> Result<Done> {
+        let cache = kept.map(destination).transpose()?;
+        if let (Some(cache), Some(archive)) = (&cache, before) {
+            let cache = self.path(cache);
+            fs::create_dir(&cache)?;
+            for entry in tar::Archive::new(File::open(archive)?).entries()? {
+                let mut entry = entry?;
+                ensure!(
+                    entry.header().entry_type().is_file() || entry.header().entry_type().is_dir(),
+                    "unexpected file in trial cache"
+                );
+                ensure!(entry.unpack_in(&cache)?, "invalid trial path");
+            }
+        }
+        let mut text = String::new();
+        let status = self.execute(words, outputs, image, cores, &mut text)?;
+        let kept = if let Some(cache) = cache {
+            let cache = self.path(cache);
+            fs::create_dir_all(&cache)?;
+            let mut file = NamedTempFile::new()?;
+            let mut tar = tar::Builder::new(&mut file);
+            tar.follow_symlinks(false);
+            tar.append_dir_all(".", &cache)?;
+            tar.finish()?;
+            drop(tar);
+            Some(file)
+        } else {
+            None
+        };
+        Ok(Done {
+            status,
+            text,
+            kept,
+            outputs: Outputs::new(),
+        })
+    }
+    fn execute(
+        &self,
+        words: &[String],
+        outputs: &[String],
+        image: Option<&str>,
+        cores: Option<&File>,
+        text: &mut String,
+    ) -> Result<u8> {
+        let (op, args) = words.split_first().context("empty command")?;
+        if let Some(program) = image {
+            let script = crate::image::place(program, op)?
+                .to_string_lossy()
+                .into_owned();
+            return crate::image::link(self, program, &script, text);
+        }
+        match op.as_str() {
+            "stdlib/rattle" => {
+                let mut cmd = self.command(op);
+                let mut writes = false;
+                for word in args {
+                    if writes {
+                        cmd.arg(destination(word)?);
+                    } else {
+                        cmd.arg(word);
+                    }
+                    writes = matches!(
+                        word.as_str(),
+                        "--output" | "--codegen-output" | "--export-output"
+                    );
+                }
+                finish(process::output(&mut cmd)?, text)
+            }
+            "tool" => tool::build(self, args.first().context("missing tool")?, text),
+            "print" => print::package(self, args, text),
+            "answers" => interpret::answers(
+                self,
+                args,
+                outputs,
+                cores.context("missing interpreter slots")?,
+                text,
+            ),
+            "marks" => marks::run(self, args, outputs, text),
+            "entry" => run::entry(self, args, outputs, text),
+            "axioms" => run::axioms(self, args, text),
+            "test" => run::tests(self, args, outputs, text),
+            "count" | "time" => run::measure(self, op, args, text),
+            _ => bail!("unknown step {op}"),
+        }
+    }
+}
+
+fn destination(name: &str) -> Result<String> {
+    let name = name.strip_prefix("proofs/").unwrap_or(name);
+    ensure!(
+        relative(name)?.components().count() == 1,
+        "invalid output {name}"
+    );
+    Ok(format!("tmp/{name}"))
+}
+fn code(output: &Output) -> u8 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = output.status.signal() {
+            return 128_u8.saturating_add(sig as u8);
+        }
+    }
+    output
+        .status
+        .code()
+        .and_then(|c| c.try_into().ok())
+        .unwrap_or(1)
+}
+pub fn finish(output: Output, text: &mut String) -> Result<u8> {
+    text.push_str(&String::from_utf8_lossy(&output.stdout));
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(code(&output))
 }

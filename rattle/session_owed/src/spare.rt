@@ -1,0 +1,41 @@
+//! Which gap a full [`Cover`] gives up.
+
+use session_parts::cover::{Cover, RUNS_MAX};
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// The gap to give up first if a cover has no room for another run from `from` to before `to`: the lowest in which no group of the
+/// track is open. On a track with times most have none at all, and only wait for the message that says so.
+pub fn spare(engine: &Engine, track: Id, cover: &Cover, from: u64, to: u64) -> Option<(u64, u64)> {
+    let is_full = cover.runs() >= RUNS_MAX && from < to && !cover.contains(to) && cover.first(from.saturating_sub(1), to).is_none();
+    if !is_full {
+        return None;
+    }
+    let mut from = cover.first(0, u64::MAX)?;
+    'gaps: for _ in 0..RUNS_MAX {
+        let (start, end) = cover.missing(from, u64::MAX)?;
+        if end == u64::MAX {
+            // Nothing is after it.
+            return None;
+        }
+        let is_open = match engine.newest(track, end.saturating_sub(1)) {
+            Some(it) => it.key >= start && !it.is_finished,
+            None => false,
+        };
+        if !is_open {
+            return Some((start, end));
+        }
+        from = end;
+    }
+    None
+}
+
+/// Adds all that one has to the other.
+pub fn add(from: &Cover, to: &mut Cover) {
+    let mut key = 0;
+    'runs: for _ in 0..RUNS_MAX {
+        let Some(start) = from.first(key, u64::MAX) else { return };
+        key = from.first_missing(start);
+        let _ = to.insert(start, key);
+    }
+}

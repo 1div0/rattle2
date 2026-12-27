@@ -5,8 +5,9 @@ use session_tracks::group_out::GroupOut;
 use session_ranges::budget::Budget;
 use session_serve::publish::Publication;
 use session_tracks::lite::Lite;
-use session_tracks::subscribe::{Outcome, Subscription};
+use session_tracks::subscribe::Outcome;
 use moq_coding::Path;
+use moq_lite::TrackInfo;
 use track_engine::engine::Engine;
 use session_control::access::{Access, Permit};
 use session_control::answer::Answer;
@@ -17,7 +18,7 @@ use session_parts::pipe::{Pipe, Silent};
 use session_datagrams::serve::Serving;
 use session_datagrams::take::Taking;
 use session_lists::{Hearing, Listing};
-use lite_parts::talk::{Answers, Once};
+use lite_parts::talk::{Answers, Asks, Once};
 use session_streams::stream::{self as streams, Role as _};
 use track_ledger::table::Id;
 
@@ -46,12 +47,12 @@ pub enum Role {
     SetupIn(bool),
     /// The peer asks for a track's properties.
     InfoOut(Once),
-    /// We ask for those of this subscription's track.
-    InfoIn(Once, Id),
+    /// We ask for those of this feed's.
+    InfoIn(Once, u64),
     /// The peer will say SUBSCRIBE.
     Asked(Answers),
     Publication(Publication, Held),
-    Subscription(Subscription),
+    Subscription(Asker),
     /// The peer may only have what it sends with this.
     GroupOut(GroupOut<Lite>, Option<Permit>),
     /// The peer will say GROUP.
@@ -85,6 +86,22 @@ pub enum Role {
     DatagramsOut(Serving, Held),
     /// We have one.
     DatagramsIn(Taking),
+}
+
+/// Our half of a Subscribe Stream. Its feed knows all else.
+pub struct Asker {
+    pub asks: Asks,
+    /// By its number among the session's.
+    pub feed: u64,
+    /// What the track is, once the peer said so, for a subscription that the application made itself.
+    pub told: Option<TrackInfo>,
+}
+
+impl Asker {
+    fn into_pipe(self) -> Pipe {
+        let Asker { asks, feed: _, told: _ } = self;
+        asks.into_pipe()
+    }
 }
 
 /// What a stream sends of a broadcast.
@@ -278,7 +295,7 @@ impl Role {
                 budget.give_back(share);
                 Some(answers.into_pipe())
             }
-            Role::Subscription(it) => Some(it.close(engine)),
+            Role::Subscription(it) => Some(it.into_pipe()),
             Role::GroupOut(it, _) => Some(it.close(engine).into_pipe()),
             Role::Answer(it) => Some(it.into_pipe()),
             Role::Token(it, _) => Some(it.into_pipe()),
@@ -296,7 +313,7 @@ impl Role {
             Role::SetupIn(_) | Role::Group | Role::RoutesIn => None,
             Role::GroupIn(it) => {
                 let mut it = it;
-                it.close(engine);
+                it.close(engine, false);
                 None
             }
         };

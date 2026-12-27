@@ -229,23 +229,18 @@ export function bindNative(native, { functions, types, bindings }) {
 		return wrap(of, raw, input.commit());
 	}
 
-	function taken(token) {
+	function copyOut(token) {
 		const { of, raw, keep } = get(token);
 		const list = lists[of];
 		if (!list) throw new TypeError("no list");
 		const items = native[types[of].handle.split](raw);
 		Handle.end(token);
-		return { list, items, keep };
-	}
-
-	function copyOut(token) {
-		const { list, items, keep } = taken(token);
-		return Array.from(items, (it) => list.isBytes ? it : wrap(list.of, it, keep));
+		return list.isBytes ? items : Array.from(items, (it) => wrap(list.of, it, keep));
 	}
 
 	function copyBytes(token) {
 		if (!lists[get(token).of]?.isBytes) throw new TypeError("no list of bytes");
-		return taken(token).items;
+		return copyOut(token);
 	}
 
 	function copyInto(token, source) {

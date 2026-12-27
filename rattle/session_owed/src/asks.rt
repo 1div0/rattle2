@@ -1,0 +1,201 @@
+//! What one feed of a track asks for, and by which subscriptions.
+
+use crate::ask::Ask;
+use crate::spare::spare;
+use moq_lite::Range;
+use session_wants::asked::Asked;
+use session_wants::range::high;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// One of a feed's subscriptions.
+#[derive(Clone, Copy)]
+pub enum At {
+    Main,
+    Fill(usize),
+}
+
+#[derive(Drop)]
+pub struct Asks {
+    /// It asks for what the track's readers want. Otherwise the caller says what, and nothing is asked for again.
+    pub is_followed: bool,
+    /// What is wanted, and whether the peer doesn't know yet.
+    pub wants: Vec<Range>,
+    pub is_behind: bool,
+    /// The subscription whose ranges follow that.
+    pub main: Option<Ask>,
+    /// The ones that ask again.
+    pub fills: Vec<Ask>,
+}
+
+impl Asks {
+    /// Asks for what the readers want, once they say so.
+    pub fn follow() -> Asks {
+        Asks { is_followed: true, wants: Vec::new(), is_behind: false, main: None, fills: Vec::new() }
+    }
+
+    /// Asks for this.
+    pub fn new(range: Range) -> Asks {
+        let mut wants = Vec::new();
+        wants.push(range);
+        Asks { is_followed: false, wants, is_behind: true, main: None, fills: Vec::new() }
+    }
+
+    /// What is wanted from now on.
+    pub fn want(&mut self, wants: Vec<Range>) {
+        self.wants = wants;
+        self.is_behind = true;
+    }
+
+    // ---- Its streams
+
+    /// The stream of the subscription that follows what is wanted.
+    pub fn stream(&self) -> Option<Id> {
+        match &self.main {
+            Some(it) => Some(it.stream),
+            None => None,
+        }
+    }
+
+    /// Those of all of them.
+    pub fn streams(&self) -> Vec<Id> {
+        let mut streams = Vec::new();
+        if let Some(main) = &self.main {
+            streams.push(main.stream);
+        }
+        'fills: for fill in self.fills.iter() {
+            streams.push(fill.stream);
+        }
+        streams
+    }
+
+    pub fn find(&self, stream: Id) -> Option<At> {
+        if self.stream() == Some(stream) {
+            return Some(At::Main);
+        }
+        'fills: for at in 0..self.fills.len() {
+            if self.fills[at].stream == stream {
+                return Some(At::Fill(at));
+            }
+        }
+        None
+    }
+
+    /// Whether it has this Subscribe Stream.
+    #[inline]
+    pub fn has(&self, stream: Id) -> bool {
+        self.find(stream).is_some()
+    }
+
+    /// Whether this one asks again for what another one didn't bring.
+    pub fn is_fill(&self, stream: Id) -> bool {
+        matches!(self.find(stream), Some(At::Fill(_)))
+    }
+
+    pub fn at(&mut self, at: At) -> Option<&mut Ask> {
+        match at {
+            At::Main => self.main.as_mut(),
+            At::Fill(at) => self.fills.get_mut(at),
+        }
+    }
+
+    /// The SUBSCRIBE went out on this stream.
+    pub fn opened(&mut self, stream: Id, asked: Asked, is_fill: bool) {
+        let ask = Ask::new(stream, asked);
+        if is_fill {
+            self.fills.push(ask);
+        } else {
+            self.main = Some(ask);
+        }
+    }
+
+    /// Whether the groups of this subscription can be read. Until it is answered, an earlier one may be on its way.
+    pub fn is_started(&self, stream: Id) -> bool {
+        match self.find(stream) {
+            Some(At::Main) => self.main.as_ref().is_some_and(|it| it.asked.is_started()),
+            Some(At::Fill(at)) => self.fills.get(at).is_some_and(|it| it.asked.is_started()),
+            None => false,
+        }
+    }
+
+    /// Whether the peer answered some of them.
+    pub fn is_answered(&self) -> bool {
+        self.main.as_ref().is_some_and(|it| it.asked.is_started() || it.asked.end().is_some())
+            || self.fills.iter().any(|it| it.asked.is_started())
+    }
+
+    // ---- What the peer owes
+
+    /// Whether the peer still has to say something about this group, and up to before which one that is the same for all.
+    pub fn look(&self, key: u64) -> (bool, u64)
+        ensures further { key < 2 ^ 64 - 1 → key < result.1 }
+        ensures owed { (it : ℕ) → key ≤ it → it < result.1 → specs.owed self.now it ≡ result.0 }
+    {
+        let (mut is_owed, mut until) = match &self.main {
+            Some(main) => main.look(key),
+            None => (false, u64::MAX),
+        };
+        'fills: for fill in self.fills.iter() {
+            let (has, next) = fill.look(key);
+            is_owed = is_owed || has;
+            until = until.min(next);
+        }
+        (is_owed, until)
+    }
+
+    /// Whether this group may still come by some subscription but this one.
+    pub fn owes_besides(&self, key: u64, stream: Id) -> bool
+        ensures { result ≡ false → key < 2 ^ 64 - 1 → specs.NoneBesides stream key self.now }
+    {
+        if self.is_followed && self.is_behind && !self.has(stream) {
+            // It is about to ask for more, maybe for this one.
+            return true;
+        }
+        let mut is_owed = match &self.main {
+            Some(it) => it.stream != stream && it.look(key).0,
+            None => false,
+        };
+        'fills: for it in self.fills.iter() {
+            is_owed = is_owed || it.stream != stream && it.look(key).0;
+        }
+        is_owed
+    }
+
+    /// The first groups from this one on that its main subscription still owes.
+    pub fn owed_by_main(&self, from: u64) -> Option<(u64, u64)>
+        ensures { (it : _) → result ≡ Some it → (from ≤ it.0) × (it.0 < it.1) }
+    {
+        match &self.main {
+            Some(main) => main.owed(from),
+            None => None,
+        }
+    }
+
+    /// The first group from `next` on that the peer may still send, without those that it was asked for again.
+    pub fn comes(&self, next: u64) -> u64 {
+        match self.owed_by_main(next) {
+            Some((from, _)) => from,
+            None => u64::MAX,
+        }
+    }
+
+    /// Up to before which group it goes.
+    pub fn reach(&self) -> u64 {
+        let mut last = 0;
+        'wants: for range in self.wants.iter() {
+            last = last.max(high(range));
+        }
+        last
+    }
+
+    /// Counts these among those that don't come by a subscription any more. If there are too many gaps, it gives up one, and says
+    /// which: the lowest in which no group is open.
+    pub fn count(&mut self, engine: &Engine, track: Id, at: At, from: u64, to: u64) -> Option<(u64, u64)> {
+        let ask = self.at(at)?;
+        let idle = spare(engine, track, ask.asked.cover(), from, to);
+        if let Some((start, end)) = idle {
+            let _ = ask.asked.account(start, end);
+        }
+        ask.asked.account(from, to).or(idle)
+    }
+}

@@ -5,7 +5,7 @@ rattle2 is a public set of experiments that compile [Rattle](https://github.com/
 - Say exactly what is proven and what is only tested. Rattle's proof covers its MIR; everything from our translator on is tested.
 - Refuse any MIR the translator doesn't fully support, naming the construct. Never emit code that might be wrong.
 - Check every translated function against Rattle's own interpreter.
-- Rattle is pinned to one commit, which we trust. Proof steps still run in the sandbox, so that none can read a file that its cache key leaves out.
+- Rattle is pinned to one commit, which we trust. Proof steps run the pinned compiler in fresh Rust-staged read-only directories with a cleared environment. This catches accidental relative reads and store mutation. It does not enforce an OS mount namespace against deliberate absolute host reads or network access. Untrusted third-party corpora still use networkless `bwrap` in `rattle/sandbox.sh`.
 - Upstream `anthropics/rattle` is frozen (`3237c149`) and takes no contributions; maintain our fork in [`kixel-ai/rattle`](https://github.com/kixel-ai/rattle) (tracked in [`quest/m19/`](quest/m19/README.md)) and file missing compiler/stdlib features (e.g. SHA-NI, fallible collections, `std::process`) as issues there rather than upstream wishlist issues.
 - Cater towards LLMs, not humans.
 - Make costly operations explicit, such as a copy or a conversion in a binding, so that callers can avoid them.

@@ -241,6 +241,10 @@ Filled of seen =
     (past : List Model) × (fresh : ℕ) × (seen ≡ record { name = of.log; items = past ++ [ encode (fills fresh) ] })
       × ((replay past).phase ≡ moved)
 
+-- What the next value starts with: the link says what lends it, and its first owner has the piece.
+abbrev pub IsArmed : (link : Owned) → (fresh : Model × ℕ) → Piece → Log → Names → Type 0
+IsArmed link fresh piece seen of = IsLink of link (link_code fresh.1 false) × (piece.name ≡ of.block) × Filled of seen
+
 abbrev pub Reserved : Type 0
 Reserved = node-Reserved ℕ Loaned Names
 

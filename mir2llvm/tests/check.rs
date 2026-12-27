@@ -15,13 +15,13 @@ use kit::replay::{self, SUBJECTS, Subject};
 use kit::tools::Runtimes;
 use kit::{Crate, Foreign, caller, cases, lines, packaged, shims, tools};
 use mir2llvm::library::{self, Built, Library};
-use mir2llvm::python::Abi;
+use mir2llvm::python::{Abi, Entry};
 use mir2llvm::{Binding, Facts, Module, Options, Request, Target, units};
 use rattle_ir::interface::Interface;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_lower::lines::{Lines, Parameter, Written};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -136,7 +136,11 @@ fn check() -> Result<()> {
     if ["lines", "c", "gate"].iter().any(|it| has(&parts, it)) {
         jobs.extend(traces(root));
     }
-    if cfg!(target_os = "linux") && (has(&parts, "gate") || has(&parts, "hosted")) {
+    if matches!(
+        tools::host(),
+        Target::LinuxX64 | Target::LinuxArm64 | Target::MacArm64
+    ) && (has(&parts, "gate") || has(&parts, "hosted"))
+    {
         jobs.push(Job {
             name: "hosted".into(),
             run: Box::new(hosted::check),
@@ -520,6 +524,20 @@ fn foreign<'t>(root: &'t Path, runtimes: &'t Runtimes) -> Vec<Job<'t>> {
             }),
         });
     }
+    // `mir2llvm` declares some of CPython's functions by itself.
+    for abi in [Abi::Abi3, Abi::Abi3t] {
+        let name = format!("{abi:?}").to_lowercase();
+        jobs.push(Job {
+            name: format!("cpython-tables-header-{name}"),
+            run: Box::new(move |folder| tables_header(root, folder, abi)),
+        });
+        for target in Target::ALL {
+            jobs.push(Job {
+                name: format!("cpython-{name}-{}", target.name()),
+                run: Box::new(move |folder| extension(root, folder, target, abi)),
+            });
+        }
+    }
     jobs.push(seen(
         "cpython-another",
         "CPython's PyErr_Occurred is `-> ptr`, and not `-> void`",
@@ -702,32 +720,33 @@ fn library(
 ) -> Result<(Built, Interface, Foreign)> {
     let options = &variant.options;
     let (mut module, interface, foreign) = bound(own, options, changes)?;
-    let mut exports: BTreeSet<_> = foreign.binding.exports.values().cloned().collect();
-    let (mut host, mut may_take) = (foreign.host.clone(), BTreeSet::new());
-    if let Some(tables) = &foreign.python {
-        let entry = tables.add(
+    let tables = foreign.python.as_ref().map(|tables| {
+        tables.add(
             &mut module,
+            options.target,
             &foreign.binding,
             &interface,
             &foreign.host,
             Abi::Abi3,
-        )?;
-        exports.insert(entry.export);
-        // Whether each is called is what `header` checks.
-        may_take = entry.host;
-        host.clear();
-    }
-    let library = Library {
+        )
+    });
+    let mut library = Library {
         name,
         root: root_of(own),
         modules: vec![module],
         sources: foreign.sources.clone(),
-        exports,
-        host,
-        may_take,
+        exports: foreign.binding.exports.values().cloned().collect(),
+        host: foreign.host.clone(),
+        may_take: BTreeSet::new(),
+        dlls: BTreeMap::new(),
         level: variant.level,
         limit: tools::LIMIT,
     };
+    if let Some(entry) = tables {
+        // Whether each is called is what `header` checks.
+        library.host.clear();
+        library.extend(entry?);
+    }
     let built = library.build(options, folder)?;
     Ok((built, interface, foreign))
 }
@@ -823,18 +842,7 @@ fn header(
         // `mir2llvm` writes these itself.
         .filter(|it| !it.starts_with("mir2llvm_py_"))
         .collect();
-    let print = "import sysconfig; print(sysconfig.get_path('include'))";
-    let include = tools::run(Command::new("python3").args(["-I", "-c", print]))?;
-    let mut text = "#define Py_LIMITED_API 0x030b0000\n#include <Python.h>\n".to_string();
-    for it in &names {
-        text += &format!("void *address_of_{it}(void) {{ return (void *){it}; }}\n");
-    }
-    let source = folder.join("header.c");
-    std::fs::write(&source, text).map_err(|it| it.to_string())?;
-    let mut clang = tools::clang(options.target);
-    clang.args(["-S", "-emit-llvm", "-O0", "-o", "-", "-isystem"]);
-    clang.arg(include.trim()).arg(&source);
-    let theirs = cases::signatures(&tools::run(&mut clang)?, |it| names.contains(it));
+    let theirs = declared(&names.iter().map(|it| it.to_string()).collect(), folder)?;
     let ours = cases::signatures(&module.text, |it| names.contains(it));
     let mut uncalled = Vec::new();
     for it in &names {
@@ -855,6 +863,207 @@ fn header(
         true => Ok(format!(" ({} functions)", names.len())),
         false => Err(format!("{program} never calls {}", uncalled.join(", "))),
     }
+}
+
+/// How `clang` calls each of these functions of CPython's on this host, by CPython's own header.
+fn declared(names: &BTreeSet<String>, folder: &Path) -> Result<BTreeMap<String, Vec<String>>> {
+    let print = "import sysconfig; print(sysconfig.get_path('include'))";
+    let include = tools::run(Command::new("python3").args(["-I", "-c", print]))?;
+    let mut text = "#define Py_LIMITED_API 0x030b0000\n#include <Python.h>\n".to_string();
+    for it in names {
+        text += &format!("void *address_of_{it}(void) {{ return (void *){it}; }}\n");
+    }
+    let source = folder.join("header.c");
+    std::fs::write(&source, text).map_err(|it| it.to_string())?;
+    let mut clang = tools::clang(tools::host());
+    clang.args(["-S", "-emit-llvm", "-O0", "-o", "-", "-isystem"]);
+    clang.arg(include.trim()).arg(&source);
+    let text = tools::run(&mut clang)?;
+    Ok(cases::signatures(&text, |it| names.contains(it)))
+}
+
+/// The module of `boundary_py`, which calls every import of an extension, as it is before and after its tables.
+fn tables(root: &Path, options: &Options, abi: Abi) -> Result<(String, Module, Entry)> {
+    let own = root.join("rattle/boundary_py");
+    let (mut module, interface, foreign) = bound(&own, options, |_| ())?;
+    let before = module.text.clone();
+    let tables = foreign.python.ok_or("no tables")?;
+    let (target, binding) = (options.target, &foreign.binding);
+    let entry = tables.add(&mut module, target, binding, &interface, &foreign.host, abi)?;
+    Ok((before, module, entry))
+}
+
+/// Compares what `mir2llvm` declares of CPython's functions by itself with CPython's own header.
+fn tables_header(root: &Path, folder: &Path, abi: Abi) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let options = tested().options;
+    let (_, module, entry) = tables(root, &options, abi)?;
+    // The header of the CPython here has the rest of what an extension without a GIL calls.
+    let mut names = entry.functions;
+    if abi == Abi::Abi3t {
+        names.retain(|it| it != "PyObject_GetTypeData" && it != "Py_TYPE");
+    }
+    let theirs = declared(&names, folder)?;
+    let ours = cases::signatures(&module.text, |it| names.contains(it));
+    for it in &names {
+        let own = ours.get(it).ok_or(format!("nothing declares {it}"))?;
+        let header = theirs.get(it).ok_or(format!("no header has {it}"))?;
+        if !cases::are_same(options.target, own, header) {
+            return Err(format!("CPython's {it} is {header:?}, and not {own:?}"));
+        }
+    }
+    Ok(format!(" ({} functions)", names.len()))
+}
+
+/// Makes the extension for a target, and compares each call of what `mir2llvm` defines itself with the definition: LLVM lets the two
+/// differ, and the program then does anything.
+fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let options = Options {
+        target,
+        facts: Facts::ALL,
+        ..Options::default()
+    };
+    let (before, module, entry) = tables(root, &options, abi)?;
+    let text = tools::save(folder.join("module.ll"), &module.text)?;
+    tools::run(&mut mir2llvm::tools::passes(
+        "verify",
+        &text,
+        &folder.join("module.bc"),
+    ))?;
+
+    let mut defined = BTreeMap::new();
+    for line in module.text.lines().filter(|it| it.starts_with("define ")) {
+        if let Some((name, signature)) = own_signature(line) {
+            defined.insert(name, signature);
+        }
+    }
+    let mut called = BTreeSet::new();
+    for line in before.lines().chain(module.text.lines()) {
+        if line.starts_with("define ") {
+            continue;
+        }
+        let Some((name, signature)) = own_signature(line) else {
+            continue;
+        };
+        let own = defined
+            .get(&name)
+            .ok_or(format!("nothing defines {name}"))?;
+        if *own != signature {
+            return Err(format!("{name} is {own:?}, and `{line}` has {signature:?}"));
+        }
+        called.insert(name);
+    }
+    // So that the test isn't empty: each shape of a result has a call.
+    for it in [
+        "text",
+        "items_u8",
+        "is",
+        "is_float",
+        "is_bytes",
+        "type_flags",
+    ] {
+        if !called.contains(&format!("mir2llvm_py_{it}")) {
+            return Err(format!("nothing calls mir2llvm_py_{it}"));
+        }
+    }
+    // No crate has a buffer of each number, whose functions differ in nothing that C sees.
+    let mut items = defined.iter().filter(|it| it.0.contains("_items_"));
+    let one = &defined["mir2llvm_py_items_u8"];
+    if items.clone().count() != 12 || !items.all(|it| it.1 == one) {
+        return Err(format!("the functions of a buffer differ: {defined:?}"));
+    }
+
+    // `clang` knows how long a `long` is, and nothing here needs CPython's header of another system.
+    let source = "unsigned long PyType_GetFlags(void *);\nvoid *f(void) { return (void *)PyType_GetFlags; }\n";
+    let source = tools::save(folder.join("long.c"), source)?;
+    let mut clang = tools::clang(target);
+    let theirs = tools::run(clang.args(["-S", "-emit-llvm", "-o", "-"]).arg(source))?;
+    let is_flags = |it: &str| it == "PyType_GetFlags";
+    let (ours, theirs) = (
+        cases::signatures(&module.text, is_flags),
+        cases::signatures(&theirs, is_flags),
+    );
+    let long = if target.is_windows() { "i32" } else { "i64" };
+    let call = format!("%flags = call {long} @PyType_GetFlags(ptr %class)");
+    let is_wide = module.text.contains("zext i32 %flags to i64");
+    // `are_same` allows any number of one register for some, and this is about how much of it counts.
+    if ours != theirs || !module.text.contains(&call) || is_wide != target.is_windows() {
+        return Err(format!("PyType_GetFlags is {ours:?}, and not {theirs:?}"));
+    }
+
+    let mut library = Library {
+        name: "extension",
+        root,
+        modules: vec![module],
+        sources: Vec::new(),
+        exports: BTreeSet::new(),
+        host: BTreeSet::new(),
+        may_take: BTreeSet::new(),
+        dlls: BTreeMap::new(),
+        level: 1,
+        limit: tools::LIMIT,
+    };
+    library.extend(entry);
+    let built = library.build(&options, folder)?;
+    if target.is_windows() {
+        let mut read = Command::new("llvm-readobj");
+        let shown = tools::run(read.arg("--coff-imports").arg(&built.shared))?;
+        let dll = format!("Name: {}\n", abi.dll());
+        let own = shown.split("Import {").find(|it| it.contains(&dll));
+        let own = own.ok_or(format!("it takes nothing of {}", abi.dll()))?;
+        for it in ["PyType_GetFlags", "PyBytes_Type", "_Py_NoneStruct"] {
+            if !own.contains(&format!("Symbol: {it} (")) {
+                return Err(format!("it doesn't take {it} of {}", abi.dll()));
+            }
+        }
+    }
+    Ok(format!(" ({} functions)", called.len()))
+}
+
+/// The result and the parameters of the `mir2llvm_py_NAME` that a line declares, defines or calls, with all attributes and no names.
+fn own_signature(line: &str) -> Option<(String, Vec<String>)> {
+    let (before, after) = line.split_once("@mir2llvm_py_")?;
+    let (name, rest) = after.split_once('(')?;
+    let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
+    if !name.chars().all(is_plain) {
+        return None;
+    }
+    let result = before.split_once('=').map_or(before, |it| it.1).trim();
+    let result = ["declare ", "define ", "call "]
+        .iter()
+        .find_map(|it| result.strip_prefix(it))?;
+    let (mut parts, mut depth) = (vec![String::new()], 0);
+    for it in rest.chars() {
+        match it {
+            '(' | '[' | '{' => depth += 1,
+            ')' if depth == 0 => break,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        parts.last_mut()?.push(it);
+    }
+    // What an argument is: a register, a variable, a number or `null`.
+    let is_value = |it: &str| {
+        it.starts_with(['%', '@', '-'])
+            || it.starts_with(|it: char| it.is_ascii_digit())
+            || ["null", "true", "false"].contains(&it)
+    };
+    let mut all = vec![result.trim().to_string()];
+    for part in parts.iter().filter(|it| !it.trim().is_empty()) {
+        let mut words: Vec<&str> = part.split_whitespace().collect();
+        // The number after `align` is no value.
+        let is_after_align = words.len() > 1 && words[words.len() - 2] == "align";
+        if !is_after_align && words.last().is_some_and(|it| is_value(it)) {
+            words.pop();
+        }
+        all.push(words.join(" "));
+    }
+    Some((format!("mir2llvm_py_{name}"), all))
 }
 
 /// Loads AddressSanitizer before a program that wasn't built with it.
