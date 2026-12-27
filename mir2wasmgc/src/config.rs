@@ -26,6 +26,8 @@ struct Manifest {
 
 #[derive(Debug, Deserialize)]
 struct Rs {
+    #[serde(default)]
+    interpreted: Vec<String>,
     exports: Vec<String>,
 }
 
@@ -46,15 +48,33 @@ pub struct Source {
 }
 
 impl Source {
-    /// The crate in this folder.
+    /// All exports, including the recorded interpreter cases for replay.
     pub fn read(folder: &Path) -> Result<Source> {
+        Self::read_web(folder, true)
+    }
+
+    /// Strip interpreter scripts and implicit cases modules before linking production packages.
+    pub fn read_web(folder: &Path, include_tests: bool) -> Result<Source> {
         let name = folder.file_name().and_then(|it| it.to_str());
         let config = folder.join("snek.toml");
         let failed = |error: String| format!("{}: {error}", config.display());
         let manifest: Manifest =
             toml::from_str(&read(&config)?).map_err(|error| failed(error.to_string()))?;
         let exports = match (manifest.rs, manifest.js) {
-            (Some(rs), _) => rs.exports,
+            (Some(mut rs), js) => {
+                if !include_tests {
+                    rs.exports.retain(|path| {
+                        !rs.interpreted.contains(path)
+                            && (js.is_some() || !path.contains("::cases::"))
+                    });
+                    if rs.exports.is_empty() {
+                        return Err(failed(
+                            "only test exports remain, use --include-tests".into(),
+                        ));
+                    }
+                }
+                rs.exports
+            }
             (None, Some(js)) if !js.exports.is_empty() => js.exports.into_keys().collect(),
             _ => return Err(failed("it has no exports in an [rs] or a [js]".into())),
         };
@@ -84,7 +104,7 @@ impl Source {
         Ok(program)
     }
 
-    fn module(&self, options: Options, is_described: bool) -> Result<(Vec<u8>, Description)> {
+    fn module(&self, options: Options, is_described: bool) -> Result<Module> {
         let program = self.program()?;
         let paths: Vec<&str> = self.exports.iter().map(|it| &**it).collect();
         module_of(
@@ -132,22 +152,24 @@ fn on_a_deep_stack<T: Send>(run: impl FnOnce() -> Result<T> + Send) -> Result<T>
 
 /// The module of a crate.
 pub fn generate(source: &Source, options: Options) -> Result<Vec<u8>> {
-    on_a_deep_stack(|| Ok(source.module(options, false)?.0))
+    on_a_deep_stack(|| Ok(source.module(options, false)?.wasm))
 }
 
 /// The module of a crate with functions for a test to make and read all that the exports take and give, and what those are, as
 /// JSON.
 pub fn describe(source: &Source, options: Options) -> Result<(Vec<u8>, String)> {
     on_a_deep_stack(|| {
-        let (module, description) = source.module(options, true)?;
-        let json = serde_json::to_string(&description).map_err(|error| error.to_string())?;
-        Ok((module, json))
+        let module = source.module(options, true)?;
+        let json = serde_json::to_string(&module.description).map_err(|error| error.to_string())?;
+        Ok((module.wasm, json))
     })
 }
 
 /// Translates the functions at these paths. Tests want this, for MIR of their own.
 pub fn translate(program: &Program, entries: &[&str], options: Options) -> Result<Vec<u8>> {
-    on_a_deep_stack(|| Ok(module_of(program, entries, options, None, false, &BTreeMap::new())?.0))
+    on_a_deep_stack(|| {
+        Ok(module_of(program, entries, options, None, false, &BTreeMap::new())?.wasm)
+    })
 }
 
 /// The owner of the function at a path, if it is a method, and its name.
@@ -193,7 +215,7 @@ fn module_of(
     interface: Option<(&Interface, bool)>,
     web: bool,
     aliases: &BTreeMap<String, String>,
-) -> Result<(Vec<u8>, Description)> {
+) -> Result<Module> {
     let mut types = Types::new(program);
     let mut emitter = Emitter::new(&mut types, options.is_optimized);
     emitter.host_memory = web;
@@ -304,11 +326,12 @@ fn module_of(
     emitter.finish()?;
     emitter.is_final = true;
     let mut exports = Vec::new();
+    let mut copies = Vec::new();
     for (it, inner) in entries.iter().zip(functions) {
         let within = |error: String| format!("in the shell of {}: {error}", it.path);
         exports.push(Export {
             name: it.name.clone(),
-            function: it.shell(&mut emitter, inner).map_err(within)?,
+            function: it.shell(&mut emitter, inner, &mut copies).map_err(within)?,
         });
     }
     let mut description = Description::default();
@@ -333,7 +356,11 @@ fn module_of(
         .then(|| crate::describe::contract(&description))
         .transpose()?;
     let module = module::write(emitter, &exports, options.has_names, contract)?;
-    Ok((module, description))
+    Ok(Module {
+        wasm: module,
+        description,
+        copies,
+    })
 }
 
 // A list whose elements borrow can retain a pointer into a directly lent region.
@@ -377,9 +404,16 @@ fn web_argument(surface: &Surface) -> Result<()> {
     Ok(())
 }
 
+/// A translation whose host copies can be checked before optimizing or writing any files.
+pub struct Module {
+    pub(crate) wasm: Vec<u8>,
+    pub(crate) description: Description,
+    pub copies: Vec<host::SliceCopy>,
+}
+
 /// Link before inference, so shared values have one representation and one heap. A module's
 /// export names are full paths, since different crates routinely export e.g. `read`.
-pub fn web(sources: Vec<Source>) -> Result<(Vec<u8>, Description)> {
+pub fn web(sources: Vec<Source>) -> Result<Module> {
     on_a_deep_stack(move || {
         for source in &sources {
             if !Types::new(&source.package.program).has_own_heap() {

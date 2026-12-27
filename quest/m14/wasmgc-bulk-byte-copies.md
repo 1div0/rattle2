@@ -71,7 +71,7 @@ Decided 2026-12-27 (maintainer):
 ## Related
 
 - [Retire mir2wasmgc pure-WasmGC mode and collapse 4-mode test matrix](https://github.com/kixel-ai/rattle2/pull/509) - removes pure-mode modules without `own.memory`; bulk exports are available for supported `u8` array memories
-- [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/quest/m14/wasmgc-zero-copy-diagnostics.md) - complementary zero-copy work in `mir2wasmgc/web.mjs` and `mir2wasmgc/src/host.rs`
+- [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/docs/mir2wasmgc.md#host-copies) - complementary zero-copy work in `mir2wasmgc/web.mjs` and `mir2wasmgc/src/host.rs`
 - [feat(snek-ffi): write bindings for Node and React Native](https://github.com/kixel-ai/rattle2/pull/480) - introduces `copyBytes`, `shared.mjs` `regions()`, and `just snek-ffi-javascript-measure`
 - [Fix WasmGC Region element-stride and ABI contract!](https://github.com/kixel-ai/rattle2/pull/496) - also modifies `mir2wasmgc/web.mjs` and `mir2wasmgc/src/describe.rs`
 

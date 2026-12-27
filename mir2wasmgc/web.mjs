@@ -270,3 +270,32 @@ export async function instantiate(wasm, json) {
 	});
 	return { ...api, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, ...tree };
 }
+
+// A fixed number of equal-sized reservations. Release only after the last consumer
+// is done, including any pending stream write. No implicit wraparound or growth.
+export class RegionPool {
+	#slots = new Set();
+	#free = [];
+
+	constructor(api, length, count = 1) {
+		if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(length) || length < 1)
+			throw new RangeError("invalid region pool size");
+		if (count * Math.ceil(length / 16) * 16 > 0xffff_fff0)
+			throw new RangeError("region pool past 4 GiB");
+		for (let i = 0; i < count; i++) {
+			const slot = api.reserve(length);
+			this.#slots.add(slot);
+			this.#free.push(slot);
+		}
+	}
+
+	acquire() {
+		if (!this.#free.length) throw new RangeError("region pool exhausted");
+		return this.#free.pop();
+	}
+
+	release(slot) {
+		if (!this.#slots.has(slot) || this.#free.includes(slot)) throw new TypeError("region not checked out from this pool");
+		this.#free.push(slot);
+	}
+}

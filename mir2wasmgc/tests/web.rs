@@ -1,11 +1,15 @@
 //! The optimized packages, including the binding and its refusal paths.
 mod run;
 
-use mir2wasmgc::{Source, package};
+use mir2wasmgc::Source;
 use run::{Engine, everywhere, source};
 use serde_json::json;
 use std::fs;
 use std::process::Command;
+
+fn package(sources: Vec<Source>, out: &std::path::Path) -> Result<(), String> {
+    mir2wasmgc::web(sources)?.write(out)
+}
 
 const WEB: [&str; 9] = [
     "moq_wire",
@@ -107,6 +111,55 @@ fn check(names: &[&str]) {
 }
 
 #[test]
+fn production_ingress_stays_in_linear_memory() {
+    let mut sources = Vec::new();
+    for name in ["qmux", "moq_wire"] {
+        let own = Source::read_web(&source(name), false).unwrap();
+        assert!(
+            !own.exports
+                .iter()
+                .any(|it| it.contains("::cases::") || it.ends_with("_cases"))
+        );
+        sources.push(own);
+    }
+    let module = mir2wasmgc::web(sources).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let ingress = [
+        ("qmux::edge::impl-Endpoint::handle_record", 1),
+        ("moq_wire::messages::read", 2),
+    ];
+    for (path, _) in ingress {
+        assert!(
+            !module.copies.iter().any(|it| it.export == path),
+            "{:?}",
+            module.copies
+        );
+    }
+    module.write(folder.path()).unwrap();
+    // Check the actual slice type as well as the report. Even a copied argument
+    // has a linear 'lent' memory for the host side of the shell.
+    let index: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.path().join("index.json")).unwrap()).unwrap();
+    for (path, parameter) in ingress {
+        let function = index["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["export"] == path)
+            .unwrap();
+        let arg = &function["parameters"][parameter];
+        let of = arg["of"].as_u64().unwrap() as usize;
+        let memory = &index["types"][of]["slice"]["memory"];
+        assert_eq!(memory, &arg["lent"], "{path}");
+        assert_eq!(
+            index["memories"][memory.as_u64().unwrap() as usize]["linear"],
+            1,
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn joined() {
     check(&WEB);
 }
@@ -121,7 +174,7 @@ fn separate() {
 #[test]
 fn slab_metadata_keeps_store_facade_names() {
     let folder = tempfile::tempdir().unwrap();
-    mir2wasmgc::package(vec![Source::read(&source("slab")).unwrap()], folder.path()).unwrap();
+    package(vec![Source::read(&source("slab")).unwrap()], folder.path()).unwrap();
     let description: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(folder.path().join("index.json")).unwrap())
             .unwrap();

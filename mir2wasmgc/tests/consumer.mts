@@ -1,5 +1,5 @@
 // Compiled with NodeNext and executed in each engine against the joined package.
-import type { Api, U53, U64 } from "./index.mjs";
+import { RegionPool, type Api, type U53, type U64 } from "./index.mjs";
 
 export function exercise(api: Api, names: string[]) {
 	const { String: text, Vec_String: Vec, Vec_u8, Tuple_String_String: Tuple,
@@ -13,7 +13,8 @@ export function exercise(api: Api, names: string[]) {
 		}
 		throw new Error("accepted invalid region");
 	}
-	const reserved = api.reserve(3);
+	const pool = new RegionPool(api, 3);
+	const reserved = pool.acquire();
 	const length: U53 = reserved.length;
 	const at: U53 = reserved.at;
 	if (length !== 3 || !Number.isSafeInteger(at)) throw new Error("invalid reserved range");
@@ -24,6 +25,7 @@ export function exercise(api: Api, names: string[]) {
 	api.end();
 	if (joined.tag !== "Ok" || text.split(joined.fields._0) !== "a/b/c") throw new Error("lent paths");
 	if (reserved.bytes[0] !== 98) throw new Error("reserved bytes");
+	pool.release(reserved);
 	const strings = Vec.split(Vec.make([text.make("démo")]));
 	const first: string = text.split(strings[0]);
 	if (first !== "démo") throw new Error("Vec<String>");

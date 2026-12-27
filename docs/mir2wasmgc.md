@@ -14,6 +14,8 @@ just fetch moq_auth moq_route
 just js moq_auth moq_route --out .tmp/web
 ```
 
+By default `snek js` omits the functions in `[rs].interpreted` and, when there is no `[js]`, the exports under `cases::`. Pass `--include-tests` to build the full replay package. Filtering happens before linking, so the harnesses bring no extra types or functions into production unless the remaining exports use them.
+
 Deploy or roll back the whole directory so `index.wasm`, `index.json`, `index.mjs`, `shared.mjs`, `index.d.ts` and `index.d.mts` come from one trusted build. `load()` of [`index.mjs`](../mir2wasmgc/web.mjs) gets the files beside it, as the [native packages](snek-ffi.md#node-and-react-native) of the same crates do. Or pass `instantiate` the bytes of `index.wasm` and the **text** of `index.json`. TypeScript's NodeNext resolver uses `index.d.mts` for that import. The JSON describes each export by full MIR path, its parameters and result by type number, and the fields and variants of each type. The moved `slab_store` functions retain their historical `slab::store` facade paths. The raw Wasm exports include unchecked constructors for its own use.
 
 - `call(path, ...args)` takes numbers, bigints for 64 and 128 bits, booleans, `null` for unit, and handles. `make(type, tag, ...fields)` takes fields in declaration order, with an empty tag for a struct. `split(handle)` consumes a value and gives its tag and fields. Only the crate can construct a type with private fields or an invariant.
@@ -23,6 +25,41 @@ Deploy or roll back the whole directory so `index.wasm`, `index.json`, `index.mj
 The [shared generator](../snek-ts/src/lib.rs), re-exported as `snek_ffi::typescript` for native bindings, writes the declarations and the dispatch table in `index.json` from the same tree. Calls such as `api.moq_auth.Claims.validate` share a namespace with helpers such as `Claims.make` and `Claims.split`. Generic types, tuples and lists live under `api.types`. Use the declarations of the selected package for their names, since two layouts can have the same source name. `split` has no declaration for a type whose fields are private. `Vec_u8.bytes` and `copyBytes` give a list of bytes as a `Uint8Array`. The [compiled consumer](../mir2wasmgc/tests/consumer.mts) shows how to construct a list of owned strings, split a tagged result and dispose of a handle. `String.make` encodes text to UTF-8 and `String.split` decodes it. Both copy.
 
 `reserve(length)` gives a persistent region. `copy(bytes)` gives a temporary one that expires at `end()`. Discard any views of temporary bytes before calling `end()`. Accessing the expired region throws, but an earlier `Uint8Array` view can still write to reused storage.
+
+## Host copies
+
+`just js qmux --copy-report --fail-on-copy` prints `[]` on stdout and builds the package. `--copy-report` lists each host slice that the generated export shell copies from linear memory into a GC array. For example, `just js moq_wire --copy-report` prints
+
+```json
+[{"export":"moq_wire::drafts::read_draft","parameter":3,"ty":"&[u8]","copy_back":false}]
+```
+
+Parameters count from zero, including the receiver. `copy_back` means a mutable slice also gets copied back after the call. `--fail-on-copy` rejects any entry before writing files. For packages with intentional copies, check the JSON against the exact export and parameter pairs the app allows. Neither flag counts explicit JS conversions or copies made by the crate itself, such as keeping an owned message payload.
+
+The [production test](../mir2wasmgc/tests/web.rs) checks both the report and the underlying slice memories for `qmux::edge::impl-Endpoint::handle_record` and `moq_wire::messages::read`. Both read the loan directly. A decoder that replaces consumed input with `&[]` needs no backing storage for the empty slice. Grouping the input as fixed-width arrays still addresses the same numbers. Neither operation forces the input onto the GC heap. This lowering is **tested** against Rattle's interpreter. Only the original 64-bit MIR is **proven**.
+
+### Reuse a region across frames
+
+`RegionPool` reserves a fixed number of equal-sized slots up front (one by default). Acquire a slot for each outstanding frame. Exhaustion throws, so bound concurrency to the slot count. The same slot reuses its view until memory grows. Read `.bytes` again after any operation that may grow memory, including across an `await`. While a stream owns a view, avoid growing memory and wait for the write to finish before releasing the slot. A released slot and any views of it belong to the next caller.
+
+```js
+import { load, RegionPool } from "./index.mjs";
+
+const api = await load();
+const pool = new RegionPool(api, frameCapacity, maxInFlight);
+
+async function publish(chunk, writer) {
+    const slot = pool.acquire();
+    try {
+        chunk.copyTo(slot.bytes);
+        await writer.write(slot.bytes.subarray(0, chunk.byteLength));
+    } finally {
+        pool.release(slot);
+    }
+}
+```
+
+For fixed-size frames pass `slot.bytes` directly to avoid even the prefix view. On receive, write the stream bytes into the slot and give `new EncodedVideoChunk` only the filled prefix. Passing a region to a Wasm export lends its entire length, including any unused tail.
 
 **Why it won:** beside `mir2js`, MoQ's two cores take half of the bytes or less and a tenth of the time or less, also in Bun, whose JavaScriptCore is Safari's. [Through streams and WebCodecs](#through-streams-and-webcodecs) in Chromium it receives frames as fast as `mir2js` to within 3%, and is faster on every other loop, if no payload is copied only to lend it. What `mir2js` was ahead at is a call that does next to nothing: reading one varint out of a `Uint8Array` costs 75 to 112 ns, and took 41 to 51 in TypeScript, as the bytes are copied first.
 
@@ -39,14 +76,16 @@ The [shared generator](../snek-ts/src/lib.rs), re-exported as `snek_ffi::typescr
 - **Each WasmGC array has one element type.** A `BTreeMap` node therefore stores keys and values in separate arrays. The translator [replaces twelve MIR functions](../mir2wasmgc/src/instead.mir) to handle typed storage. Tests check these replacements. Rattle's proof covers the original functions.
 - **`moq_mux_core` showed a mistake** that the other crates didn't: a struct whose one field is an enum without fields always got the first variant. It is fixed, and [a test](../mir2wasmgc/tests/run/memory.mir) has it. Signed 128-bit arithmetic now covers all four time and edit exports.
 - **Every module uses two memories.** The garbage collector owns everything the program allocates, so there is no allocator to ship and nothing to free by hand. A host lends a slice of numbers for a call through linear memory. [`Lender`](../mir2wasmgc/glue.mjs) copies it there, or the host reserves room and writes it in place.
-- **A slice is on one of the two.** A function that has one from the host and one of its own in the same place, as `moq_wire` does with `ietf`'s, gets a copy of the host's, and copies a `&mut` one back.
+- **A slice is on one of the two.** If a function needs the same pointer to address both a host slice and GC data, the shell copies the host slice and copies a mutable one back. See [host copies](#host-copies).
 - **Lengths:** Rattle proves an index less than a length of 64 bits, and WebAssembly's arrays count in 32. So a longer allocation than 2^31 - 1 fails, as Rattle lets one, and a longer slice from a host traps.
 - **A NaN loses the bits that say which it is,** once a program looks at them.
 - **It refuses** `HashMap`, whose table has two types in one block, `Wait` and `Wake`, addresses as numbers, comparisons and fills of anything but bytes, `dyn`, pointers to functions, thread locals, some operations on `i128` and `u128`, a float's remainder, `mul_add`, and vectors of any size but 16 to 64 bytes.
 
 ## Sizes and times
 
-`just js moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf` builds the [nine-crate test](../mir2wasmgc/tests/web.rs) with all exports. The Wasm is 3,278,111 bytes, or 1,311,410 bytes with `gzip -9n`. With `index.json` and `index.mjs`, the three runtime files total 1,347,876 bytes compressed separately. The two identical declaration files add 30,053 bytes each. The table uses the same compression for the Wasm of each crate built separately.
+On x86-64 Linux with Binaryen 133, `just js moq_wire` produced 129,635 bytes of Wasm compressed with `gzip -9n` (10 exports), versus 290,039 bytes with `--include-tests` (43 exports).
+
+The following earlier measurements include the harnesses. To build the [nine-crate test](../mir2wasmgc/tests/web.rs) with all exports, use `just js --include-tests moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf`. The Wasm was 3,278,111 bytes, or 1,311,410 bytes with `gzip -9n`. With `index.json` and `index.mjs`, the three runtime files total 1,347,876 bytes compressed separately. The two identical declaration files add 30,053 bytes each. The table uses the same compression for the Wasm of each crate built separately.
 
 | crate | gzipped Wasm bytes |
 |---|---:|

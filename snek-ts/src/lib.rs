@@ -283,6 +283,7 @@ pub fn generate<'a>(
         "Field",
         "Owned",
         "Region",
+        "RegionPool",
         "U53",
         "U64",
         "I64",

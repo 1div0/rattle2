@@ -169,7 +169,7 @@ export async function main([input], host) {
 	if (first && second) return contractChecks(first, second, host);
 	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
 	if (widths) return lentWidthChecks(widths, host);
-	const { instantiate } = await host.load(folder + "/index.mjs");
+	const { instantiate, RegionPool } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
 	const api = await instantiate(await host.bytes(folder + "/index.wasm"), json);
@@ -178,6 +178,9 @@ export async function main([input], host) {
 		const { exercise } = await host.load(folder + "/consumer.mjs");
 		exercise(api, description.names);
 		shared(api, description);
+		// Growing this instance would overlap the replay harness's explicit offsets.
+		const other = await instantiate(await host.bytes(folder + "/index.wasm"), json);
+		poolChecks(other, RegionPool);
 	}
 	const results = {};
 	for (const { name, path, cases, exports } of crates) {
@@ -532,4 +535,33 @@ function shared(api, description) {
 	assert(api.types.Vec_String.split(strings).length === 0, "refusal left the list intact");
 	const validate = description.functions.find((it) => it.call === "Claims::validate");
 	assert(api.split(api.call(validate.export, arg)).tag === "Ok", "authorization of moved paths");
+}
+
+function poolChecks(api, RegionPool) {
+	refusesRange(() => new RegionPool(api, 0), "invalid region pool");
+	refusesRange(() => new RegionPool(api, 1, 1.5), "invalid region pool");
+	const pool = new RegionPool(api, 3, 2);
+	const first = pool.acquire();
+	const second = pool.acquire();
+	refusesRange(() => pool.acquire(), "exhausted");
+	const view = first.bytes;
+	view.set([1, 2, 3]);
+	second.bytes.set([4, 5, 6]);
+	pool.release(first);
+	refuses(() => pool.release(first), "not checked out");
+	assert(pool.acquire() === first && first.bytes === view, "pool did not reuse region and view");
+	const buffer = view.buffer;
+	Object.defineProperty(view, "buffer", { get() { throw new Error("read caller's buffer property"); } });
+	const other = api.reserve(buffer.byteLength + 1);
+	refuses(() => pool.release(other), "not checked out");
+	api.end();
+	assert(first.bytes.buffer !== buffer && first.bytes === first.bytes, "pool retained a stale view");
+	assert(hexOf(first.bytes) === "010203" && hexOf(second.bytes) === "040506", "growth changed pooled bytes");
+	if (typeof EncodedVideoChunk === "function") {
+		const chunk = new EncodedVideoChunk({ type: "key", timestamp: 0, data: first.bytes });
+		chunk.copyTo(second.bytes);
+		assert(hexOf(second.bytes) === "010203", "WebCodecs region copy");
+	}
+	pool.release(second);
+	pool.release(first);
 }
