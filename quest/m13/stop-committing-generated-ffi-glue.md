@@ -2,7 +2,7 @@
 
 ## Goal
 
-Stop committing large machine-generated `// Written by snek ffi` Rattle crates (`moq_wire_*`, `rattle2_moq_*`, `sessions_c` — ~105k+ lines of `.rt`/`.antt`) into git, generating them on demand into `.tmp/ffi-glue/` while preserving committed `mir/{rpkg,sources}.sha256` + `imports.axioms` attestations and keeping small golden fixtures (`boundary_*`, `slab_*`, `kept_c`, `lent_c`, `waits_py`) committed for reviewability, and mark [`snek-ffi/javascript/app/package-lock.json`](/snek-ffi/javascript/app/package-lock.json) `linguist-generated -diff` in [`.gitattributes`](/.gitattributes) so React Native `npm ci` keeps pinned integrity hashes without bloating PR diffs.
+Stop committing large machine-generated `// Written by snek ffi` Rattle crates (`moq_wire_*`, `rattle2_moq_*`, `sessions_c` — ~105k+ lines of `.rt`/`.antt`) into git, generating them on demand into `.tmp/ffi-glue/` while preserving committed `mir/{rpkg,sources}.sha256` + `imports.axioms` attestations and keeping small golden fixtures (`boundary_*`, `slab_*`, `kept_c`, `lent_c`, `waits_py`) committed for reviewability, and mark [`snek-ffi/javascript/app/package-lock.json`](/snek-ffi/javascript/app/package-lock.json) `linguist-generated -diff` in [`.gitattributes`](/.gitattributes) so `npm ci` keeps pinned integrity hashes without bloating PR diffs while `snek-ffi/javascript/app/` remains in tree (React Native is dropped per [`VISION.md`](/VISION.md) and removed separately).
 
 Non-goals: removing MIR proofs or axiom auditing for generated FFI crates, changing the generated C/Python/Node ABI, or retiring `rattle2_moq_*` ahead of `moq` graduation.
 
@@ -18,7 +18,7 @@ Decided 2026-12-27 (maintainer, `/quest-plan`, security-refined during review of
 
 2. **Preserve small golden fixtures & suppress RN lockfile diff noise without unpinning `npm ci`**
    - Keep [`snek-ffi/tests/committed.rs`](/snek-ffi/tests/committed.rs) checking exact generated source diffs on the small golden fixtures (`boundary_*`, `slab_*`, `kept_c`, `lent_c`, `waits_py`) and verifying generation/determinism (without committed `.rt`) for the large crates.
-   - Keep [`snek-ffi/javascript/app/package-lock.json`](/snek-ffi/javascript/app/package-lock.json) committed so [`snek-ffi/javascript/app.sh:20-21`](/snek-ffi/javascript/app.sh#L20-L21) continues running pinned `npm ci`, and add `snek-ffi/javascript/app/package-lock.json linguist-generated -diff` to [`.gitattributes`](/.gitattributes).
+   - While `snek-ffi/javascript/app/` remains in tree (until React Native is removed per [`VISION.md`](/VISION.md)), keep [`snek-ffi/javascript/app/package-lock.json`](/snek-ffi/javascript/app/package-lock.json) committed so [`snek-ffi/javascript/app.sh:20-21`](/snek-ffi/javascript/app.sh#L20-L21) continues running pinned `npm ci`, and add `snek-ffi/javascript/app/package-lock.json linguist-generated -diff` to [`.gitattributes`](/.gitattributes).
    - Once the existing large generated crates are removed from git, tighten [`AGENTS.md`](/AGENTS.md) line 14 from *"never check in new large machine-generated FFI glue crates"* to *"never check in large machine-generated FFI glue crates"*.
 
 3. **Update `quest.toml`, `docs/`, and verification**

@@ -1,0 +1,94 @@
+-- What sets of paths have in common as they are walked and changed.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, tied
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq
+from Rattle.ietf_namespaces.specs use AllIn, AreAll, Paths, is_same, knows
+from Rattle.kixel_net.specs.Path use within
+from Rattle.kixel_net.types use path-Path as Path
+from Rattle.kixel_route.specs use scan_within
+from Rattle.origin_index.specs use path_cmp
+from Rattle.origin_index.specs.Lemmas use path-total, set-gets
+from Rattle.origin_route.specs.Lemmas.Sets use same-lookup
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, Each, is_some, lookup, pick
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Whatever `whole` has, `part` has, or it is still to come.
+abbrev pub Covers : (whole part left : Paths) → Type 0
+Covers whole part left = (path : Path) → knows whole path ≡ true → (knows part path ≡ true) ⊎ (knows left path ≡ true)
+
+pub covered : (whole part left : Paths) → left ≡ [] → Covers whole part left → AreAll whole part
+covered whole part left none covers path there = elim (covers path there) [
+    | inl is ↦ is
+    | inr is ↦ absurd (grind only (ap (λ (left : Paths). knows left path) none, is))
+  ]
+
+heads : (path : Path) (first : Path × Unit {0}) (rest : Paths) → knows (first ∷ rest) path ≡ true
+    → (is_same path first.0 ≡ true) ⊎ (knows rest path ≡ true)
+heads path first rest there = by (path_cmp path first.0) refl
+  where
+    by : (it : Ordering) → path_cmp path first.0 ≡ it → (is_same path first.0 ≡ true) ⊎ (knows rest path ≡ true)
+    by Less is = absurd (grind only (is, there))
+    by Equal is = inl (ap is_eq is)
+    by Greater is = inr (grind only (is, there))
+
+pub alike : (paths : Paths) (one other : Path) → is_same one other ≡ true → knows paths other ≡ true → knows paths one ≡ true
+alike paths one other same there = ap is_some (same-lookup path-total one other paths (tied (path_cmp one other) same)) ∙ there
+
+pub passes : (whole part now : Paths) (first : Path × Unit {0}) (rest : Paths) → Covers whole part (first ∷ rest)
+    → AreAll part now → knows now first.0 ≡ true → Covers whole now rest
+passes whole part now first rest covers grows has path there = elim (covers path there) [
+    | inl is ↦ inl (grows path is)
+    | inr is ↦ elim (heads path first rest is) [
+        | inl same ↦ inl (alike now path first.0 same has)
+        | inr later ↦ inr later
+      ]
+  ]
+
+-- ---- One more
+
+or-true : (one other : Bool) → other ≡ true → (one || other) ≡ true
+or-true true _ _ = refl
+or-true false _ is = is
+
+pub grown : (path : Path) (old new : Paths) → Alters path_cmp old new (path_cmp path) (Some (path, tt)) (Some tt) → AreAll old new
+grown path old new alters other there = set-gets path-total path old new alters other ∙ or-true (is_same other path) (knows old other) there
+
+-- ---- Each of a set is in it
+
+later : (first : Path × Unit {0}) (rest some : Paths) → Each (λ (it : Path × Unit {0}). path_cmp first.0 it.0 ≡ Less) some
+    → AllIn some rest → AllIn some (first ∷ rest)
+later first rest [] _ _ = tt
+later first rest (one ∷ more) (less, above) (has, each) =
+    (ap (λ (it : Ordering). is_some (pick it None (Some first.1) (lookup (path_cmp one.0) rest))) (flipped path-total {x = first.0} {y = one.0} less) ∙ has,
+     later first rest more above each)
+
+members : (paths : Paths) → Ascends path_cmp paths → AllIn paths paths
+members [] _ = tt
+members (first ∷ rest) (above, ascends) =
+    (ap (λ (it : Ordering). is_some (pick it None (Some first.1) (lookup (path_cmp first.0) rest))) (equals_itself path-total first.0),
+     later first rest rest above (members rest ascends))
+
+some-within : (above : List ℕ) (paths all : Paths) → AllIn paths all → AllIn (scan_within above paths) all
+some-within above [] all _ = tt
+some-within above (first ∷ rest) all (has, each) = by (within above first.0.text) (some-within above rest all each)
+  where
+    by : (on : Bool) → AllIn (scan_within above rest) all → AllIn (cond on (first ∷ scan_within above rest) (scan_within above rest)) all
+    by true more = (has, more)
+    by false more = more
+
+pub within-all : (above : List ℕ) (paths : Paths) → Ascends path_cmp paths → AllIn (scan_within above paths) paths
+within-all above paths ascends = some-within above paths paths (members paths ascends)
+
+-- One of these goes into a set that has none but these.
+pub grown-in : (path : Path) (old new all : Paths) → Alters path_cmp old new (path_cmp path) (Some (path, tt)) (Some tt)
+    → AreAll old all → knows all path ≡ true → AreAll new all
+grown-in path old new all alters olds has other there = by (is_same other path) refl
+  where
+    by : (it : Bool) → is_same other path ≡ it → knows all other ≡ true
+    by true same = alike all other path same has
+    by false apart = olds other (ap (λ on. on || knows old other) (sym apart) ∙ sym (set-gets path-total path old new alters other) ∙ there)

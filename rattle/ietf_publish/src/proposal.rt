@@ -1,0 +1,99 @@
+//! A PUBLISH of ours: the track, and the peer's answer.
+
+use crate::offers::Offer;
+use ietf_namespaces::listing::{Broken, Heard, UNEXPECTED_MESSAGE, verdict};
+use ietf_tracks::publish::Publication;
+use ietf_tracks::talk::Response;
+use ietf_tracks::wire::largest;
+use moq_coding::coding::Decoder;
+use moq_ietf::{Filter, Location, Properties, Publish, RequestId, priority};
+use session_parts::pipe::Pipe;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// What a PUBLISH needs of the session, each once.
+#[derive(Clone, Copy)]
+pub struct Opening {
+    /// The number of the request.
+    pub request: u64,
+    /// The name of the track for the peer.
+    pub alias: u64,
+}
+
+/// It has no answer yet, so none of the track's groups go.
+pub struct Proposal {
+    response: Response,
+    alias: u64,
+    track: Id,
+    /// From the object after the largest that the PUBLISH names, so none that comes before the answer is lost.
+    wants: Filter,
+    is_paused: bool,
+}
+
+impl Proposal {
+    /// Offers a track to a peer that asked for such ones by the request `listing`. `Err` if it can't be written, and then nobody
+    /// heard of it.
+    pub fn new(engine: &Engine, offer: &Offer, opening: Opening, listing: u64, is_paused: bool) -> Result<Proposal, Pipe> {
+        let mut response = Response::new(Pipe::new());
+        let largest = largest(engine, offer.track);
+        let wants = match largest {
+            Some(it) => {
+                Filter::Absolute { start: Location { group: it.group, object: it.object.saturating_add(1) }, end: None }
+            }
+            None => Filter::Unfiltered,
+        };
+        let is_said = response.propose(&Publish {
+            authorization_token: None,
+            request_id: RequestId(opening.request),
+            track_namespace: offer.broadcast.clone(),
+            track_name: offer.name.as_str(),
+            track_alias: opening.alias,
+            largest_location: largest,
+            forward: !is_paused,
+            properties: Properties::default(),
+            subscriber_priority: None,
+            group_order: None,
+            filter: None,
+            listing: Some(RequestId(listing)),
+        });
+        if is_said {
+            Ok(Proposal { response, alias: opening.alias, track: offer.track, wants, is_paused })
+        } else {
+            Err(response.into_pipe())
+        }
+    }
+
+    /// Hears the answer. If the peer doesn't want the track, nothing more is said.
+    pub fn hear(&mut self, kind: u64, r: &mut Decoder<'_>) -> Result<Heard, Broken> {
+        let heard = verdict(kind, r)?;
+        match heard {
+            Heard::Accepted if !self.response.agreed() => return Err(Broken::Session(UNEXPECTED_MESSAGE)),
+            Heard::Refused(_) => self.response.declined(),
+            Heard::Accepted | Heard::More => {}
+        }
+        Ok(heard)
+    }
+
+    /// Serves it like a SUBSCRIBE, with `groups` at once.
+    pub fn into_publication(self, engine: &mut Engine, groups: usize) -> Publication {
+        let Proposal { response, alias, track, wants, is_paused } = self;
+        let mut it = Publication::new(engine, response, alias, track, wants, priority::to_wire(0), groups);
+        if is_paused {
+            it.pause(engine);
+        }
+        it
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.response.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.response.pipe_mut()
+    }
+
+    pub fn into_pipe(self) -> Pipe {
+        let Proposal { response, alias: _, track: _, wants: _, is_paused: _ } = self;
+        response.into_pipe()
+    }
+}

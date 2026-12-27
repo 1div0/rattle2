@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.session_owed.crate.given use
+    asks-impl-Asks-look-given, asks-impl-Asks-owes_besides-given, judge-wanted-given, owing-impl-Owing-a-free-given, owing-impl-Rest-a-free-given, owing-look-given, starts-rest-given
+from Rattle.session_owed.specs use FillsBesides, MainBesides, by_any, by_one, owed_by
+from RattleGenerated.Prelude use false, ◌||◌, ◌≡◌
+
+-- Up to `until`, whoever was looked at owes all or none, and the rest decides for all alike.
+abbrev pub asks-impl-Asks-look {𝓁} : asks-impl-Asks-look-given {𝓁, _}
+asks-impl-Asks-look = record {
+  fills = λ now. (now.key < 2 ^ 64 - 1 → now.key < now.until)
+      × ((it : ℕ) → now.key ≤ it → it < now.until
+        → (by_one now.self.now.main it || by_any now.self.now.fills it) ≡ (now.is_owed || by_any now.fills-iterator it));
+}
+
+abbrev pub owing-look {𝓁} : owing-look-given {𝓁, _}
+owing-look = record {
+  feeds = λ now. (now.key < 2 ^ 64 - 1 → now.key < now.until)
+      × ((it : ℕ) → now.key ≤ it → it < now.until
+        → owed_by now.args.feeds.now it ≡ (now.is_owed || owed_by now.feeds-iterator it));
+}
+
+abbrev pub owing-impl-Rest-a-free {𝓁} : owing-impl-Rest-a-free-given {𝓁, _}
+owing-impl-Rest-a-free = record { owed = λ now. now.args.from ≤ now.from; owed-measure = λ now. now.to - now.from; }
+
+abbrev pub owing-impl-Owing-a-free {𝓁} : owing-impl-Owing-a-free-given {𝓁, _}
+owing-impl-Owing-a-free = record { owed = λ now. now.args.from ≤ now.from; owed-measure = λ now. now.to - now.from; }
+
+abbrev pub judge-wanted {𝓁} : judge-wanted-given {𝓁, _}
+judge-wanted = record { wants = λ now. now.key < 2 ^ 64 - 1 → now.key < now.until; }
+
+abbrev pub starts-rest {𝓁} : starts-rest-given {𝓁, _}
+starts-rest = record { here = λ _. 0 ≤ 0; here-measure = λ now. 2 ^ 64 - now.from; }
+
+-- If the rest owes none, nor did those that were looked at.
+abbrev pub asks-impl-Asks-owes_besides {𝓁} : asks-impl-Asks-owes_besides-given {𝓁, _}
+asks-impl-Asks-owes_besides = record {
+  fills = λ now. now.is_owed ≡ false → now.key < 2 ^ 64 - 1
+    → MainBesides now.stream now.key now.self.now.main
+      × (FillsBesides now.stream now.key now.fills-iterator → FillsBesides now.stream now.key now.self.now.fills);
+}

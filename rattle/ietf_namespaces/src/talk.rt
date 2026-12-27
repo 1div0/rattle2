@@ -1,0 +1,117 @@
+//! What the streams of a request say that stays: one request and its answer, and then only one side speaks.
+
+use ietf_tracks::talk::{refusal, say};
+use moq_ietf::{Message, RequestOk};
+use session_parts::pipe::{OUT_MAX, Pen, Pipe};
+
+/// The room that any message fits in which follows an answer: 4096 bytes of a namespace and a track's name, a length of at most
+/// 2 bytes for each of at most 33 of them, how many there are, and the message's number and length.
+pub const MESSAGE_MAX: usize = 4352;
+
+/// A request of ours. After it is said, only the peer speaks.
+pub struct Asking {
+    pen: Pen,
+    is_accepted: bool,
+}
+
+impl Asking {
+    /// Says it. `Err` if it can't be written, and then nobody heard of it.
+    pub fn new<'a, M: Message<'a>>(msg: &M) -> Result<Asking, Pipe>
+        ensures { (it : _) → result ≡ Ok it → it.is_accepted ≡ false }
+    {
+        let mut pen = Pen::new(Pipe::new());
+        if say(&mut pen, msg) { Ok(Asking { pen, is_accepted: false }) } else { Err(pen.into_pipe()) }
+    }
+
+    pub fn is_accepted(&self) -> bool
+        ensures { result ≡ self.now.is_accepted }
+    {
+        self.is_accepted
+    }
+
+    /// REQUEST_OK came. False if it did before.
+    pub fn accept(&mut self) -> bool
+        ensures { (result ≡ not self.old.is_accepted) × (self.new.is_accepted ≡ true) }
+    {
+        !std::mem::replace(&mut self.is_accepted, true)
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.pen.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.pen.pipe_mut()
+    }
+
+    /// Asks for nothing more. That alone doesn't cancel the request.
+    pub fn into_pipe(self) -> Pipe {
+        let Asking { pen, is_accepted: _ } = self;
+        let mut pen = pen;
+        pen.finish();
+        pen.into_pipe()
+    }
+}
+
+/// The answer to a request of the peer's that we took. REQUEST_OK is said, so whatever follows comes after it.
+pub struct Answering {
+    pen: Pen,
+}
+
+impl Answering {
+    /// Accepts it. `Err` if nothing can be said there any more.
+    pub fn new(pipe: Pipe) -> Result<Answering, Pipe> {
+        if !pipe.is_open() {
+            return Err(pipe);
+        }
+        let mut pen = Pen::new(pipe);
+        if say(&mut pen, &AGREED) { Ok(Answering { pen }) } else { Err(pen.into_pipe()) }
+    }
+
+    /// Whether another message can go, whichever it is.
+    pub fn has_room(&self) -> bool
+        ensures { result ≡ true → self.now.pen.pipe.ends ≡ false }
+        ensures no { result ≡ false → specs.HasRoom self.now → ⊥ }
+    {
+        self.pen.pipe().is_open() && self.pen.pipe().held() <= OUT_MAX - MESSAGE_MAX
+    }
+
+    /// Says one more message. False if it isn't one that fits, and then nothing was said.
+    pub fn say<'a, M: Message<'a>>(&mut self, msg: &M) -> bool
+        requires { self.old.pen.pipe.ends ≡ false }
+    {
+        say(&mut self.pen, msg)
+    }
+
+    /// Accepts an update. False if there is no room, as the peer reads none of this.
+    pub fn agree(&mut self) -> bool {
+        self.pen.pipe().is_open() && say(&mut self.pen, &AGREED)
+    }
+
+    /// Refuses an update, which ends the request.
+    pub fn refuse(self, error_code: u64) -> Pipe {
+        let Answering { pen } = self;
+        let mut pen = pen;
+        if pen.pipe().is_open() {
+            // Without room, the end alone says it.
+            let _ = say(&mut pen, &refusal(error_code));
+            pen.finish();
+        }
+        pen.into_pipe()
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.pen.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.pen.pipe_mut()
+    }
+
+    pub fn into_pipe(self) -> Pipe {
+        let Answering { pen } = self;
+        pen.into_pipe()
+    }
+}
+
+const AGREED: RequestOk = RequestOk { active: None, largest: None };

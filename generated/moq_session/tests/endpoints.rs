@@ -235,11 +235,16 @@ fn a_track_survives_a_subscription_that_never_was() {
     let mut end = endpoint();
     let sink = end.open_track().unwrap();
     let mut streams = 0;
+    let mut track = sink;
     while end
-        .subscribe("a", None, "v", Start::Oldest, None, 0, sink)
+        .subscribe("a", None, "v", Start::Oldest, None, 0, track)
         .is_some()
     {
         streams += 2;
+        // Another track feeds it already.
+        let twice = end.subscribe("a", None, "w", Start::Oldest, None, 0, track);
+        assert!(twice.is_none());
+        track = end.open_track().unwrap();
     }
     // A quarter of all.
     assert_eq!(streams, 64);
@@ -725,16 +730,57 @@ fn a_whole_group_says_so() {
     assert!(wire.ends_with(&[0, 0, 1]));
 }
 
+/// The answer to the subscription can come first, and then the track's properties matter no more.
 #[test]
 fn a_track_stream_ends_after_its_subscription() {
     let mut peer = Peer::new();
+    for stream in [peer.asked, peer.info] {
+        assert!(!all_bytes(&mut peer.end, stream).is_empty());
+    }
+    peer.drive();
+    peer.events.clear();
     peer.send(peer.asked, &[1, 1, 0]);
     assert!(peer.events.iter().any(|it| is_complete(it, peer.asked)));
+    for stream in [peer.asked, peer.info] {
+        let is_ended =
+            |it: &Event| matches!(it, Event::Finish(it) if it.serial() == stream.serial());
+        assert!(peer.events.iter().any(is_ended));
+    }
+    // Nor does it say anything more there.
+    peer.events.clear();
+    peer.end.fin(peer.asked);
     peer.end.reset(peer.info, 0x33);
     peer.drive();
-    let is_ended =
-        |it: &Event| matches!(it, Event::Reset(stream, _) if stream.serial() == peer.info.serial());
-    assert!(peer.events.iter().any(is_ended));
+    let is_ours = |it: &Event| matches!(it, Event::Reset(..) | Event::Finish(..) | Event::Stop(..));
+    assert!(!peer.events.iter().any(is_ours));
+}
+
+/// The peer ends its half as soon as it told the track's properties. Ours stays open until the subscription is answered, so that the
+/// peer never sees a track that nobody wants.
+#[test]
+fn a_track_stream_stays_until_the_subscription_is_answered() {
+    let mut peer = Peer::new();
+    for stream in [peer.asked, peer.info] {
+        assert!(!all_bytes(&mut peer.end, stream).is_empty());
+    }
+    peer.drive();
+    peer.events.clear();
+    peer.send(peer.info, &[6, 128, 0, 0, 0, 0, 0]);
+    peer.end.fin(peer.info);
+    peer.drive();
+    let info = peer.info.serial();
+    let of_info = |it: &Event| match it {
+        Event::Reset(it, _) | Event::Finish(it) | Event::Stop(it, _) => it.serial() == info,
+        _ => false,
+    };
+    assert!(!peer.events.iter().any(of_info));
+    peer.events.clear();
+    peer.send(peer.asked, &[4, 3, 0, 1, 1]);
+    peer.drive();
+    let is_ended = |it: &Event| matches!(it, Event::Finish(_));
+    let ends: Vec<_> = peer.events.iter().filter(|it| of_info(it)).collect();
+    assert_eq!(ends.len(), 1);
+    assert!(is_ended(ends[0]));
 }
 
 /// The properties came, so nothing is missing.

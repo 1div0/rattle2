@@ -11,7 +11,7 @@ Non-goals: redesigning `moq_ietf_session`'s runtime behavior beyond what encapsu
 Preserve PR #458's tested/runtime boundary while moving peer request ownership, capacity accounting, and request-queue progress from tested to proven in 64-bit Rattle MIR.
 
 1. **Encapsulate `PeerRequests` with ghost invariants in `rattle/ietf_requests`**
-   - Decided 2026-12-27 (afk, /quest-afk): Factor the bare `peer_requests: BTreeMap<u64, u64>` out of [`rattle/moq_ietf_session`](/rattle/moq_ietf_session) (currently 2,251 LOC across `src/*.rt`, with `peer_requests` at [`rattle/moq_ietf_session/src/session.rt:91`](/rattle/moq_ietf_session/src/session.rt#L91) and `claim_peer`/`claim_update` at [`rattle/moq_ietf_session/src/hear.rt:483-517`](/rattle/moq_ietf_session/src/hear.rt#L483-L517)) into an encapsulated `PeerRequests` type with ghost invariants inside [`rattle/ietf_requests`](/rattle/ietf_requests) (currently 65 LOC). Keeping the state model and proofs in `ietf_requests` keeps crate sizes near ~1,000 LOC and makes the proven table reusable by [`namespaces-and-publish.md`](/quest/m11/moq-ietf-session/namespaces-and-publish.md), [`subscribe-and-datagrams.md`](/quest/m11/moq-ietf-session/subscribe-and-datagrams.md), and [`fetch.md`](/quest/m11/moq-ietf-session/fetch.md). (Alternatives rejected: adding the full AnTT proof directly into `moq_ietf_session`, which bloats an already >2,100 LOC crate and forces sibling quests to duplicate or re-prove table invariants.)
+   - Decided 2026-12-27 (afk, /quest-afk): Factor the bare `peer_requests: BTreeMap<u64, u64>` out of [`rattle/moq_ietf_session`](/rattle/moq_ietf_session) (currently 2,251 LOC across `src/*.rt`, with `peer_requests` at [`rattle/moq_ietf_session/src/session.rt:91`](/rattle/moq_ietf_session/src/session.rt#L91) and `claim_peer`/`claim_update` at [`rattle/moq_ietf_session/src/hear.rt:483-517`](/rattle/moq_ietf_session/src/hear.rt#L483-L517)) into an encapsulated `PeerRequests` type with ghost invariants inside [`rattle/ietf_requests`](/rattle/ietf_requests) (currently 65 LOC). Keeping the state model and proofs in `ietf_requests` keeps crate sizes near ~1,000 LOC and makes the proven table reusable by [`ietf_namespaces`](/rattle/ietf_namespaces/README.md), [`subscribe-and-datagrams.md`](/quest/m11/moq-ietf-session/subscribe-and-datagrams.md), and [`fetch.md`](/quest/m11/moq-ietf-session/fetch.md). (Alternatives rejected: adding the full AnTT proof directly into `moq_ietf_session`, which bloats an already >2,100 LOC crate and forces sibling quests to duplicate or re-prove table invariants.)
 
 2. **Define and prove the `PeerRequests` state model and transitions in AnTT**
    - Decided 2026-12-27 (afk, /quest-afk): Define one AnTT state model for `PeerRequests` first, then prove its operations (`new`, `claim`, `update`, `retire`) against that invariant:
@@ -44,7 +44,7 @@ Preserve PR #458's tested/runtime boundary while moving peer request ownership, 
 
 ## Related
 
-- [namespaces-and-publish.md](/quest/m11/moq-ietf-session/namespaces-and-publish.md) - reuses `ietf_requests` `PeerRequests`
+- [ietf_namespaces](/rattle/ietf_namespaces/README.md) - reuses `ietf_requests` `PeerRequests`
 - [subscribe-and-datagrams.md](/quest/m11/moq-ietf-session/subscribe-and-datagrams.md) - reuses `ietf_requests` `PeerRequests`
 - [fetch.md](/quest/m11/moq-ietf-session/fetch.md) - reuses `ietf_requests` `PeerRequests`
 - [ranges-asked-proofs.md](/quest/m11/moq-lite-session/ranges-asked-proofs.md) - parallel session proof quest in `moq-lite`

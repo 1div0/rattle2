@@ -13,7 +13,7 @@ Native Rattle does all that `moq-net` decides, from tracks to sessions, and what
 
 ## Required
 
-- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md) - new `m11` feature/proof expansion is paused until the first two graduations retire (Decided 2026-12-27; in-flight PRs `#533`/`#536` may finish, and P1 bug fixes for already-merged code live in `m9`)
+- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md) - new `m11` feature/proof expansion is paused until the first two graduations retire (Decided 2026-12-27; P1 bug fixes for already-merged code live in `m9`)
 
 ## Waiting
 

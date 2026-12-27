@@ -2,7 +2,7 @@
 
 const CASES: &str = include_str!("../../../rattle/moq_session/mir/cases.txt");
 
-record::agree! { CASES, moq_session: announce_cases pair_cases peer_cases feed_cases frame_cases life_cases list_cases serve_cases time_cases wants_cases }
+record::agree! { CASES, moq_session: announce_cases pair_cases peer_cases feed_cases follow_cases frame_cases life_cases list_cases serve_cases time_cases wants_cases }
 
 /// Fewer with debug checks, where all of them come close to the CPU time that `snek test` lets a test binary have.
 const COUNT: u32 = if cfg!(debug_assertions) { 1000 } else { 5000 };
@@ -113,6 +113,19 @@ fn any_feed_comes_to_rest() {
 fn what_is_asked_for_is_what_the_peer_has() {
     scripts(16, COUNT, 200, |script| {
         let hash = moq_session::wants_cases(script);
+        assert!(hash >= 100, "{hash} from {script:?}");
+    });
+}
+
+/// A peer that does anything with a track that this side follows, for readers that come, change and leave. A failure also means that
+/// something of it is kept once all of them left.
+#[test]
+#[cfg_attr(miri, ignore = "the recorded cases are enough")]
+fn anything_can_be_followed() {
+    let count = if cfg!(debug_assertions) { 1000 } else { COUNT };
+    scripts(16, count, 400, |script| {
+        let hash = moq_session::follow_cases(script);
+        // Less says which `return` of `following.rt` it was.
         assert!(hash >= 100, "{hash} from {script:?}");
     });
 }
