@@ -851,12 +851,267 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         }
         anyhow::Ok(files)
     };
+    let mut hosted_helpers = BTreeMap::new();
+    let mut stale_helpers = BTreeMap::new();
+    let mut hosted_tooling = BTreeMap::new();
+    let mut hosted_packages = BTreeMap::new();
+    let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let mut attested = BTreeMap::new();
+    if hosted {
+        let manifest = pins.stdlib.join("helpers.sha256");
+        if let Ok(text) = fs::read_to_string(&manifest) {
+            for line in text.lines().filter(|it| !it.trim().is_empty()) {
+                let (expected, name) = line
+                    .split_once(' ')
+                    .with_context(|| format!("{manifest:?} has no separator in `{line}`"))?;
+                let name = name.trim_start();
+                let expected: Digest = expected.parse().with_context(|| {
+                    format!("{manifest:?} has no SHA-256 source hash for `{name}`")
+                })?;
+                if !["mirtext", "interpret", "lines", "join", "hosted_mir"].contains(&name) {
+                    bail!("{manifest:?} names unsupported helper `{name}`")
+                }
+                if attested.insert(name.to_owned(), expected).is_some() {
+                    bail!("{manifest:?} names helper `{name}` more than once")
+                }
+            }
+        }
+        for name in ["mirtext", "interpret", "lines"] {
+            let actual = helper_source_hash(name)?;
+            let binary = pins.stdlib.join(name);
+            let matches = attested
+                .get(name)
+                .is_some_and(|expected| *expected == actual);
+            // A binary without a matching manifest entry is never trusted on a hosted host.
+            // If the binary belongs to another architecture, use the source-attested package,
+            // which the unified hosted builder can compile for this host.
+            if matches && binary.is_file() {
+                match ensure_host_arch(name, &binary) {
+                    Ok(()) => {
+                        hosted_helpers
+                            .insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
+                        continue;
+                    }
+                    Err(error) if !pins.stdlib.join(format!("{name}.hosted.json")).is_file() => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
+            }
+            if matches {
+                let package = pins.stdlib.join(format!("{name}.hosted.json"));
+                if package.is_file() {
+                    hosted_packages.insert(name.to_owned(), store.add_bytes(&fs::read(package)?)?);
+                    continue;
+                }
+                bail!(
+                    "the attested {name} helper is missing from {}; install a matching helper bundle or rebuild it with the hosted mir2llvm builder",
+                    pins.stdlib.display()
+                );
+            }
+            stale_helpers.insert(name.to_owned(), actual);
+        }
+        // These are the pinned compiler's bootstrap tools. Editing a shared
+        // mirtext source must not disable the packer needed to rebuild it.
+        // The stdlib pin covers both tools and each step keys their exact bytes.
+        for name in ["hosted_mir", "join"] {
+            let path = pins.stdlib.join(name);
+            if path.is_file() && attested.contains_key(name) {
+                ensure_host_arch(name, &path)?;
+                hosted_tooling.insert(name.to_owned(), store.add_bytes(&fs::read(path)?)?);
+            }
+        }
+    }
     Ok(Tools {
         harness: harness(pins, store)?,
         printing: ours(&bundle::PRINTING)?,
         joining: ours(&["corpus/join"])?,
         marking: ours(&["lines/src"])?,
+        hosted_helpers,
+        stale_helpers,
+        hosted_tooling,
+        hosted_packages,
     })
+}
+
+/// Check both the compiler and its tools before using a host-specific bundle.
+pub(crate) fn ensure_host_arch(name: &str, path: &Path) -> Result<()> {
+    let bytes = fs::read(path).with_context(|| format!("can't read {name} {}", path.display()))?;
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    ensure!(
+        matches_executable(&bytes, os, arch),
+        "the {name} binary {} is not a supported {arch}-{os} executable; install a matching bundle",
+        path.display()
+    );
+    Ok(())
+}
+
+/// The bundle contains single-architecture executables, never universal binaries.
+fn matches_executable(bytes: &[u8], os: &str, arch: &str) -> bool {
+    match (os, arch) {
+        ("macos", "aarch64") => {
+            // mach_header_64, CPU_TYPE_ARM64, MH_EXECUTE.
+            bytes.len() >= 32
+                && bytes.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1])
+                && bytes.get(12..16) == Some(&2u32.to_le_bytes())
+        }
+        ("linux", "aarch64" | "x86_64") => {
+            // ELF64, little endian, EM_AARCH64 or EM_X86_64.
+            let machine = if arch == "aarch64" { 183u16 } else { 62u16 };
+            bytes.len() >= 64
+                && bytes.starts_with(b"\x7fELF\x02\x01")
+                && bytes.get(18..20) == Some(&machine.to_le_bytes())
+        }
+        _ => false,
+    }
+}
+
+/// Hashes helper source files by path and bytes, in sorted order.
+fn helper_source_hash(name: &str) -> Result<Digest> {
+    let mut files = Vec::new();
+    let source = match name {
+        "join" => "corpus/join/src",
+        "hosted_mir" => "hosted/src",
+        _ => return helper_source_hash_program(name, &mut files),
+    };
+    for (path, bytes) in bundle::ours(source) {
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    if name == "hosted_mir" {
+        for path in [
+            "hosted/make.py",
+            "mirtext/src/json.rt",
+            "mirtext/src/names.rt",
+            "mirtext/src/print.rt",
+        ] {
+            let Some((path, bytes)) = bundle::ours(path).into_iter().next() else {
+                bail!("snek has no bundled rattle/{path}")
+            };
+            files.push((path.to_owned(), bytes.to_vec()));
+        }
+        let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
+            bail!("snek has no bundled rattle/steps.py")
+        };
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    if name == "join" {
+        let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
+            bail!("snek has no bundled rattle/steps.py")
+        };
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
+}
+
+fn helper_source_hash_program(name: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<Digest> {
+    for (path, bytes) in bundle::ours(&format!("{name}/src")) {
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    if let Some(script) = match name {
+        "interpret" => Some("interpret.sh"),
+        "lines" => Some("lines/make.py"),
+        _ => None,
+    } {
+        let Some((path, bytes)) = bundle::ours(script).into_iter().next() else {
+            bail!("snek has no bundled rattle/{script}")
+        };
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    // All three builds are driven by this script, so a change there invalidates the binary too.
+    let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
+        bail!("snek has no bundled rattle/steps.py")
+    };
+    files.push((path.to_owned(), bytes.to_vec()));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
+}
+
+#[cfg(test)]
+fn helper_source_hash_at(checkout: &Path, name: &str) -> Result<Digest> {
+    let root = checkout.join("rattle");
+    let mut files = Vec::new();
+    let source = match name {
+        "join" => "corpus/join/src",
+        "hosted_mir" => "hosted/src",
+        _ => return helper_source_hash_program_at(checkout, name, &mut files),
+    };
+    walk(&root, source, &mut |path, whole| {
+        let path = path.trim_start_matches('/');
+        files.push((format!("rattle/{path}"), fs::read(whole)?));
+        Ok(())
+    })?;
+    if name == "hosted_mir" {
+        for path in [
+            "hosted/make.py",
+            "mirtext/src/json.rt",
+            "mirtext/src/names.rt",
+            "mirtext/src/print.rt",
+        ] {
+            let path = checkout.join("rattle").join(path);
+            let relative = path
+                .strip_prefix(&root)
+                .context("helper source is outside rattle")?;
+            files.push((
+                format!("rattle/{}", relative.display()).replace('\\', "/"),
+                fs::read(path)?,
+            ));
+        }
+        files.push((
+            "rattle/steps.py".to_owned(),
+            fs::read(root.join("steps.py"))?,
+        ));
+    }
+    if name == "join" {
+        files.push((
+            "rattle/steps.py".to_owned(),
+            fs::read(root.join("steps.py"))?,
+        ));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
+}
+
+#[cfg(test)]
+fn helper_source_hash_program_at(
+    checkout: &Path,
+    name: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+) -> Result<Digest> {
+    let root = checkout.join("rattle");
+    walk(&root, &format!("{name}/src"), &mut |path, whole| {
+        let path = path.trim_start_matches('/');
+        files.push((format!("rattle/{path}"), fs::read(whole)?));
+        Ok(())
+    })?;
+    if let Some(script) = match name {
+        "interpret" => Some("interpret.sh"),
+        "lines" => Some("lines/make.py"),
+        _ => None,
+    } {
+        let path = checkout.join("rattle").join(script);
+        files.push((format!("rattle/{script}"), fs::read(path)?));
+    }
+    let steps = checkout.join("rattle/steps.py");
+    files.push(("rattle/steps.py".to_owned(), fs::read(steps)?));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
 }
 
 fn read_into(

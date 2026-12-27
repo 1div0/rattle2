@@ -52,6 +52,12 @@ in
         ../rattle/mirtext
         ../rattle/napi_raw
         ../rattle/napi_values
+        ../rattle/hosted/pack.py
+        ../rattle/hosted/compiler.py
+        ../rattle/hosted/make.py
+        ../rattle/hosted/src
+        ../rattle/interpret.sh
+        ../rattle/steps.py
         ../rattle/record
         ../rattle/sha256
         ../rattle/snek_key

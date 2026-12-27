@@ -61,6 +61,8 @@ pub struct Request<'t> {
     pub hooks: &'t [RuntimeHook],
     /// Whether a function that a crate only declares runs the program's own definition, which may be a model.
     pub runs_models: bool,
+    /// Additional functions that the backend links from C, by their source path and C symbol.
+    pub foreign: &'t [(&'t str, &'t str)],
 }
 
 /// A program and all that is known of it.
@@ -386,6 +388,16 @@ fn kind_of(path: &str, program: &Program, request: &Request, exports: &ExportSch
         return FuncKind::ForeignImport {
             path: path.clone(),
             symbol: symbol.clone(),
+        };
+    }
+    if let Some((own, symbol)) = request
+        .foreign
+        .iter()
+        .find(|(own, _)| declared(own) == path)
+    {
+        return FuncKind::ForeignImport {
+            path: (*own).to_owned(),
+            symbol: (*symbol).to_owned(),
         };
     }
     if is_declared(path) && !request.runs_models {

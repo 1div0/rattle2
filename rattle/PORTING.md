@@ -268,7 +268,7 @@ And against it:
 - **The engine comes first.** Most of `lite` needs changing subscriptions and datagrams. The [engine](/rattle/moq_track/README.md#tracks) has them now.
 - **`ietf` fits too, but shares less than it seems to.** [One path of it](/rattle/moq_ietf_session/README.md#one-path-of-moq-transport) has 2,624 lines of code in `ietf_tracks` and `moq_ietf_session`, 74 of contracts and ghost state, and 164 of AnTT: again 0.1 lines of proof for each. Requests, updates and aliases are new code. Namespaces and offered tracks came next. Fetches that join still weren't tried.
 
-So port them, in this order. "Lines" are `moq-net`'s, of code, at `e0c7a57f`, without tests and benchmarks. Three parts of `lite` that are done whole took 0.6 to 0.82 lines of ours for each of these, so we plan with three quarters, and with at most 1,000 lines for each crate. That is an estimate from three parts, and both paths left out the hardest of what they touch. For `ietf` it gives 13,000 lines, of which 2,600 are there.
+Historical port plan (`m11`, retired in `rattle2` on 2026-12-27 — remaining unstarted rows are no longer ported here and moved directly to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627)). "Lines" are `moq-net`'s, of code, at `e0c7a57f`, without tests and benchmarks. Three parts of `lite` that are done whole took 0.6 to 0.82 lines of ours for each of these, so we plan with three quarters, and with at most 1,000 lines for each crate. That is an estimate from three parts, and both paths left out the hardest of what they touch. For `ietf` it gives 13,000 lines, of which 2,600 are there.
 
 | Part | Lines | Crates | Needs | Ready to plan |
 |---|---:|---:|---|---|
@@ -280,12 +280,12 @@ So port them, in this order. "Lines" are `moq-net`'s, of code, at `e0c7a57f`, wi
 | `lite`: fills and what a track says of itself | 2,107, with the FETCH of old versions | [`session_feed`](/rattle/session_feed) | the engine | [Done](/rattle/moq_session/README.md#sessions): a fill is a range with an end, or a subscription that ends at once |
 | `lite`: datagrams | 793 | [`session_datagrams`](/rattle/session_datagrams) | [`track_datagrams`](/rattle/track_datagrams) | [Done](/rattle/moq_session/README.md#sessions), in 877 lines with [the session's part](/rattle/moq_session/src/datagrams.rt) |
 | `ietf`: one path as steps | | [`ietf_tracks`](/rattle/ietf_tracks), [`moq_ietf_session`](/rattle/moq_ietf_session) | | [Done](/rattle/moq_ietf_session/README.md#one-path-of-moq-transport), in 2,624 lines |
-| `ietf`: setup, requests and their updates | 4,071 | [`ietf_setup`](/rattle/ietf_setup), [`ietf_requests`](/rattle/ietf_requests), [`moq_ietf_session`](/rattle/moq_ietf_session) | that path | [Implemented for SUBSCRIBE](/rattle/moq_ietf_session/README.md#requests-and-goaway). [Peer table and queue proofs](https://github.com/kixel-ai/rattle2/issues/534) remain |
+| `ietf`: setup, requests and their updates | 4,071 | [`ietf_setup`](/rattle/ietf_setup), [`ietf_requests`](/rattle/ietf_requests), [`moq_ietf_session`](/rattle/moq_ietf_session) | that path | [Implemented for SUBSCRIBE](/rattle/moq_ietf_session/README.md#requests-and-goaway). [Peer table and queue proofs](https://github.com/moq-dev/moq/issues/14627) moved to `moq-dev/moq` |
 | `ietf`: namespaces | 1,696 | [`ietf_namespaces`](/rattle/ietf_namespaces) | setup and requests | [Done](/rattle/moq_ietf_session/README.md#namespaces-and-offered-tracks) but for the routes of relays, in 1,678 lines with the next part and the session's |
-| `ietf`: SUBSCRIBE and TRACK_STATUS, beyond that path | 4,855 with it | 2 | setup and requests, [`track_subscriber`](/rattle/track_subscriber) | |
+| `ietf`: SUBSCRIBE and TRACK_STATUS, beyond that path | 4,855 with it | 2 | setup and requests, [`track_subscriber`](/rattle/track_subscriber) | Moved to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627) |
 | `ietf`: PUBLISH and the list of tracks | 1,473 | [`ietf_publish`](/rattle/ietf_publish) | namespaces | [Done](/rattle/ietf_publish/README.md#tracks-that-a-publisher-offers) for paused offers |
-| `ietf`: groups with timestamps, subgroups that begin late, and datagrams | 1,577 with that path | 1 | that path, [`track_datagrams`](/rattle/track_datagrams) | |
-| `ietf`: fetches that join or stand alone | 3,780 | 3 | SUBSCRIBE | |
+| `ietf`: groups with timestamps, subgroups that begin late, and datagrams | 1,577 with that path | 1 | that path, [`track_datagrams`](/rattle/track_datagrams) | Moved to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627) |
+| `ietf`: fetches that join or stand alone | 3,780 | 3 | SUBSCRIBE | Moved to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627) |
 
 864 more lines are helpers of several parts. `lite` before version 07 isn't planned for now. `moq-net` keeps those versions for clients that are deployed, so a relay on our session couldn't serve them. FETCH is one of them: 07 replaced it by ranges with an end. The rest of `ietf` isn't planned yet either. Mounts and grants of a single path aren't planned either: [our origin](/rattle/moq_origin/README.md#origins) leaves mounts out.
 

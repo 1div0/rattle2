@@ -39,7 +39,7 @@ just relay-process              # count a real moq-relay's instructions for each
 just snek-bench                 # time what snek's kernel in Rattle decides of 500 crates
 just thread-costs               # count what it costs to wake, to reply, to share and to keep something for each thread
 just worker-measure heap 2048   # print what an engine per worker and moq's shared track hold, or how old messages get (latency 50 1 2048)
-just kongest                    # prove rattle/kongest, and compare it with moq's
+just stand-ins                  # regenerate and test the kio and rand_pcg stand-ins
 just flate-native               # count the DEFLATE codec's instructions and cycles through mir2rs and as Rattle compiles it at -O3
 just drift                      # list what changed in moq and kodecs since we ported it, or since we ported some crates
 just mir                        # prove what we ship as Rust again, keep its MIR, and rewrite the MIR's hashes and the answers (or name a crate, to do that for it and for each program on it whose MIR is older: just mir kio. `--upload` uploads it too)
@@ -58,7 +58,6 @@ just route-algebra              # translate the rule and cases of kixel-net's Ag
 just mux-tests                  # run moq-mux's own jitter tests with the port beside the real buffer
 just webrtc-lockstep            # run moq-webrtc's own tests with the port beside it, handshakes included
 just hls-export-tests           # run moq-hls's own tests and random broadcasts with the port beside each rendition
-just moq lockstep debug         # run moq's own tests on the translated kongest, or compare its instructions (just moq count kuic)
 just comb release               # test the comb filter inside kodecs-opus (debug, release or asan), or time it (sim or bench)
 just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
 just js moq_auth moq_route      # compile one web package in .tmp/js

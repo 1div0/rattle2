@@ -29,6 +29,10 @@ pub(crate) const RATTLE: &str = "stdlib/rattle";
 const THREADS: &str = "12";
 /// What a step that measures programs writes.
 pub const MEASURED: &str = "proofs/measured";
+/// Marker for a host-side build through `mir2llvm`, followed by the hosted entry path.
+pub const HOSTED_BUILD: &str = "__snek_hosted_llvm_build";
+/// Invalidates hosted executable steps when their lowering or emitter changes.
+const HOSTED_BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 /// Where a step has the result of linking the foreign code.
 const IMAGE: &str = "image";
 /// How many bytes of stack that code can count on. A TLS handshake needs more than Rattle's own 100 KiB.
@@ -132,6 +136,11 @@ pub enum Mode {
     Foreign,
     /// Link the foreign code of the last one, a program, and prove it, given just the axioms that are committed.
     Linked(Foreign),
+    /// Link the hosted runner's foreign contracts, optionally building its hosted executable.
+    HostedLinked {
+        /// How to compile the runner, if an executable was explicitly requested.
+        executable: Option<Level>,
+    },
     /// Add the last one to its image, which is the result of that link.
     Joined {
         /// That file.
@@ -371,6 +380,8 @@ pub enum Error {
     NotAProgram(String),
     /// This one is no library, and the mode needs one.
     NotALibrary(String),
+    /// The selected host backend cannot compile this mode safely.
+    Unsupported(String),
     /// This one uses a crate that doesn't come before it.
     NotBelow(String, String),
 }
@@ -385,6 +396,7 @@ impl fmt::Display for Error {
             }
             Error::NotAProgram(it) => write!(f, "{it} is not a program"),
             Error::NotALibrary(it) => write!(f, "{it} is a program, and its tests need a library"),
+            Error::Unsupported(it) => f.write_str(it),
             Error::NotBelow(it, dep) => {
                 write!(f, "{it} uses `{dep}`, which doesn't come before it")
             }
@@ -420,6 +432,14 @@ pub struct Tools {
     pub joining: BTreeMap<String, Digest>,
     /// The same, of the compiler that marks its MIR.
     pub marking: BTreeMap<String, Digest>,
+    /// Prebuilt helper binaries whose recorded source hash matches the pinned source.
+    pub hosted_helpers: BTreeMap<String, Digest>,
+    /// Helper binaries present in the bundle whose source hash is stale.
+    pub stale_helpers: BTreeMap<String, Digest>,
+    /// Native helper-package tools shipped in the hosted bundle.
+    pub hosted_tooling: BTreeMap<String, Digest>,
+    /// Architecture-neutral hosted MIR packages shipped in the hosted bundle.
+    pub hosted_packages: BTreeMap<String, Digest>,
 }
 
 /// What to print of a proven program.
@@ -441,6 +461,8 @@ pub struct Plan {
     exports: Vec<Export>,
     /// By their folders, the libraries that it has all steps of. Most are below many crates.
     libraries: BTreeMap<String, Vec<Library>>,
+    /// Whether executable-running paths use the hosted LLVM backend on this host.
+    hosted: bool,
 }
 
 /// A library that was planned, with all that its steps were made of.
@@ -649,6 +671,12 @@ impl Plan {
         Plan::default()
     }
 
+    /// Selects the executable backend chosen by the host, rather than by the target being compiled.
+    pub fn for_hosted(mut self, hosted: bool) -> Self {
+        self.hosted = hosted;
+        self
+    }
+
     /// All steps, each after those that it needs.
     pub fn steps(&self) -> impl Iterator<Item = (StepId, &Step)> {
         self.steps
@@ -800,6 +828,17 @@ impl Plan {
         if let Some(it) = libraries.iter().find(|it| !it.has("src/lib.rt")) {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
+        if self.hosted
+            && matches!(
+                mode,
+                Mode::Foreign | Mode::Linked(_) | Mode::HostedLinked { .. } | Mode::Joined { .. }
+            )
+            && name != "snek_runner"
+        {
+            return Err(Error::Unsupported(
+                "hosted mir2llvm refuses foreign code and native images on this host".to_owned(),
+            ));
+        }
         match mode {
             Mode::Tests if !last.has("src/lib.rt") => {
                 return Err(Error::NotALibrary(last.folder.clone()));
@@ -812,12 +851,23 @@ impl Plan {
             } if !last.has("src/main.rt") => {
                 return Err(Error::NotAProgram(last.folder.clone()));
             }
+            Mode::Unproved if self.hosted => {
+                let output = format!("{}-unproved", last.name());
+                self.entry(
+                    &crates,
+                    last,
+                    &format!("{}::main", last.name()),
+                    &output,
+                    tools,
+                );
+                return Ok(());
+            }
             Mode::Unproved => {
                 self.build(&crates, last);
                 return Ok(());
             }
             Mode::Entry { path } => {
-                self.entry(&crates, last, path, tools);
+                self.entry(&crates, last, path, last.name(), tools);
                 return Ok(());
             }
             Mode::Marks { functions } => {
@@ -839,7 +889,9 @@ impl Plan {
                 self.link(&crates, last, *image);
                 return Ok(());
             }
-            Mode::Joined { .. } | Mode::Linked(_) if !last.has("src/main.rt") => {
+            Mode::Joined { .. } | Mode::Linked(_) | Mode::HostedLinked { .. }
+                if !last.has("src/main.rt") =>
+            {
                 return Err(Error::NotAProgram(last.folder.clone()));
             }
             _ => {}
@@ -878,6 +930,12 @@ impl Plan {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
                 self.prove(last, &mut own, &planned, logic);
                 self.linked(&crates, last, &own, &planned, logic, foreign);
+            }
+            Mode::HostedLinked { executable } => {
+                let mut own = self.plan(last, Role::Program, &planned, logic, false);
+                self.prove(last, &mut own, &planned, logic);
+                self.typing(&mut own, &planned, logic);
+                self.hosted_linked(&crates, last, &own, &planned, tools, *executable);
             }
             _ if last.has("src/main.rt") => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
@@ -1030,20 +1088,25 @@ impl Plan {
         own.theorem = Some(self.push(draft.done(vec![theorem.clone()])));
 
         if own.role != Role::Program {
-            let typing = own.file("typing");
-            let mut draft = Draft::proof(Kind::Typing, "typing", own, &typing);
-            draft.named(own, &[]).logic("logic", &logic.crates);
-            let known = library().into_iter().map(|it| in_library(it, "contracts"));
-            draft.add(each("--contracts", known));
-            for it in below {
-                let contracts = it.file("contracts");
-                draft.add(vec!["--contracts".to_owned(), contracts.clone()]);
-                draft.reads(it.contracts, contracts.clone());
-                draft.reads(it.contracts, format!("{contracts}.layouts"));
-            }
-            draft.add(vec![theorem.clone()]).reads(own.theorem, theorem);
-            own.typing = Some(self.push(draft.done(vec![typing])));
+            self.typing(own, below, logic);
         }
+    }
+
+    fn typing(&mut self, own: &mut Planned, below: &[Planned], logic: &Logic) {
+        let theorem = own.file("theorem");
+        let typing = own.file("typing");
+        let mut draft = Draft::proof(Kind::Typing, "typing", own, &typing);
+        draft.named(own, &[]).logic("logic", &logic.crates);
+        let known = library().into_iter().map(|it| in_library(it, "contracts"));
+        draft.add(each("--contracts", known));
+        for it in below {
+            let contracts = it.file("contracts");
+            draft.add(vec!["--contracts".to_owned(), contracts.clone()]);
+            draft.reads(it.contracts, contracts.clone());
+            draft.reads(it.contracts, format!("{contracts}.layouts"));
+        }
+        draft.add(vec![theorem.clone()]).reads(own.theorem, theorem);
+        own.typing = Some(self.push(draft.done(vec![typing])));
     }
 
     /// Links the theorems of a program and of all below it.
@@ -1111,6 +1174,127 @@ impl Plan {
         self.export(own.stem.clone(), joined, executable);
         self.export(format!("{}.axioms", own.stem), joined, list.clone());
         (joined, list)
+    }
+
+    /// A foreign verdict requires an x86 image. Check the crate theorem and typing
+    /// under its foreign contracts, as for a library. Only the unproved executable
+    /// uses the joined bodies, never a claim about a whole-program verdict.
+    fn hosted_linked(
+        &mut self,
+        crates: &[Crate],
+        last: &Crate,
+        own: &Planned,
+        below: &[Planned],
+        tools: &Tools,
+        executable_level: Option<Level>,
+    ) {
+        let proof = proof_of(below, own);
+        self.aim(
+            &last.folder,
+            Claim::Conditional {
+                foreign: foreign_of(below, [own]),
+                axioms: None,
+            },
+            proof,
+        );
+        let Some(_level) = executable_level else {
+            return;
+        };
+
+        let path = own.file("mir");
+        let join = self.join_tool(tools);
+        let mut command = words(["hosted-join", &own.name]);
+        command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
+        let mut draft = Draft {
+            kind: Kind::Build,
+            crate_name: own.name.clone(),
+            command,
+            inputs: BTreeMap::new(),
+        };
+        draft.reads(Some(join), "proofs/join".to_owned());
+        for it in below.iter().chain([own]) {
+            draft
+                .add(vec![it.file("rtb")])
+                .reads(it.bodies, it.file("rtb"));
+        }
+        let mir = self.push(draft.done(vec![path.clone()]));
+        let expansion_step = self.expansion(last, own, below);
+        let expansion = own.file("expansion");
+        let package = format!("proofs/{}.hosted.json", own.stem);
+        let entry = format!("{}::main", own.name);
+        let mirtext = self.tool("mirtext", tools);
+        let root = root_of(last, Role::Program);
+        let mut command = words(["hosted-mirtext", "package"]);
+        command.extend([path.clone(), own.name.clone(), root]);
+        command.extend([expansion.clone(), own.file("rti")]);
+        let mut inputs = BTreeMap::from([
+            (path.clone(), From::Step(mir)),
+            ("proofs/mirtext".to_owned(), From::Step(mirtext)),
+            (expansion.clone(), From::Step(expansion_step)),
+        ]);
+        if let Some(interface) = own.interface {
+            inputs.insert(own.file("rti"), From::Step(interface));
+        }
+        inputs.extend(
+            last.below("src").into_iter().map(|(file, digest)| {
+                (format!("crates/{}/{file}", last.name()), From::File(digest))
+            }),
+        );
+        for it in crates.iter().filter(|it| it.folder != last.folder) {
+            let Some(planned) = below.iter().find(|planned| planned.name == it.name()) else {
+                continue;
+            };
+            let root = root_of(it, Role::Library);
+            let interface = planned.file("rti");
+            command.extend([planned.name.clone(), root, interface.clone()]);
+            inputs.extend(it.below("src").into_iter().map(|(file, digest)| {
+                (format!("crates/{}/{file}", it.name()), From::File(digest))
+            }));
+            if let Some(step) = planned.interface {
+                inputs.insert(interface, From::Step(step));
+            }
+        }
+        command.extend([
+            "--".to_owned(),
+            entry.clone(),
+            "os::thread_local::destroy_all".to_owned(),
+        ]);
+        let step = self.push(Step {
+            kind: Kind::Build,
+            crate_name: own.stem.clone(),
+            command,
+            inputs,
+            outputs: vec![package.clone()],
+            has_checkout: false,
+            kept: None,
+        });
+
+        let executable = format!("proofs/{}", own.stem);
+        let hosted = self.push(Step {
+            kind: Kind::Build,
+            crate_name: own.stem.clone(),
+            command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+            inputs: [(package.clone(), From::Step(step))].into(),
+            outputs: vec![executable.clone()],
+            has_checkout: false,
+            kept: None,
+        });
+        self.export(own.stem.clone(), hosted, executable);
+        // The lowering and hosted C runtime are tested artifacts, so keep their build separate
+        // from the conditional MIR proof.
+        self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
+    }
+
+    /// Expands a program root for a full `mirtext package` invocation.
+    fn expansion(&mut self, last: &Crate, own: &Planned, below: &[Planned]) -> StepId {
+        let expansion = own.file("expansion");
+        let mut draft = Draft::new(Kind::Expand, "expand", own, &expansion);
+        draft.named(own, &[]);
+        source_words(&mut draft, below);
+        draft
+            .add(vec![root_of(last, Role::Program)])
+            .sees(&at(last), last.below("src"));
+        self.push(draft.done(vec![expansion]))
     }
 
     /// Links a program's foreign code, adds the program to that, and compares the axioms that this took with those that
@@ -1220,12 +1404,19 @@ impl Plan {
     }
 
     /// Prints the MIR of a function and of all that it calls, with no proof.
-    fn entry(&mut self, crates: &[Crate], last: &Crate, path: &str, tools: &Tools) {
+    fn entry(
+        &mut self,
+        crates: &[Crate],
+        last: &Crate,
+        path: &str,
+        output_stem: &str,
+        tools: &Tools,
+    ) {
         let planned = self.compiled(crates, last);
         let join = self.join_tool(tools);
         let mirtext = self.tool("mirtext", tools);
         let printed = format!("proofs/{}.entry.json", last.name());
-        let mut command = words(["entry"]);
+        let mut command = words([if self.hosted { "hosted-entry" } else { "entry" }]);
         command.extend(words([last.name(), path]));
         command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
         let mut draft = Draft {
@@ -1242,13 +1433,36 @@ impl Plan {
                 .add(vec![it.file("rtb")])
                 .reads(it.bodies, it.file("rtb"));
         }
-        let step = self.push(draft.done(vec![printed]));
-        self.aim(&last.folder, Claim::Unproved, vec![step]);
+        let step = self.push(draft.done(vec![printed.clone()]));
+        if self.hosted {
+            let executable = format!("proofs/{output_stem}");
+            let command = words([
+                HOSTED_BUILD,
+                path,
+                HOSTED_BACKEND_DIGEST,
+                "-O3",
+                "--whole-program",
+                "--unproved",
+            ]);
+            let hosted = self.push(Step {
+                kind: Kind::Build,
+                crate_name: last.name().to_owned(),
+                command,
+                inputs: [(printed, From::Step(step))].into(),
+                outputs: vec![executable.clone()],
+                has_checkout: false,
+                kept: None,
+            });
+            self.export(output_stem.to_owned(), hosted, executable);
+            self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
+        } else {
+            self.aim(&last.folder, Claim::Unproved, vec![step]);
+        }
     }
 
     /// Prints the MIR of these functions, with marks, and the line of each mark.
     fn marks(&mut self, crates: &[Crate], last: &Crate, functions: Digest, tools: &Tools) {
-        let lines = self.tool_from("lines", tools.marking.iter());
+        let lines = self.tool("lines", tools);
         let mirtext = self.tool("mirtext", tools);
         let [marked, places] =
             ["marked.json", "lines"].map(|it| format!("proofs/{}.{it}", last.name()));
@@ -1408,7 +1622,39 @@ impl Plan {
             _ => None,
         };
         let executable = format!("proofs/{}", own.stem);
-        let compiled = (level.is_some() || printing.is_some()).then(|| {
+        // On non-x86-64 hosts printing must not start Rattle's native executable. The MIR package
+        // and interpreter cases already exercise the translated functions. An explicit executable
+        // request remains a build request and is handled by the hosted runner at the outer layer.
+        let compiled = (level.is_some() || (printing.is_some() && !self.hosted)).then(|| {
+            if self.hosted && level.is_some() {
+                let entry = format!("{}::main", own.name);
+                let optimization = matches!(level, Some(Level::O3)).then_some("-O3");
+                let whole_program = matches!(level, Some(Level::O3)).then_some("--whole-program");
+                let command = [
+                    Some(HOSTED_BUILD),
+                    Some(entry.as_str()),
+                    Some(HOSTED_BACKEND_DIGEST),
+                    optimization,
+                    whole_program,
+                ]
+                .into_iter()
+                .flatten()
+                .map(ToOwned::to_owned)
+                .collect();
+                let package = self.hosted_package(mir, &path, &entry, &own.stem, tools);
+                let step = Step {
+                    kind: Kind::Build,
+                    crate_name: own.stem.clone(),
+                    command,
+                    inputs: [(package.1.clone(), From::Step(package.0))].into(),
+                    outputs: vec![executable.clone()],
+                    has_checkout: false,
+                    kept: None,
+                };
+                let hosted = self.push(step);
+                self.export(own.stem.clone(), hosted, executable.clone());
+                return hosted;
+            }
             let options = match level {
                 Some(Level::O3) => words(["-O3", "--whole-program"]),
                 _ => Vec::new(),
@@ -1417,11 +1663,17 @@ impl Plan {
             self.export(own.stem.clone(), compiled, executable.clone());
             compiled
         });
-        proof.extend(compiled.filter(|_| level.is_some()));
         let claim = Claim::Proven {
             mir: Some((mir, path.clone())),
         };
+        proof.extend(compiled.filter(|_| !self.hosted));
         self.aim(&last.folder, claim, proof.clone());
+        if self.hosted
+            && let Some(compiled) = compiled.filter(|_| level.is_some())
+        {
+            // Hosted lowering and the C runtime are tested artifacts, never part of Rattle's MIR proof.
+            self.aim(&last.folder, Claim::Unproved, vec![compiled]);
+        }
         let Some(printing) = printing else {
             return;
         };
@@ -1450,7 +1702,7 @@ impl Plan {
         let libraries = folders
             .split_last()
             .map_or(String::new(), |it| it.1.join(" "));
-        let mut command = words(["print", PRINT]);
+        let mut command = words([if self.hosted { "hosted-print" } else { "print" }, PRINT]);
         command.push(folders.last().map_or(String::new(), ToString::to_string));
         command.push(libraries);
         command
@@ -1518,22 +1770,172 @@ impl Plan {
 
     /// Compiles rattle/mirtext or rattle/interpret, which no proof covers.
     fn tool(&mut self, name: &str, tools: &Tools) -> StepId {
+        if self.hosted
+            && let Some(binary) = tools.hosted_helpers.get(name)
+        {
+            let output = format!("proofs/{name}");
+            let step = Step {
+                kind: Kind::Build,
+                crate_name: name.to_owned(),
+                command: words(["copy-helper", &format!("proofs/.{name}")]),
+                inputs: [(format!("proofs/.{name}"), From::File(*binary))].into(),
+                outputs: vec![output],
+                has_checkout: false,
+                kept: None,
+            };
+            return self.push(step);
+        }
+        if self.hosted
+            && let Some(package) = tools.hosted_packages.get(name)
+        {
+            let output = format!("proofs/{name}");
+            let entry = format!("{name}::main");
+            let step = Step {
+                kind: Kind::Build,
+                crate_name: name.to_owned(),
+                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                inputs: [(format!("proofs/{name}.hosted.json"), From::File(*package))].into(),
+                outputs: vec![output],
+                has_checkout: false,
+                kept: None,
+            };
+            return self.push(step);
+        }
+        if self.hosted
+            && let Some(source) = tools.stale_helpers.get(name)
+        {
+            let output = format!("proofs/{name}");
+            if let (Some(hosted_mir), Some(join)) = (
+                tools.hosted_tooling.get("hosted_mir"),
+                tools.hosted_tooling.get("join"),
+            ) {
+                let package_path = format!("proofs/{name}.hosted.json");
+                let entry = format!("{name}::main");
+                let mut inputs = Self::tool_inputs(name, tools);
+                inputs.insert("proofs/hosted_mir".to_owned(), From::File(*hosted_mir));
+                inputs.insert("proofs/join".to_owned(), From::File(*join));
+                let package_step = self.push(Step {
+                    kind: Kind::Build,
+                    crate_name: name.to_owned(),
+                    command: words(["hosted-helper", name, LINES]),
+                    inputs,
+                    outputs: vec![package_path.clone()],
+                    has_checkout: true,
+                    kept: None,
+                });
+                let step = Step {
+                    kind: Kind::Build,
+                    crate_name: name.to_owned(),
+                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                    inputs: [(package_path, From::Step(package_step))].into(),
+                    outputs: vec![output],
+                    has_checkout: false,
+                    kept: None,
+                };
+                return self.push(step);
+            }
+            let message = format!(
+                "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); rebuild it from the current sources with the hosted mir2llvm packer, or install a matching helper bundle"
+            );
+            let step = Step {
+                kind: Kind::Build,
+                crate_name: name.to_owned(),
+                command: words(["missing-helper", &message]),
+                inputs: BTreeMap::new(),
+                outputs: vec![output],
+                has_checkout: false,
+                kept: None,
+            };
+            return self.push(step);
+        }
+        self.tool_from(name, Self::tool_inputs(name, tools))
+    }
+
+    fn tool_inputs(name: &str, tools: &Tools) -> BTreeMap<String, From> {
         let folder = format!("ours/{name}/");
-        let files = tools.printing.iter();
-        let files = files.filter(|it| it.0.starts_with(&folder));
-        self.tool_from(name, files)
+        let files = if name == "lines" {
+            &tools.marking
+        } else {
+            &tools.printing
+        };
+        files
+            .iter()
+            .filter(|it| it.0.starts_with(&folder))
+            .map(|(path, digest)| (path.clone(), From::File(*digest)))
+            .collect()
+    }
+
+    /// Converts Rattle's binary MIR verdict into the JSON package consumed by mir2llvm.
+    fn hosted_package(
+        &mut self,
+        mir: StepId,
+        path: &str,
+        entry: &str,
+        crate_name: &str,
+        tools: &Tools,
+    ) -> (StepId, String) {
+        let mirtext = self.tool("mirtext", tools);
+        let output = format!("proofs/{crate_name}.hosted.json");
+        let step = Step {
+            kind: Kind::Build,
+            crate_name: crate_name.to_owned(),
+            command: words([
+                "hosted-mirtext",
+                "program",
+                path,
+                entry,
+                "os::thread_local::destroy_all",
+            ]),
+            inputs: [
+                (path.to_owned(), From::Step(mir)),
+                ("proofs/mirtext".to_owned(), From::Step(mirtext)),
+            ]
+            .into(),
+            outputs: vec![output.clone()],
+            has_checkout: false,
+            kept: None,
+        };
+        (self.push(step), output)
     }
 
     /// Compiles rattle/corpus/join, which no proof covers either.
     fn join_tool(&mut self, tools: &Tools) -> StepId {
-        self.tool_from("join", tools.joining.iter())
+        if self.hosted {
+            if let Some(join) = tools.hosted_tooling.get("join") {
+                return self.push(Step {
+                    kind: Kind::Build,
+                    crate_name: "join".to_owned(),
+                    command: words(["copy-helper", "proofs/.join"]),
+                    inputs: [("proofs/.join".to_owned(), From::File(*join))].into(),
+                    outputs: vec!["proofs/join".to_owned()],
+                    has_checkout: false,
+                    kept: None,
+                });
+            }
+            return self.push(Step {
+                kind: Kind::Build,
+                crate_name: "join".to_owned(),
+                command: words([
+                    "missing-helper",
+                    "hosted mir2llvm requires an attested native join helper in the stdlib bundle",
+                ]),
+                inputs: BTreeMap::new(),
+                outputs: vec!["proofs/join".to_owned()],
+                has_checkout: false,
+                kept: None,
+            });
+        }
+        self.tool_from(
+            "join",
+            tools
+                .joining
+                .iter()
+                .map(|(path, digest)| (path.clone(), From::File(*digest)))
+                .collect(),
+        )
     }
 
-    fn tool_from<'a>(
-        &mut self,
-        name: &str,
-        files: impl Iterator<Item = (&'a String, &'a Digest)>,
-    ) -> StepId {
+    fn tool_from(&mut self, name: &str, inputs: BTreeMap<String, From>) -> StepId {
         self.push(Step {
             kind: Kind::Build,
             crate_name: name.to_owned(),
@@ -1542,9 +1944,7 @@ impl Plan {
             } else {
                 words(["tool", name])
             },
-            inputs: files
-                .map(|(path, digest)| (path.clone(), From::File(*digest)))
-                .collect(),
+            inputs,
             outputs: vec![format!("proofs/{name}")],
             has_checkout: true,
             kept: None,
@@ -1591,11 +1991,32 @@ impl Plan {
         self.prove(&harness, &mut runner, &below, logic);
         proof.extend(runner.proof());
         let executable = format!("proofs/{}", runner.stem);
-        let compiled = self.verdict(&runner, &below, logic, &executable, Vec::new(), None);
+        let compiled = if self.hosted {
+            let package = format!("{executable}.mir");
+            let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
+            let entry = format!("{}::main", runner.name);
+            let package = self.hosted_package(mir, &package, &entry, &runner.stem, tools);
+            let hosted = Step {
+                kind: Kind::Build,
+                crate_name: runner.stem.clone(),
+                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                inputs: [(package.1, From::Step(package.0))].into(),
+                outputs: vec![executable.clone()],
+                has_checkout: false,
+                kept: None,
+            };
+            self.push(hosted)
+        } else {
+            self.verdict(&runner, &below, logic, &executable, Vec::new(), None)
+        };
 
         // The plain harness returns 52 for unsupported tests with `io` clauses.
         let report = format!("proofs/{stem}.report");
-        let command = words(["test", &executable, &list]);
+        let command = words([
+            if self.hosted { "hosted-test" } else { "test" },
+            &executable,
+            &list,
+        ]);
         let mut draft = Draft {
             kind: Kind::Test,
             crate_name: last.name().to_owned(),

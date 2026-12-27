@@ -93,6 +93,7 @@ pub fn lowered<'t>(
     let own = mono::Request {
         entries: &entries,
         hooks: &[RuntimeHook::HasKept],
+        foreign: request.foreign,
         ..mono::Request::default()
     };
     Ok(mono::lower(types, exports, &own))

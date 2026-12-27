@@ -9,15 +9,15 @@
 
 [`calls.rt`](../rattle/record/src/calls.rt) says how each value is written. The tests of the Rust [compile the same script](../generated/boundary/tests/calls.rs) and compare line by line, so a failure names the call. `calls` in a crate's `snek.toml` turns this on, for twelve crates so far, and then `just mir` and `just ci` refuse an export that neither a line nor an `interpreted` script calls. Most have only a call or a few, for which they answer the same: the whole scripts below cover far more inputs.
 
-| | `sum`, `tally` | `boundary`, with and without owned types | `kongest` | Wire codecs | Rattle's first programs |
-|---|---|---|---|---|---|
-| In debug, where `rustc` checks for undefined behavior | [All cases](#recorded-cases) | All | All | All | 26 |
-| In release | All | All | All | All | 26 |
-| AddressSanitizer, also for leaks | All | All | All | All | 26 |
-| Miri, also for leaks | [Some](#which-cases-miri-runs) | Some | Some | Some | |
-| wasm32 | Refused, as it is pinned to x86-64 | All, in wasmtime | All, in wasmtime | All, in wasmtime | 26, only compiled |
-| armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
-| aarch64 Linux, by hand, in debug | | All | All | | |
+| | `sum`, `tally` | `boundary`, with and without owned types | Wire codecs | Rattle's first programs |
+|---|---|---|---|---|
+| In debug, where `rustc` checks for undefined behavior | [All cases](#recorded-cases) | All | All | 26 |
+| In release | All | All | All | 26 |
+| AddressSanitizer, also for leaks | All | All | All | 26 |
+| Miri, also for leaks | [Some](#which-cases-miri-runs) | Some | Some | |
+| wasm32 | Refused, as it is pinned to x86-64 | All, in wasmtime | All, in wasmtime | 26, only compiled |
+| armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
+| aarch64 Linux, by hand, in debug | | All | | |
 
 `just ci` runs all locally runnable columns but the last. Miri needs a nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](../rattle/boundary/mir/rpkg.sha256), and [each crate's build](../generated/build.rs) translates the MIR with that hash, which other hosts [fetch](proving.md#mir-for-hosts-without-rattle).
 
@@ -33,7 +33,7 @@
 
 ## Which tests run on 32 bits
 
-On wasm32, in wasmtime, and on armv7, natively on `pi` (`public-aarch32`), `just ci` **runs the tests of 11 crates**: `boundary`, `h264_transform`, `kongest`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `rbsp`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. On `pi`, `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name. Other hosts compile-check `armv7-gnu` and its 32-bit refusal. The only emulator is `qemu-x86_64`, used for the `no-avx2` and `no-fma` fallback targets on x86-64 Linux.
+On wasm32, in wasmtime, and on armv7, natively on `pi` (`public-aarch32`), `just ci` **runs the tests of 10 crates**: `boundary`, `h264_transform`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `rbsp`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. On `pi`, `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name. Other hosts compile-check `armv7-gnu` and its 32-bit refusal. The only emulator is `qemu-x86_64`, used for the `no-avx2` and `no-fma` fallback targets on x86-64 Linux.
 
 **Debug, wasm32 and armv7 take few random inputs**, as `snek test` sets `SNEK_SMOKE` when it compiles these tests. They still take every recorded one. Release, AddressSanitizer and each set of vector registers have all random inputs, and the last two the debug checks too. So has `cargo test` by itself.
 

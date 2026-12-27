@@ -18,7 +18,9 @@ calls=$6
 work=$(mktemp -d)
 cd /proofs
 # What it prints is in calls.txt too.
-"./$crate" >/dev/null
+if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
+	"./$crate" >/dev/null
+fi
 
 ./mirtext list "$crate.mir" >"$work/list.txt"
 # How safe Rust makes a type that has an invariant, and reads it.

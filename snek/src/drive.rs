@@ -1,13 +1,23 @@
 //! Runs a plan: starts what the session says, each step on a thread that waits for its sandbox.
 
+#[cfg(feature = "llvm")]
+use crate::hosted_llvm;
+#[cfg(feature = "llvm")]
+use crate::hosted_llvm::Builder;
 use crate::repo::{Repo, place};
+#[cfg(feature = "llvm")]
+use crate::sandbox::Done;
 use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust, copy};
-use anyhow::Result;
+#[cfg(feature = "llvm")]
+use anyhow::{Context, ensure};
+use anyhow::{Result, bail};
 use snek::Digest;
 use snek::plan::{Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
 use std::collections::BTreeMap;
+#[cfg(feature = "llvm")]
+use std::fs;
 use std::fs::File;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
@@ -50,6 +60,18 @@ enum Event {
     Ended(StepId, Ended, String, u8),
 }
 
+#[derive(Clone, Copy)]
+struct ExecutionContext<'a> {
+    repo: &'a Repo,
+    store: &'a Store,
+    sandbox: &'a Sandbox,
+    folders: &'a BTreeMap<String, String>,
+    #[cfg(feature = "llvm")]
+    hosted: Option<&'a Builder>,
+    #[cfg(feature = "llvm")]
+    policy: Policy,
+}
+
 /// Runs all that the session wants. Each step's progress goes to stderr.
 pub fn run(
     session: &mut Session<'_>,
@@ -57,6 +79,7 @@ pub fn run(
     store: &Store,
     sandbox: &Sandbox,
     folders: &BTreeMap<String, String>,
+    #[cfg(feature = "llvm")] hosted: Option<&Builder>,
 ) -> Printed {
     let mut printed = Printed::default();
     let plan = session.plan();
@@ -67,6 +90,17 @@ pub fn run(
     };
     let (asker, asked) = mpsc::channel::<(StepId, Digest)>();
     let asked = Mutex::new(asked);
+
+    let context = ExecutionContext {
+        repo,
+        store,
+        sandbox,
+        folders,
+        #[cfg(feature = "llvm")]
+        hosted,
+        #[cfg(feature = "llvm")]
+        policy: session.policy(),
+    };
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
         let asker = asker;
@@ -96,7 +130,7 @@ pub fn run(
                 let sender = sender.clone();
                 scope.spawn(move || {
                     let (ended, text, status) = match plan.step(id) {
-                        Some(step) => execute(step, &resolved, repo, store, sandbox, folders),
+                        Some(step) => execute(step, &resolved, &context),
                         None => (
                             Ended::Broken("no such step".to_owned()),
                             String::new(),
@@ -129,13 +163,10 @@ pub fn run(
 fn execute(
     step: &Step,
     resolved: &Resolved,
-    repo: &Repo,
-    store: &Store,
-    sandbox: &Sandbox,
-    folders: &BTreeMap<String, String>,
+    context: &ExecutionContext<'_>,
 ) -> (Ended, String, u8) {
     let start = Instant::now();
-    let done = try_execute(step, resolved, repo, store, sandbox, folders);
+    let done = try_execute(step, resolved, context);
     let (word, ended, text, status) = match done {
         Ok((status, outputs, text)) if status == 0 => {
             ("passed", Ended::Passed(outputs), text, status)
@@ -192,22 +223,87 @@ pub fn pack(path: &Path, kept: &mut File) -> Result<()> {
 fn try_execute(
     step: &Step,
     resolved: &Resolved,
-    repo: &Repo,
-    store: &Store,
-    sandbox: &Sandbox,
-    folders: &BTreeMap<String, String>,
+    context: &ExecutionContext<'_>,
 ) -> Result<(u8, Outputs, String)> {
-    let kept_at = trial_cache(step, resolved.toolchain, repo, folders);
+    let kept_at = trial_cache(step, resolved.toolchain, context.repo, context.folders);
     let before = match &kept_at {
-        Some(path) => unpacked(path, store)?,
+        Some(path) => unpacked(path, context.store)?,
         None => None,
     };
-    let done = sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?;
+    let done = if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD) {
+        #[cfg(feature = "llvm")]
+        {
+            let [_, entry, backend, rest @ ..] = step.command.as_slice() else {
+                bail!("a hosted build needs exactly one entry path")
+            };
+            ensure!(
+                backend == hosted_llvm::BACKEND_DIGEST,
+                "hosted build was made by a different mir2llvm backend; rerun it"
+            );
+            let (level, proven) = match rest {
+                [] => (2, true),
+                [unproved] if unproved == "--unproved" => (2, false),
+                [o3, whole] if o3 == "-O3" && whole == "--whole-program" => (3, true),
+                [o3, whole, unproved]
+                    if o3 == "-O3" && whole == "--whole-program" && unproved == "--unproved" =>
+                {
+                    (3, false)
+                }
+                _ => bail!("a hosted build has an unknown option"),
+            };
+            let hosted = context.hosted.context(
+                "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
+            )?;
+            ensure!(
+                resolved.inputs.len() == 1,
+                "a hosted build needs exactly one MIR package input"
+            );
+            let package = resolved
+                .inputs
+                .values()
+                .next()
+                .context("a hosted build has no MIR package input")?;
+            let package = fs::read(context.store.file(*package)?)?;
+            let executable = hosted.build(
+                &package,
+                entry,
+                level,
+                context.policy == Policy::Afresh,
+                proven,
+            )?;
+            let bytes = fs::read(executable)?;
+            let digest = context.store.add_bytes(&bytes)?;
+            let output = step
+                .outputs
+                .first()
+                .cloned()
+                .context("a hosted build needs one executable output")?;
+            Done {
+                status: 0,
+                outputs: [(output, digest)].into(),
+                text: "tested (mir2llvm)\n".to_owned(),
+                kept: None,
+            }
+        }
+        #[cfg(not(feature = "llvm"))]
+        {
+            bail!("hosted mir2llvm build requested, but snek was built without the `llvm` feature")
+        }
+    } else {
+        context.sandbox.run(
+            step,
+            resolved,
+            context.store,
+            before.as_ref().map(|it| it.path()),
+        )?
+    };
     if let (Some(path), Some(kept)) = (kept_at, done.kept) {
         pack(&path, &mut kept.reopen()?)?;
     }
     if done.status == 0 && step.kind.is_reusable() {
-        store.keep(resolved.key, &step.name(), &done.outputs)?;
+        context
+            .store
+            .keep(resolved.key, &step.name(), &done.outputs)?;
     }
     Ok((done.status, done.outputs, done.text))
 }

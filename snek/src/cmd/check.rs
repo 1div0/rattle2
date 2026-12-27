@@ -20,7 +20,12 @@ pub(crate) fn run(
                 .iter()
                 .any(|line| line.standing.is_good() && folder == Some(Path::new(&line.folder)))
         };
-        host.all()?.into_iter().filter(|it| !proven(it)).collect()
+        let chains = if host.uses_hosted() {
+            host.without_images(host.all()?)?.0
+        } else {
+            host.all()?
+        };
+        chains.into_iter().filter(|it| !proven(it)).collect()
     } else {
         host.crates().chains(&chosen.crates, Folders::Each)?
     };

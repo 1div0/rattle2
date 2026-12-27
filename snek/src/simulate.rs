@@ -79,6 +79,10 @@ pub fn tools() -> Tools {
         ]),
         joining: named(&["ours/steps.py", "ours/corpus/join/main.rs"]),
         marking: named(&["ours/steps.py", "ours/lines/make.py"]),
+        hosted_helpers: BTreeMap::new(),
+        stale_helpers: BTreeMap::new(),
+        hosted_tooling: BTreeMap::new(),
+        hosted_packages: BTreeMap::new(),
     }
 }
 

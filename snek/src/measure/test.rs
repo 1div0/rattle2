@@ -26,6 +26,7 @@ fn other(is_native: bool, has: [bool; 2]) -> Option<Other> {
     Some(Other {
         program,
         is_native,
+        is_base: is_native,
         has,
     })
 }
@@ -78,7 +79,13 @@ fn each_table_has_only_its_own_compiler() {
         .collect();
     assert_eq!(
         names,
-        ["native_to_llvm", "rattle_native", "snek_rs_rustc", "unit"]
+        [
+            "backend",
+            "native_to_llvm",
+            "rattle_native",
+            "snek_rs_rustc",
+            "unit",
+        ]
     );
     let entry = serde_json::json!({ "path": "a::f", "cost": 50 });
     assert_eq!(json["rattle_native"]["entries"][0], entry);

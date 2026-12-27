@@ -11,7 +11,7 @@ import boundary
 boundary.hash(boundary.Bytes.view(b"rattle"))  # 9569401199
 ```
 
-**A real library is proven too.** [`rattle/kongest`](rattle/kongest) is [moq](https://github.com/moq-dev/moq)'s congestion control, BBR3, CUBIC, their pacers and delivery rates, [ported to Rattle](rattle/kongest/README.md#kongest). The Rust that we translate it to passes [moq's own tests](rattle/kongest/README.md#inside-moq) in place of the original. moq's [message codecs](rattle/moq_wire/README.md#wire-codecs) and [media parsers](rattle/moq_mux_core/README.md#media-parsers) are ported too: no bytes from a peer make them panic, read out of bounds or run forever. So are kodecs' [H.264 parser and Opus's range decoder](rattle/kodecs_h264/README.md#h264-and-opus) and [H.265 and RTMP parsers](rattle/kodecs_h265/README.md#kodecs-parsers), and moq's [authorization decisions](rattle/moq_auth/README.md#authorization): a token never grants more than its key's scope.
+**A real library is proven too.** [`rattle/kongest`](rattle/kongest) is [moq](https://github.com/moq-dev/moq)'s congestion control, BBR3, CUBIC, their pacers and delivery rates, [ported to Rattle](rattle/kongest/README.md#kongest). The [QUIC connection](rattle/kuic_connection/README.md) and [WebRTC rate controller](rattle/webrtc_rate) use it internally. moq's [message codecs](rattle/moq_wire/README.md#wire-codecs) and [media parsers](rattle/moq_mux_core/README.md#media-parsers) are ported too: no bytes from a peer make them panic, read out of bounds or run forever. So are kodecs' [H.264 parser and Opus's range decoder](rattle/kodecs_h264/README.md#h264-and-opus) and [H.265 and RTMP parsers](rattle/kodecs_h265/README.md#kodecs-parsers), and moq's [authorization decisions](rattle/moq_auth/README.md#authorization): a token never grants more than its key's scope.
 
 This is an unofficial experiment, not affiliated with Anthropic. Plans are in [quest/](quest/README.md).
 
@@ -108,9 +108,7 @@ Trusted proof steps run the pinned Rattle compiler in fresh relative staging dir
 | They read the same as kodecs' own | **Tested**, [in detail](rattle/kodecs_h264/README.md#h264-and-opus) |
 | [kodecs' H.265 and RTMP parsers](rattle/kodecs_h265/README.md#kodecs-parsers), `kodecs_h265` and `kodecs_rtmp_wire`, never panic, overflow or read out of bounds, whatever the bytes, and always end | **Proven** by Rattle, about their MIR |
 | They read the same as kodecs' own | **Tested**, [in detail](rattle/kodecs_h265/README.md#kodecs-parsers) |
-| [`kongest`](rattle/kongest/README.md#kongest), moq's congestion control, never panics, overflows or reads out of bounds | **Proven** by Rattle, about its MIR, [in detail](rattle/kongest/README.md#kongest) |
-| `facade`, by which Rust calls it, never panics, and each call ends | **Proven** by Rattle, about its MIR |
-| `kongest` decides the same as moq's own, in Rattle and in Rust | **Tested**, [inside moq](rattle/kongest/README.md#inside-moq) too |
+| [`kongest`](rattle/kongest/README.md#kongest), our port of moq's congestion control, never panics, overflows or reads out of bounds | **Proven** by Rattle, about its 64-bit MIR, [in detail](rattle/kongest/README.md#kongest) |
 | [`kuic_base`](rattle/kuic_base/README.md#quic-base), QUIC's varints and range sets, reads back what it writes, and holds the numbers that its operations say | **Proven** by Rattle, about its MIR, [in detail](rattle/kuic_base/README.md#quic-base) |
 | `kuic_base` answers as moq's own `kuic` does | **Tested**, [in detail](rattle/kuic_base/README.md#quic-base) |
 | [`kuic_buffer`](rattle/kuic_buffer/README.md#quic-buffers), what QUIC keeps of a stream on each side, gives back each byte that came, once and in order, and buffers no more than its window | **Proven** by Rattle, about its MIR, [in detail](rattle/kuic_buffer/README.md#quic-buffers) |

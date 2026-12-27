@@ -31,6 +31,7 @@ Parked: parked/m16/native-quic-relay @ c59ce96b3ce60f5f635f40bfd8fe12b70a335352 
 ## Related
 
 - [What to do about memory](/rattle/GUIDE.md) - says who bounds what a peer grows, and how to rule out an abort
+- [`kixel-ai/rattle#10`](https://github.com/kixel-ai/rattle/issues/10) - add `io_uring`, `sendmmsg`/`recvmmsg`, and UDP GSO/GRO/metadata socket options to `std::os::linux` so native relays can drop the C UDP shim & its axioms when needed
 
 ## Hosts
 

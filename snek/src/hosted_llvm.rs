@@ -1,0 +1,561 @@
+//! Builds and runs hosted Rattle packages with `mir2llvm` on non-x86-64 hosts.
+//!
+//! Rattle's proof ends at MIR. The lowering, LLVM code generation and C hosted runtime are tested
+//! at their call sites and are deliberately kept out of the proof claims.
+
+use anyhow::{Context, Result, bail, ensure};
+use mir2llvm::{Options, Target, hosted, tools};
+use rattle_ir::interface::{Interface, Parameter, Signature, Type, declared};
+use rattle_ir::pkg;
+use rattle_ir::syntax::{Callee, Operand, Program, Statement};
+use rattle_ir::types::Types;
+use snek::Digest;
+use std::fs;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+use std::{env, str};
+
+/// The LLVM major version used by this repository's `mir2llvm` tests and Nix shell.
+pub(crate) const LLVM_MAJOR: u32 = 23;
+/// Digest of the lowering and emission sources embedded by `snek`'s build script.
+pub(crate) const BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
+// As in mir2llvm/examples/hosted.rs, allow whole compiler helpers to finish.
+const LIMIT: Duration = Duration::MAX;
+
+/// Joined bodies contain a forwarding function and an unresolved item ID
+/// for each C import. Give only the pinned runner's two calls the names
+/// expected by the foreign import lowering. Their types come from the MIR.
+fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<()> {
+    let name = declared(path);
+    if program.functions.contains_key(&name) {
+        return Ok(());
+    }
+    let wrapper = program
+        .functions
+        .get_mut(path)
+        .with_context(|| format!("missing runner import {path}"))?;
+    let Ok(
+        [
+            Statement::Call(dst, Callee::Function(callee, generics), args),
+            Statement::Return(Operand::Copy(result)),
+        ],
+    ) = wrapper.body.as_deref_mut()
+    else {
+        bail!("unsupported foreign wrapper for {path}")
+    };
+    ensure!(
+        callee == item
+            && generics.is_empty()
+            && dst == result
+            && *dst == wrapper.parameters
+            && args
+                .iter()
+                .copied()
+                .eq((0..wrapper.parameters).map(Operand::Copy)),
+        "unsupported foreign call in {path}"
+    );
+    *callee = name.clone();
+    let mut import = wrapper.clone();
+    import.body = Err(format!("unbound C import {path}"));
+    program.functions.insert(name, import);
+    Ok(())
+}
+
+/// Adds the C ABI declarations that `mirtext` intentionally leaves out of a package's
+/// `extern "Rattle"` imports. `mir2llvm` still needs their source signatures to lower
+/// calls, while `Request::foreign` supplies the symbols that the linker resolves.
+fn add_snek_runner_imports(program: &mut Program, interface: &mut Interface) -> Result<()> {
+    // The pinned compiler's unresolved C item IDs from the runner's joined bodies.
+    name_runner_import(program, "snek_runner::foreign::spawn", "#15d65fc119ea594f")?;
+    name_runner_import(program, "snek_runner::foreign::wait", "#b7e8b68afa995919")?;
+    let check_signature = |path: &str, parameters: &[&str], result: &str| -> Result<()> {
+        let mut types = Types::new(program);
+        let (found_parameters, found_result) = types
+            .signature(path, &[])
+            .map_err(|error| anyhow::anyhow!("can't read the {path} MIR signature: {error}"))?;
+        ensure!(
+            found_parameters.len() == parameters.len(),
+            "the {path} MIR signature has {} parameters, but the hosted C ABI has {}",
+            found_parameters.len(),
+            parameters.len()
+        );
+        for (at, (found, expected)) in found_parameters.iter().zip(parameters).enumerate() {
+            ensure!(
+                types.name(*found) == *expected,
+                "the {path} MIR parameter {at} has type {}, but the hosted C ABI has {expected}",
+                types.name(*found)
+            );
+        }
+        ensure!(
+            types.name(found_result) == result,
+            "the {path} MIR result has type {}, but the hosted C ABI has {result}",
+            types.name(found_result)
+        );
+        Ok(())
+    };
+    check_signature(
+        &declared("snek_runner::foreign::spawn"),
+        &["core::slice::RefSlice<u8>", "i32", "i32", "i32"],
+        "i32",
+    )?;
+    check_signature(&declared("snek_runner::foreign::wait"), &["i32"], "i32")?;
+    let words = Type::Named {
+        arguments: vec![Type::Scalar("u8".to_owned())],
+        lifetimes: vec!["'_0".to_owned()],
+        path: "core::slice::RefSlice".to_owned(),
+    };
+    let signature = |parameters: Vec<Parameter>| Signature {
+        clauses: Vec::new(),
+        docs: Vec::new(),
+        generics: Vec::new(),
+        is_total: false,
+        is_unsafe: false,
+        lifetimes: vec!["'_0".to_owned()],
+        owner: None,
+        parameters,
+        receiver: None,
+        result: Type::Scalar("i32".to_owned()),
+        source: Vec::new(),
+    };
+    let imports = [
+        (
+            "snek_runner::foreign::spawn",
+            signature(vec![
+                Parameter {
+                    name: "words".to_owned(),
+                    ty: words,
+                },
+                Parameter {
+                    name: "output".to_owned(),
+                    ty: Type::Scalar("i32".to_owned()),
+                },
+                Parameter {
+                    name: "errors".to_owned(),
+                    ty: Type::Scalar("i32".to_owned()),
+                },
+                Parameter {
+                    name: "cores".to_owned(),
+                    ty: Type::Scalar("i32".to_owned()),
+                },
+            ]),
+        ),
+        (
+            "snek_runner::foreign::wait",
+            signature(vec![Parameter {
+                name: "process".to_owned(),
+                ty: Type::Scalar("i32".to_owned()),
+            }]),
+        ),
+    ];
+    for (path, expected) in imports {
+        if let Some(found) = interface.imports.get(path) {
+            ensure!(
+                found == &expected,
+                "the {path} declaration differs from the hosted snek_runner ABI"
+            );
+        } else {
+            interface.imports.insert(path.to_owned(), expected);
+        }
+    }
+    Ok(())
+}
+
+/// The target for which this process can execute a hosted Rattle program.
+pub(crate) fn host_target() -> Result<Target> {
+    let target = Target::host().context("this host has no supported mir2llvm target")?;
+    ensure!(
+        matches!(target, Target::LinuxArm64 | Target::MacArm64),
+        "unsupported hosted mir2llvm target {}",
+        target.name()
+    );
+    Ok(target)
+}
+
+/// Whether this binary should use the hosted backend for executable-running paths.
+pub(crate) const fn use_hosted() -> bool {
+    !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// Checks the tools only on the path that is about to compile native code.
+pub(crate) fn check_tools() -> Result<()> {
+    check_tools_with_path(None)
+}
+
+fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
+    let mut missing = Vec::new();
+    for name in ["clang", "opt", "llc"] {
+        let mut command = Command::new(name);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        match command.arg("--version").output() {
+            Ok(output) if output.status.success() => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let version = text
+                    .lines()
+                    .find_map(|line| line.split("version ").nth(1))
+                    .and_then(|it| it.split('.').next())
+                    .and_then(|it| it.parse::<u32>().ok());
+                if version != Some(LLVM_MAJOR) {
+                    missing.push(format!(
+                        "{name} (LLVM {}, found {})",
+                        LLVM_MAJOR,
+                        version.map_or_else(|| "an unknown version".into(), |it| it.to_string())
+                    ));
+                }
+            }
+            Ok(output) => missing.push(format!(
+                "{name} (LLVM {LLVM_MAJOR}, exited {})",
+                output.status
+            )),
+            Err(error) => missing.push(format!("{name} (LLVM {LLVM_MAJOR}, {error})")),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, and `llc`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
+        missing.join(", ")
+    )
+}
+
+/// A content-addressed hosted executable builder.
+pub(crate) struct Builder {
+    target: Target,
+    cache: PathBuf,
+}
+
+impl Builder {
+    pub(crate) fn new(cache: PathBuf) -> Result<Self> {
+        Ok(Self {
+            target: host_target()?,
+            cache,
+        })
+    }
+
+    /// Compiles a hosted package and returns its executable. A matching cache entry uses no LLVM.
+    pub(crate) fn build(
+        &self,
+        package: &[u8],
+        entry: &str,
+        level: u32,
+        force: bool,
+        proven: bool,
+    ) -> Result<PathBuf> {
+        let process_source: &[u8] = if entry.starts_with("snek_runner::") {
+            include_bytes!("../../rattle/snek_runner/process.c").as_slice()
+        } else {
+            &[]
+        };
+        let key = Digest::of_parts([
+            b"snek hosted mir2llvm v2",
+            package,
+            entry.as_bytes(),
+            self.target.triple().as_bytes(),
+            LLVM_MAJOR.to_string().as_bytes(),
+            BACKEND_DIGEST.as_bytes(),
+            level.to_string().as_bytes(),
+            &[proven as u8],
+            mir2llvm::RUNTIME.as_bytes(),
+            hosted::RUNTIME.as_bytes(),
+            process_source,
+        ]);
+        let folder = self.cache.join(key.to_string());
+        let executable = folder.join("program");
+        if !force && executable.is_file() {
+            return Ok(executable);
+        }
+        check_tools()?;
+        fs::create_dir_all(&self.cache)?;
+        let temporary = tempfile::Builder::new()
+            .prefix(".hosted-")
+            .tempdir_in(&self.cache)?;
+        let work = temporary.path();
+        // `snek`'s verdict step emits the ordinary `mirtext program` JSON. Helper rebuild
+        // packages may use `rattle/hosted` JSON because they cross an `extern "Rust"` boundary.
+        // Accept both formats while keeping the format-specific readers strict.
+        let (mut program, mut interface) = match pkg::Package::read(package) {
+            Ok(package) => (package.program, Some(package.interface)),
+            Err(error) if entry.starts_with("snek_runner::") => {
+                bail!("snek_runner hosted package is not a full mirtext package: {error}")
+            }
+            Err(_) => (
+                pkg::program(package)
+                    .or_else(|_| pkg::hosted(package))
+                    .map_err(|it| anyhow::anyhow!(it))?,
+                None,
+            ),
+        };
+        if entry.starts_with("snek_runner::") {
+            add_snek_runner_imports(
+                &mut program,
+                interface
+                    .as_mut()
+                    .context("snek_runner hosted package has no interface")?,
+            )?;
+        }
+        let foreign = if entry.starts_with("snek_runner::") {
+            &[
+                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
+                ("snek_runner::foreign::wait", "snek_runner_wait"),
+            ][..]
+        } else {
+            &[][..]
+        };
+        let request = mir2llvm::Request {
+            interface: interface.as_ref(),
+            foreign,
+            ..mir2llvm::Request::default()
+        };
+        let options = Options {
+            target: self.target,
+            facts: if proven {
+                mir2llvm::Facts::ALL
+            } else {
+                Default::default()
+            },
+            ..Options::default()
+        };
+        let mut modules = hosted::translate_units_with_request(
+            &program,
+            entry,
+            &options,
+            NonZeroUsize::MIN,
+            &request,
+        )
+        .map_err(|it| anyhow::anyhow!(it))?;
+        if modules.iter().any(|it| it.needs_wide) {
+            modules.push(mir2llvm::wide(&options).map_err(|it| anyhow::anyhow!(it))?);
+        }
+        let count = NonZeroUsize::MIN;
+        let objects = mir2llvm::units::objects(&modules, work, level, &options, count, LIMIT)
+            .map_err(|it| anyhow::anyhow!(it))?;
+        let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
+            let source_path = tools::save(work.join(format!("{name}.c")), source)
+                .map_err(|it| anyhow::anyhow!(it))?;
+            let object = work.join(format!("{name}.o"));
+            let mut clang = tools::clang(self.target);
+            clang.args([
+                "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", "-fPIC", "-pthread",
+            ]);
+            clang.arg(&source_path).arg("-o").arg(&object);
+            tools::run_within(&mut clang, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
+            Ok(object)
+        };
+        let hosted_o = compile_c("hosted", hosted::RUNTIME)?;
+        let runtime_o = compile_c("runtime", mir2llvm::RUNTIME)?;
+        let process_o = if entry.starts_with("snek_runner::") {
+            Some(compile_c(
+                "snek_runner_process",
+                include_str!("../../rattle/snek_runner/process.c"),
+            )?)
+        } else {
+            None
+        };
+        let mut link = tools::clang(self.target);
+        link.args(["-pthread", "-lm"])
+            .args(&objects)
+            .arg(&runtime_o)
+            .arg(&hosted_o);
+        if let Some(process_o) = &process_o {
+            link.arg(process_o);
+        }
+        link.arg("-o").arg(work.join("program"));
+        tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
+        fs::create_dir_all(&folder)?;
+        let temporary = folder.join(format!(".program.{}.tmp", std::process::id()));
+        if temporary.exists() {
+            fs::remove_file(&temporary)?;
+        }
+        fs::rename(work.join("program"), &temporary)?;
+        if let Err(error) = fs::rename(&temporary, &executable) {
+            let _ = fs::remove_file(&temporary);
+            return Err(error.into());
+        }
+        Ok(executable)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    const FIXTURE: &[u8] = br#"{"hosted_version":1,"program":[{"function":{"body":[{"return":["u8","0"]}],"entry":null,"generics":{"parameters":0,"terms":[]},"hint":[],"name":"fixture::main","parameters":[],"result":"u8","variables":[]}}],"shims":[]}"#;
+
+    #[test]
+    fn hosted_selection_keeps_x86_native_default() {
+        assert_eq!(
+            use_hosted(),
+            !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        );
+    }
+
+    #[test]
+    fn missing_tools_name_the_required_version() {
+        let _ = LLVM_MAJOR;
+        assert!(
+            check_tools().is_ok() || check_tools().unwrap_err().to_string().contains("LLVM 23")
+        );
+    }
+
+    #[test]
+    fn an_empty_path_names_each_missing_tool() {
+        let path = tempfile::tempdir().unwrap();
+        let error = check_tools_with_path(Some(path.path()))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("clang"), "{error}");
+        assert!(error.contains("opt"), "{error}");
+        assert!(error.contains("llc"), "{error}");
+        assert!(error.contains("LLVM 23"), "{error}");
+    }
+
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
+    #[test]
+    fn builder_compiles_and_runs_a_hosted_fixture() {
+        if let Err(error) = check_tools() {
+            eprintln!("skipping hosted compilation fixture without LLVM: {error}");
+            return;
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let builder = Builder::new(cache.path().to_owned()).unwrap();
+        let executable = builder
+            .build(FIXTURE, "fixture::main", 2, true, false)
+            .unwrap();
+        let output = Command::new(executable).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
+    /// The package is generated on x86-64 because the pinned Rattle compiler is x86-64-only,
+    /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
+    #[test]
+    fn builder_matches_the_hosted_reference_fixture() {
+        let Some(package) = env::var_os("SNEK_HOSTED_FIXTURE") else {
+            return;
+        };
+        let expected = env::var_os("SNEK_HOSTED_EXPECTED").expect("hosted fixture expected path");
+        check_tools().expect("the hosted fixture test requires LLVM 23");
+        let cache = tempfile::tempdir().unwrap();
+        let builder = Builder::new(cache.path().to_owned()).unwrap();
+        let executable = builder
+            .build(&fs::read(package).unwrap(), "hosted::main", 2, true, false)
+            .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let output = Command::new(executable)
+            .current_dir(work.path())
+            .env("HOSTED", "a=b")
+            .arg("two words")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected = format!("{}drop 1\n", fs::read_to_string(expected).unwrap());
+        assert_eq!(str::from_utf8(&output.stdout).unwrap(), expected);
+    }
+
+    #[test]
+    fn hosted_fixture_is_a_valid_package() {
+        let program = pkg::hosted(FIXTURE).unwrap();
+        assert!(program.functions.contains_key("fixture::main"));
+    }
+
+    #[test]
+    fn snek_runner_imports_supply_mir2llvm_signatures() {
+        let mut interface = Interface::default();
+        let mut program = rattle_ir::parse::parse(
+            r##"type core::slice::RefSlice<t0> { variant(non_null, usize) }
+            fn snek_runner::main() -> u8 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                let _0: t1
+                let _1: i32
+                let _2: i32
+                _1 = call "snek_runner::foreign::spawn"(_0, 1:i32, 2:i32, 3:i32)
+                _2 = call "snek_runner::foreign::wait"(_1)
+                return 0:u8
+            }
+            fn "snek_runner::foreign::spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                let _4: i32
+                _4 = call "#15d65fc119ea594f"(_0, _1, _2, _3)
+                return _4
+            }
+            fn "snek_runner::foreign::wait"(_0: i32) -> i32 {
+                let _1: i32
+                _1 = call "#b7e8b68afa995919"(_0)
+                return _1
+            }
+            "##,
+        )
+        .unwrap();
+        let mut wrong = program.clone();
+        let wrapper = wrong
+            .functions
+            .get_mut("snek_runner::foreign::spawn")
+            .unwrap();
+        let Statement::Call(_, _, args) = &mut wrapper.body.as_mut().unwrap()[0] else {
+            unreachable!()
+        };
+        args.swap(1, 2);
+        assert!(
+            add_snek_runner_imports(&mut wrong, &mut interface)
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported foreign call")
+        );
+        add_snek_runner_imports(&mut program, &mut interface).unwrap();
+        let request = mir2llvm::Request {
+            interface: Some(&interface),
+            foreign: &[
+                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
+                ("snek_runner::foreign::wait", "snek_runner_wait"),
+            ],
+            ..mir2llvm::Request::default()
+        };
+        let options = Options {
+            target: Target::LinuxArm64,
+            ..Options::default()
+        };
+        hosted::translate_units_with_request(
+            &program,
+            "snek_runner::main",
+            &options,
+            NonZeroUsize::MIN,
+            &request,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn snek_runner_imports_refuse_a_changed_mir_signature() {
+        let mut interface = Interface::default();
+        let mut program = rattle_ir::parse::parse(
+            r#"type core::slice::RefSlice<t0> { variant(non_null, usize) }
+            fn "snek_runner::foreign::extern-spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                return 0:i32
+            }
+            fn "snek_runner::foreign::extern-wait"(_0: i32) -> i64 { return 0:i64 }
+            "#,
+        )
+        .unwrap();
+        let error = add_snek_runner_imports(&mut program, &mut interface).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("snek_runner::foreign::extern-wait")
+        );
+        program
+            .functions
+            .get_mut("snek_runner::foreign::extern-wait")
+            .unwrap()
+            .result = rattle_ir::syntax::Ty::Int(rattle_ir::syntax::Int::I32);
+        add_snek_runner_imports(&mut program, &mut interface).unwrap();
+    }
+}
