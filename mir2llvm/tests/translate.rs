@@ -3,6 +3,9 @@
 #[allow(dead_code, reason = "`check.rs` uses the rest")]
 mod kit;
 
+#[path = "hosted/translate.rs"]
+mod hosted;
+
 use mir2llvm::library::check_axioms;
 use mir2llvm::python::Abi;
 use mir2llvm::{AXIOMS, Binding, Facts, Options, Request, Target};

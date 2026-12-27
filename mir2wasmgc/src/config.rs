@@ -334,7 +334,10 @@ fn module_of(
     if web && !emitter.data.is_empty() {
         return Err("a static would be writable through the host's linear memory".into());
     }
-    let module = module::write(emitter, &exports, options.has_names)?;
+    let contract = web
+        .then(|| crate::describe::contract(&description))
+        .transpose()?;
+    let module = module::write(emitter, &exports, options.has_names, contract)?;
     Ok((module, description))
 }
 
@@ -356,7 +359,11 @@ fn web_argument(surface: &Surface) -> Result<()> {
         Surface::Slice {
             element, is_mut, ..
         } => match &**element {
-            Surface::Scalar(name) => name == "u8",
+            Surface::Scalar(name) => matches!(
+                name.as_str(),
+                "u8" | "u16" | "i16" | "u32" | "i32" | "u64" | "i64"
+            ),
+            Surface::Float(_) => true,
             Surface::Named { .. } => !is_mut,
             _ if borrowed(element) => false,
             _ => false,
