@@ -183,6 +183,12 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
     {
         let was_handshake = self.core.life().state().is_handshake();
         let step = self.open(now, arrived, sealed);
+        // A server cannot use an authenticated 0-RTT packet after its first
+        // 1-RTT packet, even when that packet is buffered until the handshake
+        // finishes.
+        if self.core.side() == Side::Server && matches!(&step, Step::Early) {
+            self.core.discard_zero_rtt();
+        }
         if let Some(lost) = self.act(now, arrived, step) {
             let is_here = arrived.remote == self.core.route().path.data.remote;
             self.end(now, lost, is_here);
