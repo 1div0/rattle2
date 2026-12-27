@@ -124,6 +124,17 @@ fn probe_in<C: Controller>(path: &Path<C>, context: Context, space: SpaceId, fre
     Some((if due.to_nanos() < soonest.to_nanos() { soonest } else { due }, space))
 }
 
+/// Early packets cannot be acknowledged yet and must not suppress a
+/// client's handshake probe when the server is amplification limited.
+pub(crate) fn anti_deadlock<C: Controller>(path: &Path<C>, context: Context) -> bool {
+    if peer_validated(context, &path.spaces) {
+        return false;
+    }
+    path.tracked().current().ack_eliciting() == 0 || (context.highest != SpaceId::Data
+        && !path.tracked().packets(SpaceId::Initial).is_some_and(|it| it.has_in_flight())
+        && !path.tracked().packets(SpaceId::Handshake).is_some_and(|it| it.has_in_flight()))
+}
+
 /// When to probe next, and in which space.
 ///
 /// A client probes even if it waits for no ACK, until it knows that the server may send as much as it wants (RFC 9002, section 6.2.2.1).
@@ -131,7 +142,7 @@ pub(crate) fn probe_due<C: Controller>(path: &Path<C>, context: Context, frequen
     requires { specs.Timed path.now }
     ensures { result ≡ None → (space : _) → specs.MayProbe context space → specs.Quiet path.now.tracked space }
 {
-    if path.tracked().current().ack_eliciting() == 0 && !peer_validated(context, &path.spaces) {
+    if anti_deadlock(path, context) {
         let space = if context.highest == SpaceId::Handshake { SpaceId::Handshake } else { SpaceId::Initial };
         if path.spaces.has(space) {
             return Some((context.now.saturating_add(backed_off(path, space, frequency)), space));

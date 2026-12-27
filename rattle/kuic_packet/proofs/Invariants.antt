@@ -3,13 +3,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌
-from Rattle.kuic_packet.crate.given use decode-impl-PartialDecode-new-given, sent-impl-Sent-add-given, sent-impl-Sent-new-given
+from Rattle.kuic_packet.crate.given use decode-impl-PartialDecode-first-given, sent-impl-Sent-add-given, sent-impl-Sent-new-given
 from RattleOwnership.Model use number, pair
 from native.List use length
 from std.List use []
 
-abbrev pub decode-impl-PartialDecode-new {𝓁} : (g : _) → decode-impl-PartialDecode-new-given {𝓁, _} g
-decode-impl-PartialDecode-new _ = record {
+abbrev pub decode-impl-PartialDecode-first {𝓁} : (g : _) → decode-impl-PartialDecode-first-given {𝓁, _} g
+decode-impl-PartialDecode-first _ = record {
   packets = λ now. now.start ≤ length now.args.datagram.now;
   packets-measure = λ now. length now.args.datagram - now.start;
 }

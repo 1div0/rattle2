@@ -1,29 +1,29 @@
 //! What the head of a handle's block holds: who uses the value in the block's room, and how it is lent. `Object` knows the value's
 //! type, and its node who uses it.
 //!
-//! The content has a lock of its own, which only a thread takes that has the node's lock or the value alone.
+//! Only a thread takes the content that has the node's lock or the value alone, so nobody ever waits for it.
 //!
 //! A use that ends with its call may take neither: one use stands for all of these, and the lane counts them.
 
-ghost { from Rattle.ffi_runtime.specs.Objects use At, Began, Closes, IsContent, IsLaned, IsObject, Keys, code_by, code_of, keys, place_of, places };
+ghost { from Rattle.ffi_runtime.specs.Objects use At, Began, Closes, IsLaned, IsObject, Places, code_by, code_of, place_of, places };
 ghost { from Rattle.ffi_runtime.specs.Nodes use Happened, IsAway, IsLink, Took, away, lent_for, link_code, names, now };
 
-use crate::block::Spot;
+use crate::block::{Seam, Spot};
 use crate::gate::{Gate, Rest, Start, Status, Turn, unseen};
 use crate::kept::{Kept, Lent};
 use crate::lend::{Lend, Use};
-use crate::lane::{Address, Lane, Standing};
-use crate::life::{Ended, Idle, Piece, Vacant};
+use crate::lane::{Address, CLOSED, Lane, OUT};
+use crate::life::{Idle, Piece, Vacant};
 use crate::loan::KeptMut;
-use crate::node::{Node, Reserved, full};
+use crate::node::{Berth, Beside, Node, Reserved, Stand};
 use crate::part::Part;
 use crate::refs::Ref;
+use crate::spare::{Entry, Spare};
 use history::Seen;
 use std::algebra::Half;
 use std::cell::{HasKey, Seen as Of};
 use std::marker::Unconditional;
 use std::slot::Slot;
-use std::sync::KeyedMutex;
 
 /// How the value is lent, which is also who has its place.
 pub(crate) enum Place<T> {
@@ -45,31 +45,38 @@ pub(crate) struct Inner<T> {
     ghost says: { (specs.nodes.count link ≡ code_of place) × At place (place_of at) },
 }
 
-/// The inner part goes with the object, and then its lifetime is over.
-#[derive_where(Drop)]
-struct Content<T> {
-    inner: Slot<Inner<T>>,
-    over: Option<Ended>,
-    link: Of<Half>,
-    life: Of<Idle>,
-    at: Of<Spot<T>>,
-    ghost says: { IsContent inner over link life at },
+/// It stays with one value, in one place.
+impl<T> HasKey for Inner<T> {
+    ghost Key = { Places };
+    ghost key = { λ it. places it };
 }
 
-impl<T> HasKey for Content<T> {
-    ghost Key = { Keys };
-    ghost key = { λ it. keys it };
-}
+/// Where the inner part is, next to the value's room.
+pub(crate) type Den<T> = Spot<Slot<Entry<Inner<T>>>>;
 
 /// It is linear: a handle takes it apart with its block.
 pub struct Object<T> {
     pub(crate) node: &'static Node,
-    content: KeyedMutex<Content<T>>,
-    life: Idle,
+    content: Spare<Entry<Inner<T>>>,
+    /// What joins the content's place and the value's room again.
+    pub(crate) seam: Seam<Slot<Entry<Inner<T>>>, Slot<T>>,
     pub(crate) at: Of<Spot<T>>,
     track: Track<T>,
-    ghost linked: { IsObject node.now content.first life at },
+    berth: Berth,
+    ghost linked: { IsObject node.now content seam at },
     ghost laned: { IsLaned node.now track (place_of at) },
+    ghost bare: { berth.value ≡ None },
+}
+
+/// What is left of one.
+pub(crate) struct Parts<T> {
+    pub(crate) node: &'static Node,
+    pub(crate) inner: Inner<T>,
+    pub(crate) seam: Seam<Slot<Entry<Inner<T>>>, Slot<T>>,
+    pub(crate) den: Den<T>,
+    /// The node is lost if this isn't back, which no contract rules out.
+    pub(crate) beside: Option<Beside>,
+    ghost fits: { den.at ≡ seam.head },
 }
 
 /// What a use needs that goes past the locks.
@@ -77,7 +84,8 @@ pub(crate) struct Track<T> {
     lane: Lane<T>,
     /// Where the value is, unless it has no bytes. Then no use goes through the lane.
     place: Option<Address<T>>,
-    ghost fits: { (it : _) → place ≡ Some it → it ≡ lane.at },
+    stand: Address<Use>,
+    ghost fits: { ((it : _) → place ≡ Some it → it ≡ lane.at) × (stand ≡ lane.stand) },
 }
 
 /// A use that shares the value.
@@ -98,8 +106,12 @@ pub enum Passing<'a, T> {
 pub struct Quick<'a, T> {
     object: &'a Object<T>,
     piece: Piece,
+    /// The use that stands for all of these, which has a piece of the value's own lifetime.
+    stand: Lent<Use>,
     lent: Lent<T>,
-    ghost fits: { (piece.name ≡ object.now.track.lane.name) × (lent.atom ≡ piece.atom) },
+    ghost fits: {
+        (piece.name ≡ object.now.track.lane.name) × (stand.atom ≡ piece.atom) × (lent.atom ≡ stand.value.piece.atom)
+    },
 }
 
 /// One that the node counts, which may stand for the lane's once it is over.
@@ -204,7 +216,7 @@ impl<'a, T> Passing<'a, T> {
     #[total]
     pub fn get(&self) -> &T {
         match self {
-            Passing::Quick(quick) => quick.lent.get(&quick.piece),
+            Passing::Quick(quick) => quick.lent.get(&quick.stand.get(&quick.piece).piece),
             Passing::Slow(slow) => slow.of.get(),
         }
     }
@@ -214,23 +226,101 @@ impl<'a, T> Passing<'a, T> {
     #[partial]
     pub fn end(self) {
         match self {
-            Passing::Quick(Quick { object, piece, lent: _ }) => {
+            Passing::Quick(Quick { object, piece, stand: _, lent: _ }) => {
                 let node = object.node;
-                if let Some(standing) = object.track.lane.leave(piece) {
-                    node.leave(standing.end(), unseen());
+                let track = &object.track;
+                if let Some((idle, kept)) = track.lane.leave(piece, track.stand) {
+                    node.leave(track.clear(idle, kept), unseen());
                 }
             }
             Passing::Slow(Slow { object, of }) => {
                 let node = object.node;
-                let Shared { of: Use { lend: _, piece }, lent } = of;
-                let Some(place) = object.track.place else {
+                if let Some(piece) = object.track.open(of) {
                     node.leave(piece, unseen());
-                    return;
-                };
-                let (standing, lent) = Standing::new(piece, lent);
-                if let Some(standing) = object.track.lane.open(standing, lent, place) {
-                    node.leave(standing.end(), unseen());
                 }
+            }
+        }
+    }
+}
+
+impl<T> Track<T> {
+    /// No use stands yet. The lane is of the lifetimes that the gate counts.
+    #[inline]
+    #[partial]
+    pub(crate) fn new(lent: Lent<T>, stand: Stand, gate: Of<Gate>) -> Track<T>
+        requires { stand.value ≡ None }
+        ensures { (result.lane.life ≡ (names gate.1).life) × (result.lane.at ≡ lent.at) }
+    {
+        let (stand, at) = Address::beside(stand);
+        // A use has bytes, though no contract says so.
+        let Some(at) = at else { 'never: loop {} };
+        Track { lane: Lane::new(Vacant::new(), stand, at, lent), place: Address::of(lent), stand: at }
+    }
+
+    /// Takes the use that stood out of its place, and gives the place back. It ends for whoever gets its piece.
+    #[inline]
+    #[total]
+    fn clear(&self, idle: Idle, kept: Kept<Use>) -> Piece
+        requires { specs.lane.Stood self.now.lane idle kept }
+        ensures { result.name ≡ self.now.lane.life }
+    {
+        let (of, spot) = emptied(kept.end(idle.end()));
+        // The word is `OUT`, or 2 once the handle was freed.
+        if let Some(spot) = self.lane.put(OUT, 0, spot, self.stand) {
+            if let Some(spot) = self.lane.put(2, CLOSED, spot, self.stand) {
+                // No contract says that it can't be. The node is lost, as `Lane::end` won't find the place back.
+                spot.lose();
+            }
+        }
+        let Use { lend: _, piece } = of;
+        piece
+    }
+
+    /// Makes this use stand for the lane's, unless one does, or the handle was freed. Then its piece comes back.
+    #[inline]
+    #[total]
+    fn open(&self, of: Shared<T>) -> Option<Piece>
+        requires { (of.of.lend.node.now.life ≡ self.now.lane.life) × (of.lent.at ≡ self.now.lane.at) }
+        ensures { (it : _) → result ≡ Some it → it.name ≡ self.now.lane.life }
+    {
+        let Shared { of, lent } = of;
+        let Some(place) = self.place else {
+            let Use { lend: _, piece } = of;
+            return Some(piece);
+        };
+        let Some(spot) = self.lane.claim(self.stand) else {
+            let Use { lend: _, piece } = of;
+            return Some(piece);
+        };
+        let mut spot = spot;
+        spot.as_mut().put(of);
+        let idle = Idle::new();
+        let (kept, stand) = Kept::new(spot.filled(), &Of::of(&idle));
+        match self.lane.open(idle, kept, stand, lent, self.stand, place) {
+            None => None,
+            Some((idle, kept)) => Some(self.clear(idle, kept)),
+        }
+    }
+}
+
+impl<'a, T: Sync + 'static> Passing<'a, T> {
+    /// The use ends, and lent a part of the value.
+    #[inline]
+    #[partial]
+    fn lend<U: Sync + 'static, F: FnOnce(&T) -> &[U] + Unconditional>(self, part: F) -> Ref<U>
+        ensures { (value : T) × F-FnOnce.post part (record { now = value }) (record { now = result.part.value }) }
+    {
+        match self {
+            Passing::Quick(quick) => {
+                let Use { lend, piece } = quick.stand.get(&quick.piece);
+                let lent = Ref { lend: *lend, part: Part::of(quick.lent, piece, part) };
+                Passing::Quick(quick).end();
+                lent
+            }
+            Passing::Slow(Slow { object, of }) => {
+                let (of, lent) = of.lend(part);
+                Passing::Slow(Slow { object, of }).end();
+                lent
             }
         }
     }
@@ -248,7 +338,7 @@ impl<T: Sync + 'static> Shared<T> {
         let Shared { of: Use { lend, piece }, lent } = self;
         let mut lend = lend;
         let by = lend.again();
-        let (part, piece) = Part::of(lent, piece, part);
+        let part = Part::of(lent, &piece, part);
         (Shared { of: Use { lend, piece }, lent }, Ref { lend: by, part })
     }
 }
@@ -288,7 +378,7 @@ impl<'a, T> Owned<'a, T> {
     {
         let Owned { object, turn, spot } = self;
         let fresh = Idle::new();
-        let (kept, lent) = Kept::new(spot, &fresh);
+        let (kept, lent) = Kept::new(spot, &Of::of(&fresh));
         let turn = object.put(turn, Place::Shared(kept, lent), Says::Lent(Of::of(&fresh), false));
         object.node.renew(turn, false, fresh, since)
     }
@@ -349,8 +439,7 @@ impl<T: Sync + 'static> Object<T> {
         })
     }
 
-    /// Lends a part of the value in one step, which others see as one use. `part` runs while the thread has the node's lock, so it has
-    /// to be as quick as reading a field, and may use no handle.
+    /// Lends a part of the value in one use, which takes no lock while one stands for the lane's.
     #[inline]
     #[partial]
     pub fn lend<U: Sync + 'static, F: FnOnce(&T) -> &[U] + Unconditional + Drop>(&self, part: F) -> Result<Ref<U>, Status>
@@ -358,24 +447,10 @@ impl<T: Sync + 'static> Object<T> {
             (lent : _) → result ≡ Ok lent → (value : T) × F-FnOnce.post part (record { now = value }) (record { now = lent.part.value })
         }
     {
-        self.node.step(move |gate|
-            requires { names gate ≡ self.now.node.now }
-            ensures same { names result.0 ≡ names gate }
-            ensures part {
-                (lent : _) → result.1 ≡ Ok lent
-                    → (value : T) × F-FnOnce.post part (record { now = value }) (record { now = lent.part.value })
-            }
-        {
-            let (gate, (shared, _)) = self.begin(gate, unseen());
-            match shared {
-                Err(status) => (gate, Err(status)),
-                Ok(shared) => {
-                    let (shared, lent) = shared.lend(part);
-                    let Use { lend: _, piece } = shared.into_use();
-                    (gate.leave(piece), Ok(lent))
-                }
-            }
-        })
+        match self.pass() {
+            Err(status) => Err(status),
+            Ok(passing) => Ok(passing.lend(part)),
+        }
     }
 
     /// The same for a use that ends with its call. While one stands for the lane's, no lock is taken.
@@ -385,11 +460,11 @@ impl<T: Sync + 'static> Object<T> {
         if let Some(place) = self.track.place {
             'entering: loop {
                 let seen = self.track.lane.look();
-                if seen % 2 == 0 || seen >= 4294967293 {
+                if seen % 2 == 0 || seen >= 4294967289 {
                     break 'entering;
                 }
-                if let Some((piece, lent)) = self.track.lane.enter(seen, seen + 2, place) {
-                    return Ok(Passing::Quick(Quick { object: self, piece, lent }));
+                if let Some((piece, stand, lent)) = self.track.lane.enter(seen, seen + 2, self.track.stand, place) {
+                    return Ok(Passing::Quick(Quick { object: self, piece, stand, lent }));
                 }
             }
         }
@@ -425,7 +500,7 @@ impl<T> Object<T> {
             }
             Start::Ends(rest, turn, ended, fresh) => {
                 let (turn, spot) = self.unlend(turn, ended);
-                let (kept, lent) = Kept::new(spot, &fresh);
+                let (kept, lent) = Kept::new(spot, &Of::of(&fresh));
                 let turn = self.put(turn, Place::Shared(kept, lent), Says::Lent(Of::of(&fresh), false));
                 let (mut gate, piece) = rest.share(turn, fresh);
                 let lend = Lend { node, epoch: gate.epoch(), seen: gate.witness() };
@@ -445,9 +520,9 @@ impl<T> Object<T> {
         if self.track.lane.look() != 1 {
             return None;
         }
-        match self.track.lane.shut(1, 0) {
+        match self.track.lane.shut(1, OUT, self.track.stand) {
             None => None,
-            Some(standing) => Some(standing.end()),
+            Some((idle, kept)) => Some(self.track.clear(idle, kept)),
         }
     }
 
@@ -456,75 +531,63 @@ impl<T> Object<T> {
     pub(crate) fn stop(&self) {
         'stopping: loop {
             let seen = self.track.lane.look();
-            if seen % 2 == 0 && seen != 0 {
+            // Whoever has the place meanwhile sees that it is 2, and closes the lane.
+            let next = if seen == 0 {
+                CLOSED
+            } else if seen == OUT {
+                2
+            } else if seen % 2 == 0 {
                 break 'stopping;
-            }
-            if seen >= 4294967293 {
+            } else if seen >= 4294967289 {
                 continue 'stopping;
-            }
-            let next = if seen == 0 { 2 } else { seen + 1 };
-            if let Some(standing) = self.track.lane.shut(seen, next) {
-                self.node.leave(standing.end(), unseen());
+            } else {
+                seen + 1
+            };
+            if let Some((idle, kept)) = self.track.lane.shut(seen, next, self.track.stand) {
+                self.node.leave(self.track.clear(idle, kept), unseen());
                 break 'stopping;
             }
         }
     }
 
-    /// Lends a value that moved into an empty node.
     #[inline]
     #[total]
-    pub(crate) fn settle(rest: Rest, turn: Turn, fresh: Idle, link: Half, spot: Spot<T>) -> (Gate, Inner<T>, Track<T>)
-        requires { specs.objects.Settles rest turn fresh link }
-        ensures gate { (names result.0 ≡ specs.nodes.rest_names rest) × (result.0.log ≡ rest.log) }
-        ensures inner { places result.1 ≡ record { link = link.name; at = spot.at } }
-        ensures track { (result.2.lane.life ≡ rest.name) × (result.2.lane.at ≡ spot.at) }
+    pub(crate) fn of(
+        node: &'static Node,
+        inner: Inner<T>,
+        track: Track<T>,
+        berth: Berth,
+        seam: Seam<Slot<Entry<Inner<T>>>, Slot<T>>,
+        den: Den<T>,
+    ) -> Object<T>
+        requires { (inner.link.name ≡ node.now.link) × IsLaned node.now track (place_of inner.at) × (berth.value ≡ None) }
+        requires places { (den.value ≡ None) × (den.at ≡ seam.head) × (seam.room ≡ place_of inner.at) }
+        ensures { (result.node.now ≡ node.now) × (result.seam ≡ seam) }
     {
-        let at = Of::of(&spot);
-        let Turn { mine, link: lends, view: _ } = turn;
-        let (kept, lent) = Kept::new(spot, &fresh);
-        let track = Track { lane: Lane::new(Vacant::new(), lent), place: Address::of(lent) };
-        let (lends, link) = relink(lends, link, Says::Lent(Of::of(&fresh), false));
-        let inner = Inner { place: Place::Shared(kept, lent), link, at };
-        (rest.lend(Turn { mine, link: lends, view: None }, fresh), inner, track)
-    }
-
-    #[inline]
-    #[total]
-    pub(crate) fn of(node: &'static Node, inner: Inner<T>, track: Track<T>) -> Object<T>
-        requires { (inner.link.name ≡ node.now.link) × IsLaned node.now track (place_of inner.at) }
-        ensures { (result.node.now ≡ node.now) × (place_of result.at ≡ place_of inner.at) }
-    {
-        let link = Of::of(&inner.link);
-        let life = Idle::new();
-        let its_life = Of::of(&life);
-        let (at, its_place) = (inner.at.clone(), inner.at.clone());
-        let content = KeyedMutex::new(Content { inner: full(inner), over: None, link, life: its_life, at: its_place });
-        Object { node, content, life, at, track }
+        let at = inner.at.clone();
+        let mut den = den;
+        den.as_mut().put(Entry { first: Of::of(&inner), value: inner });
+        Object { node, content: Spare::of(den.filled()), seam, at, track, berth }
     }
 
     #[inline]
     #[partial]
-    pub(crate) fn take_apart(self) -> (&'static Node, Inner<T>)
-        ensures {
-            (result.0.now ≡ self.node.now)
-            × (places result.1 ≡ record { link = self.node.now.link; at = place_of self.at })
-        }
+    pub(crate) fn take_apart(self) -> Parts<T>
+        ensures same { (result.node.now ≡ self.node.now) × (result.seam ≡ self.seam) }
+        ensures inner { places result.inner ≡ record { link = self.node.now.link; at = self.seam.room } }
     {
-        let Object { node, content, life, at: _, track: Track { lane, place: _ } } = self;
-        lane.end();
-        let inner = content.with(move |content|
-            requires { content.old.life.1 ≡ life }
-            ensures same { keys content.new ≡ keys content.old }
-            ensures inner { places result ≡ specs.objects.places_in content.old }
-        {
-            if let Some(ended) = content.over.take() {
-                life.outlasts(ended);
-                unreachable!()
+        let Object { node, content, seam, at: _, track: Track { lane, place: _, stand }, berth } = self;
+        let beside = match lane.end(stand) {
+            Some(stand) => Some(Beside { stand, berth }),
+            None => {
+                berth.lose();
+                None
             }
-            content.over = Some(life.end());
-            content.inner.take()
-        });
-        (node, inner)
+        };
+        // Whoever took the content had the object, though no contract says that it is back.
+        let Some(content) = content.into_inner() else { 'never: loop {} };
+        let (Entry { first: _, value: inner }, den) = emptied(content);
+        Parts { node, inner, seam, den, beside }
     }
 
     /// Does this with the value's place.
@@ -540,30 +603,20 @@ impl<T> Object<T> {
             (inner : _) × (new : _) × specs.objects.IsIn self.now inner × F-FnOnce.post work inner (new, result)
         }
     {
-        let life = &self.life;
-        self.content.with(move |content|
-            requires life { content.old.life.1 ≡ life.now }
-            requires allowed {
-                (inner : _) → places inner ≡ specs.objects.places_in content.old → F-FnOnce.pre work inner
+        let content = 'waiting: loop {
+            if let Some(content) = self.content.take() {
+                break 'waiting content;
             }
-            requires keeps {
-                (inner : _) (out : _) → places inner ≡ specs.objects.places_in content.old → F-FnOnce.post work inner out
-                → places out.0 ≡ places inner
-            }
-            ensures same { keys content.new ≡ keys content.old }
-            ensures ran {
-                (inner : _) × (new : _) × (places inner ≡ specs.objects.places_in content.old)
-                × F-FnOnce.post work inner (new, result)
-            }
-        {
-            if let Some(ended) = content.over.take() {
-                life.outlasts(ended);
-                unreachable!()
-            }
-            let (inner, out) = work(content.inner.take());
-            content.inner.put(inner);
-            out
-        })
+        };
+        let (Entry { first, value: inner }, den) = emptied(content);
+        let (inner, out) = work(inner);
+        let mut den = den;
+        den.as_mut().put(Entry { first, value: inner });
+        if let Some(other) = self.content.give(den.filled()) {
+            // No contract says that there is none.
+            other.lose();
+        }
+        out
     }
 
     /// What the value is lent as, to a use that begins while the thread has the node's lock.

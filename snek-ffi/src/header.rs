@@ -5,6 +5,9 @@ use crate::ir::{Field, Form, Function, Int, Object, Type};
 use crate::name::{escape, join, member, parameter};
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod test;
+
 /// A header, and the hash of all that it declares, which the library returns from `<library>_contract`.
 pub struct Header {
     pub text: String,
@@ -30,6 +33,16 @@ pub fn header(abi: &Abi) -> Header {
     let library = &abi.prefix;
     let upper = library.to_uppercase();
     let crates = abi.api.crates.join(", ");
+    let checks = |keyword: &str| -> String {
+        (0..abi.api.enums.len())
+            .map(|i| {
+                let name = abi.tag(i);
+                format!("{keyword}(sizeof({name}) == 4, \"{name} must be four bytes\");\n")
+            })
+            .collect()
+    };
+    let cpp_checks = checks("static_assert");
+    let c_checks = checks("_Static_assert");
     let text = format!(
         r#"/* Written by `snek ffi`: the C ABI of {crates}. Do not edit.
  *
@@ -43,7 +56,7 @@ pub fn header(abi: &Abi) -> Header {
 
 /** Marks a function whose result the caller must use, since dropping it leaks or loses something. */
 #ifndef {upper}_MUST_USE
-#if (defined(__cplusplus) && __cplusplus >= 201703L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#if (defined(__cplusplus) && __cplusplus >= 201703L) || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
 #define {upper}_MUST_USE [[nodiscard]]
 #elif defined(__GNUC__)
 #define {upper}_MUST_USE __attribute__((warn_unused_result))
@@ -63,7 +76,8 @@ uint64_t {library}_contract(void);
 {body}
 #ifdef __cplusplus
 }}
-#endif
+{cpp_checks}#else
+{c_checks}#endif
 
 #endif /* {upper}_H */
 "#
@@ -103,7 +117,8 @@ pub fn outline(abi: &Abi) -> String {
         }
         depth += line.matches('{').count();
         depth = depth.saturating_sub(line.matches('}').count());
-        if depth == 0 && !is_inline {
+        // Keep the anonymous constants with the typedef that names them in the lock.
+        if depth == 0 && !is_inline && !line.starts_with("typedef int32_t ") {
             out.push('\n');
         }
     }
@@ -206,14 +221,21 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
             }
         }
 
-        for (i, it) in api.enums.iter().enumerate().filter(|(_, it)| it.is_bare()) {
-            let name = abi.enumeration(i);
-            let mut text = format!("{}typedef enum {name} {{\n", comment(&it.docs, ""));
-            for v in &it.variants {
-                text += &comment(&v.docs, "\t");
-                text += &format!("\t{} = {},\n", abi.constant(i, &v.name), v.discriminant);
+        // Only the constants are an enum. A named C enum could shrink under -fshort-enums.
+        for (i, it) in api.enums.iter().enumerate() {
+            if it.is_bare() {
+                self.out += &comment(&it.docs, "");
             }
-            self.line(format!("{text}}} {name};\n"));
+            self.line(format!("typedef int32_t {};\nenum {{", abi.tag(i)));
+            for v in &it.variants {
+                self.out += &comment(&v.docs, "\t");
+                self.line(format!(
+                    "\t{} = {},",
+                    abi.constant(i, &v.name),
+                    v.discriminant
+                ));
+            }
+            self.line("};\n");
         }
         for ty in abi.structs.values() {
             self.structure(ty);
@@ -296,12 +318,9 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
     fn tagged(&mut self, i: usize, name: &str) {
         let abi = self.abi;
         let it = &abi.api.enums[i];
-        let tag = join(name, "tag");
-        let mut tags = String::new();
+        let tag = abi.tag(i);
         let mut members = String::new();
-        for (n, variant) in it.variants.iter().enumerate() {
-            tags += &comment(&variant.docs, "\t");
-            tags += &format!("\t{} = {n},\n", abi.constant(i, &variant.name));
+        for variant in &it.variants {
             if variant.fields.is_empty() {
                 continue;
             }
@@ -312,7 +331,6 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
                 "typedef struct {payload} {{\n{fields}}} {payload};\n"
             ));
         }
-        self.line(format!("typedef enum {tag} {{\n{tags}}} {tag};\n"));
         let docs = comment(&it.docs, "");
         self.line(format!(
             "{docs}typedef struct {name} {{\n\t{tag} tag;\n\tunion {{\n{members}\t}};\n}} {name};\n"

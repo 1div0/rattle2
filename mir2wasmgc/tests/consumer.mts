@@ -1,5 +1,5 @@
 // Compiled with NodeNext and executed in each engine against the joined package.
-import type { Api, U53, U64 } from "./index.mjs";
+import { RegionPool, type Api, type U53, type U64 } from "./index.mjs";
 
 export function exercise(api: Api, names: string[]) {
 	const { String: text, Vec_String: Vec, Vec_u8, Tuple_String_String: Tuple,
@@ -13,7 +13,8 @@ export function exercise(api: Api, names: string[]) {
 		}
 		throw new Error("accepted invalid region");
 	}
-	const reserved = api.reserve(3);
+	const pool = new RegionPool(api, 3);
+	const reserved = pool.acquire();
 	const length: U53 = reserved.length;
 	const at: U53 = reserved.at;
 	if (length !== 3 || !Number.isSafeInteger(at)) throw new Error("invalid reserved range");
@@ -24,10 +25,11 @@ export function exercise(api: Api, names: string[]) {
 	api.end();
 	if (joined.tag !== "Ok" || text.split(joined.fields._0) !== "a/b/c") throw new Error("lent paths");
 	if (reserved.bytes[0] !== 98) throw new Error("reserved bytes");
+	pool.release(reserved);
 	const strings = Vec.split(Vec.make([text.make("démo")]));
 	const first: string = text.split(strings[0]);
 	if (first !== "démo") throw new Error("Vec<String>");
-	const bytes: U53[] = Vec_u8.split(Vec_u8.make(new Uint8Array([1, 255])));
+	const bytes: Uint8Array = Vec_u8.split(Vec_u8.make(new Uint8Array([1, 255])));
 	if (bytes[1] !== 255) throw new Error("Vec<u8>");
 	const pair = Tuple.split(Tuple.make({ _0: text.make("a"), _1: text.make("b") }));
 	if (text.split(pair.fields._0) !== "a" || text.split(pair.fields._1) !== "b") throw new Error("tuple fields");
@@ -39,7 +41,7 @@ export function exercise(api: Api, names: string[]) {
 	const rate = Result.split(api.moq_auth.check_rate(1n));
 	if (rate.tag !== "Ok") throw new Error("check_rate");
 	const { Defaults } = api.moq_mux_core;
-	if (Defaults.split(Defaults.new(1, 2, 3)).fields.size !== 1) throw new Error("Defaults.new");
+	Defaults.new(1, 2, 3)[Symbol.dispose]();
 
 	const low = api.make(names.indexOf("Option<u64>"), "Some", 2n);
 	if (api.split(low).fields[0] !== 2n) throw new Error("low-level scalar field");
@@ -69,6 +71,8 @@ function invalid(api: Api) {
 	api.types.Option_u64.make("Some", { _0: 1 });
 	// @ts-expect-error Defaults is opaque
 	api.moq_mux_core.Defaults.make({});
+	// @ts-expect-error Defaults has private fields
+	api.moq_mux_core.Defaults.split(api.moq_mux_core.Defaults.new(1, 2, 3));
 	// @ts-expect-error a low-level scalar field may have no disposal method
 	api.split(api.make(0, "")).fields[0][Symbol.dispose]();
 }

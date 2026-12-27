@@ -4,11 +4,12 @@ use crate::repo::Repo;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use mir2llvm::library::{self, Library};
+use mir2llvm::node::Host;
 use mir2llvm::python::Abi;
 use mir2llvm::{Facts, Options, Target};
 use rattle_ir::proof;
 use snek::manifest::{C, Manifest};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +44,13 @@ pub struct Task {
     /// each from 3.15 on. It exports only what CPython looks for
     #[arg(long, value_name = "ABI")]
     python: Option<Abi>,
+    /// Make the Node-API addon that the crate has a [c.node] for, as NAME.node, which Node, Bun and Deno load
+    #[arg(long, conflicts_with = "python")]
+    node: bool,
+    /// Make that addon for React Native, as libNAME.a, which the package of `snek ffi --lang react-native` builds into an app. Its names
+    /// start with NAME, so that an app can have several
+    #[arg(long, conflicts_with_all = ["python", "node"])]
+    react_native: bool,
     /// Have AddressSanitizer look at each access, for tests on this host
     #[arg(long, conflicts_with = "targets")]
     sanitize: bool,
@@ -110,6 +118,7 @@ fn build(
         exports: BTreeSet::new(),
         host: BTreeSet::new(),
         may_take: BTreeSet::new(),
+        dlls: BTreeMap::new(),
         level: task.level,
         limit: LIMIT,
     };
@@ -131,10 +140,36 @@ fn build(
             let tables = c.python.as_ref();
             let tables = tables.with_context(|| format!("{program} has no [c.python]"))?;
             let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
-            let entry = tables.add(&mut module, &binding, &package.interface, &c.host, abi);
-            let entry = entry.map_err(|it| anyhow!("{program}: {it}"))?;
-            library.may_take.extend(entry.host);
-            library.exports.insert(entry.export);
+            let entry = tables.add(
+                &mut module,
+                target,
+                &binding,
+                &package.interface,
+                &c.host,
+                abi,
+            );
+            library.extend(entry.map_err(|it| anyhow!("{program}: {it}"))?);
+            library.modules.push(module);
+            continue;
+        }
+        let host = match (task.node, task.react_native) {
+            (true, _) => Some(Host::Process),
+            (_, true) => Some(Host::Program(name)),
+            _ => None,
+        };
+        if let Some(host) = host {
+            let addon = c.node.as_ref();
+            let addon = addon.with_context(|| format!("{program} has no [c.node]"))?;
+            let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
+            let calls = addon.add(&mut module, &binding, &package.interface, host);
+            library
+                .may_take
+                .extend(calls.map_err(|it| anyhow!("{program}: {it}"))?);
+            for it in host.entries() {
+                if !library.exports.insert(it) {
+                    bail!("an addon has the functions of one crate");
+                }
+            }
             library.modules.push(module);
             continue;
         }
@@ -149,9 +184,26 @@ fn build(
             }
         }
     }
-    let built = library.build(&options, out).map_err(|it| anyhow!(it))?;
-    let import = built.import;
-    let all = [built.shared, built.archive].into_iter().chain(import);
+    let mut built = library.build(&options, out).map_err(|it| anyhow!(it))?;
+    // All three tell an addon by this name, and CPython an extension on Windows.
+    let named = match task.python {
+        _ if task.node => Some("node"),
+        Some(_) if target.is_windows() => Some("pyd"),
+        _ => None,
+    };
+    if let Some(extension) = named {
+        let addon = out.join(format!("{name}.{extension}"));
+        fs::rename(&built.shared, &addon).with_context(|| addon.display().to_string())?;
+        built.shared = addon;
+    }
+    if task.react_native {
+        // Nothing loads it alone.
+        fs::remove_file(&built.shared).with_context(|| built.shared.display().to_string())?;
+    }
+    let shared = (!task.react_native).then_some(built.shared);
+    let all = (shared.into_iter())
+        .chain([built.archive])
+        .chain(built.import);
     for path in all.chain(built.symbols) {
         let size = size(&path)?;
         println!("wrote {}, of {size} bytes", path.display());

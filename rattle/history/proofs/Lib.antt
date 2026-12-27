@@ -4,6 +4,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 mod Beside
 pub mod Laws
 pub mod Ledgers
+mod Prefixes
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
-pub from Rattle.history.crate.proofs.Beside use beside-by_hand
+pub from Rattle.history.crate.proofs.Prefixes use
+    Prefix-threads-by_hand, beside-by_hand, fit-by_hand, impl-Copy-for-Prefix-by_hand, view-by_hand

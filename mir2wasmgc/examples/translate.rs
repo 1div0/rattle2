@@ -27,7 +27,7 @@ fn main() -> Result<(), String> {
         }
     }
     let has = |name: &str| flags.iter().any(|it| it == name);
-    let mut source = Source::read(Path::new(folder))?;
+    let mut source = Source::read_web(Path::new(folder), !has("package"))?;
     if has("player") {
         if !has("package") {
             return Err("player is only for benchmark packages".into());
@@ -72,7 +72,7 @@ fn main() -> Result<(), String> {
         source.exports = only;
     }
     if has("package") {
-        return mir2wasmgc::package(vec![source], Path::new(out));
+        return mir2wasmgc::web(vec![source])?.write(Path::new(out));
     }
     if has("described") {
         let (module, json) = describe(&source, options)?;

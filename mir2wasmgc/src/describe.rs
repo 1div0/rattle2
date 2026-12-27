@@ -6,20 +6,21 @@
 use crate::body::Value;
 use crate::emit::Emitter;
 use crate::host::{self, Child, Children, Entry};
-use crate::ir::{Expr, Function};
-use crate::memory::{Code, Lead};
+use crate::ir::{Expr, Function, Statement};
+use crate::memory::{Code, Lead, Place};
 use crate::module::Export;
-use crate::shape::{Leaf, Shape, Unit};
+use crate::shape::{Leaf, Shape, ShapeId, Unit};
 use crate::vars::Var;
 use rattle_ir::interface::Interface;
 use rattle_ir::surface::Surface;
-use rattle_ir::syntax::Format;
+use rattle_ir::syntax::{Format, Int};
 use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use snek_ts::public_name;
 use std::collections::HashMap;
-use wasm_encoder::ValType;
+use wasm_encoder::{Instruction as I, ValType};
 
 /// The exports of a module, and the types and memories in them, each of which has a number.
 #[derive(Debug, Default, Serialize)]
@@ -30,6 +31,8 @@ pub struct Description {
     /// Indexed like types. Private fields and invariants make a type opaque to the binding.
     pub names: Vec<String>,
     pub opaque: Vec<usize>,
+    /// Those with a private field. Only the low-level `split` looks into one.
+    pub private: Vec<usize>,
     pub copy: Vec<usize>,
     pub borrowed: Vec<usize>,
     pub writable: Vec<usize>,
@@ -64,6 +67,8 @@ pub struct Memory {
     pub new: Option<String>,
     pub load: Option<String>,
     pub store: Option<String>,
+    pub load_bytes: Option<String>,
+    pub store_bytes: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,6 +104,10 @@ pub enum Is {
     Integer(u32, bool),
     Single,
     Double,
+    #[serde(rename = "maybe_single")]
+    MaybeSingle,
+    #[serde(rename = "maybe_double")]
+    MaybeDouble,
     Text(List),
     String(List),
     Slice(List),
@@ -127,11 +136,18 @@ fn differs(surface: &Surface) -> String {
     )
 }
 
-/// Keep historical facade paths in metadata for types re-exported by foundation crates.
-fn public_name(name: String) -> String {
-    name.replace("slab_store::store::", "slab::store::")
-        .replace("kuic_varint::coding::", "kuic_base::coding::")
-        .replace("kuic_varint::varint::", "kuic_base::varint::")
+/// The name of a type. A list to write to has another one than a list to read, as its handle does more.
+fn name_of(surface: &Surface) -> String {
+    let own = host::key(surface);
+    match surface {
+        Surface::Slice {
+            element,
+            is_mut: true,
+            ..
+        } => format!("[mut {}]", host::key(element)),
+        Surface::Option(it) => format!("Option<{}>", name_of(it)),
+        _ => own,
+    }
 }
 
 /// The stable ABI contract for a described web module.
@@ -178,7 +194,7 @@ impl<'i> Describer<'i> {
         };
         let given = (0..parameters.len() as u32).map(Expr::Local).collect();
         let gives = write(emitter, &mut code, given)?;
-        code.push(crate::ir::Statement::Return(gives));
+        code.push(Statement::Return(gives));
         let name = format!("${}", self.exports.len());
         self.exports.push(Export {
             name: name.clone(),
@@ -216,6 +232,8 @@ impl<'i> Describer<'i> {
             new: None,
             load: None,
             store: None,
+            load_bytes: None,
+            store_bytes: None,
         };
         if form.shape.is_some() && lead != Lead::Unknown {
             let pointer = match lead {
@@ -254,11 +272,78 @@ impl<'i> Describer<'i> {
                 Ok(vec![])
             })?;
             memory.store = Some(store);
+
+            // Only a GC array of exactly one unsigned byte gets bulk exports.
+            if let Lead::Elements(array) = lead
+                && matches!(
+                    emitter.shapes.info(shape).shape,
+                    Shape::Leaf(Leaf::Int(Int::U8))
+                )
+                && matches!(self.description.types.get(of), Some(Is::Integer(8, false)))
+            {
+                memory.load_bytes = Some(self.bytes(emitter, shape, array, true)?);
+                memory.store_bytes = Some(self.bytes(emitter, shape, array, false)?);
+            }
         }
         let number = self.description.memories.len();
         self.description.memories.push(memory);
         self.memories.insert(own, number);
         Ok(number)
+    }
+
+    /// Check both ranges before the first store. An empty slice need not have a block.
+    fn bytes(
+        &mut self,
+        emitter: &mut Emitter,
+        shape: ShapeId,
+        array: u32,
+        to_linear: bool,
+    ) -> Result<String> {
+        let params = vec![
+            crate::ir::reference(array),
+            ValType::I32,
+            ValType::I32,
+            ValType::I32,
+        ];
+        self.export(emitter, params, vec![], |own, code, given| {
+            let [block, index, at, count] = given.as_slice() else {
+                return Err("expected a byte pointer, address and count".into());
+            };
+            let trap = |test| Statement::If(test, vec![Statement::Unreachable], vec![]);
+            code.push(trap(Expr::op(I::I32LtS, [count.clone(), Expr::I32(0)])));
+            code.push(Statement::If(
+                Expr::op(I::I32Eqz, [count.clone()]),
+                vec![Statement::Return(vec![])],
+                vec![],
+            ));
+            code.push(trap(Expr::op(I::RefIsNull, [block.clone()])));
+            code.push(trap(Expr::op(I::I32LtS, [index.clone(), Expr::I32(0)])));
+            let len = code.hold(ValType::I32, Expr::op(I::ArrayLen, [block.clone()]));
+            code.push(trap(Expr::op(I::I32GtU, [index.clone(), len.clone()])));
+            let remaining = Expr::op(I::I32Sub, [len, index.clone()]);
+            code.push(trap(Expr::op(I::I32GtU, [count.clone(), remaining])));
+
+            // The end can be 4 GiB even for a valid transfer.
+            let wide = |n| Expr::op(I::I64ExtendI32U, [n]);
+            let end = Expr::op(I::I64Add, [wide(at.clone()), wide(count.clone())]);
+            let pages = wide(Expr::op(I::MemorySize(0), []));
+            let bytes = Expr::op(I::I64Shl, [pages, Expr::I64(16)]);
+            code.push(trap(Expr::op(I::I64GtU, [end, bytes])));
+
+            let gc = Place::Elements {
+                array,
+                block: block.clone(),
+                index: index.clone(),
+            };
+            let linear = Place::Linear(at.clone());
+            let places = if to_linear {
+                (linear, gc)
+            } else {
+                (gc, linear)
+            };
+            own.copy_linear(code, shape, places, count.clone())?;
+            Ok(vec![])
+        })
     }
 
     fn list(
@@ -363,7 +448,7 @@ impl<'i> Describer<'i> {
         let number = self.description.types.len();
         self.types.insert(own, number);
         self.description.types.push(Is::Hidden);
-        self.description.names.push(public_name(host::key(surface)));
+        self.description.names.push(public_name(&name_of(surface)));
         if let Surface::Named { path, .. } = surface {
             let shape = self.interface.types.get(path);
             if emitter.host_memory && shape.is_some_and(|it| it.is_linear()) {
@@ -376,6 +461,9 @@ impl<'i> Describer<'i> {
                     || it.variants.iter().flatten().any(|v| !v.ghosts.is_empty())
             }) {
                 self.description.opaque.push(number);
+            }
+            if shape.is_none_or(|it| it.fields.iter().any(|field| !field.is_public)) {
+                self.description.private.push(number);
             }
             if shape.is_some_and(|it| it.derives.iter().any(|d| d == "Copy")) {
                 self.description.copy.push(number);
@@ -402,16 +490,18 @@ impl<'i> Describer<'i> {
         Ok(match surface {
             Surface::Unit => Is::Unit,
             Surface::Scalar(name) if name == "char" => Is::Character,
-            Surface::Scalar(_) | Surface::Float(_) | Surface::MaybeNan(_) => {
-                match (Leaf::of(&own), &own) {
-                    (Some(Leaf::Bool), _) => Is::Boolean,
-                    (Some(Leaf::Int(int)), _) => Is::Integer(int.bits(), int.is_signed()),
-                    (Some(Leaf::Float(Format::F32)), _) => Is::Single,
-                    (Some(Leaf::Float(Format::F64)), _) => Is::Double,
-                    (_, Type::Int(int)) => Is::Integer(int.bits(), int.is_signed()),
-                    _ => return Err(differs(surface)),
-                }
-            }
+            Surface::Scalar(_) | Surface::Float(_) => match (Leaf::of(&own), &own) {
+                (Some(Leaf::Bool), _) => Is::Boolean,
+                (Some(Leaf::Int(int)), _) => Is::Integer(int.bits(), int.is_signed()),
+                (Some(Leaf::Float(Format::F32)), _) => Is::Single,
+                (Some(Leaf::Float(Format::F64)), _) => Is::Double,
+                (_, Type::Int(int)) => Is::Integer(int.bits(), int.is_signed()),
+                _ => return Err(differs(surface)),
+            },
+            Surface::MaybeNan(format) => match format {
+                Format::F32 => Is::MaybeSingle,
+                Format::F64 => Is::MaybeDouble,
+            },
             Surface::Str { .. } | Surface::String => {
                 let byte = Surface::Scalar("u8".into());
                 let id = id_of(emitter.types, &byte)?;

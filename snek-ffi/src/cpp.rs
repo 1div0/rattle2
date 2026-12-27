@@ -3,7 +3,7 @@
 //! Its namespace has the library's name, and an item's name in it is its C name without that. `_` follows a name that C++ can't
 //! have.
 //!
-//! - A plain value is C's own struct or enum. Its methods are functions of the namespace, as C has them.
+//! - A plain value uses C's own type, including the `int32_t` typedefs for enums. Its methods are functions of the namespace.
 //! - An object is a class that owns its handle, with the methods that change it, take it or keep it borrowed.
 //! - Its `_ref` is C's, with the methods that only borrow it.
 //! - An `Option` of these is a `std::optional`, several values are a `std::tuple`, a `Result` is a `std::expected`, and a status
@@ -561,7 +561,7 @@ impl<'a> Writer<'a> {
         declare(ty, name, self.cpp.0)
     }
 
-    /// The `==` and the `std::hash` of a type for which the library has them. An enumeration has C++'s own, and what owns a value
+    /// The `==` and the `std::hash` of a type for which the library has them. An enumeration uses those of `int32_t`, and what owns a value
     /// compares as its borrow does, for which `snek/std.hpp` sees.
     fn compared(&mut self, function: &Function, owner: Option<&Type>) {
         let abi = self.cpp.0;

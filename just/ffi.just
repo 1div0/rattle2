@@ -15,6 +15,16 @@ snek-ffi-libraries *names:
 snek-ffi-python *names:
     quest gate snek-ffi/python/test.sh {{ names }}
 
+# Test what `snek ffi` writes for Node, Bun, Deno and React Native, or only one part: replay, misuse, consumer.
+[group('ffi')]
+snek-ffi-javascript *parts:
+    quest gate snek-ffi/javascript/test.sh {{ parts }}
+
+# Run the same in an app of React Native's: `make` it on any host, then `android` in an emulator, or `ios` in a simulator on a Mac.
+[group('ffi')]
+snek-ffi-app step:
+    quest gate snek-ffi/javascript/app.sh {{ step }}
+
 # Compare the TypeScript and Python of rattle2-moq's library with its Rust, or only one: typescript, python.
 [group('ffi')]
 ffi-test *languages:
@@ -42,7 +52,7 @@ ffi-js:
     quest gate cargo run --profile fuzz --manifest-path parity/json/Cargo.toml -- scripts 1000 >.tmp/js/json-scripts.jsonl
     quest gate cargo run --profile fuzz --manifest-path parity/msf/Cargo.toml -- catalogs 1000 >.tmp/js/msf-catalogs.jsonl
     cargo run -q --release -p rattle2-moq --example vectors -- rattle/moq_wire/mir/cases.txt >.tmp/js/vectors.jsonl
-    quest gate rattle/snek.sh js moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
+    quest gate rattle/snek.sh js --include-tests moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
     quest gate bun parity/js/build.ts
     quest gate node ffi/browser.mjs --cores .tmp/js
 
@@ -55,6 +65,11 @@ ffi-measure:
 [group('bench')]
 snek-ffi-python-measure:
     quest gate snek-ffi/python/measure.sh
+
+# Time the same calls through what `snek ffi` writes for Node, rust2's binding and WebAssembly, count the copies, and size the addons.
+[group('bench')]
+snek-ffi-javascript-measure:
+    quest gate snek-ffi/javascript/measure.sh
 
 # Time the same calls from Rust.
 [group('bench')]

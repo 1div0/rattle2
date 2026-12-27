@@ -1,0 +1,264 @@
+// The API over native functions, which take and give raw values: `native.rs` says what those are. Only a token of this module leads to
+// one, so nothing from outside reaches the native code but numbers, and bytes of JavaScript's own.
+import { bind, check, decode, regions } from "./shared.mjs";
+
+export function bindNative(native, { functions, types, bindings }) {
+	const exports = new Map(functions.map((fn) => [fn.export, fn]));
+	// The parts of each type that has some, as `variants` of the web's description: an `Option` has two.
+	const none = { name: "None", members: [] };
+	const shapes = types.map(({ is }) => {
+		if (is.struct) return [is.struct];
+		if (is.option) return [none, { name: "Some", members: [{ name: null, of: is.option[0] }] }];
+		return is.enum;
+	});
+	const lists = types.map(({ is }) => {
+		if (is === "string" || is === "text") return { isText: true, isBytes: true };
+		const of = is.vec ?? is.lent;
+		if (of === undefined) return undefined;
+		const [bits, signed] = types[of].is.integer ?? [];
+		return { of, isText: false, isBytes: bits === 8 && !signed };
+	});
+	const isLent = (of) => types[of].is === "text" || types[of].is.lent !== undefined;
+
+	// Whether a value of a type has something that only native code can end, or a borrow.
+	function reaches(found) {
+		const known = types.map(() => false);
+		for (let isDone = false; !isDone;) {
+			isDone = true;
+			types.forEach((_, of) => {
+				if (known[of]) return;
+				const parts = types[of].handle ? [] : (shapes[of] ?? []).flatMap((it) => it.members);
+				if (found(of) || parts.some((it) => known[it.of])) {
+					known[of] = true;
+					isDone = false;
+				}
+			});
+		}
+		return known;
+	}
+	const owns = reaches((of) => types[of].handle !== null && !types[of].is_plain && !isLent(of));
+	const lends = reaches(isLent);
+
+	// What a handle has is private to it, and so are the handles of each `load`. A `WeakMap` would have the garbage collector go over all.
+	// React Native's Babel preset may make a private field a plain property, which can't change once the handle is frozen: so what it has
+	// changes instead.
+	class Handle {
+		#item;
+		constructor(item) { this.#item = item; }
+		static get(it) {
+			const item = typeof it === "object" && it !== null && #item in it ? it.#item : undefined;
+			return item?.of === undefined ? undefined : item;
+		}
+		static end(it) {
+			const item = it.#item;
+			item.of = item.raw = item.keep = undefined;
+		}
+		[Symbol.dispose]() {
+			const item = Handle.get(this);
+			if (!item) return;
+			const { of, raw } = item;
+			Handle.end(this);
+			free(of, raw);
+		}
+	}
+	class View {
+		#own;
+		constructor(own) {
+			this.#own = own;
+			this.at = own.byteOffset;
+			this.length = own.length;
+			this.bytes = own;
+			Object.freeze(this);
+		}
+		static get(it) { return typeof it === "object" && it !== null && #own in it ? it.#own : undefined; }
+	}
+	// No handle leads to its class, which could make one of anything.
+	for (const { prototype } of [Handle, View]) {
+		delete prototype.constructor;
+		Object.freeze(prototype);
+	}
+
+	function free(of, raw) {
+		if (!owns[of]) return;
+		if (types[of].handle) {
+			native["::free"](raw);
+			return;
+		}
+		const { parts, members } = open(of, raw);
+		members.forEach((member, i) => free(member.of, parts[i]));
+	}
+
+	// `keep` has what lent the borrows in it, which has to stay for as long as they do.
+	function wrap(of, raw, keep) {
+		const { is } = types[of];
+		if (["unit", "boolean", "single", "double"].includes(is) || is.integer) return raw;
+		return Object.freeze(new Handle({ of, raw, keep: lends[of] ? keep : null }));
+	}
+
+	function get(token) {
+		const item = Handle.get(token);
+		if (!item) throw new TypeError("foreign or moved handle");
+		return item;
+	}
+
+	// The variant of a raw value that isn't a handle, and the raw values of its fields.
+	function open(of, raw) {
+		const { is } = types[of];
+		if (is.struct) return { ...is.struct, parts: raw };
+		if (is.option) {
+			const [, some] = shapes[of];
+			return raw === null ? { ...none, parts: [] } : { ...some, parts: is.option[1] ? raw : [raw] };
+		}
+		return Array.isArray(raw) ? { ...is.enum[raw[0]], parts: raw.slice(1) } : { ...is.enum[raw], parts: [] };
+	}
+
+	function close(of, tag, parts) {
+		const { is } = types[of];
+		if (is.struct) return parts;
+		if (is.option) return tag === "None" ? null : is.option[1] ? parts : parts[0];
+		const at = is.enum.findIndex((it) => it.name === tag);
+		return parts.length ? [at, ...parts] : at;
+	}
+
+	// Checks all uses before a call, which runs no code of a caller's. What it moves is gone after the call, and only if that went well.
+	function inputs() {
+		const uses = new Map();
+		let keep = null;
+		return {
+			take(of, value, access = "move") {
+				if (check(types[of].is, value)) return value;
+				const item = get(value);
+				if (item.of !== of) throw new TypeError("wrong handle type");
+				const prior = uses.get(value);
+				if (prior && (access !== "shared" || prior !== "shared")) throw new TypeError("overlapping object borrows");
+				uses.set(value, access);
+				(keep ??= []).push(item.raw, item.keep);
+				return item.raw;
+			},
+			commit() {
+				for (const [token, access] of uses) if (access === "move") Handle.end(token);
+				return keep;
+			},
+		};
+	}
+
+	// ---- Bytes
+
+	const memory = {
+		buffer: new ArrayBuffer(0),
+		grow(more) {
+			const old = new Uint8Array(this.buffer);
+			// Twice as much each time, so that all copies together are no more than the bytes.
+			const next = new Uint8Array(Math.max(old.length + more, 2 * old.length, 65536));
+			next.set(old);
+			this.buffer = next.buffer;
+		},
+	};
+	const { range, api } = regions(memory);
+
+	// The caller's own bytes as a region, without a copy.
+	function view(bytes) {
+		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
+		return new View(bytes);
+	}
+
+	function bytesOf(token) {
+		const own = View.get(token);
+		if (own) return own;
+		const { at, length } = range(token);
+		return new Uint8Array(memory.buffer, at, length);
+	}
+
+	// ---- The operations
+
+	function call(path, ...args) {
+		const fn = exports.get(path);
+		if (!fn || args.length !== fn.parameters.length) throw new TypeError("unknown export or wrong arity");
+		const input = inputs();
+		const given = fn.parameters.map(({ of, access }, i) => access === "region" ? bytesOf(args[i]) : input.take(of, args[i], access));
+		const raw = native[fn.native](...given);
+		return wrap(fn.result, raw, input.commit());
+	}
+
+	function make(of, tag, ...fields) {
+		const { handle } = types[of] ?? {};
+		const variant = shapes[of]?.find((it) => it.name === tag);
+		if (!variant && !shapes[of]) throw new TypeError("opaque type");
+		if (!variant || variant.members.length !== fields.length) throw new TypeError("wrong variant or arity");
+		const input = inputs();
+		const whole = close(of, tag, variant.members.map((member, i) => input.take(member.of, fields[i])));
+		const raw = handle ? native[handle.make](whole) : whole;
+		return wrap(of, raw, input.commit());
+	}
+
+	// Destructuring consumes the parent, so there is never a second owner of a field.
+	function split(token) {
+		const { of, raw, keep } = get(token);
+		if (!shapes[of]) throw new TypeError("no fields");
+		const { handle } = types[of];
+		const { name, members, parts } = open(of, handle ? native[handle.split](raw) : raw);
+		Handle.end(token);
+		return { tag: name, fields: members.map((member, i) => wrap(member.of, parts[i], keep)) };
+	}
+
+	function duplicate(token) {
+		const { of, raw, keep } = get(token);
+		if (!types[of].is_copy) throw new TypeError("type is not Copy, or lends its parts");
+		return wrap(of, raw, keep);
+	}
+
+	// Bytes that native code may copy where they are, as no other thread changes them. Anything else gets copied first.
+	function plain(source) {
+		if (source instanceof Uint8Array) return source.buffer instanceof ArrayBuffer ? source : new Uint8Array(source);
+		const items = Array.from(source);
+		for (const it of items) check({ integer: [8, false] }, it);
+		return new Uint8Array(items);
+	}
+
+	function copyIn(of, source) {
+		const list = lists[of];
+		if (!list || isLent(of)) throw new TypeError("use a region for a direct loan");
+		if (list.isBytes) {
+			const bytes = plain(source);
+			if (list.isText) decode(bytes);
+			return wrap(of, native[types[of].handle.make](bytes), null);
+		}
+		const input = inputs();
+		const items = Array.from(source, (it) => input.take(list.of, it));
+		const raw = native[types[of].handle.make](items);
+		return wrap(of, raw, input.commit());
+	}
+
+	function copyOut(token) {
+		const { of, raw, keep } = get(token);
+		const list = lists[of];
+		if (!list) throw new TypeError("no list");
+		const items = native[types[of].handle.split](raw);
+		Handle.end(token);
+		return list.isBytes ? items : Array.from(items, (it) => wrap(list.of, it, keep));
+	}
+
+	function copyBytes(token) {
+		if (!lists[get(token).of]?.isBytes) throw new TypeError("no list of bytes");
+		return copyOut(token);
+	}
+
+	function copyInto(token, source) {
+		const { of, raw } = get(token);
+		const write = types[of].handle?.write;
+		if (!write) throw new TypeError("not a mutable byte slice");
+		native[write](raw, plain(source));
+	}
+
+	const tree = bind(bindings, {
+		of: (token) => get(token).of,
+		call: (index, ...args) => call(functions[index].export, ...args),
+		variants: (of) => shapes[of],
+		make,
+		split,
+		copyIn,
+		copyOut,
+		copyBytes,
+	});
+	return { ...api, view, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, ...tree };
+}

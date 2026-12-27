@@ -284,9 +284,23 @@ fn element(emitter: &Emitter, var: Var) -> Result<ShapeId> {
     cell.map(|it| it.0).ok_or("a slice of nothing known".into())
 }
 
+/// One linear-to-GC copy in an export shell. Parameter indices start at zero and include self.
+#[derive(Debug, serde::Serialize)]
+pub struct SliceCopy {
+    pub export: String,
+    pub parameter: usize,
+    pub ty: String,
+    pub copy_back: bool,
+}
+
 impl Entry {
     /// The function that a host calls for this one.
-    pub fn shell(&self, emitter: &mut Emitter, inner: usize) -> Result<usize> {
+    pub fn shell(
+        &self,
+        emitter: &mut Emitter,
+        inner: usize,
+        copies: &mut Vec<SliceCopy>,
+    ) -> Result<usize> {
         let mut code = Code::default();
         let (mut given, mut after) = (Vec::new(), Vec::new());
         let (mut checks, mut kinds) = (Vec::new(), Vec::new());
@@ -316,7 +330,13 @@ impl Entry {
             own.push(locals);
         }
         let parameters = code.locals.clone();
-        for (((&ty, vars), kind), own) in self.parameters.iter().zip(&self.vars).zip(kinds).zip(own)
+        for (parameter, (((&ty, vars), kind), own)) in self
+            .parameters
+            .iter()
+            .zip(&self.vars)
+            .zip(kinds)
+            .zip(own)
+            .enumerate()
         {
             let Some(is_changed) = kind else {
                 given.extend(own);
@@ -349,6 +369,14 @@ impl Entry {
             let pointer = match lead {
                 Lead::Linear(_) => vec![start],
                 Lead::Elements(array) => {
+                    if emitter.host_memory {
+                        copies.push(SliceCopy {
+                            export: self.name.clone(),
+                            parameter,
+                            ty: self.surfaces[parameter].rust(),
+                            copy_back: is_changed,
+                        });
+                    }
                     let new = Expr::op(I::ArrayNewDefault(array), [length.clone()]);
                     let block = code.hold(reference(array), new);
                     let here = Place::Elements {

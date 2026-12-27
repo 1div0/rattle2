@@ -61,8 +61,19 @@ fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
     found.map(|it| it.1)
 }
 
-/// The C functions, or why there are none. `Own` has bytes in a private field, if it borrows.
+/// The C functions, or why there are none.
 fn glue(objects: Vec<Object>, functions: Vec<Function>) -> Result<Files> {
+    written(objects, functions, |abi, sources, names| {
+        files(abi, sources, names, 0, false)
+    })
+}
+
+/// What `write` makes of a crate with these. `Own` has bytes in a private field, if it borrows.
+fn written(
+    objects: Vec<Object>,
+    functions: Vec<Function>,
+    write: impl Fn(&Abi, &Sources, &Names) -> Result<Files>,
+) -> Result<Files> {
     let api = Api {
         objects,
         functions,
@@ -91,7 +102,29 @@ fn glue(objects: Vec<Object>, functions: Vec<Function>) -> Result<Files> {
     names.add("c", &folder).expect("a crate");
     std::fs::remove_dir_all(folder).expect("it is there");
     let abi = Abi::new(&api, "c").expect("an ABI");
-    files(&abi, &sources, &names, 0, false)
+    write(&abi, &sources, &names)
+}
+
+/// An `Exclusive` has no drop, so what frees one for JavaScript takes the value out, or Rattle refuses the addon.
+#[test]
+fn a_handle_of_javascript_that_is_not_sync() {
+    for sync in [true, false] {
+        let new = function(&["c", "Own", "new"], &[COUNT], Type::Object(0));
+        let objects = vec![object(Form::Hidden, sync, vec![new])];
+        let files = written(objects, vec![], |abi, sources, names| {
+            let native = crate::native::Native::new(abi.api, sources)?;
+            node::files(abi, &native, sources, names, false)
+        })
+        .expect("the addon");
+        let values = files.iter().find(|it| it.0 == "c_node/src/values.rt");
+        let free = &values.expect("the addon's own functions").1;
+        assert_eq!(free.contains("=> ended(it),"), sync, "{free}");
+        assert_eq!(
+            free.contains("it.into_value().into_inner();"),
+            !sync,
+            "{free}"
+        );
+    }
 }
 
 /// It names exactly these, in its `use`, its types and its proofs, and what only a `Single` needs only with that.
@@ -135,16 +168,57 @@ fn a_handle_alone() {
 #[test]
 fn a_handle_that_calls_share() {
     let get = || vec![method("get", Receiver::Ref, &[], COUNT)];
-    let all = ["cross-Packed", "cross-Single", "object-Shared"];
     has(
         proofs(vec![object(Form::Hidden, true, get())], vec![]),
-        &all,
+        &["cross-Packed", "cross-Single"],
     );
     // Each call has the value alone.
     has(
         proofs(vec![object(Form::Hidden, false, get())], vec![]),
         &["cross-Packed"],
     );
+}
+
+/// What a method lends of its handle alone needs no use that begins before it. With another handle in the call, it does.
+#[test]
+fn a_method_that_lends() {
+    let text = |params: &[Type]| {
+        let bytes = Function {
+            loans: vec![Some(Arg::Receiver)],
+            ..method("bytes", Receiver::Ref, params, borrow(Type::Slice(1)))
+        };
+        let own = object(Form::Hidden, true, vec![bytes]);
+        let files = glue(vec![own, bytes_of()], vec![]).expect("the C functions");
+        let find = |name: &str| files.iter().find(|it| it.0 == name).map(|it| it.1.clone());
+        let source = find("c_c/src/of_own.rt").expect("its functions");
+        (source, find("c_c/proofs/Invariants.antt"))
+    };
+    for params in [vec![], vec![COUNT]] {
+        let (source, proofs) = text(&params);
+        assert!(source.contains("c_self.lent.lend(move |it|"), "{source}");
+        assert!(!source.contains("begin()"), "{source}");
+        has(proofs, &["cross-Packed"]);
+    }
+    let (source, proofs) = text(&[borrow(Type::Object(0))]);
+    assert!(source.contains("c_self.lent.begin()"), "{source}");
+    has(proofs, &["cross-Packed", "cross-Single", "object-Shared"]);
+
+    let count = Function {
+        loans: vec![Some(Arg::Receiver)],
+        ..method("count", Receiver::Ref, &[], borrow(COUNT))
+    };
+    let files =
+        glue(vec![object(Form::Hidden, true, vec![count])], vec![]).expect("the C functions");
+    let source = files
+        .iter()
+        .find(|it| it.0 == "c_c/src/of_own.rt")
+        .expect("its functions")
+        .1
+        .clone();
+    let cloned = "let given = c::Own::count(own.get()).clone();";
+    assert!(source.contains(cloned), "{source}");
+    assert!(source.find(cloned) < source.find("own.end();"), "{source}");
+    assert!(!source.contains("count(it)"), "{source}");
 }
 
 #[test]
@@ -179,7 +253,7 @@ fn keeps(ok: Type) -> [Function; 1] {
     }]
 }
 
-fn bytes() -> Object {
+fn bytes_of() -> Object {
     Object {
         path: vec!["c".into(), "Bytes".into()],
         ..object(Form::List(Type::Int(Int::U8)), true, vec![])
@@ -196,7 +270,7 @@ fn a_value_that_borrows() {
     ];
     let own = || borrowing(true, vec![]);
     has(
-        proofs(vec![own(), bytes()], keeps(Type::Object(0)).into()),
+        proofs(vec![own(), bytes_of()], keeps(Type::Object(0)).into()),
         &all,
     );
     // It ends before the use of what lent it, whatever the call does with it.
@@ -227,7 +301,7 @@ fn a_value_that_borrows() {
 #[test]
 fn values_that_borrow_and_are_refused() {
     let why = |own: Object, functions: Vec<Function>| {
-        glue(vec![own, bytes()], functions).expect_err("it has none")
+        glue(vec![own, bytes_of()], functions).expect_err("it has none")
     };
     let takes = |ty: Type| vec![function(&["c", "run"], &[ty], COUNT)];
     let optional = Type::Option(Box::new(Type::Object(0)));
@@ -252,7 +326,7 @@ fn values_that_borrow_and_are_refused() {
         name: "p1".into(),
         ty: changed,
     });
-    let error = glue(vec![own(), bytes()], vec![gives]).expect_err("it has none");
+    let error = glue(vec![own(), bytes_of()], vec![gives]).expect_err("it has none");
     assert!(error.contains("gives another that does"), "{error}");
     let own = Object {
         lifetimes: 2,
