@@ -143,6 +143,23 @@ class Catalog(unittest.TestCase):
             "",
         )
 
+    def test_program_axioms_cannot_cover_another_row(self):
+        self.refuses(
+            {
+                "rattle/a/snek.toml": "",
+                "rattle/a/src/lib.rt": 'unsafe extern "Rattle" {}\n',
+                "rattle/a/README.md": "# A\n\n" + TABLE.format("", "| `a` ends | **Tested** |"),
+                "rattle/b/snek.toml": 'deps = ["a"]\n[foreign]\n',
+                "rattle/b/it.axioms": "",
+                "rattle/b/README.md": "# B\n\n" + TABLE.format(
+                    ": a", "| `a` runs | **Proven**, if [these](it.axioms) hold |\n| `a` ends | **Proven** |\n| `b` runs | **Proven**, if [these](it.axioms) hold |"
+                ),
+                "rattle/a/mir/rpkg.sha256": "",
+                "rattle/deep/low/mir/rpkg.sha256": None,
+            },
+            "links no direct or transitive `.axioms`",
+        )
+
     def test_nested_dependency_axioms_are_required(self):
         self.refuses(
             {
@@ -160,6 +177,10 @@ class Catalog(unittest.TestCase):
     def test_a_tested_caveat_does_not_credit_a_crate(self):
         self.refuses(
             self.page("| `a` ends | **Proven** by Rattle. What `low` gives is only **tested** |"),
+            "rattle/deep/low", "no `**Proven**` row",
+        )
+        self.refuses(
+            self.page("| `a` ends | **Proven** by Rattle, what `low` gives is only **tested** |"),
             "rattle/deep/low", "no `**Proven**` row",
         )
 

@@ -253,7 +253,7 @@ class Repo:
 
     def table(self):
         """The rows of all pages, once each is checked against what the crates have."""
-        out, proven, conditional_proven = [], set(), set()
+        out, proven = [], set()
         axioms = {crate: self.axioms(crate) for crate in self.crates}
         for page in self.pages:
             crates, rows, own = self.rows(page)
@@ -266,8 +266,10 @@ class Repo:
                 verdict = cells[2]
                 if tested := re.search(r"\*\*tested\b", verdict, flags=re.IGNORECASE):
                     prefix = verdict[:tested.start()]
-                    boundary = max(prefix.rfind("."), prefix.rfind("!"), prefix.rfind("?"))
-                    verdict = prefix[:boundary + 1] if boundary >= prefix.find("**Proven") else prefix
+                    proven_start = prefix.find("**Proven")
+                    boundaries = list(re.finditer(r"[.!?;,]|\b(?:and|but|while)\b", prefix, flags=re.IGNORECASE))
+                    boundary = boundaries[-1].start() if boundaries and boundaries[-1].start() >= proven_start else -1
+                    verdict = prefix[:boundary] if boundary >= proven_start else prefix
                 claim = cells[1] + " " + verdict
                 about = [it for it in crates if f"`{it}`" in claim] or ([own] if own else [])
                 taken = set().union(*(axioms[it] for it in about))
@@ -286,14 +288,12 @@ class Repo:
                 if is_proven and not about and f"{dirname(page)}/{pinned}" not in self.files:
                     self.errors.append(f"{where}: is `**Proven**` of no crate, and what isn't one is only tested")
                 if is_proven:
+                    for crate in about:
+                        if self.declares_extern(crate) and not axioms[crate] and crate not in conditional:
+                            self.errors.append(f"{where}: `**Proven**` of `{crate}` declares `extern` but links no direct or transitive `.axioms`")
                     proven.update(about)
-                    conditional_proven.update(conditional)
                 out.append(LINK.sub(lambda it: f"]({self.from_root(page, it[1])})", line))
         for crate, folder in self.crates.items():
-            if self.declares_extern(crate) and (f"{folder}/mir/rpkg.sha256" in self.files or crate in proven):
-                if not axioms[crate]:
-                    if crate not in conditional_proven:
-                        self.errors.append(f"{folder}: declares `extern` but has no direct or transitive `.axioms`")
             if (axioms[crate] or f"{folder}/mir/rpkg.sha256" in self.files) and crate not in proven:
                 self.errors.append(f"{folder}: no `**Proven**` row is about it. One has to name `{crate}`, below a `<!-- proven: {crate} -->`")
         return HEADER + out
