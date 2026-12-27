@@ -11,6 +11,8 @@ use kuic_varint::coding::write_var;
 pub enum Header {
     /// The token is at `token_at` in the bytes that go with the header.
     Initial { dst_cid: ConnectionId, src_cid: ConnectionId, token_at: usize, token_len: usize, number: PacketNumber, version: u32 },
+    /// A long-header application packet protected by the 0-RTT keys.
+    ZeroRtt { dst_cid: ConnectionId, src_cid: ConnectionId, number: PacketNumber, version: u32 },
     Handshake { dst_cid: ConnectionId, src_cid: ConnectionId, number: PacketNumber, version: u32 },
     Retry { dst_cid: ConnectionId, src_cid: ConnectionId, version: u32 },
     Short { spin: bool, key_phase: bool, dst_cid: ConnectionId, number: PacketNumber },
@@ -80,6 +82,10 @@ impl Header {
                 long_header(out, 0x20 + number.tag(), *version, dst_cid, src_cid);
                 Some(*number)
             }
+            Header::ZeroRtt { dst_cid, src_cid, number, version } => {
+                long_header(out, 0x10 + number.tag(), *version, dst_cid, src_cid);
+                Some(*number)
+            }
             Header::Retry { dst_cid, src_cid, version } => {
                 long_header(out, 0x30, *version, dst_cid, src_cid);
                 None
@@ -113,7 +119,7 @@ impl Header {
         ensures { result ≡ specs.number_of self.now }
     {
         match self {
-            Header::Initial { number, .. } | Header::Handshake { number, .. } | Header::Short { number, .. } => Some(*number),
+            Header::Initial { number, .. } | Header::ZeroRtt { number, .. } | Header::Handshake { number, .. } | Header::Short { number, .. } => Some(*number),
             Header::Retry { .. } | Header::VersionNegotiate { .. } => None,
         }
     }
@@ -123,6 +129,7 @@ impl Header {
     {
         match self {
             Header::Short { .. } => SpaceId::Data,
+            Header::ZeroRtt { .. } => SpaceId::Data,
             Header::Handshake { .. } => SpaceId::Handshake,
             _ => SpaceId::Initial,
         }
@@ -137,6 +144,12 @@ impl Header {
         }
     }
 
+    pub fn is_zero_rtt(&self) -> bool
+        ensures { result ≡ specs.zero_rtt self.now }
+    {
+        matches!(self, Header::ZeroRtt { .. })
+    }
+
     pub fn is_short(&self) -> bool
         ensures { result ≡ specs.is_short self.now }
     {
@@ -146,6 +159,7 @@ impl Header {
     pub fn dst_cid(&self) -> ConnectionId {
         match self {
             Header::Initial { dst_cid, .. }
+            | Header::ZeroRtt { dst_cid, .. }
             | Header::Handshake { dst_cid, .. }
             | Header::Retry { dst_cid, .. }
             | Header::Short { dst_cid, .. }

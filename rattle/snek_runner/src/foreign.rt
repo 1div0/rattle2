@@ -1,4 +1,7 @@
 //! Each function here is an axiom of this program. See `snek_runner.verdict.axioms`, and `process.c` for their other half.
+//! A request whose second word is `__step` is split at that word. The worker
+//! receives all following words as NUL-separated stdin while its argv ends at
+//! the marker, so host paths never appear in the process command line.
 #![dialect(Rattle)]
 
 unsafe extern "C" {

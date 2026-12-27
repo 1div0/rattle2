@@ -9,7 +9,7 @@ use crate::level::{Level, LevelKeys, NextKeys, Sizes};
 use crate::open::{Arrival, OpenKey, Opened, Refused, Unprotected, show};
 use crate::phases::Phases;
 
-ghost { from Rattle.kuic_packet.specs use MaySeal, PacketFits, next, phase_of, space_of };
+ghost { from Rattle.kuic_packet.specs use MaySeal, PacketFits, next, phase_of, space_of, zero_rtt };
 
 /// Whether another packet can be sealed at a level.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -25,6 +25,7 @@ pub enum Room {
 pub struct Keyring<H: HeaderKey, S: PacketKey, O> {
     initial: Option<Level<H, S, O>>,
     handshake: Option<Level<H, S, O>>,
+    zero_rtt: Option<Level<H, S, O>>,
     one_rtt: Option<Phases<H, S, O>>,
     /// The handshake is confirmed (RFC 9001, section 4.1.2), and its keys are gone.
     confirmed: bool,
@@ -39,8 +40,8 @@ pub struct Keyring<H: HeaderKey, S: PacketKey, O> {
 impl<H: HeaderKey, S: PacketKey, O> Model for Keyring<H, S, O> {
     ghost Value = { specs.Keys O };
     ghost Keyring = {
-        λ initial handshake one_rtt confirmed _ failures most_failures.
-        record { initial = initial; handshake = handshake; one_rtt = one_rtt; confirmed = confirmed; failures = failures; most_failures = most_failures }
+        λ initial handshake zero_rtt one_rtt confirmed _ failures most_failures.
+        record { initial = initial; handshake = handshake; zero_rtt = zero_rtt; one_rtt = one_rtt; confirmed = confirmed; failures = failures; most_failures = most_failures }
     };
 }
 
@@ -50,7 +51,7 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
         ensures { (space : specs.SpaceId) → specs.sent result space ≡ [] }
         ensures confirmed { result.confirmed ≡ false }
     {
-        Keyring { initial: None, handshake: None, one_rtt: None, confirmed: false, first_phase, failures: 0, most_failures: 0 }
+        Keyring { initial: None, handshake: None, zero_rtt: None, one_rtt: None, confirmed: false, first_phase, failures: 0, most_failures: 0 }
     }
 
     #[inline]
@@ -58,6 +59,30 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
         ensures { elim result [ Some it ↦ specs.level self.now space ≡ Some it.now | None ↦ specs.level self.now space ≡ None ] }
     {
         match space {
+            SpaceId::Data => match &self.one_rtt {
+                Some(data) => Some(data.level()),
+                None => self.zero_rtt.as_ref(),
+            },
+            SpaceId::Initial => self.initial.as_ref(),
+            SpaceId::Handshake => self.handshake.as_ref(),
+        }
+    }
+
+    /// Whether an early level is installed.
+    pub fn has_zero_rtt(&self) -> bool {
+        self.zero_rtt.is_some()
+    }
+
+    /// Only a client sends at this level, until its first 1-RTT keys arrive.
+    pub fn sends_zero_rtt(&self) -> bool {
+        self.one_rtt.is_none() && self.zero_rtt.is_some()
+    }
+
+    fn receiving(&self, space: SpaceId, early: bool) -> Option<&Level<H, S, O>>
+        ensures { elim result [ Some it ↦ specs.receiving self.now space early ≡ Some it.now | None ↦ specs.receiving self.now space early ≡ None ] }
+    {
+        match space {
+            SpaceId::Data if early => self.zero_rtt.as_ref(),
             SpaceId::Data => match &self.one_rtt {
                 Some(data) => Some(data.level()),
                 None => None,
@@ -90,14 +115,17 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
         }
     }
 
-    /// How many bytes of a 1-RTT packet are its header and tag. All tags have the 16 bytes that there may be before a cipher is
+    /// How many bytes of an application packet are its header and tag. All tags have the 16 bytes that there may be before a cipher is
     /// chosen.
     pub fn overhead_1rtt(&self, cid_len: u8, number_len: u8) -> usize {
         let tag = match self.level(SpaceId::Data) {
             Some(level) => level.sizes().tag,
             None => 16,
         };
-        1 + cid_len as usize + number_len as usize + tag
+        // 0-RTT also has the version, two CID lengths, a source CID
+        // (at most 20 bytes) and the long-header Length (at most four).
+        let extra = if self.sends_zero_rtt() { 4 + 2 + 20 + 4 } else { 0 };
+        1 + cid_len as usize + number_len as usize + tag + extra
     }
 
     /// The bit of a 1-RTT header that tells its key phase.
@@ -158,8 +186,10 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
     {
         let level = match space {
             SpaceId::Data => {
-                let Some(data) = &mut self.one_rtt else { unreachable!() };
-                return data.seal(path, number, skipped, header, packet);
+                if let Some(data) = &mut self.one_rtt {
+                    return data.seal(path, number, skipped, header, packet);
+                }
+                &mut self.zero_rtt
             }
             SpaceId::Initial => &mut self.initial,
             SpaceId::Handshake => &mut self.handshake,
@@ -197,7 +227,7 @@ impl<H: HeaderKey, S: PacketKey, O: OpenKey> Keyring<H, S, O> {
         ensures shown { specs.Shown self.now partial (length packet.old) reset_token result }
     {
         let key = match partial.header().space() {
-            Some(space) => match self.level(space) {
+            Some(space) => match self.receiving(space, partial.header().is_zero_rtt()) {
                 Some(level) => Some(level.shows()),
                 None => return None,
             },
@@ -236,15 +266,33 @@ impl<H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop> Keyring<H, S, 
         true
     }
 
+    /// The client installs before sending, the server only after TLS accepts the ticket.
+    pub fn install_zero_rtt(&mut self, keys: LevelKeys<H, S, O>)
+        requires { S-PacketKey.sent keys.packet.seal ≡ [] }
+        ensures behind { specs.NoneNew self.old self.new }
+        ensures same { self.new.confirmed ≡ self.old.confirmed }
+    {
+        self.most_failures = self.most_failures.min(keys.packet.limits.failures);
+        replace(&mut self.zero_rtt, Some(Level::new(keys)));
+    }
+
+    pub fn discard_zero_rtt(&mut self)
+        ensures { self.new ≡ record self.old { zero_rtt = None } }
+        ensures behind { specs.NoneNew self.old self.new }
+    {
+        replace(&mut self.zero_rtt, None);
+    }
+
     /// The Initial keys are of no more use: a client sent its first Handshake packet, or a server read one.
     pub fn discard_initial(&mut self)
-        ensures { (self.new.initial ≡ None) × (self.new.handshake ≡ self.old.handshake) × (self.new.one_rtt ≡ self.old.one_rtt) × (self.new.confirmed ≡ self.old.confirmed) }
+        ensures { (self.new.initial ≡ None) × (self.new.handshake ≡ self.old.handshake) × (self.new.zero_rtt ≡ self.old.zero_rtt) × (self.new.one_rtt ≡ self.old.one_rtt) × (self.new.confirmed ≡ self.old.confirmed) }
         ensures behind { specs.NoneNew self.old self.new }
     {
         replace(&mut self.initial, None);
     }
 
     /// The handshake is confirmed: a server completed it, or a client heard so. From now on we may start key phases.
+    /// A server's 0-RTT receive key stays until its first authenticated 1-RTT packet.
     pub fn confirm(&mut self)
         ensures { (self.new.initial ≡ None) × (self.new.handshake ≡ None) × (self.new.one_rtt ≡ self.old.one_rtt) × (self.new.confirmed ≡ true) }
         ensures behind { specs.NoneNew self.old self.new }
@@ -334,24 +382,25 @@ impl<H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop> Keyring<H, S, 
         ensures failures { (self.new.failures ≡ self.old.failures) × (self.new.most_failures ≡ self.old.most_failures) }
         ensures judges {
             specs.Judges (specs.tries O-OpenKey.opens arrival.now.path.field-0 number read.now.header_len packet.old)
-              (specs.Of self.old (space_of read.now.header) (phase_of read.now.header))
-              (specs.Fails (specs.tries O-OpenKey.opens arrival.now.path.field-0 number read.now.header_len packet.old) self.old (space_of read.now.header)
+              (specs.Of self.old (space_of read.now.header) (zero_rtt read.now.header) (phase_of read.now.header))
+              (specs.Fails (specs.tries O-OpenKey.opens arrival.now.path.field-0 number read.now.header_len packet.old) self.old (space_of read.now.header) (zero_rtt read.now.header)
                 (phase_of read.now.header))
               number result
         }
         ensures untried {
             (result ≢ Err types.open-Refused.Exhausted) × (result ≢ Err types.open-Refused.Unprotected)
-            × (result ≡ Err types.open-Refused.NoKeys → specs.level self.old (space_of read.now.header) ≡ None)
+            × (result ≡ Err types.open-Refused.NoKeys → specs.receiving self.old (space_of read.now.header) (zero_rtt read.now.header) ≡ None)
         }
     {
         let space = read.header.space();
-        if space == SpaceId::Data {
+        let early = read.header.is_zero_rtt();
+        if space == SpaceId::Data && !early {
             return match &mut self.one_rtt {
                 Some(data) => data.open(read, packet, number, arrival, session),
                 None => Err(Refused::NoKeys),
             };
         }
-        let Some(level) = self.level(space) else { return Err(Refused::NoKeys) };
+        let Some(level) = self.receiving(space, early) else { return Err(Refused::NoKeys) };
         let payload_len = level.opens().decrypt(arrival.path, number, packet, read.header_len).ok_or(Refused::Forged)?;
         if packet.is_empty() || !read.reserved_bits_valid(packet[0]) {
             return Err(Refused::ReservedBits);
@@ -369,7 +418,7 @@ impl<H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop> Keyring<H, S, 
         ensures opened { result ≡ Ok true → specs.Admits O-OpenKey.opens self.old read.now.header path.field-0 read.now.header_len packet.old }
         ensures behind { specs.NoneNew self.old self.new }
     {
-        if read.header.space() != SpaceId::Data {
+        if !read.header.is_short() {
             return Ok(false);
         }
         let Some(number) = read.header.number() else { return Ok(false) };
@@ -392,11 +441,14 @@ impl<H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop> Keyring<H, S, 
 
     /// The connection is over.
     pub fn retire(self) {
-        let Keyring { initial, handshake, one_rtt, confirmed: _, first_phase: _, failures: _, most_failures: _ } = self;
+        let Keyring { initial, handshake, zero_rtt, one_rtt, confirmed: _, first_phase: _, failures: _, most_failures: _ } = self;
         if let Some(level) = initial {
             level.retire();
         }
         if let Some(level) = handshake {
+            level.retire();
+        }
+        if let Some(level) = zero_rtt {
             level.retire();
         }
         if let Some(data) = one_rtt {

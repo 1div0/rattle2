@@ -27,6 +27,15 @@ pub fn initial_keys(tls: u64, dst_cid: &[u8], is_server: bool) -> Level {
     [0; 6]
 }
 
+/// Early keys are unavailable unless a foreign provider explicitly implements resumption.
+pub fn zero_rtt_keys(tls: u64) -> Option<Level> {
+    None
+}
+
+pub fn early_data_accepted(tls: u64) -> Option<bool> {
+    None
+}
+
 /// Those of the next key phase, without the headers'.
 pub fn next_keys(tls: u64) -> [u64; 4] {
     [0; 4]

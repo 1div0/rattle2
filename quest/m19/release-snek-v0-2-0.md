@@ -12,7 +12,7 @@ Decided 2026-12-26 (maintainer, `/quest-plan`):
 - ✅ Keep the existing 4-target `snek` release matrix (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`) and cut `snek-v0.2.0` once bwrap-free + `aarch64-linux` proving lands (rejected: adding `x86_64-darwin` or `aarch64-windows`).
 - ✅ Unblock `moq-dev/moq` Rattle setup ([`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480)) in parallel with `moq-dev/kodecs#642` / [`#679`](https://github.com/moq-dev/kodecs/issues/679) as soon as `snek-v0.2.0` ships (rejected: keeping `moq` waiting sequentially on `kodecs#539`).
 
-Steps once [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md), [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md), and [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) are merged on `main`:
+Steps once the bwrap-free staged runner, [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md), and [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) are merged on `main`:
 
 - Trigger `gh workflow run release.yml --ref main -f version=0.2.0` and wait for all four build jobs (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`, each verified by `snek/tests/standalone.sh`) and the `publish` job to succeed.
 - Verify `gh release view snek-v0.2.0` lists all four `snek-<platform>.tar.gz` archives + `SHA256SUMS`, verify `gh attestation verify` passes, and verify the pre-compiled `aarch64-linux` and `x86_64-linux` `stdlib-<sha>.tar.zst` bundles fetch cleanly from `https://mir.moq.dev`.
@@ -21,11 +21,10 @@ Steps once [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sa
 
 ## Waiting
 
-- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md), [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md), and [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) land on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
+- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after the bwrap-free staged runner, [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md), and [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) land on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
 
 ## Required
 
-- [Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
 - [Rename `kixel-ai/rattle2` to `kixel-ai/snek` before `release-snek-v0-2-0`](/quest/m19/rename-rattle2-to-snek.md)
 

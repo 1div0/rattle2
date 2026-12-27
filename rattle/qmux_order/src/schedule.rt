@@ -91,10 +91,10 @@ impl Queue {
     }
 
     /// Adds each datagram with more than `most` bytes to the list.
-    fn list_datagrams_over(&self, group: Option<u64>, most: usize, list: &mut Vec<(Option<u64>, u64)>) {
+    fn list_datagrams_over(&self, group: Option<u64>, most: Option<usize>, list: &mut Vec<(Option<u64>, u64)>) {
         'datagrams: for (recency, order) in &self.datagrams {
             if let Some(Item::Datagram(bytes, _)) = self.items.get(&(*order, true, *recency)) {
-                if bytes.len() > most {
+                if !most.is_some_and(|n| bytes.len() <= n) {
                     list.push((group, *recency));
                 }
             }
@@ -680,8 +680,8 @@ impl Schedule<true> {
         }
     }
 
-    /// Drops each datagram with more than `most` bytes, as when the path takes less than before. Says whether there was one.
-    pub fn drop_datagrams_over(&mut self, most: usize) -> bool {
+    /// Drops each datagram over the new payload limit, or all of them if the peer no longer accepts DATAGRAM.
+    pub fn drop_datagrams_over(&mut self, most: Option<usize>) -> bool {
         let mut doomed = Vec::new();
         self.ungrouped.list_datagrams_over(None, most, &mut doomed);
         'groups: for (group, state) in &self.groups {
