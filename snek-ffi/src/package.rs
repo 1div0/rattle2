@@ -43,8 +43,6 @@ struct Ffi {
     #[serde(default)]
     refused: Vec<String>,
     #[serde(default)]
-    refused_by_c: Vec<String>,
-    #[serde(default)]
     refused_by_python: Vec<String>,
     #[serde(default)]
     parts: BTreeMap<String, String>,
@@ -73,10 +71,9 @@ fn manifest(folder: &Path) -> Result<Ffi> {
 /// The exports that this crate's `snek.toml` says the caller doesn't get.
 pub fn refused(folder: &Path, caller: Caller) -> Result<Vec<String>> {
     let mut all = manifest(folder)?;
-    all.refused.extend(match caller {
-        Caller::C => all.refused_by_c,
-        Caller::Python => all.refused_by_python,
-    });
+    if caller == Caller::Python {
+        all.refused.extend(all.refused_by_python);
+    }
     Ok(all.refused)
 }
 
@@ -97,8 +94,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
         let (mut api, mut sources) = collect(&source)?;
         let all = manifest(folder)?;
         for path in all.parts.keys() {
-            // C gets none of them.
-            if caller == Caller::Python && !sources.types.values().any(|it| it == path) {
+            if !sources.types.values().any(|it| it == path) {
                 return Err(format!("`parts` has {path}, which no export has"));
             }
         }

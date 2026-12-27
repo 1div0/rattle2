@@ -37,6 +37,7 @@ pub(super) fn inside(out: &mut String, passes: &[Pass], at: usize) -> Result<Vec
             is_exclusive: false,
         } => "it".into(),
         Lender::Owned { is_exclusive: true } => "it.get_mut()".into(),
+        Lender::Whole { part } => format!("it{part}"),
         Lender::Kept { value } => value.clone(),
     };
     for (n, value) in inner.iter_mut().enumerate() {
@@ -76,7 +77,10 @@ pub(super) fn lend_for(
     let mut out = String::new();
     // What the closure gets has the name of the use, whose place it takes.
     let without = match (&passes[at].lender, is_mut) {
-        (Lender::Shared | Lender::Field { .. } | Lender::Kept { .. }, true) => {
+        (
+            Lender::Shared | Lender::Whole { .. } | Lender::Field { .. } | Lender::Kept { .. },
+            true,
+        ) => {
             return Err("a `&` lends no `&mut`".into());
         }
         (Lender::Kept { .. }, _) if is_text => return Err("it lends text of what it keeps".into()),
@@ -95,7 +99,7 @@ pub(super) fn lend_for(
             );
             None
         }
-        (Lender::Shared, _) => {
+        (Lender::Shared | Lender::Whole { .. }, _) => {
             let how = if is_text { "lend_text" } else { "lend" };
             let _ = writeln!(
                 out,
@@ -247,9 +251,6 @@ impl Writer<'_> {
     }
 
     pub(super) fn function(&mut self, function: &Function, owner: Option<&Type>) -> Result<()> {
-        if function.holds {
-            return Err("what it returns keeps a borrow of an argument".into());
-        }
         let sig = self.abi.sig(function, owner);
         let mut args: Vec<(Arg, Type)> = Vec::new();
         if let (Some(receiver), Some(owner)) = (function.receiver, owner) {
@@ -257,6 +258,11 @@ impl Writer<'_> {
         }
         let params = function.params.iter().enumerate();
         args.extend(params.map(|(n, it)| (Arg::Param(n), it.ty.clone())));
+        if function.keeps().is_some() || args.iter().any(|it| self.borrowing(&it.1).is_some()) {
+            // It begins a use of a handle that C has no `T_ref` of.
+            self.generics.insert(PACKED);
+            self.generics.extend(NEARBY);
+        }
 
         let zero = match &sig.ret {
             Ty::Void => String::new(),
@@ -377,6 +383,37 @@ impl Writer<'_> {
             };
         };
         let api = self.abi.api;
+        if let Some(i) = self.borrowing(some) {
+            if is_option {
+                return Err("it takes an optional value that borrows".into());
+            }
+            return Ok(self.borrower(function, arg, ty, i, fail, checks, panics));
+        }
+        // What the result keeps a borrow of is a handle, whose value stays until the result's is freed.
+        if function.keeps() == Some(arg) {
+            let (Type::Ref(_, target), false) = (some, is_option) else {
+                return Err("its result keeps a borrow of what isn't borrowed".into());
+            };
+            let (Type::Object(i) | Type::Slice(i)) = **target else {
+                return Err("its result keeps a borrow of a plain value".into());
+            };
+            let part = match (&**target, &api.objects[i].form) {
+                (Type::Slice(_), Form::String) => ".as_str()",
+                (Type::Slice(_), _) => ".as_slice()",
+                _ => "",
+            };
+            panics.push(format!("({c} ≡ None)"));
+            let _ = writeln!(
+                checks,
+                "    let {name} = match {c} {{ None => missing(), Some(it) => match call::share(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }} }};"
+            );
+            let pass = self.used(&name, false)?;
+            return Ok(Pass {
+                value: format!("{name}.get(){part}"),
+                lender: Lender::Whole { part },
+                ..pass
+            });
+        }
         match some {
             it if it.is_plain() => Ok(Pass::plain(self.lift(it, &c))),
             Type::Ref(Mutability::Not, it) if it.is_plain() => {
@@ -539,6 +576,198 @@ impl Writer<'_> {
         }
     }
 
+    /// The object of a value that borrows, or of a borrow of one.
+    pub(super) fn borrowing(&self, ty: &Type) -> Option<usize> {
+        match ty.base() {
+            Type::Object(i) if self.abi.api.objects[*i].lifetimes > 0 => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// Begins what a call does with a value that borrows. Its handle is only shared, and the value's own state says who has that. So
+    /// what this lends is of what lent the value, and stays when the handle is freed.
+    #[expect(clippy::too_many_arguments, reason = "each is one part of an argument")]
+    fn borrower(
+        &self,
+        function: &Function,
+        arg: Arg,
+        ty: &Type,
+        i: usize,
+        fail: &str,
+        checks: &mut String,
+        panics: &mut Vec<String>,
+    ) -> Pass {
+        let (name, c) = match arg {
+            Arg::Param(n) => (format!("a{n}"), raw(&parameter(&function.params[n].name))),
+            _ => ("own".to_string(), raw("self")),
+        };
+        let (class, of, value) = (self.abi.object(i), format!("h{name}"), format!("k{name}"));
+        let reads = matches!(ty.some(), Type::Ref(Mutability::Not, _));
+        let how = if reads {
+            panics.push(format!("(¬ (IsThere {c}.old.lent))"));
+            let _ = writeln!(
+                checks,
+                "    if {c}.lent.is_none() {{ missing() }}\n    let {of} = match {c}.lent.pass() {{\n        {fail}\n        Ok(it) => it,\n    }};"
+            );
+            "share"
+        } else {
+            panics.push(format!("({c} ≡ None)"));
+            let _ = writeln!(
+                checks,
+                "    let {of} = match {c} {{ None => missing(), Some(it) => match call::share(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }} }};"
+            );
+            "take"
+        };
+        let fail = fail.replacen(
+            "Err(why) => {\n",
+            &format!("Err(why) => {{\n            {of}.end();\n"),
+            1,
+        );
+        let _ = writeln!(
+            checks,
+            "    let {name} = match {of}.get().{how}() {{\n        {fail}\n        Ok(it) => it,\n    }};"
+        );
+        let join = format!("let {value} = join_{class}({name}.rest(), {name}.items());");
+        let lends =
+            function.slots().any(|it| it.1 == Some(arg)) || function.access == Access::Clone;
+        let (undo, word, ready, end) = match ty.some() {
+            Type::Ref(Mutability::Not, _) if lends => ("end", "&", None, "end"),
+            Type::Ref(Mutability::Not, _) => ("end", "&", Some(join), "end"),
+            // `changed` makes it.
+            Type::Ref(..) => ("put_back", "&mut ", None, "put_back"),
+            _ => ("put_back", "", Some(join), "finish"),
+        };
+        Pass {
+            undo: Some(format!("{name}.{undo}(); {of}.end();")),
+            ready,
+            end: Some(format!("{name}.{end}(); {of}.end();")),
+            lender: match reads {
+                true => Lender::Kept {
+                    value: format!("&join_{class}(rest, it)"),
+                },
+                false => Lender::No,
+            },
+            ..Pass::plain(format!("{word}{value}"))
+        }
+    }
+
+    /// The call of a function that gives a value which borrows, and its new handle. It is none for any other.
+    fn keeping(
+        &self,
+        function: &Function,
+        owner: Option<&Type>,
+        args: &[(Arg, Type)],
+        passes: &[Pass],
+    ) -> Result<Option<String>> {
+        let Some(i) = self.borrowing(&function.ok) else {
+            return Ok(None);
+        };
+        if function.err.is_some() || !function.ok.is_object() {
+            return Err("it gives a value that borrows beside or inside another value".into());
+        }
+        let changes = |ty: &Type| {
+            matches!(ty.some(), Type::Ref(Mutability::Mut, _)) && self.borrowing(ty).is_some()
+        };
+        if args.iter().any(|it| changes(&it.1)) {
+            return Err("it changes a value that borrows, and gives another that does".into());
+        }
+        let class = self.abi.object(i);
+        let made = |parts: &str| {
+            format!("    Some({class} {{ handle: call::handle(retained::Kept::new({parts})) }})\n")
+        };
+        let mut out = String::new();
+        let from = match (function.keeps(), &function.access) {
+            (Some(it), _) => it,
+            // A clone of what borrows borrows the same.
+            (None, Access::Clone) => Arg::Receiver,
+            (None, _) => {
+                let values: Vec<String> = passes.iter().map(|it| it.value.clone()).collect();
+                let call = self.value(function, owner, &values)?;
+                let _ = writeln!(out, "    let (rest, items) = split_{class}({call});");
+                ends(&mut out, passes, None);
+                out += &made("retained::viewed(items, rest)");
+                return Ok(Some(out));
+            }
+        };
+        let at = args.iter().position(|it| it.0 == from);
+        let at = at.ok_or("it borrows from no argument")?;
+        let inner = inside(&mut out, passes, at)?;
+        let call = self.value(function, owner, &inner)?;
+        out += "    let mut rest = None;\n    let some = &mut rest;\n";
+        let make = match (&passes[at].lender, from) {
+            (Lender::Kept { .. }, Arg::Param(n)) => format!("a{n}.retain"),
+            (Lender::Kept { .. }, _) => "own.retain".into(),
+            _ => "retained::parts".into(),
+        };
+        // The new use begins before that of the call ends.
+        let then = format!("    let made = {make}(lent, rest);\n");
+        let split = format!(
+            "{{\n        let (rest, items) = split_{class}({call});\n        *some = Some(rest);\n        items\n    }}"
+        );
+        out += &lend_for(args, passes, at, &split, (false, false), &then)?;
+        let _ = write!(
+            out,
+            "    let made = match made {{\n        Err(why) => {{\n            refused(c_status, why);\n            return None;\n        }}\n        Ok(it) => it,\n    }};\n{}",
+            made("made")
+        );
+        Ok(Some(out))
+    }
+
+    /// The call of a function that changes a value which borrows, up to what it gave, or none for any other.
+    fn changing(
+        &self,
+        function: &Function,
+        owner: Option<&Type>,
+        nothing: &str,
+        args: &[(Arg, Type)],
+        passes: &[Pass],
+    ) -> Result<Option<String>> {
+        let mut all = args.iter().enumerate().filter_map(|(n, (arg, ty))| {
+            let is_mut = matches!(ty.some(), Type::Ref(Mutability::Mut, _));
+            Some((n, *arg, self.borrowing(ty).filter(|_| is_mut)?))
+        });
+        let Some((at, arg, i)) = all.next() else {
+            return Ok(None);
+        };
+        if all.next().is_some() {
+            return Err("it changes two values that borrow".into());
+        }
+        if function.slots().any(|it| it.1.is_some()) || self.borrowing(&function.ok).is_some() {
+            return Err("it changes a value that borrows, and gives another borrow".into());
+        }
+        let class = self.abi.object(i);
+        let name = match arg {
+            Arg::Param(n) => format!("a{n}"),
+            _ => "own".into(),
+        };
+        let mut out = String::new();
+        let mut inner: Vec<String> = passes.iter().map(|it| it.value.clone()).collect();
+        inner[at] = "&mut it".into();
+        for (n, value) in inner.iter_mut().enumerate() {
+            if n != at && value.contains(['.', '&', ' ']) {
+                let _ = writeln!(out, "    let p{n} = {value};");
+                *value = format!("p{n}");
+            }
+        }
+        let call = self.value(function, owner, &inner)?;
+        let _ = write!(
+            out,
+            "    let mut given = None;\n    let some = &mut given;\n    let changed = {name}.change(move |rest, items, after| {{\n        \
+             let mut it = join_{class}(rest, items);\n        *some = Some({call});\n        let (rest, items) = split_{class}(it);\n        \
+             *after = Some(rest);\n        items\n    }});\n"
+        );
+        ends(&mut out, passes, Some(at));
+        // The closure always gives a rest, so neither of these is refused.
+        let _ = write!(
+            out,
+            "    let changed = match changed {{\n        Err(why) => Err(why),\n        Ok(it) => {{\n            it.put_back();\n            \
+             match given {{ None => Err(ffi_runtime::gate::Status::Moved), Some(it) => Ok(it) }}\n        }}\n    }};\n    \
+             h{name}.end();\n    let given = match changed {{\n        Err(why) => {{\n            refused(c_status, why);\n            {nothing}\n        }}\n        \
+             Ok(it) => it,\n    }};\n"
+        );
+        Ok(Some(out))
+    }
+
     /// A use that shares what it borrows.
     pub(super) fn used(&self, name: &str, is_option: bool) -> Result<Pass> {
         let end = match is_option {
@@ -571,10 +800,16 @@ impl Writer<'_> {
         passes: &[Pass],
     ) -> Result<String> {
         let mut out = String::new();
+        if let Some(body) = self.keeping(function, owner, args, passes)? {
+            return Ok(body);
+        }
+        let nothing = format!("return {};", self.nothing(&sig.ret)?);
+        if let Some(body) = self.changing(function, owner, &nothing, args, passes)? {
+            return Ok(body + &self.give(function, sig, "given")?);
+        }
         let Some(lending) = self.lending(function, owner, args, passes)? else {
             if let (Access::Take(Some(variant)), Some(Type::Object(_))) = (&function.access, owner)
             {
-                let nothing = format!("return {};", self.nothing(&sig.ret)?);
                 out = self.taken(owner, variant, function.is_group(), &nothing)?;
                 out += &self.give(function, sig, "given")?;
                 return Ok(out);
@@ -743,6 +978,9 @@ impl Writer<'_> {
         let oks = function.oks();
         let one = |ty: &Type, value: &str| -> Result<String> {
             Ok(match ty.some() {
+                it if self.borrowing(it).is_some() => {
+                    return Err("it gives a value that borrows inside another value".into());
+                }
                 Type::Object(i) => {
                     let make = |value: &str| self.handle(*i, value);
                     match ty.some() == ty {

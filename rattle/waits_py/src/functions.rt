@@ -76,8 +76,8 @@ pub fn f33_is_level(python: Python<'_>, _this: &Object, given: &[&Object], names
         }
     };
     let given = cpython::detached(python, move || {
-        let ka0 = join_Exporter(a0.parts.rest.clone(), a0.parts.items.get());
-        let ka1 = join_Exporter(a1.parts.rest.clone(), a1.parts.items.get());
+        let ka0 = join_Exporter(a0.rest(), a0.items());
+        let ka1 = join_Exporter(a1.rest(), a1.items());
         let given = waits::lists::is_level(&ka0, &ka1);
         a0.end();
         a1.end();

@@ -4,6 +4,7 @@ use ffi_runtime::call::Text;
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::handle::Handle;
+use ffi_runtime::retained::Kept;
 use std::mem::MaybeUninit;
 
 /// C has no number of 128 bits.
@@ -250,6 +251,23 @@ pub fn lower_boundary_option_u32(it: Option<u32>) -> boundary_option_u32 {
 #[inline]
 pub fn lift_boundary_option_u32(it: boundary_option_u32) -> Option<u32> {
     match it { boundary_option_u32::None => None, boundary_option_u32::Some(it) => Some(it) }
+}
+
+#[derive(Drop)]
+#[repr(u8)]
+pub enum boundary_option_u8 {
+    None,
+    Some(u8),
+}
+
+#[inline]
+pub fn lower_boundary_option_u8(it: Option<u8>) -> boundary_option_u8 {
+    match it { None => boundary_option_u8::None, Some(it) => boundary_option_u8::Some(it) }
+}
+
+#[inline]
+pub fn lift_boundary_option_u8(it: boundary_option_u8) -> Option<u8> {
+    match it { boundary_option_u8::None => None, boundary_option_u8::Some(it) => Some(it) }
 }
 
 #[derive(Drop)]
@@ -637,6 +655,13 @@ pub enum boundary_Event_Kind {
 
 #[derive(Drop)]
 #[repr(i32)]
+pub enum boundary_Slip_Kind {
+    Blank = 0,
+    Written = 1,
+}
+
+#[derive(Drop)]
+#[repr(i32)]
 pub enum boundary_Kind_Kind {
     Plain = 0,
     Tagged = 1,
@@ -675,6 +700,33 @@ pub struct boundary_Counter_ref {
     pub lent: Near<Exclusive<boundary::owned::Counter>>,
 }
 
+/// All of a `boundary_Reader` but what it borrows.
+#[derive(Clone, Drop)]
+pub struct boundary_Reader_rest {
+}
+
+/// The value of its parts.
+pub fn join_boundary_Reader<'a>(rest: boundary_Reader_rest, items: &'a [u8]) -> boundary::owned::Reader<'a> {
+    match rest {
+        boundary_Reader_rest {} => boundary::owned::Reader::from_parts(items),
+    }
+}
+
+/// The parts of a value.
+pub fn split_boundary_Reader<'a>(value: boundary::owned::Reader<'a>) -> (boundary_Reader_rest, &'a [u8]) {
+    match value {
+        whole => (boundary_Reader_rest {}, boundary::owned::Reader::into_parts(whole)),
+    }
+}
+
+pub struct boundary_Reader {
+    pub handle: Handle<Kept<u8, boundary_Reader_rest>>,
+}
+
+pub struct boundary_Reader_ref {
+    pub lent: Near<Kept<u8, boundary_Reader_rest>>,
+}
+
 pub struct boundary_Vault {
     pub handle: Handle<boundary::owned::Vault>,
 }
@@ -689,6 +741,37 @@ pub struct boundary_Bag {
 
 pub struct boundary_Bag_ref {
     pub lent: Near<parcel::Bag>,
+}
+
+/// All of a `boundary_Slip` but what it borrows.
+#[derive(Clone, Drop)]
+pub enum boundary_Slip_rest {
+    Blank,
+    Written { stamp: parcel::Stamp },
+}
+
+/// The value of its parts.
+pub fn join_boundary_Slip<'a>(rest: boundary_Slip_rest, items: &'a [u8]) -> parcel::Slip<'a> {
+    match rest {
+        boundary_Slip_rest::Blank => parcel::Slip::Blank,
+        boundary_Slip_rest::Written { stamp: f_stamp } => parcel::Slip::Written { stamp: f_stamp, to: items },
+    }
+}
+
+/// The parts of a value.
+pub fn split_boundary_Slip<'a>(value: parcel::Slip<'a>) -> (boundary_Slip_rest, &'a [u8]) {
+    match value {
+        parcel::Slip::Blank => (boundary_Slip_rest::Blank, &[]),
+        parcel::Slip::Written { stamp: f_stamp, to: items } => (boundary_Slip_rest::Written { stamp: f_stamp }, items),
+    }
+}
+
+pub struct boundary_Slip {
+    pub handle: Handle<Kept<u8, boundary_Slip_rest>>,
+}
+
+pub struct boundary_Slip_ref {
+    pub lent: Near<Kept<u8, boundary_Slip_rest>>,
 }
 
 pub struct boundary_Shelf {

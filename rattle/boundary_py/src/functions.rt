@@ -540,7 +540,7 @@ pub fn f226_slip_number(python: Python<'_>, _this: &Object, given: &[&Object], n
     let a0 = taken_Slip(python, o0, "slip_number", "slip_number() argument 'slip'")?;
     let (given, owner_a0) = cpython::detached(python, move || {
         let given = {
-        let ka0 = join_Slip(a0.parts.rest.clone(), a0.parts.items.get());
+        let ka0 = join_Slip(a0.rest(), a0.items());
         let given = boundary::parcels::slip_number(ka0);
         given
         };

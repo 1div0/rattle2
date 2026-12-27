@@ -160,18 +160,9 @@ refused = [
   "boundary::values::last_mut",
   "boundary::owned::returned",
 ]
-# Nor do C, C++ and Go get these. A `Reader` or a `Slip` borrows from a journal, and no type of Rattle says that such a value goes before
-# what it borrows from, once a handle owns both.
-refused-by-c = [
-  "boundary::owned::impl-Journal::reader",
-  "boundary::owned::impl-Reader-a::next",
-  "boundary::owned::impl-Reader-a::rest",
-  "boundary::parcels::slip",
-  "boundary::parcels::slip_number",
-]
-# A `Reader` has a private field, so Python's glue makes one again with its `from_parts` and `into_parts`, which are of a slice of these.
+# A `Reader` has a private field, so the glue makes one again with its `from_parts` and `into_parts`, which are of a slice of these.
 parts = { "boundary::owned::Reader" = "u8" }
-# Nor does Python: five take a callback, two change a plain value in place, which none of Python's can, and one has a `Result` in an
+# Nor does Python get these: five take a callback, two change a plain value in place, which none of Python's can, and one has a `Result` in an
 # `Option`.
 refused-by-python = [
   "boundary::aliases::asked",
