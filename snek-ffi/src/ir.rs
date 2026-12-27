@@ -272,9 +272,19 @@ pub struct Opaque {
 }
 
 impl Opaque {
-    /// The bytes of each unit that its C struct holds it in, by its alignment, at most 8.
+    /// mir2llvm's C ABI accepts aggregates aligned to at most eight bytes.
+    pub fn fits_c(&self) -> bool {
+        matches!(self.align, 1 | 2 | 4 | 8)
+    }
+
+    /// The bytes of each unit of storage. Only a C ABI checked at setup may use this.
     pub fn unit(&self) -> u64 {
-        self.align.clamp(1, 8)
+        assert!(
+            self.fits_c(),
+            "unsupported opaque C alignment {}",
+            self.align
+        );
+        self.align
     }
 
     /// How many units its C struct holds: at least one, as C has no empty struct.

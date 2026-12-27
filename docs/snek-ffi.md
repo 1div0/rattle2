@@ -39,6 +39,7 @@ slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 
 - **A type with memory is a handle**, `T`, and a borrow of one a `T_ref`, or a `TRef` in Go and Python. A function that takes a `String` moves the caller's, and one that takes a `&str` takes a borrow. So what one call gives goes into the next without a copy.
 - **A type of numbers alone is a plain value**, which the language copies as its own.
+- **An enum without fields and the tag of one with fields** cross as signed 32-bit integers. C and C++ use an `int32_t` typedef and an anonymous enum for the constants. Use the typedef for storage and output pointers, even with `-fshort-enums`. Go uses a named `int32` and Swift keeps its public enum.
 - **Each conversion is a call.** `view` borrows the language's own bytes, text or numbers, and `clone` copies to a value of Rattle's. The documentation of each function says what passing its values copies and allocates.
 - **A value that borrows another**, such as `boundary`'s `Reader`, is a handle too, and keeps its lender borrowed until its value is freed or moves into a call. So nothing changes or moves the lender before. What the handle lends in turn is of the lender. Go, Swift and Python keep the lender's handle themselves, so it may go out of scope first. An explicit free of the lender raises `BorrowError` in Python. In C, C++ and Go it works, and the value stays until then, but calls that would read the borrow fail with `Outlived`. It needs a `from_parts` and an `into_parts`, named by `parts` in its crate's `snek.toml`, if its fields are private.
 - **Fields** are read by getters, where they lie. `from_fields`, `into_fields` and their like for the variants of an enum move and don't copy.
@@ -53,6 +54,7 @@ slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 | No function leaks what it takes, frees it twice or uses it after | **Checked by Rattle's compiler**, by types that are linear. No theorem states it. `unsafe` could get around it, so [a test](../snek-ffi/tests/committed.rs) looks for it in all that `snek ffi` writes: no body has any |
 | Each of the 1,482 C functions of `boundary`, `moq_wire`, `slab` and [a small library written by hand](../rattle/lent) does what Rattle's interpreter does, through LLVM | **Tested** by [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer in C and in the library: each call that the interpreter recorded. It fails if no test calls a function. The interpreter calls nothing of [`kept`](../rattle/kept), which only [a Swift test](../snek-ffi/swift/kept.swift) by hand does. That leaves out the `==`, hash and `zeroed` of its `Bytes` |
 | Each of the 1,640 C++ functions over them does too, and every value is freed once | **Tested** by the same calls [from C++](../snek-ffi/examples/replay/cpp.rs), also with AddressSanitizer |
+| Enum values and tags match Rattle's `#[repr(i32)]` with `-fshort-enums` | **Tested** by compiling the generated headers and replaying [`boundary`'s recorded calls](../rattle/boundary/src/calls.rt) in C11, C23 and C++23 |
 | A string, a list, a message and bytes go from one call into another with no copy | **Tested** in [C](../snek-ffi/replay/handles.c), [C++](../snek-ffi/replay/handles.cpp) and [Go](../snek-ffi/go/uses_test.go), by counting copies and allocations |
 | A handle that moved, and a borrow whose value was changed, moved or freed since a function lent it, are refused, and not read | **Tested** there too, also from several threads |
 
@@ -89,6 +91,7 @@ slab::Bytes copy = chunk.clone();
 **What it refuses, by name**, and the whole crate with it:
 
 - a type that isn't `Send`
+- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python calls Rattle directly, so it can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
 - a result that borrows from more than one value, from one that the call takes, or from a plain one
 - a result that borrows what borrows itself or isn't `Sync`, and a `&mut` in a result of anything but bytes
 - a type that keeps a borrow, inside another type, optional, or of what it got as a `&mut`. Its fields may have one slice that it borrows
