@@ -413,7 +413,8 @@ fn answers_to_requests_are_checked() {
 /// The peer ends a request of ours, in each way.
 #[test]
 fn a_peer_can_end_our_requests() {
-    let ends: [(fn(&mut Endpoint, Stream), &str); 3] = [
+    type End = fn(&mut Endpoint, Stream);
+    let ends: [(End, &str); 3] = [
         (|it, stream| it.fin(stream), "complete 1"),
         (|it, stream| it.reset(stream, 7), "refused 1 0x7"),
         (|it, stream| it.stopped(stream, 7), "refused 1 0x7"),
@@ -682,7 +683,8 @@ fn a_taken_track_is_resumed() {
 fn an_offer_can_end_at_any_time() {
     /// So far it is offered, taken, or served.
     const STEPS: std::ops::Range<usize> = 0..3;
-    let ends: [(fn(&mut Alone, Stream), &str); 5] = [
+    type End = fn(&mut Alone, Stream);
+    let ends: [(End, &str); 5] = [
         (|it, stream| it.tell(stream, &done(0)), "complete"),
         (
             |it, stream| it.tell(stream, &message(0xb, &[4, 0, 0])),
