@@ -14,14 +14,17 @@ elif [ "$(uname)" = Darwin ]; then
 	extension=dylib
 fi
 names=("$@")
-if [ "${#names[@]}" = 0 ]; then names=(slab moq_auth moq_wire moq_track gates); fi
+if [ "${#names[@]}" = 0 ]; then names=(slab moq_auth moq_wire moq_track gates rattle2_moq); fi
 sources=()
 tests=()
 for name in "${names[@]}"; do
-	given=$name
-	[ "$name" != gates ] || given=snek-ffi/kotlin/gates
+	case $name in
+	gates) given=snek-ffi/kotlin/gates ;;
+	rattle2_moq) given=ffi ;;
+	*) given=rattle/$name ;;
+	esac
 	made=$out/$name
-	"$SNEK_BIN" ffi "$given" --lang kotlin --out "$made" >/dev/null
+	"$SNEK_BIN" ffi "${given#rattle/}" --lang kotlin --out "$made" >/dev/null
 	nix develop .#llvm --command "$SNEK_BIN" c "${name}_kt" "${target[@]}" --out "$made/lib" --level 1 >"$made/build.log" 2>&1 || {
 		cat "$made/build.log" >&2
 		exit 1
@@ -37,12 +40,12 @@ for name in "${names[@]}"; do
 		sources+=(snek-ffi/kotlin/race.kt)
 		tests+=(org.kixel.rattle.gates.RaceKt)
 		;;
-	moq_track)
-		sources+=(snek-ffi/kotlin/ReadersTest.kt)
-		tests+=(org.kixel.rattle.moq_track.ReadersTestKt)
-		;;
 	*)
-		"$SNEK_FFI_REPLAY" kotlin "rattle/$name" >"$made/Replay.kt"
+		if [ "$name" = moq_track ]; then
+			sources+=(snek-ffi/kotlin/ReadersTest.kt)
+			tests+=(org.kixel.rattle.moq_track.ReadersTestKt)
+		fi
+		"$SNEK_FFI_REPLAY" kotlin "$given" >"$made/Replay.kt"
 		# Give each replay its own package so ART can run all of them from one dex.
 		{
 			echo "package replay.$name"

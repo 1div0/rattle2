@@ -2381,7 +2381,7 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 `read` and `write` take any message, so a page that reads one kind has the code of all. Before, `moq_wire` had only the four kinds that the tests send, and took 98,785 bytes at `opt-level = 3`, 36,588 gzipped.
 
 | With a payload of 1,200 bytes | Calls into the .wasm | Bytes in | Bytes out | Copies of the payload by Rust | Rust | Node | Python | Kotlin/JVM direct JNI | Kotlin/ART direct JNI |
-|---|---|---|---|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|---|
 | Read a `GROUP` | 1 | 18 | 32 | | 9 ns | 0.1 µs | 0.3 µs | 0.608 µs | 1.246 µs |
 | Write one | 2 | 28 | 18 | | 34 ns | 0.3 µs | 0.3 µs | 0.887 µs | 1.221 µs |
 | Read a datagram | 2 | 1,217 | 1,233 | 1 | 24 ns | 1.0 µs | 0.5 µs | 0.657 µs | 1.294 µs |
@@ -2397,7 +2397,7 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 - **Python copies no payload itself**: Rust reads its `bytes` in place, and it gets a `memoryview` of Rust's buffer. `bytes(view)` is one more copy. JavaScript always copies in, and out only for a record or a `slice()`.
 - **Rust's copies** were counted in Python's library, and the .wasm has the same Rust. To write a datagram takes two, as rust2 first makes a `Message` that Rust owns. To get a frame takes one that Rust alone doesn't need, as rust2 returns no borrow.
 - **The times are rough**, from a shared host, where they varied by up to three times.
-- **Kotlin/JVM** uses the direct JNI module and the same ten 1,200-byte operations, measured by `just snek-ffi-kotlin-measure hotspot` and `just snek-ffi-kotlin-measure android`, each with seven rounds of 50,000 calls. The ART numbers come from the x86-64 emulator with KVM and stay separate because it has a different loader and CPU.
+- **Kotlin** uses direct JNI with reusable direct input buffers, checks the results and closes owned handles. The medians are from seven rounds of 50,000 operations with JNI checking enabled on a shared x86-64 Linux host. The ART run used the Android API 36 emulator with KVM. The Rust, Node and Python columns are earlier measurements of the same workloads.
 
 **What still stands in the way:**
 
@@ -2433,7 +2433,7 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 Rattle proves the MIR and the JNI wrapper crate subject to its single `jni_raw::address` host contract. The Kotlin and JVM layers are tested by [replay](snek-ffi/examples/replay), [HotSpot race tests](snek-ffi/kotlin/race.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
 
-Run `just snek-ffi-kotlin` for JVM replay, close races, cancellation and reader checks. Run `just snek-ffi-kotlin-measure` to print direct-JNI timings for the same 1,200-byte cache payload used by the rust2 comparison table below. JVM and ART measurements are kept separate.
+Run `just snek-ffi-kotlin` for HotSpot or `just snek-ffi-kotlin-android` for ART. To reproduce the [ten timings](#other-languages), run `just snek-ffi-kotlin-measure hotspot` or `just snek-ffi-kotlin-measure android`.
 
 ## Other languages without rust2
 
