@@ -25,6 +25,11 @@ fail() {
 # Rattle's own cache stays the same, and `snek` gets a new one.
 mkdir -p "$work/cache" "$work/one/rattle"
 ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/rattle2" "$work/cache/rattle2"
+# Keep the toolchain's runner but none of the receipts of other runs.
+if [ -z "${SNEK_RUNNER:-}" ]; then
+	mkdir "$work/cache/snek"
+	cp -r "${XDG_CACHE_HOME:-$HOME/.cache}/snek/runners" "$work/cache/snek/"
+fi
 export XDG_CACHE_HOME=$work/cache CARGO_MANIFEST_DIR=$work/one
 cp snek.toml "$work/one"
 # Only the scripts of this test need it.
@@ -100,16 +105,28 @@ mkdir -p "$new" "$work/bin"
 ln -s "$RATTLE_CACHE/src" "$new/src"
 printf '#!/usr/bin/env bash\necho nix >>"%s"\nexec "%s" "$@"\n' "$work/nix.log" "$(command -v nix)" >"$work/bin/nix"
 chmod +x "$work/bin/nix"
+# The root's loader path differs between the two supported Linux hosts.
+case "$(uname -m)" in
+x86_64)
+	loader=ld-linux-x86-64.so.2
+	libdir=lib64
+	;;
+aarch64)
+	loader=ld-linux-aarch64.so.1
+	libdir=lib
+	;;
+*) fail "unsupported architecture $(uname -m)" ;;
+esac
 sandboxes() {
 	local job jobs=()
 	for _ in {1..8}; do
 		# They have the loader's cache, and none can write to it.
 		# shellcheck disable=SC2016 # The inner Bash expands them.
-		PATH=$work/bin:$PATH XDG_CACHE_HOME=$work/new rattle/sandbox.sh --offline bash -euc '
-			cache=$(dirname "$(dirname "$(realpath /lib64/ld-linux-x86-64.so.2)")")/etc/ld.so.cache
-			ldconfig -p -C "$cache" | grep "libstdc++.so.6 .* => /usr/lib64/"
-			if echo >>"$cache"; then exit 1; fi
-		' >>"$work/log" 2>&1 &
+		PATH=$work/bin:$PATH XDG_CACHE_HOME=$work/new rattle/sandbox.sh --offline bash -euc "
+			cache=\$(dirname \"\$(dirname \"\$(realpath /$libdir/$loader)\")\")/etc/ld.so.cache
+			ldconfig -p -C \"\$cache\" | grep \"libstdc++.so.6 .* => /usr/$libdir/\"
+			if echo >>\"\$cache\"; then exit 1; fi
+		" >>"$work/log" 2>&1 &
 		jobs+=($!)
 	done
 	for job in "${jobs[@]}"; do wait "$job" || fail "a sandbox $1"; done
@@ -122,6 +139,7 @@ sandboxes "whose root is gone" 2
 
 # Those of `snek` and of our scripts that start together on a host without the loader's cache share one, which none replaces.
 mkdir "$work/new/snek"
+if [ -z "${SNEK_RUNNER:-}" ]; then ln -s "$work/cache/snek/runners" "$work/new/snek/runners"; fi
 ln -s "$STDLIB" "$new/"
 roots=$work/new/rattle2/roots
 cold() { XDG_CACHE_HOME=$work/new "$@" >>"$work/log" 2>&1; }
@@ -160,6 +178,8 @@ cold_status
 says 'rattle/test_program mir: proven'
 chmod u+w "$roots"/*.ld.so.cache
 echo >>"$(echo "$roots"/*.ld.so.cache)"
+# Changing the sandbox also changes which runner bootstrap is current.
+if [ -z "${SNEK_RUNNER:-}" ]; then cold "$snek" toolchain || fail "bootstrap in another sandbox"; fi
 cold_status
 says 'rattle/test_program mir: stale'
 
@@ -193,7 +213,8 @@ grep -q '^fn test_shipped::main() -> u8 {$' "$work/program.mir" || fail "it is n
 
 # A host that only fetched it has the same bytes, and nothing proven.
 elsewhere() { XDG_CACHE_HOME=$work/elsewhere "$snek" "$@" >"$work/log" 2>&1; }
-mkdir "$work/elsewhere"
+mkdir -p "$work/elsewhere/snek"
+if [ -z "${SNEK_RUNNER:-}" ]; then ln -s "$work/cache/snek/runners" "$work/elsewhere/snek/runners"; fi
 ln -s "$work/cache/rattle2" "$work/elsewhere/rattle2"
 elsewhere fetch || fail "a fetch"
 says 'fetched the MIR of shipped, which proves nothing here'
@@ -304,10 +325,38 @@ sed -i 1d "$double"
 # The same files again take that pass and say what it said, until something asks for more, another file is there, or the MIR is gone.
 checked='nothing changed since this host checked all of this'
 again() { "$snek" prove --check "$@" >"$work/log" 2>&1 || fail "--check $* again"; }
-taken() { if [ -n "${SNEK_RUNNER:-}" ]; then silent "$checked"; else says "$checked"; fi; }
 again
-taken
+says "$checked"
 says 'rattle/test_shipped: proven'
+# Even a pass has to check the compiler from its first block to its last. Keep the real toolchain read-only.
+if [ -z "${SNEK_RUNNER:-}" ]; then
+	changed=$work/changed/rattle2/$RATTLE_COMMIT
+	private_lib=$changed/${STDLIB##*/}
+	mkdir -p "$private_lib"
+	ln -s "$XDG_CACHE_HOME/snek" "$work/changed/snek"
+	ln -s "$XDG_CACHE_HOME/rattle2/roots" "$work/changed/rattle2/roots"
+	ln -s "$RATTLE_CACHE/src" "$changed/src"
+	for file in "$STDLIB"/*; do
+		if [ "${file##*/}" != rattle ]; then ln -s "$file" "$private_lib/"; fi
+	done
+	cp "$STDLIB/rattle" "$private_lib/rattle"
+	chmod u+w "$private_lib/rattle"
+	XDG_CACHE_HOME=$work/changed again
+	says "$checked"
+	size=$(stat -c %s "$private_lib/rattle")
+	for at in 0 "$((size / 2))" "$((size - 1))"; do
+		cp "$STDLIB/rattle" "$private_lib/rattle"
+		python3 -c 'import sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(int(sys.argv[2]))
+    byte = f.read(1)[0]
+    f.seek(-1, 1)
+    f.write(bytes([byte ^ 1]))' "$private_lib/rattle" "$at"
+		if XDG_CACHE_HOME=$work/changed "$snek" prove --check >"$work/log" 2>&1; then fail "a pass with a changed compiler"; fi
+		silent "$checked"
+		says "the compiler isn't the pinned one"
+	done
+fi
 again --recheck
 silent "$checked"
 RATTLE2_NO_CACHE=1 again
@@ -318,13 +367,13 @@ again --no-cache
 silent "$checked"
 says ', 0 reused'
 again
-taken
+says "$checked"
 rm "$package"
 again
 silent "$checked"
 cmp "$package" "$work/package" || fail "--check left no package"
 again
-taken
+says "$checked"
 echo 'fn wrong() -> u8 ensures { result ≡ 1 } { 0 }' >rattle/test_double/src/wrong.rt
 echo 'mod wrong;' >>"$double"
 if "$snek" prove --check >"$work/log" 2>&1; then fail "--check took the pass of other files"; fi
@@ -332,7 +381,7 @@ silent "$checked"
 rm rattle/test_double/src/wrong.rt
 sed -i '$d' "$double"
 again
-taken
+says "$checked"
 # Of a program that shows nothing, the package is only compared by its hash.
 sed -i '/^shown/d' rattle/test_shipped/snek.toml
 "$snek" prove --write >"$work/log" 2>&1 || fail "--write of what shows nothing"
@@ -349,7 +398,7 @@ cp "$work/snek.toml" rattle/test_shipped/snek.toml
 rm -r "$beside" && cp -r "$work/beside" "$beside"
 cp "$work/lines" "$lines"
 again
-taken
+says "$checked"
 
 # What a step makes decides what runs above it, and not what was edited.
 sed -i '1i // A comment.' "$double"

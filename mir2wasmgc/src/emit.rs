@@ -5,16 +5,16 @@
 //! writes the code.
 
 use crate::body::{Body, Value};
+use crate::facts::{FactKey, Facts, Sum};
+use crate::flow::{self, Flow};
 use crate::ir::{self, Expr, Function, Statement, Val, reference};
 use crate::memory::{self, Code, Lead, Place, Rep};
 use crate::ops;
 use crate::shape::{At, Class, Form, Info, Leaf, Shape, ShapeId, Shapes, Unit};
+use crate::vars::{Target, Var, Vars};
 use rattle_ir::layout::{Layout, Width};
 use rattle_ir::syntax::{self, Callee, Constant, Generic, Int, Term};
 use rattle_ir::types::{Environment, HEAP, Held, Id, Result, Type, Types, lookup};
-use rattle_typed::facts::{Facts, Sum};
-use rattle_typed::flow::{self, Flow};
-use rattle_typed::vars::{Target, Var, Vars};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use wasm_encoder::{Instruction as I, ValType};
@@ -51,7 +51,7 @@ pub struct Global {
 pub struct Emitter<'t, 'p> {
     pub types: &'t mut Types<'p>,
     pub shapes: Shapes,
-    pub vars: Vars<Unit>,
+    pub vars: Vars,
     pub gc: memory::Types,
     /// The fields whose addresses the program takes, by the struct, the variant and the number there.
     pub taken: HashSet<(ShapeId, usize, usize)>,
@@ -806,9 +806,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 vec![Val::code(vec![Expr::I32((bits == 1).into())])]
             }
             (Some(Leaf::Int(int)), _) => {
-                let (code, name) = ops::integer(int, bits)?;
+                let (code, value) = ops::integer(int, bits)?;
                 vec![Val {
-                    name,
+                    key: FactKey::Constant(value),
                     code: vec![code],
                 }]
             }
@@ -824,7 +824,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     self.vars.count(vars[0]);
                 }
                 vec![Val {
-                    name: bits.to_string(),
+                    key: FactKey::Dangling(bits as i64),
                     code: vec![Expr::Dangling(bits as i64)],
                 }]
             }
@@ -1048,10 +1048,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 return Ok(Value {
                     ty: self.types.intern(Type::RawPointer),
                     vars: vec![own],
-                    parts: vec![Val {
-                        name: String::new(),
-                        code: vec![Expr::Static(path.as_str().into())],
-                    }],
+                    parts: vec![Val::code(vec![Expr::Static(path.as_str().into())])],
                     sum: None,
                 });
             }
@@ -1402,8 +1399,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         let own = self.rep(part, &vars)?;
                         code = memory::narrow(code, &whole, &own)?;
                     }
-                    let name = it.name.clone();
-                    parts.push(Val { name, code });
+                    parts.push(Val { key: it.key, code });
                 }
                 parts
             }
@@ -1418,12 +1414,12 @@ impl<'t, 'p> Emitter<'t, 'p> {
 
     // ---- Sizes
 
-    /// How many elements a number of bytes is, of what a pointer leads to. Each name in the sum has its code.
+    /// How many elements a number of bytes is, of what a pointer leads to. Each term in the sum has its code.
     pub fn count_of(
         &mut self,
         var: Var,
         bytes: &Sum,
-        named: &HashMap<String, Expr>,
+        named: &HashMap<FactKey, Expr>,
     ) -> Result<Expr> {
         if bytes.terms.is_empty() && bytes.more == 0 {
             return Ok(Expr::I32(0));
@@ -1441,9 +1437,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 all.push(Expr::I32((bytes.more / own) as i32));
             }
             for (name, times) in &bytes.terms {
-                let it = named
-                    .get(name)
-                    .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
+                let it = named.get(name).ok_or_else(|| {
+                    format!("a number of bytes is of {name:?}, which has no code")
+                })?;
                 let it = Expr::op(I::I32WrapI64, [it.clone()]);
                 let it = match times / own {
                     1 => it,
@@ -1463,7 +1459,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
         for (name, times) in &bytes.terms {
             let it = named
                 .get(name)
-                .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
+                .ok_or_else(|| format!("a number of bytes is of {name:?}, which has no code"))?;
             let term = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
             all.push(term);
         }

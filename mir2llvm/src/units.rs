@@ -102,9 +102,23 @@ pub fn emit(
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>> {
-    let own = &lowered(types, request, None)?;
-    let mut emitter = Emitter::new(own, request, options, false);
+    emit_program(types, request, options, count, None)
+}
+
+pub(crate) fn emit_program(
+    types: Types,
+    request: &Request,
+    options: &Options,
+    count: NonZeroUsize,
+    main: Option<&str>,
+) -> Result<Vec<Module>> {
+    let own = &lowered(types, request, main)?;
+    let mut emitter = Emitter::new(own, request, options, main.is_some());
     let mut exports = emitter.exports(request)?;
+    // Register the calls from C before finding shared symbols, just like ordinary exports.
+    if let Some(path) = main {
+        exports += &emitter.hosted_entry(path)?;
+    }
     let mut units = Vec::new();
     for items in split(&own.program, count) {
         let mut texts = Vec::new();

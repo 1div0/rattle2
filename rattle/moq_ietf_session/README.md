@@ -1,16 +1,17 @@
 # One path of moq-transport
 
-<!-- proven -->
+<!-- proven: ietf_requests ietf_setup -->
 | Claim | How we know |
 |---|---|
-| [`moq_ietf_session`](#one-path-of-moq-transport), one path of a moq-transport session as steps without IO, never panics whatever a peer sends, has a bound on what it buffers and on the groups that wait for their track's name, sends no message where the protocol has none, and ends each stream once | **Proven** by Rattle, about its MIR, [in detail](#one-path-of-moq-transport) |
-| Two of these come to rest, and one talks with `moq-net` | **Tested**, [in detail](#one-path-of-moq-transport) |
+| [`moq_ietf_session`](#one-path-of-moq-transport) takes finite, panic-free steps without IO, bounds the stream buffers and groups waiting for a track alias, orders messages and ends each stream once | **Proven** by Rattle, about its 64-bit MIR, [in detail](#one-path-of-moq-transport) |
+| [`ietf_setup`](../ietf_setup) terminates without panicking. The local [`ietf_requests`](../ietf_requests/src/request.rt) allocator keeps client IDs even and server IDs odd, advances strictly and returns only IDs below 2^62 | **Proven** by Rattle, about its 64-bit MIR |
+| [Peer request admission, stream ownership, queue progress and GOAWAY](#requests-and-goaway), two endpoints coming to rest and interoperation with `moq-net` | **Tested** |
 <!-- /proven -->
 
 The same path in the IETF's `moq-transport`, draft 23, the newest that `moq-net` speaks: SETUP, SUBSCRIBE and its answer, groups with their objects, updates, an unsubscribe and PUBLISH_DONE, from both sides. It is a spike, for [the plan](../PORTING.md#6-session-drivers).
 
 - [`ietf_tracks`](../ietf_tracks) publishes a track to a peer or takes one from it, knows the tracks by their aliases, and has the messages. It runs on the engine and on `session_parts` and `session_tracks`, as `lite` does.
-- [`moq_ietf_session`](.) gives each stream its role, in the same [`session_streams`](../session_streams).
+- [`moq_ietf_session`](.) gives each stream its role, in the same [`session_streams`](../session_streams). [`ietf_setup`](../ietf_setup/src/setup.rt) advertises MAX_REQUEST_UPDATES and checks PATH and AUTHORITY. [`ietf_requests`](../ietf_requests/src/request.rt) allocates local request IDs.
 
 A group can overtake the SUBSCRIBE_OK that names its track. Its stream then waits, with nothing read after the header, so its bytes stay with the transport. At most 16 do, so that strays never take most of the 64 streams that groups may have. They wait for a second, as in `moq-net`, and only while a SUBSCRIBE has no answer. One more is stopped.
 
@@ -28,9 +29,21 @@ A group can overtake the SUBSCRIBE_OK that names its track. Its stream then wait
 | Answers are the right ones: which groups are sent, what is called lost or whole, when a subscription is over, and which code a peer hears | **Tested** by the checks below |
 | Two endpoints come to rest, and the subscriber gets the whole track or a reason | **Tested** below, and **not proven** |
 
-**Two endpoints come to rest.** [`tests/model.rs`](../../generated/moq_ietf_session/tests/model.rs) runs the translated code in `klaw`, with one track of at most three groups. It tries every order of deliveries in 11 scenes, which have 26 to 6,722 states: a whole track, one without groups, one that isn't there, streams that hold 9 bytes, a group that comes before its name, a subscriber that leaves or asks for less, updates and groups while streams run out, and time that passes at any moment. It finds a planted answer that is lost, and a planted reset of a group that should have ended. It has no word on longer tracks, or on two at once. [Random scripts](../../generated/moq_ietf_session/tests/interpreter.rs), 5,000 of two endpoints and 5,000 of a hostile peer in each run, cut the bytes anywhere, and each has to come to rest too.
+## Requests and GOAWAY
 
-**It talks with `moq-net`.** `just parity moq_ietf_session` connects one of ours with one of `moq-net`'s, in memory, as publisher and as subscriber: whole tracks, a backlog of groups, a live edge, an update, an unsubscribe, a refusal, and a track that is given up.
+SUBSCRIBE and REQUEST_UPDATE draw from the same local allocator. Its parity, strict increase on successful advance and upper bound are **proven** for Rattle's 64-bit MIR. [Interpreter cases](src/cases.rt) exercise the last legal ID of each parity and exhaustion.
+
+The [receiver](src/hear.rt) checks the peer's parity and range. QUIC can deliver a higher ID on one stream before a lower one on another. Each update must increase its own stream's ID. The table holds only the current ID per stream, rejects collisions with other current IDs and releases the entry when the stream retires. Its limit is the peer's share of bidirectional streams. These checks, cleanup and request queue progress are **tested**. [Their contracts are separate work](https://github.com/kixel-ai/rattle2/issues/534).
+
+On the SETUP stream, the first valid GOAWAY raises `Event::GoAway` once. [`Endpoint::goaway()`](src/edge.rt) returns the URI and timeout in milliseconds. An empty URI means the same destination and zero means no deadline. Existing subscriptions can finish, but new local ones are refused. A GOAWAY on a subscription stream applies only to that request and is skipped. The driver neither sends GOAWAY nor enforces a timeout. This behavior and the SETUP error codes are **tested**.
+
+## Tests
+
+**Two endpoints come to rest.** [`tests/model.rs`](../../generated/moq_ietf_session/tests/model.rs) runs the translated code in `klaw` with at most one offered track of up to three groups. It tries every delivery order in 12 scenes with 26 to 6,722 states. These include short lanes, early groups, missing tracks, updates while streams run out and timers firing at any point. In one scene the subscriber fills its three request slots, cannot open a fourth and must receive one completion and two separate refusals. The model also detects a lost answer and a premature reset planted in the driver.
+
+The [endpoint tests](../../generated/moq_ietf_session/tests/endpoints.rs) check that a half-closed subscription keeps its slot until the other half closes, then a new subscription can use it. [Random scripts](../../generated/moq_ietf_session/tests/interpreter.rs) cut deliveries anywhere and check that both paired endpoints and an endpoint facing a hostile peer come to rest.
+
+**It talks with `moq-net`.** `just parity moq_ietf_session` connects one of ours with one of `moq-net`'s, in memory, as publisher and as subscriber. [Wire tests](../../parity/wire/tests/ietf.rs) cover whole tracks, a backlog of groups, a live edge, updates in both client and server roles, an unsubscribe, a refusal, a track that is given up and a session GOAWAY.
 
 **The Rust is tested** on [conversations](mir/cases.txt) that Rattle's interpreter runs too, in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7), and on [some of them](../../docs/testing.md#which-cases-miri-runs) in Miri. Of the mistakes that we planted in the code by hand, a contract refuses 19, and 12 more, which the contracts don't rule out, fail [a test](../../generated/moq_ietf_session/tests/endpoints.rs).
 

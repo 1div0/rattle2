@@ -35,6 +35,8 @@ pub enum Event {
     Refused(Stream, u32),
     /// Close the connection with this code. All of its subscriptions are over.
     Close(u32),
+    /// The peer sent GOAWAY. Read [`Endpoint::goaway`] for its URI and timeout.
+    GoAway,
     /// Something was done. Ask again.
     Busy,
     /// Nothing is left until something comes in.
@@ -205,6 +207,7 @@ impl Endpoint {
                 Action::Done(it, Outcome::Unsubscribed) => Event::Unsubscribed(Stream::new(it)),
                 Action::Done(it, Outcome::Refused(code)) => Event::Refused(Stream::new(it), code),
                 Action::Close(code) => Event::Close(code),
+                Action::GoAway => Event::GoAway,
             },
         }
     }
@@ -221,9 +224,15 @@ impl Endpoint {
         it.session.is_quiet()
     }
 
+    /// The peer's first session GOAWAY. An empty redirect URI means the same destination.
+    /// The timeout is in milliseconds, with zero meaning no deadline.
+    pub fn goaway(&self) -> Option<(&str, u64)> {
+        self.it()?.session.goaway()
+    }
+
     // ---- The tracks that it publishes and subscribes to
 
-    /// Offers a track to the peer. False if the name isn't one, or there are too many.
+    /// Offers a track to the peer. False if the name isn't one or there are too many.
     pub fn publish(&mut self, broadcast: &str, name: &str, track: Track) -> bool {
         let Some(it) = self.it_mut() else { return false };
         it.session.publish(broadcast, name, track.id())
@@ -236,7 +245,7 @@ impl Endpoint {
     }
 
     /// Subscribes to a track from `start` to before `end`, and puts its groups in `track`, which takes no more once that is
-    /// over. `None` if it can't be asked for.
+    /// over. `None` if it can't be asked for, permanently once [`Endpoint::goaway`] reports a GOAWAY.
     pub fn subscribe(&mut self, broadcast: &str, name: &str, start: Start, end: Option<u64>, priority: i8, track: Track) -> Option<Stream> {
         let start = match start {
             Start::Oldest => From::Oldest,

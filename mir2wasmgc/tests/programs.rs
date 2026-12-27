@@ -429,6 +429,22 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
                 return _3
             }
         }
+        fn literal_address_is_null() -> bool {
+            let _0: raw_pointer let _1: usize let _2: bool
+            _0 = 8:raw_pointer
+            _1 = intrinsic addr(_0)
+            _2 = eq usize _1, 0:usize
+            return _2
+        }
+        fn object_address_is_null() -> bool {
+            term t0 = Pair
+            let _0: raw_pointer let _1: raw_pointer let _2: usize let _3: bool
+            _0 = 8:raw_pointer
+            _1 = address_of *(_0: t0)
+            _2 = intrinsic addr(_1)
+            _3 = eq usize 0:usize, _2
+            return _3
+        }
         type Pair { variant(u32, u32) }
     "#;
     let calls = r#"
@@ -438,6 +454,8 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
         println!("negative_terms {} {} {} {} {}", 77u64.shown(), 88u64.shown(), 4isize.shown(), 4isize.shown(), mir::negative_terms(77, 88, 4, 4).shown());
         println!("zero_object_copy {}", mir::zero_object_copy().shown());
         println!("distance_same_array {}", mir::distance_same_array().shown());
+        println!("literal_address_is_null {}", mir::literal_address_is_null().shown());
+        println!("object_address_is_null {}", mir::object_address_is_null().shown());
     "#;
     compare(
         mir,
@@ -448,6 +466,8 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
             "negative_terms",
             "zero_object_copy",
             "distance_same_array",
+            "literal_address_is_null",
+            "object_address_is_null",
         ],
         calls,
         &[
@@ -457,8 +477,41 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
             "negative_terms",
             "zero_object_copy",
             "distance_same_array",
+            "literal_address_is_null",
+            "object_address_is_null",
         ],
     );
+}
+
+#[test]
+fn stored_negative_offset() {
+    // The stored isize is -4. Only the sum with the parameter is a whole number of u64s.
+    let mir = r#"
+        fn offset(_0: isize) -> u64 {
+            term t0 = [u64; 2]
+            let _1: non_null let _2: non_null let _3: raw_pointer
+            let _4: isize let _5: raw_pointer let _6: u64
+            with_storage _1: t0 {
+                store *(_1: t0)[0:usize] = 11:u64
+                store *(_1: t0)[1:usize] = 22:u64
+                _3 = address_of *(_1: t0)[0:usize]
+                with_storage _2: isize {
+                    store *(_2: isize) = 18446744073709551612:isize
+                    _4 = load *(_2: isize)
+                    _4 = add.strict isize _0, _4
+                    _5 = intrinsic offset(_3, _4)
+                    _6 = load *(_5: u64)
+                    return _6
+                }
+            }
+        }
+    "#;
+    let calls = r#"
+        for bytes in [4isize, 12] {
+            println!("offset {} {}", bytes.shown(), mir::offset(bytes).shown());
+        }
+    "#;
+    compare(mir, &["offset"], calls, &["offset"]);
 }
 
 #[test]

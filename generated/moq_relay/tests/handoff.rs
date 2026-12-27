@@ -465,11 +465,14 @@ fn check(world: World) -> Result<Stats, Error<Trace<World>>> {
 fn every_socket_has_an_owner() {
     for (starts, kills) in [(1, 0), (1, 1), (1, 2), (2, 1), (3, 2)] {
         let world = World::new(starts, kills, true, Bug::None);
-        let stats = check(world.clone()).unwrap_or_else(|error| panic!("{error}"));
+        let stats = klaw::checker(world.clone())
+            .fingerprint()
+            .cover("a handoff happens", |it: &World| {
+                it.is_handed && it.kills == 0
+            })
+            .check()
+            .unwrap_or_else(|error| panic!("{error}"));
         println!("{starts} new relays, {kills} killed: {stats:?}");
-        // The handoff does happen, and also after a new relay was killed.
-        let handed = klaw::checker(world).find(|it| it.is_handed && it.kills == 0);
-        assert!(handed.expect("no bound").is_some(), "{starts} {kills}");
     }
 }
 
