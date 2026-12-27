@@ -422,16 +422,16 @@ fn each_host_gets_its_own_pins() {
 
     let mut only_intel = root.clone();
     only_intel.rattle.hosts.remove(&Host::Arm64Linux);
-    for (root, arch, os) in [
-        (&only_intel, "aarch64", "linux"),
-        (&root, "aarch64", "macos"),
-    ] {
-        let error = pins(root, arch, os).unwrap_err().to_string();
-        assert!(
-            error.contains(&format!("no pinned Rattle for {arch}-{os}")),
-            "{error}"
-        );
-        assert!(error.contains("x86_64-linux"), "{error}");
+    let error = pins(&only_intel, "aarch64", "linux")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no pinned Rattle for aarch64-linux") && error.contains("has x86_64-linux"),
+        "{error}"
+    );
+    // What only reads the libraries takes those.
+    for (arch, os) in [("aarch64", "macos"), ("x86_64", "windows")] {
+        assert_eq!(pins(&root, arch, os).unwrap(), intel);
     }
 }
 

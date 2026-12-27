@@ -5,7 +5,7 @@
 parity *args:
     quest gate rattle/snek.sh parity {{ args }}
 
-# Pick the cases in `mir/cases.txt` of these again, or of all, and record what their originals answer to them. Then run `just mir CRATE`, in which Rattle's interpreter has to answer the same. Needs x86-64 or ARM64 Linux.
+# Pick the cases in `mir/cases.txt` of these again, or of all, and record what their originals answer to them. Then run `just mir CRATE`, in which Rattle's interpreter has to answer the same. Needs x86-64 Linux.
 [group('parity')]
 record *crates:
     quest gate rattle/snek.sh record {{ crates }}

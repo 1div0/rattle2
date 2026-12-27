@@ -287,7 +287,7 @@ enum Task {
     /// Pick the cases in `mir/cases.txt` again, and record what the originals answer to them
     ///
     /// Those reach all the code that random inputs do. The interpreter answers the others in `prove --write`, which fails if it
-    /// answers one of an original's otherwise. Without a CRATE, does so for all. This needs a host that proves.
+    /// answers one of an original's otherwise. Without a CRATE, does so for all. This needs x86-64 Linux.
     Record {
         #[arg(value_name = "CRATE")]
         crates: Vec<String>,

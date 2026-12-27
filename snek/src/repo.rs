@@ -179,7 +179,8 @@ impl Repo {
         path.strip_prefix(&self.crates_dir)?.strip_prefix('/')
     }
 
-    /// The pins for this host, for the caches in this folder.
+    /// The pins for this host, for the caches in this folder. One that can't prove reads the libraries of x86-64 Linux, such as for
+    /// `snek lookup`, and never runs what is there.
     pub fn pins(root: &Root, caches: &Path) -> Result<Pins> {
         let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
         Self::pins_for(root, caches, arch, os)
@@ -187,11 +188,13 @@ impl Repo {
 
     fn pins_for(root: &Root, caches: &Path, arch: &str, os: &str) -> Result<Pins> {
         let rattle = &root.rattle;
-        let own = Host::of(arch, os).and_then(|it| rattle.hosts.get(&it));
+        let host = Host::of(arch, os).unwrap_or(Host::X64Linux);
+        let own = rattle.hosts.get(&host);
         let own = own.with_context(|| {
             let known: Vec<_> = rattle.hosts.keys().map(|it| it.as_str()).collect();
             format!(
-                "there is no pinned Rattle for {arch}-{os} in `[rattle.hosts]` of snek.toml, which has {}",
+                "there is no pinned Rattle for {} in `[rattle.hosts]` of snek.toml, which has {}",
+                host.as_str(),
                 known.join(" and ")
             )
         })?;
