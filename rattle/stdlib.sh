@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# stdlib.sh OUTPUT
+# stdlib.sh OUTPUT [COMPILER [SHA256]]
 #
 # Builds the bundle that `snek toolchain` downloads, from the pinned source: the compiler, the logic, and the standard
 # library with its proofs. Two builds give the same bytes. OUTPUT is a .tar.zst file, which this replaces.
 set -euo pipefail
 
+[ $# -ge 1 ] && [ $# -le 3 ] || {
+	echo "usage: $0 OUTPUT [COMPILER [SHA256]]" >&2; exit 2
+}
 output=$(realpath "$1")
 cd "$(dirname "$0")/.."
 pins=$(rattle/snek.sh pins)
 eval "$pins"
+
+# The normal bundle uses the compiler recorded in snek.toml. A bootstrap on a
+# different host can pass its compiler and attested hash explicitly, without
+# changing that x86-64 default pin.
+compiler=${2:-$RATTLE_CACHE/src/rattle/build/rattle}
+compiler=$(realpath "$compiler")
+compiler_sha=${3:-$RATTLE_SHA256}
 
 work=$(mktemp -d "$RATTLE_CACHE/work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -16,8 +26,8 @@ trap 'rm -rf "$work"' EXIT
 cp -r "$RATTLE_CACHE/src" "$work/build"
 rm -rf "$work/build/rattle/build"
 mkdir -p "$work/build/rattle/build" "$work/bundle/stdlib"
-cp "$RATTLE_CACHE/src/rattle/build/rattle" "$work/bundle/stdlib/rattle"
-sha256sum --check <<<"$RATTLE_SHA256  $work/bundle/stdlib/rattle"
+cp "$compiler" "$work/bundle/stdlib/rattle"
+sha256sum --check <<<"$compiler_sha  $work/bundle/stdlib/rattle"
 
 # `mirtext` needs a source of the compiler that only AnTT can print, and building that takes as long as the proofs. Only
 # the downloads need the network.

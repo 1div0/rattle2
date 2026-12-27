@@ -7,6 +7,7 @@ use crate::{Module, Options, Request, Target};
 use rattle_ir::syntax::{Int, Program};
 use rattle_ir::types::{Result, Type, Types};
 use std::fmt::Write;
+use std::num::NonZeroUsize;
 
 /// Compile this separately with the host's Linux headers and link with [crate::RUNTIME] and pthreads.
 pub const RUNTIME: &str = include_str!("hosted.c");
@@ -22,6 +23,28 @@ pub fn translate(program: &Program, main: &str, options: &Options) -> Result<Mod
         Types::new(program),
         &Request::default(),
         options,
+        Some(main),
+    )
+}
+
+/// Translates a complete hosted program into deterministic parallel codegen
+/// units. The first unit contains the C entry points. All units are otherwise
+/// linkable independently and can be passed to [`crate::units::objects`].
+pub fn translate_units(
+    program: &Program,
+    main: &str,
+    options: &Options,
+    count: NonZeroUsize,
+) -> Result<Vec<Module>> {
+    if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
+        return Err(format!("no hosted runtime for {}", options.target.name()));
+    }
+    options.check()?;
+    crate::units::emit_program(
+        Types::new(program),
+        &Request::default(),
+        options,
+        count,
         Some(main),
     )
 }
@@ -81,7 +104,7 @@ impl Body<'_, '_> {
 
 impl Emitter<'_> {
     /// C calls the wrappers. Only these cross to the internal fastcc convention, including the indirect call on a new stack.
-    pub(crate) fn hosted_entry(&self, main: &str, drops: bool) -> Result<String> {
+    pub(crate) fn hosted_entry(&self, main: &str) -> Result<String> {
         let program = &self.unit.program;
         let entry = |path: &str, result| {
             let id = program.function(path, &[])?;
@@ -95,12 +118,15 @@ impl Emitter<'_> {
         };
         // Rattle lowers main (including std::process::ExitCode) to a zero-argument function returning u8.
         let name = entry(main, Type::Int(Int::U8))?;
-        let destroy = if drops {
+        let destroy = if program
+            .thread_local_id(crate::emit::DROPPED_AT_EXIT)
+            .is_ok()
+        {
             format!("  call fastcc void {}()\n", entry(DESTROY, Type::Unit)?)
         } else {
             String::new()
         };
-        let mut text = format!(
+        Ok(format!(
             "
 define i32 @mir2llvm_main() #0 {{
   %code = call fastcc i8 {name}()
@@ -114,21 +140,28 @@ define void @mir2llvm_run(ptr %entry, ptr %argument) #0 {{
   call fastcc void %entry(ptr %argument)
   ret void
 }}
+"
+        ))
+    }
+}
+
+/// Every unit can call these, including from an inlined copy of another unit's function.
+pub(crate) fn declarations(text: &mut String) {
+    text.push_str(
+        "
 @mir2llvm_inputs = external global ptr
 declare ptr @mir2llvm_map_pages(i64) nounwind
 declare void @mir2llvm_unmap_pages(ptr, i64) nounwind
 declare ptr @mir2llvm_remap_pages(ptr, i64, i64) nounwind
 declare zeroext i1 @mir2llvm_spawn(ptr, ptr, i64) nounwind
-"
+",
+    );
+    for (name, parameters) in CALLS {
+        let args: Vec<_> = parameters.iter().map(|it| it.text()).collect();
+        let _ = writeln!(
+            text,
+            "declare i64 @mir2llvm_sys_{name}({}) nounwind",
+            args.join(", ")
         );
-        for (name, parameters) in CALLS {
-            let args: Vec<_> = parameters.iter().map(|it| it.text()).collect();
-            let _ = writeln!(
-                text,
-                "declare i64 @mir2llvm_sys_{name}({}) nounwind",
-                args.join(", ")
-            );
-        }
-        Ok(text)
     }
 }

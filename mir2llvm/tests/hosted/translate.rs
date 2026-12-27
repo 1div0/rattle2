@@ -1,5 +1,6 @@
 use mir2llvm::{Options, Request, Target, hosted};
 use rattle_ir::parse::parse;
+use std::num::NonZeroUsize;
 
 fn program(body: &str) -> String {
     format!("fn test::main() -> u8 {{ {body} return 0:u8 }}")
@@ -105,4 +106,33 @@ fn only_calls_with_a_known_linux_signature() {
                 .contains("test::main")
         );
     }
+}
+
+#[test]
+fn hosted_units_include_one_process_entry() {
+    let mir = program("");
+    let options = Options {
+        target: Target::LinuxArm64,
+        ..Options::default()
+    };
+    let units = hosted::translate_units(
+        &parse(&mir).unwrap(),
+        "test::main",
+        &options,
+        NonZeroUsize::new(4).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(units.len(), 4);
+    assert_eq!(
+        units
+            .iter()
+            .filter(|it| it.text.contains("@mir2llvm_main"))
+            .count(),
+        1
+    );
+    assert!(
+        units
+            .iter()
+            .any(|it| it.text.contains("define internal fastcc i8 @f"))
+    );
 }

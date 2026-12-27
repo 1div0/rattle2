@@ -72,8 +72,26 @@ else
 	root=$(readlink "$link")
 	certificates=(--ro-bind "$root/etc/ssl" /etc/ssl --setenv SSL_CERT_FILE /etc/ssl/certs/ca-bundle.crt)
 fi
-# The loader looks up libraries only in a cache beside its own files.
-glibc=$(dirname "$(dirname "$(realpath "$root/usr/lib64/ld-linux-x86-64.so.2")")")
+# The loader looks up libraries only in a cache beside its own files. The root
+# contains the host's loader, so the same sandbox works on x86-64 and ARM64.
+case "$(uname -m)" in
+x86_64) loader=usr/lib64/ld-linux-x86-64.so.2 ;;
+aarch64)
+	for candidate in usr/lib/ld-linux-aarch64.so.1 usr/lib64/ld-linux-aarch64.so.1; do
+		[ -e "$root/$candidate" ] && {
+			loader=$candidate; break
+		}
+	done
+	[ -n "${loader:-}" ] || {
+		echo "error: $root has no ARM64 dynamic loader" >&2; exit 1
+	}
+	;;
+*)
+	echo "error: unsupported Linux architecture $(uname -m)" >&2; exit 1
+	;;
+esac
+loader_dir=/$(dirname "$loader")
+glibc=$(dirname "$(dirname "$(realpath "$root/$loader")")")
 libraries=$roots/${root##*/}.ld.so.cache
 if [ ! -e "$libraries" ]; then
 	{
@@ -84,7 +102,7 @@ if [ ! -e "$libraries" ]; then
 			trap 'rm -f "$new"' EXIT
 			"$bwrap" --unshare-all --die-with-parent --clearenv --setenv PATH /usr/bin --ro-bind /nix/store /nix/store \
 				--ro-bind "$root/usr" /usr --symlink usr/lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp \
-				bash -c 'ldconfig -C /tmp/cache -f /dev/null /usr/lib64 && cat /tmp/cache' >"$new" 6>&-
+				bash -c "ldconfig -C /tmp/cache -f /dev/null $loader_dir && cat /tmp/cache" >"$new" 6>&-
 			# It never replaces one, as another `bwrap` may be binding that. A checkout from before the lock may be first.
 			ln -T "$new" "$libraries" 2>/dev/null || [ -e "$libraries" ]
 			rm "$new"

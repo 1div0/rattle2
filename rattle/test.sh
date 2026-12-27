@@ -100,16 +100,28 @@ mkdir -p "$new" "$work/bin"
 ln -s "$RATTLE_CACHE/src" "$new/src"
 printf '#!/usr/bin/env bash\necho nix >>"%s"\nexec "%s" "$@"\n' "$work/nix.log" "$(command -v nix)" >"$work/bin/nix"
 chmod +x "$work/bin/nix"
+# The root's loader path differs between the two supported Linux hosts.
+case "$(uname -m)" in
+x86_64)
+	loader=ld-linux-x86-64.so.2
+	libdir=lib64
+	;;
+aarch64)
+	loader=ld-linux-aarch64.so.1
+	if [ -e /usr/lib64/$loader ]; then libdir=lib64; else libdir=lib; fi
+	;;
+*) fail "unsupported architecture $(uname -m)" ;;
+esac
 sandboxes() {
 	local job jobs=()
 	for _ in {1..8}; do
 		# They have the loader's cache, and none can write to it.
 		# shellcheck disable=SC2016 # The inner Bash expands them.
-		PATH=$work/bin:$PATH XDG_CACHE_HOME=$work/new rattle/sandbox.sh --offline bash -euc '
-			cache=$(dirname "$(dirname "$(realpath /lib64/ld-linux-x86-64.so.2)")")/etc/ld.so.cache
-			ldconfig -p -C "$cache" | grep "libstdc++.so.6 .* => /usr/lib64/"
-			if echo >>"$cache"; then exit 1; fi
-		' >>"$work/log" 2>&1 &
+		PATH=$work/bin:$PATH XDG_CACHE_HOME=$work/new rattle/sandbox.sh --offline bash -euc "
+			cache=\$(dirname \"\$(dirname \"\$(realpath /$libdir/$loader)\")\")/etc/ld.so.cache
+			ldconfig -p -C \"\$cache\" | grep \"libstdc++.so.6 .* => /usr/$libdir/\"
+			if echo >>\"\$cache\"; then exit 1; fi
+		" >>"$work/log" 2>&1 &
 		jobs+=($!)
 	done
 	for job in "${jobs[@]}"; do wait "$job" || fail "a sandbox $1"; done

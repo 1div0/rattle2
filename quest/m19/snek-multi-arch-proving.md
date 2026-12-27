@@ -15,7 +15,7 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
   - **Cross-arch `sources.sha256` attestation ([`snek/src/repo.rs`](/snek/src/repo.rs#L705-L707)):** replace the single-host `rattle.compiler` / `rattle.stdlib.sha256` lines in `sources.sha256` with `rattle.commit` plus the sorted `(arch, compiler_sha256, stdlib_sha256)` entries from `snek.toml` so `just mir --upload` on `azure-arm` and `azure-x64` produce **byte-identical** `mir/sources.sha256` and `mir/rpkg.sha256`, while `snek toolchain` and the local proof ledger/cache verify and key on the running host's exact `compiler` + `stdlib` SHA-256.
 - **`snek` sandbox & Nix packaging on `aarch64-linux`:**
   - In [`flake.nix`](/flake.nix), pass `rattle-root` to `snek` on both `x86_64-linux` and `aarch64-linux` (not `x86_64-linux` only).
-  - In [`snek/src/sandbox.rs`](/snek/src/sandbox.rs), detect the host dynamic loader (`ld-linux-x86-64.so.2` vs `ld-linux-aarch64.so.1`, and `lib` vs `lib64` symlinks) matching [`rattle/sandbox.sh`](/rattle/sandbox.sh) from [`/quest/m19/arm64-rattle-build-and-parity`](/quest/m19/arm64-rattle-build-and-parity.md).
+  - In [`snek/src/sandbox.rs`](/snek/src/sandbox.rs), detect the host dynamic loader (`ld-linux-x86-64.so.2` vs `ld-linux-aarch64.so.1`, and `lib` vs `lib64` symlinks) matching [`rattle/sandbox.sh`](/rattle/sandbox.sh) from `/quest/m19/arm64-rattle-build-and-parity`.
   - In [`snek/src/main.rs`](/snek/src/main.rs#L1195), update `can_prove()` from `x86_64` Linux only to `x86_64` or `aarch64` Linux.
 - **Native-x86 execution spikes & `snek_runner`:**
   - Keep `native_relay`, `native_ffi`, and `asm fn` execution steps gated to `x86_64-linux` (their MIR proofs still run on `aarch64-linux`; only running the emitted x86-64 ELF requires `x86_64-linux`).
@@ -23,10 +23,6 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
 - **Verification (proven vs tested):**
   - **Proven:** 64-bit MIR of every proved crate (verified by AnTT inside the sandbox).
   - **Tested only:** run full `just ci` on BOTH `azure-arm` and `azure-x64`, verify `snek prove --check` passes identically on both hosts against the same committed `mir/sources.sha256` / `mir/rpkg.sha256`, and test `snek/tests/standalone.sh` on `aarch64-linux`.
-
-## Required
-
-- [/quest/m19/arm64-rattle-build-and-parity](/quest/m19/arm64-rattle-build-and-parity.md)
 
 ## Related
 
