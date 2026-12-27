@@ -112,8 +112,6 @@ fn public_path(name: &str, path: &str) -> Option<String> {
 /// How to write a module.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
-    /// Slices that a host lends are arrays of the garbage collector's too, so the module has no linear memory.
-    pub is_pure: bool,
     /// Whether destructors that only free memory are left out.
     pub is_optimized: bool,
     /// Whether the module says what each function is a translation of.
@@ -197,7 +195,7 @@ fn module_of(
     aliases: &BTreeMap<String, String>,
 ) -> Result<(Vec<u8>, Description)> {
     let mut types = Types::new(program);
-    let mut emitter = Emitter::new(&mut types, !options.is_pure, options.is_optimized);
+    let mut emitter = Emitter::new(&mut types, options.is_optimized);
     emitter.host_memory = web;
     let mut shared = Shared::default();
     let mut entries = Vec::new();
@@ -312,9 +310,6 @@ fn module_of(
             name: it.name.clone(),
             function: it.shell(&mut emitter, inner).map_err(within)?,
         });
-    }
-    if options.is_pure {
-        exports.extend(host::arrays(&mut emitter, &entries)?);
     }
     let mut description = Description::default();
     if let Some((interface, true)) = interface {

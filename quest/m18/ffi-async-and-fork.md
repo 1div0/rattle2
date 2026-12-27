@@ -28,7 +28,7 @@ Decided 2026-12-25: ✅ extend `snek ffi` with async task/cancellation and fork 
 
 ## Related
 
-- [Node and React Native](/README.md#node-and-react-native) - has the generators to extend with async/Promise
+- [Node and React Native](/docs/snek-ffi.md#node-and-react-native) - has the generators to extend with async/Promise
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover waiting on `snek ffi` v2
 - [Link foreign Rust staticlib drivers behind Rattle FFI facades in snek ffi](/quest/m18/ffi-foreign-drivers.md) - companion foreign-driver seam for `moq-ffi`
 

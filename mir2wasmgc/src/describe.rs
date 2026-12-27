@@ -483,7 +483,7 @@ impl<'i> Describer<'i> {
                 && let Some((_, _, inner)) = emitter.cell(vars[0])
             {
                 let mut var = vars[0];
-                if emitter.is_hybrid && !emitter.is_linear(var) {
+                if !emitter.is_linear(var) {
                     // The shell copies it from there.
                     var = emitter.fresh()?;
                     emitter.leads_to(var, element, &inner)?;

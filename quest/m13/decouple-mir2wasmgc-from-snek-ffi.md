@@ -4,7 +4,7 @@
 
 Remove [`mir2wasmgc`](/mir2wasmgc/Cargo.toml)'s Cargo dependency on [`snek-ffi`](/snek-ffi/Cargo.toml) (which transitively pulls in `mir2llvm`, `mir2rs`, `rattle-lower`, and C/C++/Go/Swift/Python generators) by moving the self-contained TypeScript `.d.ts` generator ([`snek-ffi/src/typescript.rs`](/snek-ffi/src/typescript.rs)) into a tiny zero-backend-dep leaf crate `snek-ts` shared by `mir2wasmgc` and `snek-ffi`.
 
-Non-goals: unifying `snek.toml` parsers across workspace crates (not worth cross-crate churn for small partial `#[derive(Deserialize)]` structs), or changing the generated `.d.ts` API surface (settled in [Node and React Native](/README.md#node-and-react-native) and [`wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)).
+Non-goals: unifying `snek.toml` parsers across workspace crates (not worth cross-crate churn for small partial `#[derive(Deserialize)]` structs), or changing the generated `.d.ts` API surface (settled in [Node and React Native](/docs/snek-ffi.md#node-and-react-native) and [`wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)).
 
 Proven vs tested: Rattle proves 64-bit MIR; `.d.ts` and dispatch-table generation are **tested** only.
 
@@ -28,7 +28,7 @@ Proven vs tested: Rattle proves 64-bit MIR; `.d.ts` and dispatch-table generatio
      - Replace `"snek-ffi/**"` with `"snek-ts/**"` in `[tests.mir2wasmgc]` `paths`, decoupling WasmGC gate invalidation from LLVM/FFI changes.
      - Add `"snek-ts/**"` to setup `inputs` and to `[tests.tools]`, `[tests.snek-ffi]`, `[tests.snek-ffi-c]`, `[tests.snek-ffi-libraries]`, `[tests.snek-ffi-python]`, `[tests.snek-ffi-javascript]`, and `[tests.ffi]` `paths`.
      - Add `-p snek-ts` to `[tests.tools]` `run` and `[tests.snek-ffi]` `run` (`cargo test -p snek-ts -p snek-ffi`) so every gate run covering `snek-ts/**` executes the moved generator unit tests.
-   - Update [`README.md`](/README.md) (link to `snek-ffi/src/typescript.rs` -> `snek-ts/src/lib.rs`) so documentation points to `snek-ts` (noting the `snek_ffi::typescript` re-export).
+   - Update [`docs/mir2wasmgc.md`](/docs/mir2wasmgc.md) (link to `snek-ffi/src/typescript.rs` -> `snek-ts/src/lib.rs`) so documentation points to `snek-ts` (noting the `snek_ffi::typescript` re-export).
 
 ### Checks
 
@@ -38,7 +38,7 @@ Proven vs tested: Rattle proves 64-bit MIR; `.d.ts` and dispatch-table generatio
 ## Related
 
 - [Migrate mir2rs onto rattle-ir's LoweredUnit and sever snek-ffi's mir2rs dependency](/quest/m13/mir2rs-on-rattle-ir.md) - complementary backend decoupling
-- [Node and React Native](/README.md#node-and-react-native) - co-consumer of `snek-ts`
+- [Node and React Native](/docs/snek-ffi.md#node-and-react-native) - co-consumer of `snek-ts`
 
 ## Hosts
 
