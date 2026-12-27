@@ -793,6 +793,8 @@ paths = [
   "rattle/moq_wire/snek.toml",
   "rattle/varint/mir/**",
   "rattle/varint/snek.toml",
+  "rattle/wire_simd/mir/**",
+  "rattle/wire_simd/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]
