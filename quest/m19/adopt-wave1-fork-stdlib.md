@@ -4,7 +4,7 @@
 
 Cut [`snek.toml`](/snek.toml) over to the `kixel-ai/rattle` commit exposing `sha256_rounds` / `sha256_schedule` in `core` ([`kixel-ai/rattle#2`](https://github.com/kixel-ai/rattle/issues/2)), rebuild and upload both `x86_64-linux` and `aarch64-linux` `stdlib` bundles to `mir.moq.dev`, refresh `mir/sources.sha256` across `rattle2`, and accelerate and prove [`rattle/sha256`](/rattle/sha256) (used by `snek_runner` / `snek_key`) using the new `core` SHA-256 ops.
 
-Non-goals: lowering or adopting uncalled ops (`carryless_mul`, bit ops), prematurely retiring [`rattle/fallible_collections`](/rattle/fallible_collections) (just landed in `#457`; adopting fallible `alloc`/`std` `VecDeque`/`HashMap`/`Vec::try_zeroed` from [`kixel-ai/rattle#3`](https://github.com/kixel-ai/rattle/issues/3) stays decoupled until `#3` lands and `native-quic-relay` actually needs it), `stdlib32`, or `std::process`.
+Non-goals: lowering or adopting uncalled ops (`carryless_mul`, bit ops), deleting [`rattle/fallible_collections`](/rattle/fallible_collections) (owned separately by [`/quest/m9/delete-concluded-spikes-and-dead-drag.md`](/quest/m9/delete-concluded-spikes-and-dead-drag.md) now that [`kixel-ai/rattle#3`](https://github.com/kixel-ai/rattle/issues/3) closed), `stdlib32`, or `std::process`.
 
 ## Plan
 
@@ -23,10 +23,6 @@ Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) f
 ## Required
 
 - [/quest/m19/snek-multi-arch-proving](/quest/m19/snek-multi-arch-proving.md)
-
-## Waiting
-
-- kixel-ai/rattle: [kixel-ai/rattle#2](https://github.com/kixel-ai/rattle/issues/2) (`sha256_rounds`/`sha256_schedule` exposed in `core`) merged on `kixel-ai/rattle` `main` (verify via `gh issue view 2 -R kixel-ai/rattle`)
 
 ## Related
 

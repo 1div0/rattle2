@@ -33,10 +33,6 @@ Implementation steps:
 
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
 
-## Waiting
-
-- kixel-ai/rattle: [kixel-ai/rattle#7](https://github.com/kixel-ai/rattle/issues/7) (Mach-O `LC_UUID` build-id in `antt-elab` and `aarch64-apple-darwin` in `bootstrap/build-static.sh`) merged on `kixel-ai/rattle` `main` (verify via `gh issue view 7 -R kixel-ai/rattle`)
-
 ## Related
 
 - [Release `snek-v0.3.0` with macOS proving and universal LLVM backend fallback](/quest/m19/release-snek-v0-3-0.md)
