@@ -6,6 +6,7 @@
 //! takes. If one of these is refused it gives back the ones before it, raises, and does nothing else. No body has `unsafe`.
 
 use super::functions::{ends, inside, lend_for};
+use super::retained::Retained;
 use super::*;
 use crate::ir::Api;
 use crate::python::{Python, member, parameter};
@@ -66,12 +67,6 @@ const EXPORTER: &str = "Exporter_";
 
 /// The arguments of a function that CPython calls with them by position and by name.
 const FAST: &str = "python: Python<'_>, this: &Object, given: &[&Object], names: Option<&Object>";
-
-/// What a value that keeps a borrow has beside that: how the type is made of its parts.
-struct Parted {
-    /// The type of an item of what it borrows.
-    item: String,
-}
 
 /// Writes the Rattle under an extension.
 pub(crate) struct Glue<'a> {
@@ -358,82 +353,18 @@ impl<'a> Glue<'a> {
 
     /// A value that keeps a borrow: its items, and a type for the rest of it.
     fn kept(&mut self, i: usize, name: &str) -> Result<()> {
-        let object = &self.api().objects[i];
-        let path = self.writer.path(&Type::Object(i))?;
-        let item = self.parted(i)?.item;
         self.writer.has_kept = true;
-        let variants: Vec<(String, &[Field])> = match &object.form {
-            Form::Struct(all) => vec![(String::new(), all)],
-            Form::Enum(all) => all
-                .iter()
-                .map(|it| (format!("::{}", ident(&it.name)), &it.fields[..]))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let is_enum = matches!(object.form, Form::Enum(_));
-        let (mut text, mut join, mut split) = (String::new(), String::new(), String::new());
-        for (variant, fields) in &variants {
-            let rest: Vec<&Field> = fields.iter().filter(|it| it.ty.is_plain()).collect();
-            let lent = fields.iter().find(|it| !it.ty.is_plain());
-            let mut declared = Vec::new();
-            for it in &rest {
-                let public = if is_enum { "" } else { "pub " };
-                let own = self.writer.own(&it.ty)?;
-                declared.push(format!("{public}{}: {own}", ident(&it.name)));
-            }
-            let plain: Vec<String> = rest
-                .iter()
-                .map(|it| format!("{}: f_{}", ident(&it.name), it.name))
-                .collect();
-            let mut whole = plain.clone();
-            whole.extend(lent.map(|it| format!("{}: items", ident(&it.name))));
-            let of = |all: &[String]| match all.is_empty() {
-                true => String::new(),
-                false => format!(" {{ {} }}", all.join(", ")),
-            };
-            let own = variant.trim_start_matches(':');
-            let _ = match is_enum {
-                true => writeln!(text, "    {own}{},", of(&declared)),
-                false => writeln!(text, "    {},", declared.join(",\n    ")),
-            };
-            // One that borrows nothing leaves the items.
-            let (all, none) = (of(&whole), if lent.is_some() { "items" } else { "&[]" });
-            let rest = match (is_enum, plain.is_empty()) {
-                (false, true) => " {}".to_string(),
-                _ => of(&plain),
-            };
-            let _ = writeln!(
-                join,
-                "        {name}_rest{variant}{rest} => {path}{variant}{all},"
-            );
-            let _ = writeln!(
-                split,
-                "        {path}{variant}{all} => ({name}_rest{variant}{rest}, {none}),"
-            );
-        }
-        if variants.is_empty() {
-            let _ = writeln!(
-                join,
-                "        {name}_rest {{}} => {path}::from_parts(items),"
-            );
-            let _ = writeln!(
-                split,
-                "        whole => ({name}_rest {{}}, {path}::into_parts(whole)),"
-            );
-        }
-        let kind = if is_enum { "enum" } else { "struct" };
-        let text = text.replace("    ,\n", "");
+        let Retained { item, rest, parts } = self.writer.retained(i, name)?;
         let _ = write!(
             self.values,
-            "    {name}(Kept<{item}, {name}_rest>),\n@/// All of a `{name}` but what it borrows.\n#[derive(Clone, Drop)]\npub {kind} {name}_rest {{\n{text}}}\n\n@"
+            "    {name}(Kept<{item}, {name}_rest>),\n@{rest}@"
         );
         let _ = writeln!(self.drops, "        Value::{name}(it) => it.end(python),");
         // A kept value copies its owner through Sharing before the shared use ends.
         self.is_of(name, &[name]);
         let _ = write!(
             self.types,
-            "/// The value of its parts.\npub fn join_{name}<'a>(rest: {name}_rest, items: &'a [{item}]) -> {path}<'a> {{\n    match rest {{\n{join}    }}\n}}\n\n\
-             /// The parts of a value.\npub fn split_{name}<'a>(value: {path}<'a>) -> ({name}_rest, &'a [{item}]) {{\n    match value {{\n{split}    }}\n}}\n\n\
+            "{parts}\
              pub fn own_{name}<'a>(python: Python<'_>, object: &'a Object, at: &str) -> Result<&'a Kept<{item}, {name}_rest>, Raised> {{\n    \
              match value(object) {{\n        Some(Value::{name}(it)) => Ok(it),\n        _ => Err(unexpected(python, at, \"{name}\", object)),\n    }}\n}}\n\n\
              pub fn read_{name}<'a>(python: Python<'_>, object: &'a Object, what: &str, at: &str) -> Result<Sharing<'a, {item}, {name}_rest>, Raised> {{\n    \
@@ -444,60 +375,6 @@ impl<'a> Glue<'a> {
              made(python, &classes::{name}, Value::{name}(Kept::new(parts, lender)))\n}}\n\n"
         );
         Ok(())
-    }
-
-    /// Refuses a type that keeps more than one slice, or keeps it where only its crate can reach.
-    fn parted(&self, i: usize) -> Result<Parted> {
-        let object = &self.api().objects[i];
-        let path = object.path.join("::");
-        if object.lifetimes != 1 {
-            return Err(format!("{path} keeps borrows of more than one lifetime"));
-        }
-        let variants: Vec<&[Field]> = match &object.form {
-            Form::Struct(all) => vec![all],
-            Form::Enum(all) => all.iter().map(|it| &it.fields[..]).collect(),
-            _ => {
-                let parts = &self.writer.sources.parts;
-                let item = parts.get(&self.writer.source(&Type::Object(i))?);
-                let item = item.cloned().ok_or(format!(
-                    "{path} keeps a borrow in a field that isn't public, so nothing outside of its crate makes one again: give it a \
-                     `from_parts` and an `into_parts`, and name it in `parts` of its `snek.toml`"
-                ))?;
-                return Ok(Parted { item });
-            }
-        };
-        let mut item: Option<String> = None;
-        for fields in variants {
-            let lent: Vec<&Field> = fields.iter().filter(|it| !it.ty.is_plain()).collect();
-            let [it] = lent[..] else {
-                match lent.is_empty() {
-                    true => continue,
-                    false => return Err(format!("{path} keeps more than one borrow")),
-                }
-            };
-            let own = match &it.ty {
-                Type::Ref(Mutability::Not, it) => match &**it {
-                    Type::Slice(i) => match &self.api().objects[*i].form {
-                        Form::List(it) => Some(self.writer.own(it)?),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            };
-            let own = own.ok_or_else(|| {
-                format!(
-                    "{path} keeps `{}`, and Python has no form for a value that keeps other than a slice",
-                    it.name
-                )
-            })?;
-            if item.as_ref().is_some_and(|it| *it != own) {
-                return Err(format!("{path} keeps slices of more than one type"));
-            }
-            item = Some(own);
-        }
-        let item = item.ok_or(format!("{path} keeps no borrow that others see"))?;
-        Ok(Parted { item })
     }
 
     // ---- Plain values
@@ -661,7 +538,7 @@ impl<'a> Glue<'a> {
         let (object, class) = (&api.objects[*i], self.class(&Type::Object(*i)));
         let is_slice = matches!(of, Type::Slice(_));
         if object.lifetimes > 0 {
-            let join = format!("join_{class}({name}.parts.rest.clone(), {name}.parts.items.get())");
+            let join = format!("join_{class}({name}.rest(), {name}.items())");
             // One that only reads shares it, and any other has it alone.
             let (how, word, undo, end) = match access {
                 None => ("taken", "", "put_back", "finish"),
@@ -1000,7 +877,7 @@ impl<'a> Glue<'a> {
                     let call = self.writer.value(function, owner, &values)?;
                     let _ = writeln!(
                         body,
-                        "    let (rest, items) = split_{class}({call});\n        kept::parts(Borrow::View(Some(items)), Some(rest))"
+                        "    let (rest, items) = split_{class}({call});\n        kept::viewed(items, rest)"
                     );
                 }
                 Some(arg) => {
@@ -1023,6 +900,9 @@ impl<'a> Glue<'a> {
                 format!(
                     "    let given = match given {{\n        Ok(it) => it,\n        Err(status) => {{\n            cpython_glue::lent::end(python, owner);\n            return Err(refused(python, {what}, status));\n        }}\n    }};\n"
                 )
+            } else if from.is_none() {
+                // What nothing lent can't be refused.
+                String::new()
             } else {
                 checked
             };

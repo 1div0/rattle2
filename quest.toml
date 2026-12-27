@@ -605,6 +605,8 @@ paths = [
   "rattle/**/src/lib.rt",
   "rattle/boundary/mir/**",
   "rattle/boundary_c/**",
+  "rattle/kept/mir/**",
+  "rattle/kept_c/**",
   "rattle/lent/mir/**",
   "rattle/lent_c/**",
   "rattle/moq_wire/mir/**",

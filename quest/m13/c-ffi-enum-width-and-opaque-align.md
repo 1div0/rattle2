@@ -4,7 +4,7 @@
 
 Guarantee a fixed 32-bit signed ABI for exported C enums and data-enum tags regardless of compiler flags (`-fshort-enums`, MSVC vs GCC/Clang signedness), eliminate the silent `align.clamp(1, 8)` layout corruption for `Copy` opaque types aligned past 8 bytes across `snek-ffi`, and fix the missing `_MSVC_LANG` check in generated C headers so MSVC C++ callers get `[[nodiscard]]`.
 
-Non-goals: adding `align > 8` pass-by-value aggregates to `mir2llvm`'s C ABI (which intentionally caps C value alignment at 8 in [`mir2llvm/src/abi.rs`](/mir2llvm/src/abi.rs), line 10), silently heap-allocating `Copy` opaque types behind handles, changing `snek_u128` wire alignment (already verified 8-byte aligned on both C and Rattle sides), or modifying `Kept` borrow lowering (owned by [`ffi-kept-borrows-c-family.md`](/quest/m13/ffi-kept-borrows-c-family.md)).
+Non-goals: adding `align > 8` pass-by-value aggregates to `mir2llvm`'s C ABI (which intentionally caps C value alignment at 8 in [`mir2llvm/src/abi.rs`](/mir2llvm/src/abi.rs), line 10), silently heap-allocating `Copy` opaque types behind handles, changing `snek_u128` wire alignment (already verified 8-byte aligned on both C and Rattle sides), or modifying `Kept` borrow lowering.
 
 ## Plan
 
@@ -45,7 +45,6 @@ Decided 2026-12-26:
 
 ## Related
 
-- [Generalize proven Kept borrows to C, C++, Go, and Swift (and fix C None doc)](/quest/m13/ffi-kept-borrows-c-family.md) - edits the same `snek-ffi` C/C++/Go/Swift generators
 - [Zero-copy safe-ABI types (&[T; N], scalar &mut, NonZero/Range)](/quest/m13/safe-abi-ergonomics.md) - extends `snek-ffi/src/collect.rs` and `header.rs` type lowering
 
 ## Hosts
