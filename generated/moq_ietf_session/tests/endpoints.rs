@@ -855,7 +855,12 @@ fn a_request_may_overtake_setup() {
 fn a_request_that_waits_holds_little() {
     let mut it = Alone::publisher(0);
     // Requests may be followed by any number of GOAWAYs, which are skipped.
-    let bytes = [&asks(0, &[0])[..], &[0x10, 2, 0, 0].repeat(20_000), &changes(2, &[0])].concat();
+    let bytes = [
+        &asks(0, &[0])[..],
+        &[0x10, 2, 0, 0].repeat(20_000),
+        &changes(2, &[0]),
+    ]
+    .concat();
     let (asked, taken) = it.open_early(true, &bytes);
     assert!(taken < bytes.len() && it.end.held() <= taken);
     assert_eq!(it.end.recv(asked, &bytes[taken..]), 0);
@@ -889,7 +894,11 @@ fn a_request_that_waits_is_checked() {
         assert_eq!(it.closed(), code, "{bytes:?}");
         if is_ended {
             let reset = format!("reset {} ", stream.serial());
-            assert!(it.log.iter().any(|it| it.starts_with(&reset)), "{:?}", it.log);
+            assert!(
+                it.log.iter().any(|it| it.starts_with(&reset)),
+                "{:?}",
+                it.log
+            );
             assert!(it.end.is_quiet());
         }
     }
