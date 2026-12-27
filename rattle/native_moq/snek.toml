@@ -1,0 +1,11 @@
+deps = [
+  "kio",
+  "kuic_conn",
+  "kuic_connection",
+  "kuic_endpoint",
+  "kuic_fields",
+  "moq_quic",
+  "moq_session",
+  "native_crypto",
+  "native_kuic_provider",
+]

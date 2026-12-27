@@ -1,0 +1,30 @@
+deps = [
+  "kio",
+  "kuic_connection",
+  "kuic_crypto",
+  "moq_quic",
+  "moq_session",
+  "session_checks",
+  "session_edge",
+]
+
+# The Rust that `snek rs` makes of its MIR, for bootstrapping.
+[rs]
+# What safe Rust can call. A library that Rust drives itself would need other names: a connection and a session both have an `Event`.
+exports = [
+  "moq_quic_checks::cases::pair_cases",
+  "moq_quic_checks::cases::wire_cases",
+  "moq_quic_checks::flow::flow_cases",
+  "moq_quic_checks::rules::rule_cases",
+]
+
+# What Rattle's interpreter runs, for the tests to compare.
+interpreted = [
+  "moq_quic_checks::cases::pair_cases",
+  "moq_quic_checks::cases::wire_cases",
+  "moq_quic_checks::flow::flow_cases",
+  "moq_quic_checks::rules::rule_cases",
+]
+
+[rs.stand-ins]
+kuic_provider = "stand_ins::provider"

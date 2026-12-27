@@ -1,0 +1,9 @@
+-- The proofs of moq_quic.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub mod Short
+
+pub ruleset default_tactic = auto

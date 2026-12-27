@@ -1,0 +1,63 @@
+//! A map that never has more entries than a session has streams.
+
+use std::collections::BTreeMap;
+
+/// As many streams as a session has at once.
+pub const LINKS_MAX: usize = 256;
+
+#[derive(Drop)]
+pub struct Short<V: Drop> {
+    map: BTreeMap<u64, V>,
+    ghost few: { specs.IsShort map },
+}
+
+impl<V: Drop> Short<V> {
+    pub fn new() -> Short<V> {
+        Short { map: BTreeMap::new() }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≤ types.short-LINKS_MAX }
+    {
+        self.map.len()
+    }
+
+    /// Adds an entry, or replaces the one of this key. False if there is no room for it.
+    pub fn put(&mut self, key: u64, value: V) -> bool {
+        if self.map.len() >= LINKS_MAX {
+            return false;
+        }
+        self.map.insert(key, value);
+        true
+    }
+
+    pub fn has(&self, key: u64) -> bool {
+        self.map.contains_key(&key)
+    }
+
+    pub fn get(&self, key: u64) -> Option<&V> {
+        self.map.get(&key)
+    }
+
+    pub fn get_mut(&mut self, key: u64) -> Option<&mut V> {
+        self.map.get_mut(&key)
+    }
+
+    pub fn take(&mut self, key: u64) -> Option<V> {
+        self.map.remove(&key)
+    }
+
+    pub fn values(&self) -> std::collections::btree_map::Values<'_, u64, V>
+        ensures fits { result.len < 2 ^ 64 }
+    {
+        self.map.values()
+    }
+
+    /// The first key after this one, or else the first of all.
+    pub fn after(&self, key: u64) -> Option<u64> {
+        if let Some((next, _)) = self.map.range(key.saturating_add(1)..).next() {
+            return Some(*next);
+        }
+        Some(*self.map.first_key_value()?.0)
+    }
+}
