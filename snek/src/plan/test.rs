@@ -108,6 +108,27 @@ fn hosted_runner_uses_the_unified_builder() {
 }
 
 #[test]
+fn hosted_runner_plain_proof_does_not_build_an_executable() {
+    let mut runner = program("snek_runner");
+    runner.is_foreign = true;
+    let crates = stacked(&[runner]);
+    let mut plan = Plan::new().for_hosted(true);
+    plan.add(
+        &crates,
+        &Mode::Prove { executable: None },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        !plan
+            .steps()
+            .any(|(_, step)| { step.command.first().map(String::as_str) == Some(HOSTED_BUILD) })
+    );
+}
+
+#[test]
 fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     let axioms = |mode: &Mode| {
         let plan = plan(&[library("a"), program("b")], mode);

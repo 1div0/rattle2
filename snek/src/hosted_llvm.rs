@@ -13,6 +13,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use std::{env, str};
 
 /// The LLVM major version used by this repository's `mir2llvm` tests and Nix shell.
 pub(crate) const LLVM_MAJOR: u32 = 23;
@@ -351,6 +352,34 @@ mod test {
         assert!(output.status.success(), "{output:?}");
     }
 
+    /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
+    /// The package is generated on x86-64 because the pinned Rattle compiler is x86-64-only,
+    /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[test]
+    fn builder_matches_the_hosted_reference_fixture() {
+        let Some(package) = env::var_os("SNEK_HOSTED_FIXTURE") else {
+            return;
+        };
+        let expected = env::var_os("SNEK_HOSTED_EXPECTED").expect("hosted fixture expected path");
+        check_tools().expect("the hosted fixture test requires LLVM 23");
+        let cache = tempfile::tempdir().unwrap();
+        let builder = Builder::new(cache.path().to_owned()).unwrap();
+        let executable = builder
+            .build(&fs::read(package).unwrap(), "hosted::main", 2, true, false)
+            .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let output = Command::new(executable)
+            .current_dir(work.path())
+            .env("HOSTED", "a=b")
+            .arg("two words")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected = format!("{}drop 1\n", fs::read_to_string(expected).unwrap());
+        assert_eq!(str::from_utf8(&output.stdout).unwrap(), expected);
+    }
+
     #[test]
     fn hosted_fixture_is_a_valid_package() {
         let program = pkg::hosted(FIXTURE).unwrap();
@@ -362,10 +391,21 @@ mod test {
         let mut interface = Interface::default();
         add_snek_runner_imports(&mut interface).unwrap();
         let program = rattle_ir::parse::parse(
-            r#"fn snek_runner::main() -> u8 {
-                let _0: i32
-                _0 = call "snek_runner::foreign::extern-wait"(1:i32)
+            r#"type core::slice::RefSlice<t0> { variant(non_null, usize) }
+            fn snek_runner::main() -> u8 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                let _0: t1
+                let _1: i32
+                let _2: i32
+                _1 = call "snek_runner::foreign::extern-spawn"(_0, 1:i32, 2:i32, 3:i32)
+                _2 = call "snek_runner::foreign::extern-wait"(_1)
                 return 0:u8
+            }
+            fn "snek_runner::foreign::extern-spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                return 0:i32
             }
             fn "snek_runner::foreign::extern-wait"(_0: i32) -> i32 { return 0:i32 }
             "#,
@@ -373,7 +413,10 @@ mod test {
         .unwrap();
         let request = mir2llvm::Request {
             interface: Some(&interface),
-            foreign: &[("snek_runner::foreign::wait", "snek_runner_wait")],
+            foreign: &[
+                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
+                ("snek_runner::foreign::wait", "snek_runner_wait"),
+            ],
             ..mir2llvm::Request::default()
         };
         let options = Options {

@@ -545,6 +545,9 @@ impl Host {
             return Ok((Mode::Prove { executable }, Vec::new()));
         };
         let (foreign, missing) = self.repo.foreign(folder, it, &self.store, reader)?;
+        if self.uses_hosted() && executable.is_none() && folder == "snek_runner" {
+            return Ok((Mode::Prove { executable }, missing));
+        }
         Ok((Mode::Linked(foreign), missing))
     }
 
