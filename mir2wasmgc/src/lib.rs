@@ -28,5 +28,5 @@ mod shape;
 mod typescript;
 mod vars;
 
-pub use config::{Options, Source, describe, generate, translate};
-pub use package::package;
+pub use config::{Module, Options, Source, describe, generate, translate, web};
+pub use host::SliceCopy;

@@ -91,7 +91,13 @@ pub fn generate(description: &Description) -> Result<(String, Bindings), String>
         result: f.result,
     });
     let (text, bindings) = ts::generate(&description.names, &types, functions)?;
-    let own =
-        "export declare function instantiate(wasm: BufferSource, index: string): Promise<Api>;\n";
+    let own = r#"export declare function instantiate(wasm: BufferSource, index: string): Promise<Api>;
+/** Fixed-size reservations. Reacquire .bytes after memory growth and stop using a slot on release. */
+export declare class RegionPool {
+  constructor(api: Api, length: number, count?: number);
+  acquire(): Region;
+  release(slot: Region): void;
+}
+"#;
     Ok((format!("{text}{}{own}", ts::LOAD), bindings))
 }
