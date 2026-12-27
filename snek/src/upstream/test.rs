@@ -87,9 +87,9 @@ impl Fixture {
             .iter()
             .map(|it| format!("{} = \"{}\"\n", it.0, it.1));
         format!(
-            "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream.moq]\nurl = \"{}\"\n[upstream.moq.pins]\n{}",
+            "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream.moq]\nurl = {}\n[upstream.moq.pins]\n{}",
             "0".repeat(40),
-            self.upstream().display(),
+            crate::repo::toml_basic_string(self.upstream().to_str().unwrap()),
             pins.collect::<String>()
         )
     }

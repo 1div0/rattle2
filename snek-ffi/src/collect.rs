@@ -26,6 +26,12 @@ pub fn collect(source: &mir2rs::Library, caller: crate::Caller) -> Result<(Api, 
         // Rust's type may have more, as `mir2rs` derives them where it can.
         let shape = source.interface.types.get(&it.path);
         let has = |name: &str| shape.is_some_and(|it| it.implements.iter().any(|own| own == name));
+        // JNI can call Rattle's own derives even when mir2rs cannot inspect the
+        // private type of a field. Only request hashes that actually exist there.
+        if caller == crate::Caller::Kotlin && it.is_copy && matches!(&*it.kind, Kind::Opaque(_)) {
+            it.is_eq = has("PartialEq") && has("Eq");
+            it.is_hash = it.is_eq && has("Hash");
+        }
         if let Kind::Value(value) = Rc::make_mut(&mut it.kind) {
             value.traits.clone &= has("Clone");
             value.traits.debug &= has("Debug");
@@ -60,6 +66,8 @@ pub(crate) fn check_opaque(api: &Api) -> Result<()> {
 /// name for aren't here, nor is what the glue adds.
 #[derive(Clone, Debug, Default)]
 pub struct Sources {
+    /// Reader poll method and the method returning queued wake tokens.
+    pub poll: Option<[String; 2]>,
     pub types: HashMap<Vec<String>, String>,
     pub functions: HashMap<Vec<String>, String>,
     /// The types that are `Copy`.
@@ -92,6 +100,7 @@ fn sources(name: &str, made: &api::Api) -> Sources {
     });
     let functions = functions.collect();
     Sources {
+        poll: None,
         types,
         functions,
         copies,

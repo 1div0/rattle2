@@ -4,6 +4,8 @@
 # Tests this executable of `snek` in a repository that has none of our scripts, just a snek.toml and crates. On any host it gets
 # the MIR of `spike` and translates that. Where `snek` proves, it also proves a crate there without Nix, `bwrap` or LLVM, and checks
 # that an edit of what is bundled reaches the keys of the proof. Elsewhere it checks that `snek` refuses to prove.
+#
+# SNEK_STANDALONE_PROVE=0 leaves out the proofs, for a host with too little memory for them.
 set -euo pipefail
 
 work=$(mktemp -d)
@@ -77,6 +79,15 @@ if ! "$snek" toolchain --can-prove; then
 	echo "snek works in another repository, and proves nothing on this host"
 	exit
 fi
+
+case ${SNEK_STANDALONE_PROVE:-1} in
+0)
+	echo "snek works in another repository, and SNEK_STANDALONE_PROVE=0 left out the proofs"
+	exit
+	;;
+1) ;;
+*) fail "SNEK_STANDALONE_PROVE is 0 or 1" ;;
+esac
 
 # shellcheck source=snek/tests/without-nix.sh
 source "$ours/snek/tests/without-nix.sh"

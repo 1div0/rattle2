@@ -25,11 +25,12 @@ Paths are those of rust2's [`4c9ccf9e`](https://github.com/kixel-ai/rust2/tree/4
 |---|---|
 | `ffi/ir`, `ffi/cli`, `ffi/c`, `ffi/cpp`, `ffi/std` | Ported to [`snek-ffi`](/snek-ffi) and [`ffi_runtime`](/rattle/ffi_runtime) |
 | `ffi/py` | Ported, as [`snek-ffi/src/python.rs`](/snek-ffi/src/python.rs) and [`cpython_glue`](/rattle/cpython_glue/src/lib.rt) |
-| `ffi/kt` | Ported by [Kotlin](/quest/m13/ffi-python-and-kotlin.md) |
+| `ffi/kt` | Ported to [Kotlin and JNI](/docs/snek-ffi.md#kotlinjvm-and-android) |
 | `ffi/go`, `ffi/runtime/go` | Ported to [`go.rs`](/snek-ffi/src/go.rs), for what `moq_wire` and `slab` have |
 | `ffi/swift` | Ported to [`swift.rs`](/snek-ffi/src/swift.rs) for `moq_wire` and `slab`. Dart and C# (deleted from rust2 on 2026-12-11) are dropped unless requested |
 | `ffi/node`, and React Native, deleted that day too | Ported to [`native.rs`](/snek-ffi/src/native.rs), as [one addon in Rattle](/docs/snek-ffi.md#node-and-react-native) for both |
-| `ffi/release`, `ffi/pack` | Ported by [the packager](/quest/m13/ffi-release.md) |
+| `ffi/release`, `ffi/pack` | Planned for [the packager](/quest/m13/ffi-release.md) (and published by [`snek ffi publish`](/quest/m20/snek-ffi-publish.md)) |
+| `release/` (`rust2-release`) | Planned for [m20](/quest/m20/README.md): lean core (`plan`, `bump`, `publish`, cached `cargo-semver-checks`, `policy` ceilings) moves to `snek-release`; GitHub PR bot (`run`/`verify`) dropped for now |
 | `bench/ffi`, `ffi/tests`, `ffi/fixtures` | Each language's quest takes the tests and measurements that apply to a Rattle crate |
 | `nightly/extract` | Dropped. Rattle's interface (`.rpkg.zst`) replaces it |
 | `nightly/ts` | Dropped for [`mir2wasmgc`](/quest/m14/README.md) |
@@ -43,5 +44,6 @@ Decided 2026-12-24: ✅ LLVM builds every native binding, with the runtime and t
 Decided 2026-12-24: ✅ Go stays on cgo for now (rejected: translating MIR to plain Go).
 Decided 2026-12-23: ✅ drop `driver/pub`, `driver/lean`, `bench/build`, `bench/generation`, `sh/` and the pure-Go translator without a port (rejected: porting any of them).
 Decided 2026-12-23: ✅ narrow `snek ffi` to the 8 languages `moq` ships, dropping Dart and C# unless requested (rejected: restoring Dart and C# from rust2 history).
+Decided 2026-12-27: ✅ port the lean core of `rust2-release` (`plan`, `bump`, `publish`) into `snek` under [m20](/quest/m20/README.md) and drop its PR bot for now (rejected: leaving `rust2-release` unowned or porting `run`/`verify`).
 
-**No decision covers these**, and they have nothing to do with Rattle: `vango/`, `release/` (`rust2-release`), `cancel/`, `step/`, `xtask/`, `nix/`, `site/`, `bench/lint`, and `cancel`, `lite`, `vango` and `vm` below `nightly/driver/`. rust2's own rule is that each project moves out once it earns a repository. [The last quest](/quest/m14/delete-rust2.md) lists those that still have users.
+**No decision covers these**, and they have nothing to do with Rattle: `vango/`, `cancel/`, `step/`, `xtask/`, `nix/`, `site/`, `bench/lint`, and `cancel`, `lite`, `vango` and `vm` below `nightly/driver/`. rust2's own rule is that each project moves out once it earns a repository. [The last quest](/quest/m14/delete-rust2.md) lists those that still have users.

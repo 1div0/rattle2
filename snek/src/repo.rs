@@ -117,7 +117,7 @@ pub fn output(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8(done.stdout)?)
 }
 
-fn toml_basic_string(value: &str) -> String {
+pub(crate) fn toml_basic_string(value: &str) -> String {
     let mut escaped = String::from('"');
     for character in value.chars() {
         match character {
@@ -141,6 +141,15 @@ fn toml_basic_string(value: &str) -> String {
     }
     escaped.push('"');
     escaped
+}
+
+/// Match the native relative path to its slash-separated name in the manifest.
+pub fn manifest_folder<'a>(manifest: &'a Manifest, inside: &'a Path) -> Option<&'a str> {
+    #[cfg(windows)]
+    if inside.to_str()?.contains('\\') {
+        return manifest.crates().find(|it| Path::new(it) == inside);
+    }
+    inside.to_str().filter(|it| manifest.has(it))
 }
 
 impl Repo {
@@ -274,6 +283,9 @@ impl Repo {
         let shown = shown
             .to_str()
             .with_context(|| format!("{} isn't UTF-8", folder.display()))?;
+        // Manifest and bundle names always use forward slashes.
+        #[cfg(windows)]
+        let shown = &*shown.replace('\\', "/");
         if let Some(brought) = self.brought(shown) {
             let (mut files, mut sources) = (BTreeMap::new(), BTreeMap::new());
             for (path, bytes) in brought {
@@ -501,7 +513,9 @@ impl Tree {
         fs::create_dir_all(&place)?;
         let folder = tempfile::Builder::new().prefix("base-").tempdir_in(place)?;
         let archive = folder.path().join("tree.tar");
+        // Git for Windows does not accept verbatim absolute paths.
         let to = archive
+            .strip_prefix(&repo.root)?
             .to_str()
             .context("the checkout's folder isn't UTF-8")?;
         git(&["archive", "--output", to, &commit])?;

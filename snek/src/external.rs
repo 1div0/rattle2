@@ -17,7 +17,7 @@ use snek::Digest;
 use snek::manifest::{self, External, Manifest, Outside, name_of, outside_folder};
 use snek::plan::Crate;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -132,7 +132,7 @@ fn blob_of(bytes: &[u8]) -> String {
 /// Gets all files of the commit into this folder, which is there whole or not at all.
 fn fetch(folder: &Path, from: &External, config: &[String]) -> Result<()> {
     fs::create_dir_all(folder.parent().context("it is in the cache")?)?;
-    let lock = File::create(folder.with_extension("lock"))?;
+    let lock = crate::store::open_lock(folder.with_extension("lock"))?;
     lock.lock()?;
     if folder.exists() {
         return Ok(());

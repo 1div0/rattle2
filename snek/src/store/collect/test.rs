@@ -196,6 +196,31 @@ fn what_was_used_longest_ago_goes_first_when_it_is_too_large() {
 }
 
 #[test]
+fn collection_respects_the_lease_until_drop() {
+    let root = TempDir::new().unwrap();
+    let (key, outputs) = keep(&open(&root, 0), "step", &["one"]);
+    let run = open(&root, 1);
+    let scratch = run.scratch().to_owned();
+    let lease = scratch.with_extension("lock");
+    assert!(lease.exists());
+    assert_eq!(run.look(key, Trust::Bytes), Found::Whole(outputs.clone()));
+    let digest = outputs["/one"];
+    let path = run.file(digest).unwrap();
+    let lock = root.path().join(UNPACKING).join(digest.to_string());
+    let done = std::thread::scope(|scope| scope.spawn(|| tidy(&root, NOTHING, 2)).join().unwrap());
+    assert_eq!((done.entries, done.objects, done.copies), (0, 0, 0));
+    assert!(lock.exists());
+    assert_eq!(fs::read(path).unwrap(), b"one");
+    drop(run);
+    assert!(!lease.exists() && !scratch.exists());
+    let next = open(&root, 3);
+    let done = tidy(&root, NOTHING, 3);
+    assert_eq!((done.entries, done.objects, done.copies), (1, 1, 1));
+    assert!(!lock.exists());
+    assert_eq!(next.look(key, Trust::Bytes), Found::Nothing);
+}
+
+#[test]
 fn a_live_run_keeps_what_it_looked_up_and_what_it_made() {
     let root = TempDir::new().unwrap();
     let (key, outputs) = keep(&open(&root, 0), "looked up", &["one", "two"]);
@@ -425,14 +450,16 @@ fn it_deletes_nothing_if_it_cannot_tell_what_a_run_uses() {
     let root = TempDir::new().unwrap();
     keep(&open(&root, 0), "a", &["a"]);
     // One of an older snek has no pins.
-    let run = open(&root, 0);
-    let pins = run.scratch.path().join(PINS);
+    let folder = root.path().join("runs/older");
+    fs::create_dir(&folder).unwrap();
+    let run = fs::File::create_new(folder.with_extension("lock")).unwrap();
+    run.lock().unwrap();
+    let pins = folder.join(PINS);
     let error = |root: &TempDir| {
         let error = collect(root.path(), NOTHING, day(1), false).unwrap_err();
         assert_eq!(count(root), (1, 1));
         format!("{error:#}")
     };
-    fs::remove_file(&pins).unwrap();
     assert!(error(&root).contains("older snek"));
     fs::write(&pins, "0123").unwrap();
     assert!(error(&root).contains("cut off"));
@@ -529,7 +556,12 @@ fn a_damaged_entry_holds_no_object() {
     let (key, _) = keep(&open(&root, 0), "a", &["a"]);
     let path = root.path().join("steps").join(key.to_string());
     fs::write(&path, "junk").unwrap();
-    fs::File::open(&path).unwrap().set_modified(day(0)).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(day(0))
+        .unwrap();
     let done = tidy(&root, days(1), 1);
     assert_eq!((done.entries, done.objects), (0, 1));
     assert!(matches!(

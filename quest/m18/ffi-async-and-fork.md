@@ -22,10 +22,6 @@ Decided 2026-12-25: ✅ extend `snek ffi` with async task/cancellation and fork 
   - Exercise concurrent completion-vs-cancellation races, dispatcher teardown, and Python `fork` tests under ASan and TSan across C, C++, Python, Go, Kotlin, Swift, Node, and React Native.
   - Verify callback-once delivery, zero leaks on concurrent cancel-vs-complete under ASan/TSan, and post-`fork` `RuntimeError` + clean child exit directly in the language test suites (alongside Rattle's proof of the task state machine).
 
-## Required
-
-- [Python and Kotlin by snek ffi](/quest/m13/ffi-python-and-kotlin.md) - provides the Python and Kotlin generators to extend with async/fork
-
 ## Related
 
 - [Node and React Native](/docs/snek-ffi.md#node-and-react-native) - has the generators to extend with async/Promise

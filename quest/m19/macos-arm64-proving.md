@@ -29,10 +29,6 @@ Implementation steps:
     2. **Cross-OS/arch byte-parity:** verify `snek prove --check` produces byte-identical `.rpkg` JSON, `cases.txt`, `lines`, and `mir/sources.sha256` across `aarch64-darwin` (`mini`), `aarch64-linux` (`azure-arm`), and `x86_64-linux` (`azure-x64`).
     3. Verify standalone `snek` proves a sample crate on `mini` outside `nix develop` with zero Nix, zero `bwrap`, and zero `opt`/`llc` on `PATH`, and run full `just ci` on `mini` (verifying `[tests.prove]` actually proves) and `azure-arm`.
 
-## Waiting
-
-- kixel-ai/rattle: [kixel-ai/rattle#7](https://github.com/kixel-ai/rattle/issues/7) (Mach-O `LC_UUID` build-id in `antt-elab` and `aarch64-apple-darwin` in `bootstrap/build-static.sh`) merged on `kixel-ai/rattle` `main` (verify via `gh issue view 7 -R kixel-ai/rattle`)
-
 ## Related
 
 - [Release `snek-v0.3.0` with macOS proving and universal LLVM backend fallback](/quest/m19/release-snek-v0-3-0.md)

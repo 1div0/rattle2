@@ -92,11 +92,13 @@ fn is_whole(root: &Path, key: Digest, outputs: &Outputs) -> bool {
     open(root).look(key, Trust::Bytes) == Found::Whole(outputs.clone())
 }
 
+#[cfg(unix)]
 fn is_seen(root: &Path, key: Digest, outputs: &Outputs) -> bool {
     open(root).look(key, Trust::Stamps) == Found::Whole(outputs.clone())
 }
 
 /// Changes one byte in the file's place, as `rattle/test.sh` does, and leaves its size and `mtime`.
+#[cfg(unix)]
 fn flip(path: &Path, at: usize) {
     use std::io::{Seek, SeekFrom};
     let was = fs::metadata(path).unwrap().modified().unwrap();
@@ -111,6 +113,7 @@ fn flip(path: &Path, at: usize) {
     file.set_modified(was).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_look_by_stamps_sees_all_that_was_written_to() {
     let root = TempDir::new().unwrap();
@@ -138,6 +141,7 @@ fn a_look_by_stamps_sees_all_that_was_written_to() {
 }
 
 /// What the stamps can't see, and that nothing which builds on the bytes goes by them.
+#[cfg(unix)]
 #[test]
 fn a_run_reads_what_a_look_believes() {
     let root = TempDir::new().unwrap();
@@ -163,6 +167,7 @@ fn a_run_reads_what_a_look_believes() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn an_object_that_a_look_read_is_read_once() {
     let root = TempDir::new().unwrap();
@@ -269,10 +274,8 @@ fn runs_link_to_one_copy() {
     assert_eq!(fs::read(second.file(digest).unwrap()).unwrap(), b"one");
 }
 
-#[cfg(unix)]
 #[test]
 fn of_runs_that_want_the_same_at_once_only_one_unpacks_it() {
-    use std::os::unix::fs::MetadataExt;
     let root = TempDir::new().unwrap();
     let text = "x".repeat(1 << 20);
     kept(root.path(), &[&text]);
@@ -280,6 +283,7 @@ fn of_runs_that_want_the_same_at_once_only_one_unpacks_it() {
     let copy = root.path().join(UNPACKED).join(digest.to_string());
     for _ in 0..20 {
         let start = Barrier::new(8);
+        let unpacked = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..8 {
                 scope.spawn(|| {
@@ -287,11 +291,19 @@ fn of_runs_that_want_the_same_at_once_only_one_unpacks_it() {
                     start.wait();
                     let file = store.file(digest).unwrap();
                     assert_eq!(Digest::of(&fs::read(&file).unwrap()), digest);
-                    let inode = |it: &Path| fs::metadata(it).unwrap().ino();
-                    assert_eq!(inode(&file), inode(&copy));
+                    if store.has_grown() {
+                        unpacked.fetch_add(1, Ordering::Relaxed);
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        let inode = |it: &Path| fs::metadata(it).unwrap().ino();
+                        assert_eq!(inode(&file), inode(&copy));
+                    }
                 });
             }
         });
+        assert_eq!(unpacked.into_inner(), 1);
         fs::remove_file(&copy).unwrap();
     }
     assert_eq!(fs::read_dir(root.path().join("runs")).unwrap().count(), 0);
@@ -411,7 +423,7 @@ fn only_the_folder_of_a_killed_run_is_swept() {
     let runs = root.path().join("runs");
     fs::create_dir(runs.join("dead")).unwrap();
     fs::write(
-        runs.join("dead.lock"),
+        runs.join("legacy.lock"),
         runs.join("dead").as_os_str().as_encoded_bytes(),
     )
     .unwrap();
@@ -455,4 +467,24 @@ fn lazy_bytes_are_written_when_something_asks() {
         // Each crate reads those below it again.
         assert_eq!(store.add_lazy(b"a source".to_vec()), digest);
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn an_open_target_only_counts_if_the_bytes_match() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = TempDir::new().unwrap();
+    let store = open(root.path());
+    let path = store.entry(Digest::of(b"key"));
+    store.seal(&path, "first").unwrap();
+    // Permit reads and writes but deny replacement (no FILE_SHARE_DELETE).
+    let _reader = File::options()
+        .read(true)
+        .share_mode(3)
+        .open(&path)
+        .unwrap();
+    store.seal(&path, "first").unwrap();
+    assert!(store.seal(&path, "other").is_err());
+    assert_eq!(unsealed(&fs::read(path).unwrap()).unwrap(), "first");
 }

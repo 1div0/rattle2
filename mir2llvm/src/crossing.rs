@@ -3,6 +3,8 @@
 //! Between our own functions a value goes as `form.rs` says, and C has the ways of `abi.rs`. Where those differ, a value goes
 //! through memory, which LLVM then removes.
 
+mod jni;
+
 use crate::abi::{self, Convention, Part, Value, Way};
 use crate::code::{Code, Kind, POINTER, Scalar, U64};
 use crate::emit::Emitter;
@@ -73,15 +75,7 @@ impl<'t> Emitter<'t> {
                 self.check_address(ty, it, false)?;
             }
         }
-        if lent.iter().any(Option::is_some) {
-            Self::check_leaves_nothing(source)?;
-        }
-        // Of a slice that C gives, what matters is where its elements are.
-        let given = match self.maybe_slice(result) {
-            Some(_) => option_of(&source.result).unwrap_or(&source.result),
-            None => &source.result,
-        };
-        self.check_address(result, given, false)?;
+        self.check_crossing_result(source, result, lent.iter().any(Option::is_some))?;
         let mut crossings = Vec::new();
         for ((&ty, lent), target) in parameters.iter().zip(lent).zip(targets) {
             crossings.push(match lent {
@@ -360,6 +354,23 @@ impl<'t> Emitter<'t> {
         // LLVM turns the bytes of an address that leaves as a number into a `ptrtoint`, and those of one that enters into an `inttoptr`,
         // so ours may still follow it once C gives it back.
         Ok(())
+    }
+
+    fn check_crossing_result(
+        &mut self,
+        source: &Signature,
+        result: Id,
+        has_lent: bool,
+    ) -> Result<()> {
+        if has_lent {
+            Self::check_leaves_nothing(source)?;
+        }
+        // Of a slice that the caller gives, what matters is where its elements are.
+        let given = match self.maybe_slice(result) {
+            Some(_) => option_of(&source.result).unwrap_or(&source.result),
+            None => &source.result,
+        };
+        self.check_address(result, given, false)
     }
 
     /// Refuses a result that may have the lifetime of a copy. A parameter without a name for its lifetime leaves it nowhere else.
@@ -826,6 +837,9 @@ impl<'t> Emitter<'t> {
         let MonoSignature { parameters, result } = own;
         let source = self.unit.exports.signature(path);
         let source = source.ok_or("its interface lacks it")?;
+        if self.unit.exports.binding.is_some_and(|binding| binding.jni) {
+            return self.jni_export(symbol, id, source, &parameters, result);
+        }
         let boundary = self.boundary(source, &parameters, result, 0, false)?;
         let signature = self.signature(&parameters, result)?;
         let name = self.function(id);
@@ -979,6 +993,9 @@ impl<'t> Emitter<'t> {
     ) -> Result<Code<'t>> {
         let source = self.unit.exports.import(path);
         let source = source.ok_or("its interface lacks it")?;
+        if self.unit.exports.binding.is_some_and(|binding| binding.jni) {
+            return self.jni_import(code, path, symbol, parameters, result);
+        }
         // C's function is one of its arguments, and doesn't get itself.
         let is_called = symbol == CALLED;
         if is_called {
