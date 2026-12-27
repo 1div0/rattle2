@@ -215,32 +215,58 @@ typedef struct boundary_Vec_Wide_ref {
 	uint64_t epoch;
 } boundary_Vec_Wide_ref;
 
-typedef enum boundary_Refused {
+typedef int32_t boundary_Signal_tag;
+enum {
+	BOUNDARY_SIGNAL_IDLE = 0,
+	BOUNDARY_SIGNAL_LEVEL = 1,
+	BOUNDARY_SIGNAL_SPAN = 2,
+	BOUNDARY_SIGNAL_AT = 3,
+	BOUNDARY_SIGNAL_NEAR = 4,
+	BOUNDARY_SIGNAL_WIDE = 5,
+};
+
+typedef int32_t boundary_Refused;
+enum {
 	BOUNDARY_REFUSED_SHORT = 3,
 	BOUNDARY_REFUSED_UNKNOWN = 7,
-} boundary_Refused;
+};
 
-typedef enum boundary_Fault {
+typedef int32_t boundary_Only_tag;
+enum {
+	BOUNDARY_ONLY_PAIR = 0,
+};
+
+typedef int32_t boundary_Fault;
+enum {
 	BOUNDARY_FAULT_UNPAID = 2,
 	BOUNDARY_FAULT_HEAVY = 5,
-} boundary_Fault;
+};
 
-typedef enum boundary_Event_Kind {
+typedef int32_t boundary_NoCode_tag;
+enum {
+	BOUNDARY_NOCODE_LENGTH = 0,
+	BOUNDARY_NOCODE_ORDER = 1,
+};
+
+typedef int32_t boundary_Event_Kind;
+enum {
 	BOUNDARY_EVENT_KIND_CLOSED = 0,
 	BOUNDARY_EVENT_KIND_DATA = 1,
 	BOUNDARY_EVENT_KIND_NOTED = 2,
-} boundary_Event_Kind;
+};
 
-typedef enum boundary_Slip_Kind {
+typedef int32_t boundary_Slip_Kind;
+enum {
 	BOUNDARY_SLIP_KIND_BLANK = 0,
 	BOUNDARY_SLIP_KIND_WRITTEN = 1,
-} boundary_Slip_Kind;
+};
 
-typedef enum boundary_Kind_Kind {
+typedef int32_t boundary_Kind_Kind;
+enum {
 	BOUNDARY_KIND_KIND_PLAIN = 0,
 	BOUNDARY_KIND_KIND_TAGGED = 1,
 	BOUNDARY_KIND_KIND_LEVELS = 2,
-} boundary_Kind_Kind;
+};
 
 typedef struct boundary_array_u16_3 {
 	uint16_t items[3];
@@ -304,15 +330,6 @@ typedef struct boundary_Signal_Near {
 typedef struct boundary_Signal_Wide {
 	snek_u128 _0;
 } boundary_Signal_Wide;
-
-typedef enum boundary_Signal_tag {
-	BOUNDARY_SIGNAL_IDLE = 0,
-	BOUNDARY_SIGNAL_LEVEL = 1,
-	BOUNDARY_SIGNAL_SPAN = 2,
-	BOUNDARY_SIGNAL_AT = 3,
-	BOUNDARY_SIGNAL_NEAR = 4,
-	BOUNDARY_SIGNAL_WIDE = 5,
-} boundary_Signal_tag;
 
 typedef struct boundary_Signal {
 	boundary_Signal_tag tag;
@@ -434,10 +451,6 @@ typedef struct boundary_Only_Pair {
 	uint32_t _1;
 } boundary_Only_Pair;
 
-typedef enum boundary_Only_tag {
-	BOUNDARY_ONLY_PAIR = 0,
-} boundary_Only_tag;
-
 typedef struct boundary_Only {
 	boundary_Only_tag tag;
 	union {
@@ -453,11 +466,6 @@ typedef struct boundary_NoCode_Order {
 	uint8_t low;
 	uint8_t high;
 } boundary_NoCode_Order;
-
-typedef enum boundary_NoCode_tag {
-	BOUNDARY_NOCODE_LENGTH = 0,
-	BOUNDARY_NOCODE_ORDER = 1,
-} boundary_NoCode_tag;
 
 typedef struct boundary_NoCode {
 	boundary_NoCode_tag tag;

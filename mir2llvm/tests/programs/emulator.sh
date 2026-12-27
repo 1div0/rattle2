@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# emulator.sh FOLDER: starts an Android of its own whose pages have 16 KiB, without a window, and gives it this folder to do its run.sh.
-# Nothing stays of it. ANDROID_HOME is what `nix develop .#android` has.
+# emulator.sh FOLDER | PROGRAM ARGUMENT...
+#
+# Starts an Android of its own whose pages have 16 KiB, without a window, and gives it this folder to do its run.sh. Or it runs a program
+# of this host, with how to call `adb` for that Android as its first argument. Nothing stays of it. ANDROID_HOME is what `nix develop .#android` has.
 set -euo pipefail
 
 work=$(mktemp -d)
@@ -14,7 +16,8 @@ stop() {
 adb=$ANDROID_HOME/platform-tools/adb
 trap stop EXIT
 
-image=$(cd "$ANDROID_HOME" && echo system-images/*/*/*/)
+# A shell with several platforms has one of each.
+image=$(cd "$ANDROID_HOME" && printf '%s\n' system-images/*/*/*/ | head -1)
 arch=$(basename "$image")
 cpu=arm64
 [ "$arch" = x86_64 ] && cpu=x86_64
@@ -48,6 +51,10 @@ page=$(on shell getconf PAGE_SIZE | tr -d '\r')
 [ "$page" = 16384 ] || {
 	echo "its pages have $page bytes, and not 16384"
 	exit 1
+}
+[ -d "$1" ] || {
+	"$1" "$adb -s emulator-$port" "${@:2}"
+	exit
 }
 on push "$1/." "$there" >/dev/null
 on shell "cd $there && chmod +x ./* && sh ./run.sh"

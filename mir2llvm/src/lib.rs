@@ -34,6 +34,7 @@ mod form;
 pub mod hosted;
 mod intrinsic;
 pub mod library;
+pub mod node;
 mod once;
 pub mod python;
 mod shim;

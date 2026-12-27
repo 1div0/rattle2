@@ -1,0 +1,55 @@
+//! What JavaScript gets as an exception.
+
+use ffi_runtime::gate::Status;
+use crate::raw::{self, Env, Js, Raised};
+
+/// The value `at` is of another kind than it has to be.
+#[cold]
+pub fn unexpected(env: &Env<'_>, at: &str, expected: &str, js: &Js) -> Raised {
+    let kind = match raw::kind(env, js) {
+        raw::UNDEFINED => "undefined",
+        raw::NULL => "null",
+        raw::BOOLEAN => "a boolean",
+        raw::NUMBER => "a number",
+        raw::STRING => "a string",
+        raw::SYMBOL => "a symbol",
+        raw::FUNCTION => "a function",
+        raw::EXTERNAL => "another handle",
+        raw::BIGINT => "a bigint",
+        _ => "another object",
+    };
+    raw::throw(env, raw::TYPE_ERROR, format!("{at} must be {expected}, not {kind}").as_bytes())
+}
+
+/// The value `at` is one that the type lacks.
+#[cold]
+pub fn unfit(env: &Env<'_>, at: &str, kind: &str) -> Raised {
+    raw::throw(env, raw::RANGE_ERROR, format!("{at} is no {kind}").as_bytes())
+}
+
+/// The value `at` has bytes that aren't text.
+#[cold]
+pub fn garbled(env: &Env<'_>, at: &str) -> Raised {
+    raw::throw(env, raw::TYPE_ERROR, format!("{at} is no UTF-8").as_bytes())
+}
+
+/// Rust's borrow checker would refuse the call, which did nothing.
+#[cold]
+pub fn refused(env: &Env<'_>, at: &str, why: Status) -> Raised {
+    let why = match why {
+        Status::Moved => "is a moved handle, which has no value now",
+        Status::Exclusive => "is a handle in use, and the call needs it alone",
+        Status::Borrowed => "is a handle that is borrowed",
+        Status::Outlived => "is an expired borrow, as what lent it changed or went away since",
+    };
+    raw::throw(env, raw::TYPE_ERROR, format!("{at} {why}").as_bytes())
+}
+
+/// What a use of a handle gives, or the exception for it.
+#[inline]
+pub fn checked<T>(env: &Env<'_>, at: &str, begun: Result<T, Status>) -> Result<T, Raised> {
+    match begun {
+        Ok(it) => Ok(it),
+        Err(why) => Err(refused(env, at, why)),
+    }
+}

@@ -19,6 +19,7 @@ shell = [
   "flake.nix",
   "nix/shells/default.nix",
   "nix/fmt.nix",
+  "nix/hermes.nix",
   "nix/pythons.nix",
   "nix/rattle-root.nix",
   "nix/shells/android.nix",
@@ -58,6 +59,7 @@ inputs = [
   "record/marks/Cargo.toml",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek/**",
 ]
 run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-ffi --example replay --example bind"
@@ -235,6 +237,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -307,6 +311,7 @@ paths = [
   "record/**",
   "rust-toolchain.toml",
   "snek-ffi/*/Cargo.toml",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -320,6 +325,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret/**",
   "rattle/lines/**",
@@ -333,7 +340,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
@@ -395,6 +402,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -464,6 +473,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -540,6 +551,8 @@ paths = [
   "rattle/moq_wire/mir/**",
   "rattle/moq_wire/snek.toml",
   "rattle/moq_wire/src/calls.rt",
+  "rattle/slab_node/mir/**",
+  "rattle/slab_node/snek.toml",
   "rattle/spike/lines.sha256",
   "rattle/spike/mir/**",
   "rattle/spike/snek.toml",
@@ -625,16 +638,18 @@ paths = [
   "rattle/*/mir/**",
   "rattle/*/src/**",
   "rattle/*_c/**",
+  "rattle/*_node/**",
   "rattle/*_py/**",
   "rattle/*_pyraw/**",
   "rattle/*_raw/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "stand-ins/**",
 ]
 after = ["mir"]
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ffi'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi'
 
 # Every C function of four crates, called from C, C++ and Go, with AddressSanitizer. LLVM makes the libraries of proven MIR.
 [tests.snek-ffi-c]
@@ -673,6 +688,7 @@ paths = [
   "rattle/snek_standing/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -684,6 +700,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -746,6 +764,7 @@ paths = [
   "rattle/snek_standing/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -757,6 +776,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -817,6 +838,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -851,7 +874,7 @@ paths = [
   "mir2rs/**",
   "mir2rs-rt/**",
   "mir2wasmgc/**",
-  "snek-ffi/**",
+  "snek-ts/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/boundary/mir/**",
@@ -977,6 +1000,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -1037,6 +1062,7 @@ paths = [
   "rattle/waits/mir/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "nix/rattle-root.nix",
   "nix/pythons.nix",
   "snek.toml",
@@ -1051,6 +1077,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",
@@ -1068,6 +1096,77 @@ run = '''
 export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
 snek-ffi/python/test.sh
+'''
+
+# The same calls from Node, Bun, Deno, and Hermes with the module for React Native, which no device runs here: `just snek-ffi-app` does.
+[tests.snek-ffi-javascript]
+tier = "gate"
+paths = [
+  "nix/shells/llvm.nix",
+  "*/Cargo.toml",
+  "Cargo.*",
+  "flake.lock",
+  "generated/*/Cargo.toml",
+  "generated/build.rs",
+  "generated/lib.rs",
+  "generated/moq_wire/**",
+  "generated/slab/**",
+  "mir2llvm/**",
+  "mir2wasmgc/**",
+  "mir2rs/**",
+  "mir2rs-rt/**",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "rattle/**/snek.toml",
+  "rattle/**/src/lib.rt",
+  "rattle/*_node/**",
+  "rattle/*_node_raw/**",
+  "rattle/moq_wire/mir/**",
+  "rattle/slab/mir/**",
+  "rattle/sandbox.sh",
+  "rattle/sha256/**",
+  "rattle/snek.sh",
+  "rattle/snek_builds/**",
+  "rattle/snek_key/**",
+  "rattle/snek_ledger/**",
+  "rattle/snek_plan/**",
+  "rattle/snek_runner/**",
+  "rattle/snek_schedule/**",
+  "rattle/snek_standing/**",
+  "rust-toolchain.toml",
+  "snek-ffi/**",
+  "snek-ts/**",
+  "nix/rattle-root.nix",
+  "nix/hermes.nix",
+  "snek.toml",
+  "snek/**",
+  "stand-ins/**",
+  # What is bundled in `snek`.
+  "rattle/corpus/join/**",
+  "rattle/ffi_free/**",
+  "rattle/ffi_parked/**",
+  "rattle/ffi_runtime/**",
+  "rattle/cpython/**",
+  "rattle/cpython_glue/**",
+  "rattle/cpython_raw/**",
+  "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
+  "rattle/history/**",
+  "rattle/interpret.sh",
+  "rattle/interpret/**",
+  "rattle/lines/**",
+  "rattle/mirtext/**",
+  "rattle/print.sh",
+  "rattle/record/**",
+  "rattle/steps.py",
+  "flake.nix",
+  "nix/shells/default.nix",
+]
+after = ["snek", "mir"]
+run = '''
+export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+snek-ffi/javascript/test.sh
 '''
 
 # moq-lite's messages, the frame cache, and what `moq_auth` and `moq_mux_core` export, from TypeScript and Python.
@@ -1112,6 +1211,7 @@ paths = [
   "record/**",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-ts/**",
   "snek.toml",
   "snek/**",
   # What is bundled in `snek`.
@@ -1135,6 +1235,8 @@ paths = [
   "rattle/cpython_glue/**",
   "rattle/cpython_raw/**",
   "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
   "rattle/history/**",
   "rattle/interpret.sh",
   "rattle/interpret/**",

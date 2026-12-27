@@ -1,0 +1,50 @@
+//! What a handle has that borrows, and the uses of what it lent.
+
+use ffi_runtime::call::{Text, Words};
+use ffi_runtime::cross::{Borrow, Loan, Reading, Writing};
+use ffi_runtime::gate::Status;
+use std::sync::Mutex;
+
+/// A borrow, which each use copies. The runtime knows by itself whether what lent it is still as it was.
+pub struct Lent<B> {
+    borrow: Mutex<B>,
+}
+
+impl<B: Send + Drop> Lent<B> {
+    #[inline]
+    pub fn new(borrow: B) -> Lent<B> {
+        Lent { borrow: Mutex::new(borrow) }
+    }
+
+    #[inline]
+    pub fn end(self) {
+        let Lent { borrow: _ } = self;
+    }
+}
+
+impl<U: Sync + Drop + 'static> Lent<Borrow<U>> {
+    pub fn begin(&self) -> Result<Reading<U>, Status> {
+        let mut borrow = self.borrow.lock();
+        let own = borrow.again();
+        borrow.unlock();
+        if own.is_none() { Err(Status::Outlived) } else { own.begin() }
+    }
+}
+
+impl Lent<Text> {
+    pub fn begin(&self) -> Result<Words, Status> {
+        let mut borrow = self.borrow.lock();
+        let own = borrow.again();
+        borrow.unlock();
+        if own.is_none() { Err(Status::Outlived) } else { own.begin() }
+    }
+}
+
+impl Lent<Loan> {
+    pub fn begin(&self) -> Result<Writing, Status> {
+        let mut borrow = self.borrow.lock();
+        let own = borrow.again();
+        borrow.unlock();
+        if own.is_none() { Err(Status::Outlived) } else { own.begin() }
+    }
+}
