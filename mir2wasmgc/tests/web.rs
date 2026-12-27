@@ -96,6 +96,23 @@ fn check(names: &[&str]) {
     package(sources, folder.path()).unwrap();
     if names.len() > 1 {
         compile_consumer(folder.path());
+        let description: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.path().join("index.json")).unwrap()).unwrap();
+        let memories = description["memories"].as_array().unwrap();
+        let mut found = false;
+        for memory in memories {
+            let element = &description["types"][memory["of"].as_u64().unwrap() as usize];
+            let bulk = memory["pointer"] == 2 && element == &json!({"integer": [8, false]});
+            found |= bulk;
+            for name in ["load_bytes", "store_bytes"] {
+                assert_eq!(
+                    memory[name].is_string(),
+                    bulk,
+                    "{name} for {element}: {memory}"
+                );
+            }
+        }
+        assert!(found, "missing GC byte array");
     }
     let given = json!({"folder":folder.path(),"crates":crates});
     for (engine, seen) in Engine::ALL
