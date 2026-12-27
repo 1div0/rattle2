@@ -9,13 +9,14 @@ Non-goals: deleting `mir2wasmgc` in this PR (follows in a dedicated cutover ques
 ## Plan
 
 Decided 2026-12-27 (maintainer, `/quest-plan`):
-- ✅ Spike `mir2llvm -> wasm32` (single SMT-validated LLVM backend, checked 32-bit `.strict` ops over `rattle-lower`'s `Width::Bits32` layouts + JS arena/handle wrapper) to evaluate replacing `mir2wasmgc`, while freezing new `mir2wasmgc` feature work ([`wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)) and decoupling `rs/moq-auth` Rust graduation from `js/auth` ([`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783)) (rejected: switching `snek js` directly to `mir2rs -> wasm32` with `rustc` in the web path; continuing `mir2wasmgc` feature expansion un-frozen).
+- ✅ Spike `mir2llvm -> wasm32` (evaluating convergence onto the single LLVM backend — SMT-validated by `mir2llvm-tv` on x86-64 Linux only while `wasm32` starts tested only — with checked 32-bit `.strict` ops over `rattle-lower`'s `Width::Bits32` layouts + JS arena/handle wrapper) to evaluate replacing `mir2wasmgc`, while freezing new `mir2wasmgc` feature work ([`wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)) and decoupling `rs/moq-auth` Rust graduation from `js/auth` ([`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783)) (rejected: switching `snek js` directly to `mir2rs -> wasm32` with `rustc` in the web path; continuing `mir2wasmgc` feature expansion un-frozen).
 
 Implementation & evaluation steps:
 
 - **32-bit `wasm32` target in [`mir2llvm`](/mir2llvm):**
   - Add `Target::Wasm32` (`wasm32-unknown-unknown`, 32-bit `usize`/`isize`/pointers queried from `rattle-lower`'s `Width::Bits32` `LayoutTable`, keeping existing 64-bit targets unchanged).
   - Because pinned Rattle `core`/`alloc` proofs are 64-bit only until [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) lands, lower `.strict` arithmetic and divisor/shift invariants on `Target::Wasm32` to checked ops that trap (`llvm.trap`) on overflow/out-of-range — matching `mir2rs`'s safe 32-bit rule and never emitting unchecked UB assumptions on 32-bit.
+  - Refuse 64-bit-only MIR assumptions loudly by name so `Target::Wasm32` never silently truncates or miscomputes: refuse `usize`/`isize` constants and statics that do not fit 32 bits (matching `mir2rs/src/ops.rs:387`), refuse 64-bit-only items flagged by `rattle-lower`'s `Wide::needs_64_bits`, and refuse reachable uses of `core`'s hardcoded 64-bit `usize::BITS` and 8-byte `usize::to_le_bytes` (per [`rattle/stdlib32/README.md`](/rattle/stdlib32/README.md#what-no-error-shows)).
   - Refuse unsupported web constructs loudly by name (threads, `Wait`/`Wake`, `asm fn`, Linux syscalls) while preserving full `mir2llvm` support for `HashMap`, `dyn`, function pointers, and `i128`/`u128` (no `instead.mir` replacements).
 - **Minimal `wasm32` runtime & JS arena/handle wrapper:**
   - Provide a tiny freestanding `wasm32` runtime (compact bump/arena or `dlmalloc`/walloc allocator + `abort` -> `llvm.trap`) compiled with `clang --target=wasm32-unknown-unknown` and linked with `wasm-ld --no-entry --gc-sections`, plus `wasm-opt -Oz` / `-O3` comparison.

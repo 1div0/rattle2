@@ -8,13 +8,13 @@ Once `moq-dev/moq` owns `moq_json` (plus `moq_json_doc`, `moq_json_patch`, `moq_
 
 Steps once native-Rattle `rs/moq-json` lands on `moq-dev/moq` `main`:
 
-- Verify unique regression vectors from [`parity/json`](/parity/json) are covered by `moq-dev/moq`'s permanent Rust JSON tests.
+- Verify unique regression vectors from [`parity/json`](/parity/json) are covered by `moq-dev/moq`'s permanent Rust JSON tests, and migrate or preserve any JS-only vectors/scripts used by [`just/ffi.just`](/just/ffi.just) (`ffi-js`) and `parity/js/compare.ts` in `moq-dev/moq` (updating `just/ffi.just` so `just ffi-js` never breaks on deleted `parity/json` before `js/json` lands).
 - Delete `rattle/moq_json`, `rattle/moq_json_doc`, `rattle/moq_json_patch`, `rattle/moq_json_window`, `generated/moq_json`, `json/`, `parity/json`, and `[upstream.moq.pins].json` from [`snek.toml`](/snek.toml). No remaining `rattle2` crate depends on `moq_json*`, so no new `[external.*]` entry is needed (if any `moq-dev/moq` `[external.*]` pin in root `snek.toml` is updated, advance all `moq-dev/moq` pins together to one shared landed commit SHA).
-- Remove the `json-js` recipe from [`just/parity.just`](/just/parity.just), update [`Cargo.toml`](/Cargo.toml), [`quest.toml`](/quest.toml), `mir2wasmgc` tests, and [`README.md`](/README.md), then verify `just ci` and `just drift` pass.
+- Remove the `json-js` recipe from [`just/parity.just`](/just/parity.just), update [`Cargo.toml`](/Cargo.toml), [`quest.toml`](/quest.toml), `mir2wasmgc` tests, and [`README.md`](/README.md), then verify `just ci` passes and `just drift` no longer lists `moq_json`.
 
 ## Waiting
 
-- moq-dev/moq: native-Rattle `rs/moq-json` graduation (re-filed after closed-`NOT_PLANNED` [moq-dev/moq#14293](https://github.com/moq-dev/moq/issues/14293)) lands on `moq-dev/moq` `main`. Check `moq-dev/moq` `main` for native-Rattle `rs/moq-json` and migrated `parity/json` vectors.
+- moq-dev/moq: native-Rattle `rs/moq-json` graduation (replacement Rust-only issue not filed yet — to be filed in `moq-dev/moq` once `#13783` lands, replacing closed-`NOT_PLANNED` [moq-dev/moq#14293](https://github.com/moq-dev/moq/issues/14293)) lands on `moq-dev/moq` `main`. Check `moq-dev/moq` `main` for native-Rattle `rs/moq-json` and migrated `parity/json` vectors.
 
 ## Hosts
 
