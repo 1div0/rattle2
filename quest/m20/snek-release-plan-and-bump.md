@@ -27,6 +27,5 @@ Non-goals: porting `rust2-release`'s GitHub PR-bot (`run`, `verify`, `units`, re
 
 ## Related
 
-- [Fast Rattle Interface semver diff](/quest/m20/rattle-interface-semver.md) - runs in parallel; plugs into `snek-release` next
 - [Wire Rattle input/output checks and `snek release publish`](/quest/m20/snek-release-rattle-and-publish.md) - completes the Rust+Rattle release pipeline on top of this crate
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - retires `kixel-ai/rust2/release` once this and `publish` land
