@@ -1,0 +1,401 @@
+//! MoQ over native QUIC, with both ends in the linked image and the network in memory. A nonzero status says what failed.
+
+use crate::echo::{Echo, Ours, Theirs, session, speaking};
+use kuic_connection::edge::defaults;
+use kuic_connection::types::{Address, Arrived, Ip};
+use kuic_endpoint::endpoint::{server_settings, settings};
+use kuic_endpoint::types::Ids;
+use kuic_life::Lost;
+use kuic_varint::varint::VarInt;
+use moq_quic::driver::End;
+use moq_session::edge::Found;
+use native_crypto::Identity;
+use native_kuic_provider::Keeper;
+use native_moq::host::{Did, Heard, Host, Joined, NO_PROTOCOL};
+use session_edge::Step;
+use std::collections::VecDeque;
+
+const MS: u64 = 1_000_000;
+const WALL: u64 = 1_000_000_000;
+/// How long a datagram travels.
+const TRIP: u64 = 5 * MS;
+/// More than anything takes.
+const MANY: u32 = 100_000;
+/// How many groups the client writes, and the frames in each.
+const GROUPS: u64 = 12;
+const FRAMES: u64 = 3;
+/// A code of an application, and that of a version that isn't spoken.
+const BYE: u32 = 71;
+const VERSION: u32 = 0x15;
+
+/// An endpoint that dials, and serves too if it can.
+#[total]
+pub fn host(identity: Identity, byte: u8, serves: bool, most: usize) -> Option<Host> {
+    let mut config = defaults();
+    config.datagram_receive_buffer = Some(1 << 20);
+    let mut settings = settings(Ids::Random { len: 8, shard: None });
+    if serves {
+        settings.server = Some(server_settings());
+    }
+    let keeper = Keeper::new(&[byte; 64], &[byte; 32], 64)?;
+    Host::new(identity, keeper, settings, config, most)
+}
+
+#[total]
+fn place(serves: bool) -> Address {
+    Address { ip: Ip::V4([127, 0, 0, 1]), port: if serves { 443 } else { 5555 }, scope: 0 }
+}
+
+/// The byte at a place of a frame.
+#[total]
+fn wanted(group: u64, frame: u64, at: u64) -> u8 {
+    (group.wrapping_mul(31).wrapping_add(frame.wrapping_mul(17)).wrapping_add(at.wrapping_mul(7)) % 251) as u8
+}
+
+/// One frame is longer than any packet, and one has nothing in it.
+#[total]
+fn size(frame: u64) -> u64 {
+    match frame {
+        0 => 5000,
+        1 => 0,
+        _ => 40,
+    }
+}
+
+/// Publishes `in`, and compares what comes back as `out` with it.
+#[derive(Drop)]
+struct Caller {
+    ours: Ours,
+    theirs: Option<Theirs>,
+    wrote: u64,
+    /// Which group, frame and byte comes next.
+    whole: u64,
+    frame: u64,
+    at: u64,
+    beats: u64,
+    heard: u64,
+    is_wrong: bool,
+}
+
+impl Caller {
+    #[total]
+    fn step(&mut self, session: &mut moq_session::edge::Endpoint) {
+        if self.theirs.is_none() {
+            self.theirs = Theirs::find(session, "out");
+        }
+        let Some(theirs) = &self.theirs else { return };
+        // The next one only once this came back, so that none is skipped for a newer one.
+        if self.wrote == self.whole && self.wrote < GROUPS {
+            let Some(group) = session.append(self.ours.video, self.wrote) else { return };
+            'frames: for frame in 0..FRAMES {
+                let mut bytes = Vec::new();
+                'fill: for at in 0..size(frame) {
+                    bytes.push(wanted(self.wrote, frame, at));
+                }
+                self.is_wrong = self.is_wrong || session.write(group, &bytes, 0) != Some(bytes.len());
+            }
+            self.is_wrong = self.is_wrong || !session.finish(group);
+            self.wrote = self.wrote.saturating_add(1);
+        }
+        'steps: for _ in 0..MANY {
+            match session.poll(theirs.video, 1) {
+                Step::Wait | Step::End => break,
+                Step::Group(key) => {
+                    self.is_wrong = self.is_wrong || key != self.whole;
+                    self.frame = 0;
+                    self.at = 0;
+                }
+                Step::Chunk { len: _, left } => {
+                    let Some(bytes) = session.chunk(theirs.video) else { break };
+                    'bytes: for byte in bytes.iter() {
+                        self.is_wrong = self.is_wrong || *byte != wanted(self.whole, self.frame, self.at);
+                        self.at = self.at.saturating_add(1);
+                    }
+                    if left == 0 {
+                        self.is_wrong = self.is_wrong || self.at != size(self.frame);
+                        self.frame = self.frame.saturating_add(1);
+                        self.at = 0;
+                    }
+                }
+                Step::Finished(key) => {
+                    self.is_wrong = self.is_wrong || key != self.whole || self.frame != FRAMES;
+                    self.whole = self.whole.saturating_add(1);
+                }
+                Step::Cut(_) | Step::Lost => self.is_wrong = true,
+            }
+        }
+        // Nobody has to get the first ones, as the server only passes them on once the client heard what they are.
+        if session.datagrams_info(theirs.hears).is_some() && self.beats < 50 && self.wrote == GROUPS {
+            session.write_datagram(self.ours.beat, self.beats, &[wanted(self.beats, 9, 9); 100]);
+            self.beats = self.beats.saturating_add(1);
+        }
+        'beats: for _ in 0..MANY {
+            let Found::Datagram { time, len } = session.poll_datagram(theirs.beat, 2) else { break };
+            let Some(bytes) = session.datagram_bytes(theirs.beat) else { break };
+            self.is_wrong = self.is_wrong || len != 100 || bytes != &[wanted(time, 9, 9); 100];
+            self.heard = self.heard.saturating_add(1);
+        }
+    }
+}
+
+/// Both endpoints, and the datagrams on their way with when they arrive.
+struct Net {
+    client: Host,
+    server: Host,
+    flights: VecDeque<(u64, bool, Vec<u8>)>,
+    now: u64,
+    /// The server's connection.
+    guest: Option<u64>,
+    /// The fault of QUIC's or of TLS that it found in its client, before or after it took it for a connection.
+    refused: Option<u64>,
+    caller: Option<Caller>,
+    echo: Option<Echo>,
+    /// Why each side's was over, and how many are gone.
+    overs: [Option<End>; 2],
+    gone: u32,
+}
+
+impl Net {
+    /// Has a side do all that it can.
+    #[total]
+    fn drive(&mut self, serves: bool) {
+        let mut out = Vec::new();
+        'steps: for _ in 0..MANY {
+            let host = if serves { &mut self.server } else { &mut self.client };
+            match host.next(&mut out) {
+                Did::Send(_) => self.flights.push_back((self.now.saturating_add(TRIP), !serves, out.clone())),
+                Did::Tell(id, event) => {
+                    if let (true, Some(session), Some(echo)) = (serves, host.session(id), &mut self.echo) {
+                        echo.hear(session, event);
+                    }
+                }
+                Did::Over(id, end) => {
+                    if let (true, Some(conn)) = (serves, host.conn(id)) {
+                        if let Some(Lost::Fault(error)) = conn.lost() {
+                            self.refused = Some(VarInt::from(error.code).into_inner());
+                        }
+                    }
+                    self.overs[if serves { 1 } else { 0 }] = Some(end);
+                }
+                Did::Gone(_) => self.gone = self.gone.saturating_add(1),
+                Did::Busy => {}
+                Did::Idle => break,
+            }
+        }
+    }
+
+    /// Lets the applications go on, and both sides after them.
+    #[total]
+    fn turn(&mut self, id: u64) {
+        self.drive(false);
+        self.drive(true);
+        if let (Some(session), Some(caller)) = (self.client.session(id), &mut self.caller) {
+            caller.step(session);
+        }
+        if let Some(guest) = self.guest {
+            if let (Some(session), Some(echo)) = (self.server.session(guest), &mut self.echo) {
+                echo.pass(session);
+            }
+        }
+        self.drive(false);
+        self.drive(true);
+    }
+
+    /// Lets the next thing happen. False if there is none.
+    #[total]
+    fn happen(&mut self) -> bool {
+        let mut next = u64::MAX;
+        if let Some((at, _, _)) = self.flights.front() {
+            next = *at;
+        }
+        'dues: for due in [self.client.due(), self.server.due()] {
+            next = next.min(due.unwrap_or(u64::MAX));
+        }
+        if next == u64::MAX {
+            return false;
+        }
+        self.now = self.now.max(next);
+        self.client.advance(self.now);
+        self.server.advance(self.now);
+        'arrivals: for _ in 0..MANY {
+            match self.flights.front() {
+                Some((at, _, _)) if *at <= self.now => {}
+                _ => break,
+            }
+            let Some((_, to_server, packet)) = self.flights.pop_front() else { break };
+            self.arrive(to_server, packet);
+        }
+        true
+    }
+
+    #[total]
+    fn arrive(&mut self, to_server: bool, packet: Vec<u8>) {
+        let mut out = Vec::new();
+        let host = if to_server { &mut self.server } else { &mut self.client };
+        let arrived = Arrived { remote: place(!to_server), path: 0, local: None, mark: None, stamp: None, at: self.now };
+        // Whoever sees a packet can send it damaged, cut or with something else in it, before it comes. None of that may end anything.
+        let mut forged = packet.clone();
+        if let Some(last) = forged.last_mut() {
+            *last ^= 1;
+        }
+        host.hear(&mut forged, arrived, WALL, &mut out);
+        let half = packet.len() / 2;
+        host.hear(&mut packet[..half].to_vec(), arrived, WALL, &mut out);
+        host.hear(&mut [0x43; 40], arrived, WALL, &mut out);
+        host.hear(&mut [], arrived, WALL, &mut out);
+
+        let mut packet = packet;
+        if let Heard::Asked(id) = host.hear(&mut packet, arrived, WALL, &mut out) {
+            if !to_server {
+                return;
+            }
+            // The client first shows that its address is its own.
+            if !host.is_validated(id) {
+                if host.retry(id, WALL, &mut out) {
+                    self.flights.push_back((self.now.saturating_add(TRIP), false, out));
+                }
+                return;
+            }
+            let mut session = session(false);
+            self.echo = Echo::new(&mut session);
+            match host.accept(id, session, WALL, &mut out) {
+                Joined::Peer => self.guest = Some(id),
+                Joined::Refused(code) => {
+                    self.refused = code;
+                    self.flights.push_back((self.now.saturating_add(TRIP), false, out));
+                }
+            }
+        }
+    }
+
+    #[total]
+    fn end(self) {
+        let Net { client, server, .. } = self;
+        client.end();
+        server.end();
+    }
+}
+
+/// What has to become of a connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hope {
+    Speaks,
+    /// TLS finds no protocol.
+    NoProtocol,
+    /// The client doesn't speak what TLS agrees on.
+    NoVersion,
+}
+
+#[total]
+fn run(net: &mut Net, hope: Hope) -> u8 {
+    let mut session = session(true);
+    let Some(ours) = Ours::new(&mut session, "in") else { return 1 };
+    session.want("out");
+    net.caller = Some(Caller { ours, theirs: None, wrote: 0, whole: 0, frame: 0, at: 0, beats: 0, heard: 0, is_wrong: false });
+    let Some(id) = net.client.dial(place(true), session, WALL) else { return 2 };
+    let end = 20_000 * MS;
+    'turns: for _ in 0..MANY {
+        net.turn(id);
+        let is_done = match &net.caller {
+            Some(it) => it.is_wrong || it.whole == GROUPS && it.heard > 0,
+            None => true,
+        };
+        if is_done || net.now > end || net.overs[0].is_some() || !net.happen() {
+            break;
+        }
+    }
+    let lost = match net.client.conn(id) {
+        Some(conn) => conn.lost(),
+        None => None,
+    };
+    match hope {
+        Hope::Speaks => {}
+        Hope::NoProtocol => {
+            // Both sides have its name. A hello of two packets already is a connection by the time that the server reads it all.
+            let Some(Lost::ConnectionClosed { code, .. }) = lost else { return 3 };
+            let is_named = VarInt::from(*code).into_inner() == NO_PROTOCOL && net.refused == Some(NO_PROTOCOL);
+            return if is_named && net.overs[0] == Some(End::Lost) { 0 } else { 4 };
+        }
+        Hope::NoVersion => {
+            let Some(Lost::Closed { code, reason }) = lost else { return 5 };
+            let is_named = reason.as_slice() == b"unsupported MoQ version: moq-lite-06";
+            return if is_named && code.into_inner() == VERSION as u64 && net.overs[0] == Some(End::Closed(VERSION)) { 0 } else { 6 };
+        }
+    }
+    let Some(caller) = &net.caller else { return 7 };
+    if caller.is_wrong {
+        return 8;
+    }
+    if caller.whole != GROUPS || caller.heard == 0 {
+        return 9;
+    }
+    let Some(guest) = net.guest else { return 10 };
+    if !net.client.is_running(id) || !net.server.is_running(guest) {
+        return 11;
+    }
+    net.client.close(id, BYE);
+    'goodbye: for _ in 0..MANY {
+        net.drive(false);
+        net.drive(true);
+        if let (Some(_), Some(conn)) = (net.overs[1], net.server.conn(guest)) {
+            let Some(Lost::ApplicationClosed { code, .. }) = conn.lost() else { return 12 };
+            if code.into_inner() != BYE as u64 {
+                return 13;
+            }
+        }
+        if net.gone == 2 || !net.happen() {
+            break;
+        }
+    }
+    if net.overs != [Some(End::Closed(BYE)), Some(End::Lost)] {
+        return 14;
+    }
+    if net.gone != 2 || net.client.len() != 0 || net.server.len() != 0 || net.client.due().is_some() || net.server.due().is_some() { 15 } else { 0 }
+}
+
+#[total]
+fn one(identity: &Identity, ours: &str, theirs: &str, hope: Hope) -> u8 {
+    let Some(client) = host(speaking(identity, ours), 1, false, 1) else { return 16 };
+    let Some(server) = host(speaking(identity, theirs), 2, true, 1) else {
+        client.end();
+        return 17;
+    };
+    let mut net = Net {
+        client,
+        server,
+        flights: VecDeque::new(),
+        now: MS,
+        guest: None,
+        refused: None,
+        caller: None,
+        echo: None,
+        overs: [None, None],
+        gone: 0,
+    };
+    let status = run(&mut net, hope);
+    net.end();
+    status
+}
+
+/// Below 20 for the first of these, below 40 for the second, and so on.
+#[total]
+pub fn check(identity: &Identity) -> u8 {
+    let tries = [
+        ("moq-lite-07,moql", "moq-lite-07,moql", Hope::Speaks),
+        // Then they have to agree on a version by a SETUP.
+        ("moql", "moq-lite-07,moql", Hope::Speaks),
+        // So they do without any ALPN.
+        ("", "", Hope::Speaks),
+        ("moq-lite-06", "moq-lite-07,moql", Hope::NoProtocol),
+        ("moq-lite-06", "moq-lite-06", Hope::NoVersion),
+    ];
+    let mut base: u8 = 0;
+    'tries: for (ours, theirs, hope) in tries {
+        let status = one(identity, ours, theirs, hope);
+        if status != 0 {
+            return base.saturating_add(status);
+        }
+        base = base.saturating_add(20);
+    }
+    0
+}

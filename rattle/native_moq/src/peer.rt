@@ -1,0 +1,99 @@
+//! One connection with its session.
+
+use kio::clock::Instant;
+use kuic_connection::types::Arrived;
+use moq_quic::driver::{Driver, Step};
+use moq_session::edge::Endpoint;
+use native_kuic_provider::connection::Connection;
+use std::slot::{self, Slot};
+
+ghost { from Rattle.core.specs.Unsafe.Slot use IsFull };
+
+/// A map can't hold what is linear, so the connection lies in a slot, and dropping this retires it.
+pub struct Peer {
+    conn: Slot<Connection>,
+    active: bool,
+    ghost full: { active ≡ true → IsFull conn },
+    pub driver: Driver,
+    pub session: Endpoint,
+    /// When it has something to do, as the host's alarms have it.
+    pub alarm: Option<u64>,
+    /// The host's queue has it.
+    pub is_queued: bool,
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        if self.active {
+            self.active = false;
+            self.conn.take().end();
+        }
+    }
+}
+
+impl Peer {
+    pub fn new(conn: Connection, is_client: bool, session: Endpoint, now: u64) -> Peer {
+        let [conn] = slot::from_array([conn]);
+        let driver = Driver::new(is_client, Instant::from_nanos(now));
+        Peer { conn, active: true, driver, session, alarm: None, is_queued: false }
+    }
+
+    pub fn conn(&self) -> Option<&Connection> {
+        if self.active { Some(self.conn.get()) } else { None }
+    }
+
+    pub fn conn_mut(&mut self) -> Option<&mut Connection> {
+        if self.active { Some(self.conn.get_mut()) } else { None }
+    }
+
+    /// Decrypts a datagram where it is. The connection drops what it can't authenticate.
+    pub fn receive(&mut self, packet: &mut [u8], arrived: Arrived) {
+        if let Some(conn) = self.conn_mut() {
+            // If the provider failed, the next step says so.
+            let _ = conn.receive(packet, arrived);
+        }
+    }
+
+    pub fn advance(&mut self, now: u64) {
+        self.driver.advance(&mut self.session, Instant::from_nanos(now));
+    }
+
+    /// Does what is due.
+    pub fn tick(&mut self, now: u64) {
+        self.advance(now);
+        if let Some(conn) = self.conn_mut() {
+            let _ = conn.tick(now);
+        }
+    }
+
+    pub fn due(&self) -> Option<u64> {
+        let conn = match self.conn() {
+            Some(conn) => conn.next_timeout(),
+            None => None,
+        };
+        match (conn, self.driver.due(&self.session)) {
+            (Some(a), Some(b)) => Some(a.min(b.to_nanos())),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b.to_nanos()),
+            (None, None) => None,
+        }
+    }
+
+    /// Moves one thing between the connection and the session. It is never [`Step::Connected`], as this tells the driver what ALPN agreed
+    /// on.
+    pub fn step(&mut self) -> Step {
+        if self.active {
+            let conn = self.conn.get_mut();
+            if let Some(core) = conn.core_mut() {
+                let step = self.driver.next(core, &mut self.session);
+                if step != Step::Connected {
+                    return step;
+                }
+                let protocol = conn.protocol();
+                self.driver.start(if protocol.is_empty() { None } else { Some(protocol) });
+                return Step::Busy;
+            }
+        }
+        self.driver.next_without(&mut self.session)
+    }
+}

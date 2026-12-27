@@ -9,6 +9,6 @@ pub mod keys;
 pub mod packet;
 pub mod session;
 
-pub use foreign::{Identity, new_identity};
+pub use foreign::{Identity, new_identity, offer};
 pub use keys::{HidingKey, OpeningKey, SealingKey};
 pub use session::{Keys, handshake};

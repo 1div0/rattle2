@@ -1,0 +1,36 @@
+-- A `Short` map stays short.
+
+from Rattle.moq_quic.crate.needs use short-impl-Short-V-get_mut-invariant_of-self-goal, short-impl-Short-V-put-invariant_of-self-goal, short-impl-Short-V-take-invariant_of-self-goal
+from Rattle.moq_quic.specs use IsShort
+from Rattle.origin_table.specs.Lemmas.Counts use gained, not-gained
+from Rattle.std.contracts use collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.std.specs.Collections.BTree use Lends
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+from RattleOwnership.References use MutValue
+from Rattle.core.specs.Traits.Cmp use Ordering
+from Rattle.std.specs.Collections.BTree use Alters, BTreeMap
+from std.Path use subst, sym
+from Prim.Native.Nat use ◌≤◌
+
+lent : {K V : Type 0} {cmp : K → K → Ordering} {old new : BTreeMap K V} {query : K → Ordering} (result : Option (MutValue V))
+    → Lends cmp old new query result → IsShort old → IsShort new
+lent None lends short = subst IsShort (sym lends.1) short
+lent {query = query} (Some value) lends short = omega (not-gained query (Some value.new) lends.1, short)
+
+lost : {K V : Type 0} {cmp : K → K → Ordering} {old new : BTreeMap K V} {query : K → Ordering}
+    → Alters cmp old new query None None → IsShort old → IsShort new
+lost {query = query} alters short = omega (not-gained query None alters, short)
+
+mod _ ⦃this_target : ThisTarget⦄ where
+
+  pub short-impl-Short-V-put-invariant_of-self {𝓁} : ⦃the-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+      → ⦃the-kept : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → short-impl-Short-V-put-invariant_of-self-goal {𝓁}
+  short-impl-Short-V-put-invariant_of-self generics known = omega (gained _ _ _ known.insert.ensures.value.1, known.len.ensures.value, known.if-len-ge256.is)
+
+  pub short-impl-Short-V-take-invariant_of-self {𝓁} : ⦃the-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+      → ⦃the-kept : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → short-impl-Short-V-take-invariant_of-self-goal {𝓁}
+  short-impl-Short-V-take-invariant_of-self generics known = record { few = lost known.remove.ensures.removes.1 grind; }
+
+  pub short-impl-Short-V-get_mut-invariant_of-self {𝓁} : ⦃the-read : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+      → ⦃the-kept : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ → short-impl-Short-V-get_mut-invariant_of-self-goal {𝓁}
+  short-impl-Short-V-get_mut-invariant_of-self generics known = record { few = lent known.get_mut.result known.get_mut.ensures.value grind; }

@@ -9,6 +9,15 @@ axiom native_crypto::foreign::new_identity, of the symbol `rattle_shim_native_5f
     #[rust_name = "Identity::new"]
     pub safe fn new_identity() -> Identity;
 
+axiom native_crypto::foreign::offer, of the symbol `rattle_shim_native_5fcrypto_3a_3aforeign_3a_3aoffer_8e031cbfe3991467`
+    // Why: it copies the names out of the list after it checks each length, and what is no list, or an empty identity, makes an empty one. The identity is only read, behind its `Arc`s.
+    // Its type is `fn(&'0 native_crypto::foreign::Identity, core::slice::RefSlice<'1, u8>) -> native_crypto::foreign::Identity`.
+    // `native_crypto::foreign::Identity` is a handle to a `rattle_native::tls::Identity`, and the axiom doesn't ask that its address be valid.
+    // Calls `rattle_native::tls::Identity::offer`.
+    #[total]
+    #[rust_name = "Identity::offer"]
+    pub safe fn offer(identity: &Identity, protocols: &[u8]) -> Identity;
+
 axiom native_crypto::foreign::client, of the symbol `rattle_shim_native_5fcrypto_3a_3aforeign_3a_3aclient_2640598c795c4413`
     // Why: `rustls` copies both, and returns an error that becomes an empty session. An identity is only read, behind an `Arc`.
     // Its type is `fn(&'0 native_crypto::foreign::Identity, core::slice::RefSlice<'1, u8>) -> native_crypto::foreign::Session`.
@@ -73,6 +82,15 @@ axiom native_crypto::foreign::peer_params, of the symbol `rattle_shim_native_5fc
     #[total]
     #[rust_name = "Session::peer_params"]
     pub safe fn peer_params(session: &Session) -> &[u8];
+
+axiom native_crypto::foreign::protocol, of the symbol `rattle_shim_native_5fcrypto_3a_3aforeign_3a_3aprotocol_2a524d56d6ccb26a`
+    // Why: it borrows a name that `rustls` or the session owns, or none, for as long as the session is borrowed.
+    // Its type is `fn(&'0 native_crypto::foreign::Session) -> core::slice::RefSlice<'0, u8>`.
+    // `native_crypto::foreign::Session` is a handle to a `rattle_native::tls::Session`, and the axiom doesn't ask that its address be valid.
+    // Calls `rattle_native::tls::Session::protocol`.
+    #[total]
+    #[rust_name = "Session::protocol"]
+    pub safe fn protocol(session: &Session) -> &[u8];
 
 axiom native_crypto::foreign::read_hs, of the symbol `rattle_shim_native_5fcrypto_3a_3aforeign_3a_3aread_5fhs_a80936e23bedb708`
     // Why: It checks the space before parsing. The exclusive session borrow covers TLS failure and alert extraction.

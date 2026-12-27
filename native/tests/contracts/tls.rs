@@ -9,6 +9,8 @@ use crate::{Clause, check};
 
 pub const TRIED: &[&str] = &[
     "native_crypto::foreign::new_identity",
+    "native_crypto::foreign::offer",
+    "native_crypto::foreign::protocol",
     "native_crypto::foreign::client",
     "native_crypto::foreign::server",
     "native_crypto::foreign::read",
@@ -176,6 +178,54 @@ fn contracts_hold() {
     check("native_crypto::foreign::open", OPEN, FALSE_OF_OPEN, &calls);
     for name in TRIED.iter().filter(|name| !name.ends_with("::open")) {
         check::<()>(name, &[], &[], &[]);
+    }
+}
+
+/// Shakes hands as far as it goes, and says what both sides agreed on, with the server's TLS gone and before that.
+fn agree(client: &Identity, server: &Identity) -> Option<(Vec<u8>, Vec<u8>)> {
+    let (mut client, mut server) = (
+        Session::client(client, b"client"),
+        Session::server(server, b"server"),
+    );
+    assert!(client.protocol().is_empty() && server.protocol().is_empty());
+    let mut keys = (SAME_KEYS, SAME_KEYS);
+    for _ in 0..3 {
+        if !pass(&mut client, &mut keys.0, &mut server)
+            || !pass(&mut server, &mut keys.1, &mut client)
+        {
+            assert!(client.protocol().is_empty() || server.protocol().is_empty());
+            return None;
+        }
+    }
+    assert!(client.is_done() && server.is_done());
+    let before = server.protocol().to_vec();
+    assert!(server.confirm() && client.confirm());
+    assert_eq!(server.protocol(), before);
+    Some((client.protocol().to_vec(), before))
+}
+
+#[test]
+fn both_sides_agree_on_a_protocol() {
+    let identity = Identity::new();
+    let offer = |list: &[u8]| identity.offer(&Guarded::new(list));
+    let both = |name: &[u8]| Some((name.to_vec(), name.to_vec()));
+    assert_eq!(agree(&identity, &identity), both(b""));
+    assert_eq!(agree(&offer(b""), &offer(b"")), both(b""));
+    let two = offer(b"\x01a\x02bc");
+    // The server's order counts.
+    assert_eq!(agree(&offer(b"\x02bc\x01a"), &two), both(b"a"));
+    assert_eq!(agree(&offer(b"\x01x\x02bc"), &two), both(b"bc"));
+    // With nothing in common, or if only one side has any, there is no connection (RFC 9001, section 8.1).
+    assert_eq!(agree(&offer(b"\x01x"), &two), None);
+    assert_eq!(agree(&offer(b""), &two), None);
+    assert_eq!(agree(&two, &offer(b"")), None);
+    let long = [&[255][..], &[b'n'; 255]].concat();
+    assert_eq!(agree(&offer(&long), &offer(&long)), both(&long[1..]));
+    // What is no list makes an identity that has no sessions, and so does one made of that.
+    for list in [&b"\0"[..], b"\x01", b"\x01a\0", b"\x03ab", &[255; 255]] {
+        let none = offer(list);
+        assert!(!Session::client(&none, b"").live() && !Session::server(&none, b"").live());
+        assert!(!Session::client(&none.offer(b"\x01a"), b"").live());
     }
 }
 

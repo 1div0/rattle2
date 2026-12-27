@@ -1,0 +1,252 @@
+//! Tracks of groups and of datagrams over a connection, one thing after the other, so that nothing may be missing.
+
+use crate::cases::{Reading, Talk, WRONG, Writing, read};
+use crate::net::{CLIENT, MANY, MILLI, Net, SERVER, config, weather};
+use moq_session::edge::{DatagramReader, DatagramTrack, Found, Identity, Info, Start, Written};
+use session_checks::pair::wanted;
+use session_checks::script::{Script, fold};
+use session_edge::{Reader, Stream};
+
+/// How long anything takes at most, and how many things happen until then.
+const LONG: u64 = 100_000 * MILLI;
+const TURNS: u32 = 6000;
+
+/// The datagrams that one side wrote, and how often the other got each.
+#[derive(Drop)]
+struct Beats {
+    source: DatagramTrack,
+    reader: DatagramReader,
+    /// Their lengths, whether each had to arrive, and whether it did.
+    sent: Vec<(usize, bool, bool)>,
+    has_ended: bool,
+    is_wrong: bool,
+}
+
+impl Beats {
+    fn write(&mut self, talk: &mut Talk, from: usize, len: usize, is_calm: bool) {
+        let time = self.sent.len() as u64;
+        let mut bytes = Vec::new();
+        'fill: for at in 0..len as u64 {
+            bytes.push(wanted(time, at));
+        }
+        let is_held = talk.ends[from % 2].write_datagram(self.source, time, &bytes) == Written::Held;
+        // The transport has room for 1,200 bytes, less a few of its own and of the session's.
+        self.sent.push((len, is_held && is_calm && len < 1100, false));
+    }
+
+    fn read(&mut self, talk: &mut Talk, to: usize) {
+        let mut hash = talk.hash;
+        let end = &mut talk.ends[to % 2];
+        'datagrams: for _ in 0..MANY {
+            let (time, len) = match end.poll_datagram(self.reader, 9) {
+                Found::Wait | Found::Failed => break,
+                Found::End => {
+                    self.has_ended = true;
+                    break;
+                }
+                Found::Datagram { time, len } => (time, len as usize),
+            };
+            let Some(bytes) = end.datagram_bytes(self.reader) else {
+                self.is_wrong = true;
+                break;
+            };
+            let sent = usize::try_from(time).ok().and_then(|at| self.sent.get_mut(at));
+            match sent {
+                // A repeated packet is dropped by the connection, so none comes twice.
+                Some(it) if it.0 == len && bytes.len() == len && !it.2 => it.2 = true,
+                _ => self.is_wrong = true,
+            }
+            'bytes: for (at, byte) in bytes.iter().enumerate() {
+                self.is_wrong = self.is_wrong || *byte != wanted(time, at as u64);
+            }
+            hash = fold(hash, time.saturating_add(77));
+        }
+        talk.hash = hash;
+    }
+
+    fn is_missing(&self) -> bool {
+        'sent: for it in self.sent.iter() {
+            if it.1 && !it.2 {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// What the reading side has of the track of groups now.
+#[derive(Drop)]
+struct Watch {
+    stream: Stream,
+    reader: Reader,
+    state: Reading,
+}
+
+fn watch(talk: &mut Talk, to: usize, start: Start) -> Option<Watch> {
+    let end = &mut talk.ends[to % 2];
+    let sink = end.open_track()?;
+    let reader = end.open_reader(sink, None)?;
+    let stream = end.subscribe("a/b", None, "video", start, None, 3, sink)?;
+    Some(Watch { stream, reader, state: Reading::new() })
+}
+
+/// Runs until the reader has so many whole groups, or was told that so many are missing. False if that takes too long.
+fn until(talk: &mut Talk, to: usize, watch: &mut Watch, writing: &Writing, whole: u64, cuts: u64) -> bool {
+    let end = talk.net.now.saturating_add(LONG);
+    'turns: for _ in 0..TURNS {
+        talk.hash = read(&mut talk.ends[to % 2], watch.reader, &writing.wrote, &mut watch.state, talk.hash);
+        if watch.state.whole >= whole && watch.state.cuts >= cuts {
+            return true;
+        }
+        if talk.net.now >= end || talk.is_over() {
+            return false;
+        }
+        talk.run(end, 1);
+    }
+    false
+}
+
+/// One side publishes a track of groups and one of datagrams, and the other subscribes to both. Each group is written once the one before
+/// it arrived, whole or cut short, so all of them have to, whatever the network loses and however little the reader lets the other
+/// send. A datagram comes once at most, and on a network that loses none each does. A subscription that the reader leaves can be
+/// followed by another one.
+pub fn flow_cases(bytes: &[u8]) -> u64 {
+    let mut script = Script { rest: bytes };
+    let alpn = match script.byte() % 3 {
+        0 => Some(b"moq-lite-07".to_vec()),
+        1 => Some(b"moql".to_vec()),
+        _ => None,
+    };
+    let bad = script.byte();
+    let is_calm = bad % 8 < 3;
+    let (client, server) = (script.byte(), script.byte());
+    let seed = script.byte();
+    let Some(net) = Net::new(&config(client), &config(server), weather(bad), seed as u64) else { return 5 };
+    let mut talk = Talk::new(net, alpn, [15, 15]);
+    let (from, to) = if seed % 2 == 0 { (SERVER, CLIENT) } else { (CLIENT, SERVER) };
+
+    let Some(source) = talk.ends[from].open_track() else { return 6 };
+    let Some(identity) = Identity::named("i") else { return 7 };
+    talk.ends[from].publish("a/b", &identity, "video", Info::new(), source);
+    let Some(beats) = talk.ends[from].open_datagrams() else { return 8 };
+    talk.ends[from].publish_datagrams("a/b", &identity, "beat", 1, Some(1000), beats);
+    let mut writing = Writing::new(source);
+
+    let end = talk.net.now.saturating_add(LONG);
+    'handshake: for _ in 0..TURNS {
+        if talk.peers[0].is_running() && talk.peers[1].is_running() || talk.is_over() {
+            break;
+        }
+        talk.run(end, 1);
+    }
+    if talk.is_over() {
+        // Too much of the handshake was lost.
+        return if is_calm { 9 } else { WRONG };
+    }
+    let Some(mut seen) = watch(&mut talk, to, Start::Oldest) else { return 10 };
+    let Some(sink) = talk.ends[to].open_datagrams() else { return 11 };
+    let Some(reader) = talk.ends[to].read_datagrams(sink) else { return 12 };
+    let Some(stream) = talk.ends[to].subscribe_datagrams("a/b", None, "beat", 2, sink) else { return 13 };
+    let mut beats = Beats { source: beats, reader, sent: Vec::new(), has_ended: false, is_wrong: false };
+    let end = talk.net.now.saturating_add(LONG);
+    'answer: for _ in 0..TURNS {
+        if talk.ends[to].datagrams_info(stream).is_some() || talk.is_over() {
+            break;
+        }
+        talk.run(end, 1);
+    }
+    if talk.ends[to].datagrams_info(stream).is_none() {
+        return 14;
+    }
+
+    let steps = (script.rest.len() / 2).min(40);
+    'steps: for _ in 0..steps {
+        let (op, more) = (script.byte(), script.byte());
+        let (whole, cuts) = (seen.state.whole, seen.state.cuts);
+        match op % 8 {
+            0..=2 => {
+                writing.begin(&mut talk.ends[from]);
+                'frames: for _ in 0..op / 8 % 4 + 1 {
+                    writing.write(&mut talk.ends[from], 1 + more * (op / 32 + 1));
+                }
+                writing.finish(&mut talk.ends[from]);
+                if !until(&mut talk, to, &mut seen, &writing, whole.saturating_add(1), cuts) {
+                    return 15;
+                }
+            }
+            3..=5 => {
+                'burst: for _ in 0..op / 8 % 4 + 1 {
+                    beats.write(&mut talk, from, more * 5, is_calm);
+                }
+                // Nobody keeps them for long, so they are read as they come.
+                let end = talk.net.now.saturating_add(40 * MILLI);
+                'reads: for _ in 0..TURNS {
+                    if talk.net.now >= end {
+                        break;
+                    }
+                    talk.run(end, 1);
+                    beats.read(&mut talk, to);
+                }
+            }
+            6 => {
+                // A part of a group arrives, and then its stream is reset.
+                writing.begin(&mut talk.ends[from]);
+                writing.write(&mut talk.ends[from], 1 + more);
+                talk.run(talk.net.now.saturating_add(LONG / 10), 10 + more as u32);
+                talk.hash = read(&mut talk.ends[to], seen.reader, &writing.wrote, &mut seen.state, talk.hash);
+                writing.cut(&mut talk.ends[from]);
+                let has_begun = seen.state.key.saturating_add(1) == writing.next() && seen.state.at > 0;
+                if has_begun && !until(&mut talk, to, &mut seen, &writing, whole, cuts.saturating_add(1)) {
+                    return 16;
+                }
+            }
+            _ => {
+                // It is left while a group is on its way, and followed again from the next one on.
+                writing.begin(&mut talk.ends[from]);
+                writing.write(&mut talk.ends[from], 1 + more * 8);
+                talk.run(talk.net.now.saturating_add(LONG / 10), more as u32);
+                talk.ends[to].unsubscribe(seen.stream);
+                talk.ends[to].close_reader(seen.reader);
+                writing.finish(&mut talk.ends[from]);
+                talk.run(talk.net.now.saturating_add(LONG / 10), 100);
+                let Some(next) = watch(&mut talk, to, Start::At(writing.next())) else { return 17 };
+                seen = next;
+                // It asks for one group more than there is.
+                talk.run(talk.net.now.saturating_add(LONG / 10), 100);
+            }
+        }
+        if talk.is_stuck || talk.is_over() {
+            return 18;
+        }
+        if seen.state.is_wrong || beats.is_wrong {
+            return 19;
+        }
+    }
+    writing.finish(&mut talk.ends[from]);
+    talk.ends[from].finish_track(source);
+    talk.ends[from].finish_datagrams(beats.source);
+    talk.is_complete = false;
+    let end = talk.net.now.saturating_add(LONG);
+    'rest: for _ in 0..TURNS {
+        if beats.has_ended && talk.is_complete || talk.net.now >= end || talk.is_over() {
+            break;
+        }
+        talk.run(end, 1);
+        beats.read(&mut talk, to);
+        talk.hash = read(&mut talk.ends[to], seen.reader, &writing.wrote, &mut seen.state, talk.hash);
+    }
+    if talk.is_over() || talk.is_stuck || !talk.is_complete || !beats.has_ended {
+        return 20;
+    }
+    if seen.state.is_wrong || beats.is_wrong {
+        return 21;
+    }
+    if beats.is_missing() {
+        return 22;
+    }
+    let parted = talk.part(seed / 2);
+    if parted < WRONG {
+        return 30 + parted;
+    }
+    fold(talk.hash, seen.state.whole).max(WRONG)
+}
