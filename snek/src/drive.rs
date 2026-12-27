@@ -59,6 +59,17 @@ enum Event {
     Ended(StepId, Ended, String, u8),
 }
 
+#[derive(Clone, Copy)]
+struct ExecutionContext<'a> {
+    repo: &'a Repo,
+    store: &'a Store,
+    sandbox: &'a Sandbox,
+    folders: &'a BTreeMap<String, String>,
+    #[cfg(feature = "llvm")]
+    hosted: Option<&'a Builder>,
+    policy: Policy,
+}
+
 /// Runs all that the session wants. Each step's progress goes to stderr.
 pub fn run(
     session: &mut Session<'_>,
@@ -78,6 +89,15 @@ pub fn run(
     let (asker, asked) = mpsc::channel::<(StepId, Digest)>();
     let asked = Mutex::new(asked);
     let policy = session.policy();
+    let context = ExecutionContext {
+        repo,
+        store,
+        sandbox,
+        folders,
+        #[cfg(feature = "llvm")]
+        hosted,
+        policy,
+    };
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
         let asker = asker;
@@ -107,17 +127,7 @@ pub fn run(
                 let sender = sender.clone();
                 scope.spawn(move || {
                     let (ended, text, status) = match plan.step(id) {
-                        Some(step) => execute(
-                            step,
-                            &resolved,
-                            repo,
-                            store,
-                            sandbox,
-                            folders,
-                            #[cfg(feature = "llvm")]
-                            hosted,
-                            policy,
-                        ),
+                        Some(step) => execute(step, &resolved, &context),
                         None => (
                             Ended::Broken("no such step".to_owned()),
                             String::new(),
@@ -150,25 +160,10 @@ pub fn run(
 fn execute(
     step: &Step,
     resolved: &Resolved,
-    repo: &Repo,
-    store: &Store,
-    sandbox: &Sandbox,
-    folders: &BTreeMap<String, String>,
-    #[cfg(feature = "llvm")] hosted: Option<&Builder>,
-    policy: Policy,
+    context: &ExecutionContext<'_>,
 ) -> (Ended, String, u8) {
     let start = Instant::now();
-    let done = try_execute(
-        step,
-        resolved,
-        repo,
-        store,
-        sandbox,
-        folders,
-        #[cfg(feature = "llvm")]
-        hosted,
-        policy,
-    );
+    let done = try_execute(step, resolved, context);
     let (word, ended, text, status) = match done {
         Ok((status, outputs, text)) if status == 0 => {
             ("passed", Ended::Passed(outputs), text, status)
@@ -225,16 +220,11 @@ pub fn pack(path: &Path, kept: &mut File) -> Result<()> {
 fn try_execute(
     step: &Step,
     resolved: &Resolved,
-    repo: &Repo,
-    store: &Store,
-    sandbox: &Sandbox,
-    folders: &BTreeMap<String, String>,
-    #[cfg(feature = "llvm")] hosted: Option<&Builder>,
-    policy: Policy,
+    context: &ExecutionContext<'_>,
 ) -> Result<(u8, Outputs, String)> {
-    let kept_at = trial_cache(step, resolved.toolchain, repo, folders);
+    let kept_at = trial_cache(step, resolved.toolchain, context.repo, context.folders);
     let before = match &kept_at {
-        Some(path) => unpacked(path, store)?,
+        Some(path) => unpacked(path, context.store)?,
         None => None,
     };
     let done = if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD) {
@@ -258,7 +248,7 @@ fn try_execute(
                 }
                 _ => bail!("a hosted build has an unknown option"),
             };
-            let hosted = hosted.context(
+            let hosted = context.hosted.context(
                 "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
             )?;
             ensure!(
@@ -270,11 +260,16 @@ fn try_execute(
                 .values()
                 .next()
                 .context("a hosted build has no MIR package input")?;
-            let package = fs::read(store.file(*package)?)?;
-            let executable =
-                hosted.build(&package, entry, level, policy == Policy::Afresh, proven)?;
+            let package = fs::read(context.store.file(*package)?)?;
+            let executable = hosted.build(
+                &package,
+                entry,
+                level,
+                context.policy == Policy::Afresh,
+                proven,
+            )?;
             let bytes = fs::read(executable)?;
-            let digest = store.add_bytes(&bytes)?;
+            let digest = context.store.add_bytes(&bytes)?;
             let output = step
                 .outputs
                 .first()
@@ -297,8 +292,13 @@ fn try_execute(
                 let ([script], [output]) = (&step.command[..], &step.outputs[..]) else {
                     bail!("it takes one script and makes one image");
                 };
-                let (image, text) =
-                    image::link(&step.crate_name, script, &resolved.inputs, repo, store)?;
+                let (image, text) = image::link(
+                    &step.crate_name,
+                    script,
+                    &resolved.inputs,
+                    context.repo,
+                    context.store,
+                )?;
                 Done {
                     status: 0,
                     outputs: [(output.clone(), image)].into(),
@@ -306,14 +306,21 @@ fn try_execute(
                     kept: None,
                 }
             }
-            _ => sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?,
+            _ => context.sandbox.run(
+                step,
+                resolved,
+                context.store,
+                before.as_ref().map(|it| it.path()),
+            )?,
         }
     };
     if let (Some(path), Some(kept)) = (kept_at, done.kept) {
         pack(&path, &mut kept.reopen()?)?;
     }
     if done.status == 0 && step.kind.is_reusable() {
-        store.keep(resolved.key, &step.name(), &done.outputs)?;
+        context
+            .store
+            .keep(resolved.key, &step.name(), &done.outputs)?;
     }
     Ok((done.status, done.outputs, done.text))
 }

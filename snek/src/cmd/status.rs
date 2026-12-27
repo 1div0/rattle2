@@ -16,10 +16,7 @@ pub(crate) fn run(chosen: Chosen, target: Option<Target>) -> Result<ExitCode> {
         elsewhere::status(&chosen, target)?;
         return Ok(ExitCode::SUCCESS);
     }
-    let host = match Host::with(repo, Policy::OnlyLook) {
-        Ok(host) => host,
-        Err(error) => return Err(error),
-    };
+    let host = Host::with(repo, Policy::OnlyLook)?;
     let (lines, folders) = host.standings(&chosen.crates, target)?;
     let text = if chosen.json {
         json(&lines)?
