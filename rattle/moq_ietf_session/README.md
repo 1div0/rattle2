@@ -79,10 +79,10 @@ The proof allowed three mistakes that we know of. The interpreter found the firs
 
 | Frames of a group | `moq-net` | ours | | steps | ours for `lite` |
 |---|---:|---:|---:|---:|---:|
-| 1 of 64 B | 140,220 | 32,871 | −77% | 20,170 | 33,761 |
-| 30 of 64 B | 505,239 | 86,833 | −83% | 73,471 | 83,992 |
-| 30 of 1200 B | 508,582 | 267,025 | −47% | 139,591 | 269,153 |
-| 30 of 1200 B, each as it comes | 1,769,283 | 418,056 | −76% | 179,000 | 441,700 |
+| 1 of 64 B | 140,468 | 32,995 | −77% | 20,170 | 33,761 |
+| 30 of 64 B | 502,644 | 88,236 | −82% | 73,471 | 83,992 |
+| 30 of 1200 B | 506,352 | 270,202 | −47% | 139,591 | 269,153 |
+| 30 of 1200 B, each as it comes | 1,764,861 | 426,104 | −76% | 179,000 | 441,700 |
 
 These don't do the same work either, for the same reasons.
 
