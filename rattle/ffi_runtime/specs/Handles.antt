@@ -5,10 +5,10 @@ from Rattle.ffi_runtime.specs.Block use Hull, Shelf, Spot
 from Rattle.ffi_runtime.specs.Gate use Event, is_moved
 from Rattle.ffi_runtime.specs.Kept use Stays
 from Rattle.ffi_runtime.specs.Lane use Addresses, Lanes
-from Rattle.ffi_runtime.specs.Life use Piece
-from Rattle.ffi_runtime.specs.Nodes use Filled, Happened, Names
+from Rattle.ffi_runtime.specs.Life use Life, Piece
+from Rattle.ffi_runtime.specs.Nodes use Filled, Happened, Loaned, Names
 from Rattle.ffi_runtime.specs.Objects use Began, FindsGone, Inner, IsBusy, IsLaned, Loans, Object, Shared, TakesOut, Track, place_of
-from Rattle.ffi_runtime.types use gate-Status as Status, handle-End, handle-Handle, handle-Keep, handle-Out, handle-Settled
+from Rattle.ffi_runtime.types use gate-Status as Status, handle-End, handle-Handle, handle-Keep, handle-Out
 from Rattle.history.specs use Log
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleLanguage.Value use Pointer
@@ -23,19 +23,16 @@ Hulls _ _ = Hull
 
 mod _ (T : Type 0) where
   abbrev pub Handle : Type 0
-  Handle = handle-Handle T Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Piece Loans Names
+  Handle = handle-Handle T Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Life Piece ℕ Loans Loaned Names
 
   abbrev pub Keep : Type 0
-  Keep = handle-Keep T Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Piece Loans Names
+  Keep = handle-Keep T Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Life Piece ℕ Loans Loaned Names
 
   abbrev pub End : Type 0
-  End = handle-End T Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Piece Loans Names
+  End = handle-End T Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Life Piece ℕ Loans Loaned Names
 
   abbrev pub Out : Type 0
-  Out = handle-Out T Hulls Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Piece Loans Names
-
-  abbrev pub Settled : Type 0
-  Settled = handle-Settled T Spot Stays Stays Addresses Lanes Piece Loans Names
+  Out = handle-Out T Hulls Shelves Spot Stays Stays Addresses Lanes ℕ ℕ Life Piece ℕ Loans Loaned Names
 
   abbrev pub Head : Type 0
   Head = Option (Object T)
@@ -54,24 +51,8 @@ mod _ {T : Type 0} where
   abbrev pub IsHandle : Shelf (Head T) → Piece → Type 0
   IsHandle shelf piece = (piece.atom ≡ shelf.atom) × IsHead shelf.value piece.name shelf.room
 
-  abbrev pub IsRest : {X : Type 0} → Names → Hull → Spot (Head T) → Spot X → (link : Owned) → Type 0
-  IsRest of hull head room link = (head.at ≡ hull.head) × (room.at ≡ hull.room) × (link.name ≡ of.link)
-
-  abbrev pub IsSettled : Names → Inner T → Track T → Piece → Log → Type 0
-  IsSettled of inner track piece seen = IsLaned of track (place_of inner.at) × (inner.link.name ≡ of.link) × (piece.name ≡ of.block) × Filled of seen
-
-  -- What a value starts with that moved into an empty node.
-  abbrev pub Starts : Names → (at : Pointer) → (Inner T × Stays T × Piece × Log) → Type 0
-  Starts of at (inner, lent, piece, seen) =
-      (place_of inner.at ≡ at) × (lent.at ≡ at) × (inner.link.name ≡ of.link) × (piece.name ≡ of.block) × Filled of seen
-
-  abbrev pub Settles : {More : Type 0} → Names → Spot T → Result ((Inner T × Stays T × Piece × Log) × More) (Spot T) → Type 0
-  Settles _ spot (Err again) = again ≡ spot
-  Settles of spot (Ok (it, _)) = Starts of spot.at it
-
-  abbrev pub Reuses : Spot T → Result (Settled T) (Spot T) → Type 0
-  Reuses spot (Err again) = again ≡ spot
-  Reuses spot (Ok it) = place_of it.inner.at ≡ spot.at
+  abbrev pub IsRest : {X : Type 0} → Hull → Spot (Head T) → Spot X → Type 0
+  IsRest hull head room = (head.at ≡ hull.head) × (room.at ≡ hull.room)
 
   -- It is a direct use that shares the value.
   abbrev pub Keeps : Names → (since : Log) → Result (Keep T) Status → Log → Type 0

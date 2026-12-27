@@ -5,10 +5,10 @@ from Rattle.ffi_runtime.specs.Block use Spot
 from Rattle.ffi_runtime.specs.Kept use Stays
 from Rattle.ffi_runtime.specs.Lane use Addresses, Lanes
 from Rattle.ffi_runtime.specs.Loans use Keeps
-from Rattle.ffi_runtime.specs.Life use Piece
+from Rattle.ffi_runtime.specs.Life use Life, Piece
 from Rattle.ffi_runtime.specs.Gate use
     Event, empties, encode, is_loan, is_moved, lent, moved, refuses, replay, shares, takes
-from Rattle.ffi_runtime.specs.Nodes use Extends, Happened, IsTurn, Names, Refuses, Rest, Turn, away, link_code
+from Rattle.ffi_runtime.specs.Nodes use Extends, Happened, Loaned, Names, Refuses, away, link_code
 from Rattle.ffi_runtime.types use
     Empty, Loan, object-Content, object-Inner, object-Object, object-Place, object-Says, object-Shared, object-Track
 from Rattle.ffi_runtime.types use gate-Status, gate-Status as Status
@@ -57,19 +57,13 @@ mod _ (T : Type 0) where
   Track = object-Track T Addresses Lanes Piece Names
 
   abbrev pub Object : Type 0
-  Object = object-Object T Spot Stays Stays Addresses Lanes ℕ ℕ Piece Loans Names
+  Object = object-Object T Spot Stays Stays Addresses Lanes ℕ ℕ Life Piece ℕ Loans Loaned Names
 
   abbrev pub Shared : Type 0
   Shared = object-Shared T Stays Piece Names
 
   abbrev pub Spots : Type 0
   Spots = Model × Spot T
-
--- What a value needs to move into a node that was empty.
-abbrev pub Settles : Rest → Turn → (fresh : ℕ) → (link : Owned) → Type 0
-Settles rest turn fresh link =
-    IsTurn turn rest.own.name rest.link.1.name 0 × (link.name ≡ rest.link.1.name)
-      × ((replay rest.log.items).phase ≡ lent false 0) × ((replay rest.log.items).atom ≡ fresh)
 
 -- After all that was before, its owner took the value and moved it out, at once.
 abbrev pub TakesOut : Names → (since : Log) → Log → Type 0

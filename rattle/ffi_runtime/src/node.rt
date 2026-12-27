@@ -4,7 +4,7 @@
 ghost { from Rattle.ffi_runtime.specs.Nodes use Happened, Held, IsLocked, Names, Took, Whose, names, names_in };
 
 use crate::block::{Both, Spot, rooted};
-use crate::gate::{Gate, Hold, Status, Take, Turn};
+use crate::gate::{Armed, Gate, Hold, Status, Take, Turn};
 use crate::lend::{Lend, Use};
 use crate::life::{Idle, Piece};
 use crate::object::emptied;
@@ -70,9 +70,9 @@ pub(crate) type Berth = Spot<Slot<Resting>>;
 
 pub(crate) struct Resting {
     node: &'static Node,
-    link: Half,
+    armed: Armed,
     stand: Stand,
-    ghost fits: { (link.name ≡ node.now.link) × (stand.value ≡ None) },
+    ghost fits: { (names armed.gate.1 ≡ node.now) × (stand.value ≡ None) },
 }
 
 /// The places beside a node, with nothing in them.
@@ -82,12 +82,12 @@ pub(crate) struct Beside {
     ghost bare: { (stand.value ≡ None) × (berth.value ≡ None) },
 }
 
-/// A node that lends nothing, and what the object needs that takes it. The gate tells what the link's other half counts.
+/// A node that is ready for a value, and what goes with that value.
 pub(crate) struct Free {
     pub(crate) node: &'static Node,
-    pub(crate) link: Half,
+    pub(crate) armed: Armed,
     pub(crate) beside: Beside,
-    ghost fits: { link.name ≡ node.now.link },
+    ghost fits: { names armed.gate.1 ≡ node.now },
 }
 
 /// A node that lent a value before. A node's memory stays a node's, since borrows of that value may still name it. The first
@@ -99,17 +99,17 @@ static FREE: Mutex<Vec<Spot<Resting>>> = Mutex::new(Vec::new());
 /// One that lent a value before, if there is one.
 #[inline]
 #[partial]
-pub(crate) fn pooled() -> Option<Free> {
+pub(crate) fn ready() -> Free {
     if let Some(spare) = SPARE.get() {
         if !spare.is_empty() {
             if let Some(found) = spare.take() {
-                return Some(Free::of(found));
+                return Free::of(found);
             }
         }
     }
     match stored() {
-        None => None,
-        Some(found) => Some(Free::of(found)),
+        None => Free::new(),
+        Some(found) => Free::of(found),
     }
 }
 
@@ -145,19 +145,29 @@ impl Beside {
 }
 
 impl Free {
+    /// One of its own, for a value while no node is free.
+    #[cold]
+    #[total]
+    fn new() -> Free {
+        let (gate, link) = Gate::new();
+        let (gate, armed) = gate.arm(link);
+        let (node, beside) = Node::new(gate);
+        Free { node, armed, beside }
+    }
+
     #[inline]
     #[total]
     fn of(found: Spot<Resting>) -> Free {
-        let (Resting { node, link, stand }, berth) = emptied(found);
-        Free { node, link, beside: Beside { stand, berth } }
+        let (Resting { node, armed, stand }, berth) = emptied(found);
+        Free { node, armed, beside: Beside { stand, berth } }
     }
 
     #[inline]
     #[partial]
     pub(crate) fn give_back(self) {
-        let Free { node, link, beside: Beside { stand, berth } } = self;
+        let Free { node, armed, beside: Beside { stand, berth } } = self;
         let mut berth = berth;
-        berth.as_mut().put(Resting { node, link, stand });
+        berth.as_mut().put(Resting { node, armed, stand });
         let resting = berth.filled();
         let Some(spare) = SPARE.get() else {
             return store(resting);

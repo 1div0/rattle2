@@ -290,7 +290,7 @@ impl<T> Track<T> {
         let mut spot = spot;
         spot.as_mut().put(of);
         let idle = Idle::new();
-        let (kept, stand) = Kept::new(spot.filled(), &idle);
+        let (kept, stand) = Kept::new(spot.filled(), &Of::of(&idle));
         match self.lane.open(idle, kept, stand, lent, self.stand, place) {
             None => None,
             Some((idle, kept)) => Some(self.clear(idle, kept)),
@@ -373,7 +373,7 @@ impl<'a, T> Owned<'a, T> {
     {
         let Owned { object, turn, spot } = self;
         let fresh = Idle::new();
-        let (kept, lent) = Kept::new(spot, &fresh);
+        let (kept, lent) = Kept::new(spot, &Of::of(&fresh));
         let turn = object.put(turn, Place::Shared(kept, lent), Says::Lent(Of::of(&fresh), false));
         object.node.renew(turn, false, fresh, since)
     }
@@ -495,7 +495,7 @@ impl<T> Object<T> {
             }
             Start::Ends(rest, turn, ended, fresh) => {
                 let (turn, spot) = self.unlend(turn, ended);
-                let (kept, lent) = Kept::new(spot, &fresh);
+                let (kept, lent) = Kept::new(spot, &Of::of(&fresh));
                 let turn = self.put(turn, Place::Shared(kept, lent), Says::Lent(Of::of(&fresh), false));
                 let (mut gate, piece) = rest.share(turn, fresh);
                 let lend = Lend { node, epoch: gate.epoch(), seen: gate.witness() };
@@ -543,23 +543,6 @@ impl<T> Object<T> {
                 break 'stopping;
             }
         }
-    }
-
-    /// Lends a value that moved into an empty node.
-    #[inline]
-    #[total]
-    pub(crate) fn settle(rest: Rest, turn: Turn, fresh: Idle, link: Half, spot: Spot<T>) -> (Gate, Inner<T>, Lent<T>)
-        requires { specs.objects.Settles rest turn fresh link }
-        ensures gate { (names result.0 ≡ specs.nodes.rest_names rest) × (result.0.log ≡ rest.log) }
-        ensures inner { places result.1 ≡ record { link = link.name; at = spot.at } }
-        ensures lent { result.2.at ≡ spot.at }
-    {
-        let at = Of::of(&spot);
-        let Turn { mine, link: lends, view: _ } = turn;
-        let (kept, lent) = Kept::new(spot, &fresh);
-        let (lends, link) = relink(lends, link, Says::Lent(Of::of(&fresh), false));
-        let inner = Inner { place: Place::Shared(kept, lent), link, at };
-        (rest.lend(Turn { mine, link: lends, view: None }, fresh), inner, lent)
     }
 
     #[inline]
