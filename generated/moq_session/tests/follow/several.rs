@@ -1,9 +1,10 @@
 //! A track that several subscriptions bring at a time: some by hand, and maybe one that follows the readers.
 
-use super::direct::{NEWEST, Talk};
+use super::counting::HELD;
+use super::direct::{LIMITS, NEWEST, Talk};
 use super::publisher::Anchor;
 use super::world::{At, Begin, Done, From, Input, Want};
-use super::{DROP, OLD, SKIP};
+use super::{DROP, OLD, SKIP, SMALL};
 use moq_session::{Identity, Start};
 
 /// It wants nothing by itself, and gets what comes.
@@ -78,6 +79,36 @@ fn a_group_that_comes_twice_counts_once() {
         assert_eq!(talk.read(reader), [0, 1, 2]);
         assert!(talk.follower.readers[reader].cut.is_empty());
     }
+}
+
+/// The bytes that an endpoint has after a peer broke off so many groups that another subscription still owes.
+fn kept_after(count: u64) -> usize {
+    let mut talk = Talk::with(SMALL, LIMITS);
+    talk.tell(Input::Unfollow);
+    let one = talk.started(0);
+    talk.started(0);
+    for key in 0..count {
+        talk.has(&[key]);
+        talk.world.publisher.groups.get_mut(&key).unwrap().size = 20;
+        let lane = talk.world.publisher.send(one.sub, key);
+        // Its GROUP, and some frames.
+        talk.world.deliver(&mut talk.follower, At::Group(lane), 16);
+        assert!(talk.is_here(key));
+        talk.world.publisher.cut(lane, 1, true);
+        talk.settle();
+    }
+    let before = HELD.get();
+    drop(talk.follower.end);
+    before - HELD.get()
+}
+
+/// The engine evicts them, and nobody keeps more of them than the engine does.
+#[test]
+fn groups_that_break_off_dont_pile_up() {
+    let count = if cfg!(miri) { 40 } else { 200 };
+    let few = kept_after(count);
+    let many = kept_after(5 * count);
+    assert!(many < few + few / 4, "{few} bytes, and then {many}");
 }
 
 /// How the first of two streams with a group ends.

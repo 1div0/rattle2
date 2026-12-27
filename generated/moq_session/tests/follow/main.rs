@@ -2,6 +2,8 @@
 //! leave while groups come, get lost and never were.
 
 mod both;
+#[path = "../counting/mod.rs"]
+mod counting;
 mod direct;
 #[cfg(all(not(debug_assertions), not(miri), target_pointer_width = "64"))]
 mod model;

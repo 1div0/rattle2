@@ -725,6 +725,7 @@ impl Session {
         };
         let Some(twin) = twin else {
             if let Some(it) = taken {
+                self.forget_evicted(engine);
                 self.held.push(it);
             }
             return;
@@ -735,6 +736,20 @@ impl Session {
             }
         }
         self.let_twin_go(twin);
+    }
+
+    /// Holds only groups that the engine still has open, whose budget they count for. So a peer that breaks off one after the other
+    /// can't have more held than that. Whoever owes one of the others brings it anew.
+    #[cold]
+    fn forget_evicted(&mut self, engine: &Engine)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        let held = std::mem::replace(&mut self.held, Vec::new());
+        'held: for it in held {
+            if engine.is_open(it.group) {
+                self.held.push(it);
+            }
+        }
     }
 
     /// A stream that waited for another one goes on.
