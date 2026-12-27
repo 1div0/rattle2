@@ -1,0 +1,76 @@
+//! A PUBLISH of the peer's, until the application takes the track or doesn't.
+
+use ietf_namespaces::desk::Seat;
+use ietf_tracks::subscribe::{Subscription, Wish, refused};
+use ietf_tracks::talk::{Request, Response};
+use ietf_tracks::wire::VERSION;
+use moq_coding::{Error, Path, StreamError};
+use moq_ietf::error::{Kind, NOT_SUPPORTED, UNSUPPORTED_EXTENSION, to_code};
+use moq_ietf::namespace::is_reserved;
+use moq_ietf::{Filter, Publish};
+use session_parts::pipe::Pipe;
+use track_ledger::table::Id;
+
+/// Why no track that is offered so can be taken, if it can't, as a code of a REQUEST_ERROR.
+pub fn refusal(msg: &Publish<'_>) -> Option<u64> {
+    if is_reserved(&msg.track_namespace, VERSION) {
+        return Some(to_code(&Error::Stream(StreamError::NotFound), Kind::Publish));
+    }
+    if refused(&msg.properties).is_some() {
+        return Some(UNSUPPORTED_EXTENSION);
+    }
+    // Its groups would come before there is a track to put them in. We ask for it otherwise.
+    let is_whole = matches!(msg.filter, None | Some(Filter::Unfiltered | Filter::NextObject));
+    if msg.forward || !is_whole { Some(NOT_SUPPORTED) } else { None }
+}
+
+/// The code for a track that we didn't ask for, or don't want.
+pub fn uninterested() -> u64 {
+    to_code(&Error::Stream(StreamError::Unroutable), Kind::Publish)
+}
+
+/// It has no answer, so the peer sends none of its groups.
+pub struct Offered {
+    response: Response,
+    pub broadcast: Path,
+    pub name: String,
+    alias: u64,
+    seat: Seat,
+}
+
+impl Offered {
+    /// For a request that has no answer yet, of a track that the peer calls `alias`.
+    pub fn new(response: Response, broadcast: Path, name: String, alias: u64, seat: Seat) -> Offered {
+        Offered { response, broadcast, name, alias, seat }
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.response.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.response.pipe_mut()
+    }
+
+    /// Takes it, and puts its groups in `track`. Our name for it is `id`. `Err` if the peer hears nothing any more.
+    pub fn take(self, id: u64, track: Id, wish: Wish) -> (Result<Subscription, Pipe>, Seat) {
+        let Offered { response, broadcast, name, alias, seat } = self;
+        let taken = match Request::accepting(response.into_pipe()) {
+            Ok(request) => Ok(Subscription::taking(request, id, track, broadcast, name, wish, alias)),
+            Err(pipe) => Err(pipe),
+        };
+        (taken, seat)
+    }
+
+    /// Doesn't.
+    pub fn decline(self) -> (Pipe, Seat) {
+        let Offered { response, broadcast: _, name: _, alias: _, seat } = self;
+        (response.reject(uninterested()), seat)
+    }
+
+    /// The stream is gone.
+    pub fn into_parts(self) -> (Pipe, Seat) {
+        let Offered { response, broadcast: _, name: _, alias: _, seat } = self;
+        (response.into_pipe(), seat)
+    }
+}

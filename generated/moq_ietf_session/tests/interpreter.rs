@@ -2,7 +2,7 @@
 
 const CASES: &str = include_str!("../../../rattle/moq_ietf_session/mir/cases.txt");
 
-record::agree! { CASES, moq_ietf_session: pair_cases peer_cases request_cases }
+record::agree! { CASES, moq_ietf_session: names_cases pair_cases peer_cases request_cases }
 
 /// Few in a build without optimizations, for which `snek test` sets the variable.
 const COUNT: u32 = if option_env!("SNEK_SMOKE").is_some() {
@@ -47,6 +47,16 @@ fn any_script_comes_to_rest() {
 fn any_peer_is_survived() {
     scripts(12, COUNT, 300, |script| {
         let hash = moq_ietf_session::peer_cases(script);
+        assert!(hash >= 100, "{hash} from {script:?}");
+    });
+}
+
+/// The same with namespaces and lists of tracks.
+#[test]
+#[cfg_attr(miri, ignore = "the recorded cases are enough")]
+fn any_list_is_survived() {
+    scripts(13, COUNT, 300, |script| {
+        let hash = moq_ietf_session::names_cases(script);
         assert!(hash >= 100, "{hash} from {script:?}");
     });
 }

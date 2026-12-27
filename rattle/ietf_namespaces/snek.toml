@@ -1,0 +1,8 @@
+deps = [
+  "kixel_route",
+  "origin_index",
+  "moq_coding",
+  "moq_ietf",
+  "session_parts",
+  "ietf_tracks",
+]

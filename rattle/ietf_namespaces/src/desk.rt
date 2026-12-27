@@ -1,0 +1,55 @@
+//! How many requests of the peer's that stay there are at once.
+
+/// More never fit a session.
+pub const SEATS_MAX: u32 = 64;
+
+/// The place of one request that stays for as long as the peer likes. It is linear, so [`Desk`] gets it back.
+pub struct Seat {
+    seal: (),
+}
+
+impl Seat {
+    /// The session is over, so nobody counts any more.
+    pub fn void(self) {
+        let Seat { seal: _ } = self;
+    }
+}
+
+/// Places for requests that stay, so that these leave streams to those that end.
+#[derive(Drop)]
+pub struct Desk {
+    taken: u32,
+    most: u32,
+    ghost few: { (taken ≤ most) × (most ≤ types.desk-SEATS_MAX) },
+}
+
+impl Desk {
+    pub fn new(most: u32) -> Desk
+        ensures { result.taken ≡ 0 }
+    {
+        Desk { taken: 0, most: most.min(SEATS_MAX) }
+    }
+
+    /// Takes a place, if there is one.
+    pub fn sit(&mut self) -> Option<Seat>
+        ensures {
+            elim result [
+                Some _ ↦ self.new.taken ≡ self.old.taken + 1
+                | None ↦ (self.new ≡ self.old) × (self.old.taken ≡ self.old.most)
+            ]
+        }
+    {
+        if self.taken >= self.most {
+            return None;
+        }
+        self.taken += 1;
+        Some(Seat { seal: () })
+    }
+
+    pub fn leave(&mut self, seat: Seat)
+        ensures { self.new ≡ record self.old { taken = self.old.taken - 1 } }
+    {
+        let Seat { seal: _ } = seat;
+        self.taken = self.taken.saturating_sub(1);
+    }
+}

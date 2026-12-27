@@ -1,11 +1,11 @@
 //! What comes into a session: streams of the peer's, their bytes and ends, wakes, and what was written.
 
-use crate::session::{Session, void};
+use crate::session::Session;
 use crate::stream::{Role, Stream, theirs};
 use ietf_requests::is_peer;
 use ietf_tracks::group_in::{GroupIn, Kind, head};
 use ietf_tracks::publish::{Publication, Pumped};
-use ietf_tracks::subscribe::refused;
+use ietf_tracks::subscribe::{outcome, refused};
 use ietf_tracks::talk::{NoFill, Objects};
 use ietf_tracks::wire::{VERSION, largest};
 use moq_coding::coding::{DecodeError, Decoder};
@@ -13,8 +13,8 @@ use moq_coding::{Error, SessionError, StreamError, ietf};
 use moq_ietf::error::{INVALID_FILTER, Kind as Asks, session as code};
 use moq_ietf::message::decode;
 use moq_ietf::{
-    Fetch, GoAway, GroupFlags, GroupHeader, Message, Parameters, Properties, Publish, PublishDone, PublishNamespace, RequestError,
-    RequestOk, Subscribe, SubscribeNamespace, SubscribeOk, SubscribeTracks, SubscribeUpdate, TrackStatus, option, priority,
+    Fetch, GoAway, GroupFlags, GroupHeader, Location, Message, Parameters, Properties, Publish, PublishDone, PublishNamespace,
+    RequestError, RequestOk, Subscribe, SubscribeNamespace, SubscribeOk, SubscribeTracks, SubscribeUpdate, TrackStatus, option, priority,
 };
 use moq_framing::handshake::Setup;
 use session_parts::inbox::Inbox;
@@ -32,7 +32,7 @@ const DUPLICATE_TRACK_ALIAS: SessionError = SessionError::Unknown(0x5);
 
 /// What a message did.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Heard {
+pub(crate) enum Heard {
     /// There may be another one.
     More,
     /// It isn't whole yet, or nothing is expected.
@@ -40,7 +40,7 @@ enum Heard {
 }
 
 /// Whether a message only lacks its end.
-fn wrong(error: DecodeError) -> Result<Heard, SessionError> {
+pub(crate) fn wrong(error: DecodeError) -> Result<Heard, SessionError> {
     match error {
         DecodeError::Short => Ok(Heard::Enough),
         _ => Err(SessionError::ProtocolViolation),
@@ -48,11 +48,11 @@ fn wrong(error: DecodeError) -> Result<Heard, SessionError> {
 }
 
 /// How a subscription ends that a track of the peer's can't go on with.
-fn malformed() -> Outcome {
+pub(crate) fn malformed() -> Outcome {
     Outcome::Refused(ietf::to_stream_code(&StreamError::MalformedTrack))
 }
 
-fn unsupported() -> Outcome {
+pub(crate) fn unsupported() -> Outcome {
     Outcome::Refused(moq_ietf::error::NOT_SUPPORTED as u32)
 }
 
@@ -135,7 +135,7 @@ impl Session {
             }
         }
         // What it was before has nothing to end.
-        void(other.close(engine, 0));
+        self.settle_owed(other.close(engine, 0).1);
     }
 
     /// Finds the subscription of a group. If nobody knows its alias, it may be of one that we wait to hear of. Then nothing more
@@ -363,7 +363,7 @@ impl Session {
     // ---- Messages
 
     /// Reads the messages of any other stream. Gives how many bytes are left.
-    fn recv_message(&mut self, engine: &mut Engine, id: Id, bytes: &[u8]) -> usize {
+    pub(crate) fn recv_message(&mut self, engine: &mut Engine, id: Id, bytes: &[u8]) -> usize {
         let Some(stream) = self.streams.get_mut(id) else { return 0 };
         let taken = stream.inbox.take(bytes);
         let mut left = stream.inbox.unread().len();
@@ -381,7 +381,10 @@ impl Session {
         if let Some(stream) = self.streams.get_mut(id) {
             stream.inbox.compact();
             if taken < bytes.len() {
-                stream.rereads = true;
+                // If the application has to take something first, there is no use in offering them yet.
+                let is_held = matches!(&stream.role, Role::TrackListing(it) if stream.news.is_some() || it.is_full());
+                stream.is_waiting = is_held;
+                stream.rereads = !is_held;
             }
         }
         bytes.len().saturating_sub(taken)
@@ -390,7 +393,8 @@ impl Session {
     /// Reads one message.
     fn hear(&mut self, engine: &mut Engine, id: Id) -> Result<Heard, SessionError> {
         let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
-        if stream.is_deaf || stream.inbox.is_empty() {
+        // What came before the end may have waited.
+        if (stream.is_deaf && !stream.is_ending) || stream.inbox.is_empty() {
             return Ok(Heard::Enough);
         }
         if let Role::Setup(false) = &stream.role {
@@ -403,7 +407,7 @@ impl Session {
         };
         let start = r.position();
         // As in moq-net, skip a request migration in either direction. Only the SETUP stream drains the session.
-        if kind == GoAway::ID && matches!(stream.role, Role::Publication(_) | Role::Subscription(_)) {
+        if kind == GoAway::ID && !matches!(stream.role, Role::Setup(_) | Role::Asked(_)) {
             let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
             if let Err(error) = read {
                 return wrong(error);
@@ -416,6 +420,10 @@ impl Session {
             Role::Asked(_) => self.hear_request(engine, id, kind, start),
             Role::Publication(_) => self.hear_update(engine, id, kind, start),
             Role::Subscription(_) => self.hear_answer(engine, id, kind, start),
+            Role::Announcement(_) | Role::Listing(_) | Role::TrackListing(_) => self.hear_listing(engine, id, kind, start),
+            Role::Announced(_) | Role::Listener(_) | Role::Lister(_) => self.hear_change(engine, id, kind, start),
+            Role::Proposal(_) => self.hear_proposal(engine, id, kind, start),
+            Role::Offered(_) => self.hear_offered(engine, id, kind, start),
             Role::Over(_) | Role::Fresh | Role::Parked(_, _) | Role::GroupIn(_) => {
                 stream.inbox = Inbox::new();
                 Ok(Heard::Enough)
@@ -480,7 +488,7 @@ impl Session {
     }
 
     /// Only the current ID of each live peer stream is reserved. Streams can arrive out of order.
-    fn claim_peer(&mut self, request: u64, id: Id) -> Result<(), SessionError> {
+    pub(crate) fn claim_peer(&mut self, request: u64, id: Id) -> Result<(), SessionError> {
         if !is_peer(request, self.is_client) {
             return Err(code::INVALID_REQUEST_ID);
         }
@@ -489,7 +497,8 @@ impl Session {
                 return Err(code::INVALID_REQUEST_ID);
             }
         }
-        if self.peer_requests.len() >= self.streams.share() as usize {
+        // The peer's own streams, and those of ours on which it updates what we published.
+        if self.peer_requests.len() >= self.streams.share().saturating_mul(2) as usize {
             return Err(code::INVALID_REQUEST_ID);
         }
         self.peer_requests.insert(id.serial(), request);
@@ -497,7 +506,7 @@ impl Session {
     }
 
     /// Replace this stream's current ID with a higher one that no other stream currently owns.
-    fn claim_update(&mut self, request: u64, id: Id) -> Result<(), SessionError> {
+    pub(crate) fn claim_update(&mut self, request: u64, id: Id) -> Result<(), SessionError> {
         if !is_peer(request, self.is_client) {
             return Err(code::INVALID_REQUEST_ID);
         }
@@ -519,7 +528,11 @@ impl Session {
     fn hear_request(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
         match kind {
             Subscribe::ID => {}
-            Fetch::ID | Publish::ID | PublishNamespace::ID | SubscribeNamespace::ID | SubscribeTracks::ID | TrackStatus::ID => {
+            Publish::ID => return self.hear_publish(id, start),
+            PublishNamespace::ID => return self.hear_publish_namespace(engine, id, start),
+            SubscribeNamespace::ID => return self.hear_subscribe_namespace(engine, id, start),
+            SubscribeTracks::ID => return self.hear_subscribe_tracks(engine, id, start),
+            Fetch::ID | TrackStatus::ID => {
                 // Whatever it says, the answer is the same.
                 self.refuse(id, moq_ietf::error::NOT_SUPPORTED);
                 return Ok(Heard::Enough);
@@ -538,7 +551,7 @@ impl Session {
             (
                 count,
                 msg.request_id.0,
-                self.find(&msg.track_namespace, msg.track_name),
+                self.offers.find(&msg.track_namespace, msg.track_name),
                 msg.filter,
                 msg.subscriber_priority,
                 msg.fill.is_some(),
@@ -583,17 +596,11 @@ impl Session {
     }
 
     /// Refuses a request, and reads no more of it.
-    fn refuse(&mut self, id: Id, error_code: u64) {
+    pub(crate) fn refuse(&mut self, id: Id, error_code: u64) {
         let Some(stream) = self.streams.get_mut(id) else { return };
         stream.inbox = Inbox::new();
         match stream.role.take() {
-            Role::Asked(response) => {
-                let mut response = response;
-                if response.is_silent() && response.pipe().is_open() {
-                    response.refuse(&RequestError { error_code, reason_phrase: "", retry_interval: 0 });
-                }
-                stream.role.put(Role::Over(Some(response.into_pipe())));
-            }
+            Role::Asked(response) => stream.role.put(Role::Over(Some(response.reject(error_code)))),
             role => stream.role.put(role),
         }
         self.streams.touch(id);
@@ -611,7 +618,12 @@ impl Session {
             Ok(it) => it,
             Err(error) => return wrong(error),
         };
-        self.claim_update(msg.request_id.0, id)?;
+        if self.peer_requests.contains_key(&id.serial()) {
+            self.claim_update(msg.request_id.0, id)?;
+        } else {
+            // The first on a PUBLISH of ours, whose number is one of ours.
+            self.claim_peer(msg.request_id.0, id)?;
+        }
         let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
         stream.inbox.skip(start.saturating_add(count));
         let Role::Publication(it) = &mut stream.role else { return Ok(Heard::Enough) };
@@ -648,22 +660,31 @@ impl Session {
                     Ok(it) => it,
                     Err(error) => return wrong(error),
                 };
-                if it.alias.is_some() {
+                if it.alias.is_some() || it.is_resuming() {
                     return Err(SessionError::ProtocolViolation);
                 }
                 stream.inbox.skip(start.saturating_add(count));
-                self.accept_track(engine, id, &msg)?;
+                if refused(&msg.properties).is_some() {
+                    self.conclude(engine, id, unsupported());
+                } else {
+                    self.accept_track(engine, id, msg.track_alias, msg.largest)?;
+                }
             }
             RequestOk::ID => {
                 let read: Result<RequestOk, DecodeError> = decode(&mut r, VERSION);
                 let count = r.position();
-                if let Err(error) = read {
-                    return wrong(error);
-                }
+                let msg = match read {
+                    Ok(it) => it,
+                    Err(error) => return wrong(error),
+                };
                 if !it.request.answered() {
                     return Err(SessionError::ProtocolViolation);
                 }
+                let resumed = it.resumed();
                 stream.inbox.skip(start.saturating_add(count));
+                if let Some(alias) = resumed {
+                    self.accept_track(engine, id, alias, msg.largest)?;
+                }
                 self.streams.touch(id);
             }
             RequestError::ID => {
@@ -675,7 +696,7 @@ impl Session {
                 };
                 let is_new = it.alias.is_none();
                 // One of an update precedes a PUBLISH_DONE.
-                if !is_new && !it.request.answered() {
+                if (!is_new || it.is_resuming()) && !it.request.answered() {
                     return Err(SessionError::ProtocolViolation);
                 }
                 stream.inbox.skip(start.saturating_add(count));
@@ -691,7 +712,13 @@ impl Session {
                     Err(error) => return wrong(error),
                 };
                 if it.alias.is_none() {
-                    return Err(SessionError::ProtocolViolation);
+                    if !it.is_resuming() {
+                        return Err(SessionError::ProtocolViolation);
+                    }
+                    // Of a paused track there is no group to wait for.
+                    let outcome = outcome(&msg);
+                    self.conclude(engine, id, outcome);
+                    return Ok(Heard::Enough);
                 }
                 // Some of its streams may still be on their way, or were reset before they said whose they are.
                 it.finish(&msg, until);
@@ -699,18 +726,15 @@ impl Session {
                 self.sleep(id, until);
                 self.settle(engine, id);
             }
+            SubscribeUpdate::ID => return self.hear_terms(engine, id, start),
             _ => return Err(SessionError::ProtocolViolation),
         }
         Ok(Heard::More)
     }
 
-    /// The peer named a track that we subscribed to.
-    fn accept_track(&mut self, engine: &mut Engine, id: Id, msg: &SubscribeOk) -> Result<(), SessionError> {
-        if refused(msg).is_some() {
-            self.conclude(engine, id, unsupported());
-            return Ok(());
-        }
-        if let Some(other) = self.aliases.name(msg.track_alias, id) {
+    /// The peer serves a track that we subscribed to under this name. That was its largest object.
+    fn accept_track(&mut self, engine: &mut Engine, id: Id, alias: u64, largest: Option<Location>) -> Result<(), SessionError> {
+        if let Some(other) = self.aliases.name(alias, id) {
             let names = match self.subscription(other) {
                 Some(it) => Some((it.broadcast.clone(), it.name.clone())),
                 None => None,
@@ -727,7 +751,7 @@ impl Session {
             return Ok(());
         }
         if let Some(it) = self.subscription(id) {
-            it.accept(engine, msg);
+            it.accept(engine, alias, largest);
         }
         self.streams.touch(id);
         self.unpark();
@@ -757,6 +781,21 @@ impl Session {
             Role::Setup(_) => self.fail(SessionError::ProtocolViolation),
             // It asked for nothing.
             Role::Fresh | Role::Asked(_) => self.cut(id, StreamError::Cancel),
+            Role::Announcement(it) => {
+                let is_accepted = it.is_accepted();
+                self.end_request(engine, id, is_accepted);
+            }
+            Role::Listing(it) => {
+                let is_accepted = it.is_accepted();
+                self.end_request(engine, id, is_accepted);
+            }
+            // The application may still have to hear of what came before.
+            Role::TrackListing(_) => stream.is_ending = true,
+            // Only a reset or a stop cancels a request.
+            Role::Announced(_) | Role::Listener(_) | Role::Lister(_) => {}
+            // It never answered.
+            Role::Proposal(_) => self.abandon(engine, id, StreamError::Cancel),
+            Role::Offered(_) => self.end_offered(engine, id, malformed()),
             Role::Hello(_) | Role::GroupOut(_, _) | Role::NoFill(_, _, _) => {}
         }
         self.streams.touch(id);
@@ -785,6 +824,13 @@ impl Session {
             Role::Setup(_) => self.fail(SessionError::ProtocolViolation),
             Role::Parked(_, _) | Role::Fresh => self.ignore(engine, id, StreamError::Cancel),
             Role::Over(_) | Role::Asked(_) => self.cut(id, StreamError::Cancel),
+            Role::Announcement(_) | Role::Listing(_) | Role::TrackListing(_) => {
+                self.finish_request(engine, id, Outcome::Refused(code));
+            }
+            Role::Announced(_) | Role::Listener(_) | Role::Lister(_) | Role::Proposal(_) => {
+                self.abandon(engine, id, StreamError::Cancel);
+            }
+            Role::Offered(_) => self.cut_offered(engine, id, Outcome::Refused(code), StreamError::Cancel),
             Role::Hello(_) | Role::GroupOut(_, _) | Role::NoFill(_, _, _) => {}
         }
         self.streams.touch(id);
@@ -803,6 +849,26 @@ impl Session {
             Role::Hello(_) => self.fail(SessionError::ProtocolViolation),
             // A subscription hears why when the peer's half ends.
             Role::Subscription(_) | Role::Asked(_) | Role::Over(_) | Role::NoFill(_, _, _) => {}
+            // So does any other request, unless it was accepted. Then this cancels it.
+            Role::Announcement(it) => {
+                if it.is_accepted() {
+                    self.finish_request(engine, id, Outcome::Refused(code));
+                }
+            }
+            Role::Listing(it) => {
+                if it.is_accepted() {
+                    self.finish_request(engine, id, Outcome::Refused(code));
+                }
+            }
+            Role::TrackListing(it) => {
+                if it.is_accepted() {
+                    self.finish_request(engine, id, Outcome::Refused(code));
+                }
+            }
+            Role::Announced(_) | Role::Listener(_) | Role::Lister(_) | Role::Proposal(_) => {
+                self.abandon(engine, id, StreamError::Cancel);
+            }
+            Role::Offered(_) => self.cut_offered(engine, id, Outcome::Refused(code), StreamError::Cancel),
             // They have no half of ours.
             Role::Fresh | Role::Setup(_) | Role::Parked(_, _) | Role::GroupIn(_) => {}
         }
@@ -890,8 +956,12 @@ impl Session {
             Role::Subscription(_) => self.work_subscription(engine, id),
             Role::Parked(_, _) => self.work_parked(engine, id),
             Role::NoFill(it, _, _) => it.end(),
+            Role::Listener(_) => self.work_listener(id),
+            Role::Lister(_) => self.work_lister(engine, id),
+            Role::TrackListing(_) => self.work_listing(engine, id),
             // They only answer what comes.
             Role::Over(_) | Role::Fresh | Role::Asked(_) | Role::Hello(_) | Role::Setup(_) => {}
+            Role::Announcement(_) | Role::Announced(_) | Role::Listing(_) | Role::Proposal(_) | Role::Offered(_) => {}
         }
     }
 
@@ -967,7 +1037,7 @@ impl Session {
 }
 
 /// What follows a message's number.
-fn after(inbox: &Inbox, start: usize) -> &[u8] {
+pub(crate) fn after(inbox: &Inbox, start: usize) -> &[u8] {
     match inbox.unread().get(start..) {
         Some(it) => it,
         None => &[],

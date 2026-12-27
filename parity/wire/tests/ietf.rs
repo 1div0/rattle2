@@ -18,8 +18,11 @@ mod port {
 }
 
 use common::*;
-use driver::Outcome;
+use driver::{Driver, Outcome};
 use moq_ietf_session::Start;
+use moq_net::announce::Event as Announced;
+use moq_net::broadcast::TracksEvent;
+use moq_net::origin::{Producer, RouteOptions};
 use moq_net::track::{Range, Subscription};
 use moq_net::{Error, StreamError};
 use port::{Endpoint, Event, Limits};
@@ -377,5 +380,159 @@ fn they_give_up_their_track() {
         assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
         assert_eq!(driver.closed, None);
         until(&mut driver, |it| it.endpoint.is_quiet().then_some(())).await;
+    });
+}
+
+/// Our end's news of their namespaces.
+async fn hears(driver: &mut Driver, wanted: &[(&str, bool)]) {
+    let mut all = Vec::new();
+    until(driver, |it| {
+        all.extend(std::iter::from_fn(|| it.endpoint.announced()));
+        (all.len() >= wanted.len()).then_some(())
+    })
+    .await;
+    let all: Vec<_> = all.iter().map(|(it, on)| (it.as_str(), *on)).collect();
+    assert_eq!(all, wanted);
+    assert_eq!(driver.closed, None);
+}
+
+/// moq-net answers our SUBSCRIBE_NAMESPACE, and publishes each by itself too. Both are one to the application.
+#[test]
+fn we_hear_their_namespaces() {
+    for (is_client, room) in [(true, 1 << 20), (false, 1 << 20), (true, 60), (false, 60)] {
+        run(async {
+            let origin = origin();
+            let show = |path: &str| {
+                let route = origin.route(path, RouteOptions::default()).unwrap();
+                route.announce().unwrap();
+                route
+            };
+            let first = show("a/b");
+            let (_session, mut driver) = connect(Some(&origin), is_client, room).await;
+            let asked = driver.endpoint.subscribe_namespaces("a").unwrap();
+            hears(&mut driver, &[("a/b", true)]).await;
+            let second = show("a/c/d");
+            hears(&mut driver, &[("a/c/d", true)]).await;
+            drop(first);
+            hears(&mut driver, &[("a/b", false)]).await;
+            driver.endpoint.unsubscribe(asked);
+            let outcome = until(&mut driver, |it| it.outcome.take()).await;
+            assert_eq!(outcome, Outcome::Unsubscribed);
+            drop(second);
+            hears(&mut driver, &[("a/c/d", false)]).await;
+        });
+    }
+}
+
+/// What moq-net's readers believe that there is.
+async fn they_hear(
+    driver: &mut Driver,
+    events: &mut moq_net::announce::Consumer,
+) -> (String, bool) {
+    let event = during(driver, events.next()).await.unwrap();
+    assert_eq!(driver.closed, None);
+    match event {
+        Announced::Present(it) => (it.prefix.as_str().to_string(), true),
+        Announced::Absent(it) => (it.prefix.as_str().to_string(), false),
+        _ => unreachable!(),
+    }
+}
+
+async fn filled(origin: &Producer, is_client: bool, room: usize) -> (moq_net::Session, Driver) {
+    let theirs = Theirs {
+        subscribe: Some(origin),
+        ..Theirs::default()
+    };
+    link(theirs, is_client, room, port::endpoint(!is_client)).await
+}
+
+/// By their SUBSCRIBE_NAMESPACE, or by a PUBLISH_NAMESPACE of ours.
+#[test]
+fn they_hear_our_namespaces() {
+    for (is_client, room) in [(true, 1 << 20), (false, 1 << 20), (true, 60), (false, 60)] {
+        run(async {
+            let origin = origin();
+            let mut events = origin.consume().announced();
+            let (_session, mut driver) = filled(&origin, is_client, room).await;
+            let heard = |it: &str, on| (it.to_string(), on);
+            assert!(driver.endpoint.announce("a/b"));
+            assert_eq!(
+                they_hear(&mut driver, &mut events).await,
+                heard("a/b", true)
+            );
+            assert!(driver.endpoint.announce("a/c"));
+            assert_eq!(
+                they_hear(&mut driver, &mut events).await,
+                heard("a/c", true)
+            );
+            assert!(driver.endpoint.unannounce("a/b"));
+            assert_eq!(
+                they_hear(&mut driver, &mut events).await,
+                heard("a/b", false)
+            );
+            let stream = driver.endpoint.publish_namespace("d").unwrap();
+            assert_eq!(they_hear(&mut driver, &mut events).await, heard("d", true));
+            driver.endpoint.unsubscribe(stream);
+            assert_eq!(they_hear(&mut driver, &mut events).await, heard("d", false));
+        });
+    }
+}
+
+/// They list our tracks, each of which gets a paused PUBLISH, and then take one.
+#[test]
+fn they_take_an_offered_track() {
+    for (is_client, room) in [(true, 1 << 20), (false, 1 << 20), (true, 60), (false, 60)] {
+        run(async {
+            let (session, mut driver) = connect(None, is_client, room).await;
+            let video = driver.endpoint.open_track().unwrap();
+            let audio = driver.endpoint.open_track().unwrap();
+            assert!(driver.endpoint.publish("a/b", "video", video));
+            write_ours(&mut driver.endpoint, video, 0);
+            let remote = session.consume_broadcast("a/b").unwrap();
+            let mut tracks = remote.tracks().unwrap();
+            let mut names = Vec::new();
+            loop {
+                let event = during(&mut driver, tracks.next()).await.unwrap().unwrap();
+                match event {
+                    TracksEvent::Added { name, .. } => names.push(name.to_string()),
+                    TracksEvent::Synced => {}
+                    _ => unreachable!(),
+                }
+                if names == ["video"] {
+                    // One that comes later is offered too.
+                    assert!(driver.endpoint.publish("a/b", "audio", audio));
+                }
+                if names.len() == 2 {
+                    break;
+                }
+            }
+            assert_eq!(names, ["video", "audio"]);
+            let subscribing = remote.track("video").unwrap();
+            let mut theirs = during(&mut driver, subscribing.subscribe(Subscription::default()))
+                .await
+                .unwrap();
+            for key in 1..4 {
+                write_ours(&mut driver.endpoint, video, key);
+                assert_eq!(
+                    during(&mut driver, read_theirs(&mut theirs)).await,
+                    Some(key)
+                );
+            }
+            driver.endpoint.finish_track(video);
+            assert_eq!(during(&mut driver, read_theirs(&mut theirs)).await, None);
+            assert_eq!(driver.closed, None);
+        });
+    }
+}
+
+/// moq-net serves no list of its tracks in this draft, and we go on without.
+#[test]
+fn they_refuse_to_list_tracks() {
+    run(async {
+        let (origin, _route, _track) = published();
+        let (_session, mut driver) = connect(Some(&origin), true, 1 << 20).await;
+        driver.endpoint.list_tracks("a").unwrap();
+        let outcome = until(&mut driver, |it| it.outcome.take()).await;
+        assert_eq!((outcome, driver.closed), (Outcome::Refused(3), None));
     });
 }

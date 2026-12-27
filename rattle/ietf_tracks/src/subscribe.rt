@@ -3,7 +3,7 @@
 use crate::talk::Request;
 use kio::clock::Instant;
 use moq_coding::{Path, StreamError};
-use moq_ietf::{EndLocation, Filter, Location, PublishDone, RequestId, SubscribeOk, SubscribeUpdate, priority};
+use moq_ietf::{EndLocation, Filter, Location, Properties, PublishDone, RequestId, SubscribeUpdate, priority};
 use session_parts::cover::{Cover, RUNS_MAX};
 use session_parts::pipe::Pipe;
 use session_tracks::subscribe::Outcome;
@@ -17,6 +17,8 @@ pub enum Start {
     Oldest,
     /// With the start of its newest group.
     Newest,
+    /// With the group after that.
+    Next,
     /// With this group.
     At(u64),
 }
@@ -27,6 +29,7 @@ impl Start {
             Start::Oldest => absolute(0, end),
             // It can't have an end too, so `Subscription::has` keeps that.
             Start::Newest => Filter::Relative(1),
+            Start::Next => Filter::Relative(0),
             Start::At(group) => absolute(group, end),
         }
     }
@@ -50,6 +53,17 @@ pub struct Wish {
     pub end: Option<u64>,
 }
 
+/// What the publisher has to hear before a track that it offered gets any groups. It has a name for that already.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resume {
+    /// It isn't paused, or we asked for the track ourselves.
+    No,
+    /// A REQUEST_UPDATE that asks for them.
+    Owed(u64),
+    /// Nothing, but its answer isn't there.
+    Asked(u64),
+}
+
 pub struct Subscription {
     pub request: Request,
     /// Our name for it.
@@ -64,6 +78,7 @@ pub struct Subscription {
     told: Wish,
     /// The publisher's name for its track, once that is known.
     pub alias: Option<u64>,
+    resume: Resume,
     /// The first group that is owed, once that is known.
     from: Option<u64>,
     /// The first group that the track doesn't have, if it said so.
@@ -90,6 +105,7 @@ impl Subscription {
             wish,
             told: wish,
             alias: None,
+            resume: Resume::No,
             from: None,
             end: None,
             cover: Cover::new(),
@@ -98,6 +114,25 @@ impl Subscription {
             done: None,
             outcome: None,
         }
+    }
+
+    /// For a track that the publisher offered by a paused PUBLISH, which has our answer. It names the track so.
+    pub fn taking(request: Request, id: u64, track: Id, broadcast: Path, name: String, wish: Wish, alias: u64) -> Subscription {
+        let mut it = Subscription::new(request, id, track, broadcast, name, Start::Next, wish);
+        it.resume = Resume::Owed(alias);
+        it
+    }
+
+    /// Whether the publisher offered it, and hasn't said yet that groups come.
+    pub fn is_resuming(&self) -> bool {
+        self.resume != Resume::No
+    }
+
+    /// The publisher resumes it now, if it was asked to. Then this is its name for the track.
+    pub fn resumed(&mut self) -> Option<u64> {
+        let Resume::Asked(alias) = self.resume else { return None };
+        self.resume = Resume::No;
+        Some(alias)
     }
 
     /// Wants it to be otherwise. False if it is over.
@@ -111,7 +146,17 @@ impl Subscription {
 
     /// Tells the publisher what changed, if it may be told now. Then it uses up the request's number, and says so.
     pub fn tell(&mut self, request: RequestId) -> bool {
-        if self.wish == self.told || self.outcome.is_some() || self.done.is_some() || !self.request.is_ready() {
+        if !self.needs_update() || !self.request.is_ready() {
+            return false;
+        }
+        if let Resume::Owed(alias) = self.resume {
+            // Its end has to wait, as it takes a start, which isn't known before the answer.
+            let msg = update(request, self.wish.priority, Some(true), None);
+            if self.request.update(&msg) {
+                self.told = Wish { priority: self.wish.priority, end: None };
+                self.resume = Resume::Asked(alias);
+                return true;
+            }
             return false;
         }
         let Some(from) = self.from else { return false };
@@ -119,15 +164,7 @@ impl Subscription {
             // What came isn't asked for again.
             Some(absolute(self.cover.first_missing(from), self.wish.end))
         };
-        let msg = SubscribeUpdate {
-            request_id: request,
-            subscriber_priority: Some(priority::to_wire(self.wish.priority)),
-            forward: None,
-            filter,
-            authorization_token: None,
-            new_group: None,
-            fill: None,
-        };
+        let msg = update(request, self.wish.priority, None, filter);
         if self.request.update(&msg) {
             self.told = self.wish;
             return true;
@@ -137,17 +174,26 @@ impl Subscription {
 
     /// Whether a changed wish is waiting for a REQUEST_UPDATE.
     pub fn needs_update(&self) -> bool {
-        self.wish != self.told && self.outcome.is_none() && self.done.is_none() && self.from.is_some()
+        let is_new = match self.resume {
+            Resume::Owed(_) => true,
+            Resume::Asked(_) => false,
+            Resume::No => self.wish != self.told && self.from.is_some(),
+        };
+        is_new && self.outcome.is_none() && self.done.is_none()
     }
 
-    /// The publisher serves it.
-    pub fn accept(&mut self, engine: &mut Engine, msg: &SubscribeOk) {
-        self.alias = Some(msg.track_alias);
+    /// The publisher serves it under this name. That was its largest object.
+    pub fn accept(&mut self, engine: &mut Engine, alias: u64, largest: Option<Location>) {
+        self.alias = Some(alias);
         let from = match self.start {
             Start::Oldest => 0,
             Start::At(group) => group,
-            Start::Newest => match msg.largest {
+            Start::Newest => match largest {
                 Some(it) => it.group,
+                None => 0,
+            },
+            Start::Next => match largest {
+                Some(it) => it.group.saturating_add(1),
                 None => 0,
             },
         };
@@ -157,11 +203,7 @@ impl Subscription {
 
     /// The publisher ended it. The streams that it opened may come until then, as some may still be on their way.
     pub fn finish(&mut self, msg: &PublishDone<'_>, until: Instant) {
-        let outcome = match msg.end(crate::wire::VERSION) {
-            Ok(()) => Outcome::Complete,
-            Err(_) => Outcome::Refused(u32::try_from(msg.status_code).unwrap_or(u32::MAX)),
-        };
-        self.done = Some((outcome, msg.stream_count, until));
+        self.done = Some((outcome(msg), msg.stream_count, until));
     }
 
     pub fn is_done(&self) -> bool {
@@ -248,6 +290,7 @@ impl Subscription {
             wish: _,
             told: _,
             alias: _,
+            resume: _,
             from: _,
             end: _,
             cover: _,
@@ -260,9 +303,28 @@ impl Subscription {
     }
 }
 
+/// What the publisher says of how it ended.
+pub fn outcome(msg: &PublishDone<'_>) -> Outcome {
+    match msg.end(crate::wire::VERSION) {
+        Ok(()) => Outcome::Complete,
+        Err(_) => Outcome::Refused(u32::try_from(msg.status_code).unwrap_or(u32::MAX)),
+    }
+}
+
+fn update(request: RequestId, priority: i8, forward: Option<bool>, filter: Option<Filter>) -> SubscribeUpdate {
+    SubscribeUpdate {
+        request_id: request,
+        subscriber_priority: Some(priority::to_wire(priority)),
+        forward,
+        filter,
+        authorization_token: None,
+        new_group: None,
+        fill: None,
+    }
+}
+
 /// Whether we can take the track that has these properties.
-pub fn refused(msg: &SubscribeOk) -> Option<StreamError> {
-    let it = &msg.properties;
+pub fn refused(it: &Properties) -> Option<StreamError> {
     let mut is_unknown = it.timescale.is_some() || it.compress;
     'properties: for property in it.unknown.iter() {
         // A subscriber has to know these, whatever they are.

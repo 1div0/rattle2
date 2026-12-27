@@ -4,10 +4,11 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.moq_ietf_session.crate.given use
     hear-impl-Session-cancel_groups-given, hear-impl-Session-comes_twice-given, hear-impl-Session-recv_message-given, hear-impl-Session-unpark-given,
     session-impl-Session-advance-given, session-impl-Session-close-given, session-impl-Session-end-given,
-    session-impl-Session-evicted-given, session-impl-Session-find-given, session-impl-Session-is_asking-given,
-    session-impl-Session-is_quiet-given, session-impl-Session-unpublish-given,
+    session-impl-Session-evicted-given, session-impl-Session-is_asking-given,
+    session-impl-Session-is_quiet-given, names-impl-Session-tell_listeners-given,
+    publishes-impl-Session-is_there-given, publishes-impl-Session-is_wanted-given, publishes-impl-Session-tell_listers-given,
     track_ledger-table-Table-is_parametric-goal
-from Rattle.moq_ietf_session.specs use Keeps, Whole
+from Rattle.moq_ietf_session.specs use Keeps
 from native.List use length-map
 from RattleGenerated.Prelude use length, ◌-◌, ◌≡◌, ◌≤◌
 
@@ -16,17 +17,17 @@ pub track_ledger-table-Table-is_parametric {𝓁} : track_ledger-table-Table-is_
 track_ledger-table-Table-is_parametric = grind length-map
 
 abbrev pub hear-impl-Session-cancel_groups {𝓁} : hear-impl-Session-cancel_groups-given {𝓁, _}
-hear-impl-Session-cancel_groups = record { streams = λ now. Whole now.self.old; }
+hear-impl-Session-cancel_groups = record { streams = λ _. 0 ≤ 0; }
 
 abbrev pub hear-impl-Session-comes_twice {𝓁} : hear-impl-Session-comes_twice-given {𝓁, _}
 hear-impl-Session-comes_twice = record { streams = λ _. 0 ≤ 0; }
 
 abbrev pub hear-impl-Session-unpark {𝓁} : hear-impl-Session-unpark-given {𝓁, _}
-hear-impl-Session-unpark = record { parked = λ now. Whole now.self.old; }
+hear-impl-Session-unpark = record { parked = λ _. 0 ≤ 0; }
 
 abbrev pub hear-impl-Session-recv_message {𝓁} : hear-impl-Session-recv_message-given {𝓁, _}
 hear-impl-Session-recv_message = record {
-  messages = λ now. Whole now.self.old;
+  messages = λ _. 0 ≤ 0;
   messages-measure = λ now. now.left;
 }
 
@@ -37,13 +38,13 @@ session-impl-Session-close = record {
 }
 
 abbrev pub session-impl-Session-end {𝓁} : session-impl-Session-end-given {𝓁, _}
-session-impl-Session-end = record { streams = λ now. Whole now.self.old × Keeps now.args.self.old now.self.old; }
+session-impl-Session-end = record { streams = λ now. Keeps now.args.self.old now.self.old; }
 
 abbrev pub session-impl-Session-evicted {𝓁} : session-impl-Session-evicted-given {𝓁, _}
-session-impl-Session-evicted = record { streams = λ now. Whole now.self.old; }
+session-impl-Session-evicted = record { streams = λ _. 0 ≤ 0; }
 
 abbrev pub session-impl-Session-advance {𝓁} : session-impl-Session-advance-given {𝓁, _}
-session-impl-Session-advance = record { reached = λ now. Whole now.self.old; }
+session-impl-Session-advance = record { reached = λ _. 0 ≤ 0; }
 
 abbrev pub session-impl-Session-is_asking {𝓁} : session-impl-Session-is_asking-given {𝓁, _}
 session-impl-Session-is_asking = record { subscriptions = λ _. 0 ≤ 0; }
@@ -51,11 +52,14 @@ session-impl-Session-is_asking = record { subscriptions = λ _. 0 ≤ 0; }
 abbrev pub session-impl-Session-is_quiet {𝓁} : session-impl-Session-is_quiet-given {𝓁, _}
 session-impl-Session-is_quiet = record { streams = λ _. 0 ≤ 0; }
 
-abbrev pub session-impl-Session-find {𝓁} : session-impl-Session-find-given {𝓁, _}
-session-impl-Session-find = record { offers = λ _. 0 ≤ 0; }
+abbrev pub names-impl-Session-tell_listeners {𝓁} : names-impl-Session-tell_listeners-given {𝓁, _}
+names-impl-Session-tell_listeners = record { streams = λ _. 0 ≤ 0; }
 
-abbrev pub session-impl-Session-unpublish {𝓁} : session-impl-Session-unpublish-given {𝓁, _}
-session-impl-Session-unpublish = record {
-  offers = λ now. Whole now.self.old;
-  offers-measure = λ now. length now.self.offers - now.at;
-}
+abbrev pub publishes-impl-Session-is_there {𝓁} : publishes-impl-Session-is_there-given {𝓁, _}
+publishes-impl-Session-is_there = record { streams = λ _. 0 ≤ 0; }
+
+abbrev pub publishes-impl-Session-is_wanted {𝓁} : publishes-impl-Session-is_wanted-given {𝓁, _}
+publishes-impl-Session-is_wanted = record { streams = λ _. 0 ≤ 0; }
+
+abbrev pub publishes-impl-Session-tell_listers {𝓁} : publishes-impl-Session-tell_listers-given {𝓁, _}
+publishes-impl-Session-tell_listers = record { streams = λ _. 0 ≤ 0; }

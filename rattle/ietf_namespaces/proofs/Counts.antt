@@ -1,0 +1,60 @@
+-- How many entries a map has after a change of one of them.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, is_some, lookup
+from RattleGenerated.Prelude use None, Option, Some, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub one : Bool → ℕ
+one false = 0
+one true = 1
+
+mod _ {K V : Type 0} where
+  drops : (query : K → Ordering) (list : List (K × V))
+      → length (altered query None None list) + one (is_some (lookup query list)) ≡ length list
+  drops query [] = refl
+  drops query (first ∷ rest) = by (query first.0) refl (drops query rest)
+    where
+      by : (it : Ordering) → query first.0 ≡ it
+          → length (altered query None None rest) + one (is_some (lookup query rest)) ≡ length rest
+          → length (altered query None None (first ∷ rest)) + one (is_some (lookup query (first ∷ rest))) ≡ length (first ∷ rest)
+      by Less is more = grind only is
+      by Equal is more = grind only is
+      by Greater is more = grind only (is, more)
+
+  puts : (query : K → Ordering) (key : K) (value : V) (list : List (K × V))
+      → length (altered query (Some (key, value)) (Some value) list) ≤ length list + 1
+  puts query key value [] = grind
+  puts query key value (first ∷ rest) = by (query first.0) refl (puts query key value rest)
+    where
+      by : (it : Ordering) → query first.0 ≡ it
+          → length (altered query (Some (key, value)) (Some value) rest) ≤ length rest + 1
+          → length (altered query (Some (key, value)) (Some value) (first ∷ rest)) ≤ length (first ∷ rest) + 1
+      by Less is more = grind only is
+      by Equal is more = grind only is
+      by Greater is more = grind only (is, more)
+
+  replaces : (query : K → Ordering) (value : V) (list : List (K × V)) → is_some (lookup query list) ≡ true
+      → length (altered query None (Some value) list) ≡ length list
+  replaces query value [] never = absurd (grind only never)
+  replaces query value (first ∷ rest) there = by (query first.0) refl (replaces query value rest)
+    where
+      by : (it : Ordering) → query first.0 ≡ it
+          → (is_some (lookup query rest) ≡ true → length (altered query None (Some value) rest) ≡ length rest)
+          → length (altered query None (Some value) (first ∷ rest)) ≡ length (first ∷ rest)
+      by Less is more = absurd (grind only (is, there))
+      by Equal is more = grind only is
+      by Greater is more = let deep : is_some (lookup query rest) ≡ true = grind only (is, there) in grind only (is, more deep)
+
+  mod _ {cmp : K → K → Ordering} {old new : BTreeMap K V} {query : K → Ordering} where
+    pub removed : Alters cmp old new query None None → length new + one (is_some (lookup query old)) ≡ length old
+    removed is = grind only (ap length is.1, drops query old)
+
+    pub inserted : {key : K} {value : V} → Alters cmp old new query (Some (key, value)) (Some value) → length new ≤ length old + 1
+    inserted {key} {value} is = grind only (ap length is.1, puts query key value old)
+
+    pub replaced : {value : V} → Alters cmp old new query None (Some value) → is_some (lookup query old) ≡ true → length new ≡ length old
+    replaced {value} is there = grind only (ap length is.1, replaces query value old there)

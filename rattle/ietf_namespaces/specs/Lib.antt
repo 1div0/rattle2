@@ -1,0 +1,75 @@
+-- What is known of the namespaces of a session, and when a peer or the application has all of it.
+
+pub mod Members
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use is_eq
+from Rattle.ietf_namespaces.types use
+    Known, Neither, News, claims-Claims as Claims, claims-Taken as Taken, listener-Listener as Listener, names-Names as Names, talk-Answering as Answering, talk-MESSAGE_MAX
+from Rattle.kixel_net.types use path-Path as Path
+from Rattle.kixel_route.specs use scan_within
+from Rattle.origin_index.specs use path_cmp
+from Rattle.session_parts.specs use is_open
+from Rattle.session_parts.types use pipe-OUT_MAX
+from Rattle.std.specs.Collections.BTree use BTreeMap, has, lookup
+from RattleGenerated.Prelude use None, Option, Some, eqb, length, ltb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Paths : Type 0
+Paths = List (Path × Unit {0})
+
+abbrev pub is_same : (one other : Path) → Bool
+is_same one other = is_eq (path_cmp one other)
+
+abbrev pub knows : Paths → Path → Bool
+knows paths path = has (path_cmp path) paths
+
+abbrev pub AreAll : (some all : Paths) → Type 0
+AreAll some all = (path : Path) → knows some path ≡ true → knows all path ≡ true
+
+-- The same of a list, one by one.
+abbrev pub AllIn : (some all : Paths) → Type 0
+AllIn [] _ = Unit {0}
+AllIn (first ∷ rest) all = (knows all first.0 ≡ true) × AllIn rest all
+
+-- ---- What a peer is told
+
+-- Any message fits.
+abbrev pub HasRoom : Answering → Type 0
+HasRoom it = (is_open it.pen.pipe ≡ true) × (length it.pen.pipe.out + talk-MESSAGE_MAX ≤ pipe-OUT_MAX)
+
+-- The peer was told of each namespace that it asked for, and of no other.
+abbrev pub Settled : Listener → Names → Type 0
+Settled it names = AreAll (scan_within it.prefix.text names.paths) it.told × AreAll it.told names.paths
+
+-- ---- What the application is told
+
+abbrev pub at : BTreeMap Path ℕ → Path → Option ℕ
+at map path = lookup (path_cmp path) map
+
+abbrev pub has_at : BTreeMap Path ℕ → Path → Bool
+has_at map path = has (path_cmp path) map
+
+abbrev pub is_claimed : Option ℕ → Bool
+is_claimed None = false
+is_claimed (Some count) = ltb 0 count
+
+abbrev pub is_ended : Option ℕ → Bool
+is_ended None = false
+is_ended (Some count) = eqb count 0
+
+-- Whether anything claims it now.
+abbrev pub is_active : Claims → Path → Bool
+is_active it path = is_claimed (at it.known path) || is_claimed (at it.news path)
+
+-- Whether the application was told so, and of no end since.
+abbrev pub is_told : Claims → Path → Bool
+is_told it path = has_at it.known path || is_ended (at it.news path)
+
+-- What was found of a namespace, which is there no more.
+abbrev pub Was : (old new : Claims) → Path → Taken → Type 0
+Was old _ path (Known count) = at old.known path ≡ Some count
+Was old _ path (News count) = (at old.known path ≡ None) × (at old.news path ≡ Some count)
+Was old new _ Neither = new ≡ old

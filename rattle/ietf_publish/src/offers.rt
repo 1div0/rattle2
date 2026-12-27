@@ -1,0 +1,89 @@
+//! The tracks that this side publishes.
+
+use ietf_tracks::wire::VERSION;
+use kixel_route::prefix::within;
+use moq_coding::Path;
+use moq_ietf::namespace::is_reserved;
+use track_ledger::table::Id;
+
+/// How many tracks a session offers.
+pub const OFFERS_MAX: usize = 256;
+
+/// The most bytes of a track's full name on the wire.
+const NAME_MAX: usize = 4096;
+
+/// A track that the peer can subscribe to.
+#[derive(Drop)]
+pub struct Offer {
+    pub broadcast: Path,
+    pub name: String,
+    pub track: Id,
+    /// It grows from one to the next, so that whoever walks them knows where it was.
+    pub(crate) serial: u64,
+}
+
+/// Each name once, in the order in which they came.
+#[derive(Drop)]
+pub struct Offers {
+    list: Vec<Offer>,
+    next: u64,
+    ghost few: { length list ≤ types.offers-OFFERS_MAX },
+}
+
+impl Offers {
+    pub fn new() -> Offers
+        ensures { result.list ≡ [] }
+    {
+        Offers { list: Vec::new(), next: 0 }
+    }
+
+    /// Offers one more. False if that name can't be sent or is reserved, it is offered already, or there are too many.
+    pub fn add(&mut self, broadcast: Path, name: &str, track: Id) -> bool
+        ensures { result ≡ false → self.new ≡ self.old }
+    {
+        let is_long = broadcast.len().saturating_add(name.len()) > NAME_MAX;
+        if is_long || is_reserved(&broadcast, VERSION) || self.list.len() >= OFFERS_MAX || self.find(&broadcast, name).is_some() {
+            return false;
+        }
+        let serial = self.next;
+        let Some(next) = serial.checked_add(1) else { return false };
+        self.next = next;
+        self.list.push(Offer { broadcast, name: String::from(name), track, serial });
+        true
+    }
+
+    /// Offers it no more, under any name.
+    pub fn remove(&mut self, track: Id) {
+        let mut at = 0;
+        'offers: while at < self.list.len() {
+            if self.list[at].track == track {
+                self.list.remove(at);
+            } else {
+                at += 1;
+            }
+        }
+    }
+
+    /// The track of this name.
+    pub fn find(&self, broadcast: &Path, name: &str) -> Option<Id> {
+        'offers: for offer in self.list.iter() {
+            if offer.broadcast == *broadcast && offer.name.as_str() == name {
+                return Some(offer.track);
+            }
+        }
+        None
+    }
+
+    /// The first at or below this prefix whose serial isn't before that.
+    pub fn after(&self, prefix: &Path, serial: u64) -> Option<&Offer>
+        ensures none { result ≡ None → specs.has_after prefix.now.text serial self.now.list ≡ false }
+        ensures some { (it : _) → result ≡ Some it → (serial ≤ it.now.serial) × (specs.within prefix.now.text it.now.broadcast.text ≡ true) }
+    {
+        'offers: for offer in self.list.iter() {
+            if offer.serial >= serial && within(&offer.broadcast, prefix) {
+                return Some(offer);
+            }
+        }
+        None
+    }
+}

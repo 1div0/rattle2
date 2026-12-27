@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.ietf_publish.crate.given use
+    offers-impl-Offers-after-given, offers-impl-Offers-find-given, offers-impl-Offers-remove-given
+from Rattle.ietf_publish.specs use has_after
+from Rattle.ietf_publish.types use offers-OFFERS_MAX
+from RattleGenerated.Prelude use length, ◌-◌, ◌≡◌
+
+abbrev pub offers-impl-Offers-after {𝓁} : offers-impl-Offers-after-given {𝓁, _}
+offers-impl-Offers-after = record {
+  offers = λ now.
+      has_after now.prefix.now.text now.serial now.self.now.list ≡ has_after now.prefix.now.text now.serial now.offers-iterator;
+}
+
+abbrev pub offers-impl-Offers-find {𝓁} : offers-impl-Offers-find-given {𝓁, _}
+offers-impl-Offers-find = record { offers = λ _. 0 ≤ 0; }
+
+abbrev pub offers-impl-Offers-remove {𝓁} : offers-impl-Offers-remove-given {𝓁, _}
+offers-impl-Offers-remove = record {
+  offers = λ now. length now.self.old.list ≤ offers-OFFERS_MAX;
+  offers-measure = λ now. length now.self.list - now.at;
+}

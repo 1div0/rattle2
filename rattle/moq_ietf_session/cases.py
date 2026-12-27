@@ -88,15 +88,16 @@ ANY = [
 
 
 class Talk:
-    def __init__(self, is_client=0):
+    def __init__(self, is_client=0, ours=2):
         self.script = bytearray([is_client])
         self.streams = 0
+        self.ours = ours
 
     def open(self, is_bidi):
         self.script += bytes([0 if is_bidi else 16])
         # Ours come after its first.
-        self.streams += 1 if self.streams else 3
-        return 0 if self.streams == 3 else self.streams - 1
+        self.streams += 1 if self.streams else 1 + self.ours
+        return 0 if self.streams == 1 + self.ours else self.streams - 1
 
     def send(self, stream, data):
         """In pieces."""
@@ -193,10 +194,74 @@ def anything():
     return bytes(talk.script)
 
 
+# The streams of `names_cases` after the first two: what it asks for.
+TRACKS, NAMES, PUSHED = range(2, 5)
+OK = typed(7, 0)
+
+
+def space(*them):
+    return varint(len(them)) + b"".join(text(it) for it in them)
+
+
+def name(is_active, *suffix):
+    return typed(8, space(*suffix), 0) if is_active else typed(0xE, space(*suffix))
+
+
+def publish(id_, alias, track=b"v", at=None, paused=b"\1", **them):
+    asked = {"x11": paused, "x36": b"\1"} | ({} if at is None else {"x9": bytes([at, 0])}) | them
+    return typed(0x1D, id_, space(b"b"), text(track), alias, params(**asked))
+
+
+def named():
+    """The peer answers what it is asked, asks for the same, and may break off anywhere."""
+    talk = Talk(ours=4)
+    talk.send(talk.open(False), SAID)
+    active = [name(True, b"x"), name(False, b"x"), name(True, b"x", b"y"), name(True), name(False, b"z")]
+    asks = [
+        typed(6, 0, space(b"b", b"x"), 0), typed(6, 0, space(b".session"), 0), typed(0x50, 0, space(b"a"), 0),
+        typed(0x50, 0, space(), 0), typed(0x51, 0, space(b"a"), params(x11=b"\1")), typed(0x51, 0, space(), params()),
+    ]  # fmt: skip
+    ids = iter(range(0, 400, 2))
+    offers = []
+    for _ in range(random.randrange(3, 14)):
+        match random.randrange(8):
+            case 0:
+                talk.send(TRACKS, random.choice([OK, OK, OK, refused(3), typed(0xF, space(b"b"), text(b"w"))]))
+            case 1 | 2:
+                talk.send(NAMES, random.choice([OK, OK, *active, *active, refused(0x10)]))
+            case 3:
+                talk.send(PUSHED, random.choice([OK, OK, refused(0x20), update(next(ids))]))
+            case 4:
+                # Its ID is the first byte of the body.
+                ask = bytearray(random.choice(asks))
+                ask[2] = next(ids)
+                talk.send(talk.open(True), bytes(ask))
+            case 5:
+                stream, alias = talk.open(True), 7 + len(offers)
+                more = random.choice([{}, {}, {"at": 0}, {"at": 3}, {"paused": b"\0"}])
+                talk.send(stream, publish(next(ids), alias, random.choice([b"v", b"w"]), **more))
+                offers.append((stream, alias))
+            case 6 if offers:
+                stream, alias = random.choice(offers)
+                talk.send(stream, random.choice([OK, OK, accepted(alias), done(1), refused(3)]))
+                into = talk.open(False)
+                talk.send(into, group(alias, random.randrange(5), b"one", random.randbytes(30)))
+                talk.end(into)
+                if random.random() < 0.5:
+                    talk.send(stream, done(1))
+            case _:
+                stream = random.randrange(talk.streams)
+                random.choice([talk.end, talk.reset, talk.stop, lambda _: talk.wait(4)])(stream)
+    return bytes(talk.script)
+
+
 cases = [random.randbytes(4 + size) for size in range(0, 150, 2)]
 for make in [subscribed, subscribed, subscribing, subscribing, anything]:
     cases += [make() for _ in range(45)]
 print(*dict.fromkeys(it.hex() for it in cases), sep="\n")
+
+for _ in range(120):
+    print("names_cases", named().hex())
 
 # Make the first redirect and timeout visible to the interpreter comparison even after a second GOAWAY.
 talk = Talk(is_client=1)

@@ -1,0 +1,87 @@
+//! What one peer is told of our tracks: the answer to its SUBSCRIBE_TRACKS, and a PUBLISH for each.
+
+ghost { use Rattle.ietf_namespaces.specs as names };
+
+use crate::offers::Offers;
+use crate::proposal::{Opening, Proposal};
+use ietf_namespaces::talk::Answering;
+use moq_coding::{Path, SessionError};
+use moq_ietf::PublishSkipped;
+use session_parts::pipe::Pipe;
+use track_engine::engine::Engine;
+
+/// It keeps only how far it is, and no message for a peer that doesn't read.
+pub struct Lister {
+    says: Answering,
+    prefix: Path,
+    /// The number of its request.
+    request: u64,
+    /// The peer resumes each track itself.
+    is_paused: bool,
+    /// It heard of all tracks before this one.
+    next: u64,
+}
+
+/// What came of looking for a track that the peer hasn't heard of.
+pub enum Step {
+    /// Nothing, until something changes.
+    Rest,
+    /// It was told that there is no PUBLISH of one. There may be more.
+    Skipped,
+    /// A stream has to be opened for this. There may be more.
+    Publish(Proposal),
+}
+
+impl Lister {
+    pub fn new(says: Answering, prefix: Path, request: u64, is_paused: bool) -> Lister {
+        Lister { says, prefix, request, is_paused, next: 0 }
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.says.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.says.pipe_mut()
+    }
+
+    /// Its answer, and nothing more of it. What it was offered goes on.
+    pub fn into_says(self) -> Answering {
+        let Lister { says, prefix: _, request: _, is_paused: _, next: _ } = self;
+        says
+    }
+
+    /// Tells the peer of one more track, by a PUBLISH if the session has a stream for it. If it rests although there is room, then
+    /// the peer has heard of all.
+    pub fn step(&mut self, engine: &Engine, offers: &Offers, opening: Option<Opening>) -> Result<Step, SessionError>
+        ensures rests { result ≡ Ok types.Rest → names.HasRoom self.new.says → specs.IsThrough self.new offers.now }
+        ensures ahead { self.old.next ≤ self.new.next }
+        ensures one { result ≡ Ok types.Skipped → self.old.next < self.new.next }
+        ensures opened { (it : _) → result ≡ Ok (types.Publish it) → (self.old.next < self.new.next) × (opening ≢ None) }
+    {
+        let Some(offer) = offers.after(&self.prefix, self.next) else { return Ok(Step::Rest) };
+        // There are never so many.
+        let Some(next) = offer.serial.checked_add(1) else { return Err(SessionError::Internal) };
+        if let Some(opening) = opening {
+            return match Proposal::new(engine, offer, opening, self.request, self.is_paused) {
+                Ok(it) => {
+                    self.next = next;
+                    Ok(Step::Publish(it))
+                }
+                Err(pipe) => {
+                    pipe.abandon(0);
+                    Err(SessionError::Internal)
+                }
+            };
+        }
+        if !self.says.has_room() {
+            return Ok(Step::Rest);
+        }
+        let Some(suffix) = offer.broadcast.strip_prefix(&self.prefix) else { return Err(SessionError::Internal) };
+        if !self.says.say(&PublishSkipped { suffix, track_name: offer.name.as_str() }) {
+            return Err(SessionError::Internal);
+        }
+        self.next = next;
+        Ok(Step::Skipped)
+    }
+}

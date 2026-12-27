@@ -1,0 +1,146 @@
+//! What we ask for, and what the peer claims itself: SUBSCRIBE_NAMESPACE and PUBLISH_NAMESPACE.
+
+use crate::claims::{Claimed, Claims, Holds};
+use crate::desk::Seat;
+use crate::talk::{Answering, Asking};
+use ietf_tracks::wire::VERSION;
+use moq_coding::coding::{DecodeError, Decoder};
+use moq_coding::{Path, SessionError};
+use moq_ietf::message::decode;
+use moq_ietf::{Message, Namespace, NamespaceDone, RequestError, RequestOk};
+use session_parts::pipe::Pipe;
+
+/// The peer said something that it may not say there.
+pub const UNEXPECTED_MESSAGE: SessionError = SessionError::Unknown(0x303);
+
+/// What an answer says, or what follows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    Accepted,
+    /// With this code. Nothing follows.
+    Refused(u64),
+    /// Something changed that [`Claims`] has.
+    More,
+}
+
+/// Why it couldn't be heard.
+pub enum Broken {
+    /// If only bytes are missing, nothing changed.
+    Message(DecodeError),
+    Session(SessionError),
+}
+
+impl From<DecodeError> for Broken {
+    fn from(error: DecodeError) -> Broken {
+        Broken::Message(error)
+    }
+}
+
+/// Hears a message that can only be the answer to a request.
+pub fn verdict(kind: u64, r: &mut Decoder<'_>) -> Result<Heard, Broken> {
+    if kind == RequestOk::ID {
+        let _it: RequestOk = decode(r, VERSION)?;
+        return Ok(Heard::Accepted);
+    }
+    if kind == RequestError::ID {
+        let it: RequestError<'_> = decode(r, VERSION)?;
+        return Ok(Heard::Refused(it.error_code));
+    }
+    Err(Broken::Session(UNEXPECTED_MESSAGE))
+}
+
+/// Hears the answer to a request, which comes once and before anything else.
+pub fn answer(asks: &mut Asking, kind: u64, r: &mut Decoder<'_>) -> Result<Heard, Broken>
+    ensures { result ≡ Ok types.Accepted → (asks.old.is_accepted ≡ false) × (asks.new.is_accepted ≡ true) }
+{
+    if asks.is_accepted() {
+        return Err(Broken::Session(UNEXPECTED_MESSAGE));
+    }
+    let heard = verdict(kind, r)?;
+    if heard == Heard::Accepted {
+        asks.accept();
+    }
+    Ok(heard)
+}
+
+/// A SUBSCRIBE_NAMESPACE of ours.
+pub struct Listing {
+    asks: Asking,
+    prefix: Path,
+    holds: Holds,
+}
+
+impl Listing {
+    pub fn new(asks: Asking, prefix: Path) -> Listing {
+        Listing { asks, prefix, holds: Holds::new() }
+    }
+
+    pub fn prefix(&self) -> &Path {
+        &self.prefix
+    }
+
+    pub fn is_accepted(&self) -> bool {
+        self.asks.is_accepted()
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.asks.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.asks.pipe_mut()
+    }
+
+    /// Hears a message of this kind.
+    pub fn hear(&mut self, claims: &mut Claims, kind: u64, r: &mut Decoder<'_>) -> Result<Heard, Broken> {
+        if !self.asks.is_accepted() {
+            return answer(&mut self.asks, kind, r);
+        }
+        if kind == Namespace::ID {
+            let it: Namespace = decode(r, VERSION)?;
+            let path = self.path(&it.suffix)?;
+            // One that it said already may only be about its route.
+            return match claims.claim(&mut self.holds, &path) {
+                Claimed::New | Claimed::Again => Ok(Heard::More),
+                Claimed::Full => Err(Broken::Session(SessionError::TooManyRequests)),
+            };
+        }
+        if kind == NamespaceDone::ID {
+            let it: NamespaceDone = decode(r, VERSION)?;
+            let path = self.path(&it.suffix)?;
+            return if claims.release(&mut self.holds, &path) { Ok(Heard::More) } else { Err(Broken::Session(UNEXPECTED_MESSAGE)) };
+        }
+        Err(Broken::Session(UNEXPECTED_MESSAGE))
+    }
+
+    fn path(&self, suffix: &Path) -> Result<Path, Broken> {
+        match self.prefix.join(suffix) {
+            Ok(it) => Ok(it),
+            Err(_) => Err(Broken::Session(SessionError::ProtocolViolation)),
+        }
+    }
+
+    /// What is left of it once it ended.
+    pub fn into_parts(self) -> (Pipe, Holds) {
+        let Listing { asks, prefix: _, holds } = self;
+        (asks.into_pipe(), holds)
+    }
+}
+
+/// A PUBLISH_NAMESPACE of the peer's, which stays for as long as its stream.
+pub struct Announced {
+    pub says: Answering,
+    holds: Holds,
+    seat: Seat,
+}
+
+impl Announced {
+    pub fn new(says: Answering, holds: Holds, seat: Seat) -> Announced {
+        Announced { says, holds, seat }
+    }
+
+    pub fn into_parts(self) -> (Pipe, Holds, Seat) {
+        let Announced { says, holds, seat } = self;
+        (says.into_pipe(), holds, seat)
+    }
+}

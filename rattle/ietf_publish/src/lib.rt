@@ -1,0 +1,11 @@
+//! Tracks that a publisher offers by PUBLISH, to a peer that asked for them by SUBSCRIBE_TRACKS.
+//!
+//! Each part has one stream, and no IO. `moq_ietf_session` gives each its stream, and the engine by `&mut`.
+#![total]
+#![never_panics]
+
+pub mod lister;
+pub mod listing;
+pub mod offered;
+pub mod offers;
+pub mod proposal;

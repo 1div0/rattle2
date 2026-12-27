@@ -207,7 +207,7 @@ pub struct DraftSubscribeUpdate {
     pub fill: Option<Fill>,
 }
 
-/// PUBLISH.
+/// PUBLISH. Its SUBSCRIBE_TRACKS_ID (draft-23) is read and dropped, and never written.
 #[derive(Clone, Drop, PartialEq, Eq, Hash)]
 pub struct Publish {
     pub authorization_token: Option<Token>,
@@ -884,6 +884,7 @@ pub fn write_draft(draft: Draft, message: DraftMessage) -> Result<Vec<u8>, Encod
                 subscriber_priority: it.subscriber_priority,
                 group_order: it.group_order,
                 filter: it.filter.clone(),
+                listing: None,
             };
             message::encode(&it, &mut w, version)?
         }

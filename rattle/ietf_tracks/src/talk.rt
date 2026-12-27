@@ -7,7 +7,7 @@ use crate::wire::VERSION;
 use moq_ietf::message::encode;
 use moq_ietf::object::END_OF_GROUP;
 use moq_ietf::{
-    FetchHeader, GroupHeader, Message, PublishDone, RequestError, RequestId, RequestOk, Subscribe, SubscribeOk,
+    FetchHeader, GroupHeader, Message, Publish, PublishDone, RequestError, RequestId, RequestOk, Subscribe, SubscribeOk,
     SubscribeUpdate,
 };
 use moq_coding::StreamError;
@@ -20,8 +20,8 @@ use session_tracks::group_out::Framing;
 /// reason of ours.
 pub const ANSWER_MAX: usize = 128;
 
-/// Writes a message with its number.
-fn say<'a, M: Message<'a>>(pen: &mut Pen, msg: &M) -> bool
+/// Writes a message with its number. False if it can't be, and then nothing was.
+pub fn say<'a, M: Message<'a>>(pen: &mut Pen, msg: &M) -> bool
     requires { pen.old.pipe.ends ≡ false }
     ensures { pen.new.pipe.ends ≡ false }
 {
@@ -71,6 +71,21 @@ impl Request {
         ensures { (result.asked ≡ false) × (result.owed ≡ false) × (result.pen.pipe ≡ pipe) }
     {
         Request { pen: Pen::new(pipe), asked: false, owed: false }
+    }
+
+    /// Accepts the peer's PUBLISH, which asks for what a SUBSCRIBE would. `Err` if nothing can be said there any more.
+    pub fn accepting(pipe: Pipe) -> Result<Request, Pipe>
+        ensures { (it : _) → result ≡ Ok it → (it.asked ≡ true) × (it.owed ≡ false) × (it.pen.pipe.ends ≡ false) }
+    {
+        if !pipe.is_open() {
+            return Err(pipe);
+        }
+        let mut pen = Pen::new(pipe);
+        if say(&mut pen, &RequestOk { active: None, largest: None }) {
+            Ok(Request { pen, asked: true, owed: false })
+        } else {
+            Err(pen.into_pipe())
+        }
     }
 
     pub fn pipe(&self) -> &Pipe
@@ -132,7 +147,9 @@ impl Request {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Said {
     Nothing,
-    /// SUBSCRIBE_OK, so there may be groups.
+    /// PUBLISH, which has no answer yet.
+    Proposed,
+    /// SUBSCRIBE_OK, or the peer's REQUEST_OK to a PUBLISH, so there may be groups.
     Accepted,
     /// REQUEST_ERROR.
     Refused,
@@ -152,9 +169,9 @@ impl Ticket {
     }
 }
 
-/// What a publisher says to a SUBSCRIBE.
+/// What a publisher says to a SUBSCRIBE, or with a PUBLISH of its own.
 ///
-/// It is accepted or refused, once. Then each update has one answer before the next one is read. PUBLISH_DONE comes last, once
+/// It is accepted or refused, once, by whoever didn't ask. Then each update has one answer before the next one is read. PUBLISH_DONE comes last, once
 /// none of the streams that were opened for it is still open, and says how many there were.
 pub struct Response {
     pen: Pen,
@@ -222,6 +239,38 @@ impl Response {
         is_said
     }
 
+    /// Asks the peer to take a track, instead of an answer to it.
+    pub fn propose(&mut self, msg: &Publish<'_>) -> bool
+        requires { (self.old.said ≡ types.talk-Said.Nothing) × (self.old.pen.pipe.ends ≡ false) }
+        ensures { result ≡ true → self.new ≡ record self.old { pen = self.new.pen; said = types.talk-Said.Proposed } }
+    {
+        let is_said = say(&mut self.pen, msg);
+        if is_said {
+            self.said = Said::Proposed;
+        }
+        is_said
+    }
+
+    /// The peer takes it. False if that isn't its answer to anything.
+    pub fn agreed(&mut self) -> bool
+        ensures { result ≡ true → (self.old.said ≡ types.talk-Said.Proposed) × (self.new ≡ record self.old { said = types.talk-Said.Accepted }) }
+        ensures no { result ≡ false → self.new ≡ self.old }
+    {
+        if self.said != Said::Proposed {
+            return false;
+        }
+        self.said = Said::Accepted;
+        true
+    }
+
+    /// The peer doesn't, so nothing follows.
+    pub fn declined(&mut self) {
+        if self.said == Said::Proposed {
+            self.said = Said::Refused;
+            self.pen.finish();
+        }
+    }
+
     /// Refuses the request, which is all that is said to it.
     pub fn refuse(&mut self, msg: &RequestError<'_>) -> bool
         requires { (self.old.said ≡ types.talk-Said.Nothing) × (self.old.pen.pipe.ends ≡ false) }
@@ -233,6 +282,15 @@ impl Response {
             self.pen.finish();
         }
         is_said
+    }
+
+    /// Refuses the request with this code, if nothing was said yet and something can be, and says nothing more.
+    pub fn reject(self, error_code: u64) -> Pipe {
+        let mut it = self;
+        if it.is_silent() && it.pipe().is_open() {
+            it.refuse(&RequestError { error_code, reason_phrase: "", retry_interval: 0 });
+        }
+        it.into_pipe()
     }
 
     /// An update came.

@@ -1,13 +1,10 @@
 pub from Rattle.core.specs.Unsafe.Slot use IsFull
-from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
-from Rattle.moq_ietf_session.types use session-OFFERS_MAX, session-Session, session-Next, Do, Done, Close, Idle
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.moq_ietf_session.types use session-Session, session-Next, Do, Done, Close, Idle
 from Rattle.std.specs.btree use entries
 from RattleGenerated.Prelude use None, length, ◌≡◌, ◌≢◌
+from std.List use []
 from std.Bool use false, true
-
--- What a session is between any two steps.
-abbrev pub Whole : session-Session → Type 0
-Whole it = length it.offers ≤ session-OFFERS_MAX
 
 -- What most steps leave alone.
 abbrev pub Keeps : session-Session → session-Session → Type 0
@@ -15,6 +12,10 @@ Keeps old new = (new.subscriptions ≡ old.subscriptions) × (new.closing ≡ ol
 
 abbrev pub count : session-Session → ℕ
 count it = length (entries it.subscriptions)
+
+-- The application knows each namespace that the peer publishes, or was told that it doesn't.
+abbrev pub IsTold : session-Session → Type 0
+IsTold it = it.is_closed ≡ false → it.is_hinted ≡ false → it.claims.news ≡ []
 
 -- A step of a session that is over. It ends a subscription, of which there is one less then, or the connection, and has
 -- nothing to do only after that. So the connection ends after as many calls as there are subscriptions, and one.

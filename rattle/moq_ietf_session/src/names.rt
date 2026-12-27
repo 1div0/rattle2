@@ -1,0 +1,377 @@
+//! Requests about namespaces, in both directions, and what all requests have in common that stay for as long as somebody likes.
+
+use crate::hear::{Heard, after, malformed, wrong};
+use crate::session::{CONTROL, Session};
+use crate::stream::{News, Role, Stream};
+use ietf_namespaces::claims::{Claimed, Holds};
+use ietf_namespaces::listener::Listener;
+use ietf_namespaces::listing::{Announced, Broken, Heard as Said, Listing, UNEXPECTED_MESSAGE, answer};
+use ietf_namespaces::talk::{Answering, Asking};
+use ietf_tracks::wire::VERSION;
+use moq_coding::coding::{DecodeError, Decoder};
+use moq_coding::{Error, Path, SessionError, StreamError};
+use moq_ietf::error::{EXCESSIVE_LOAD, Kind as Asks, NOT_SUPPORTED, to_code};
+use moq_ietf::message::{decode, decode_length};
+use moq_ietf::namespace::is_reserved;
+use moq_ietf::publish_namespace::AdvertParams;
+use moq_ietf::{Message, PublishNamespace, PublishNamespaceUpdate, RequestId, SubscribeNamespace, SubscribeUpdate};
+use session_parts::pipe::Pipe;
+use session_streams::stream::Opened;
+use session_tracks::subscribe::Outcome;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// The code for a namespace that is reserved, which looks like one that isn't there.
+pub(crate) fn unknown(kind: Asks) -> u64 {
+    to_code(&Error::Stream(StreamError::NotFound), kind)
+}
+
+/// How a request ends that was refused with this code.
+fn refused(code: u64) -> Outcome {
+    Outcome::Refused(u32::try_from(code).unwrap_or(u32::MAX))
+}
+
+impl Session {
+    // ---- What the application asks for
+
+    /// Publishes a namespace to whoever subscribes to one above it. False if it isn't one or is reserved, it is published already,
+    /// or there are too many.
+    pub fn announce(&mut self, namespace: &str) -> bool {
+        let Ok(path) = Path::new(namespace) else { return false };
+        if !self.names.add(path) {
+            return false;
+        }
+        self.tell_listeners();
+        true
+    }
+
+    /// Publishes it no more. False if it wasn't.
+    pub fn unannounce(&mut self, namespace: &str) -> bool {
+        let Ok(path) = Path::new(namespace) else { return false };
+        if !self.names.remove(&path) {
+            return false;
+        }
+        self.tell_listeners();
+        true
+    }
+
+    /// Publishes a namespace to a peer that may not have asked, for as long as the request stays. `None` if it can't be sent.
+    pub fn publish_namespace(&mut self, engine: &mut Engine, namespace: &str) -> Option<Id> {
+        let path = Path::new(namespace).ok()?;
+        if is_reserved(&path, VERSION) {
+            return None;
+        }
+        let request = self.next_request()?;
+        let msg = PublishNamespace {
+            request_id: RequestId(request),
+            track_namespace: path,
+            params: AdvertParams { cluster: None },
+            authorization_token: None,
+        };
+        let asks = kept(Asking::new(&msg))?;
+        self.ask(engine, Role::Announcement(asks))
+    }
+
+    /// Asks for the peer's namespaces at or below this one. `None` if that can't be sent.
+    pub fn subscribe_namespaces(&mut self, engine: &mut Engine, prefix: &str) -> Option<Id> {
+        let path = Path::new(prefix).ok()?;
+        let request = self.next_request()?;
+        let msg =
+            SubscribeNamespace { authorization_token: None, request_id: RequestId(request), namespace: path.clone(), hidden: false };
+        let asks = kept(Asking::new(&msg))?;
+        self.ask(engine, Role::Listing(Listing::new(asks, path)))
+    }
+
+    /// A namespace of the peer's that came or went since the application heard of it, and which of the two. `None` if there is
+    /// no other. After that, `next` says when there is.
+    pub fn announced(&mut self) -> Option<(Path, bool)>
+        ensures all { result ≡ None → self.new.claims.news ≡ [] }
+    {
+        let it = self.claims.next();
+        if it.is_none() {
+            self.is_hinted = false;
+        }
+        it
+    }
+
+    // ---- Requests of ours
+
+    /// The number of the next one, if the peer takes any more and a stream is left.
+    pub(crate) fn next_request(&self) -> Option<u64> {
+        if self.is_closed || self.peer_goaway || self.streams.room(false, true) == 0 {
+            return None;
+        }
+        self.requests.peek()
+    }
+
+    /// Opens a stream for a request with that number.
+    pub(crate) fn ask(&mut self, engine: &mut Engine, role: Role) -> Option<Id> {
+        self.requests.advance();
+        self.add(engine, Stream::ours(role, Opened { is_bidi: true, priority: CONTROL, order: 0 }))
+    }
+
+    /// Ends a request of ours, or refuses a track that the peer offered.
+    pub(crate) fn cancel(&mut self, engine: &mut Engine, id: Id) {
+        let Some(stream) = self.streams.get_mut(id) else { return };
+        match &stream.role {
+            Role::Offered(_) => self.decline(id),
+            // Only a reset or a stop cancels them.
+            Role::Announcement(_) | Role::Listing(_) | Role::TrackListing(_) => self.cut(id, StreamError::Cancel),
+            _ => return,
+        }
+        self.finish_request(engine, id, Outcome::Unsubscribed);
+    }
+
+    /// One of these is over, and the application hears how.
+    pub(crate) fn finish_request(&mut self, engine: &mut Engine, id: Id, outcome: Outcome) {
+        self.retire(engine, id);
+        if let Some(stream) = self.streams.get_mut(id) {
+            // It doesn't hear of the end of what it never heard of.
+            stream.news = if stream.news == Some(News::Offered) { None } else { Some(News::Over(outcome)) };
+            stream.mute(moq_coding::ietf::to_stream_code(&StreamError::Cancel));
+        }
+        self.streams.touch(id);
+    }
+
+    /// The peer ended its half of one of these, which is right once it accepted that and said all.
+    pub(crate) fn end_request(&mut self, engine: &mut Engine, id: Id, is_accepted: bool) {
+        let is_whole = match self.streams.get(id) {
+            Some(stream) => stream.inbox.is_empty(),
+            None => return,
+        };
+        self.finish_request(engine, id, if is_accepted && is_whole { Outcome::Complete } else { malformed() });
+    }
+
+    /// A stream has no use any more. What it had goes back, and what it still says goes on.
+    pub(crate) fn retire(&mut self, engine: &mut Engine, id: Id) {
+        let Some(stream) = self.streams.get_mut(id) else { return };
+        let (pipe, owed) = stream.role.take().into_parts(engine);
+        stream.role.put(Role::Over(pipe));
+        self.settle_owed(owed);
+    }
+
+    /// The same for one that the peer opened and gave up, or that is given up.
+    pub(crate) fn abandon(&mut self, engine: &mut Engine, id: Id, error: StreamError) {
+        self.cut(id, error);
+        self.retire(engine, id);
+        self.streams.touch(id);
+    }
+
+    /// Hears what the peer says on a request of ours.
+    pub(crate) fn hear_listing(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let heard = match &mut stream.role {
+            Role::Announcement(asks) => answer(asks, kind, &mut r),
+            Role::Listing(it) => it.hear(&mut self.claims, kind, &mut r),
+            Role::TrackListing(it) => {
+                if stream.news.is_some() || it.is_full() {
+                    // The application has to hear of what came before.
+                    return Ok(Heard::Enough);
+                }
+                it.hear(kind, &mut r)
+            }
+            _ => return Ok(Heard::Enough),
+        };
+        let count = r.position();
+        let is_tracks = matches!(&stream.role, Role::TrackListing(_));
+        let said = match heard {
+            Ok(it) => it,
+            Err(Broken::Message(error)) => return wrong(error),
+            Err(Broken::Session(error)) => return Err(error),
+        };
+        stream.inbox.skip(start.saturating_add(count));
+        match said {
+            Said::Accepted => stream.news = Some(News::Accepted),
+            Said::More => {
+                if is_tracks {
+                    stream.news = Some(News::Skipped);
+                }
+            }
+            Said::Refused(code) => {
+                self.finish_request(engine, id, refused(code));
+                return Ok(Heard::Enough);
+            }
+        }
+        Ok(Heard::More)
+    }
+
+    // ---- Requests of the peer's
+
+    /// Refuses one with that code.
+    pub(crate) fn turn_down(&mut self, id: Id, code: u64) -> Result<Heard, SessionError> {
+        self.refuse(id, code);
+        Ok(Heard::Enough)
+    }
+
+    pub(crate) fn hear_publish_namespace(&mut self, engine: &mut Engine, id: Id, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let read: Result<PublishNamespace, DecodeError> = decode(&mut r, VERSION);
+        let count = r.position();
+        let msg = match read {
+            Ok(it) => it,
+            Err(error) => return wrong(error),
+        };
+        self.claim_peer(msg.request_id.0, id)?;
+        if is_reserved(&msg.track_namespace, VERSION) {
+            return self.turn_down(id, unknown(Asks::PublishNamespace));
+        }
+        let Some(seat) = self.desk.sit() else { return self.turn_down(id, EXCESSIVE_LOAD) };
+        let mut holds = Holds::new();
+        if self.claims.claim(&mut holds, &msg.track_namespace) == Claimed::Full {
+            self.claims.end(holds);
+            self.desk.leave(seat);
+            return self.turn_down(id, EXCESSIVE_LOAD);
+        }
+        match self.agree(id, start.saturating_add(count)) {
+            Some(says) => {
+                self.turn_into(engine, id, Role::Announced(Announced::new(says, holds, seat)));
+                Ok(Heard::More)
+            }
+            None => {
+                self.claims.end(holds);
+                self.desk.leave(seat);
+                Ok(Heard::Enough)
+            }
+        }
+    }
+
+    pub(crate) fn hear_subscribe_namespace(&mut self, engine: &mut Engine, id: Id, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let read: Result<SubscribeNamespace, DecodeError> = decode(&mut r, VERSION);
+        let count = r.position();
+        let msg = match read {
+            Ok(it) => it,
+            Err(error) => return wrong(error),
+        };
+        self.claim_peer(msg.request_id.0, id)?;
+        if is_reserved(&msg.namespace, VERSION) {
+            return self.turn_down(id, unknown(Asks::SubscribeNamespace));
+        }
+        let Some(says) = self.agree(id, start.saturating_add(count)) else { return Ok(Heard::Enough) };
+        self.turn_into(engine, id, Role::Listener(Listener::new(says, msg.namespace)));
+        Ok(Heard::More)
+    }
+
+    /// Accepts a request whose message has so many bytes. `None` if nothing can be said there any more. Then it is over, or else
+    /// the caller says what it is by `turn_into`.
+    pub(crate) fn agree(&mut self, id: Id, count: usize) -> Option<Answering> {
+        let stream = self.streams.get_mut(id)?;
+        stream.inbox.skip(count);
+        match stream.role.take() {
+            Role::Asked(response) => match Answering::new(response.into_pipe()) {
+                Ok(it) => Some(it),
+                Err(pipe) => {
+                    stream.role.put(Role::Over(Some(pipe)));
+                    self.cut(id, StreamError::Cancel);
+                    None
+                }
+            },
+            role => {
+                stream.role.put(role);
+                None
+            }
+        }
+    }
+
+    /// Says what a stream is for. If it is gone, so is this.
+    pub(crate) fn turn_into(&mut self, engine: &mut Engine, id: Id, role: Role) {
+        let mut other = role;
+        if let Some(stream) = self.streams.get_mut(id) {
+            other = std::mem::replace(&mut stream.role, other);
+        }
+        self.settle_owed(other.close(engine, 0).1);
+        self.streams.touch(id);
+    }
+
+    /// Hears an update of a request that stays, which is all that may follow it.
+    pub(crate) fn hear_change(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
+        if kind != SubscribeUpdate::ID {
+            return Err(UNEXPECTED_MESSAGE);
+        }
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let is_namespace = matches!(&stream.role, Role::Announced(_));
+        let read = if is_namespace { read_update(&mut r) } else { read_id(&mut r) };
+        let count = r.position();
+        let request = match read {
+            Ok(it) => it,
+            Err(error) => return wrong(error),
+        };
+        self.claim_update(request, id)?;
+        let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
+        stream.inbox.skip(start.saturating_add(count));
+        if let Role::Announced(it) = &mut stream.role {
+            if it.says.agree() {
+                self.streams.touch(id);
+                return Ok(Heard::More);
+            }
+            // The peer reads none of the answers.
+            self.abandon(engine, id, StreamError::TooFarBehind);
+            return Ok(Heard::Enough);
+        }
+        // Nothing of these can change here, and a failed update ends the request.
+        let role = match stream.role.take() {
+            Role::Listener(it) => Role::Over(Some(it.into_says().refuse(NOT_SUPPORTED))),
+            Role::Lister(it) => Role::Over(Some(it.into_says().refuse(NOT_SUPPORTED))),
+            role => role,
+        };
+        stream.role.put(role);
+        self.streams.touch(id);
+        Ok(Heard::Enough)
+    }
+
+    // ---- What goes on by itself
+
+    /// Has the peer hear of what changed.
+    fn tell_listeners(&mut self) {
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(id) = self.streams.at(slot) else { continue };
+            let is_one = match self.streams.get(id) {
+                Some(stream) => matches!(stream.role, Role::Listener(_)),
+                None => false,
+            };
+            if is_one {
+                self.streams.touch(id);
+            }
+        }
+    }
+
+    pub(crate) fn work_listener(&mut self, id: Id) {
+        let Some(stream) = self.streams.get_mut(id) else { return };
+        let Role::Listener(it) = &mut stream.role else { return };
+        if let Err(error) = it.pump(&self.names) {
+            self.fail(error);
+        }
+    }
+}
+
+/// What nobody heard of is given up.
+pub(crate) fn kept<T>(made: Result<T, Pipe>) -> Option<T> {
+    match made {
+        Ok(it) => Some(it),
+        Err(pipe) => {
+            pipe.abandon(0);
+            None
+        }
+    }
+}
+
+/// The number of an update of a PUBLISH_NAMESPACE. Nothing else that it may say matters here.
+fn read_update(r: &mut Decoder<'_>) -> Result<u64, DecodeError> {
+    let it: PublishNamespaceUpdate = decode(r, VERSION)?;
+    // We never agreed to the extension that has these.
+    if it.hops.is_some() || it.cost.is_some() { Err(DecodeError::InvalidValue) } else { Ok(it.request_id.0) }
+}
+
+/// The number of any other update, whose parameters aren't looked at, as it is refused.
+pub(crate) fn read_id(r: &mut Decoder<'_>) -> Result<u64, DecodeError> {
+    let size = decode_length(r, VERSION)?;
+    let mut body = r.sub(size)?;
+    match RequestId::decode(&mut body) {
+        Ok(it) => Ok(it.0),
+        Err(error) => Err(error.complete()),
+    }
+}
