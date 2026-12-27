@@ -39,9 +39,13 @@ static=$work/libantt.a
 (cd "$rattle/rattle" && TARGET=aarch64-unknown-linux-gnu bootstrap/build-static.sh "$shims" "$static")
 
 cargo build --manifest-path "$repo/Cargo.toml" -p mir2llvm --example hosted
+driver=${CARGO_TARGET_DIR:-$repo/target}/debug/examples/hosted
+[ -x "$driver" ] || {
+	echo "error: cargo did not build $driver" >&2; exit 1
+}
 jobs=${JOBS:-$(nproc)}
 mkdir -p "$work/objects"
-"$repo/target/debug/examples/hosted" \
+"$driver" \
 	--mir "$mir" --main rattle::main --objects "$work/objects" --antt "$static" \
 	--output "$output" --jobs "$jobs" --level "${LEVEL:-2}"
 
