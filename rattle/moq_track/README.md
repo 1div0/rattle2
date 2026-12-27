@@ -54,7 +54,9 @@ What must not be forgotten is a linear value, which Rattle lets nobody drop. A r
 
 ## Beside `moq-net`
 
-`just parity moq_track` runs eight scripts on `moq-net`'s own code and on ours, each on 500,000 random inputs, but `ahead` on 15,625, since it fills frames of 4 MiB. After each step, both have to say the same:
+The engine follows [moq#14229](https://github.com/moq-dev/moq/pull/14229) for late groups. A first frame at the group's timestamp key verifies its start for live joins and expiry without bounding the groups around it. [The parity harness](../../parity/net/patch.sh) backports this rule to `moq-net` at `1331ffe` until the pin moves.
+
+`just parity moq_track` compares eight scripts on that code and ours. It requests 500,000 random inputs per script except for `ahead`, which requests 15,625 because it fills frames of 4 MiB. Both sides must agree after every step.
 
 | Script | What it does |
 |---|---|
@@ -91,8 +93,9 @@ What differs from `moq-net`, which the scripts leave out:
 - **Once a track ended,** ours forgets its gaps, makes room for what its readers have on record, and can still be asked for groups that it lost. `moq-net` bills those gaps until the track is gone, and makes no room. The scripts have no broadcast, so in them `moq-net`'s can't be asked any more, and [our own script](src/cases.rt) tests that alone.
 - **Short of memory.** If all tracks together have too much, `moq-net` drops what readers took of live groups before it drops cold ones, and asks for the middle again if somebody wants it. Ours drops cold groups first, and a reader that fell off the front goes on where the group still has frames, and is told which frame that is.
 
-**What moq's TypeScript does.** `just track-js` gives three of the scripts to [`js/net`](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js/net), at that commit, on 20,000 random inputs and the recorded ones. `asked` and `datagram` always give what `moq-net` gives, but for the bytes that are kept in the end, which it has no name for. `late` does so for 99% of its inputs, if we don't count the frames that `js/net` still gives of a group before it says that it was dropped. We looked at a few of the other 1%, which most often have a dropped group or one without a frame:
+**What moq's TypeScript does.** `just track-js` gives three scripts to [`js/net`](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js/net) on 20,000 random inputs and the recorded ones. `asked` and `datagram` agree with `moq-net` on all 20,048 inputs each, apart from the final cache byte count that JS lacks. Of 20,049 `late` inputs, 18,705 agree exactly and another 1,106 differ only in frames that `js/net` delivers before reporting a dropped group. Among the other differences we found the following.
 
+- The pinned `js/net` leaves a late group unverified even when it starts at its key. In the recorded regression, its reader waits for group 0 after group 1 returns and reaches time 2. The engine expires group 0.
 - A dropped group still limits the times of those before it.
 - A reader gives a late group up for good when it first looks. So it doesn't come back to it if the group that made it late is dropped.
 
