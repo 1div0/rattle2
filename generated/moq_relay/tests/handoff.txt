@@ -1,0 +1,20 @@
+cover 1 0 pass 82 158 11 14 908 18
+cover 1 1 pass 220 436 12 39 2424 57
+cover 1 2 pass 242 552 12 42 2594 52
+cover 2 1 pass 720 1488 20 78 7872 143
+cover 3 2 pass 2578 6082 23 250 27432 408
+safety None pass 220 436 12 39 2424 57
+live None strong=false pass 11 11 9 2 132 1
+live None strong=true pass 11 11 9 2 132 1
+safety BothClose every socket has an owner [Connect, KillNew, See] None
+live BothClose strong=false pass 11 11 9 2 132 1
+live BothClose strong=true pass 11 11 9 2 132 1
+safety TookEarly the old relay goes only once the new one serves [Connect, Send, Send, Confirm, Hear] None
+live TookEarly strong=false the old relay goes only once the new one serves [Connect, Send, Send, Confirm, Hear] None
+live TookEarly strong=true the old relay goes only once the new one serves [Connect, Send, Send, Confirm, Hear] None
+safety ServesSome pass 238 513 12 42 2581 60
+live ServesSome strong=false the new relay serves alone [Connect, Send, Receive, Serve, See] Some([])
+live ServesSome strong=true the new relay serves alone [Connect, Send, Receive, Serve, See] Some([])
+safety ExitsMidway every socket has an owner [Connect, Stop, Exit] None
+live ExitsMidway strong=false pass 11 11 9 2 132 1
+live ExitsMidway strong=true pass 11 11 9 2 132 1

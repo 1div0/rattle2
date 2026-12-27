@@ -25,3 +25,5 @@ For the bounded handoff cases, native Rattle and Rust `klaw` report these identi
 | 3 | 2 | 2578 | 6082 | 23 | 250 | 27432 | 408 |
 
 The bounded state model is a test oracle. It does not extend Rattle's MIR theorem to unbounded schedules or to Rust code. The native model's `ServesSome` lasso is `[Connect, Send, Receive, Serve, See]` under both fairness modes. The Rust model's `Arriving::finish` behavior is the reference for that result.
+
+Timing 100 executions of each prebuilt search on `desktop` took 0.57 seconds for native Rattle and 0.76 seconds for Rust `klaw` (5.7 ms and 7.6 ms per search, including process startup and excluding compilation). This local measurement is tested evidence, not a proof or a release benchmark.
