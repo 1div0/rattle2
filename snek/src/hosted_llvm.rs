@@ -15,6 +15,8 @@ use std::time::Duration;
 
 /// The LLVM major version used by this repository's `mir2llvm` tests and Nix shell.
 pub(crate) const LLVM_MAJOR: u32 = 23;
+/// Digest of the lowering and emission sources embedded by `snek`'s build script.
+pub(crate) const BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 const LIMIT: Duration = Duration::from_secs(120);
 
 /// The target for which this process can execute a hosted Rattle program.
@@ -98,6 +100,7 @@ impl Builder {
             entry.as_bytes(),
             self.target.triple().as_bytes(),
             LLVM_MAJOR.to_string().as_bytes(),
+            BACKEND_DIGEST.as_bytes(),
             level.to_string().as_bytes(),
             mir2llvm::RUNTIME.as_bytes(),
             hosted::RUNTIME.as_bytes(),
@@ -109,13 +112,10 @@ impl Builder {
         }
         check_tools()?;
         fs::create_dir_all(&self.cache)?;
-        let temporary = self
-            .cache
-            .join(format!(".{}.{}.tmp", key, std::process::id()));
-        if temporary.exists() {
-            fs::remove_dir_all(&temporary)?;
-        }
-        fs::create_dir_all(&temporary)?;
+        let temporary = tempfile::Builder::new()
+            .prefix(".hosted-")
+            .tempdir_in(&self.cache)?;
+        let work = temporary.path();
         // `snek`'s verdict step emits the ordinary `mirtext program` JSON. Helper rebuild
         // packages may use `rattle/hosted` JSON because they cross an `extern "Rust"` boundary.
         // Accept both formats while keeping the format-specific readers strict.
@@ -133,12 +133,12 @@ impl Builder {
             modules.push(mir2llvm::wide(&options).map_err(|it| anyhow::anyhow!(it))?);
         }
         let count = NonZeroUsize::new(1).expect("one is nonzero");
-        let objects = mir2llvm::units::objects(&modules, &temporary, level, &options, count, LIMIT)
+        let objects = mir2llvm::units::objects(&modules, work, level, &options, count, LIMIT)
             .map_err(|it| anyhow::anyhow!(it))?;
         let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
-            let source_path = tools::save(temporary.join(format!("{name}.c")), source)
+            let source_path = tools::save(work.join(format!("{name}.c")), source)
                 .map_err(|it| anyhow::anyhow!(it))?;
-            let object = temporary.join(format!("{name}.o"));
+            let object = work.join(format!("{name}.o"));
             let mut clang = tools::clang(self.target);
             clang.args([
                 "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", "-fPIC", "-pthread",
@@ -155,34 +155,17 @@ impl Builder {
             .arg(&runtime_o)
             .arg(&hosted_o)
             .arg("-o")
-            .arg(temporary.join("program"));
+            .arg(work.join("program"));
         tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
-        if folder.exists() && !force {
-            fs::remove_dir_all(&temporary)?;
-            return Ok(executable);
+        fs::create_dir_all(&folder)?;
+        let temporary = folder.join(format!(".program.{}.tmp", std::process::id()));
+        if temporary.exists() {
+            fs::remove_file(&temporary)?;
         }
-        if folder.exists() {
-            let old = self
-                .cache
-                .join(format!(".{}.{}.old", key, std::process::id()));
-            if old.exists() {
-                fs::remove_dir_all(&old)?;
-            }
-            fs::rename(&folder, &old)?;
-            if let Err(error) = fs::rename(&temporary, &folder) {
-                let _ = fs::rename(&old, &folder);
-                let _ = fs::remove_dir_all(&temporary);
-                return Err(error.into());
-            }
-            fs::remove_dir_all(old)?;
-        } else {
-            if let Err(error) = fs::rename(&temporary, &folder) {
-                if executable.is_file() {
-                    let _ = fs::remove_dir_all(&temporary);
-                    return Ok(executable);
-                }
-                return Err(error.into());
-            }
+        fs::rename(work.join("program"), &temporary)?;
+        if let Err(error) = fs::rename(&temporary, &executable) {
+            let _ = fs::remove_file(&temporary);
+            return Err(error.into());
         }
         Ok(executable)
     }

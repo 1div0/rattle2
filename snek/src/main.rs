@@ -593,12 +593,17 @@ impl Host {
             match crates.last() {
                 Some(last)
                     if is_program
-                        && self.declared(&chain).is_none()
-                        && self.need_image(&crates)? =>
+                        && (self.uses_hosted() && self.declared(&chain).is_some()
+                            || !self.uses_hosted() && self.declared(&chain).is_none())
+                        && (self.uses_hosted() || self.need_image(&crates)?) =>
                 {
                     notes.push(Note {
                         step: last.name().to_owned(),
-                        text: "not proved: it calls foreign code, and its snek.toml has no [foreign]\n".to_owned(),
+                    text: if self.uses_hosted() {
+                        "not tested: hosted mir2llvm refuses foreign code and native images on this host\n".to_owned()
+                    } else {
+                        "not proved: it calls foreign code, and its snek.toml has no [foreign]\n".to_owned()
+                    },
                     });
                 }
                 _ => kept.push(chain),
@@ -634,6 +639,11 @@ impl Host {
         let targets: Vec<_> = Target::ALL
             .into_iter()
             .filter(|it| target.is_none_or(|only| *it == only))
+            .filter(|it| match it {
+                Target::Linux => !self.uses_hosted(),
+                Target::Hosted => self.uses_hosted(),
+                _ => true,
+            })
             .collect();
         let chains = if chosen.is_empty() {
             self.all()?

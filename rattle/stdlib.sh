@@ -72,6 +72,37 @@ rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /
 	python3 -I /ours/lines/make.py
 cp "$work/helpers/"{mirtext,interpret,lines} "$work/bundle/stdlib/"
 
+# Keep hosted MIR packages beside the helpers. A source edit can then regenerate the package in
+# the snek plan and lower the fresh package with mir2llvm instead of executing a stale ELF.
+# shellcheck disable=SC2016 # The inner Bash expands its helper names.
+rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib --bind "$work/helpers" /proofs \
+	bash -euo pipefail -c '
+		python3 -I /ours/hosted/make.py
+		python3 -I /ours/steps.py corpus
+		for helper in mirtext interpret lines; do
+			python3 -I /ours/hosted/pack.py "$helper" "/ours/$helper/src/main.rt" "$helper::main" os::thread_local::destroy_all
+		done
+	'
+cp "$work/helpers/"*.hosted.json "$work/bundle/stdlib/"
+cp "$work/helpers/"{hosted_mir,join} "$work/bundle/stdlib/"
+
+# Never ship a helper that the target host cannot execute. The compiler bundle may have been
+# produced by a cross build, so source hashes alone do not attest the ELF machine.
+expected_machine=0
+case "$(uname -m)" in
+	x86_64) expected_machine=62 ;;
+	aarch64) expected_machine=183 ;;
+	*) echo "error: unsupported helper host architecture $(uname -m)" >&2; exit 1 ;;
+esac
+for helper in mirtext interpret lines; do
+	magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/$helper" | tr -d ' \n')
+	machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/$helper" | tr -d ' \n')
+	[ "$magic" = 7f454c46 ] && [ "$machine" = "$expected_machine" ] || {
+		echo "error: $helper is ELF machine ${machine:-unknown}, expected $expected_machine for $(uname -m)" >&2
+		exit 1
+	}
+done
+
 : >"$work/bundle/stdlib/helpers.sha256"
 for helper in mirtext interpret lines; do
 	mapfile -t files < <(find "rattle/$helper/src" -type f -print)

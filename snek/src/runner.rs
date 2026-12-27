@@ -317,6 +317,14 @@ impl Program {
         pins: &Pins,
         only_look: bool,
     ) -> Result<Option<Self>> {
+        #[cfg(feature = "llvm")]
+        if crate::hosted_llvm::use_hosted() {
+            ensure!(
+                std::env::var_os("SNEK_RUNNER").is_none(),
+                "SNEK_RUNNER is unavailable on hosted hosts; snek runs the plan directly and builds Rattle programs through mir2llvm"
+            );
+            return Ok(None);
+        }
         // `snek prove snek_runner` replaces its own program.
         let path = store.scratch().join("runner");
         let Some((digest, hints)) = setup::find(store, pins, sandbox, &path)? else {

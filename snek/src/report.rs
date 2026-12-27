@@ -67,7 +67,7 @@ impl Line {
     fn describe(&self, folders: &BTreeMap<String, String>) -> String {
         match &self.rejection {
             Some(why) => format!("REJECTED, as its plan is wrong: {why}"),
-            None => describe(&self.standing, folders),
+            None => describe(&self.standing, self.target, folders),
         }
     }
 }
@@ -164,7 +164,11 @@ pub fn attach_sources(report: &mut Report, mut read: impl FnMut(&str) -> Option<
     }
 }
 
-fn describe(standing: &Standing, folders: &BTreeMap<String, String>) -> String {
+fn describe(
+    standing: &Standing,
+    target: Option<Target>,
+    folders: &BTreeMap<String, String>,
+) -> String {
     match standing {
         Standing::Proven(it) => match it.mir() {
             Some(mir) => format!("proven (Rattle's MIR, {:.12})", mir.to_string()),
@@ -179,6 +183,7 @@ fn describe(standing: &Standing, folders: &BTreeMap<String, String>) -> String {
             it.axioms().len(),
             it.axioms().join(", ")
         ),
+        Standing::Tested(_) if target == Some(Target::Hosted) => "tested (mir2llvm)".to_owned(),
         Standing::Tested(_) => "tested (Rattle's own binary)".to_owned(),
         Standing::Trial(it) if it.only().is_empty() => {
             "trial passed, which proves nothing".to_owned()

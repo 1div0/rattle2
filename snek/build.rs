@@ -17,6 +17,7 @@ const BUNDLED: &[&str] = &[
     "rattle/interpret.sh",
     "rattle/lines",
     "rattle/mirtext",
+    "rattle/hosted/pack.py",
     "rattle/print.sh",
     "rattle/steps.py",
     // Crates that those of any repository can use.
@@ -65,6 +66,11 @@ fn main() -> io::Result<()> {
     for path in read {
         println!("cargo::rerun-if-changed={}", path.display());
     }
+    let (hosted, read) = translator::hosted_digest(root)?;
+    for path in read {
+        println!("cargo::rerun-if-changed={}", path.display());
+    }
+    println!("cargo::rustc-env=SNEK_HOSTED_DIGEST={hosted}");
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=build");
     println!("cargo::rustc-env=SNEK_TRANSLATOR_DIGEST={digest}");

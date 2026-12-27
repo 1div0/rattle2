@@ -3,7 +3,7 @@
 use super::super::*;
 
 pub(crate) fn run(chosen: Chosen, target: Option<Target>) -> Result<ExitCode> {
-    if !can_prove() {
+    if !can_host() {
         elsewhere::status(&chosen, target)?;
         return Ok(ExitCode::SUCCESS);
     }

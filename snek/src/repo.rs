@@ -855,6 +855,8 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     };
     let mut hosted_helpers = BTreeMap::new();
     let mut stale_helpers = BTreeMap::new();
+    let mut hosted_helper_packages = BTreeMap::new();
+    let mut hosted_tooling = BTreeMap::new();
     let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
     let mut attested = BTreeMap::new();
     if hosted {
@@ -879,17 +881,29 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         for name in ["mirtext", "interpret", "lines"] {
             let actual = helper_source_hash(name)?;
             let binary = pins.stdlib.join(name);
-            // A binary without a manifest entry, or without an attestation at all, is never
-            // trusted on a hosted host. A package is not a source attestation, so stale helpers
-            // are refused until a fresh package is produced by the toolchain build.
+            // A binary without a matching manifest entry is never trusted on a hosted host.
+            // The plan rebuilds it from the current sources through a hosted MIR package.
             if attested
                 .get(name)
                 .is_some_and(|expected| *expected == actual)
                 && binary.is_file()
             {
+                ensure_helper_arch(name, &binary)?;
                 hosted_helpers.insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
             } else {
                 stale_helpers.insert(name.to_owned(), actual);
+            }
+            let package = pins.stdlib.join(format!("{name}.hosted.json"));
+            if package.is_file() {
+                hosted_helper_packages
+                    .insert(name.to_owned(), store.add_bytes(&fs::read(package)?)?);
+            }
+        }
+        for name in ["hosted_mir", "join"] {
+            let path = pins.stdlib.join(name);
+            if path.is_file() {
+                ensure_helper_arch(name, &path)?;
+                hosted_tooling.insert(name.to_owned(), store.add_bytes(&fs::read(path)?)?);
             }
         }
     }
@@ -900,7 +914,38 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         marking: ours(&["steps.py", "lines"])?,
         hosted_helpers,
         stale_helpers,
+        hosted_helper_packages,
+        hosted_tooling,
     })
+}
+
+/// Refuse a helper that the bundle attests by source but cannot execute on this host.
+fn ensure_helper_arch(name: &str, path: &Path) -> Result<()> {
+    let bytes =
+        fs::read(path).with_context(|| format!("can't read {name} helper {}", path.display()))?;
+    ensure!(
+        bytes.get(0..4) == Some(b"\x7fELF"),
+        "the prebuilt {name} helper {} is not an ELF executable for this host",
+        path.display()
+    );
+    let machine = bytes
+        .get(18..20)
+        .map(|it| u16::from_le_bytes([it[0], it[1]]));
+    let expected = if cfg!(target_arch = "aarch64") {
+        183
+    } else if cfg!(target_arch = "x86_64") {
+        62
+    } else {
+        0
+    };
+    ensure!(
+        machine == Some(expected),
+        "the prebuilt {name} helper {} targets ELF machine {}, but this host needs {}; rebuild the helper bundle for this host",
+        path.display(),
+        machine.map_or_else(|| "unknown".to_owned(), |it| it.to_string()),
+        expected
+    );
+    Ok(())
 }
 
 /// Hashes helper source files by path and bytes, in sorted order.

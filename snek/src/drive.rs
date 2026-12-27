@@ -1,6 +1,8 @@
 //! Runs a plan: starts what the session says, each step on a thread that waits for its sandbox.
 
 #[cfg(feature = "llvm")]
+use crate::hosted_llvm;
+#[cfg(feature = "llvm")]
 use crate::hosted_llvm::Builder;
 use crate::image;
 use crate::repo::{Repo, place};
@@ -238,9 +240,13 @@ fn try_execute(
     let done = if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD) {
         #[cfg(feature = "llvm")]
         {
-            let [_, entry, rest @ ..] = step.command.as_slice() else {
+            let [_, entry, backend, rest @ ..] = step.command.as_slice() else {
                 bail!("a hosted build needs exactly one entry path")
             };
+            ensure!(
+                backend == hosted_llvm::BACKEND_DIGEST,
+                "hosted build was made by a different mir2llvm backend; rerun it"
+            );
             let level = match rest {
                 [] => 2,
                 [o3, whole] if o3 == "-O3" && whole == "--whole-program" => 3,

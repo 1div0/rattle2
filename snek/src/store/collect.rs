@@ -167,6 +167,22 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             }
         }
     }
+    // Hosted LLVM keeps one executable per content key outside the step/object store. Remove
+    // complete old entries, while leaving a live build's temporary directory alone.
+    let hosted = root.join("hosted");
+    if hosted.is_dir() && !hosted.is_symlink() {
+        for entry in fs::read_dir(&hosted)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if !meta.is_dir() || !is_old(meta.modified()?, limits, now) {
+                continue;
+            }
+            discard(&meta);
+            if !is_dry {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+    }
     if is_dry {
         return Ok(collected);
     }

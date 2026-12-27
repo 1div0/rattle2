@@ -129,6 +129,8 @@ struct Other {
     program: Digest,
     /// Whether Rattle's compiler built it.
     is_native: bool,
+    /// Whether this is the selected base commit rather than an LLVM comparison.
+    is_base: bool,
     /// Which entries it has.
     has: Vec<bool>,
 }
@@ -173,6 +175,7 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
             it.other = Some(Other {
                 program: compiled?,
                 is_native: false,
+                is_base: false,
                 has: vec![true; it.entries.len()],
             });
         }
@@ -264,17 +267,17 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
             .with_context(|| format!("can't measure {}", host.repo.path(folder)))?;
         *main = host.store.add_bytes(source.as_bytes())?;
         let mut add = |mode| plan.add(&crates, &mode, &host.logic, &host.tools, None);
-        let mode = if host.uses_hosted() {
-            // Hosted binaries need the proven MIR package. The native unproved build has no
-            // package for mir2llvm to consume.
-            Mode::Prove {
-                executable: Some(snek::plan::Level::O3),
-            }
+        if host.uses_hosted() {
+            // The benchmark driver is intentionally unproved. Entry printing preserves that
+            // MIR and feeds it to the hosted builder without asking Rattle to prove arithmetic
+            // in the generated loop.
+            add(Mode::Entry {
+                path: entry(folder),
+            })?;
         } else {
-            Mode::Unproved
-        };
-        add(mode)?;
-        if has_mir {
+            add(Mode::Unproved)?;
+        }
+        if has_mir && !host.uses_hosted() {
             add(Mode::Entry {
                 path: entry(folder),
             })?;
@@ -331,6 +334,7 @@ fn at_base(tree: &Tree, store: &Store, programs: &mut [Program]) -> Result<()> {
         it.other = Some(Other {
             program: store.add_bytes(&program)?,
             is_native: !host.uses_hosted(),
+            is_base: true,
             has: entries.iter().map(Option::is_some).collect(),
         });
     }
@@ -496,7 +500,7 @@ fn report(
             let other = program.other.as_ref();
             let other = other
                 .filter(|it| it.has.get(index) == Some(&true))
-                .and_then(|it| Some((it.is_native, find(1)?)));
+                .and_then(|it| Some((it.is_base, it.is_native, find(1)?)));
             let mut entry = Entry {
                 path: path.clone(),
                 cost: own.cost,
@@ -504,11 +508,11 @@ fn report(
                 base_answers_differ: false,
             };
             match other {
-                Some((true, base)) => {
+                Some((true, _, base)) => {
                     entry.base = Some(base.cost);
                     entry.base_answers_differ = base.total != own.total;
                 }
-                Some((false, it)) => {
+                Some((false, _, it)) => {
                     ensure!(
                         it.total == own.total,
                         "LLVM's binary gives other answers for {path} than Rattle's"

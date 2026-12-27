@@ -26,6 +26,7 @@ fn other(is_native: bool, has: [bool; 2]) -> Option<Other> {
     Some(Other {
         program,
         is_native,
+        is_base: is_native,
         has,
     })
 }

@@ -26,6 +26,8 @@ const THREADS: &str = "12";
 pub const MEASURED: &str = "/proofs/measured";
 /// Marker for a host-side build through `mir2llvm`, followed by the hosted entry path.
 pub const HOSTED_BUILD: &str = "__snek_hosted_llvm_build";
+/// Invalidates hosted executable steps when their lowering or emitter changes.
+const HOSTED_BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 /// Where a step has the result of linking the foreign code.
 const IMAGE: &str = "/image";
 /// How many bytes of stack that code can count on. A TLS handshake needs more than Rattle's own 100 KiB.
@@ -424,6 +426,10 @@ pub struct Tools {
     pub hosted_helpers: BTreeMap<String, Digest>,
     /// Helper binaries present in the bundle whose source hash is stale.
     pub stale_helpers: BTreeMap<String, Digest>,
+    /// Hosted MIR packages used to rebuild helpers through mir2llvm.
+    pub hosted_helper_packages: BTreeMap<String, Digest>,
+    /// Native helper-package tools shipped in the hosted bundle.
+    pub hosted_tooling: BTreeMap<String, Digest>,
 }
 
 /// What to print of a proven program.
@@ -781,6 +787,11 @@ impl Plan {
         // A crate with both roots is a library for those after it and for its tests, and a program by itself.
         if let Some(it) = libraries.iter().find(|it| !it.has("src/lib.rt")) {
             return Err(Error::ProgramBelow(it.folder.clone()));
+        }
+        if self.hosted && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. }) {
+            return Err(Error::Unsupported(
+                "hosted mir2llvm refuses foreign code and native images on this host".to_owned(),
+            ));
         }
         match mode {
             Mode::Tests if !last.has("src/lib.rt") => {
@@ -1238,8 +1249,24 @@ impl Plan {
                 .add(vec![it.file("rtb")])
                 .reads(it.bodies, it.file("rtb"));
         }
-        let step = self.push(draft.done(vec![printed]));
-        self.aim(&last.folder, Claim::Unproved, vec![step]);
+        let step = self.push(draft.done(vec![printed.clone()]));
+        if self.hosted {
+            let executable = format!("/proofs/{}", last.name());
+            let command = words([HOSTED_BUILD, path, HOSTED_BACKEND_DIGEST]);
+            let hosted = self.push(Step {
+                kind: Kind::Build,
+                crate_name: last.name().to_owned(),
+                command,
+                inputs: [(printed, From::Step(step))].into(),
+                outputs: vec![executable.clone()],
+                has_checkout: false,
+                kept: None,
+            });
+            self.export(last.name().to_owned(), hosted, executable);
+            self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
+        } else {
+            self.aim(&last.folder, Claim::Unproved, vec![step]);
+        }
     }
 
     /// Prints the MIR of these functions, with marks, and the line of each mark.
@@ -1419,6 +1446,7 @@ impl Plan {
                 let command = [
                     Some(HOSTED_BUILD),
                     Some(entry.as_str()),
+                    Some(HOSTED_BACKEND_DIGEST),
                     optimization,
                     whole_program,
                 ]
@@ -1583,8 +1611,71 @@ impl Plan {
             && let Some(source) = tools.stale_helpers.get(name)
         {
             let output = format!("/proofs/{name}");
+            if let (Some(hosted_mir), Some(join)) = (
+                tools.hosted_tooling.get("hosted_mir"),
+                tools.hosted_tooling.get("join"),
+            ) {
+                let package_path = format!("/proofs/{name}.hosted.json");
+                let root = format!("/ours/{name}/src/main.rt");
+                let entry = format!("{name}::main");
+                let mut inputs: BTreeMap<_, From> = tools
+                    .printing
+                    .iter()
+                    .map(|(path, digest)| (path.clone(), From::File(*digest)))
+                    .collect();
+                if name == "lines" {
+                    inputs.extend(
+                        tools
+                            .marking
+                            .iter()
+                            .map(|(path, digest)| (path.clone(), From::File(*digest))),
+                    );
+                }
+                inputs.insert("/proofs/hosted_mir".to_owned(), From::File(*hosted_mir));
+                inputs.insert("/proofs/join".to_owned(), From::File(*join));
+                let package_step = self.push(Step {
+                    kind: Kind::Build,
+                    crate_name: name.to_owned(),
+                    command: words([
+                        "python3",
+                        "-I",
+                        "/ours/hosted/pack.py",
+                        name,
+                        &root,
+                        &entry,
+                        "os::thread_local::destroy_all",
+                    ]),
+                    inputs,
+                    outputs: vec![package_path.clone()],
+                    has_checkout: false,
+                    kept: None,
+                });
+                let step = Step {
+                    kind: Kind::Build,
+                    crate_name: name.to_owned(),
+                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST]),
+                    inputs: [(package_path, From::Step(package_step))].into(),
+                    outputs: vec![output],
+                    has_checkout: false,
+                    kept: None,
+                };
+                return self.push(step);
+            }
+            if let Some(package) = tools.hosted_helper_packages.get(name) {
+                let entry = format!("{name}::main");
+                let step = Step {
+                    kind: Kind::Build,
+                    crate_name: name.to_owned(),
+                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST]),
+                    inputs: [(format!("/proofs/{name}.hosted.json"), From::File(*package))].into(),
+                    outputs: vec![output],
+                    has_checkout: false,
+                    kept: None,
+                };
+                return self.push(step);
+            }
             let message = format!(
-                "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); rebuild the helper bundle with the hosted mir2llvm builder (LLVM 23 clang/opt/llc)"
+                "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); the bundle has no hosted MIR package, so rebuild the helper bundle or install LLVM 23 clang/opt/llc"
             );
             let script = format!("echo '{}' >&2; exit 1", message.replace('\'', "'\\''"));
             let step = Step {
@@ -1626,10 +1717,14 @@ impl Plan {
     ) -> (StepId, String) {
         let mirtext = self.tool("mirtext", tools);
         let output = format!("/proofs/{crate_name}.hosted.json");
+        let command = format!(
+            "/proofs/mirtext program \"$1\" \"$2\" os::thread_local::destroy_all >{}",
+            output
+        );
         let step = Step {
             kind: Kind::Build,
             crate_name: crate_name.to_owned(),
-            command: words(["/proofs/mirtext", "program", path, entry]),
+            command: words(["bash", "-euo", "pipefail", "-c", &command, "hosted-package"]),
             inputs: [
                 (path.to_owned(), From::Step(mir)),
                 ("/proofs/mirtext".to_owned(), From::Step(mirtext)),
@@ -1639,6 +1734,8 @@ impl Plan {
             has_checkout: false,
             kept: None,
         };
+        let mut step = step;
+        step.command.extend([path.to_owned(), entry.to_owned()]);
         (self.push(step), output)
     }
 
@@ -1717,7 +1814,7 @@ impl Plan {
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
-                command: words([HOSTED_BUILD, &entry]),
+                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST]),
                 inputs: [(package.1, From::Step(package.0))].into(),
                 outputs: vec![executable.clone()],
                 has_checkout: false,

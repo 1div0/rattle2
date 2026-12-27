@@ -5,12 +5,24 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 /// The crates that write the Rust, and the runtime that they put beside it. The last may not be there.
-const CRATES: [&str; 3] = ["mir2rs", "rattle-ir", "mir2rs-rt"];
+const TRANSLATOR_CRATES: [&str; 3] = ["mir2rs", "rattle-ir", "mir2rs-rt"];
+#[allow(dead_code)]
+const HOSTED_CRATES: [&str; 3] = ["mir2llvm", "rattle-ir", "rattle-lower"];
 
 /// The hash of the manifest and the sources of each, and every file and folder that this read.
 pub fn digest(root: &Path) -> io::Result<(String, Vec<PathBuf>)> {
+    digest_crates(root, &TRANSLATOR_CRATES)
+}
+
+/// The hash of all source that decides hosted LLVM lowering and emission.
+#[allow(dead_code)]
+pub fn hosted_digest(root: &Path) -> io::Result<(String, Vec<PathBuf>)> {
+    digest_crates(root, &HOSTED_CRATES)
+}
+
+fn digest_crates(root: &Path, crates: &[&str]) -> io::Result<(String, Vec<PathBuf>)> {
     let (mut files, mut read) = (Vec::new(), Vec::new());
-    for name in CRATES {
+    for &name in crates {
         if name == "mir2rs-rt" && !root.join(name).exists() {
             continue;
         }
