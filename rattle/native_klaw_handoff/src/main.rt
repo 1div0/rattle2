@@ -1,0 +1,303 @@
+//! Two relays, an ordered stream of socket batches, and a confirmation in the other direction.
+//! Keep the event order of generated/moq_relay/tests/handoff.rs for shortest-path tie breaks.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kio::clock::Instant;
+use klaw::{Disabled, Error, Fair, Fairness, Machine, Report, Step, checker, properties};
+use moq_drain::drain::Drain;
+use moq_handoff::giver::{Act, Giver, Successor, TOOK};
+use moq_handoff::taker::{Arriving, Entry, Place, Role, Taker};
+use std::fmt::Write;
+use std::io::{self, Write as IoWrite};
+use std::time::Duration;
+
+const SOCKETS: usize = 3;
+const MOST: usize = 2;
+const PATIENCE: u64 = 3;
+const WINDOW: u64 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Bug { None, BothClose, TookEarly, ServesSome, ExitsMidway }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Event { Connect, Send, Receive, Serve, Confirm, Hear, See, Leave, Wait, Stop, Exit, KillOld, KillNew }
+
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
+enum Receiver {
+    Arriving(Arriving<usize>),
+    Serving(Taker<usize>),
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
+struct New {
+    relay: Receiver,
+    arrived: Vec<usize>,
+    confirmed: bool,
+}
+
+impl New {
+    fn serves(&self) -> bool {
+        let Receiver::Serving(taker) = &self.relay else { return false };
+        let mut count = 0usize;
+        'listeners: for it in taker.held() {
+            count = count.saturating_add(it.sockets.len());
+        }
+        count == SOCKETS
+    }
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
+struct World {
+    bug: Bug,
+    strong: bool,
+    old: Option<Giver<usize>>,
+    new: Option<New>,
+    sent: Vec<Vec<usize>>,
+    answer: Vec<u8>,
+    starts: u8,
+    kills: u8,
+    now: Instant,
+    has_time: bool,
+    // Remember the stand-in's departure even after the giver clears its deadline.
+    leaves: Option<Instant>,
+    drains: bool,
+    is_cut: bool,
+    is_handed: bool,
+    is_early: bool,
+}
+
+impl World {
+    fn new(starts: u8, kills: u8, has_time: bool, bug: Bug, strong: bool) -> World {
+        let mut sockets = Vec::new();
+        'sockets: for socket in 0..SOCKETS { sockets.push(socket); }
+        World {
+            bug, strong, old: Some(Giver::new(sockets, false)), new: None,
+            sent: Vec::new(), answer: Vec::new(), starts, kills, now: Instant::ZERO,
+            has_time, leaves: None, drains: false, is_cut: false, is_handed: false, is_early: false,
+        }
+    }
+
+    fn new_serves(&self) -> bool { self.new.as_ref().is_some_and(|it| it.serves()) }
+    fn old_accepts(&self) -> bool { self.old.as_ref().is_some_and(|it| it.accepts()) }
+
+    fn is_open(&self, socket: usize) -> bool {
+        self.old.is_some() || self.sent.iter().any(|batch| batch.contains(&socket))
+            || self.new.as_ref().is_some_and(|it| it.arrived.contains(&socket))
+    }
+
+    fn end_new(&mut self) {
+        self.new = None;
+        self.sent.clear();
+    }
+
+    fn follow(&mut self, act: Act) {
+        match act {
+            Act::Retire => {
+                self.is_handed = true;
+                self.is_early |= !self.new_serves() && !self.is_cut;
+            }
+            Act::TakeBack => {
+                self.answer.clear();
+                if !self.new.as_ref().is_some_and(|it| it.confirmed) { self.end_new(); }
+            }
+            Act::Drain => self.drains = true,
+            _ => {}
+        }
+    }
+
+    // Refusal discards this copy. Check unexpected production responses as step rules.
+    fn go(&mut self, event: Event, cx: &mut Step<Self>) -> Option<()> {
+        match event {
+            Event::Connect => {
+                if self.starts == 0 || self.new.is_some() || !self.answer.is_empty() { return None; }
+                let old = self.old.as_mut()?;
+                if !old.listens() || !old.accepts() { return None; }
+                self.starts -= 1;
+                let act = old.connected(self.now, Duration::from_nanos(PATIENCE));
+                cx.require(matches!(act, Act::Offer), "a listener offers the sockets");
+                let entry = Entry { role: Role::Quic, place: Place::Path(Vec::new()), count: SOCKETS };
+                let relay = Receiver::Arriving(Arriving::new(vec![entry], false));
+                self.new = Some(New { relay, arrived: Vec::new(), confirmed: false });
+            }
+            Event::Send => {
+                let (from, to) = self.old.as_mut()?.batch(MOST)?;
+                if self.new.is_some() {
+                    self.sent.push((from..to).collect());
+                }
+            }
+            Event::Receive => {
+                let new = self.new.as_mut()?;
+                if !self.sent.is_empty() {
+                    'arrivals: for socket in self.sent.remove(0) {
+                        if let Receiver::Arriving(it) = &mut new.relay { it.arrive(socket); }
+                        new.arrived.push(socket);
+                    }
+                } else if self.old.is_none() && new.arrived.len() < SOCKETS {
+                    self.end_new();
+                } else { return None; }
+            }
+            Event::Serve => {
+                let mut new = self.new.take()?;
+                if new.serves() || new.arrived.is_empty()
+                    || (new.arrived.len() != SOCKETS && self.bug != Bug::ServesSome) {
+                    return None;
+                }
+                if let Receiver::Arriving(it) = new.relay {
+                    let Ok(taker) = it.finish() else { self.end_new(); return Some(()) };
+                    new.relay = Receiver::Serving(taker);
+                }
+                self.new = Some(new);
+            }
+            Event::Confirm => {
+                let new = self.new.as_mut()?;
+                if new.confirmed || (!new.serves() && self.bug != Bug::TookEarly) { return None; }
+                new.confirmed = true;
+                if self.old.is_some() { self.answer.push(TOOK); }
+            }
+            Event::Hear => {
+                let old = self.old.as_mut()?;
+                let Successor::Offered { sent, .. } = old.successor() else { return None };
+                if self.answer.is_empty() || sent < SOCKETS { return None; }
+                let act = old.answered(&self.answer);
+                self.answer.clear();
+                self.follow(act);
+            }
+            Event::See => {
+                if self.new.is_some() || !self.answer.is_empty() { return None; }
+                let old = self.old.as_mut()?;
+                if old.listens() { return None; }
+                cx.require(matches!(old.gone(), Act::TakeBack), "the giver takes back its sockets");
+                if self.bug == Bug::BothClose { self.old = None; }
+            }
+            Event::Leave => {
+                let old = self.old.as_mut()?;
+                if !self.has_time || self.leaves.is_some() || !old.accepts() { return None; }
+                let window = Duration::from_nanos(WINDOW);
+                old.left(self.now, window);
+                self.leaves = Some(self.now.saturating_add(window));
+            }
+            Event::Wait => {
+                let at = self.old.as_ref()?.wake()?;
+                if !self.has_time { return None; }
+                self.now = self.now.max(at);
+                'due: loop {
+                    let act = self.old.as_mut()?.due(self.now);
+                    if !matches!(act, Act::TakeBack | Act::Drain) { break; }
+                    self.follow(act);
+                }
+                let wake = self.old.as_ref()?.wake();
+                cx.require(wake.is_none_or(|it| it > self.now), "it would spin");
+            }
+            Event::Stop => {
+                if !self.has_time || self.drains || !self.old_accepts() { return None; }
+                self.drains = true;
+            }
+            Event::Exit => {
+                if self.old_accepts() && !self.drains { return None; }
+                match self.old.take()?.exit() {
+                    Ok(sockets) => cx.require(sockets.len() == SOCKETS, "the giver closes all sockets"),
+                    Err(_) if self.bug == Bug::ExitsMidway => {}
+                    Err(_) => return None,
+                }
+                // No sessions in this model. The drain must be over as soon as it starts.
+                let mut drain = Drain::new(Duration::ZERO);
+                drain.start(self.now);
+                cx.require(drain.is_over(), "an empty drain permits exit");
+                self.is_cut |= self.new.is_none();
+            }
+            Event::KillOld => {
+                if self.kills == 0 { return None; }
+                self.old.take()?;
+                self.kills -= 1;
+                self.is_cut |= !self.new_serves();
+            }
+            Event::KillNew => {
+                if self.kills == 0 || self.new.is_none() { return None; }
+                self.kills -= 1;
+                self.is_cut |= !self.answer.is_empty() || !self.old_accepts();
+                self.end_new();
+            }
+        }
+        Some(())
+    }
+}
+
+impl Machine for World {
+    type Event = Event;
+
+    fn events(&self, out: &mut Vec<Event>) {
+        use Event::*;
+        out.extend_from_copies(&[Connect, Send, Receive, Serve, Confirm, Hear, See, Leave, Wait, Stop, Exit, KillOld, KillNew]);
+    }
+
+    fn step(&self, event: Event, cx: &mut Step<Self>) -> Result<(), Disabled> {
+        let mut next = self.clone();
+        next.go(event, cx).ok_or(Disabled)?;
+        cx.replace(next);
+        Ok(())
+    }
+
+    fn invariant(&self) -> Result<(), &'static str> {
+        if self.is_early { return Err("the old relay goes only once the new one serves"); }
+        if self.is_cut { return Ok(()); }
+        'sockets: for socket in 0..SOCKETS {
+            if !self.is_open(socket) { return Err("every socket has an owner"); }
+        }
+        if !self.old_accepts() && !self.new_serves() { return Err("a relay accepts on the sockets"); }
+        Ok(())
+    }
+
+    fn quiet(&self) -> Result<(), &'static str> {
+        if self.is_cut || self.new_serves() || (self.old_accepts() && self.starts == 0) { Ok(()) }
+        else { Err("the relays come to an end") }
+    }
+}
+
+impl Fair for World {
+    type Class = Event;
+
+    fn fairness(&self, event: &Event, _: &Self, out: &mut Vec<Fairness<Event>>) {
+        if !matches!(event, Event::KillOld | Event::KillNew | Event::Leave | Event::Wait | Event::Stop) {
+            out.push(if self.strong { Fairness::Strong(*event) } else { Fairness::Weak(*event) });
+        }
+    }
+}
+
+// A line for each search. None (finite trace) differs from Some([]) (stuttering lasso).
+fn verdict(out: &mut String, result: Result<Report<World>, Error<World>>) -> Option<()> {
+    match result {
+        Ok(report) => {
+            let s = report.stats;
+            writeln!(out, "pass {} {} {} {} {} {}", s.distinct, s.generated, s.depth, s.queue, s.refused, s.quiet).ok()
+        }
+        Err(Error::Violation(v)) => writeln!(out, "{} {:?} {:?}", v.rule, v.trace().events, v.cycle()).ok(),
+        Err(_) => None,
+    }
+}
+
+fn run(out: &mut String) -> Option<()> {
+    'bounds: for (starts, kills) in [(1, 0), (1, 1), (1, 2), (2, 1), (3, 2)] {
+        write!(out, "cover {starts} {kills} ").ok()?;
+        let world = World::new(starts, kills, true, Bug::None, false);
+        let result = checker(world).cover("a handoff happens", |it| it.is_handed && it.kills == 0).check();
+        verdict(out, result)?;
+    }
+    'bugs: for bug in [Bug::None, Bug::BothClose, Bug::TookEarly, Bug::ServesSome, Bug::ExitsMidway] {
+        write!(out, "safety {bug:?} ").ok()?;
+        verdict(out, checker(World::new(1, 1, true, bug, false)).check())?;
+        'fair: for strong in [false, true] {
+            write!(out, "live {bug:?} strong={strong} ").ok()?;
+            let alone = properties::<World>().eventually("the new relay serves alone", |it| it.old.is_none() && it.new_serves());
+            verdict(out, checker(World::new(1, 0, false, bug, strong)).live(alone))?;
+        }
+    }
+    Some(())
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut out = String::new();
+    if run(&mut out).is_none() || io::stdout().write_all(out.as_bytes()).is_err() { return 1; }
+    0
+}

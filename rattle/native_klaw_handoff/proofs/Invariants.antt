@@ -1,0 +1,8 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.native_klaw_handoff.crate.given use moq_handoff-giver-Giver-is_parametric-goal
+from native.List use length-map
+
+pub moq_handoff-giver-Giver-is_parametric {𝓁} : moq_handoff-giver-Giver-is_parametric-goal {𝓁}
+moq_handoff-giver-Giver-is_parametric = grind length-map
