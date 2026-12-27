@@ -6,7 +6,7 @@
 | [TypeScript and Python](#other-languages) get the same as Rust does from the codecs, the frame cache, the auth decisions and the media parsers | **Tested**, [in detail](#other-languages) |
 <!-- /proven -->
 
-[`rattle2-moq`](../ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go and Python get [the same crates from `snek ffi`](snek-ffi.md#a-library-of-several-crates), without that Rust:
+[`rattle2-moq`](../ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go, Python and [Kotlin](snek-ffi.md#kotlinjvm-and-android) get [the same crates from `snek ffi`](snek-ffi.md#a-library-of-several-crates), without that Rust:
 
 - [moq-lite's messages](../rattle/moq_wire/src/messages.rt) of `moq_wire`, as plain values. The tests of each language send `GROUP`, `PROBE`, `AUTH_ERROR` and datagrams, and none of the others yet
 - the frame [cache](../rattle/slab/README.md#slabs) of `slab`
@@ -52,23 +52,24 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 `read` and `write` take any message, so a page that reads one kind has the code of all. Before, `moq_wire` had only the four kinds that the tests send, and took 98,785 bytes at `opt-level = 3`, 36,588 gzipped.
 
-| With a payload of 1,200 bytes | Calls into the .wasm | Bytes in | Bytes out | Copies of the payload by Rust | Rust | Node | Python |
-|---|---|---|---|---|---|---|---|
-| Read a `GROUP` | 1 | 18 | 32 | | 9 ns | 0.1 µs | 0.3 µs |
-| Write one | 2 | 28 | 18 | | 34 ns | 0.3 µs | 0.3 µs |
-| Read a datagram | 2 | 1,217 | 1,233 | 1 | 24 ns | 1.0 µs | 0.5 µs |
-| Write one | 2 | 1,245 | 12 | 2 | 56 ns | 0.4 µs | 0.5 µs |
-| Put a frame in the cache | 1 | 1,216 | 4 | 1 | 27 ns | 0.1 µs | 0.2 µs |
-| Get one | 2 | 16 | 20 | 1 | 3 ns | 0.4 µs | 0.2 µs |
-| Find the sample of a fragment | 2 | 1,325 | 38 | 0 | 93 ns | 0.5 µs | 0.5 µs |
-| Find an Annex B unit | 2 | 1,216 | 17 | 0 | 28 ns | 0.2 µs | 0.3 µs |
-| Rescale a timestamp | 2 | 32 | 42 | | 9 ns | 0.2 µs | 0.2 µs |
-| Authorize a path | 5 | 80 | 28 | | 198 ns | 1.2 µs | 0.8 µs |
+| With a payload of 1,200 bytes | Calls into the .wasm | Bytes in | Bytes out | Copies of the payload by Rust | Rust | Node | Python | Kotlin/JVM direct JNI | Kotlin/ART direct JNI |
+|---|---|---|---|---|---|---|---|---|---|
+| Read a `GROUP` | 1 | 18 | 32 | | 9 ns | 0.1 µs | 0.3 µs | 0.623 µs | 0.895 µs |
+| Write one | 2 | 28 | 18 | | 34 ns | 0.3 µs | 0.3 µs | 0.910 µs | 1.190 µs |
+| Read a datagram | 2 | 1,217 | 1,233 | 1 | 24 ns | 1.0 µs | 0.5 µs | 0.690 µs | 1.263 µs |
+| Write one | 2 | 1,245 | 12 | 2 | 56 ns | 0.4 µs | 0.5 µs | 1.833 µs | 3.293 µs |
+| Put a frame in the cache | 1 | 1,216 | 4 | 1 | 27 ns | 0.1 µs | 0.2 µs | 0.179 µs | 0.470 µs |
+| Get one | 2 | 16 | 20 | 1 | 3 ns | 0.4 µs | 0.2 µs | 0.138 µs | 0.382 µs |
+| Find the sample of a fragment | 2 | 1,325 | 38 | 0 | 93 ns | 0.5 µs | 0.5 µs | 0.543 µs | 1.142 µs |
+| Find an Annex B unit | 2 | 1,216 | 17 | 0 | 28 ns | 0.2 µs | 0.3 µs | 0.505 µs | 0.850 µs |
+| Rescale a timestamp | 2 | 32 | 42 | | 9 ns | 0.2 µs | 0.2 µs | 0.110 µs | 0.325 µs |
+| Authorize a path | 5 | 80 | 28 | | 198 ns | 1.2 µs | 0.8 µs | 1.169 µs | 2.165 µs |
 
 - **The second call frees** the buffer that Rust returned.
 - **Python copies no payload itself**: Rust reads its `bytes` in place, and it gets a `memoryview` of Rust's buffer. `bytes(view)` is one more copy. JavaScript always copies in, and out only for a record or a `slice()`.
 - **Rust's copies** were counted in Python's library, and the .wasm has the same Rust. To write a datagram takes two, as rust2 first makes a `Message` that Rust owns. To get a frame takes one that Rust alone doesn't need, as rust2 returns no borrow.
 - **The times are rough**, from a shared host, where they varied by up to three times.
+- **Kotlin** uses direct JNI with reusable direct input buffers, checks the results and closes owned handles. The medians are from seven rounds of 50,000 operations with JNI checking enabled on a shared x86-64 Linux host. The ART run used the Android API 36 emulator with KVM. The Rust, Node and Python columns are earlier measurements of the same workloads.
 
 **What still stands in the way:**
 

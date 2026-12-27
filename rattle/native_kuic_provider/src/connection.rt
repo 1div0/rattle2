@@ -1,5 +1,7 @@
 //! Specialize the same connection as the Rust export. Keep the linear
 //! connection private so no caller can use a step that failed to draw.
+//! [`Connection::core_mut`] lends it for its streams and datagrams. Send
+//! only by [`Connection::transmit`], which looks for that failure.
 
 use crate::{Keeper, Session};
 use kio::clock::{Instant, Wall};
@@ -23,8 +25,8 @@ use std::slot::{self, Slot};
 
 ghost { from Rattle.core.specs.Unsafe.Slot use IsFull };
 
-type Level = LevelKeys<HidingKey, SealingKey, OpeningKey>;
-type Pair = PacketKeys<SealingKey, OpeningKey>;
+pub type Level = LevelKeys<HidingKey, SealingKey, OpeningKey>;
+pub type Pair = PacketKeys<SealingKey, OpeningKey>;
 
 fn level(keys: Keys) -> Level
     requires { keys.seal.sent ≡ [] }
@@ -35,13 +37,19 @@ fn level(keys: Keys) -> Level
 }
 
 /// The core retires its session on every exit, including invalid settings.
-struct Tls {
+pub struct Tls {
     session: Slot<Session>,
     active: bool,
     ghost full: { active ≡ true → IsFull session },
     side: Side,
     failed: bool,
     level: u8,
+}
+
+impl Tls {
+    fn protocol(&self) -> &[u8] {
+        if self.active { self.session.get().protocol() } else { &[] }
+    }
 }
 
 impl Drop for Tls {
@@ -63,6 +71,9 @@ impl NextKeys<SealingKey, OpeningKey> for Tls {
         Some(PacketKeys { seal: keys.seal, open: keys.open, limits: Limits { seals: keys.seals, failures: keys.failures } })
     }
 }
+
+/// TLS's alert `no_application_protocol`, as an error of QUIC's.
+pub const NO_PROTOCOL: u64 = 0x178;
 
 fn failure() -> TransportError {
     TransportError::new(Code::INTERNAL_ERROR, "native TLS provider failed")
@@ -89,6 +100,8 @@ impl Handshake<HidingKey, SealingKey, OpeningKey> for Tls {
         let session = self.session.get_mut();
         match session.read(level, bytes) {
             Ok(known) => Ok(known),
+            // RFC 9001, section 8.1.
+            Err(NO_PROTOCOL) => Err(TransportError::new(Code::from(VarInt::from_u32(NO_PROTOCOL as u32)), "no application protocol in common")),
             Err(code) => match VarInt::from_u64(code) {
                 Ok(code) => Err(TransportError::new(Code::from(code), "TLS rejected the flight")),
                 Err(_) => Err(failure()),
@@ -131,7 +144,7 @@ impl Handshake<HidingKey, SealingKey, OpeningKey> for Tls {
 }
 
 #[derive(Drop)]
-struct Entropy {
+pub struct Entropy {
     failed: bool,
 }
 
@@ -146,7 +159,7 @@ impl Random for Entropy {
 }
 
 #[derive(Drop)]
-struct Tickets {
+pub struct Tickets {
     ip: IpAddr,
     sealed: Vec<Vec<u8>>,
 }
@@ -158,7 +171,8 @@ impl Tokens for Tickets {
     }
 }
 
-type Core = kuic_conn::Connection<Control, HidingKey, SealingKey, OpeningKey, Tls, Entropy, Tickets, Controls>;
+/// What a connection steps. [`Connection::core_mut`] lends it.
+pub type Core = kuic_conn::Connection<Control, HidingKey, SealingKey, OpeningKey, Tls, Entropy, Tickets, Controls>;
 
 pub struct Connection {
     core: Core,
@@ -188,6 +202,17 @@ impl Connection {
 
     fn provider_ok(&self) -> bool {
         !self.core.random().failed && !self.core.session().failed
+    }
+
+    /// Lends what a protocol drives on this connection's streams and datagrams. None once the provider failed, and each call here still looks
+    /// for that before anything goes out.
+    pub fn core_mut(&mut self) -> Option<&mut Core> {
+        if self.provider_ok() { Some(&mut self.core) } else { None }
+    }
+
+    /// What ALPN agreed on, or nothing if there was none, or none yet. A server's is known by the time that it is connected.
+    pub fn protocol(&self) -> &[u8] {
+        self.core.session().protocol()
     }
 
     pub fn receive(&mut self, packet: &mut [u8], arrived: Arrived) -> bool {

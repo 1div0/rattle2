@@ -22,6 +22,10 @@ unsafe extern "Rust" {
     pub safe fn new_identity() -> Identity;
 
     #[total]
+    #[rust_name = "Identity::offer"]
+    pub safe fn offer(identity: &Identity, protocols: &[u8]) -> Identity;
+
+    #[total]
     #[rust_name = "Session::client"]
     pub safe fn client(identity: &Identity, params: &[u8]) -> Session;
 
@@ -48,6 +52,10 @@ unsafe extern "Rust" {
     #[total]
     #[rust_name = "Session::peer_params"]
     pub safe fn peer_params(session: &Session) -> &[u8];
+
+    #[total]
+    #[rust_name = "Session::protocol"]
+    pub safe fn protocol(session: &Session) -> &[u8];
 
     #[total]
     #[rust_name = "Session::read_hs"]

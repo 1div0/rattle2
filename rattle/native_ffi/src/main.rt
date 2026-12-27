@@ -1,14 +1,20 @@
 //! Runs a TLS handshake, and sends QUIC packets that its keys protect over the loopback interface, in one batch of runs
 //! that the kernel cuts up and joins again. It exits with 0, or with the number of the first check that fails.
+//!
+//! `native_ffi serve PROTOCOLS COUNT` instead serves MoQ on a port of 127.0.0.1 until so many clients are gone. See `serve.rt`.
 #![targets("x86_64-linux")]
 #![never_panics]
 
 mod provider;
 mod bridge;
+mod echo;
+mod moq;
+mod serve;
 
 use native_crypto::{Keys, handshake, new_identity};
 use native_crypto::packet::{open, seal};
 use native_udp::{Entry, Socket};
+use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 ghost { from Rattle.kuic_packet.specs use next };
@@ -130,12 +136,26 @@ fn exchange(ip: IpAddr, from: &mut Keys, to: &Keys, coalesces: bool) -> bool
     receive_all(&receiver, to)
 }
 
+#[total]
+fn word(word: Option<OsString>) -> Option<String> {
+    Some(word?.to_str()?.to_owned())
+}
+
 #[unconfined]
 fn main() -> u8 {
     let identity = new_identity();
+    let mut words = std::env::args_os();
+    words.next();
+    if let Some(first) = word(words.next()) {
+        let (Some(protocols), Some(count)) = (word(words.next()), word(words.next())) else { return 250 };
+        let Ok(count) = count.parse() else { return 250 };
+        return if first == "serve" { serve::run(&identity, &protocols, count) } else { 250 };
+    }
     if !provider::check(&identity) { return 7; }
     let status = bridge::check(&identity);
     if status != 0 { return status; }
+    let status = moq::check(&identity);
+    if status != 0 { return status.saturating_add(100); }
     let Some((mut client, mut server)) = handshake(&identity, b"from the client", b"from the server") else { return 1 };
     // Each exchange numbers its packets from 0, so it takes a key that sealed nothing.
     let Some((mut client_v6, mut server_v6)) = handshake(&identity, b"from the client", b"from the server") else { return 1 };

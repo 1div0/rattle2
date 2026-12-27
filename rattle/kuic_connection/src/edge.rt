@@ -9,7 +9,8 @@
 //!
 //! What "waits" returns nothing yet, and has `next_wake` name it once it may have something. A name comes once for each time that it waits.
 
-use crate::convert::{self, Conn};
+use crate::convert;
+pub use crate::convert::{Conn, event, lost};
 use crate::types::{Address, Arrived, Change, Config, Congestion, Fail, Id, Invalid, Lease, Limits, Lost, Mark, Open, Path, PathFail, PathFrames, PathState, Preferred, Progress, Report, Says, Start, Stats, Toys, Transmit};
 use crate::types::{AddressDiscovery, End, Event, Ip, Wake};
 use kio::clock::Instant;
@@ -268,6 +269,11 @@ impl Connection {
         if self.is_open { Some(self.slot.get_mut()) } else { None }
     }
 
+    /// What this holds, for another crate that drives it, until it is dropped. Rust can't call this.
+    pub fn core_mut(&mut self) -> Option<&mut Conn> {
+        self.it_mut()
+    }
+
     // ---- The endpoint's side
 
     /// Takes a datagram that came to one of our IDs, and decrypts it in place. Drop one before that is longer than we said that we take.
@@ -323,11 +329,7 @@ impl Connection {
     /// Gives a path the IDs of ours that [`Event::NeedIds`] asked for, of which there were `asked`.
     pub fn add_ids(&mut self, path: u32, asked: u32, ids: Vec<Id>, now: u64) -> Result<(), Invalid> {
         let Some(it) = self.it_mut() else { return Ok(()) };
-        let mut own = Vec::new();
-        for given in &ids {
-            let id = convert::cid(&given.id)?;
-            own.push(IssuedCid { path: PathId(path), sequence: given.number, id, reset_token: ResetToken(given.reset_token) });
-        }
+        let own = issued(path, &ids)?;
         it.on_new_ids(PathId(path), asked, &own, Instant::from_nanos(now));
         Ok(())
     }
@@ -790,6 +792,16 @@ pub fn arrival(arrived: Arrived) -> packets_in::Arrived {
         at: Instant::from_nanos(arrived.at),
         stamp: convert::instant(arrived.stamp),
     }
+}
+
+/// The IDs as the connection takes them.
+pub fn issued(path: u32, ids: &[Id]) -> Result<Vec<IssuedCid>, Invalid> {
+    let mut own = Vec::new();
+    for given in ids {
+        let id = convert::cid(&given.id)?;
+        own.push(IssuedCid { path: PathId(path), sequence: given.number, id, reset_token: ResetToken(given.reset_token) });
+    }
+    Ok(own)
 }
 
 pub fn remote_ip(address: Address) -> std::net::IpAddr {

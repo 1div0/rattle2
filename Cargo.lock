@@ -561,14 +561,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kongest"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "kuic_base"
 version = "0.0.0"
 dependencies = [
@@ -909,6 +901,15 @@ version = "0.0.0"
 dependencies = [
  "mir2rs",
  "record",
+]
+
+[[package]]
+name = "moq_quic_checks"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+ "stand-ins",
 ]
 
 [[package]]

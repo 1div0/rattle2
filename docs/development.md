@@ -18,6 +18,9 @@ just wait                       # prove rattle/wait, and run it
 just hls                        # prove rattle/hls, and run it
 just ffi-measure                # measure what TypeScript and Python cost: the .wasm's size, calls, copies and times
 just ffi-bench                  # time the same calls from Rust
+just snek-ffi-kotlin            # test direct JNI on HotSpot
+just snek-ffi-kotlin-android    # run the same tests on the API 36 emulator with KVM
+just snek-ffi-kotlin-measure    # time the rust2 workloads and Kotlin on HotSpot, or pass android for ART
 just snek-ffi-python            # test the Python that `snek ffi` writes, or name some crates and tests
 just snek-ffi-python-measure    # time the same calls through that and through rust2's Python, and count copies
 just snek-ffi-javascript        # test what `snek ffi` writes for Node, Bun, Deno and React Native, or name one part: replay, misuse, consumer
@@ -28,6 +31,7 @@ just fanout                     # prove rattle/fanout, and run it
 just native-ffi                 # prove rattle/native_ffi, given its axioms, and run it
 just native-ffi-bench bench     # time calls between Rattle and foreign code beside Rust alone, or count instructions (sim)
 just lockdown                   # prove rattle/lockdown, and let Linux refuse what its probe tries after it
+just native-moq                 # prove rattle/native_ffi, and have moq's own client talk to its image
 just native-relay               # prove rattle/native_relay, compile it at -O3, and test it over loopback
 just native-relay-bench         # compare its instructions and time for each frame with the same cores through mir2rs and rustc
 just cancellation-sim           # prove rattle/cancellation, compare its two receivers, and count the instructions of each
@@ -36,7 +40,7 @@ just relay-process              # count a real moq-relay's instructions for each
 just snek-bench                 # time what snek's kernel in Rattle decides of 500 crates
 just thread-costs               # count what it costs to wake, to reply, to share and to keep something for each thread
 just worker-measure heap 2048   # print what an engine per worker and moq's shared track hold, or how old messages get (latency 50 1 2048)
-just kongest                    # prove rattle/kongest, and compare it with moq's
+just stand-ins                  # regenerate and test the kio and rand_pcg stand-ins
 just flate-native               # count the DEFLATE codec's instructions and cycles through mir2rs and as Rattle compiles it at -O3
 just drift                      # list what changed in moq and kodecs since we ported it, or since we ported some crates
 just mir                        # prove what we ship as Rust again, keep its MIR, and rewrite the MIR's hashes and the answers (or name a crate, to do that for it and for each program on it whose MIR is older: just mir kio. `--upload` uploads it too)
@@ -55,7 +59,6 @@ just route-algebra              # translate the rule and cases of kixel-net's Ag
 just mux-tests                  # run moq-mux's own jitter tests with the port beside the real buffer
 just webrtc-lockstep            # run moq-webrtc's own tests with the port beside it, handshakes included
 just hls-export-tests           # run moq-hls's own tests and random broadcasts with the port beside each rendition
-just moq lockstep debug         # run moq's own tests on the translated kongest, or compare its instructions (just moq count kuic)
 just comb release               # test the comb filter inside kodecs-opus (debug, release or asan), or time it (sim or bench)
 just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
 just js moq_auth moq_route      # compile one web package in .tmp/js

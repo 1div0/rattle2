@@ -89,9 +89,9 @@ impl Fixture {
         let digest = "0".repeat(64);
         format!(
             "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\ncompiler = \"{digest}\"\n\
-             stdlib = {{ release = \"r\", sha256 = \"{digest}\" }}\n[upstream.moq]\nurl = \"{}\"\n[upstream.moq.pins]\n{}",
+             stdlib = {{ release = \"r\", sha256 = \"{digest}\" }}\n[upstream.moq]\nurl = {}\n[upstream.moq.pins]\n{}",
             "0".repeat(40),
-            self.upstream().display(),
+            crate::repo::toml_basic_string(self.upstream().to_str().unwrap()),
             pins.collect::<String>()
         )
     }

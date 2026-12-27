@@ -1,0 +1,56 @@
+//! Which protocol a connection speaks, by the name that TLS agreed on.
+
+use moq_coding::{Version, Versions, lite};
+
+/// The only version that a `moq_session` speaks.
+pub const SPOKEN: Version = Version::Lite(lite::Version::Lite07);
+
+/// The most bytes of a peer's name that a reason repeats.
+const NAME_MAX: usize = 32;
+
+/// What an ALPN asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// The version that we speak, from the first byte.
+    Direct,
+    /// A SETUP on the client's first stream picks the version, as it does without any ALPN.
+    Negotiate,
+    /// A version of MoQ that we know of, but don't speak.
+    Unsupported(Version),
+    /// No version of MoQ.
+    Unknown,
+}
+
+/// The versions that we offer in a SETUP, or take from one.
+pub fn supported() -> Versions {
+    Versions::new([SPOKEN].to_vec())
+}
+
+/// `None` stands for a handshake that agreed on no name.
+pub fn choose(alpn: Option<&[u8]>) -> Choice {
+    let Some(name) = alpn else { return Choice::Negotiate };
+    if name == b"moql" {
+        return Choice::Negotiate;
+    }
+    let Ok(name) = str::from_utf8(name) else { return Choice::Unknown };
+    match Version::pinned(name) {
+        Some(it) if it == SPOKEN => Choice::Direct,
+        Some(it) => Choice::Unsupported(it),
+        None => Choice::Unknown,
+    }
+}
+
+/// What the peer reads when we refuse its version, in ASCII.
+pub fn refusal(choice: Choice, alpn: Option<&[u8]>) -> Vec<u8> {
+    let mut reason = b"unsupported MoQ version: ".to_vec();
+    match (choice, alpn) {
+        (Choice::Unsupported(it), _) => reason.extend_from_slice(it.as_str().as_bytes()),
+        (_, Some(name)) => {
+            'name: for byte in name.iter().take(NAME_MAX) {
+                reason.push(if byte.is_ascii_graphic() { *byte } else { b'?' });
+            }
+        }
+        (_, None) => reason.extend_from_slice(b"none in common"),
+    }
+    reason
+}

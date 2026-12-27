@@ -1,0 +1,664 @@
+//! What moves a session's bytes over a connection, and tells the session what became of its streams.
+//!
+//! [`Driver::next`] does one thing at a time. After anything that came in, and after any call of the session, ask it until it says
+//! [`Step::Idle`]. Then have the connection transmit, and come back at [`Driver::due`] or at the connection's own timeout.
+//!
+//! Every byte is where the connection or the session has it. A stream's bytes are lent from one to the other, and none of the peer's
+//! stays here.
+
+use crate::hello::{Fault, Hello, Told};
+use crate::links::{Link, Links};
+use crate::version::{Choice, choose, refusal};
+use kio::clock::Instant;
+use kongest::Controller;
+use kuic_conn::Connection;
+use kuic_fields::{Dir, StreamId};
+use kuic_frames_out::Tokens;
+use kuic_handshake::Session;
+use kuic_keys::OpenKey;
+use kuic_life::Lost;
+use kuic_numbers::Random;
+use kuic_packet::{HeaderKey, PacketKey};
+use kuic_resend::Retransmits;
+use kuic_route::moves::Controllers;
+use kuic_stream_state::StreamsState;
+use kuic_varint::varint::VarInt;
+use moq_coding::{SessionError, StreamError};
+use moq_session::edge::{Endpoint, Event, Sending};
+use qmux_half::End as Ended;
+use qmux_order::Wake;
+use qmux_streams::{ReadFail, Written};
+use session_edge::Stream;
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+/// How long both sides have to agree on a version, in milliseconds. `moq-net` waits as long.
+pub const PATIENCE: u64 = 30_000;
+
+/// In nanoseconds.
+const MILLISECOND: u64 = 1_000_000;
+
+/// The priority of answers to the peer, as the session gives its own requests. Groups with less could keep them waiting forever.
+const ANSWER: i64 = i64::MAX;
+
+/// Half of the orders that a priority has room for.
+const ORDERS: i64 = 1 << 55;
+
+/// What one call did, or what the caller has to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The handshake completed. Say with [`Driver::start`] which protocol it agreed on. This comes until then.
+    Connected,
+    /// The session tells the application something. It is none of the transport's events.
+    Tell(Event),
+    /// The connection is over, which this says once. What the session still tells of its subscriptions comes after it.
+    Over(End),
+    /// Something was done. Ask again.
+    Busy,
+    /// Nothing is left until something comes in.
+    Idle,
+}
+
+/// Why a connection is over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// We closed it with this code of the session, and the peer was told the reason.
+    Closed(u32),
+    /// The peer closed it, or it broke. The connection says why.
+    Lost,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// For the handshake.
+    Waiting,
+    /// On a version.
+    Agreeing,
+    Running,
+    Over,
+}
+
+/// What a step leaves to a caller that has the whole connection.
+enum Act {
+    Did(Step),
+    /// Send the session's datagram.
+    Datagram(i64),
+    Idle,
+}
+
+#[derive(Drop)]
+pub struct Driver {
+    is_client: bool,
+    phase: Phase,
+    hello: Option<Hello>,
+    links: Links,
+    /// The transport may have a stream of the peer's, or let us open one. The first is about those with one direction.
+    accepts: [bool; 2],
+    opens: [bool; 2],
+    /// A stream that the peer opened while the session has no room for it. It keeps its place before those that came later.
+    held: [Option<StreamId>; 2],
+    /// The transport may have a datagram, and the session one to send.
+    hears: bool,
+    sends: bool,
+    /// The largest datagram that the session knows of.
+    datagram_max: usize,
+    /// The connection may have changed since the last look at it.
+    is_fresh: bool,
+    /// The session's time starts here.
+    epoch: Instant,
+    now: Instant,
+    /// When a peer that didn't agree on a version yet is given up, in the session's time.
+    patience: Option<u64>,
+    /// With which code and reason the connection has to be closed.
+    closing: Option<(u32, Vec<u8>)>,
+    /// The session is done. Keep its open streams until CONNECTION_CLOSE, while finished streams drain.
+    draining: Option<BTreeSet<u64>>,
+}
+
+/// The connection sends higher ones first. So does the session, first by priority, then by order.
+fn urgency(priority: i8, order: i64) -> i64 {
+    ((priority as i64) * (2 * ORDERS) + (order.clamp(-ORDERS, ORDERS - 1) + ORDERS)).min(ANSWER - 1)
+}
+
+/// A code of the peer's, which QUIC has more of than MoQ. One beyond those of MoQ is the last of them, which means nothing in it.
+fn code(it: VarInt) -> u32 {
+    u32::try_from(it.into_inner()).unwrap_or(u32::MAX)
+}
+
+/// Whether an event is for the application, and not for the transport.
+fn is_told(event: Event) -> bool {
+    !matches!(
+        event,
+        Event::Open { .. } | Event::Priority { .. } | Event::Write(_) | Event::Finish(_) | Event::Reset(_, _) | Event::Stop(_, _) | Event::Read(_)
+            | Event::Datagrams | Event::Close(_) | Event::Busy | Event::Idle
+    )
+}
+
+fn dir(is_bidi: bool) -> Dir {
+    if is_bidi { Dir::Bi } else { Dir::Uni }
+}
+
+fn kind(is_bidi: bool) -> usize
+    ensures { result < 2 }
+{
+    if is_bidi { 1 } else { 0 }
+}
+
+impl Driver {
+    /// For a connection that was just made, of which this side is the client or the server. The session is the same side of it.
+    pub fn new(is_client: bool, now: Instant) -> Driver {
+        Driver {
+            is_client,
+            phase: Phase::Waiting,
+            hello: None,
+            links: Links::new(),
+            accepts: [true, true],
+            opens: [false, false],
+            held: [None, None],
+            hears: true,
+            sends: false,
+            datagram_max: 0,
+            is_fresh: true,
+            epoch: now,
+            now,
+            patience: None,
+            closing: None,
+            draining: None,
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.phase == Phase::Running
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.phase == Phase::Over
+    }
+
+    /// How many streams of the session this knows. The rest of a stream's state is in the connection.
+    pub fn links(&self) -> usize
+        ensures { result ≤ 256 }
+    {
+        self.links.len()
+    }
+
+    /// The protocol that TLS agreed on, or `None` if it agreed on none. A version that we don't speak closes the connection, with its
+    /// name in the reason.
+    pub fn start(&mut self, alpn: Option<&[u8]>) {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+        match choose(alpn) {
+            Choice::Direct => self.go(),
+            Choice::Negotiate => {
+                self.phase = Phase::Agreeing;
+                self.hello = Some(Hello::new(self.is_client));
+                self.patience = Some(self.millis().saturating_add(PATIENCE));
+            }
+            choice => self.closing = Some((SessionError::Version.to_code(), refusal(choice, alpn))),
+        }
+    }
+
+    /// Both sides speak the session's version from here on.
+    fn go(&mut self) {
+        self.phase = Phase::Running;
+        self.patience = None;
+        // The session has yet to hear how large a datagram may be.
+        self.is_fresh = true;
+    }
+
+    /// Closes the connection with a code of the session, at any time.
+    pub fn abort(&mut self, code: u32) {
+        self.draining = None;
+        if self.closing.is_none() {
+            let mut reason = String::new();
+            // A String takes all that is written.
+            let _ = write!(reason, "{}", SessionError::from_code(code));
+            self.closing = Some((code, reason.into_bytes()));
+        }
+    }
+
+    // ---- Time
+
+    fn millis(&self) -> u64 {
+        self.now.to_nanos().saturating_sub(self.epoch.to_nanos()) / MILLISECOND
+    }
+
+    /// Says what time it is, before what comes in then.
+    pub fn advance(&mut self, session: &mut Endpoint, now: Instant) {
+        if now <= self.now {
+            return;
+        }
+        self.now = now;
+        let millis = self.millis();
+        session.advance(millis);
+        if let Some(patience) = self.patience {
+            if patience <= millis {
+                self.patience = None;
+                self.abort(SessionError::Timeout.to_code());
+            }
+        }
+    }
+
+    /// When `advance` has something to do.
+    pub fn due(&self, session: &Endpoint) -> Option<Instant> {
+        let due = if self.draining.is_some() {
+            session.finish_by().unwrap_or(self.millis())
+        } else {
+            session.due().min(self.patience.unwrap_or(u64::MAX))
+        };
+        if due == u64::MAX {
+            return None;
+        }
+        Some(Instant::from_nanos(self.epoch.to_nanos().saturating_add(due.saturating_mul(MILLISECOND))))
+    }
+
+    // ---- What is next
+
+    /// Does the next thing.
+    pub fn next<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop, N: Session<H, S, O> + Drop, R: Random + Drop, T: Tokens + Drop, F: Controllers<C> + Drop>(
+        &mut self, conn: &mut Connection<C, H, S, O, N, R, T, F>, session: &mut Endpoint,
+    ) -> Step {
+        if let Some(keep) = &self.draining {
+            if self.millis() < session.finish_by().unwrap_or(0) {
+                let (streams, pending) = conn.streams_mut();
+                match streams.poll_quiesce(VarInt::from_u32(StreamError::Cancel.to_code()), keep, pending) {
+                    // Yield to the caller so it can transmit and receive acknowledgments.
+                    Ok(false) => return Step::Idle,
+                    Err(_) => return self.end(session, End::Lost, SessionError::Cancel.to_code()),
+                    Ok(true) => {}
+                }
+            }
+            self.abort(SessionError::Cancel.to_code());
+        }
+        if let Some((code, reason)) = self.closing.take() {
+            if self.phase == Phase::Over {
+                return Step::Busy;
+            }
+            conn.close(self.now, VarInt::from_u32(code), reason);
+            return self.end(session, End::Closed(code), code);
+        }
+        if self.is_fresh {
+            self.is_fresh = false;
+            if self.phase == Phase::Waiting && conn.is_connected() {
+                return Step::Connected;
+            }
+            if self.phase == Phase::Running {
+                let most = conn.max_datagram().unwrap_or(0);
+                if most != self.datagram_max {
+                    self.datagram_max = most;
+                    session.set_datagram_max(most);
+                }
+            }
+        }
+        let (streams, pending) = conn.streams_mut();
+        match self.step(streams, pending, session) {
+            Act::Did(step) => step,
+            Act::Datagram(priority) => {
+                // The one copy of it. The connection keeps it until it goes, or drops it for newer ones.
+                conn.send_datagram(session.datagram().to_vec(), None, priority);
+                Step::Busy
+            }
+            Act::Idle => {
+                if self.phase != Phase::Over {
+                    if let Some(lost) = conn.lost() {
+                        let code = match lost {
+                            Lost::ApplicationClosed { code: it, .. } => code(*it),
+                            _ => SessionError::Cancel.to_code(),
+                        };
+                        return self.end(session, End::Lost, code);
+                    }
+                }
+                self.is_fresh = true;
+                Step::Idle
+            }
+        }
+    }
+
+    /// Does the next thing after the connection was lost in a way that it can't tell, as when nothing can be encrypted any more. It ends with
+    /// [`Step::Idle`] too.
+    pub fn next_without(&mut self, session: &mut Endpoint) -> Step {
+        if self.phase != Phase::Over {
+            self.closing = None;
+            return self.end(session, End::Lost, SessionError::Cancel.to_code());
+        }
+        match session.next() {
+            Event::Idle => Step::Idle,
+            event if is_told(event) => Step::Tell(event),
+            _ => Step::Busy,
+        }
+    }
+
+    /// Forgets the connection's streams, and has the session tell whoever waits for something of the peer.
+    fn end(&mut self, session: &mut Endpoint, end: End, code: u32) -> Step {
+        self.phase = Phase::Over;
+        self.draining = None;
+        self.hello = None;
+        self.links.clear();
+        self.held = [None, None];
+        self.patience = None;
+        self.sends = false;
+        session.abort_session(code);
+        Step::Over(end)
+    }
+
+    fn fault(&mut self) {
+        self.abort(SessionError::Internal.to_code());
+    }
+
+    fn step(&mut self, streams: &mut StreamsState, pending: &mut Retransmits, session: &mut Endpoint) -> Act {
+        if self.sends {
+            return match session.next_datagram() {
+                Sending::Ready { priority } => Act::Datagram(urgency(priority, 0)),
+                Sending::Busy => Act::Did(Step::Busy),
+                Sending::Idle => {
+                    self.sends = false;
+                    Act::Did(Step::Busy)
+                }
+            };
+        }
+        if self.phase == Phase::Running || self.phase == Phase::Over {
+            let event = session.next();
+            if event != Event::Idle {
+                if let Event::Close(code) = event {
+                    if self.phase == Phase::Running && code == SessionError::Cancel.to_code() && session.finish_by().is_some() {
+                        self.draining = Some(self.links.keep());
+                        return Act::Did(Step::Busy);
+                    }
+                }
+                self.retry_held();
+                return Act::Did(self.heed(event, streams, pending));
+            }
+        }
+        if self.phase == Phase::Over {
+            return Act::Idle;
+        }
+        if self.hear(streams, pending, session) { Act::Did(Step::Busy) } else { Act::Idle }
+    }
+
+    // ---- What the session wants
+
+    fn heed(&mut self, event: Event, streams: &mut StreamsState, pending: &mut Retransmits) -> Step {
+        match event {
+            Event::Open { stream, is_bidi, priority, order } => {
+                if self.phase == Phase::Running {
+                    if !self.links.insert(stream, is_bidi, urgency(priority, order)) {
+                        self.fault();
+                    }
+                    self.opens[kind(is_bidi)] = true;
+                }
+            }
+            Event::Priority { stream, priority, order } => {
+                let priority = urgency(priority, order);
+                self.links.set_priority(stream, priority);
+                if let Some(Link { id: Some(id), .. }) = self.links.get(stream) {
+                    // One that ended has none.
+                    let _ = streams.set_priority(id, priority);
+                }
+            }
+            Event::Write(stream) => self.links.wants_write(stream, true),
+            Event::Finish(stream) => {
+                match self.links.get(stream) {
+                    Some(Link { id: Some(id), .. }) => {
+                        // If the peer stopped it, there is nothing to finish.
+                        let _ = streams.finish(id, pending);
+                    }
+                    // It has bytes to write first, so it isn't done yet.
+                    Some(_) => self.fault(),
+                    None => {}
+                }
+                self.close(stream, true, streams);
+            }
+            Event::Reset(stream, code) => {
+                if let Some(Link { id: Some(id), .. }) = self.links.get(stream) {
+                    let _ = streams.reset(id, 0, VarInt::from_u32(code), pending);
+                }
+                self.close(stream, true, streams);
+            }
+            Event::Stop(stream, code) => {
+                if let Some(Link { id: Some(id), .. }) = self.links.get(stream) {
+                    // The peer may have ended it already.
+                    let _ = streams.stop(id, VarInt::from_u32(code), pending);
+                }
+                self.close(stream, false, streams);
+            }
+            Event::Read(stream) => self.links.wants_read(stream, true),
+            Event::Datagrams => self.sends = self.phase == Phase::Running,
+            Event::Close(code) => self.abort(code),
+            Event::Busy | Event::Idle => {}
+            event => return Step::Tell(event),
+        }
+        Step::Busy
+    }
+
+    /// One half of a stream is over.
+    fn close(&mut self, stream: Stream, is_ours: bool, streams: &mut StreamsState) {
+        let Some(link) = self.links.close(stream, is_ours) else { return };
+        if let Some(id) = link.id {
+            if link.is_bidi || !link.is_theirs {
+                // It still delivers what was written.
+                streams.release(id);
+            }
+        }
+        self.retry_held();
+    }
+
+    // The session can free a slot after FIN when its reader makes room.
+    fn retry_held(&mut self) {
+        self.accepts = [self.accepts[0] || self.held[0].is_some(), self.accepts[1] || self.held[1].is_some()];
+    }
+
+    // ---- What the connection has
+
+    /// Does one thing for the connection. False if nothing is left.
+    fn hear(&mut self, streams: &mut StreamsState, pending: &mut Retransmits, session: &mut Endpoint) -> bool {
+        if let Some(wake) = streams.waits.next_wake() {
+            self.wake(wake, streams, session);
+            return true;
+        }
+        if self.agree(streams, pending) {
+            return true;
+        }
+        if self.phase != Phase::Running {
+            return false;
+        }
+        'kinds: for is_bidi in [true, false] {
+            if self.opens[kind(is_bidi)] {
+                self.open(is_bidi, streams, pending, session);
+                return true;
+            }
+            if self.accepts[kind(is_bidi)] {
+                self.accept(is_bidi, streams, session);
+                return true;
+            }
+        }
+        if let Some(link) = self.links.next_busy() {
+            self.work(link, streams, pending, session);
+            return true;
+        }
+        // The session drops datagrams of a subscription that is over, so they come after the bytes, and before the ends.
+        if self.hears {
+            match streams.receive_datagram() {
+                Ok(Some(bytes)) => session.recv_datagram(&bytes),
+                _ => self.hears = false,
+            }
+            return true;
+        }
+        if let Some(link) = self.links.next_ending() {
+            session.fin(link.stream);
+            self.close(link.stream, false, streams);
+            return true;
+        }
+        false
+    }
+
+    fn wake(&mut self, wake: Wake, streams: &mut StreamsState, session: &mut Endpoint) {
+        match wake {
+            Wake::Read(id) => {
+                if let Some(link) = self.links.find(id) {
+                    self.links.wants_read(link.stream, true);
+                }
+            }
+            Wake::Write(id) => {
+                if let Some(link) = self.links.find(id) {
+                    self.links.wants_write(link.stream, true);
+                }
+            }
+            Wake::End(id) => {
+                if let Some(link) = self.links.find(id) {
+                    self.heed_stop(link, streams, session);
+                }
+            }
+            Wake::Accept(is_uni) => self.accepts[kind(!is_uni)] = true,
+            Wake::Open(is_uni) => self.opens[kind(!is_uni)] = true,
+            Wake::Datagram => self.hears = true,
+            // The caller transmits after this anyway, and asks the connection for the rest.
+            Wake::Acked(_) | Wake::Stale | Wake::Transmit | Wake::Ended | Wake::Connected | Wake::Closed => {}
+        }
+    }
+
+    /// Goes on with the SETUP that picks a version.
+    fn agree(&mut self, streams: &mut StreamsState, pending: &mut Retransmits) -> bool {
+        let Some(hello) = &mut self.hello else { return false };
+        if hello.is_over() {
+            self.hello = None;
+            return true;
+        }
+        match hello.poll(streams, pending) {
+            Told::Busy => {}
+            Told::Wait => return false,
+            Told::Agreed => self.go(),
+            Told::Failed(fault) => {
+                self.hello = None;
+                match fault {
+                    Fault::Version => self.closing = Some((SessionError::Version.to_code(), refusal(Choice::Unknown, None))),
+                    Fault::Malformed | Fault::Cut => self.abort(SessionError::ProtocolViolation.to_code()),
+                    Fault::Internal => self.fault(),
+                }
+            }
+        }
+        true
+    }
+
+    /// Opens the most urgent stream that waits for it, if the peer lets us.
+    fn open(&mut self, is_bidi: bool, streams: &mut StreamsState, pending: &mut Retransmits, session: &mut Endpoint) {
+        let Some(link) = self.links.next_waiting(is_bidi) else {
+            self.opens[kind(is_bidi)] = false;
+            return;
+        };
+        match streams.open(dir(is_bidi), None, link.priority, pending) {
+            Ok(Some(id)) => self.join(link.stream, id, streams, session),
+            // `Wake::Open` says when to try again.
+            _ => self.opens[kind(is_bidi)] = false,
+        }
+    }
+
+    /// Hands the session a stream of the peer's, if it has room for it.
+    fn accept(&mut self, is_bidi: bool, streams: &mut StreamsState, session: &mut Endpoint) {
+        let id = match self.held[kind(is_bidi)].take() {
+            Some(id) => id,
+            None => match streams.accept(dir(is_bidi)) {
+                Ok(Some(id)) => id,
+                _ => {
+                    self.accepts[kind(is_bidi)] = false;
+                    return;
+                }
+            },
+        };
+        let Some(stream) = session.accept(is_bidi) else {
+            self.held[kind(is_bidi)] = Some(id);
+            self.accepts[kind(is_bidi)] = false;
+            return;
+        };
+        let priority = ANSWER;
+        if !self.links.insert_theirs(stream, is_bidi, priority) {
+            self.fault();
+            return;
+        }
+        if is_bidi {
+            // One that the peer stopped already has none.
+            let _ = streams.set_priority(id, priority);
+        }
+        self.join(stream, id, streams, session);
+    }
+
+    fn join(&mut self, stream: Stream, id: StreamId, streams: &mut StreamsState, session: &mut Endpoint) {
+        if !self.links.open(stream, id) {
+            self.fault();
+            return;
+        }
+        if let Some(link) = self.links.get(stream) {
+            self.heed_stop(link, streams, session);
+        }
+    }
+
+    /// Tells the session if the peer reads no more of a stream. Otherwise [`Wake::End`] says when to look again.
+    fn heed_stop(&mut self, link: Link, streams: &mut StreamsState, session: &mut Endpoint) {
+        let Some(id) = link.id else { return };
+        if link.sends && let Ok(Some(Ended::Stopped(it))) = streams.ended(id) {
+            session.stopped(link.stream, code(it));
+        }
+    }
+
+    /// Writes a part of what a stream has to say, and reads a part of what the peer said.
+    fn work(&mut self, link: Link, streams: &mut StreamsState, pending: &mut Retransmits, session: &mut Endpoint) {
+        let Some(id) = link.id else { return };
+        let stream = link.stream;
+        if link.may_write {
+            let bytes = session.bytes(stream);
+            let count = if bytes.is_empty() {
+                Some(0)
+            } else {
+                match streams.write(id, bytes, pending) {
+                    Ok(Written::Bytes(count)) => Some(count),
+                    // `Wake::Write` says when there is room, and `Wake::End` if the peer stopped it.
+                    _ => None,
+                }
+            };
+            if let Some(count) = count {
+                session.wrote(stream, count);
+            }
+            self.links.wants_write(stream, matches!(count, Some(1..)));
+        }
+        if link.may_read {
+            self.read(stream, id, streams, pending, session);
+        }
+    }
+
+    fn read(&mut self, stream: Stream, id: StreamId, streams: &mut StreamsState, pending: &mut Retransmits, session: &mut Endpoint) {
+        let lease = match streams.lease(id, 1, pending) {
+            Ok(Some(lease)) => lease,
+            Ok(None) | Err(ReadFail::ConnectionLost) => {
+                self.links.wants_read(stream, false);
+                return;
+            }
+            Err(ReadFail::Reset(it)) | Err(ReadFail::Truncated(it)) => {
+                session.reset(stream, code(it));
+                self.close(stream, false, streams);
+                return;
+            }
+            Err(ReadFail::Evicted) => {
+                // The connection dropped its bytes to make room for others.
+                let code = StreamError::Evicted.to_code();
+                let _ = streams.stop(id, VarInt::from_u32(code), pending);
+                session.reset(stream, code);
+                self.close(stream, false, streams);
+                return;
+            }
+            Err(ReadFail::TooLarge) | Err(ReadFail::Closed) => {
+                self.fault();
+                return;
+            }
+        };
+        let taken = if lease.len == 0 { 0 } else { session.recv(stream, streams.leased(id)).min(lease.len) };
+        streams.give_back(id, taken, None, pending);
+        if taken < lease.len {
+            // The session says when it has room for the rest.
+            self.links.wants_read(stream, false);
+        } else if lease.fin {
+            self.links.end(stream);
+        } else {
+            self.links.wants_read(stream, true);
+        }
+    }
+}

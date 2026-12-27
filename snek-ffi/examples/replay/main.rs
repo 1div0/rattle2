@@ -13,6 +13,7 @@ mod by_language;
 mod c;
 mod cpp;
 mod go;
+mod kotlin;
 mod python;
 mod swift;
 mod walk;
@@ -144,13 +145,14 @@ fn write() -> Result<(), Error> {
     let mut words = std::env::args().skip(1);
     let mut words = words.by_ref().peekable();
     let is_outline = words.next_if(|it| it == "--outline").is_some();
-    let usage = "replay [--outline] c|cpp FOLDER, replay swift|python|python-names FOLDER, or replay go FOLDER OUT";
+    let usage = "replay [--outline] c|cpp FOLDER, replay swift|python|kotlin|python-names FOLDER, or replay go FOLDER OUT";
     let language = words.next().ok_or(usage)?;
     let folder = PathBuf::from(words.next().ok_or(usage)?);
     let is_boundary = folder.ends_with("boundary");
-    let caller = match language.starts_with("python") {
-        true => Caller::Python,
-        false => Caller::C,
+    let caller = match language.as_str() {
+        "python" | "python-names" => Caller::Python,
+        "kotlin" => Caller::Kotlin,
+        _ => Caller::C,
     };
     let library = snek_ffi::read(&folder, caller)?;
     if is_outline {
@@ -204,6 +206,7 @@ fn write() -> Result<(), Error> {
             let api = snek_ffi::collect::with_parts(&library.api)?;
             python::program(&library.name, &api, refused, &calls, &answered, is_named)?
         }
+        "kotlin" => kotlin::program(&abi()?, &calls, &answered, &cases)?,
         _ => return Err(usage.into()),
     };
     print!("{program}");

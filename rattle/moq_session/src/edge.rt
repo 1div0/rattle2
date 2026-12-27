@@ -476,6 +476,8 @@ pub(crate) struct Both {
 /// One end of a connection. After any call, ask `next` until it says [`Event::Idle`].
 pub struct Endpoint {
     slot: Slot<Both>,
+    // Keep the original limit after the session hands its last bytes to the transport.
+    finish_by: Option<u64>,
     /// Until it is dropped.
     is_open: bool,
     /// The readers' wakers that came out.
@@ -552,7 +554,7 @@ impl Endpoint {
         let session = Session::new(&mut engine, &node, Instant::ZERO, 1, options);
         let datagrams = Datagrams::new(KEPT, DATAGRAM_SLAB, DATAGRAM_SLABS);
         let [slot] = slot::from_array([Both { session, engine, datagrams, node, most: Most { tracks: origin.tracks, bytes: origin.names }, coders: Coders::new() }]);
-        Endpoint { slot, is_open: true, woken: Vec::new(), last: None }
+        Endpoint { slot, finish_by: None, is_open: true, woken: Vec::new(), last: None }
     }
 
     pub(crate) fn it(&self) -> Option<&Both> {
@@ -1180,12 +1182,20 @@ impl Endpoint {
     /// Asks the peer to go to `uri`, or to connect again if that is empty, and closes the connection after so many
     /// milliseconds at the latest. False if that can't be said.
     pub fn goaway(&mut self, uri: &str, millis: Option<u64>) -> bool {
+        let finishing = self.finish_by.is_some();
         let Some(it) = self.it_mut() else { return false };
         let time = match millis {
             Some(it) => Some(Duration::from_millis(it)),
             None => None,
         };
-        it.session.goaway(&mut it.engine, uri, time)
+        if !it.session.goaway(&mut it.engine, uri, time) {
+            return false;
+        }
+        if finishing {
+            // Leave keeps the earlier deadline. A zero timeout ends it now.
+            self.finish_by = it.session.leave.due().map(|at| at.to_nanos().div_ceil(MILLISECOND));
+        }
+        true
     }
 
     /// Where the peer asked us to go.
@@ -1195,14 +1205,24 @@ impl Endpoint {
 
     /// Closes the connection once the peer has all that it asked for, or after a second.
     pub fn finish_session(&mut self) {
+        if self.finish_by.is_some() {
+            return;
+        }
         let Some(it) = self.it_mut() else { return };
         it.session.finish();
+        self.finish_by = it.session.leave.due().map(|at| at.to_nanos().div_ceil(MILLISECOND));
+    }
+
+    /// Deadline in session milliseconds for the transport to deliver pending writes on graceful close.
+    pub fn finish_by(&self) -> Option<u64> {
+        self.finish_by
     }
 
     /// Closes it now, with a code of the session.
     pub fn abort_session(&mut self, code: u32) {
         let Some(it) = self.it_mut() else { return };
         it.session.abort(SessionError::from_code(code));
+        self.finish_by = None;
     }
 
     // ---- The engine
