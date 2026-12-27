@@ -16,16 +16,37 @@ use session_parts::pipe::Pipe;
 pub struct Listing {
     asks: Asking,
     prefix: Path,
+    request: u64,
     skipped: Option<(Path, String)>,
+    /// Why it lacks a track that nothing tells the application of.
+    lack: Option<u64>,
 }
 
 impl Listing {
-    pub fn new(asks: Asking, prefix: Path) -> Listing {
-        Listing { asks, prefix, skipped: None }
+    pub fn new(asks: Asking, prefix: Path, request: u64) -> Listing {
+        Listing { asks, prefix, request, skipped: None, lack: None }
     }
 
     pub fn prefix(&self) -> &Path {
         &self.prefix
+    }
+
+    /// Our number for it, which a PUBLISH that answers it has.
+    pub fn request(&self) -> u64 {
+        self.request
+    }
+
+    /// A track of it was refused with this code, so it ends with that, once the application took the skipped one. The first counts.
+    pub fn lack(&mut self, code: u64)
+        ensures { self.new.skipped ≡ self.old.skipped }
+    {
+        if self.lack.is_none() {
+            self.lack = Some(code);
+        }
+    }
+
+    pub fn lacks(&self) -> Option<u64> {
+        self.lack
     }
 
     pub fn is_accepted(&self) -> bool {
@@ -76,7 +97,7 @@ impl Listing {
     }
 
     pub fn into_pipe(self) -> Pipe {
-        let Listing { asks, prefix: _, skipped: _ } = self;
+        let Listing { asks, prefix: _, request: _, skipped: _, lack: _ } = self;
         asks.into_pipe()
     }
 }

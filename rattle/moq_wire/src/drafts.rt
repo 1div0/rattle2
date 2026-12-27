@@ -357,7 +357,7 @@ pub struct Namespace {
     pub route: Option<Route>,
 }
 
-/// SUBSCRIBE_TRACKS.
+/// SUBSCRIBE_TRACKS. A filter that it had is dropped, and nothing here says so.
 #[derive(Clone, Drop, PartialEq, Eq, Hash)]
 pub struct SubscribeTracks {
     pub request_id: u64,

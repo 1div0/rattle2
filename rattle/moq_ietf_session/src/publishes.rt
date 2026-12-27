@@ -40,7 +40,7 @@ impl Session {
             authorization_token: None,
         };
         let asks = kept(Asking::new(&msg))?;
-        self.ask(engine, Role::TrackListing(Listing::new(asks, path)))
+        self.ask(engine, Role::TrackListing(Listing::new(asks, path, request)))
     }
 
     /// The names of a track that the peer offers, until it is taken or not.
@@ -195,6 +195,10 @@ impl Session {
         };
         let (broadcast, name, alias) = (msg.track_namespace.clone(), String::from(msg.track_name), msg.track_alias);
         let (request, code) = (msg.request_id.0, refusal(&msg));
+        let answers = match msg.listing {
+            Some(it) => Some(it.0),
+            None => None,
+        };
         self.claim_peer(request, id)?;
         if is_reserved(&broadcast, VERSION) {
             return self.turn_down(id, unknown(Asks::Publish));
@@ -203,11 +207,15 @@ impl Session {
             // Two requests may be about one track, but we have that one already.
             return if self.is_of(other, &broadcast, &name) { self.turn_down(id, uninterested()) } else { Err(DUPLICATE_TRACK_ALIAS) };
         }
-        let Some(listing) = self.covers(&broadcast) else { return self.turn_down(id, uninterested()) };
+        let Some(listing) = self.covers(&broadcast, answers) else { return self.turn_down(id, uninterested()) };
         if let Some(code) = code {
             // Nothing else says that the list lacks this one.
-            self.cut(listing, StreamError::NotSupported);
-            self.finish_request(engine, listing, refused(code));
+            if let Some(stream) = self.streams.get_mut(listing) {
+                if let Role::TrackListing(it) = &mut stream.role {
+                    it.lack(code);
+                }
+            }
+            self.streams.touch(listing);
             return self.turn_down(id, code);
         }
         let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
@@ -223,18 +231,24 @@ impl Session {
         Ok(Heard::More)
     }
 
-    /// The request by which we asked for the tracks of this namespace.
-    fn covers(&self, namespace: &Path) -> Option<Id> {
+    /// The request by which we asked for the tracks of this namespace: the one that the PUBLISH says it answers, or else any.
+    fn covers(&self, namespace: &Path, answers: Option<u64>) -> Option<Id> {
+        let mut any = None;
         'streams: for slot in 0..self.streams.slots() {
             let Some(id) = self.streams.at(slot) else { continue };
             let Some(stream) = self.streams.get(id) else { continue };
             if let Role::TrackListing(it) = &stream.role {
                 if namespace.has_prefix(it.prefix()) {
-                    return Some(id);
+                    if answers == Some(it.request()) {
+                        return Some(id);
+                    }
+                    if any.is_none() {
+                        any = Some(id);
+                    }
                 }
             }
         }
-        None
+        any
     }
 
     /// Refuses a track. The caller says that the stream is over.
@@ -304,6 +318,18 @@ impl Session {
 
     /// Reads on, once the application heard what it had to.
     pub(crate) fn work_listing(&mut self, engine: &mut Engine, id: Id) {
+        let lack = match self.streams.get(id) {
+            Some(stream) => match &stream.role {
+                Role::TrackListing(it) if stream.news.is_none() && !it.is_full() => it.lacks(),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some(code) = lack {
+            self.cut(id, StreamError::NotSupported);
+            self.finish_request(engine, id, refused(code));
+            return;
+        }
         self.recv_message(engine, id, &[]);
         let Some(stream) = self.streams.get_mut(id) else { return };
         let Role::TrackListing(it) = &stream.role else { return };

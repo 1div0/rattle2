@@ -698,6 +698,42 @@ fn an_offer_is_checked() {
     }
 }
 
+/// Of two lists that a track is in, the one that it answers ends, and not before the application heard what came before.
+#[test]
+fn an_offer_ends_the_list_that_it_answers() {
+    // It would send at once, and the second says which request it answers.
+    let cases: [(&[u8], usize); 4] = [
+        (&[0], 0),
+        (&[1, 0x36, 0], 0),
+        (&[1, 0x36, 2], 1),
+        // That is no list of ours, so it is any.
+        (&[1, 0x36, 8], 0),
+    ];
+    for (rest, ends) in cases {
+        let mut it = Alone::new(endpoint(true));
+        let lists = ["a", "a/b"].map(|prefix| it.end.list_tracks(prefix).unwrap());
+        it.turn();
+        for list in lists {
+            it.tell(list, &[&AGREED[..], &skips(&["c"], "1"), &skips(&["c"], "2")].concat());
+        }
+        let (stream, _) = it.open(true, &publish(1, &["a", "b"], "v", 7, rest));
+        assert_eq!(it.said[&stream.serial()], refused(NOT_SUPPORTED));
+        let over = lists.map(|list| format!("refused {} {NOT_SUPPORTED:#x}", list.serial()));
+        assert!(!over.iter().any(|over| it.has(over)), "{:?}", it.log);
+        for list in lists {
+            assert_eq!(it.end.skipped(list).unwrap().1, "1");
+            it.turn();
+        }
+        for at in 0..2 {
+            assert_eq!(it.has(&over[at]), at == ends, "{rest:?} {:?}", it.log);
+            // The other goes on.
+            let next = it.end.skipped(lists[at]).map(|(_, name)| name);
+            assert_eq!(next.as_deref(), (at != ends).then_some("2"));
+        }
+        assert_eq!(it.closed(), None);
+    }
+}
+
 /// The peer offers a track, whose stream this gives.
 fn offered() -> (Alone, Stream) {
     let mut it = Alone::new(endpoint(true));
