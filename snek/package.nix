@@ -55,6 +55,7 @@ in
         ../rattle/ffi_parked
         ../rattle/ffi_runtime
         ../rattle/history
+        ../rattle/jni_raw
         ../rattle/interpret
         ../rattle/interpret.sh
         ../rattle/lines
