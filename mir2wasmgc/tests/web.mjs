@@ -124,6 +124,7 @@ export async function main([input], host) {
 	}
 	const results = {};
 	for (const { name, path, cases, exports } of crates) {
+		if (name === "moq_json") documentIterators(api);
 		const functions = description.functions.filter((fn) => exports.includes(fn.export));
 		const read = (file) => host.text(path + "/mir/" + file);
 		results[name] = await replay(new Web(api, description), functions, read, cases);
@@ -134,6 +135,40 @@ export async function main([input], host) {
 
 function assert(ok, message) {
 	if (!ok) throw new Error(message);
+}
+
+function documentIterators({ moq_json: json, copy, copyOut, split, end }) {
+	// {"a":[{},[]],"b":null} in document blocks.
+	const block = Uint8Array.of(
+		0, 0, 0, 0x80, 34, 0, 0, 0,
+		1, 0, 0, 0x70, 16, 0, 0, 0, 97,
+		0, 0, 0, 0x80, 0, 0, 0, 0,
+		0, 0, 0, 0x70, 0, 0, 0, 0,
+		1, 0, 0, 0, 0, 0, 0, 0, 98,
+	);
+	function fields(handle, expected) {
+		const { tag, fields } = split(handle);
+		assert(tag === expected, `expected ${expected}, got ${tag}`);
+		return fields;
+	}
+	const next = (option) => split(fields(option, "Some")[0]).fields;
+	for (let i = 0; i < 2; i++) {
+		const [value] = fields(json.read(copy(block)), "Ok");
+		end();
+		const [members] = fields(value, "Object");
+		const [a, array, more] = next(json.next_member(members));
+		assert(hexOf(copyOut(a)) === "61", "first key");
+		const [elements] = fields(array, "Array");
+		const [object, rest] = next(json.next_element(elements));
+		fields(json.next_member(fields(object, "Object")[0]), "None");
+		const [empty, tail] = next(json.next_element(rest));
+		fields(json.next_element(fields(empty, "Array")[0]), "None");
+		fields(json.next_element(tail), "None");
+		const [b, item, last] = next(json.next_member(more));
+		assert(hexOf(copyOut(b)) === "62", "second key");
+		fields(item, "Null");
+		fields(json.next_member(last), "None");
+	}
 }
 
 function refuses(run, why) {
