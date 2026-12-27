@@ -133,7 +133,11 @@ impl Builder {
             .map_err(|it| anyhow::anyhow!(it))?;
         let options = Options {
             target: self.target,
-            facts: proven.then_some(mir2llvm::Facts::ALL).unwrap_or_default(),
+            facts: if proven {
+                mir2llvm::Facts::ALL
+            } else {
+                Default::default()
+            },
             ..Options::default()
         };
         let mut modules =
@@ -141,7 +145,7 @@ impl Builder {
         if modules.iter().any(|it| it.needs_wide) {
             modules.push(mir2llvm::wide(&options).map_err(|it| anyhow::anyhow!(it))?);
         }
-        let count = NonZeroUsize::new(1).expect("one is nonzero");
+        let count = NonZeroUsize::MIN;
         let objects = mir2llvm::units::objects(&modules, work, level, &options, count, LIMIT)
             .map_err(|it| anyhow::anyhow!(it))?;
         let compile_c = |name: &str, source: &str| -> Result<PathBuf> {

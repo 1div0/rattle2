@@ -43,7 +43,8 @@ pub(super) fn find(
                 let bytes = fs::read(&path)?;
                 let machine = bytes
                     .get(18..20)
-                    .map(|it| u16::from_le_bytes([it[0], it[1]]));
+                    .and_then(|it| it.try_into().ok())
+                    .map(u16::from_le_bytes);
                 let expected = if cfg!(target_arch = "x86_64") {
                     62
                 } else if cfg!(target_arch = "aarch64") {

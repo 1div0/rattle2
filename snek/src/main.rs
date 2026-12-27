@@ -1342,7 +1342,8 @@ pub(crate) fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
     );
     let machine = bytes
         .get(18..20)
-        .map(|it| u16::from_le_bytes([it[0], it[1]]));
+        .and_then(|it| it.try_into().ok())
+        .map(u16::from_le_bytes);
     let expected = if cfg!(target_arch = "aarch64") {
         183
     } else {

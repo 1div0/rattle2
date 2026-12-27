@@ -930,7 +930,8 @@ fn ensure_helper_arch(name: &str, path: &Path) -> Result<()> {
     );
     let machine = bytes
         .get(18..20)
-        .map(|it| u16::from_le_bytes([it[0], it[1]]));
+        .and_then(|it| it.try_into().ok())
+        .map(u16::from_le_bytes);
     let expected = if cfg!(target_arch = "aarch64") {
         183
     } else if cfg!(target_arch = "x86_64") {

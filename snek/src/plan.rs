@@ -789,11 +789,11 @@ impl Plan {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
         if self.hosted && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. }) {
-            let detail = (name == "snek_runner")
-                .then_some(
-                    "; snek_runner uses foreign process syscalls unavailable to hosted mir2llvm",
-                )
-                .unwrap_or("");
+            let detail = if name == "snek_runner" {
+                "; snek_runner uses foreign process syscalls unavailable to hosted mir2llvm"
+            } else {
+                ""
+            };
             return Err(Error::Unsupported(format!(
                 "hosted mir2llvm refuses foreign code and native images on this host{detail}"
             )));
@@ -1246,10 +1246,11 @@ impl Plan {
         let join = self.join_tool(tools);
         let mirtext = self.tool("mirtext", tools);
         let printed = format!("/proofs/{}.entry.json", last.name());
-        let roots = self
-            .hosted
-            .then_some(" os::thread_local::destroy_all")
-            .unwrap_or("");
+        let roots = if self.hosted {
+            " os::thread_local::destroy_all"
+        } else {
+            ""
+        };
         let script = format!(
             "/proofs/join /tmp/whole \"$1\" \"${{@:3}}\" && /proofs/mirtext program /tmp/whole \"$2\"{roots} >{printed}"
         );

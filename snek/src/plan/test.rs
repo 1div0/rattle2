@@ -262,7 +262,6 @@ fn hosted_executable_depends_on_the_mir_package() {
     let package = plan
         .steps()
         .find(|(_, it)| it.outputs == ["/proofs/b.hosted.json"])
-        .map(|(id, it)| (id, it))
         .unwrap();
     assert_eq!(
         build.inputs.get("/proofs/b.hosted.json"),
