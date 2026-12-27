@@ -5,7 +5,10 @@ case "$(uname -s):$(uname -m)" in
 Linux:x86_64) target=linux-x64 ;;
 Linux:aarch64) target=linux-arm64 ;;
 Darwin:arm64) target=mac-arm64 ;;
-*) echo "unsupported hosted test host" >&2; exit 1 ;;
+*)
+	echo "unsupported hosted test host" >&2
+	exit 1
+	;;
 esac
 fixture=mir2llvm/tests/hosted
 work=$(mktemp -d)
