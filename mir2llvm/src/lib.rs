@@ -31,13 +31,16 @@ mod debug;
 mod emit;
 mod entering;
 mod form;
+pub mod hosted;
 mod intrinsic;
 pub mod library;
 mod once;
 pub mod python;
+mod shim;
 pub mod system;
 mod target;
 pub mod tools;
+pub mod units;
 mod value;
 mod vector;
 
@@ -47,17 +50,16 @@ use rattle_ir::types::Types;
 use rattle_lower::lines::Lines;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::num::NonZeroUsize;
 
 pub use rattle_lower::binding::{AXIOMS, Binding};
 pub use target::Target;
+#[doc(hidden)]
+pub use target::wide;
 
 /// The C that a translation is linked with: allocation, `abort`, the futex and standard output. It includes only headers that come
 /// with the compiler, so `clang` compiles it for each target.
 pub const RUNTIME: &str = include_str!("runtime.c");
-
-/// What LLVM calls for numbers of 128 bits, and for a half that goes to the even number where a processor has no instruction. A
-/// library has it beside [`RUNTIME`] if [`Module::needs_wide`].
-pub const WIDE: &str = include_str!("wide.c");
 
 /// What a shared library or a program for Windows has in place of Visual Studio's own library.
 pub const WINDOWS: &str = include_str!("windows.c");
@@ -106,7 +108,7 @@ pub struct Options {
 pub struct Module {
     /// LLVM's IR.
     pub text: String,
-    /// Whether LLVM may call a function of [`WIDE`] for it.
+    /// Whether LLVM may call a function of the proven wide helper crate for it.
     pub needs_wide: bool,
     /// For `has_simd_report`, what goes lane by lane, by function and statement.
     pub scalarized: Vec<Scalarized>,
@@ -178,6 +180,25 @@ pub fn translate(
     request: &Request,
     options: &Options,
 ) -> Result<Module, String> {
+    let options = check(request, options)?;
+    emit::emit(Types::new(program), request, &options, None)
+}
+
+/// The same as this many modules, which [`units::objects`] compiles at once. All of them have to be linked together, and with nothing
+/// else that this crate wrote but [`RUNTIME`], and the helpers if one of them [needs](Module::needs_wide) those.
+///
+/// It is for a whole program that is too large for one. In a small one, LLVM makes better code of what [`translate`] gives.
+pub fn translate_units(
+    program: &Program,
+    request: &Request,
+    options: &Options,
+    count: NonZeroUsize,
+) -> Result<Vec<Module>, String> {
+    let options = check(request, options)?;
+    units::emit(Types::new(program), request, &options, count)
+}
+
+fn check(request: &Request, options: &Options) -> Result<Options, String> {
     options.check()?;
     let mut symbols = BTreeSet::new();
     for path in request.exports {
@@ -188,5 +209,8 @@ pub fn translate(
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    emit::emit(Types::new(program), request, options)
+    Ok(Options {
+        features: options.llvm_features(),
+        ..options.clone()
+    })
 }

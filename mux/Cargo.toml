@@ -2,7 +2,9 @@
 name = "rattle-mux"
 version = "0.0.0"
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
+repository.workspace = true
 
 [dependencies]
 moq_mux_core = { path = "../generated/moq_mux_core" }

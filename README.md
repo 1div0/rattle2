@@ -122,7 +122,8 @@ This is an unofficial experiment, not affiliated with Anthropic. Plans are in [q
 | Those modules compute what the MIR says, for functions without floats such as all of `spike` and `varint` | **Proven** by Rattle, against its own semantics of MIR and ours of WebAssembly, for what our parser makes of the MIR, [as below](#what-the-modules-compute) |
 | So do the rest, such as `comb`, and that parser and our semantics are right | **Tested**, [as below](#what-the-modules-compute) |
 | [`mir2llvm`](#straight-to-llvm) writes LLVM's IR without `rustc`, and its objects compute what the MIR says | **Tested**, [as below](#straight-to-llvm) |
-| That IR, before LLVM optimizes it, means what the MIR does, for each function of nine crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [as below](#each-function-against-its-mir) |
+| That IR, before LLVM optimizes it, means what the MIR does, for each function of ten crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [as below](#each-function-against-its-mir) |
+| `mir2llvm` calls Rust by the shims that Rattle's compiler writes for `extern "Rust"`, and makes a large program as several modules at once | **Tested**, [as below](#a-program-that-calls-rust), on x86-64 and ARM64 Linux and ARM64 macOS |
 | [`c_abi`](#a-library-that-c-calls), functions that C calls and that call others in C, never panics, overflows or goes out of bounds, and gives what its contracts say | **Proven** by Rattle, about its MIR, for any C that keeps [six contracts](rattle/c_abi_models/imports.axioms), and if its callers keep each `requires` |
 | `mir2llvm` makes a library of it that C calls as `clang` would, and that shows only the names on a list | **Tested**, [as below](#a-library-that-c-calls), on [each platform](#every-platform) but iPhones and ARM64 Windows |
 | With `--debug`, debuggers and crash reports show the lines of the `.rt` source in it, and the names of parameters | **Tested**, [as below](#lines-for-a-debugger). No proof covers a line |
@@ -143,7 +144,7 @@ This is an unofficial experiment, not affiliated with Anthropic. Plans are in [q
 | [`native_ffi`](#foreign-calls), a program that calls `rustls`, `rind` and UDP in C, never panics, overflows or goes out of bounds | **Proven** by Rattle, about its MIR, if [46 axioms](rattle/native_ffi/native_ffi.verdict.axioms) about that foreign code hold |
 | Those axioms hold | **Tested**, [as below](#foreign-calls) |
 
-**Rattle's proof ends at its MIR**, and is about a 64-bit `core` and `alloc`. Everything after that, `mir2rs`, `mir2llvm`, `mir2wasmgc`, the safe functions, the stand-ins, `rustc` and LLVM, is only tested, but for one step: SMT solvers [check what `mir2llvm` writes](#each-function-against-its-mir) for nine crates against the MIR. On 32-bit machines there is no whole proof, so there arithmetic that Rattle proved can't overflow is still checked, and aborts if it does. [What stands in the way](rattle/stdlib32) is 31 functions of `core`, and that Rattle has no 32-bit host.
+**Rattle's proof ends at its MIR**, and is about a 64-bit `core` and `alloc`. Everything after that, `mir2rs`, `mir2llvm`, `mir2wasmgc`, the safe functions, the stand-ins, `rustc` and LLVM, is only tested, but for one step: SMT solvers [check what `mir2llvm` writes](#each-function-against-its-mir) for ten crates against the MIR. On 32-bit machines there is no whole proof, so there arithmetic that Rattle proved can't overflow is still checked, and aborts if it does. [What stands in the way](rattle/stdlib32) is 31 functions of `core`, and that Rattle has no 32-bit host.
 
 `tally` and [`boundary`](rattle/boundary) only exist to test the translator. The inputs are short, so no test sees a sum above 32 bits. Nothing compares the printed MIR of `width` and `route` with anything, since we don't translate them.
 
@@ -325,9 +326,9 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 
 - **Types**: integers, floats, `bool`, pointers, structs, arrays, vectors, enums with their niches, closures and `dyn`.
 - **Values**: arithmetic, comparisons, casts, `load`, `store`, addresses, atomics, and [`Mutex`](rattle/boundary/src/main.rt) with or without a level.
-- **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. It refuses gathers, masked loads and stores, a lane at an index that varies, swizzles within blocks, and SHA-256.
+- **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Those that differ only in names [are written once](#size).
-- **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
+- **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. NEON runs natively on ARM64 Linux and macOS. armv7 runs natively on the AArch32-capable `pi` runner, while other hosts compile-check `armv7-gnu` and the 32-bit refusal. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
 - **Futexes**: Rattle's locks sleep by Linux's own on x86-64, ARM64 and 32-bit ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
 - **Hints**: `#[inline]`, `#[cold]` and `select_unpredictable`, as the Rattle source has them. A crate that Cargo builds [for size](#size) has `#[inline]` for `#[inline(always)]`.
 
@@ -491,16 +492,16 @@ A stand-in takes numbers, `bool`, `&[u8]`, `&mut [u8]`, `String`, and arrays, tu
 | AddressSanitizer, also for leaks | All | All | All | All | 26 |
 | Miri, also for leaks | [Some](#which-cases-miri-runs) | Some | Some | Some | |
 | wasm32 | Refused, as it is pinned to x86-64 | All, in wasmtime | All, in wasmtime | All, in wasmtime | 26, only compiled |
-| armv7, with debug checks | Refused, as above | All, in QEMU | All, in QEMU | All, in QEMU | |
+| armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
 | aarch64 Linux, by hand, in debug | | All | All | | |
 
-`just ci` runs all columns but the last, except for Miri, which needs a nightly Rust, and aarch64, which needs such a host (`just on azure-arm ci`). [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](rattle/boundary/mir/rpkg.sha256), and [each crate's build](generated/build.rs) translates the MIR with that hash, which other hosts [fetch](#mir-for-hosts-without-rattle).
+`just ci` runs all locally runnable columns but the last. Miri needs a nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](rattle/boundary/mir/rpkg.sha256), and [each crate's build](generated/build.rs) translates the MIR with that hash, which other hosts [fetch](#mir-for-hosts-without-rattle).
 
 `snek test` runs these targets. **It doesn't try again what passed before on the same host with the same Rust, tests, tools and flags.** So an edit of one crate tests that crate and those that use it, and one of `mir2rs` those whose Rust it changes. An edit of [the code that decides what passes](snek/src/tester/passes.rs) tests all again.
 
 - **What shows that a key lacks nothing**: for each pass, no list that rustc leaves of the files that it read may have one of ours that the key lacks, and the Rust that the build wrote has to be, byte for byte, what the key is of.
 - **What else fails**: a target that no `snek.toml` has, a crate of which no test ran, `spike` if it builds for 32 bits, and a target that you name and this host can't run. A crate that no `snek.toml` names is tested on every target but those for threads and vector registers, and only built for 32 bits.
-- **To run less**: `just test slab --target asan,armv7` tests one crate on two targets, and `RATTLE2_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
+- **To run less**: on `pi`, `just test slab --target asan,armv7` tests one crate on two targets, and `RATTLE2_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
 - **While you edit**: `just check-changed`, `just prove-changed`, `just clippy` and `just fmt-check` take only what isn't as on `origin/main`, and not what uses it. `just test-fast`, `just emit`, `just tv`, `just wasmgc-test`, `just snek-ffi-c`, `just snek-ffi-libraries` and `just ffi-test` take names. None of them stands in for `just ci`.
 - **`--target interp`** has Rattle's interpreter give again the answers that these tests compare with, as `snek prove --check` does in `just ci`.
 
@@ -508,7 +509,7 @@ A stand-in takes numbers, `bool`, `&[u8]`, `&mut [u8]`, `String`, and arrays, tu
 
 ### Which tests run on 32 bits
 
-On wasm32, in wasmtime, and on armv7, in QEMU, `just ci` **runs the tests of 11 crates**: `boundary`, `h264_transform`, `kongest`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `rbsp`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name.
+On wasm32, in wasmtime, and on armv7, natively on `pi` (`public-aarch32`), `just ci` **runs the tests of 11 crates**: `boundary`, `h264_transform`, `kongest`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `rbsp`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. On `pi`, `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name. Other hosts compile-check `armv7-gnu` and its 32-bit refusal. The only emulator is `qemu-x86_64`, used for the `no-avx2` and `no-fma` fallback targets on x86-64 Linux.
 
 **Debug, wasm32 and armv7 take few random inputs**, as `snek test` sets `SNEK_SMOKE` when it compiles these tests. They still take every recorded one. Release, AddressSanitizer and each set of vector registers have all random inputs, and the last two the debug checks too. So has `cargo test` by itself.
 
@@ -542,7 +543,7 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 
 `just ci` also passes on an ARM Mac. It names what it skips:
 
-- **armv7, and NEON on Linux**: QEMU runs Linux programs only on Linux. The debug tests use the Mac's own NEON, and the crates are still built for armv7.
+- **armv7** runs natively on `pi` (`public-aarch32`) through `.github/workflows/armv7.yml`; a Mac skips it and compile-checks `armv7-gnu`. **NEON** runs natively on ARM64 macOS (`mini`) and ARM64 Linux (`azure-arm`).
 - **AVX2**, as on any ARM host, and so also the emulated CPUs [that lack it](#avx2-and-fma-in-a-build-for-any-x86-64).
 - **Three contracts of [`native_udp`](rattle/native_udp/src/foreign.rt)**: the [C behind them](native/src/udp.c) needs Linux's `UDP_SEGMENT` and `UDP_GRO`.
 - **AddressSanitizer in [Go](#go)**, which has none there. Go's tests run without it. The Go of [a library of several crates](#a-library-of-several-crates) isn't tested there.
@@ -707,7 +708,7 @@ With no bounds checks to stop at, LLVM filters four samples at a time, in both t
 | **SATD, transform and quantization give what [the matrices](rattle/h264_transform/specs/Lib.antt) say,** with vectors and without, and four at once, so all are equal. `satd16x16` is the sum over its 16 blocks | **Proven** |
 | **A run of varints** has as many values as fit, each as `kuic_varint` [specifies it](#quic-base), and stops only at the end of either slice, with vectors and without | **Proven** ([`ReadsAll`](rattle/wire_simd/specs/Lib.antt)). The values after the run can be anything |
 | **A mask** changes each byte by the right one of the key, with vectors and without | **Proven** (`masked`) |
-| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON in QEMU, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
+| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON natively on ARM64 Linux and ARM64 macOS, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
 | It does what the original does | **Tested** against `kodecs-h264`'s source on 200,000 random blocks and 20,000 macroblocks, and against other varint and mask code on 50,000 runs and 2,000 lengths, [with fewer in debug and on 32 bits](#which-tests-run-on-32-bits). The RFCs' examples pass too |
 
 **Rattle's proof says nothing about the instructions.** They are ours, and only tested.
@@ -846,7 +847,7 @@ With `avx2 = true` in the `[rs]` of [a crate's `snek.toml`](#a-crates-snektoml),
 | Claim | How we know |
 |---|---|
 | Both copies give what Rattle's interpreter gives, bit for bit | **Tested** on the recorded inputs of all six crates that opt in, with both copies in one build, in debug, release and AddressSanitizer. The tests switch by `allow_avx2`, which only their Cargo feature `sets` exports |
-| A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs in QEMU, as `qemu64` and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
+| A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs with `qemu-x86_64` (`qemu64`) and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
 | The second copy has the instructions, and the first has none of them | **Tested** by [reading the assembly](mir2rs/tests/sets.rs) of `rbsp` and `loudness` |
 
 Instructions on a Ryzen 9 9950X, by `just rs-bench`:
@@ -2406,25 +2407,24 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 ### Beside moq's own TypeScript
 
-`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), at the commit that `moq_auth` ports: about 11,400 to the 19 of our `auth` functions that it has too, and about 1,200 to two of `mux`. It needs the network, so `just ci` doesn't run it. This is **tested** only. The errors there are texts without codes, so we compare whether it refuses, not why. It has no parser for Annex B or AV1 units to compare with.
+`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) and its separately pinned [`moq/js` net sources](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js). The run covers 6,234 auth and 587 mux inputs. The [web report](#sizes-and-times) also covers wire codecs, QMux, route and track scripts and application fixtures. It needs the network, so `just ci` doesn't run it. This is **tested** only. We check the wrapper’s exact refusal code and message against the Rust vectors. JS has different errors, so the common check is acceptance or refusal. It has no parser for Annex B or AV1 units to compare with. The paired wire corpus covers every message kind that has a `moq/js` codec, while Rust-only and decode-only operations remain explicitly labeled.
 
-[A rule](parity/js/compare.ts) explains each difference, and anything else fails. We copy none of them:
+[A rule](parity/js/compare.ts) explains each difference, and anything else fails. The caller-facing `Claims.validate`, `Scope.validate` and `Grant.validate` paths account for 747 recorded inputs in this corpus. We copy none of the known differences:
 
 | | `moq/js` | Calls |
 |---|---|---|
-| `GrantSchema` | Doesn't look at the clock, so it takes an expired grant | 92 |
+| `GrantSchema` | Doesn't look at the clock, so it takes an expired grant | 34 |
 | `GrantSchema`, `ScopeSchema`, `Claims` | Count a list of over 1,024 prefixes as it is written. Ours counts a token's and a scope's in `Fields.read`, and a grant's without what it says twice | 3 |
 | `Scope.allows`, `ScopeSchema`, `GrantSchema`, `writtenAccess` | Read the pattern `foo/**` as `foo`, as a parsed key's scope has it. Ours take prefixes alone, as Rust does, and `Fields.read` or `read_pattern` gives those of a document. Unread, a pattern is refused, and `allows` nothing | 15 |
-| `Timestamp.as` | Refuses a time or a timescale past 2^53 | 242 |
+| `Timestamp.as` | Refuses a time or a timescale past 2^53 | 136 |
 | | Gives fractions of a tick, where ours is the nearest tick | the rest |
-| `decodeDataSegment` | Refuses a time past 2^53 | 38 |
-| | Refuses a `trun` that has the first sample's flags only ahead of its table | 44 |
-| | Refuses up to 7 bytes behind the last box | 13 |
-| | Refuses samples that don't follow each other from the start of the `mdat` | 13 |
-| | Gives an empty list for a fragment without samples, where ours is an error | 17 |
-| | Says 0 where a sample ahead of another has no duration, where ours is an error | 12 |
-| | Takes a fragment without a `tfdt` as one at 0, or one without a `tfhd` | 6 and 1 |
-| | Gives a negative time | 2 |
+| `decodeDataSegment` | Refuses a time past 2^53 | 4 |
+| | Refuses a `trun` that has the first sample's flags only ahead of its table | 10 |
+| | Refuses samples that don't follow each other from the start of the `mdat` | 4 |
+| | Gives an empty list for a fragment without samples, where ours is an error | 13 |
+| | Says 0 where a sample ahead of another has no duration, where ours is an error | 9 |
+| | Takes a fragment without a `tfdt` as one at 0, or one without a `tfhd` | 2 and 1 |
+| | Gives a negative time | 1 |
 | | Rounds to microseconds, where ours keeps the track's timescale | the rest |
 
 ## Other languages without rust2
@@ -3969,17 +3969,15 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 
 | | How we know |
 |---|---|
-| The MIR does what its contracts say | **Proven** by Rattle |
-| Each [package](mir2wasmgc/src/package.rs) gives the interpreter's recorded answers after `wasm-opt -O3` (Binaryen 133, pinned by `flake.lock`) | **Tested** in Node, Bun and headless Chromium, [separately and together](mir2wasmgc/tests/web.rs). `moq_wire`, `moq_auth`, `moq_route`, `moq_mux_core`, `slab`, `moq_track` and `qmux` have single calls and scripts. `moq_json` and `moq_msf` have scripts only, so individual exports lack direct coverage there |
+| The 64-bit MIR does what its contracts say | **Proven** by Rattle |
+| Each [package](mir2wasmgc/src/package.rs) gives the interpreter's recorded answers after `wasm-opt -O3` (Binaryen 133, pinned by `flake.lock`) | **Tested** in Node, Bun and headless Chromium, [separately and together](mir2wasmgc/tests/web.rs). `moq_wire`, `moq_auth`, `moq_route`, `moq_mux_core`, `slab`, `moq_track` and `qmux` have single calls and scripts. `moq_json` and `moq_msf` additionally pair caller fixtures and replay 96 and 140 application-case exports in the web harness |
 | The [binding](mir2wasmgc/web.mjs) checks borrows, moves, and UTF-8 | **Tested** in the same engines, including [refusals and cross-crate calls](mir2wasmgc/tests/web.mjs). Rattle's proof ends at MIR. The translator, glue, optimizer and engines are only tested |
-| Hybrid and pure modules with and without redundant destructors agree with the interpreter | **Tested** on the [recordings](mir2wasmgc/tests/crates.rs) of `varint`, `comb`, `collections`, `moq_auth`, `moq_wire` and `moq_mux_core`. Random [operator and memory tests](mir2wasmgc/tests/programs.rs) compare with `mir2rs` |
+| Optimized modules agree with the interpreter | **Tested** on the [recordings](mir2wasmgc/tests/crates.rs) of `varint`, `comb`, `collections`, `moq_auth`, `moq_wire` and `moq_mux_core`. The [destructor test](mir2wasmgc/tests/drops.rs) replays `owners` and `swapped` with and without drop elision. Random [operator and memory tests](mir2wasmgc/tests/programs.rs) compare with `mir2rs` |
 | It refuses what it can't translate | **Tested**, [each construct by its name](mir2wasmgc/tests/refuse.rs) |
 | `mirtext` and the engine | Trusted |
 
-**Trust boundary for this web report.** Rattle proves only the pinned MIR contracts. The translator, WasmGC backend, generated wrapper, runtime, Node, Bun, Chromium, `moq/js` differential runner, whole-script traces and benchmark timings are tested. They are not part of Rattle's proof.
-
 - **`moq_mux_core` showed a mistake** that the other crates didn't: a struct whose one field is an enum without fields always got the first variant. It is fixed, and [a test](mir2wasmgc/tests/run/memory.mir) has it. Signed 128-bit arithmetic now covers all four time and edit exports.
-- **Two memories:** all that a program allocates is the garbage collector's, so there is no allocator to ship and nothing to free by hand. Only a slice of numbers that a host lends for a call is in a linear memory, where [`Lender`](mir2wasmgc/glue.mjs) copies it, or where a host has reserved room and wrote it in place. A `pure` module takes an array of the garbage collector's there, and has no linear memory.
+- **Every module uses two memories.** The garbage collector owns everything the program allocates, so there is no allocator to ship and nothing to free by hand. A host lends a slice of numbers for a call through linear memory. [`Lender`](mir2wasmgc/glue.mjs) copies it there, or the host reserves room and writes it in place.
 - **A slice is on one of the two.** A function that has one from the host and one of its own in the same place, as `moq_wire` does with `ietf`'s, gets a copy of the host's, and copies a `&mut` one back.
 - **Lengths:** Rattle proves an index less than a length of 64 bits, and WebAssembly's arrays count in 32. So a longer allocation than 2^31 - 1 fails, as Rattle lets one, and a longer slice from a host traps.
 - **A NaN loses the bits that say which it is,** once a program looks at them.
@@ -4001,32 +3999,51 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | `moq_json` | 15,788 |
 | `moq_msf` | 33,041 |
 
-`just gc-bench` checks the recorded cases against Rattle's interpreter before timing every fifth case of each function. Both timing tables use the fastest of seven samples for each operation. Each cell in the first table sums the function times in milliseconds for one run on ARM64 Linux with Binaryen 133. The order is Node (V8), Bun (JavaScriptCore), Chromium (V8).
+`just gc-bench` checks the recorded cases against Rattle's interpreter before timing every fifth case of each function. Its table uses the fastest of seven samples for each operation. The paired table below reports the median and range of seven samples from the latest x86-64 Linux run. Each cell in the first table sums the function times in milliseconds for one run on ARM64 Linux with Binaryen 133. The order is Node (V8), Bun (JavaScriptCore), Chromium (V8).
 
 | crate | WasmGC V1 `-O3` | `snek rs` wasm32 `-O3` | Ready to replace `moq/js`? |
 |---|---:|---:|---|
-| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. Only four lite message kinds have direct comparisons. |
-| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing replacement review remains open. |
-| `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Route scripts use the Rust network model as their reference. |
-| `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Direct timings cover fragment decoding only. |
-| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`. |
-| `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Track traces use the Rust network model as their reference. |
-| `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. The direct comparison covers scalar varints only. |
-| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The separate `parity/json` application test lacks a WasmGC bridge. |
-| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. The separate `parity/msf` application test lacks a WasmGC bridge. |
+| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. Its codec entry points cover 55 message kinds, while caller-facing read/write vectors cover four Lite kinds. Endpoint-only and wide-number exclusions are recorded. |
+| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. Grant validation checks expiry, JS checks list limits earlier and accepts legacy patterns. Flat grants cannot express bitrate caps or hidden exclusions. JS also owns the wire schemas and signing. |
+| `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Prefix sets cover changed paths and grants. JS has no equivalent of the whole relay router. |
+| `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Timestamp range, rounding and fragment refusals differ. JS lacks the Annex B and AV1 unit parsers. |
+| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`; its web exports are covered by the web package tests. |
+| `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Subscription and datagram scripts agree. Late-group delivery differs, and the other five scripts depend on Rust cache and routing rules. |
+| `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. Varints agree. JS has no matching sans-I/O endpoint oracle. |
+| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The core takes document blocks. The adapter builds them from JS values and walks results with `next_member` and `next_element`. |
+| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. Init resolution and track selection have typed inputs. JS also parses catalog JSON, handles extensions and inspects codec initialization data. |
 
-`just ffi-js` compares the generated package with [the pinned `moq/js` sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width) and 515 QMux integers. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
+The [paired harness](parity/js/compare.ts) runs the same bundle in Node, Bun and headless Chromium. `just ffi-js` uses the [auth](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), [network](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js) and [application](https://github.com/moq-dev/moq/tree/b4a2b70402c241f63eccb6137e95ab20c5137caa/js) pins. Rattle proves the MIR contracts only. These comparisons and measurements test the web backend, runtime, adapters and engines.
 
-These paired measurements use the same accepted inputs on both sides, in nanoseconds per call, again in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. The five other cores lack a direct pairing in this harness.
+- **Auth and mux** cover 6,821 vectors. All 394 combined scope checks agree, including 367 refusals. Another 179 checks compare expiry, not-before and cadence rounding to the JS adapter’s integer arithmetic. Of 74 upstream grants, the JS schema refuses 50, 19 convert through the wrapper and five need richer access fields. Lease scheduling has no JS counterpart.
+- **Wire** compares four Lite kinds through `read` and `write`. Of 21,852 reads, 132 exceed JS widths. It compares 427 writes and excludes 133 more for width. [Codec entry points](parity/js/wire.ts) cover 55 Lite and IETF kinds and 15 announcement streams. Of 404 codec cases, 382 are comparable, including 23 decode-only cases and 12 projected encodings. Another 20 are Rust-only and two exceed JS precision. QMux checks 515 integers.
+- **Route and track** match the Rust model on 19,097,102 trace bytes across 1,292 scripts. On seven recorded route changes JS prefix operations agree on five results and two refusals. The JS track runner agrees on all 96 subscription and 96 datagram scripts after omitting the Rust cache byte count. Of 96 late scripts in receive mode, 79 match exactly, 12 differ on frames drained from dropped groups and five have [specific differences](parity/js/cores.ts) in delivery, termination or write results. The runner exposes completion and expiry through the [same test hooks](parity/js/track-hooks.ts) as `just track-js`.
+- **JSON** compares frame choices, payload values and decoded results on the JS-number half of the generated scripts. It runs 500 snapshot scripts through the first oversized snapshot (139 reach one, after which JS resynchronizes differently), 461 window scripts and 39 stream scripts. The textual parser probes and wider Rust numbers remain in `just json-js`.
+- **MSF** compares 448 init reads and writes, 19 typed refusals and 73 track lists. It projects the init fields from the application catalogs and recorded init cases. The list comparison uses unambiguous names and common containers without codec-specific setup or fractional sizes. `just msf-js` reports full-catalog differences. The web harness separately checks 96 JSON and 140 MSF script hashes against the interpreter.
 
-| operation | WasmGC package | `moq/js` |
+The following x86-64 Linux run reports the median [minimum–maximum] of seven alternating samples in microseconds per operation or whole script. Only matching inputs are timed. Times include conversion through the binding, including copies, and JS task scheduling for track scripts. The Lite and IETF codec rows skip materializing message values in JS on the Wasm side. This run predates the JSON iterator fix and includes block conversion and copying member bytes. MSF compares structured init operations with JS catalog decoding or encoding, including serialization.
+
+| Operation or script, µs | WasmGC package, Node / Bun / Chromium | `moq/js`, Node / Bun / Chromium |
 |---|---:|---:|
-| Auth path validation | 69,236.3 / 1,398.1 / 64,854.4 | 526.9 / 213.0 / 1,036.0 |
-| Mux fragment decoding | 82,135.9 / 7,802.9 / 68,786.4 | 2,652.0 / 3,910.7 / 2,864.1 |
-| Lite07 datagram encoding | 130,821.4 / 188,000.7 / 108,942.3 | 1,101.1 / 607.4 / 1,457.1 |
-| QMux varint construction and access | 1,370.2 / 1,010.6 / 1,014.6 | 14.4 / 14.8 / 13.1 |
-
-Rattle proves contracts on its MIR only. The WasmGC backend, optimizer, wrappers, runtime, parity checks, JS and Wasm engines and benchmark-only dispatch changes are tested. This ARM64 run used fetched MIR and ran no prover.
+| Auth root validation | 4.66 [4.55–6.93] / 2.00 [1.78–2.72] / 6.13 [4.77–9.38] | 0.38 [0.37–0.71] / 0.33 [0.31–0.62] / 1.07 [0.80–3.16] |
+| Auth grant conversion and validation | 191.1 [161.5–365.3] / 260.7 [153.8–320.2] / 140.1 [118.2–379.1] | 6.05 [4.65–10.2] / 6.96 [4.44–8.64] / 5.07 [4.83–6.92] |
+| Auth scope authorization | 93.2 [86.2–141.5] / 186.3 [182.1–202.6] / 146.3 [136.1–237.8] | 10.1 [9.34–11.9] / 33.3 [28.6–35.4] / 13.3 [12.9–45.1] |
+| Mux timestamp conversion | 2.66 [2.04–3.04] / 2.77 [2.33–3.81] / 2.23 [1.99–2.43] | 0.040 [0.036–0.044] / 0.061 [0.058–0.062] / 0.053 [0.047–0.060] |
+| Mux fragment decoding | 11.6 [8.12–15.5] / 13.0 [10.5–25.4] / 11.7 [10.2–21.7] | 2.03 [1.85–2.67] / 5.16 [4.80–7.60] / 3.09 [2.82–4.08] |
+| Lite07 datagram encoding | 121.5 [97.7–776.9] / 470.2 [238.7–509.2] / 156.5 [123.5–407.7] | 1.00 [0.79–1.05] / 5.13 [2.36–6.64] / 4.11 [2.86–22.8] |
+| Lite codec round trip | 10.5 [8.37–12.4] / 13.8 [11.2–15.0] / 12.3 [7.18–12.9] | 19.0 [15.4–47.6] / 52.2 [41.3–58.8] / 53.3 [40.2–127.1] |
+| IETF codec round trip | 9.45 [7.71–10.8] / 13.7 [11.1–16.4] / 12.2 [11.1–23.2] | 12.4 [9.81–17.6] / 39.6 [27.2–110.3] / 51.7 [41.4–54.3] |
+| QMux varint construction and access | 1.45 [1.38–1.56] / 3.43 [2.92–17.8] / 2.44 [2.06–7.84] | 0.011 [0.009–0.013] / 0.040 [0.039–0.14] / 0.014 [0.013–0.15] |
+| Affected paths per route change | 45.6 [31.1–61.3] / 214.9 [68.0–407.8] / 112.9 [59.3–234.6] | 7.92 [7.52–9.90] / 43.3 [35.7–234.7] / 17.1 [9.94–22.3] |
+| Track subscription script | 87.9 [74.1–170.5] / 141.3 [126.8–287.7] / 176.0 [130.0–271.9] | 240.0 [167.7–743.7] / 485.1 [340.3–639.5] / 510.3 [274.5–1,391.4] |
+| Track datagram script | 175.2 [168.1–210.7] / 431.0 [404.1–553.1] / 368.9 [283.9–428.2] | 162.6 [150.3–177.2] / 264.6 [175.9–401.9] / 520.8 [369.6–998.1] |
+| Track late-group script | 274.1 [254.5–297.3] / 587.1 [556.6–711.4] / 479.7 [347.5–1,108.9] | 1,471.4 [1,254.3–1,634.2] / 2,405.4 [1,695.7–3,684.4] / 4,108.5 [2,625.5–4,405.8] |
+| JSON snapshot script | 460.3 [398.9–719.4] / 1,012.2 [841.1–1,150.4] / 640.2 [464.8–848.6] | 23.5 [21.3–30.1] / 45.6 [41.8–104.1] / 30.7 [24.8–55.8] |
+| JSON window script | 594.2 [452.3–747.3] / 988.2 [852.3–1,307.7] / 890.2 [489.0–1,720.3] | 27.0 [20.8–53.7] / 37.9 [33.2–92.1] / 47.5 [29.1–68.0] |
+| JSON stream script | 99.1 [77.3–199.0] / 113.5 [97.5–121.8] / 91.4 [84.2–266.5] | 3.50 [2.42–3.90] / 4.79 [3.53–9.08] / 7.18 [5.13–8.65] |
+| MSF init resolution | 28.3 [24.4–61.3] / 71.1 [64.5–97.5] / 62.1 [42.3–104.7] | 5.22 [4.61–9.80] / 15.4 [11.1–25.1] / 10.6 [9.26–16.5] |
+| MSF init deduplication | 8.86 [8.47–12.4] / 29.0 [20.1–58.2] / 13.3 [10.3–22.7] | 3.23 [3.11–3.41] / 7.42 [5.82–30.8] / 7.42 [6.62–13.8] |
+| MSF track selection | 39.8 [32.0–58.3] / 72.2 [66.5–81.2] / 70.3 [59.6–140.5] | 0.37 [0.30–0.54] / 0.58 [0.50–0.76] / 2.12 [0.42–3.18] |
 
 At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and all exports take 278,342, each including 415 bytes of benchmark glue. The following package sizes count the Wasm alone and the sum of the three separately compressed runtime files, including Wasm, before application bundling.
 
@@ -4039,7 +4056,7 @@ At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and a
 
 The benchmark restricts message dispatch to Setup, Announce, Subscribe, Group, Datagram, Tracks and Goaway. It exercises all seven kinds and checks that Probe traps. Production exports are unchanged. Even the restricted read/write Wasm exceeds 40 kB, so [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
 
-`just gc-bench` compares it with `mir2rs` and with the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables here are what led to the pick, on an ARM server that others share. [This commit](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) measured them, and [this one](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47) `moq_auth` and `moq_wire` again, while `mir2js` was still there to compare with. The gzipped bytes are with the JavaScript to load each, of the exports that all kinds have. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
+`just gc-bench` compares hybrid WasmGC with `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
 
 | | `mir2js` | `mir2rs`, `-Oz` / `-O3` | V0 | V1 | V0, `-Oz` / `-O3` | V1, `-Oz` / `-O3` | pure V1, `-O3` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -4068,7 +4085,7 @@ Bytes from a `Uint8Array` into a module, in ns:
 | Pure, through a linear memory | 70 / 58 / 58 | 192 / 208 / 164 | 2,434 / 2,579 / 2,106 | 41,645 / 45,832 / 35,122 |
 | Pure, a call for each byte | 226 / 811 / 84 | 4,759 / 15,994 / 1,892 | 89,891 / 285,912 / 35,122 | 1.5 / 5.3 / 0.6 ms |
 
-- **The linear memory earns its place.** JavaScript has no way to copy a whole array into the garbage collector's, so pure modules pay up to 65 times as much for the copy.
+- **The linear memory earns its place.** JavaScript has no way to copy a whole array into the garbage collector's, so pure modules paid up to 65 times as much for the copy.
 - **JavaScriptCore doesn't fall behind V8** where the garbage collector is used. An `array.copy` of 64 kB takes 0.71 µs there and 1.3 in V8, a read behind a `ref.cast` 1.5 and 1.3 times one without, and maps the same in both.
 - **What was planned and isn't built, so these numbers aren't of it:**
   - An enum was to be a WebAssembly struct with a subtype for each variant, and `Option<Box<T>>` a reference that may be null. Here each is a tag and slots that the variants share, in locals wherever MIR has the value in one, and in the slots of whatever struct holds it. That allocates nothing for an enum, but a large one, such as `moq_wire`'s messages, is many slots to copy. We didn't measure the other way.
@@ -4163,11 +4180,37 @@ Node and Bun have no WebCodecs, so a `slice` stands in for making a chunk, and a
 | They work on an iPhone and on ARM64 Windows | **Not tested.** They are only compiled, and `clang` has the same data layout for each |
 | An atomic on a raw pointer changes its address by bytes | **Tested**, on [48 answers](mir2llvm/tests/pointers.txt) of Rattle's interpreter for [MIR that we wrote](mir2llvm/tests/pointers.mir), as no source gives such MIR. `mir2llvm-tv` has no rule for it |
 | It refuses what it has no rule for | **Tested**, by [name](mir2llvm/tests/translate.rs). That includes what `boundary` takes from Rust: its stand-ins, and four exports that call a closure |
+| It calls Rust as `rustc` compiled it, and several modules compute what one does | **Tested**, [as below](#a-program-that-calls-rust) |
 | `mirtext`, `rattle-ir`, `rattle-lower`, `opt`, `llc` and `clang` | Trusted |
 
 **`noalias` on two equal pointers** goes unseen in every translated crate, as no recorded call passes one address twice. Only [a function that we wrote for it](mir2llvm/tests/small.mir) has two such pointers.
 
 **`snek c --simd-report` lists each vector operation that goes lane by lane**, by its function and statement in the MIR, with the reason, and with the line for a crate that has a `lines.sha256`. For another processor, take `cargo run -p mir2llvm --example emit -- rattle/CRATE --simd-report --cpu haswell`, or `--features +ssse3`.
+
+### A program that calls Rust
+
+Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [the hosted Linux runtime](mir2llvm/tests/hosted/README.md).
+
+**Calls of Rust.** `rattle shims` writes a function of Rust for each one declared, as `rattle_shim_…` with C's calling convention. Our packages of MIR have no such function, so [`rattle/hosted`](rattle/hosted/src/main.rt) writes the whole program with the list of its shims, and [`rattle_ir::pkg::hosted`](rattle-ir/src/pkg/hosted.rs) reads that. It isn't a package: each reader refuses the other's file, and no `mir/` has one. `mir2llvm` then calls the shims directly.
+
+- **What crosses:** `bool`, `char`, numbers of up to 64 bits, addresses, references, a type of Rust's own as the address of its `Box`, and `&str`, `&[T]` and `&mut [T]` as an address and a length. Any other type is refused by name, and so are a result with a length for Windows, and a shim that doesn't fit its function's MIR.
+- **A panic in a shim ends the process.** Nothing unwinds into our code.
+
+**Several modules.** [`translate_units`](mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way, and `units::objects` runs `opt` and `llc` on some at a time. A name that another module uses is `hidden`, so no other library sees it. Each module also has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline. `translate` still writes one, and the same text as before.
+
+| | One module | 4 modules | 64 modules | 64 without copies |
+|---|---|---|---|---|
+| `moq_wire`, to objects | 10.4 s | 5.5 s | 1.6 s | 0.5 s |
+| `moq_track`, to objects | 5.4 s | 3.6 s | 1.2 s | 0.4 s |
+| `moq_wire`, its program | 1 | 1.06 | 1.06 | 3.79 |
+| `moq_track`, its program | 1 | 1.05 | 1.11 | 4.58 |
+| `varint`, its program | 1 | 1.20 | 1.19 | 2.02 |
+| `h264_transform`, its program | 1 | 1.00 | 1.00 | 10.15 |
+| `wire_simd`, its program | 1 | 1.12 | 1.01 | 12.68 |
+
+The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the processor's time of [each program](mir2llvm/bench) relative to one module, as the least of 7 runs, on a busy ARM64 Linux host. In 64 modules the text of `moq_wire` is 40 MB in place of 10. No process took more than 242 MiB for it, and `objects` starts no more at once than its `jobs`.
+
+**How we test it.** [A program of ours](rattle/hosted/example/src/main.rt) passes each kind of value both ways, drops handles in structs and enums, and has generics, a `dyn`, statics, function pointers, a thread local and a `HashMap`. `rustc` compiles the same source as Rust, and both have to print the same lines for six seeds and leave no handle. That runs as one module and as 1, 4 and 64, at `-O3`, and at `-O0` with AddressSanitizer and a test of each fact, natively on ARM64 and x86-64 Linux and ARM64 macOS. `rustc`'s own IR of the shims has to have the same signatures. The recorded calls of `moq_wire` run through 64 modules too. Only x86-64 Linux can write the MIR of that program again, with `just hosted`, and `just hosted --check` says whether it is what the tests have. `just ci` doesn't run that.
 
 ### Each function against its MIR
 
@@ -4184,7 +4227,7 @@ Node and Bun have no WebCodecs, so a `slice` stands in for making a chunk, and a
 | It sees a mistake | **Tested** on [21 small modules](mir2llvm-tv/tests/controls.rs) with one thing wrong each: `<=` for `<`, an element past the end, another field, a swapped lane, `nsw` where it wraps, `exact` where there is a rest, a `!range` without the last tag, `noalias` on equal pointers, a loop that starts or steps wrong, a lost store, a lost `align 1`, a tag that is aligned to less than its size, a `memcpy` between places that may overlap, a table without its padding, a call of another function for a copy, `noalias` on what a `memcmp` reads, C's `memcmp` of what may be no bytes, a `memcpy` of a place to itself, and a rounding that the thread chooses. The solvers have to give numbers for which it goes wrong |
 | Its own terms and layouts are right | **Tested**, on [random terms](mir2llvm-tv/tests/terms.rs) by both solvers, and on [random types](mir2llvm-tv/tests/layouts.rs) beside `rattle-ir`'s layouts, which share no code with these |
 
-**It validates all 19,908 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire` and three [files of MIR](mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
+**It validates all 19,967 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and three [files of MIR](mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
 
 - **Nine exports of `boundary` have no LLVM**, as `mir2llvm` refuses them: they take a closure from C or use one of Rust's stand-ins.
 - **141 functions and statics are never reached.** Nothing that was validated calls or names them where MIR lets it get to, mostly in a branch that a generic's arguments rule out. So nothing is said of what is in them.
@@ -4199,7 +4242,9 @@ In the dev shell, `nix develop .#tv --command cargo run -p mir2llvm-tv -- --repo
 
 **What stays trusted:** [`mirtext`](rattle/mirtext), how `rattle-ir` reads its packages and resolves generics and tables, our reading of Rattle's rules for [layouts](mir2llvm-tv/src/layout.rs) and [MIR](mir2llvm-tv/src/source.rs) and of LLVM's [for its instructions](mir2llvm-tv/src/target.rs), Z3 and Bitwuzla, and the checker itself. It assumes that an `alloca` is apart from all memory that MIR has, that a float's operator gives the same bits on both sides, also for a NaN, and that the runtime allocates, waits and writes as `mir2llvm` declares it. LLVM's own verifier checks types.
 
-**What is still only tested** is everything after that text: `opt`, `llc`, the [runtime](mir2llvm/src/runtime.c), [what C calls](#a-library-that-c-calls) by [`crossing.rs`](mir2llvm/src/crossing.rs), other targets than x86-64 Linux, and the options `--debug`, `--checked` and `--asan`.
+The validation above covers x86-64 Linux. A [separate test](mir2llvm-tv/tests/bits.rs) checks the SHA-256, carryless product, bit deposit, bit extract and funnel shift functions of [`bits.mir`](mir2llvm/tests/bits.mir) on x86-64 Linux and ARM64 Linux. It checks scalar x86-64 IR and IR with explicit target features for each architecture.
+
+**What is still only tested** includes all other targets, the options `--debug`, `--checked` and `--asan`, and everything after that text, including `opt`, `llc`, the [runtime](mir2llvm/src/runtime.c) and [what C calls](#a-library-that-c-calls) by [`crossing.rs`](mir2llvm/src/crossing.rs).
 
 ### How fast it builds
 
@@ -4408,7 +4453,7 @@ Bytes of `c_abi`'s libraries at `-O3`, and the processor's time over 5 runs on A
 - **The runtime:** threads that sleep and are woken, one or all, a timeout, an aligned block that grows and shrinks, a function with a large stack, and output. Every block is counted.
 - **The random functions** that go to C and back, 800 of them, and the recorded calls of `c_abi` through the shared and the static library.
 - **What the interpreter recorded** for `spike`, `varint`, `boundary`, `moq_wire` and `moq_track`, by those of their functions that take bytes and give a number. The replays of [the other three hosts](#straight-to-llvm) call every export, and `h264_transform` and `wire_simd` run only there.
-- **Numbers of 128 bits.** LLVM calls a function for a division and for a float of one, which most systems leave to each compiler, so [134 lines of C](mir2llvm/src/wide.c) come with a library that has one. They come too with one for x86-64 that rounds a half to even, as LLVM may call `roundeven` there and not each system has it. 25 rows of Python's answers check them, and 20 million random divisions once gave what the compiler's own do. A float to such a number is refused by name.
+- **Numbers of 128 bits.** The 64-bit Rattle MIR of [rattle/mir2llvm_wide](rattle/mir2llvm_wide) proves panic freedom, totality and, for nonzero divisors, Euclidean division of unsigned integers and signed division truncated toward zero with the remainder signed like the dividend. The signed quotient wraps for the minimum value divided by −1. LLVM emission, ABI wrappers, integer-to-float conversions and rounding are tested. The platform programs check the division identities on 20 million random pairs and compare floating-point bits with reference values. A float to such a number is refused by name.
 - **Lines:** each system's own backtrace through a library, and a session of GDB, [as below](#lines-for-a-debugger).
 
 **Limits:**
@@ -4820,7 +4865,7 @@ Nanoseconds a call, which for the filterbanks is a frame of a channel:
 
 #### On the web
 
-[`just aac-web`](parity/aac/web.py) weighs and times what each backend makes. Bytes are after gzip, and nanoseconds in Node, [as the spike measured them](https://github.com/kixel-ai/rattle2/commit/bbcd7c6a12b7c1066acd64890be48066fbf4cc34) while [`mir2js`](#straight-to-typescript) was still there:
+[`just aac-web`](parity/aac/web.py) compares scalar and `simd128` WebAssembly from `mir2rs` in Node and Bun. The [2026-12-25 spike](https://github.com/kixel-ai/rattle2/commit/bbcd7c6a12b7c1066acd64890be48066fbf4cc34) also measured [`mir2js`](#straight-to-typescript) and pure WasmGC. The table preserves its gzipped bytes and nanoseconds per call in Node.
 
 | | [`mir2rs`](mir2rs), `simd128` | Scalar | `mir2js` | [`mir2wasmgc`](mir2wasmgc) |
 |---|---|---|---|---|
@@ -4837,7 +4882,7 @@ Both crates are 75,942 bytes of WebAssembly before gzip, or 69,853 at `-Oz`. `@m
 
 - **`mir2js` took 540 to 640 times as long as `simd128` for a filterbank**, and 240 to 260 times as long as scalar WebAssembly. A vector was a JavaScript array of lanes, and each operation made another. The three filterbanks of a stereo HE-AAC stream would take about 35% of a core in Node, by these numbers. It was no way to ship them, and for the parsers it took 30 times as long.
 - **`mir2js` had no translation for a shuffle or `swizzle`.** We write an array of the lanes instead, of which LLVM makes the same shuffles: the instructions on x86-64 stayed within 1.5%.
-- **`mir2wasmgc` refuses a vector of an array of `f32`.** WebAssembly has no load of a vector from an array of the garbage collector's, so it could only go lane by lane. With linear memory, it also refuses a store of `[i16; 4]` into a slice that the host lends, so the parsers have to be `pure`, and the host copies the bytes.
+- **`mir2wasmgc` refused a vector of an array of `f32`.** WebAssembly has no load of a vector from an array of the garbage collector's, so it could only go lane by lane. The hybrid module also refused a store of `[i16; 4]` into a host slice. The spike ran the parsers in the retired pure mode, copying the bytes into GC arrays.
 - **`mir2rs` refused no operation on `f32` or `Simd`, and no table of `f32`.** It refuses to export a function that takes `&[f32; 1024]`. So ours take slices, and compare their lengths once a call. It also refused a type that a private module has and another one exports.
 - **A caller owns all memory**: the overlap, the output, planar or interleaved, and one scratch that all channels share. `swole` counts no allocation in a call. That was as easy as in Rust: `&mut` of several slices and a struct needs nothing in the proof but that lengths stay.
 

@@ -363,6 +363,10 @@ fn vector(it: &Vector) -> String {
             )
         }
         Vector::Swizzle(table, indices) => format!("swizzle {}", operands(&[*table, *indices])),
+        Vector::Sha256Rounds(state, words) => {
+            format!("sha256_rounds {}", operands(&[*state, *words]))
+        }
+        Vector::Sha256Schedule(words) => format!("sha256_schedule {}", operand(words)),
         Vector::Other(name) => format!("other {name}"),
     }
 }

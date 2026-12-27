@@ -1,6 +1,6 @@
 # Tests and lints. `just ci` runs all that has to pass.
 
-# Test the Rust of all crates, or of these, on each target that this host runs or on those of `--target`, such as `just test slab --target asan,armv7`. What passed before is skipped.
+# Test the Rust of all crates, or of these, on each target that this host runs or on those of `--target`, such as `just test slab --target asan,wasm32`. What passed before is skipped.
 [group('test')]
 [positional-arguments]
 test *args:

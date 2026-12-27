@@ -118,6 +118,10 @@ in
     meta = {
       description = "Checks and proves crates of Rattle, and translates what is proven";
       homepage = "https://github.com/kixel-ai/rattle2";
+      license = with lib.licenses; [
+        mit
+        asl20
+      ];
       mainProgram = "snek";
       platforms = lib.platforms.unix;
     };

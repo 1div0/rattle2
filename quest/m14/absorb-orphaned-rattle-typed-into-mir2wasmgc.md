@@ -35,11 +35,6 @@ Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its absorbed analys
 - Run the full `mir2wasmgc` test suite (`programs`, `crates`, `web`, `refuse`, plus absorbed `flow` tests) comparing every translated export against Rattle's interpreter across configured JS engines, and run `quest check`.
 - Confirm `grep -rn 'rs\.ADDRESS\|COUNTS_TELL\|short_counts\|rattle-typed\|rattle_typed' mir2wasmgc/ snek/ quest.toml README.md` returns zero stale references.
 
-## Related
-
-- [Retire mir2wasmgc pure-WasmGC mode and collapse 4-mode test matrix](/quest/m14/retire-wasmgc-pure-mode.md) - complementary dead-code removal in `mir2wasmgc`
-- [Wrap and verify MoQ's proven cores for the web](/quest/m14/web-cores.md) - primary consumer of `mir2wasmgc`
-
 ## Hosts
 
 - linux - runs `mir2wasmgc` suites against committed/fetched MIR (`azure-arm`, `fedora`, or `desktop`)

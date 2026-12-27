@@ -18,8 +18,9 @@ use rattle_lower::lines::{Lines, Written};
 use rattle_lower::mono::{
     self, ConstantTarget, DispatchArm, DispatchId, FuncKind, HeapOp, Item, LoweredUnit,
     MonoDispatch, MonoFuncId, MonoSignature, Purpose, RuntimeHook, StaticId, ThreadLocalId,
-    TypeTable,
+    TypeTable, VTableId,
 };
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -32,6 +33,8 @@ const MOST_STATIC: u64 = 1 << 26;
 pub struct Emitter<'t> {
     pub unit: &'t LoweredUnit<'t>,
     pub types: &'t TypeTable,
+    /// Enables the Linux process and OS intrinsic ABI.
+    pub is_hosted: bool,
     pub options: &'t Options,
     /// The declarations of the functions of C's that the program calls.
     pub imported: Vec<String>,
@@ -47,10 +50,23 @@ pub struct Emitter<'t> {
     pub scalarized: BTreeSet<Scalarized>,
     /// The first number that a function with each path has.
     firsts: HashMap<&'t str, MonoFuncId>,
+    /// What the code so far names of ours.
+    pub uses: RefCell<BTreeSet<Symbol>>,
+}
+
+/// Something of ours that code can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Symbol {
+    Item(Item),
+    Table(VTableId),
 }
 
 /// Lowers the program from the exports on, without the types that only C knows.
-fn lowered<'t>(mut types: Types<'t>, request: &Request<'t>) -> Result<LoweredUnit<'t>> {
+pub fn lowered<'t>(
+    mut types: Types<'t>,
+    request: &Request<'t>,
+    main: Option<&str>,
+) -> Result<LoweredUnit<'t>> {
     if let Some(it) = request.binding {
         it.check_types(types.program, request.interface)?;
         it.opaque.iter().for_each(|it| types.hide(it));
@@ -67,7 +83,15 @@ fn lowered<'t>(mut types: Types<'t>, request: &Request<'t>) -> Result<LoweredUni
             .and_then(|()| exports.add(&mut types, path, &[]))
             .map_err(|error| format!("can't export {path}: {error}"))?;
     }
+    let mut entries = Vec::new();
+    if let Some(path) = main {
+        entries.push((path.to_owned(), vec![]));
+        if types.program.functions.contains_key(crate::hosted::DESTROY) {
+            entries.push((crate::hosted::DESTROY.into(), vec![]));
+        }
+    }
     let own = mono::Request {
+        entries: &entries,
         hooks: &[RuntimeHook::HasKept],
         ..mono::Request::default()
     };
@@ -89,71 +113,29 @@ fn check_callbacks(exports: &ExportSchema, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn emit(types: Types, request: &Request, options: &Options) -> Result<Module> {
-    let unit = &lowered(types, request)?;
-    let mut firsts = HashMap::new();
-    for (id, it) in unit.program.functions() {
-        firsts.entry(it.path).or_insert(id);
-    }
-    let mut emitter = Emitter {
-        unit,
-        types: &unit.program.types,
-        options,
-        imported: Vec::new(),
-        forms: HashMap::new(),
-        debug: options.has_debug.then(|| Debug::new(options)),
-        lines: request.lines,
-        cells: HashMap::new(),
-        needs_wide: false,
-        scalarized: BTreeSet::new(),
-        firsts,
-    };
-    let mut exports = String::new();
-    for path in request.exports {
-        exports += &emitter
-            .export(path)
-            .map_err(|error| format!("can't export {path}: {error}"))?;
-    }
-    for (path, symbol) in request.binding.iter().flat_map(|it| &it.exports) {
-        exports += &emitter
-            .c_export(path, symbol)
-            .map_err(|error| format!("can't export {path}: {error}"))?;
-    }
+pub fn emit(
+    types: Types,
+    request: &Request,
+    options: &Options,
+    main: Option<&str>,
+) -> Result<Module> {
+    let unit = &lowered(types, request, main)?;
+    let mut emitter = Emitter::new(unit, request, options, main.is_some());
+    let exports = emitter.exports(request)?;
     let mut written = String::new();
     for &it in &unit.program.items {
         written += &emitter.write(it)?;
     }
-    unit.program.compares.clone()?;
-    if unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
-        let why =
-            "no translation for a thread local with a drop, which a thread of C's wouldn't run";
-        return Err(why.to_string());
+    emitter.check_whole()?;
+    let drops = unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok();
+    if let Some(path) = main {
+        written += &emitter.hosted_entry(path, drops)?;
     }
-
-    let target = options.target;
-    let mut text = format!(
-        "; Written by mir2llvm. Don't edit it.\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n\n",
-        target.data_layout(),
-        target.triple()
-    );
-    for (id, table) in unit.program.tables() {
-        let (number, layout) = (id.index(), emitter.layout(table.ty)?);
-        let _ = writeln!(
-            text,
-            "@table.{number} = internal constant {{ i32, i64, i64 }} {{ i32 {number}, i64 {}, i64 {} }}",
-            layout.size, layout.align
-        );
+    let mut tables = String::new();
+    for (id, _) in unit.program.tables() {
+        tables += &emitter.table_text(id, "internal")?;
     }
-    text += &written;
-    text += &exports;
-    text += DECLARATIONS;
-    text.extend(emitter.imported.iter().map(String::as_str));
-    text += &emitter.attributes();
-    Ok(Module {
-        text,
-        needs_wide: emitter.needs_wide,
-        scalarized: emitter.scalarized.into_iter().collect(),
-    })
+    Ok(emitter.module([&tables, &written, &exports]))
 }
 
 /// What `runtime.c` has. Its own attributes are facts about that file. Those of the allocator say that a block is new,
@@ -191,6 +173,80 @@ pub struct Signature {
 }
 
 impl<'t> Emitter<'t> {
+    pub fn new(
+        unit: &'t LoweredUnit<'t>,
+        request: &Request<'t>,
+        options: &'t Options,
+        is_hosted: bool,
+    ) -> Self {
+        let mut firsts = HashMap::new();
+        for (id, it) in unit.program.functions() {
+            firsts.entry(it.path).or_insert(id);
+        }
+        Emitter {
+            unit,
+            types: &unit.program.types,
+            is_hosted,
+            options,
+            imported: Vec::new(),
+            forms: HashMap::new(),
+            debug: options.has_debug.then(|| Debug::new(options)),
+            lines: request.lines,
+            cells: HashMap::new(),
+            needs_wide: false,
+            scalarized: BTreeSet::new(),
+            firsts,
+            uses: RefCell::default(),
+        }
+    }
+
+    /// All functions that C calls.
+    pub fn exports(&mut self, request: &Request) -> Result<String> {
+        let mut exports = String::new();
+        for path in request.exports {
+            exports += &self
+                .export(path)
+                .map_err(|error| format!("can't export {path}: {error}"))?;
+        }
+        for (path, symbol) in request.binding.iter().flat_map(|it| &it.exports) {
+            exports += &self
+                .c_export(path, symbol)
+                .map_err(|error| format!("can't export {path}: {error}"))?;
+        }
+        Ok(exports)
+    }
+
+    /// Refuses what no one item shows.
+    pub fn check_whole(&self) -> Result<()> {
+        self.unit.program.compares.clone()?;
+        if !self.is_hosted && self.unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
+            let why =
+                "no translation for a thread local with a drop, which a thread of C's wouldn't run";
+            return Err(why.to_string());
+        }
+        Ok(())
+    }
+
+    /// A module of these items, and of all that was found on the way to them. It leaves nothing of that for another.
+    pub fn module(&mut self, items: [&str; 3]) -> Module {
+        let target = self.options.target;
+        let mut text = format!(
+            "; Written by mir2llvm. Don't edit it.\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n\n",
+            target.data_layout(),
+            target.triple()
+        );
+        text.extend(items);
+        text += DECLARATIONS;
+        text.extend(std::mem::take(&mut self.imported));
+        text += &self.attributes();
+        self.debug = self.options.has_debug.then(|| Debug::new(self.options));
+        Module {
+            text,
+            needs_wide: std::mem::take(&mut self.needs_wide),
+            scalarized: std::mem::take(&mut self.scalarized).into_iter().collect(),
+        }
+    }
+
     /// No instruction of MIR unwinds, and neither does the runtime, so nothing here does.
     fn attributes(&self) -> String {
         let mut text = "\nattributes #0 = { nounwind".to_string();
@@ -211,7 +267,7 @@ impl<'t> Emitter<'t> {
         text
     }
 
-    fn write(&mut self, item: Item) -> Result<String> {
+    pub fn write(&mut self, item: Item) -> Result<String> {
         let program = &self.unit.program;
         match item {
             Item::Function(id) => {
@@ -238,12 +294,17 @@ impl<'t> Emitter<'t> {
 
     /// What a function is called where something uses it.
     pub fn function(&self, id: MonoFuncId) -> String {
+        self.is_used(Symbol::Item(Item::Function(id)));
         format!("@{}", self.internal(id))
+    }
+
+    fn is_used(&self, it: Symbol) {
+        self.uses.borrow_mut().insert(it);
     }
 
     /// What LLVM calls a function. A library keeps these names, and some symbolizers show them before all others, so with debug
     /// information it is the path.
-    fn internal(&self, id: MonoFuncId) -> String {
+    pub fn internal(&self, id: MonoFuncId) -> String {
         let (number, path) = (id.index(), self.unit.program[id].path);
         if self.debug.is_none() {
             return format!("f{number}.{}", short(path));
@@ -290,7 +351,13 @@ impl<'t> Emitter<'t> {
         let hint = own.source.hint;
         let inline = match hint.inline {
             // The hint is the model's.
-            _ if matches!(own.kind, FuncKind::ForeignImport { .. }) => " alwaysinline",
+            _ if matches!(
+                own.kind,
+                FuncKind::ForeignImport { .. } | FuncKind::RustShim(_)
+            ) =>
+            {
+                " alwaysinline"
+            }
             None => "",
             Some(Inline::Always) => " alwaysinline",
             Some(Inline::Hint) => " inlinehint",
@@ -321,6 +388,7 @@ impl<'t> Emitter<'t> {
             FuncKind::ForeignImport { path, symbol } => {
                 self.import_text(code, path, symbol, parameters, result)?
             }
+            FuncKind::RustShim(shim) => self.shim_text(code, shim, parameters, result)?,
             FuncKind::Declared => {
                 return Err("no translation for a function that its crate only declares, and that no name in C is given to. The program's own definition of it may be a model".into());
             }
@@ -507,21 +575,37 @@ impl<'t> Emitter<'t> {
     /// The address of a witness's table.
     pub fn table_pointer(&self, witness: Id) -> Result<String> {
         let id = self.unit.program.table(witness)?;
+        self.is_used(Symbol::Table(id));
         Ok(format!("@table.{}", id.index()))
     }
 
+    /// The table with this number, which nothing but its address and its first word tells from another.
+    pub fn table_text(&self, id: VTableId, linkage: &str) -> Result<String> {
+        let (number, layout) = (id.index(), self.layout(self.unit.program[id].ty)?);
+        Ok(format!(
+            "@table.{number} = {linkage} constant {{ i32, i64, i64 }} {{ i32 {number}, i64 {}, i64 {} }}\n",
+            layout.size, layout.align
+        ))
+    }
+
     pub fn dispatch(&self, id: DispatchId) -> String {
+        self.is_used(Symbol::Item(Item::Dispatch(id)));
         format!("@dyn{}", id.index())
+    }
+
+    /// What a `dyn`'s function takes after the table, and gives.
+    pub fn dispatched(&self, id: DispatchId) -> (&'t [Id], Id) {
+        match &self.unit.program[id].dispatch.purpose {
+            Purpose::Call(it) => (&it.parameters, it.result),
+            Purpose::Pointer(_) => (&[], self.types.known.pointer),
+            Purpose::Constant(_, ty) => (&[], *ty),
+        }
     }
 
     fn dispatch_text(&mut self, id: DispatchId) -> Result<String> {
         let MonoDispatch { dispatch, arms } = &self.unit.program[id];
         let number = id.index();
-        let (parameters, result) = match &dispatch.purpose {
-            Purpose::Call(it) => (&it.parameters[..], it.result),
-            Purpose::Pointer(_) => (&[][..], self.types.known.pointer),
-            Purpose::Constant(_, ty) => (&[][..], *ty),
-        };
+        let (parameters, result) = self.dispatched(id);
         let signature = self.signature(parameters, result)?;
         let arms = arms.as_ref().map_err(Clone::clone)?;
         let name = format!("dyn {}", dispatch.trait_name);
@@ -607,10 +691,12 @@ impl<'t> Emitter<'t> {
     // ---- Statics
 
     pub fn static_name(&self, id: StaticId) -> String {
+        self.is_used(Symbol::Item(Item::Static(id)));
         format!("@s{}.{}", id.index(), short(self.unit.program[id].path))
     }
 
     pub fn thread_local_name(&self, id: ThreadLocalId) -> String {
+        self.is_used(Symbol::Item(Item::ThreadLocal(id)));
         format!("@l{}.{}", id.index(), short(self.unit.program[id].path))
     }
 

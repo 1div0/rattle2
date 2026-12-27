@@ -113,6 +113,11 @@ fn operands(statement: &Statement, found: &mut dyn FnMut(usize)) {
                 operand(a, found);
                 operand(b, found);
             }
+            Vector::Sha256Rounds(state, words) => {
+                operand(state, found);
+                operand(words, found);
+            }
+            Vector::Sha256Schedule(words) => operand(words, found),
         },
         Statement::Call(_, callee, operands) => {
             of_callee(callee, found);

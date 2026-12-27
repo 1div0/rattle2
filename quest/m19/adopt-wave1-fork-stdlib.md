@@ -23,7 +23,6 @@ Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) f
 ## Required
 
 - [/quest/m19/snek-multi-arch-proving](/quest/m19/snek-multi-arch-proving.md)
-- [/quest/m19/sha-ni-and-mir-ops-lowering](/quest/m19/sha-ni-and-mir-ops-lowering.md)
 
 ## Waiting
 

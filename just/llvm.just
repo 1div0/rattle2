@@ -6,6 +6,11 @@ llvm *args:
     cargo build -p mir2llvm --example check
     nix develop .#llvm --command quest gate "${CARGO_TARGET_DIR:-target}/debug/examples/check" {{ args }}
 
+# Write the MIR of rattle/hosted/example and the source of its shims to mir2llvm/tests/shims again, or say with `--check` whether they are the same. It needs x86-64 Linux, where Rattle's compiler runs. No proof covers it.
+[group('test')]
+hosted *args:
+    quest gate rattle/hosted.sh {{ args }}
+
 # Check that what `mir2llvm` writes means what its MIR does, for all crates of mir2llvm-tv/coverage.toml or these, as with `just tv rattle/varint`.
 [group('test')]
 tv *crates:

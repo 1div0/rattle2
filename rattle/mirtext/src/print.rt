@@ -498,6 +498,12 @@ impl Printer {
             VectorOp::Swizzle(None, table, indices) => {
                 tagged("swizzle", &format!("[{},{}]", operand_json(table), operand_json(indices)))
             }
+            VectorOp::Sha256Rounds(state, words) => {
+                tagged("sha256_rounds", &format!("[{},{}]", operand_json(state), operand_json(words)))
+            }
+            VectorOp::Sha256Schedule(words) => {
+                tagged("sha256_schedule", &operand_json(words))
+            }
             // The translators refuse the rest, by the first word.
             other => tagged("other", &string(&snake(other))),
         }

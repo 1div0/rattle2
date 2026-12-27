@@ -744,6 +744,33 @@ impl Body<'_, '_, '_> {
                 }
                 format!("{name}(simd::look_up(SET, {table}.0, {indices}.0, |it| it as usize))")
             }
+            (Vector::Sha256Rounds(state, words), Type::Simd(lane, 8))
+                if *self.emitter.types.get(lane) == Type::Int(Int::U32) =>
+            {
+                let simd4 = self.emitter.types.intern(Type::Simd(lane, 4));
+                let state = self
+                    .vector_operand(state, own)
+                    .map_err(|e| format!("sha256_rounds: {e}"))?;
+                let words = self
+                    .vector_operand(words, simd4)
+                    .map_err(|e| format!("sha256_rounds: {e}"))?;
+                format!("{name}(rt::sha256_rounds({state}.0, {words}.0))")
+            }
+            (Vector::Sha256Schedule(words), Type::Simd(lane, 4))
+                if *self.emitter.types.get(lane) == Type::Int(Int::U32) =>
+            {
+                let simd16 = self.emitter.types.intern(Type::Simd(lane, 16));
+                let words = self
+                    .vector_operand(words, simd16)
+                    .map_err(|e| format!("sha256_schedule: {e}"))?;
+                format!("{name}(rt::sha256_schedule({words}.0))")
+            }
+            (Vector::Sha256Rounds(..), _) => {
+                return Err("sha256_rounds must give eight u32 lanes".into());
+            }
+            (Vector::Sha256Schedule(..), _) => {
+                return Err("sha256_schedule must give four u32 lanes".into());
+            }
             _ => return Err("a vector operation's result has another type".into()),
         };
         self.set(local, &value);
@@ -1420,6 +1447,26 @@ impl Body<'_, '_, '_> {
                 let value = ops::widening(it, a, b, &more)?;
                 self.pair(&named, value)?
             }
+            (Intrinsic::WideningCarrylessMul, [a, b]) if found[0] == found[1] => {
+                let it = number_of(found.first())?;
+                let &[pair] = named.as_slice() else {
+                    return Err(wrong());
+                };
+                if !self.emitter.is_struct(pair)? {
+                    return Err(wrong());
+                }
+                let fields = self.fields(pair, 0)?;
+                let low = fields.get(0).ok_or_else(wrong)?;
+                let types = &self.emitter.types;
+                if !types.get(low).is_unsigned_of(types.get(found[0]))
+                    || fields.get(1) != Some(found[0])
+                    || fields.get(2).is_some()
+                {
+                    return Err(wrong());
+                }
+                let value = ops::widening_carryless(it, a, b);
+                self.pair(&named, value)?
+            }
             (Intrinsic::FunnelShl | Intrinsic::FunnelShr, [high, low, amount])
                 if found[0] == found[1] =>
             {
@@ -1449,18 +1496,18 @@ impl Body<'_, '_, '_> {
             (Intrinsic::Transmute, [value]) if named.len() == 2 => {
                 self.same(found[0], named[0])?;
                 let (from, to) = (self.emitter.ty(named[0])?, self.emitter.ty(named[1])?);
-                // Rattle panics too. The library has such code for lane counts that a vector doesn't have, and never runs it.
-                let ([a, b], [c, d]) = (
-                    self.emitter.layouts(named[0])?,
-                    self.emitter.layouts(named[1])?,
-                );
-                if a.size != c.size && b.size != d.size {
-                    return Ok(("rt::abort()".into(), named[1]));
-                }
-                (format!("rt::transmute::<{from}, {to}>({value})"), named[1])
+                let [from32, from64] = self.emitter.layouts(named[0])?;
+                let [to32, to64] = self.emitter.layouts(named[1])?;
+                // Rattle panics on a mismatch. A size guard in MIR can leave one width's transmute unreachable.
+                let call = match (from32.size == to32.size, from64.size == to64.size) {
+                    (true, true) => format!("rt::transmute::<{from}, {to}>({value})"),
+                    (false, false) => "rt::abort()".into(),
+                    _ => format!("rt::transmute_or_abort::<{from}, {to}>({value})"),
+                };
+                (call, named[1])
             }
             // Only a hint.
-            (Intrinsic::Prefetch, [_]) => ("()".into(), unit),
+            (Intrinsic::Prefetch, [_]) if first_is_pointer => ("()".into(), unit),
             (Intrinsic::SpinLoop, []) => ("core::hint::spin_loop()".into(), unit),
             (Intrinsic::Offset, [at, bytes]) if first_is_pointer && found[1] == isize => {
                 (format!("{at}.wrapping_offset({bytes})"), pointer)
@@ -1557,6 +1604,16 @@ impl Body<'_, '_, '_> {
             }
             (Intrinsic::Wake, [word, count]) if first_is_pointer => {
                 (format!("rt::wake({word}, {count})"), unit)
+            }
+            (Intrinsic::Spawn, ..) => return Err("no translation for `intrinsic spawn`".into()),
+            (Intrinsic::MapPages, ..) => {
+                return Err("no translation for `intrinsic map_pages`".into());
+            }
+            (Intrinsic::RemapPages, ..) => {
+                return Err("no translation for `intrinsic remap_pages`".into());
+            }
+            (Intrinsic::UnmapPages, ..) => {
+                return Err("no translation for `intrinsic unmap_pages`".into());
             }
             (Intrinsic::SystemCall(name), [file, bytes, size]) if name == "write" => {
                 (format!("rt::write({file} as u32, {bytes}, {size})"), isize)

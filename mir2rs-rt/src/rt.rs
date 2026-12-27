@@ -243,6 +243,243 @@ pub fn three_way<T: PartialOrd>(left: T, right: T) -> i8 {
     (left > right) as i8 - (left < right) as i8
 }
 
+// ---- Bit operations. MIR numbers are bit strings here, including signed operands.
+
+#[inline]
+pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) -> u128 {
+    let mut result = 0;
+    let mut packed = 1;
+    while mask != 0 {
+        let place = mask.isolate_lowest_one();
+        let (from, to) = if DEPOSIT {
+            (packed, place)
+        } else {
+            (place, packed)
+        };
+        if bits & from != 0 {
+            result |= to;
+        }
+        mask &= mask - 1;
+        packed <<= 1;
+    }
+    result
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi2")]
+fn move_bits_x86<const DEPOSIT: bool>(bits: u128, mask: u128) -> u128 {
+    use core::arch::x86_64::{_pdep_u64, _pext_u64};
+    let (low, high) = (mask as u64, (mask >> 64) as u64);
+    let rank = low.count_ones();
+    if DEPOSIT {
+        u128::from(_pdep_u64(bits as u64, low))
+            | (u128::from(_pdep_u64((bits >> rank) as u64, high)) << 64)
+    } else {
+        u128::from(_pext_u64(bits as u64, low))
+            | (u128::from(_pext_u64((bits >> 64) as u64, high)) << rank)
+    }
+}
+
+#[inline]
+pub fn move_bits<const DEPOSIT: bool>(bits: u128, mask: u128) -> u128 {
+    #[cfg(all(target_arch = "x86_64", not(mir2rs_scalar)))]
+    if std::is_x86_feature_detected!("bmi2") {
+        // SAFETY: BMI2 was detected above.
+        return unsafe { move_bits_x86::<DEPOSIT>(bits, mask) };
+    }
+    move_bits_scalar::<DEPOSIT>(bits, mask)
+}
+
+#[inline]
+pub(crate) fn product_scalar(a: u64, mut b: u64) -> u128 {
+    let mut product = 0;
+    while b != 0 {
+        product ^= u128::from(a) << b.trailing_zeros();
+        b &= b - 1;
+    }
+    product
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "pclmulqdq")]
+fn product_x86(a: u64, b: u64) -> u128 {
+    use core::arch::x86_64::{_mm_clmulepi64_si128, _mm_set_epi64x};
+    let product = _mm_clmulepi64_si128(_mm_set_epi64x(0, a as i64), _mm_set_epi64x(0, b as i64), 0);
+    // SAFETY: both are 128 bits and x86 places the low lane first.
+    unsafe { core::mem::transmute(product) }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "aes")]
+fn product_arm(a: u64, b: u64) -> u128 {
+    core::arch::aarch64::vmull_p64(a, b)
+}
+
+#[inline]
+fn product(a: u64, b: u64) -> u128 {
+    #[cfg(all(target_arch = "x86_64", not(mir2rs_scalar)))]
+    if std::is_x86_feature_detected!("pclmulqdq") {
+        // SAFETY: PCLMULQDQ was detected above.
+        return unsafe { product_x86(a, b) };
+    }
+    #[cfg(all(target_arch = "aarch64", not(mir2rs_scalar)))]
+    if std::arch::is_aarch64_feature_detected!("aes")
+        && std::arch::is_aarch64_feature_detected!("pmull")
+    {
+        // SAFETY: Rust groups PMULL under aes. Both were detected above.
+        return unsafe { product_arm(a, b) };
+    }
+    product_scalar(a, b)
+}
+
+/// Both inputs are zero-extended from WIDTH bits. Split a 128-bit input into two polynomials.
+#[inline]
+pub fn carryless<const WIDTH: u32>(a: u128, b: u128) -> (u128, u128) {
+    let (a0, b0) = (a as u64, b as u64);
+    let low = product(a0, b0);
+    if WIDTH < 128 {
+        return (low & ((1u128 << WIDTH) - 1), low >> WIDTH);
+    }
+    let (a1, b1) = ((a >> 64) as u64, (b >> 64) as u64);
+    let middle = product(a0, b1) ^ product(a1, b0);
+    (low ^ (middle << 64), product(a1, b1) ^ (middle >> 64))
+}
+
+// ---- FIPS 180-4 §6.2.2. MIR passes the four sums W[t] + K[t].
+
+#[inline(always)]
+fn sha256_round(state: [u32; 8], sum: u32) -> [u32; 8] {
+    let [a, b, c, d, e, f, g, h] = state;
+    let sigma0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let sigma1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let choice = (e & f) ^ (!e & g);
+    let majority = (a & b) ^ (a & c) ^ (b & c);
+    let temp1 = h
+        .wrapping_add(sigma1)
+        .wrapping_add(choice)
+        .wrapping_add(sum);
+    let temp2 = sigma0.wrapping_add(majority);
+    [
+        temp1.wrapping_add(temp2),
+        a,
+        b,
+        c,
+        d.wrapping_add(temp1),
+        e,
+        f,
+        g,
+    ]
+}
+
+#[inline(always)]
+pub(crate) fn sha256_rounds_scalar(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
+    words.into_iter().fold(state, sha256_round)
+}
+
+#[inline(always)]
+pub(crate) fn sha256_schedule_scalar(words: [u32; 16]) -> [u32; 4] {
+    let next = |w2: u32, w7: u32, w15: u32, w16: u32| {
+        (w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10))
+            .wrapping_add(w7)
+            .wrapping_add(w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3))
+            .wrapping_add(w16)
+    };
+    let first = next(words[14], words[9], words[1], words[0]);
+    let second = next(words[15], words[10], words[2], words[1]);
+    [
+        first,
+        second,
+        next(first, words[11], words[3], words[2]),
+        next(second, words[12], words[4], words[3]),
+    ]
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sha")]
+fn sha256_rounds_x86(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
+    use core::arch::x86_64::{__m128i, _mm_sha256rnds2_epu32, _mm_shuffle_epi32};
+    // SHA-NI reads ABEF and CDGH from high to low. Two rounds turn the old ABEF into CDGH.
+    let [a, b, c, d, e, f, g, h] = state;
+    // SAFETY: each register holds four u32 lanes, least significant first.
+    unsafe {
+        let abef = core::mem::transmute::<[u32; 4], __m128i>([f, e, b, a]);
+        let cdgh = core::mem::transmute::<[u32; 4], __m128i>([h, g, d, c]);
+        let sums = core::mem::transmute::<[u32; 4], __m128i>(words);
+        let cdgh = _mm_sha256rnds2_epu32(cdgh, abef, sums);
+        let abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(sums, 0x0e));
+        let [f, e, b, a]: [u32; 4] = core::mem::transmute(abef);
+        let [h, g, d, c]: [u32; 4] = core::mem::transmute(cdgh);
+        [a, b, c, d, e, f, g, h]
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sha")]
+fn sha256_schedule_x86(words: [u32; 16]) -> [u32; 4] {
+    use core::arch::x86_64::{__m128i, _mm_add_epi32, _mm_sha256msg1_epu32, _mm_sha256msg2_epu32};
+    // SAFETY: the four registers hold the sixteen words in order, earliest in the low lane.
+    unsafe {
+        let [a, b, _, d]: [__m128i; 4] = core::mem::transmute(words);
+        let w7 =
+            core::mem::transmute::<[u32; 4], __m128i>([words[9], words[10], words[11], words[12]]);
+        let partial = _mm_add_epi32(_mm_sha256msg1_epu32(a, b), w7);
+        core::mem::transmute(_mm_sha256msg2_epu32(partial, d))
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "sha2")]
+fn sha256_rounds_arm(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
+    use core::arch::aarch64::{uint32x4_t, vsha256h2q_u32, vsha256hq_u32};
+    // SAFETY: each register holds four u32 lanes in array order.
+    unsafe {
+        let [a, b]: [uint32x4_t; 2] = core::mem::transmute(state);
+        let sums = core::mem::transmute::<[u32; 4], uint32x4_t>(words);
+        core::mem::transmute([vsha256hq_u32(a, b, sums), vsha256h2q_u32(b, a, sums)])
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "sha2")]
+fn sha256_schedule_arm(words: [u32; 16]) -> [u32; 4] {
+    use core::arch::aarch64::{uint32x4_t, vsha256su0q_u32, vsha256su1q_u32};
+    // SAFETY: each register holds four u32 lanes in array order.
+    unsafe {
+        let [a, b, c, d]: [uint32x4_t; 4] = core::mem::transmute(words);
+        core::mem::transmute(vsha256su1q_u32(vsha256su0q_u32(a, b), c, d))
+    }
+}
+
+#[inline(always)]
+pub fn sha256_rounds(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
+    #[cfg(all(target_arch = "x86_64", not(mir2rs_scalar)))]
+    if std::is_x86_feature_detected!("sha") {
+        // SAFETY: all features required by the callee were detected above.
+        return unsafe { sha256_rounds_x86(state, words) };
+    }
+    #[cfg(all(target_arch = "aarch64", not(mir2rs_scalar)))]
+    if std::arch::is_aarch64_feature_detected!("sha2") {
+        // SAFETY: the feature test above is for this call.
+        return unsafe { sha256_rounds_arm(state, words) };
+    }
+    sha256_rounds_scalar(state, words)
+}
+
+#[inline(always)]
+pub fn sha256_schedule(words: [u32; 16]) -> [u32; 4] {
+    #[cfg(all(target_arch = "x86_64", not(mir2rs_scalar)))]
+    if std::is_x86_feature_detected!("sha") {
+        // SAFETY: all features required by the callee were detected above.
+        return unsafe { sha256_schedule_x86(words) };
+    }
+    #[cfg(all(target_arch = "aarch64", not(mir2rs_scalar)))]
+    if std::arch::is_aarch64_feature_detected!("sha2") {
+        // SAFETY: the feature test above is for this call.
+        return unsafe { sha256_schedule_arm(words) };
+    }
+    sha256_schedule_scalar(words)
+}
+
 macro_rules! floats {
     ($($name:ident $ty:ident $canonical:literal)+) => {$(
         pub mod $name {
@@ -322,6 +559,19 @@ pub const unsafe fn transmute<From: Copy, To: Copy>(value: From) -> To {
     unsafe { (&raw const value).cast::<To>().read_unaligned() }
 }
 
+/// A transmute guarded by the pointer width in MIR. Abort if it runs on the wrong target.
+///
+/// # Safety
+/// When the sizes match, the bytes have to be a value of `To`.
+#[inline(always)]
+pub unsafe fn transmute_or_abort<From: Copy, To: Copy>(value: From) -> To {
+    if size_of::<From>() != size_of::<To>() {
+        abort()
+    }
+    // SAFETY: the sizes are equal, and the caller promises the rest.
+    unsafe { (&raw const value).cast::<To>().read_unaligned() }
+}
+
 /// A pointer that Rattle proved isn't null, as in [`must`].
 ///
 /// # Safety
@@ -353,6 +603,11 @@ pub unsafe fn non_null_field(it: *mut u8) -> *mut u8 {
 #[repr(C, align(16))]
 pub struct Aligned16<T>(pub T);
 
+/// Rust gives `u64` four-byte alignment on some 32-bit targets.
+#[derive(Clone, Copy)]
+#[repr(C, align(8))]
+pub struct Aligned8<T>(pub T);
+
 /// An enum's alignment and whether it has a pointer, for the type of its bytes.
 pub struct Align<const BYTES: usize, const HAS_POINTER: bool>;
 
@@ -361,43 +616,59 @@ pub trait Unit {
 }
 
 macro_rules! units {
-    ($($bytes:literal $ty:ty)+) => {$(
-        impl<const HAS_POINTER: bool> Unit for Align<$bytes, HAS_POINTER> {
-            type Unit = $ty;
-        }
-    )+};
-}
-units! { 1 u8  2 u16  16 Aligned16<u128> }
-#[cfg(target_pointer_width = "64")]
-units! { 4 u32 }
-#[cfg(not(target_pointer_width = "64"))]
-units! { 8 u64 }
-
-/// A pointer that is in an enum should still look like one to LLVM, and an integer shouldn't.
-macro_rules! pointer_units {
-    ($bytes:literal $ty:ty) => {
-        impl Unit for Align<$bytes, true> {
-            type Unit = *mut u8;
-        }
+    ($bytes:literal, $plain:ty, $pointer:ty) => {
         impl Unit for Align<$bytes, false> {
-            type Unit = $ty;
+            type Unit = $plain;
         }
+        impl Unit for Align<$bytes, true> {
+            type Unit = $pointer;
+        }
+        const _: () = {
+            check_layout::<<Align<$bytes, false> as Unit>::Unit>($bytes, $bytes);
+            check_layout::<<Align<$bytes, true> as Unit>::Unit>($bytes, $bytes);
+        };
     };
 }
+units!(1, u8, u8);
+units!(2, u16, u16);
 #[cfg(target_pointer_width = "64")]
-pointer_units! { 8 u64 }
+units!(4, u32, u32);
+#[cfg(target_pointer_width = "64")]
+units!(8, u64, *mut u8);
 #[cfg(not(target_pointer_width = "64"))]
-pointer_units! { 4 u32 }
+units!(4, u32, *mut u8);
+
+// Keep pointers visible as pointers even when several fit in one unit. A variant may leave any slot uninitialized.
+macro_rules! pointer_unit {
+    ($bytes:literal, $plain:ty, $name:ident) => {
+        #[derive(Clone, Copy)]
+        #[repr(C, align($bytes))]
+        pub struct $name([MaybeUninit<*mut u8>; $bytes / size_of::<*mut u8>()]);
+        units!($bytes, $plain, $name);
+    };
+}
+#[cfg(not(target_pointer_width = "64"))]
+pointer_unit!(8, Aligned8<u64>, PtrUnit8);
+pointer_unit!(16, Aligned16<u128>, PtrUnit16);
 
 macro_rules! large_units {
-    ($($name:ident $bytes:literal)+) => {$(
+    ($($bytes:literal $plain:ident $pointer:ident)+) => {$(
         #[derive(Clone, Copy)]
         #[repr(align($bytes))]
-        pub struct $name([u8; $bytes]);
-        units! { $bytes $name }
+        pub struct $plain([u8; $bytes]);
+        pointer_unit!($bytes, $plain, $pointer);
     )+};
 }
-large_units! { Unit32 32  Unit64 64  Unit128 128  Unit256 256  Unit512 512  Unit1024 1024  Unit2048 2048  Unit4096 4096 }
+large_units! {
+    32 Unit32 PtrUnit32
+    64 Unit64 PtrUnit64
+    128 Unit128 PtrUnit128
+    256 Unit256 PtrUnit256
+    512 Unit512 PtrUnit512
+    1024 Unit1024 PtrUnit1024
+    2048 Unit2048 PtrUnit2048
+    4096 Unit4096 PtrUnit4096
+}
 
 /// Bytes that may be anything, with this alignment. `COUNT` is their number divided by that.
 pub type Blob<const ALIGN: usize, const COUNT: usize, const HAS_POINTER: bool> =
