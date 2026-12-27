@@ -701,3 +701,28 @@ fn bundled_helper_hashes_match_the_checkout() {
         );
     }
 }
+
+#[test]
+fn compiler_and_helpers_require_the_host_executable_format() {
+    let mut mac = [0u8; 32];
+    mac[..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+    mac[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
+    mac[12..16].copy_from_slice(&2u32.to_le_bytes());
+    assert!(matches_executable(&mac, "macos", "aarch64"));
+    assert!(!matches_executable(&mac, "linux", "aarch64"));
+    assert!(!matches_executable(&mac[..16], "macos", "aarch64"));
+    mac[12] = 6; // MH_DYLIB
+    assert!(!matches_executable(&mac, "macos", "aarch64"));
+    mac[12] = 2;
+    mac[4] = 7; // CPU_TYPE_X86_64
+    assert!(!matches_executable(&mac, "macos", "aarch64"));
+
+    let mut elf = [0u8; 64];
+    elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    elf[18] = 183;
+    assert!(matches_executable(&elf, "linux", "aarch64"));
+    assert!(!matches_executable(&elf, "macos", "aarch64"));
+    elf[18] = 62;
+    assert!(!matches_executable(&elf, "linux", "aarch64"));
+    assert!(matches_executable(&elf, "linux", "x86_64"));
+}

@@ -883,10 +883,10 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
                 .get(name)
                 .is_some_and(|expected| *expected == actual);
             // A binary without a matching manifest entry is never trusted on a hosted host.
-            // If the ELF belongs to another architecture, use the source-attested package,
+            // If the binary belongs to another architecture, use the source-attested package,
             // which the unified hosted builder can compile for this host.
             if matches && binary.is_file() {
-                match ensure_helper_arch(name, &binary) {
+                match ensure_host_arch(name, &binary) {
                     Ok(()) => {
                         hosted_helpers
                             .insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
@@ -917,7 +917,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         for name in ["hosted_mir", "join"] {
             let path = pins.stdlib.join(name);
             if path.is_file() && attested.contains_key(name) {
-                ensure_helper_arch(name, &path)?;
+                ensure_host_arch(name, &path)?;
                 hosted_tooling.insert(name.to_owned(), store.add_bytes(&fs::read(path)?)?);
             }
         }
@@ -934,34 +934,36 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     })
 }
 
-/// Refuse a helper that the bundle attests by source but cannot execute on this host.
-fn ensure_helper_arch(name: &str, path: &Path) -> Result<()> {
-    let bytes =
-        fs::read(path).with_context(|| format!("can't read {name} helper {}", path.display()))?;
+/// Check both the compiler and its tools before using a host-specific bundle.
+pub(crate) fn ensure_host_arch(name: &str, path: &Path) -> Result<()> {
+    let bytes = fs::read(path).with_context(|| format!("can't read {name} {}", path.display()))?;
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     ensure!(
-        bytes.get(0..4) == Some(b"\x7fELF"),
-        "the prebuilt {name} helper {} is not an ELF executable for this host",
+        matches_executable(&bytes, os, arch),
+        "the {name} binary {} is not a supported {arch}-{os} executable; install a matching bundle",
         path.display()
     );
-    let machine = bytes
-        .get(18..20)
-        .and_then(|it| it.try_into().ok())
-        .map(u16::from_le_bytes);
-    let expected = if cfg!(target_arch = "aarch64") {
-        183
-    } else if cfg!(target_arch = "x86_64") {
-        62
-    } else {
-        0
-    };
-    ensure!(
-        machine == Some(expected),
-        "the prebuilt {name} helper {} targets ELF machine {}, but this host needs {}; rebuild the helper bundle for this host",
-        path.display(),
-        machine.map_or_else(|| "unknown".to_owned(), |it| it.to_string()),
-        expected
-    );
     Ok(())
+}
+
+/// The bundle contains single-architecture executables, never universal binaries.
+fn matches_executable(bytes: &[u8], os: &str, arch: &str) -> bool {
+    match (os, arch) {
+        ("macos", "aarch64") => {
+            // mach_header_64, CPU_TYPE_ARM64, MH_EXECUTE.
+            bytes.len() >= 32
+                && bytes.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1])
+                && bytes.get(12..16) == Some(&2u32.to_le_bytes())
+        }
+        ("linux", "aarch64" | "x86_64") => {
+            // ELF64, little endian, EM_AARCH64 or EM_X86_64.
+            let machine = if arch == "aarch64" { 183u16 } else { 62u16 };
+            bytes.len() >= 64
+                && bytes.starts_with(b"\x7fELF\x02\x01")
+                && bytes.get(18..20) == Some(&machine.to_le_bytes())
+        }
+        _ => false,
+    }
 }
 
 /// Hashes helper source files by path and bytes, in sorted order.

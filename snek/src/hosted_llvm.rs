@@ -166,8 +166,8 @@ fn add_snek_runner_imports(program: &mut Program, interface: &mut Interface) -> 
 pub(crate) fn host_target() -> Result<Target> {
     let target = Target::host().context("this host has no supported mir2llvm target")?;
     ensure!(
-        matches!(target, Target::LinuxArm64),
-        "hosted mir2llvm execution is only available on Linux ARM64 with this Linux compiler bundle, not {}",
+        matches!(target, Target::LinuxArm64 | Target::MacArm64),
+        "unsupported hosted mir2llvm target {}",
         target.name()
     );
     Ok(target)
@@ -413,7 +413,7 @@ mod test {
         assert!(error.contains("LLVM 23"), "{error}");
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
     #[test]
     fn builder_compiles_and_runs_a_hosted_fixture() {
         if let Err(error) = check_tools() {
@@ -432,7 +432,7 @@ mod test {
     /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
     /// The package is generated on x86-64 because the pinned Rattle compiler is x86-64-only,
     /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
     #[test]
     fn builder_matches_the_hosted_reference_fixture() {
         let Some(package) = env::var_os("SNEK_HOSTED_FIXTURE") else {

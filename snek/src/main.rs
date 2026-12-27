@@ -1363,7 +1363,7 @@ const fn can_host() -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
         || cfg!(all(
             feature = "llvm",
-            target_os = "linux",
+            any(target_os = "linux", target_os = "macos"),
             target_arch = "aarch64"
         ))
 }
@@ -1373,29 +1373,7 @@ pub(crate) fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Ok(());
     }
-    let bytes = fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
-    ensure!(
-        bytes.get(0..4) == Some(b"\x7fELF"),
-        "the pinned Rattle compiler {} is not an executable for this host; install a matching hosted compiler bundle",
-        path.display()
-    );
-    let machine = bytes
-        .get(18..20)
-        .and_then(|it| it.try_into().ok())
-        .map(u16::from_le_bytes);
-    let expected = if cfg!(target_arch = "aarch64") {
-        183
-    } else {
-        0
-    };
-    ensure!(
-        machine == Some(expected),
-        "the pinned Rattle compiler {} targets ELF machine {}, but this host needs {}; install a matching compiler bundle",
-        path.display(),
-        machine.map_or_else(|| "unknown".to_owned(), |it| it.to_string()),
-        expected
-    );
-    Ok(())
+    repo::ensure_host_arch("pinned Rattle compiler", path)
 }
 
 /// The folder of this user's caches, which all checkouts share.
