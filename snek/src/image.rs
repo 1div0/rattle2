@@ -41,21 +41,20 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
                 cmd.env(name, value);
             }
         }
-        // mbx may expose its C compiler as a relative path. The step's
-        // current directory is private, so resolve tool paths before clearing
-        // the environment rather than leaking that private directory to Cargo.
-        for name in ["CC", "HOST_CC", "AR", "HOST_AR", "RANLIB", "HOST_RANLIB"] {
-            if let Some(value) = std::env::var_os(name) {
-                let path = PathBuf::from(&value);
-                cmd.env(
-                    name,
-                    if path.is_relative() {
-                        std::env::current_dir()?.join(path)
-                    } else {
-                        path
-                    },
-                );
-            }
+        // Do not pass Cargo's relative compiler shim into the staged cwd.
+        // The host compiler remains available through the explicit PATH.
+        for name in [
+            "CC",
+            "HOST_CC",
+            "AR",
+            "HOST_AR",
+            "RANLIB",
+            "HOST_RANLIB",
+            "CC_FOR_BUILD",
+            "AR_FOR_BUILD",
+            "RANLIB_FOR_BUILD",
+        ] {
+            cmd.env_remove(name);
         }
     }
     let output = process::output(&mut cmd)?;
