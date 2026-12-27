@@ -9,7 +9,10 @@ target=()
 case "${1:-hotspot}" in
 hotspot) ;;
 android) target=(--target android-x64) ;;
-*) echo "Expected hotspot or android" >&2; exit 1 ;;
+*)
+	echo "Expected hotspot or android" >&2
+	exit 1
+	;;
 esac
 "${SNEK_BIN:-target/debug/snek}" ffi ffi --lang kotlin --out "$out" >/dev/null
 nix develop .#llvm --command "${SNEK_BIN:-target/debug/snek}" c rattle2_moq_kt "${target[@]}" --level 3 --out "$out/lib"
