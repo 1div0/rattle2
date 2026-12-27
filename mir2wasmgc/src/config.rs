@@ -3,6 +3,7 @@
 use crate::describe::{Describer, Description, borrowed};
 use crate::emit::Emitter;
 use crate::host::{self, Entry, Shared};
+use crate::instead;
 use crate::ir;
 use crate::module::{self, Export};
 use rattle_ir::interface::{self, Interface};
@@ -12,7 +13,6 @@ use rattle_ir::surface::Surface;
 use rattle_ir::syntax::Program;
 use rattle_ir::types::{Result, Types};
 use rattle_ir::written::{check, id_of, whole};
-use rattle_typed::instead;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

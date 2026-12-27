@@ -4,16 +4,16 @@
 //! the start.
 
 use crate::emit::Emitter;
+use crate::facts::{FactKey, Facts, Sum};
+use crate::flow::Flow;
 use crate::ir::{Expr, Statement as To, Val};
 use crate::memory::{self, Code, Lead, Place as At};
 use crate::ops;
 use crate::shape::{Class, Form, Leaf, Shape, ShapeId, Unit};
+use crate::vars::Var;
 use rattle_ir::layout::Layout;
 use rattle_ir::syntax::*;
 use rattle_ir::types::{Environment, Id, Result, Type, lookup};
-use rattle_typed::facts::{ADDRESS, Facts, Sum};
-use rattle_typed::flow::Flow;
-use rattle_typed::vars::Var;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wasm_encoder::{Instruction as I, ValType};
@@ -43,12 +43,12 @@ impl Value {
         first.cloned().unwrap_or(Expr::I32(0))
     }
 
-    fn name(&self) -> &str {
-        self.parts.first().map_or("", |it| &it.name)
+    fn key(&self) -> FactKey {
+        self.parts.first().map_or(FactKey::Unknown, |it| it.key)
     }
 
-    fn names(&self) -> Vec<String> {
-        self.parts.iter().map(|it| it.name.clone()).collect()
+    fn keys(&self) -> Vec<FactKey> {
+        self.parts.iter().map(|it| it.key).collect()
     }
 
     fn codes(&self) -> Vec<Vec<Expr>> {
@@ -90,8 +90,8 @@ pub struct Body<'e, 't, 'p> {
     pub code: Code,
     /// The locals of each part of the variables that have some.
     pub held: HashMap<usize, Vec<Vec<u32>>>,
-    /// What has a name, and the pointer that it is.
-    pub named: HashMap<String, (Vec<Expr>, Option<Var>)>,
+    /// Wasm locals for each part and, for a pointer, what it leads to.
+    pub named: HashMap<FactKey, (Vec<Expr>, Option<Var>)>,
     /// The label of each block and loop around here.
     pub scopes: Vec<usize>,
     pub facts: Facts,
@@ -203,12 +203,17 @@ impl Body<'_, '_, '_> {
         }
         let ty = self.local(self.flow.variables[variable].0)?;
         let vars = self.vars[variable].clone();
-        let all = self.new_locals(ty, &vars, &format!("v{variable}"))?;
+        let all = self.new_locals(ty, &vars, |at| FactKey::Local(variable, at))?;
         self.held.insert(variable, all.clone());
         Ok(all)
     }
 
-    fn new_locals(&mut self, ty: Id, vars: &[Var], name: &str) -> Result<Vec<Vec<u32>>> {
+    fn new_locals(
+        &mut self,
+        ty: Id,
+        vars: &[Var],
+        key: impl Fn(usize) -> FactKey,
+    ) -> Result<Vec<Vec<u32>>> {
         let reps = self.emitter.reps_of(ty, vars)?;
         let Some((_, info)) = self.emitter.info(ty)? else {
             return Ok(Vec::new());
@@ -222,25 +227,25 @@ impl Body<'_, '_, '_> {
                 _ => None,
             };
             let code = own.iter().map(|it| Expr::Local(*it)).collect();
-            self.named.insert(format!("{name}_{at}"), (code, var));
+            self.named.insert(key(at), (code, var));
             all.push(own);
         }
         Ok(all)
     }
 
-    fn names_of(&mut self, ty: Id, name: &str) -> Result<Vec<String>> {
+    fn keys_of(&mut self, ty: Id, key: impl Fn(usize) -> FactKey) -> Result<Vec<FactKey>> {
         let count = self.emitter.info(ty)?.map_or(0, |it| it.1.parts.len());
-        Ok((0..count).map(|at| format!("{name}_{at}")).collect())
+        Ok((0..count).map(key).collect())
     }
 
-    fn values_of(names: Vec<String>, held: Vec<Vec<u32>>) -> Vec<Val> {
+    fn values_of(keys: Vec<FactKey>, held: Vec<Vec<u32>>) -> Vec<Val> {
         let mut held = held.into_iter();
         let mut code = move || {
             let own = held.next().unwrap_or_default();
             own.into_iter().map(Expr::Local).collect()
         };
-        let one = |name| Val { name, code: code() };
-        names.into_iter().map(one).collect()
+        let one = |key| Val { key, code: code() };
+        keys.into_iter().map(one).collect()
     }
 
     /// Sets these locals, all at once.
@@ -279,15 +284,15 @@ impl Body<'_, '_, '_> {
         self.emitter
             .share(own, &vars, &value.vars)
             .map_err(|it| format!("at _{local}: {it}"))?;
-        let names = self.names_of(own, &format!("v{variable}"))?;
-        if value.parts.len() != names.len() {
+        let keys = self.keys_of(own, |at| FactKey::Local(variable, at))?;
+        if value.parts.len() != keys.len() {
             return Err("a value has another number of parts".into());
         }
-        self.facts.sets(&names, &value.names(), value.sum.clone());
-        if let ([name], [it]) = (&names[..], &value.parts[..])
+        self.facts.sets(&keys, &value.keys(), value.sum.clone());
+        if let ([key], [it]) = (&keys[..], &value.parts[..])
             && self.flow.is_set_once(variable)
         {
-            self.facts.fix(name, value.sum.clone(), &it.name);
+            self.facts.fix(*key, value.sum.clone(), it.key);
         }
         if !self.is_final {
             return Ok(());
@@ -319,7 +324,7 @@ impl Body<'_, '_, '_> {
                 self.same(value.ty, own.ty)?;
                 self.emitter.share(own.ty, &own.vars, &value.vars)?;
                 // No value reads one of these: the statements that load from them give it to a local.
-                self.facts.sets(&own.names(), &value.names(), None);
+                self.facts.sets(&own.keys(), &value.keys(), None);
                 if self.is_final {
                     let codes = self.emitter.codes(&value, &own.vars)?;
                     let to = own.codes().concat().into_iter().map(|it| match it {
@@ -365,13 +370,13 @@ impl Body<'_, '_, '_> {
                 };
                 self.storages.insert(key, own.clone());
                 if self.flow.is_plain(*local) && self.can_be_locals(ty)? {
-                    let name = format!("s{local}");
-                    let names = self.names_of(ty, &name)?;
+                    let key = |at| FactKey::Storage(*local, at);
+                    let keys = self.keys_of(ty, key)?;
                     let held = match self.is_final {
-                        true => self.new_locals(ty, &own, &name)?,
+                        true => self.new_locals(ty, &own, key)?,
                         false => Vec::new(),
                     };
-                    let value = Value::new(ty, own, Self::values_of(names, held));
+                    let value = Value::new(ty, own, Self::values_of(keys, held));
                     self.plain.insert(*local, value);
                     return self.statements(body);
                 }
@@ -576,8 +581,8 @@ impl Body<'_, '_, '_> {
         self.emitter
             .share(result, &own, rest)
             .map_err(|it| format!("in what a call of {path} gives: {it}"))?;
-        let names = self.names_of(result, &format!("v{variable}"))?;
-        self.facts.sets(&names, &[], None);
+        let keys = self.keys_of(result, |at| FactKey::Local(variable, at))?;
+        self.facts.sets(&keys, &[], None);
         if !self.is_final {
             return Ok(());
         }
@@ -1002,11 +1007,11 @@ impl Body<'_, '_, '_> {
     /// A number of bytes as one of what a pointer leads to.
     fn count_of(&mut self, var: Var, sum: &Sum) -> Result<Expr> {
         let mut named = HashMap::new();
-        for (name, _) in &sum.terms {
-            if let Some((code, None)) = self.named.get(name)
+        for (key, _) in &sum.terms {
+            if let Some((code, None)) = self.named.get(key)
                 && let [one] = &code[..]
             {
-                named.insert(name.clone(), one.clone());
+                named.insert(*key, one.clone());
             }
         }
         self.emitter.count_of(var, sum, &named)
@@ -1019,7 +1024,10 @@ impl Body<'_, '_, '_> {
         let to = self.operand(first)?;
         let second = self.operand(second)?;
         let size = self.operand(size)?;
-        let sum = size.sum.clone().unwrap_or(self.facts.sum(size.name()));
+        let sum = size
+            .sum
+            .clone()
+            .unwrap_or_else(|| self.facts.sum(size.key()));
         let unit = self.intern(Type::Unit);
         let byte = self.intern(Type::Int(Int::U8));
         let var = to.vars[0];
@@ -1291,12 +1299,12 @@ impl Body<'_, '_, '_> {
                 let ty = self.local(local)?;
                 let variable = self.flow.read(operand)?;
                 let vars = self.vars[variable].clone();
-                let names = self.names_of(ty, &format!("v{variable}"))?;
+                let keys = self.keys_of(ty, |at| FactKey::Local(variable, at))?;
                 let held = match self.is_final {
                     true => self.variable(variable)?,
                     false => Vec::new(),
                 };
-                Ok(Value::new(ty, vars, Self::values_of(names, held)))
+                Ok(Value::new(ty, vars, Self::values_of(keys, held)))
             }
             Operand::Constant(bits, ty) => {
                 let ty = self.resolve(ty)?;
@@ -1550,7 +1558,7 @@ impl Body<'_, '_, '_> {
             ops::binary(own.emitter, &mut own.code, op, leaves, a.one(), b.one())
         })?;
         if let Type::Usize | Type::Isize = self.emitter.types.get(a.ty) {
-            value.sum = self.facts.apply(op, a.name(), b.name());
+            value.sum = self.facts.apply(op, a.key(), b.key());
         }
         Ok(value)
     }
@@ -1601,7 +1609,7 @@ impl Body<'_, '_, '_> {
             ops::cast(&mut body.code, kind, own, leaf, value.one())
         })?;
         if is_same && matches!(kind, Cast::Exact | Cast::Truncating) {
-            result.parts[0].name = value.name().to_string();
+            result.parts[0].key = value.key();
         }
         Ok(result)
     }
@@ -1629,9 +1637,9 @@ impl Body<'_, '_, '_> {
             ));
         }
         self.made(bool, |own| {
-            let test = match (a.name(), b.name()) {
-                (_, "0") => own.is_null(a)?,
-                ("0", _) => own.is_null(b)?,
+            let test = match (a.key(), b.key()) {
+                (_, FactKey::Dangling(0)) => own.is_null(a)?,
+                (FactKey::Dangling(0), _) => own.is_null(b)?,
                 _ => own.is_same(a, b)?,
             };
             Ok(match op {
@@ -1706,17 +1714,23 @@ impl Body<'_, '_, '_> {
             return Ok(None);
         }
         let zero = Sum::default();
-        let sums = [a, b].map(|it| self.facts.sum(it.name()));
+        let sums = [a, b].map(|it| self.facts.sum(it.key()));
         let pointer = self.intern(Type::RawPointer);
         let null = self.emitter.scalar(0, pointer)?;
         let mut all = Vec::new();
         for sum in &sums {
             all.push(match sum.pointer() {
-                Some(([name], var)) => {
-                    let known = self.named.get(name).cloned();
-                    let (code, own) = known.unwrap_or((vec![Expr::Dangling(0)], None));
-                    let name = name.clone();
-                    let part = Val { name, code };
+                Some((key, var)) => {
+                    let (code, own) = match key {
+                        FactKey::Dangling(address) => (vec![Expr::Dangling(address)], None),
+                        _ if !self.is_final => (Vec::new(), None),
+                        _ => self
+                            .named
+                            .get(&key)
+                            .cloned()
+                            .ok_or("no code for the pointer in an address comparison")?,
+                    };
+                    let part = Val { key, code };
                     Some(Value::new(pointer, vec![own.unwrap_or(var)], vec![part]))
                 }
                 _ if *sum == zero => Some(null.clone()),
@@ -1932,7 +1946,7 @@ impl Body<'_, '_, '_> {
                     let [first, second] =
                         <[Vec<To>; 2]>::try_from(arms).map_err(|_| "a choice is of two")?;
                     self.code.push(To::If(condition.one(), first, second));
-                    parts = Self::values_of(vec![String::new(); all.len()], all);
+                    parts = Self::values_of(vec![FactKey::Unknown; all.len()], all);
                 }
                 Value::new(named[0], to.to_vec(), parts)
             }
@@ -1954,7 +1968,7 @@ impl Body<'_, '_, '_> {
             // Only hints.
             (Intrinsic::Prefetch, [_]) => self.emitter.nothing(unit)?,
             (Intrinsic::Offset, [at, bytes]) if self.is_pointer(at.ty) && bytes.ty == isize => {
-                let sum = self.facts.sum(bytes.name());
+                let sum = self.facts.sum(bytes.key());
                 self.go_on(at, &sum, to[0])?
             }
             (Intrinsic::Distance, [a, b]) if self.is_pointer(a.ty) => {
@@ -2021,24 +2035,24 @@ impl Body<'_, '_, '_> {
             }
             (Intrinsic::Addr, [at]) if self.is_pointer(at.ty) => {
                 let part = Val {
-                    name: ADDRESS.into(),
+                    key: FactKey::Address,
                     code: vec![Expr::Address],
                 };
                 let ty = self.intern(Type::Usize);
                 Value {
-                    sum: Some(Sum::address(self.facts.same(&at.names()), at.vars[0])),
+                    sum: Some(Sum::address(self.facts.first(at.key()), at.vars[0])),
                     ..Value::new(ty, Vec::new(), vec![part])
                 }
             }
             (Intrinsic::WithAddr, [at, address]) if self.is_pointer(at.ty) => {
-                let own = self.facts.same(&at.names());
-                let mut sum = self.facts.sum(address.name());
-                let base = sum.base.take();
-                if base.as_ref() == Some(&own) {
+                let own = self.facts.first(at.key());
+                let mut sum = self.facts.sum(address.key());
+                let base = sum.base.take().map(|it| it.0);
+                if base == Some(own) {
                     // It goes on from its own address.
                     return self.go_on(at, &sum, to[0]);
                 }
-                if base.is_some() || own != ["0"] {
+                if base.is_some() || own != FactKey::Dangling(0) {
                     return Err("no translation for a pointer with another one's address".into());
                 }
                 // One without memory. Rattle has it wherever a slice or a `Vec` is empty.

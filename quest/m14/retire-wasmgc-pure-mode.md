@@ -35,10 +35,6 @@ Proven vs tested: Rattle proves 64-bit MIR; `mir2wasmgc` and its JS/WasmGC harne
 - Verify `just aac-web` and `mir2wasmgc/bench/run.py` (smoke/dry check or run) no longer invoke `pure` or `$new_u8`/`$new_i16`.
 - Confirm `grep -rn 'is_pure\|is_hybrid\|\$new_u8' mir2wasmgc/ parity/aac/` returns zero matches.
 
-## Related
-
-- [Absorb orphaned rattle-typed into mir2wasmgc and delete dead mir2js abstractions](/quest/m14/absorb-orphaned-rattle-typed-into-mir2wasmgc.md) - complementary dead-code removal in `mir2wasmgc`
-
 ## Hosts
 
 - linux - runs `mir2wasmgc` suites against committed/fetched MIR (`azure-arm`, `fedora`, or `desktop`)

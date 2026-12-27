@@ -3924,8 +3924,8 @@ So the question of whether a compiler in Rattle can be proven right is answered:
 
 **What it taught us**, for whoever writes a backend for memory with types:
 
-- **MIR's pointers have no type.** [What finds one](rattle-typed) was made for `mir2js`, and `mir2wasmgc` uses it.
-- **A block has slots of one type**, so a map's node needs one for its keys and one for its values. [Twelve functions of MIR](rattle-typed/src/instead.mir) stand in for Rattle's own, and only tests say that they keep the contracts of those.
+- **MIR's pointers have no type.** [`mir2wasmgc`](mir2wasmgc) infers what each pointer leads to from the loads and stores, as `mir2js` did.
+- **A block has slots of one type**, so a map's node needs one for its keys and one for its values. [Twelve functions of MIR](mir2wasmgc/src/instead.mir) stand in for Rattle's own, and only tests say that they keep the contracts of those.
 - **64-bit integers were the cost.** JavaScript has no fast one, so each operator looked at both sides, unless the MIR said that the number stays below 2^53. Those ranges made `comb` 3.5 times as fast and reading a varint twice, and left hashing at 280 ns in place of 12.
 - **Functions that give several values** did so in a new array, which is most of what a map's call took.
 - **One runtime for all packages** let a `Vec` go from one into another as it was, and five crates on one page took 6% less by it.

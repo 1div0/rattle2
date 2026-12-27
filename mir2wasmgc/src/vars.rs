@@ -2,38 +2,26 @@
 //!
 //! Each pointer has a variable, and two that meet become one. A variable that has to lead to two types is refused.
 
+use crate::shape::Unit;
 use rattle_ir::types::Result;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::fmt::{Debug, Write};
-use std::hash::Hash;
+use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Var(usize);
 
-/// What a block has over and over from where a pointer leads.
-pub trait Unit: Clone + Debug + Eq + Hash {
-    /// Whether two pointers of which only one counts by its target are of two kinds, and so in need of two functions.
-    const COUNTS_TELL: bool;
-    /// How much of it there is, to find the larger of two.
-    fn slots(&self) -> u64;
-    /// Whether this is what the other one starts with.
-    fn starts(&self, other: &Self) -> bool;
-    /// For people.
-    fn shown(&self) -> String;
-}
-
-/// What is where a pointer leads, and what the pointers in there lead to, in the order of its slots.
+/// What a pointer leads to, and the variables of its nested pointers in shape order.
 #[derive(Clone, Debug)]
-pub struct Target<U> {
-    pub unit: U,
+pub struct Target {
+    pub unit: Unit,
     pub vars: Vec<Var>,
 }
 
 #[derive(Clone, Debug)]
-struct Node<U> {
-    target: Option<Target<U>>,
-    /// Something counts memory in units of the target, so that can't turn out to be the start of a larger one.
+struct Node {
+    target: Option<Target>,
+    /// A counted pointer to a struct needs an array and index. An uncounted one can be just the struct.
     is_counted: bool,
     /// The pointers that this one was made from. Whoever counts from here needs those to be what can be counted, too.
     from: Vec<Var>,
@@ -42,16 +30,17 @@ struct Node<U> {
 }
 
 #[derive(Clone, Debug)]
-enum Entry<U> {
+enum Entry {
     /// Another one stands for it, or yet another for that.
     Same(Cell<Var>),
-    Root(Node<U>),
+    Root(Node),
 }
 
-pub struct Vars<U> {
-    entries: Vec<Entry<U>>,
+#[derive(Default)]
+pub struct Vars {
+    entries: Vec<Entry>,
     /// A number for each unit, and for what a pointer to it leads to on from there.
-    units: HashMap<U, usize>,
+    units: HashMap<Unit, usize>,
     shapes: HashMap<(usize, Vec<usize>), usize>,
     /// The number of all that each variable that the program has one of leads to, once that is settled.
     settled: HashMap<Var, usize>,
@@ -63,18 +52,7 @@ type Shape = (usize, Vec<Var>);
 /// How many pointers one after another tell two types apart. No type nests as deeply as this.
 const DEPTH: usize = 2 * 128;
 
-impl<U> Default for Vars<U> {
-    fn default() -> Self {
-        Vars {
-            entries: Vec::new(),
-            units: HashMap::new(),
-            shapes: HashMap::new(),
-            settled: HashMap::new(),
-        }
-    }
-}
-
-impl<U: Unit> Vars<U> {
+impl Vars {
     pub fn fresh(&mut self) -> Var {
         self.add(false)
     }
@@ -104,14 +82,14 @@ impl<U: Unit> Vars<U> {
         var
     }
 
-    fn node(&self, var: Var) -> &Node<U> {
+    fn node(&self, var: Var) -> &Node {
         match &self.entries[self.find(var).0] {
             Entry::Root(node) => node,
             Entry::Same(_) => unreachable!("`find` gives a root"),
         }
     }
 
-    pub fn target(&self, var: Var) -> Option<&Target<U>> {
+    pub fn target(&self, var: Var) -> Option<&Target> {
         self.node(var).target.as_ref()
     }
 
@@ -134,22 +112,21 @@ impl<U: Unit> Vars<U> {
         };
         let (target, pairs) = match (first.target, second.target) {
             (Some(x), Some(y)) => {
-                // The longer one has all that the other has. What counts by the shorter one would then be wrong.
-                let (long, short, short_counts) = if x.unit.slots() >= y.unit.slots() {
-                    (x, y, second.is_counted)
-                } else {
-                    (y, x, first.is_counted)
-                };
-                let is_equal = long.unit == short.unit;
-                if !is_equal && (short_counts || !short.unit.starts(&long.unit)) {
+                if x.unit != y.unit {
                     return Err(format!(
                         "a pointer leads to two types, {} and {}",
-                        long.unit.shown(),
-                        short.unit.shown()
+                        x.unit.shown(),
+                        y.unit.shown()
                     ));
                 }
-                let pairs: Vec<_> = long.vars.iter().copied().zip(short.vars).collect();
-                (Some(long), pairs)
+                if x.vars.len() != y.vars.len() {
+                    return Err(format!(
+                        "{} has inconsistent pointer counts",
+                        x.unit.shown()
+                    ));
+                }
+                let pairs = x.vars.iter().copied().zip(y.vars).collect();
+                (Some(x), pairs)
             }
             (x, y) => (x.or(y), Vec::new()),
         };
@@ -167,7 +144,7 @@ impl<U: Unit> Vars<U> {
     }
 
     /// Says that a pointer leads to this.
-    pub fn leads_to(&mut self, var: Var, target: Target<U>) -> Result<()> {
+    pub fn leads_to(&mut self, var: Var, target: Target) -> Result<()> {
         let other = self.fresh();
         self.entries[other.0] = Entry::Root(Node {
             target: Some(target),
@@ -230,8 +207,7 @@ impl<U: Unit> Vars<U> {
                     open.extend(&it.vars);
                     let next = self.units.len() + 1;
                     let unit = *self.units.entry(it.unit).or_insert(next);
-                    let is_told = U::COUNTS_TELL && self.is_counted(root);
-                    (2 * unit + usize::from(is_told), it.vars)
+                    (2 * unit + usize::from(self.is_counted(root)), it.vars)
                 }),
             ));
         }
@@ -367,8 +343,7 @@ impl<U: Unit> Vars<U> {
             None => *text += "?;",
             Some(target) => {
                 seen.insert(root, next);
-                let is_told = U::COUNTS_TELL && self.node(root).is_counted;
-                let count = if is_told { "+" } else { "" };
+                let count = if self.is_counted(root) { "+" } else { "" };
                 let _ = write!(text, "{count}{:?}(", target.unit);
                 for &it in &target.vars {
                     self.write(it, seen, text);

@@ -453,6 +453,13 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
                 return _3
             }
         }
+        fn literal_address_is_null() -> bool {
+            let _0: raw_pointer let _1: usize let _2: bool
+            _0 = 8:raw_pointer
+            _1 = intrinsic addr(_0)
+            _2 = eq usize _1, 0:usize
+            return _2
+        }
         type Pair { variant(u32, u32) }
     "#;
     let calls = r#"
@@ -462,6 +469,7 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
         println!("negative_terms {} {} {} {} {}", 77u64.shown(), 88u64.shown(), 4isize.shown(), 4isize.shown(), mir::negative_terms(77, 88, 4, 4).shown());
         println!("zero_object_copy {}", mir::zero_object_copy().shown());
         println!("distance_same_array {}", mir::distance_same_array().shown());
+        println!("literal_address_is_null {}", mir::literal_address_is_null().shown());
     "#;
     compare(
         mir,
@@ -472,6 +480,7 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
             "negative_terms",
             "zero_object_copy",
             "distance_same_array",
+            "literal_address_is_null",
         ],
         calls,
         &[
@@ -481,6 +490,7 @@ fn pointer_arithmetic_and_bulk_copy_parity() {
             "negative_terms",
             "zero_object_copy",
             "distance_same_array",
+            "literal_address_is_null",
         ],
     );
 }
