@@ -62,26 +62,19 @@ export function jsonCases(api, lines, measure) {
 	function some(option) {
 		return split(option).fields[0];
 	}
-	// Read the exposed rest slice as document members. Returning a GC-backed
-	// iterator to next_member/next_element currently fails at the Wasm boundary.
+	function string(handle) {
+		return text.decode(Uint8Array.from(api.copyOut(handle)));
+	}
 	function list(rest, object = false) {
-		const bytes = Uint8Array.from(api.copyOut(split(rest).fields[0]));
-		const view = new DataView(bytes.buffer);
+		const next = object ? api.moq_json.next_member : api.moq_json.next_element;
 		const items = [];
-		for (let at = 0; at < bytes.length;) {
-			const length = view.getUint32(at, true) & 0xfffffff;
-			const start = at + 8 + length;
-			const end = start + view.getUint32(at + 4, true);
-			if (end > bytes.length || (!object && length)) throw new Error("invalid document member");
-			const key = text.decode(bytes.subarray(at + 8, start));
-			const child = new Uint8Array(8 + end - start);
-			child.set(bytes.subarray(at, at + 8));
-			child.fill(0, 0, 3);
-			child[3] &= 0xf0;
-			child.set(bytes.subarray(start, end), 8);
-			const item = value(ok(api.moq_json.read(api.copy(child))));
-			items.push(object ? [key, item] : item);
-			at = end;
+		for (;;) {
+			const entry = some(next(rest));
+			if (!entry) break;
+			const { fields } = split(entry);
+			if (object) items.push([string(fields[0]), value(fields[1])]);
+			else items.push(value(fields[0]));
+			rest = fields.at(-1);
 		}
 		return object ? Object.fromEntries(items) : items;
 	}
@@ -102,7 +95,7 @@ export function jsonCases(api, lines, measure) {
 				return bits.getFloat64(0);
 			}
 			case "String":
-				return text.decode(Uint8Array.from(api.copyOut(it)));
+				return string(it);
 			case "Array":
 				return list(it);
 			case "Object":
