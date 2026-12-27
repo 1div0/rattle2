@@ -19,7 +19,6 @@ Decided 2026-12-27 (maintainer, `/quest-plan`, security-refined during review of
 2. **Preserve small golden fixtures & suppress RN lockfile diff noise without unpinning `npm ci`**
    - Keep [`snek-ffi/tests/committed.rs`](/snek-ffi/tests/committed.rs) checking exact generated source diffs on the small golden fixtures (`boundary_*`, `slab_*`, `kept_c`, `lent_c`, `waits_py`) and verifying generation/determinism (without committed `.rt`) for the large crates.
    - While `snek-ffi/javascript/app/` remains in tree (until React Native is removed per [`VISION.md`](/VISION.md)), keep [`snek-ffi/javascript/app/package-lock.json`](/snek-ffi/javascript/app/package-lock.json) committed so [`snek-ffi/javascript/app.sh:20-21`](/snek-ffi/javascript/app.sh#L20-L21) continues running pinned `npm ci`, and add `snek-ffi/javascript/app/package-lock.json linguist-generated -diff` to [`.gitattributes`](/.gitattributes).
-   - Once the existing large generated crates are removed from git, tighten [`AGENTS.md`](/AGENTS.md) line 14 from *"never check in new large machine-generated FFI glue crates"* to *"never check in large machine-generated FFI glue crates"*.
 
 3. **Update `quest.toml`, `docs/`, and verification**
    - Update [`quest.toml`](/quest.toml) path globs (`[tests.snek-ffi*]`, `[tests.ffi]`, `[tests.prove]`, `[tests.plans-standing]`), [`docs/snek-ffi.md`](/docs/snek-ffi.md), and [`docs/catalog.py`](/docs/catalog.py) so catalog/axiom checks continue enforcing every large generated FFI crate via its committed `imports.axioms` + `mir/rpkg.sha256`.

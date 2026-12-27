@@ -2,7 +2,7 @@
 
 ## Goal
 
-Fix all 6 verified unresolved CodeRabbit bugs from [`#469`](https://github.com/kixel-ai/rattle2/pull/469) in `track_engine`, `track_parts`, `session_wants`, and `rattle/moq_track/README.md` (plus the `Engine::fetch` wake bug) AND close the P1/P2 runtime protocol bugs from [`#458`](https://github.com/kixel-ai/rattle2/pull/458) in `moq_ietf_session` (`MAX_REQUEST_UPDATES` enforcement, premature `TooManyRequests` session kill, `heard_setup` guard, and admission ordering).
+Fix all 6 verified bugs from [`#469`](https://github.com/kixel-ai/rattle2/pull/469) in `track_engine`, `track_parts`, `session_wants`, and `rattle/moq_track/README.md` (plus the `Engine::fetch` wake bug) AND close the P1/P2 runtime protocol bugs from [`#458`](https://github.com/kixel-ai/rattle2/pull/458) in `moq_ietf_session` (`MAX_REQUEST_UPDATES` enforcement, premature `TooManyRequests` session kill, `heard_setup` guard, and admission ordering).
 
 Non-goals: proving `PeerRequests` table ownership, queue `progress`, or `session_wants` / `moq_session` asked-range invariants in AnTT (moved to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627) when `m11` retired).
 
