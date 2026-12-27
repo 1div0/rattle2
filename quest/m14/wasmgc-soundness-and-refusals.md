@@ -8,6 +8,9 @@ Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (o
 
 ## Plan
 
+Decided 2026-12-27 (maintainer, `/quest-plan`):
+- ✅ Gate this quest behind [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md): since `js/auth` is decoupled behind that spike, fix these P0/P1 `mir2wasmgc` bugs only if `mir2wasmgc` survives the spike, and retire this quest alongside `mir2wasmgc` if `mir2llvm -> wasm32` wins (rejected: fixing `mir2wasmgc` immediately before the web-backend spike decides its fate).
+
 1. **Fix nonzero dangling object pointer miscompilation (P0, `#508`)**
    - Refuse lowering nonzero `Expr::Dangling(number)` into uncounted `Lead::Object` in [`mir2wasmgc/src/emit.rs:1270-1277`](/mir2wasmgc/src/emit.rs#L1270-L1277) (or propagate `is_counted` forward across `Vars::derive` in [`vars.rs:176-184`](/mir2wasmgc/src/vars.rs#L176-L184) so nonzero dangling pointers always stay counted).
    - Consult `self.facts.first(...)` in [`mir2wasmgc/src/body.rs:1643-1649`](/mir2wasmgc/src/body.rs#L1643-L1649) (`compare`), stop folding `with_addr(0, nonzero)` to `ref.null` in [`mir2wasmgc/src/memory.rs:900-905`](/mir2wasmgc/src/memory.rs#L900-L905) (`object_at`) / `led()` / `is_same()`, preserve nonzero dangling addresses inside constant arrays in [`emit.rs:1339`](/mir2wasmgc/src/emit.rs#L1339) (`elements`), and remove the asymmetric `FactKey::Constant(..0)` kludge in [`mir2wasmgc/src/facts.rs:186-195`](/mir2wasmgc/src/facts.rs#L186-L195).
@@ -37,8 +40,11 @@ Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (o
 
 - linux - runs `mir2wasmgc` Node/Bun/Chromium gate tests and `just ci`
 
+## Required
+
+- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - run only if `mir2wasmgc` survives the spike; retire alongside `mir2wasmgc` if `mir2llvm -> wasm32` wins
+
 ## Related
 
-- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - if `mir2llvm -> wasm32` wins and retires `mir2wasmgc` before this quest runs, retire this quest alongside `mir2wasmgc`
 - [Fix mir2llvm Node-API cross-target ABI, unified JS MaybeNan/f32 validation, and Go/Swift kept-borrow FFI bugs](/quest/m13/node-abi-and-js-floats.md) - unifies `shared.mjs` float validation with `web.mjs`
 - [Delete concluded spikes, fallible_collections, and stale cache/JS drag](/quest/m9/delete-concluded-spikes-and-dead-drag.md) - removes `translate.rs` `"player"` hack and duplicate `parity/js/qmux.ts`
