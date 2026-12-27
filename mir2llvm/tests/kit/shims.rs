@@ -4,7 +4,7 @@
 
 use super::cases;
 use super::tools::{self, LIMIT, Runtimes};
-use mir2llvm::{Module, Options, Request, WIDE, units};
+use mir2llvm::{Module, Options, Request, units};
 use rattle_ir::pkg;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -134,18 +134,13 @@ pub fn check(
     count: Option<NonZeroUsize>,
     runtimes: &Runtimes,
 ) -> Result<String> {
-    let modules = modules(&rust.root, options, count)?;
-    let needs_wide = modules.iter().any(|it| it.needs_wide);
+    let mut modules = modules(&rust.root, options, count)?;
+    let units = modules.len();
+    if modules.iter().any(|it| it.needs_wide) {
+        modules.push(mir2llvm::wide(options)?);
+    }
     let mut objects = units::objects(&modules, folder, level, options, LANES, LIMIT)?;
     objects.push(runtimes.get(options.target, options.is_sanitized)?);
-    if needs_wide {
-        let source = tools::save(folder.join("wide.c"), WIDE)?;
-        let output = folder.join("wide.o");
-        let mut clang =
-            mir2llvm::tools::compile(&source, options.target, options.is_sanitized, &output);
-        tools::run(&mut clang)?;
-        objects.push(output);
-    }
     let built = rust.get()?;
     let calls: String = SEEDS
         .iter()
@@ -174,11 +169,7 @@ pub fn check(
     tools::run(clang.arg("-o").arg(&program))?;
     let said = tools::run(Command::new(&program).env("ASAN_OPTIONS", "detect_leaks=1"))?;
     match said == built.answers {
-        true => Ok(format!(
-            " ({} lines, {} units)",
-            said.lines().count(),
-            modules.len()
-        )),
+        true => Ok(format!(" ({} lines, {units} units)", said.lines().count())),
         false => Err(format!("it says\n{said}\nand not\n{}", built.answers)),
     }
 }
