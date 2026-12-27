@@ -231,7 +231,13 @@ impl Programs {
         }
         if target == Target::IosArm64 {
             // iOS can't spawn programs. Load each one beside the libraries it tests.
-            linker.args(["-dylib", "-exported_symbol", "_main", "-rpath", "@loader_path"]);
+            linker.args([
+                "-dylib",
+                "-exported_symbol",
+                "_main",
+                "-rpath",
+                "@loader_path",
+            ]);
             linker.args(["-install_name", &format!("@rpath/{name}.dylib")]);
         } else if target.is_apple() {
             linker.args(["-rpath", "@executable_path"]);
