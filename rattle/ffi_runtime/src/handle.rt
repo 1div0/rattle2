@@ -147,7 +147,10 @@ impl<T: Send> Handle<T> {
     pub fn new(value: T) -> (Handle<T>, Seen)
         ensures { specs.nodes.Filled (names_of result.0.shelf.value) result.1 }
     {
-        let (hull, head, room) = Hull::open(Box::new(Both { head: vacant(), room: full(value) }));
+        // The block starts empty, so that nothing has to be copied into it but the value.
+        let (hull, head, room) = Hull::open(Box::new(Both { head: vacant(), room: vacant() }));
+        let mut room = room;
+        room.as_mut().put(value);
         let spot = room.filled();
         let settled = match pooled() {
             None => settle(spot),
