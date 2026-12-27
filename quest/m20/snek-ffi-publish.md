@@ -14,7 +14,7 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
 - **Fail-closed baseline discovery:** never treat missing local tags (e.g., a shallow CI checkout) as a first release. Query remote tags (`git ls-remote --tags origin`) for `<name>-ffi-v*` and check target registries/releases for existing versions (excluding the target `--version` itself so an idempotent resume of a partially published version does not treat itself as an earlier release). Refuse loudly if an earlier version exists on `origin` or any requested registry but its baseline commit, `mir/rpkg.sha256`, or `api.json` cannot be loaded. Allow skipping baseline checks ONLY when neither `origin` nor the target registries have any prior version, OR when `--first-release` is passed AND no prior version exists.
 - **Fail-fast semver gate (milliseconds):**
   1. Verify committed MIR freshness for every crate in the target (single crate or `library.toml` multi-crate library).
-  2. Run [`snek-semver`](/quest/m20/rattle-interface-semver.md) against the baseline `<name>-ffi-v*` commit's `mir/rpkg.sha256` -> `.rpkg.zst`, filtered to items reachable from the library's FFI exports (reporting unexported internal `pub` changes as non-gating notes; handling `Baseline::OlderSchema` with a warning while still running `api.json` checks).
+  2. Run [`snek-semver`](/snek-semver/src/lib.rs) against the baseline `<name>-ffi-v*` commit's `mir/rpkg.sha256` -> `.rpkg.zst`, filtered to items reachable from the library's FFI exports (reporting unexported internal `pub` changes as non-gating notes; handling `Baseline::OlderSchema` with a warning while still running `api.json` checks).
   3. Compare the current FFI surface against the baseline commit's `api.json` using [`snek-ffi/src/lock.rs`](/snek-ffi/src/lock.rs) whenever an `api.json` exists or C-family targets (`c`, `cpp`, `go`, `swift`) are requested (extending `Lock` to report compatible additions alongside breaks so `fix`, `additive`, and `breaking` phases are all enforced consistently under Cargo `0.x`/`1.x` version rules).
   4. Refuse to publish if either side exceeds the active `[release].policy` / `--max` ceiling (or if a breaking change does not advance a semver-incompatible version component), naming every offending item.
 - **Artifact attestation check:** before invoking any uploader, verify the packed artifacts from `snek ffi pack` exist for every requested `--lang` and match the exact target version, source git commit, and committed `mir/rpkg.sha256` digests embedded by [`snek ffi pack`](/quest/m13/ffi-release.md), refusing stale or mixed-commit archives loudly.
@@ -38,7 +38,6 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
 ## Required
 
 - [Pack the bindings for every registry, reproducibly](/quest/m13/ffi-release.md) - produces the packed FFI artifacts and embedded source-commit/version/MIR metadata that `snek ffi publish` verifies and uploads
-- [Fast Rattle Interface semver diff](/quest/m20/rattle-interface-semver.md) - supplies `snek-semver` for the fast Rattle input-side check
 
 ## Related
 

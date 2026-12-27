@@ -23,6 +23,7 @@ members = [
   "snek",
   "snek-release",
   "snek-ffi",
+  "snek-semver",
   "snek-ts",
   "stand-ins",
   "track",
@@ -74,7 +75,6 @@ serde = { version = "1", features = ["derive"] }
 semver = { version = "1", features = ["serde"] }
 flate2 = "1"
 toml_edit = "0.25"
-ureq = "3"
 serde_json = { version = "1", features = [
   "float_roundtrip",
   "unbounded_depth",

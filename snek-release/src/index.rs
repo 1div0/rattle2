@@ -1,7 +1,9 @@
 //! What a sparse index says each crate published, and the `.crate` archives it serves.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 use semver::{Version, VersionReq};
@@ -20,7 +22,6 @@ pub struct Index {
     source: Source,
     /// The `dl` template from the index's `config.json`.
     dl: String,
-    agent: ureq::Agent,
 }
 
 enum Source {
@@ -86,10 +87,6 @@ struct Config {
 impl Index {
     /// An `http(s)://` URL or a directory, with its `config.json`.
     pub fn new(location: &str) -> Result<Self> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .into();
         let source = if location.starts_with("https://") || location.starts_with("http://") {
             let base = if location.ends_with('/') {
                 location.to_string()
@@ -107,7 +104,6 @@ impl Index {
         let mut index = Index {
             source,
             dl: String::new(),
-            agent,
         };
         let config = index
             .read("config.json")?
@@ -159,20 +155,9 @@ impl Index {
             url.starts_with("https://") || url.starts_with("http://"),
             "unsupported URL {url}"
         );
-        let mut response = self
-            .agent
-            .get(url)
-            .call()
-            .with_context(|| format!("fetching {url}"))?;
-        match response.status().as_u16() {
-            200 => Ok(Some(
-                response
-                    .body_mut()
-                    .with_config()
-                    .limit(LIMIT)
-                    .read_to_vec()
-                    .with_context(|| format!("reading {url}"))?,
-            )),
+        let (status, body) = get(url).with_context(|| format!("fetching {url}"))?;
+        match status {
+            200 => Ok(Some(body)),
             // Any other status, a 403 from a mirror's access policy included, is an error
             // rather than a first release.
             404 | 410 | 451 => Ok(None),
@@ -206,6 +191,35 @@ impl Index {
             .with_context(|| format!("{name} {} from {url}", entry.vers))?;
         Ok(bytes)
     }
+}
+
+/// The status and body of what is at `url`, by the `curl` that `snek` fetches all else with.
+fn get(url: &str) -> Result<(u16, Vec<u8>)> {
+    let mut curl = Command::new("curl")
+        // No .curlrc, which could add credentials.
+        .args(["--disable", "--silent", "--show-error", "--location"])
+        .args(["--proto", "=https,http", "--proto-redir", "=https,http"])
+        .args(["--connect-timeout", "30", "--user-agent", "snek-release"])
+        .args(["--write-out", "%{stderr}%{http_code}", "--url", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("running curl, which has to be on PATH")?;
+    let mut body = Vec::new();
+    let stdout = curl.stdout.take().context("stdout is piped")?;
+    // What is over the limit isn't read. As that closes the pipe, `curl` ends too.
+    let read = stdout.take(LIMIT + 1).read_to_end(&mut body);
+    let output = curl.wait_with_output().context("running curl")?;
+    read?;
+    ensure!(body.len() as u64 <= LIMIT, "it has more than {LIMIT} bytes");
+    let said = String::from_utf8_lossy(&output.stderr);
+    ensure!(output.status.success(), "curl failed: {}", said.trim());
+    let status = said.trim().parse();
+    Ok((
+        status.with_context(|| format!("curl gave no status: {said}"))?,
+        body,
+    ))
 }
 
 /// Check that `bytes` hash to `cksum`.
@@ -286,6 +300,51 @@ fn prefix(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+
+    #[test]
+    fn a_registry_over_http() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = BufReader::new(stream.try_clone().unwrap()).lines();
+                let line = request.next().unwrap().unwrap();
+                let (status, body) = match line.split(' ').nth(1).unwrap() {
+                    "/config.json" => ("200 OK", r#"{"dl": "http://nowhere"}"#),
+                    "/al/ph/alpha" => ("302 Found\r\nlocation: /moved", ""),
+                    "/moved" => ("200 OK", r#"{"vers": "0.1.0", "cksum": "ab"}"#),
+                    "/be/ta/beta" => ("404 Not Found", "none"),
+                    "/hu/ge/huge" => ("200 OK\r\nx: y", "huge"),
+                    _ => ("403 Forbidden", "no"),
+                };
+                for _ in request.map_while(|line| line.ok().filter(|line| !line.is_empty())) {}
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+                if body == "huge" {
+                    let chunk = vec![b' '; 1 << 20];
+                    while stream.write_all(&chunk).is_ok() {}
+                } else {
+                    stream.write_all(body.as_bytes()).unwrap();
+                }
+            }
+        });
+        let index = Index::new(&url).unwrap();
+        assert_eq!(
+            index.versions("alpha").unwrap()[0].vers,
+            Version::new(0, 1, 0)
+        );
+        assert!(index.versions("beta").unwrap().is_empty());
+        let refused = |name: &str| format!("{:#}", index.versions(name).unwrap_err());
+        assert!(
+            refused("gamma").contains("HTTP 403"),
+            "{}",
+            refused("gamma")
+        );
+        assert!(refused("huge").contains("more than"), "{}", refused("huge"));
+        let gone = format!("{:#}", get("http://127.0.0.1:1/").unwrap_err());
+        assert!(gone.contains("curl failed"), "{gone}");
+    }
 
     #[test]
     fn index_paths() {

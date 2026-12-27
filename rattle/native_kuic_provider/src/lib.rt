@@ -42,7 +42,7 @@ impl Keeper {
         if foreign::sign(&self.key, text, &mut tag) { Some(tag) } else { None }
     }
 
-    /// A rejected draw or an unavailable entropy source gives no value.
+    /// Uniform up to `high`. Only an unavailable entropy source gives no value.
     pub fn random(&self, high: u64) -> Option<u64>
         ensures { (n : ℕ) → result ≡ Some n → n ≤ high }
     {
