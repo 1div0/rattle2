@@ -404,8 +404,11 @@ fn a_killed_run_pins_nothing() {
         .unwrap();
     child.stderr.as_mut().unwrap().read_exact(&mut [0]).unwrap();
     let alive = collect(root.path(), NOTHING, day(99), false);
+    // `wait` closes it otherwise, and on macOS the child can then still end by itself, which deletes its folder.
+    let stdin = child.stdin.take();
     child.kill().unwrap();
     child.wait().unwrap();
+    drop(stdin);
     assert_eq!(alive.unwrap().entries, 0);
     assert_eq!(count(&root), (1, 1));
     assert_eq!(fs::read_dir(root.path().join("runs")).unwrap().count(), 2);
