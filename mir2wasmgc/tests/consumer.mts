@@ -27,7 +27,7 @@ export function exercise(api: Api, names: string[]) {
 	const strings = Vec.split(Vec.make([text.make("démo")]));
 	const first: string = text.split(strings[0]);
 	if (first !== "démo") throw new Error("Vec<String>");
-	const bytes: U53[] = Vec_u8.split(Vec_u8.make(new Uint8Array([1, 255])));
+	const bytes: Uint8Array = Vec_u8.split(Vec_u8.make(new Uint8Array([1, 255])));
 	if (bytes[1] !== 255) throw new Error("Vec<u8>");
 	const pair = Tuple.split(Tuple.make({ _0: text.make("a"), _1: text.make("b") }));
 	if (text.split(pair.fields._0) !== "a" || text.split(pair.fields._1) !== "b") throw new Error("tuple fields");

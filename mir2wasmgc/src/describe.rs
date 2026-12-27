@@ -6,21 +6,21 @@
 use crate::body::Value;
 use crate::emit::Emitter;
 use crate::host::{self, Child, Children, Entry};
-use crate::ir::{Expr, Function};
-use crate::memory::{Code, Lead};
+use crate::ir::{Expr, Function, Statement};
+use crate::memory::{Code, Lead, Place};
 use crate::module::Export;
-use crate::shape::{Leaf, Shape, Unit};
+use crate::shape::{Leaf, Shape, ShapeId, Unit};
 use crate::vars::Var;
 use rattle_ir::interface::Interface;
 use rattle_ir::surface::Surface;
-use rattle_ir::syntax::Format;
+use rattle_ir::syntax::{Format, Int};
 use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use snek_ts::public_name;
 use std::collections::HashMap;
-use wasm_encoder::ValType;
+use wasm_encoder::{Instruction as I, ValType};
 
 /// The exports of a module, and the types and memories in them, each of which has a number.
 #[derive(Debug, Default, Serialize)]
@@ -67,6 +67,8 @@ pub struct Memory {
     pub new: Option<String>,
     pub load: Option<String>,
     pub store: Option<String>,
+    pub load_bytes: Option<String>,
+    pub store_bytes: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -192,7 +194,7 @@ impl<'i> Describer<'i> {
         };
         let given = (0..parameters.len() as u32).map(Expr::Local).collect();
         let gives = write(emitter, &mut code, given)?;
-        code.push(crate::ir::Statement::Return(gives));
+        code.push(Statement::Return(gives));
         let name = format!("${}", self.exports.len());
         self.exports.push(Export {
             name: name.clone(),
@@ -230,6 +232,8 @@ impl<'i> Describer<'i> {
             new: None,
             load: None,
             store: None,
+            load_bytes: None,
+            store_bytes: None,
         };
         if form.shape.is_some() && lead != Lead::Unknown {
             let pointer = match lead {
@@ -268,11 +272,78 @@ impl<'i> Describer<'i> {
                 Ok(vec![])
             })?;
             memory.store = Some(store);
+
+            // Only a GC array of exactly one unsigned byte gets bulk exports.
+            if let Lead::Elements(array) = lead
+                && matches!(
+                    emitter.shapes.info(shape).shape,
+                    Shape::Leaf(Leaf::Int(Int::U8))
+                )
+                && matches!(self.description.types.get(of), Some(Is::Integer(8, false)))
+            {
+                memory.load_bytes = Some(self.bytes(emitter, shape, array, true)?);
+                memory.store_bytes = Some(self.bytes(emitter, shape, array, false)?);
+            }
         }
         let number = self.description.memories.len();
         self.description.memories.push(memory);
         self.memories.insert(own, number);
         Ok(number)
+    }
+
+    /// Check both ranges before the first store. An empty slice need not have a block.
+    fn bytes(
+        &mut self,
+        emitter: &mut Emitter,
+        shape: ShapeId,
+        array: u32,
+        to_linear: bool,
+    ) -> Result<String> {
+        let params = vec![
+            crate::ir::reference(array),
+            ValType::I32,
+            ValType::I32,
+            ValType::I32,
+        ];
+        self.export(emitter, params, vec![], |own, code, given| {
+            let [block, index, at, count] = given.as_slice() else {
+                return Err("expected a byte pointer, address and count".into());
+            };
+            let trap = |test| Statement::If(test, vec![Statement::Unreachable], vec![]);
+            code.push(trap(Expr::op(I::I32LtS, [count.clone(), Expr::I32(0)])));
+            code.push(Statement::If(
+                Expr::op(I::I32Eqz, [count.clone()]),
+                vec![Statement::Return(vec![])],
+                vec![],
+            ));
+            code.push(trap(Expr::op(I::RefIsNull, [block.clone()])));
+            code.push(trap(Expr::op(I::I32LtS, [index.clone(), Expr::I32(0)])));
+            let len = code.hold(ValType::I32, Expr::op(I::ArrayLen, [block.clone()]));
+            code.push(trap(Expr::op(I::I32GtU, [index.clone(), len.clone()])));
+            let remaining = Expr::op(I::I32Sub, [len, index.clone()]);
+            code.push(trap(Expr::op(I::I32GtU, [count.clone(), remaining])));
+
+            // The end can be 4 GiB even for a valid transfer.
+            let wide = |n| Expr::op(I::I64ExtendI32U, [n]);
+            let end = Expr::op(I::I64Add, [wide(at.clone()), wide(count.clone())]);
+            let pages = wide(Expr::op(I::MemorySize(0), []));
+            let bytes = Expr::op(I::I64Shl, [pages, Expr::I64(16)]);
+            code.push(trap(Expr::op(I::I64GtU, [end, bytes])));
+
+            let gc = Place::Elements {
+                array,
+                block: block.clone(),
+                index: index.clone(),
+            };
+            let linear = Place::Linear(at.clone());
+            let places = if to_linear {
+                (linear, gc)
+            } else {
+                (gc, linear)
+            };
+            own.copy_linear(code, shape, places, count.clone())?;
+            Ok(vec![])
+        })
     }
 
     fn list(

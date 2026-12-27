@@ -345,27 +345,28 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 
 - **Numbers:** 64 and 128 bits are `bigint`s, and at most 32 bits `number`s. A result of at most 32 unsigned bits has the type `U53`. [No larger one does yet](../quest/m14/wasmgc-subtype-enums.md), also where a type says that it is at most 2^53 - 1. Any other argument throws, and none is converted.
 - **Each conversion is a call.** `view` lends JavaScript's bytes, `Vec_u8.make` and `String.make` copy to values of Rattle's, and `bytes` and `split` copy back.
+- **WebAssembly byte staging is limited to 4 GiB per instance.** A region past 4 GiB refuses, and after one that ends there no later byte conversion has room to stage.
 - **`[Symbol.dispose]()` drops a value**, also at the end of a `using`, and does nothing the second time. A value that the engine collects is dropped too. React Native does that at the next call, or when the runtime ends, since Hermes may collect on another thread.
 - **A handle belongs to one `load`.** A worker loads the library itself. React Native's module refuses every thread but the one that installed it, so it can't be called where React Native runs JavaScript on the UI thread.
 - **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `rattle2-moq` have, and [a value that borrows another](#other-languages-without-rust2), which C, C++, Go, Swift and Python have. The package for Node has no `package.json` until [the packager](../quest/m13/ffi-release.md) writes one.
 
-**It copies a payload less than rust2's binding, and each call takes longer:** 2 times as long to copy a frame out, 4 to 10 times with a datagram, and up to 24 times to read a small message. rust2 makes a whole message into an object in one call. Here a message stays Rattle's, and each step into it is a call and mostly a handle, which `split` spells out. `just snek-ffi-javascript-measure` makes the same calls through both, in turn and in one process. Each starts from JavaScript's own values and looks at all that it gets:
+**Bulk byte copies reduce WebAssembly payload conversion time.** `just snek-ffi-javascript-measure` makes the same calls through `snek ffi`, rust2, and WebAssembly in one Node 24 process. At a 1,200-byte payload, its current medians are shown below. The WebAssembly path uses one bulk Wasm call and one independent `Uint8Array` copy.
 
-| With a payload of 1,200 bytes | Copies of it | By rust2 | `snek ffi` | rust2 | WebAssembly by `snek js` |
+| With a payload of 1,200 bytes | rust2 copies | `snek ffi` copies | rust2 | `snek ffi` | WebAssembly by `snek js` |
 |---|---:|---:|---:|---:|---:|
-| Call a method that gives a number | | | 141 ns | 25 ns | 703 ns |
-| Read a `GROUP` | | | 3.0 µs | 0.12 µs | 3.8 µs |
-| Write one | | | 4.0 µs | 0.66 µs | 4.1 µs |
-| Read one, and write it | | | 5.9 µs | 0.97 µs | 6.4 µs |
-| Read a datagram | 2 | 3 | 6.2 µs | 0.59 µs | 101 µs |
-| Write a datagram | 3 | 4 | 3.9 µs | 1.1 µs | 196 µs |
-| Read one, and write it again | 3 | 7 | 7.3 µs | 1.6 µs | 94 µs |
-| Put a frame in the cache | 1 | 2 | 420 ns | 125 ns | 3,731 ns |
-| Get one, copied | 1 | 2 | 2.5 µs | 1.1 µs | 86 µs |
-| Make a cache, and drop it | | | 640 ns | 100 ns | 609 ns |
+| Call a method that gives a number | 0 | 0 | 0.025 µs | 0.141 µs | 0.732 µs |
+| Read a `GROUP` | 0 | 0 | 0.121 µs | 3.000 µs | 3.737 µs |
+| Write one | 0 | 0 | 0.712 µs | 3.115 µs | 3.532 µs |
+| Read one, and write it | 0 | 0 | 0.986 µs | 5.568 µs | 5.535 µs |
+| Read a datagram | 3 | 2 | 0.955 µs | 6.483 µs | 11.886 µs |
+| Write a datagram | 4 | 3 | 1.389 µs | 7.152 µs | 18.500 µs |
+| Read one, and write it again | 7 | 3 | 1.688 µs | 7.530 µs | 30.392 µs |
+| Put a frame in the cache | 2 | 1 | 0.127 µs | 0.427 µs | 3.833 µs |
+| Get one, copied | 2 | 1 | 0.903 µs | 2.309 µs | 4.494 µs |
+| Make a cache, and drop it | 0 | 0 | 0.098 µs | 0.625 µs | 0.633 µs |
 
-These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's lists of bytes cross one byte at a time.
+These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's byte-list conversions use one bulk Wasm call and one independent `Uint8Array` copy.
 
 | Bytes of the addon for x86-64 Linux | `snek ffi` | rust2 |
 |---|---:|---:|

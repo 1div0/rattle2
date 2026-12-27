@@ -88,7 +88,7 @@ export interface Api {
   split(value: Owned): { readonly tag: string; readonly fields: Field[] };
   duplicate<T extends Owned>(value: T): T;
   copyIn(type: number, values: Iterable<Field>): Owned;
-  copyOut(value: Owned): Field[];
+  copyOut(value: Owned): Field[] | Uint8Array;
   copyBytes(value: Owned): Uint8Array;
   copyInto(value: Owned, bytes: Uint8Array): void;
 "#;
@@ -440,8 +440,11 @@ pub fn generate<'a>(
                     )?;
                 }
                 if *can_split {
+                    let bytes = *text || matches!(types[*element], Type::Integer(8, false));
                     let items = if *text {
                         "string".into()
+                    } else if bytes {
+                        "Uint8Array".into()
                     } else {
                         format!("{}[]", all.output(*element)?)
                     };
@@ -451,8 +454,7 @@ pub fn generate<'a>(
                         i,
                         vec![format!("(value: {name}): {items}")],
                     )?;
-                    // One copy, where the numbers of a list would be one for each.
-                    if *text || matches!(types[*element], Type::Integer(8, false)) {
+                    if bytes {
                         let bytes = [namespace.as_str(), owner, "bytes"];
                         let text = format!("(value: {name}): Uint8Array");
                         bindings.add(&bytes, "copyBytes", i, vec![text])?;
