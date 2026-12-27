@@ -1,4 +1,4 @@
-//! The varints of `rattle/moq_coding`, for `rattle/mir2wasm` to compile. `write` there appends to a `Vec`, so the one here
+//! The varints of `rattle/moq_coding`, for the translators to compile. `write` there appends to a `Vec`, so the one here
 //! has the same contract over an array. No program ships this.
 //!
 //! Each public function takes what a line of `mir/cases.txt` has: a byte with the form, and then what to read or write.
