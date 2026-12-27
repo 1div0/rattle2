@@ -271,10 +271,7 @@ impl Sealed {
         let dir = tempfile::Builder::new()
             .prefix(&format!("work.{}.", std::process::id()))
             .tempdir_in(&self.work_root)?;
-        let lock = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(dir.path().join(".lock"))?;
+        let lock = crate::store::open_lock(dir.path().join(".lock"))?;
         lock.lock()?;
         let work = Work {
             dir,
