@@ -126,14 +126,10 @@ pub fn emit(
     for &it in &unit.program.items {
         written += &emitter.write(it)?;
     }
-    unit.program.compares.clone()?;
+    emitter.check_whole()?;
     let drops = unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok();
     if let Some(path) = main {
         written += &emitter.hosted_entry(path, drops)?;
-    } else if drops {
-        let why =
-            "no translation for a thread local with a drop, which a thread of C's wouldn't run";
-        return Err(why.to_string());
     }
     let mut tables = String::new();
     for (id, _) in unit.program.tables() {
