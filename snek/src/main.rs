@@ -410,6 +410,43 @@ struct Host {
     hosted: Option<hosted_llvm::Builder>,
 }
 
+/// The root passed to the crate's own bodies step distinguishes a program
+/// from a library even when its foreign contracts preclude a verdict.
+fn proof_program<'a>(plan: &Plan, aim: &'a Aim) -> Option<&'a str> {
+    if !matches!(aim.claim, Claim::Proven { .. } | Claim::Conditional { .. }) {
+        return None;
+    }
+    let name = name_of(&aim.folder);
+    let bodies = aim
+        .needs
+        .iter()
+        .filter_map(|id| plan.step(*id))
+        .find(|step| step.kind == Kind::Bodies && step.crate_name == name)?;
+    bodies
+        .command
+        .last()?
+        .ends_with("/src/main.rt")
+        .then_some(name)
+}
+
+/// Even a proof with no exports invalidates an earlier executable and MIR.
+fn take_outputs(plan: &Plan, out: &Path) -> Result<Older> {
+    let exports = plan
+        .exports()
+        .iter()
+        .map(|it| it.name.trim_end_matches(".mir"));
+    let programs = plan
+        .aims()
+        .iter()
+        .filter_map(|aim| proof_program(plan, aim));
+    let mut older = Older::default();
+    for program in exports.chain(programs).collect::<BTreeSet<_>>() {
+        older.take(&out.join(program))?;
+        older.take(&out.join(format!("{program}.mir")))?;
+    }
+    Ok(older)
+}
+
 impl Host {
     fn open() -> Result<Self> {
         Host::at(Repo::find()?)
@@ -886,14 +923,7 @@ impl Host {
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
-        // What fails leaves no older result behind, not even an executable that this run wouldn't make.
-        let mut older = Older::default();
-        for export in plan.exports() {
-            let program = export.name.trim_end_matches(".mir");
-            for name in [program, &format!("{program}.mir")] {
-                older.take(&self.out.join(name))?;
-            }
-        }
+        let older = take_outputs(&plan, &self.out)?;
 
         let toolchain = self.toolchain.clone();
         let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
@@ -1025,12 +1055,9 @@ impl Host {
                     .get(&self.repo.root.join(&aim.folder))
                     .is_some_and(|it| it.files.contains_key("src/main.rt"));
                 // A program that others use as a library is another crate there.
-                let is_library = matches!(aim.claim, Claim::Proven { mir: None })
-                    || (matches!(aim.claim, Claim::Conditional { axioms: None, .. })
-                        && !aim.needs.iter().any(|step| {
-                            plan.step(*step)
-                                .is_some_and(|step| step.kind == Kind::Verdict)
-                        }));
+                let is_library =
+                    matches!(aim.claim, Claim::Proven { .. } | Claim::Conditional { .. })
+                        && proof_program(&plan, aim).is_none();
                 if !(is_program && is_library) {
                     let rank = self.is_usual(&plan, aim);
                     let best = recorded
