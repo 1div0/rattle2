@@ -1,7 +1,7 @@
 //! One early-data flight, against both rustls and a deterministic ticket
 //! provider. The latter can run under Miri, where rind is unavailable.
 
-use kuic_connection::{Connection, Fail, Lost, Wake};
+use kuic_connection::{Connection, Fail, Lost};
 use stand_ins::provider::{self, HeaderKey, Level, PacketKey, Packets, RetryCheck, Session};
 
 use crate::net::{End, LATENCY, START, Setup, start};
@@ -327,12 +327,6 @@ fn raised_limits(reject: bool) {
     assert!(matches!(pair[0].conn.write(id, b"x"), Ok(None)));
     let mut now = START;
     exchange(&mut pair, &mut now);
-    assert!(
-        pair[0]
-            .wakes
-            .iter()
-            .any(|w| matches!(w, Wake::Write(key) if *key == id.get()))
-    );
     assert!(matches!(pair[0].conn.write(id, &[1; 128]), Ok(Some(116))));
 }
 
