@@ -153,6 +153,11 @@ fn guarded_transmutes_and_enum_copies_on_both_pointer_widths() {
     let (folder, program) = width_fixture();
     let path = folder.path();
     succeeds(&mut Command::new(program), path);
+    check_32_bit_targets(path);
+}
+
+#[track_caller]
+fn check_32_bit_targets(path: &Path) {
     // Generate code, since metadata alone doesn't instantiate the transmute's size assertion.
     succeeds(
         Command::new("rustc").args([
@@ -901,4 +906,5 @@ fn bit_operations() {
         folder.path(),
     );
     succeeds(&mut Command::new(program), folder.path());
+    check_32_bit_targets(folder.path());
 }
