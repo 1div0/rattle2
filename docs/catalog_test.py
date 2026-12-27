@@ -126,6 +126,23 @@ class Catalog(unittest.TestCase):
             "declares `extern`", "no direct or transitive `.axioms`",
         )
 
+    def test_program_axioms_can_cover_a_dependency_claim(self):
+        self.assertEqual(
+            self.run_on(
+                {
+                    "rattle/a/snek.toml": "",
+                    "rattle/a/src/lib.rt": 'unsafe extern "Rattle" {}\n',
+                    "rattle/a/README.md": "# A\n\n" + TABLE.format("", "| `a` ends | **Tested** |"),
+                    "rattle/a/mir/rpkg.sha256": "",
+                    "rattle/deep/low/mir/rpkg.sha256": None,
+                    "rattle/b/snek.toml": 'deps = ["a"]\n[foreign]\n',
+                    "rattle/b/it.axioms": "",
+                    "rattle/b/README.md": "# B\n\n" + TABLE.format(": a", "| `b` runs `a` | **Proven**, if [these](it.axioms) hold |"),
+                }
+            )[0],
+            "",
+        )
+
     def test_nested_dependency_axioms_are_required(self):
         self.refuses(
             {

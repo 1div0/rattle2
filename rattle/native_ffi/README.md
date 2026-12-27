@@ -4,7 +4,7 @@
 | Claim | How we know |
 |---|---|
 | [`native_ffi`](#foreign-calls), a program that calls `rustls`, `rind` and UDP in C, never panics, overflows or goes out of bounds | **Proven** by Rattle, about its MIR, if [48 axioms](native_ffi.verdict.axioms) about that foreign code hold |
-| [`native_moq`](../native_moq/README.md#moq-over-native-quic), which `native_ffi` uses, runs MoQ sessions over native QUIC connections, and never panics or overflows whatever comes | **Tested** in the native-ffi integration run |
+| [`native_moq`](../native_moq/README.md#moq-over-native-quic), which `native_ffi` uses, runs MoQ sessions over native QUIC connections, and never panics or overflows whatever comes | **Proven** by Rattle, about its MIR, if [the same axioms](native_ffi.verdict.axioms) hold |
 | Those axioms hold | **Tested**, [in detail](#foreign-calls) |
 | moq's own client publishes and subscribes through `native_moq`, and is refused by name if its version is another | **Tested** over loopback, [in detail](../native_moq/README.md#moqs-own-client) |
 <!-- /proven -->

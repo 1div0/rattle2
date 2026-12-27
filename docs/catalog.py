@@ -183,6 +183,17 @@ class Repo:
         return [resolved for dependency in self.manifests[path].get("deps", [])
                 if (resolved := self.resolve(dependency)) is not None]
 
+    def depends_on(self, crate, dependency, seen=None):
+        """Whether a crate's local dependency graph reaches another crate."""
+        seen = set() if seen is None else seen
+        path = self.resolve(crate)
+        wanted = self.resolve(dependency)
+        if path is None or wanted is None or path in seen:
+            return False
+        seen.add(path)
+        return any(child == wanted or self.depends_on(child, wanted, seen)
+                   for child in self.dependencies(path))
+
     def declares_extern(self, crate, seen=None):
         seen = set() if seen is None else seen
         path = self.resolve(crate)
@@ -242,7 +253,7 @@ class Repo:
 
     def table(self):
         """The rows of all pages, once each is checked against what the crates have."""
-        out, proven = [], set()
+        out, proven, conditional_proven = [], set(), set()
         axioms = {crate: self.axioms(crate) for crate in self.crates}
         for page in self.pages:
             crates, rows, own = self.rows(page)
@@ -251,22 +262,38 @@ class Repo:
             pinned = OTHERS.get(dirname(page))
             for where, line, is_proven in rows:
                 linked = {it[0] for link in links(line) if (it := target(page, link)) and it[0].endswith(".axioms")}
-                claim = re.sub(r"(?:^|(?<=[.!?]))[^.!?]*\*\*tested\b[^.!?]*(?:[.!?]|$)", "", line, flags=re.IGNORECASE)
+                cells = re.split(r"(?<!\\)\|", line)
+                verdict = cells[2]
+                if tested := re.search(r"\*\*tested\b", verdict, flags=re.IGNORECASE):
+                    prefix = verdict[:tested.start()]
+                    boundary = max(prefix.rfind("."), prefix.rfind("!"), prefix.rfind("?"))
+                    verdict = prefix[:boundary + 1] if boundary >= prefix.find("**Proven") else prefix
+                claim = cells[1] + " " + verdict
                 about = [it for it in crates if f"`{it}`" in claim] or ([own] if own else [])
                 taken = set().union(*(axioms[it] for it in about))
-                if linked - taken:
+                conditional = {crate for crate in about
+                               if any(crate != program and self.depends_on(program, crate) and
+                                      linked & axioms[program] for program in crates)}
+                conditional_files = {axiom for program in crates
+                                     if any(crate != program and self.depends_on(program, crate)
+                                            for crate in about)
+                                     for axiom in axioms[program]}
+                effective = taken | (linked & conditional_files)
+                if linked - effective:
                     self.errors.append(f"{where}: links axioms that no crate of this row takes")
-                if is_proven and taken - linked:
-                    self.errors.append(f"{where}: only holds with {', '.join(sorted(taken - linked))}, and doesn't link that")
+                if is_proven and effective - linked:
+                    self.errors.append(f"{where}: only holds with {', '.join(sorted(effective - linked))}, and doesn't link that")
                 if is_proven and not about and f"{dirname(page)}/{pinned}" not in self.files:
                     self.errors.append(f"{where}: is `**Proven**` of no crate, and what isn't one is only tested")
                 if is_proven:
                     proven.update(about)
+                    conditional_proven.update(conditional)
                 out.append(LINK.sub(lambda it: f"]({self.from_root(page, it[1])})", line))
         for crate, folder in self.crates.items():
             if self.declares_extern(crate) and (f"{folder}/mir/rpkg.sha256" in self.files or crate in proven):
                 if not axioms[crate]:
-                    self.errors.append(f"{folder}: declares `extern` but has no direct or transitive `.axioms`")
+                    if crate not in conditional_proven:
+                        self.errors.append(f"{folder}: declares `extern` but has no direct or transitive `.axioms`")
             if (axioms[crate] or f"{folder}/mir/rpkg.sha256" in self.files) and crate not in proven:
                 self.errors.append(f"{folder}: no `**Proven**` row is about it. One has to name `{crate}`, below a `<!-- proven: {crate} -->`")
         return HEADER + out

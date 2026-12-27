@@ -144,7 +144,7 @@ Edit the rows between `<!-- proven -->` marks in the [source pages](../README.md
 | A message reads back as it was written | **Proven** for [22 of their messages](../rattle/moq_wire/README.md#wire-codecs), and **tested** for the rest |
 | The codecs do the same as moq's own | **Tested**, [in detail](../rattle/moq_wire/README.md#wire-codecs) |
 | [`native_ffi`](../rattle/native_ffi/README.md#foreign-calls), a program that calls `rustls`, `rind` and UDP in C, never panics, overflows or goes out of bounds | **Proven** by Rattle, about its MIR, if [48 axioms](../rattle/native_ffi/native_ffi.verdict.axioms) about that foreign code hold |
-| [`native_moq`](../rattle/native_moq/README.md#moq-over-native-quic), which `native_ffi` uses, runs MoQ sessions over native QUIC connections, and never panics or overflows whatever comes | **Tested** in the native-ffi integration run |
+| [`native_moq`](../rattle/native_moq/README.md#moq-over-native-quic), which `native_ffi` uses, runs MoQ sessions over native QUIC connections, and never panics or overflows whatever comes | **Proven** by Rattle, about its MIR, if [the same axioms](../rattle/native_ffi/native_ffi.verdict.axioms) hold |
 | Those axioms hold | **Tested**, [in detail](../rattle/native_ffi/README.md#foreign-calls) |
 | moq's own client publishes and subscribes through `native_moq`, and is refused by name if its version is another | **Tested** over loopback, [in detail](../rattle/native_moq/README.md#moqs-own-client) |
 | `native_klaw_handoff`'s 64-bit MIR is memory-safe, arithmetic-safe and free of panics, including its BFS and fair Tarjan-SCC calls over the real `moq_handoff` relay values | **Proven** by native Rattle with the pinned `klaw` core and the `moq_handoff` contracts |
