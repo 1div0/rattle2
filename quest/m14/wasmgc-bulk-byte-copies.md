@@ -24,7 +24,7 @@ Decided 2026-12-27 (maintainer):
 
 1. **WasmGC bulk byte-copy exports ([`mir2wasmgc/src/describe.rs`](/mir2wasmgc/src/describe.rs)):**
    - Extend `describe::Memory` with `load_bytes: Option<String>` and `store_bytes: Option<String>`.
-   - In `Describer::memory`, emit them only when `emitter.is_hybrid` (drop this guard if [`retire-wasmgc-pure-mode.md`](/quest/m14/retire-wasmgc-pure-mode.md) has already landed), `lead` is `Lead::Elements(array)`, and the element shape is `Shape::Leaf(Leaf::Int(Int::U8))`. Leave them `None` for all other element types and memory kinds.
+   - In `Describer::memory`, emit them only when `lead` is `Lead::Elements(array)` and the element shape is `Shape::Leaf(Leaf::Int(Int::U8))`. Leave them `None` for all other element types and memory kinds.
    - Export signatures (both take `(block: (ref null $array), array_offset: i32, linear_addr: i32, count: i32) -> ()`, matching `Lead::Elements` pointer `[block, index]` plus linear address and byte count):
      - `load_bytes(block, array_offset, linear_addr, count)`: copies `count` bytes from GC `block[array_offset .. array_offset + count]` into linear memory `[linear_addr .. linear_addr + count]`.
      - `store_bytes(block, array_offset, linear_addr, count)`: copies `count` bytes from linear memory `[linear_addr .. linear_addr + count]` into GC `block[array_offset .. array_offset + count]`.
@@ -70,7 +70,7 @@ Decided 2026-12-27 (maintainer):
 
 ## Related
 
-- [Retire mir2wasmgc pure-WasmGC mode and collapse 4-mode test matrix](/quest/m14/retire-wasmgc-pure-mode.md) - removes pure-mode modules without `own.memory`; guard bulk exports on `emitter.is_hybrid` until it lands
+- [Retire mir2wasmgc pure-WasmGC mode and collapse 4-mode test matrix](https://github.com/kixel-ai/rattle2/pull/509) - removes pure-mode modules without `own.memory`; bulk exports are available for supported `u8` array memories
 - [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/quest/m14/wasmgc-zero-copy-diagnostics.md) - complementary zero-copy work in `mir2wasmgc/web.mjs` and `mir2wasmgc/src/host.rs`
 - [feat(snek-ffi): write bindings for Node and React Native](https://github.com/kixel-ai/rattle2/pull/480) - introduces `copyBytes`, `shared.mjs` `regions()`, and `just snek-ffi-javascript-measure`
 - [Fix WasmGC Region element-stride and ABI contract!](https://github.com/kixel-ai/rattle2/pull/496) - also modifies `mir2wasmgc/web.mjs` and `mir2wasmgc/src/describe.rs`
