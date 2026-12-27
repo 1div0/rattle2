@@ -6,11 +6,19 @@ use std::{
     collections::BTreeSet,
     io::{self, Read},
     process::{Child, Command, Output, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     sync::{Mutex, OnceLock, PoisonError},
     thread,
 };
 
 static ACTIVE: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+static INHERIT_GROUP: AtomicBool = AtomicBool::new(false);
+
+/// Native `snek_runner` already put this worker in the runner's process group.
+/// Keeping that group lets interruption reach Cargo and rustc descendants.
+pub fn inherit_process_group() {
+    INHERIT_GROUP.store(true, Ordering::Release);
+}
 
 #[cfg(unix)]
 fn watch() -> Result<()> {
@@ -64,7 +72,9 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     {
         use std::os::unix::process::CommandExt;
         watch()?;
-        cmd.process_group(0);
+        if !INHERIT_GROUP.load(Ordering::Acquire) {
+            cmd.process_group(0);
+        }
         {
             #[cfg(target_os = "linux")]
             let parent = std::process::id();
@@ -112,7 +122,21 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
             });
             match receive.recv_timeout(limit) {
                 Ok(status) => status,
-                Err(error) => Err(io::Error::new(io::ErrorKind::TimedOut, error)),
+                Err(_) => {
+                    // Dropping the group below kills the child and all of its
+                    // descendants. Keep a status so callers can report which
+                    // test timed out instead of losing the accumulated report.
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::process::ExitStatusExt;
+                        Ok(std::process::ExitStatus::from_raw(124 << 8))
+                    }
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::ExitStatusExt;
+                        Ok(std::process::ExitStatus::from_raw(124))
+                    }
+                }
             }
         } else {
             child.wait()

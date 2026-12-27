@@ -13,6 +13,7 @@ pub(crate) fn main() -> Result<u8> {
     // SAFETY: getpgrp has no arguments or preconditions. If our parent
     // already died, the inherited group still identifies it.
     process::follow(unsafe { libc::getpgrp() } as u32)?;
+    process::inherit_process_group();
     let mut request = String::new();
     std::io::stdin().read_to_string(&mut request)?;
     let mut args = request

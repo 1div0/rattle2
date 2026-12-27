@@ -9,6 +9,8 @@
   binaryen,
   curl,
   git,
+  gnutar,
+  python3,
   version,
 }:
 let
@@ -87,6 +89,8 @@ in
             curl
             git
             binaryen
+            gnutar
+            python3
           ]
         }
     '';

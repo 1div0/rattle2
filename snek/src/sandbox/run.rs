@@ -34,18 +34,25 @@ pub(super) fn axioms(work: &Work<'_>, args: &[String], text: &mut String) -> Res
     };
     let path = work.path(relative(committed)?);
     let listed = fs::read_to_string(work.path(relative(list)?))?;
-    if path.try_exists()? {
-        let expected = fs::read_to_string(path)?
+    let expected = if path.try_exists()? {
+        fs::read_to_string(path)?
             .split_inclusive('\n')
             .filter(|s| !s.starts_with("    // Why: "))
-            .collect::<String>();
-        if listed == expected {
-            return Ok(0);
-        }
+            .collect::<String>()
+    } else {
+        String::new()
+    };
+    if listed == expected {
+        return Ok(0);
     }
     text.push_str(&format!("error: the verdict rests on other axioms than this file has. Read each that is new, say why it holds, and test it\n --> {committed}:1:1\n"));
-    for line in listed.lines() {
+    let expected: std::collections::BTreeSet<_> = expected.lines().collect();
+    let listed_lines: std::collections::BTreeSet<_> = listed.lines().collect();
+    for line in listed_lines.difference(&expected) {
         text.push_str(&format!("> {line}\n"));
+    }
+    for line in expected.difference(&listed_lines) {
+        text.push_str(&format!("< {line}\n"));
     }
     Ok(1)
 }

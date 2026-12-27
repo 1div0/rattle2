@@ -62,6 +62,8 @@ results() {
 }
 
 cp -r "$RATTLE_CACHE/src" "$work/source"
+# The source tree is shared read-only. Each patched checkout is mutable.
+chmod -R u+rwX "$work/source"
 rm -rf "$work/source/rattle/build"
 
 # Two compilers: one that prints a census, and one whose `usize` has 32 bits. They can share the image, which has AnTT.

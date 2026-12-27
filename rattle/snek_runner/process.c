@@ -31,7 +31,10 @@ static int start(char **words, posix_spawn_file_actions_t *files, posix_spawnatt
 	sigemptyset(&none);
 	int error = posix_spawnattr_setsigdefault(how, &all);
 	if (error == 0) error = posix_spawnattr_setsigmask(how, &none);
-	if (error == 0) error = posix_spawnattr_setflags(how, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+	// Keep descendants in the runner's process group so interruption reaches
+	// Cargo and rustc as well as the immediate worker.
+	if (error == 0) error = posix_spawnattr_setpgroup(how, getpgrp());
+	if (error == 0) error = posix_spawnattr_setflags(how, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETPGROUP);
 	if (error == 0) error = input < 0 ? posix_spawn_file_actions_addopen(files, 0, "/dev/null", O_RDONLY, 0)
 										 : posix_spawn_file_actions_adddup2(files, input, 0);
 	if (error == 0) error = stream(files, out, 1);
@@ -88,6 +91,8 @@ int32_t snek_runner_spawn(const uint8_t *bytes, size_t length, int32_t out, int3
 			free(words);
 			return -error;
 		}
+		// Keep the private request out of argv while retaining the marker that
+		// tells the worker to read its stdin.
 		words[2] = NULL;
 	}
 

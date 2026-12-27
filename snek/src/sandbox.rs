@@ -15,7 +15,7 @@ use snek::{
 use std::os::unix::fs::PermissionsExt;
 use std::{
     ffi::OsString,
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -226,31 +226,25 @@ fn thaw(path: &Path) -> io::Result<()> {
 }
 
 fn sweep_stale(root: &Path) -> Result<()> {
-    #[cfg(unix)]
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        let name = entry.file_name();
-        let Some((pid, _)) = name
-            .to_str()
-            .and_then(|s| s.strip_prefix("work."))
-            .and_then(|s| s.split_once('.'))
-        else {
-            continue;
-        };
-        let Ok(pid) = pid.parse::<i32>() else {
-            continue;
-        };
-        if pid > 0
-            // SAFETY: signal zero checks existence without delivering a signal.
-            && unsafe { libc::kill(pid, 0) } != 0
-            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("work.")
         {
-            let path = entry.path();
-            if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
-                && e.kind() != io::ErrorKind::NotFound
-            {
-                return Err(e.into());
-            }
+            continue;
+        }
+        let path = entry.path();
+        let Ok(lock) = OpenOptions::new().write(true).open(path.join(".lock")) else {
+            continue;
+        };
+        // PID liveness is not safe across PID namespaces. Ownership of this
+        // per-directory lock is the only condition used for sweeping.
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e.into());
         }
     }
     Ok(())
@@ -259,6 +253,7 @@ fn sweep_stale(root: &Path) -> Result<()> {
 pub struct Work<'a> {
     dir: TempDir,
     commit: &'a str,
+    _lock: File,
 }
 impl Drop for Work<'_> {
     fn drop(&mut self) {
@@ -276,9 +271,15 @@ impl Sealed {
         let dir = tempfile::Builder::new()
             .prefix(&format!("work.{}.", std::process::id()))
             .tempdir_in(&self.work_root)?;
+        let lock = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(dir.path().join(".lock"))?;
+        lock.lock()?;
         let work = Work {
             dir,
             commit: &self.commit,
+            _lock: lock,
         };
         for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
             fs::create_dir(work.path(name))?;

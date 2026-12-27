@@ -142,3 +142,44 @@ fn expected_panics_match_only_the_reported_message() {
     assert!(!run::panic_matches(b"panicked: \x0f\xf0", "ff"));
     assert!(!run::panic_matches(b"unrelated signal", ""));
 }
+
+#[test]
+fn only_the_committed_axioms_pass() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: String::new(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    fs::create_dir(&sealed.checkout)?;
+    let work = sealed.stage(Vec::new(), None, false)?;
+    let listed = "head\n\naxiom a::f\n    pub fn f();\n";
+    let committed = "head\n\naxiom a::f\n    // Why: it does.\n    pub fn f();\n";
+    fs::write(work.path("tmp/listed"), listed)?;
+    fs::write(work.path("tmp/committed"), committed)?;
+    let mut text = String::new();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        0
+    );
+    fs::write(work.path("tmp/listed"), "head\n")?;
+    text.clear();
+    assert_eq!(
+        run::axioms(
+            &work,
+            &["tmp/committed".into(), "tmp/listed".into()],
+            &mut text
+        )?,
+        1
+    );
+    assert!(text.contains("rests on other axioms"));
+    assert!(text.contains("< axiom a::f"));
+    Ok(())
+}

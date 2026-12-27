@@ -23,7 +23,7 @@ The Rust `snek` still reads each `snek.toml`, plans the steps, keeps the files o
 |---|---|
 | [A planner that lies](../../snek/src/runner/test.rs) about crates that Rattle proves | It omits a file, says that only the program has it, swaps a hash, hides an `extern`, passes a trial off as a proof, or plans before an edit. The runner says `Wrong` each time, or that the step failed. An undeclared foreign image script ends the run before any step |
 | `snek status --json` of every crate here | The same bytes from both |
-| [The C](process_test.c) | Each part of both axioms that one process can try, with AddressSanitizer |
+| [The C](process_test.c) | Each part of both axioms that one process can try, including the `__step` stdin handoff and process-group behavior, with AddressSanitizer |
 
 `just test-runner` also runs all of [`test.sh`](../test.sh) and [`test_external.sh`](../test_external.sh) with it.
 

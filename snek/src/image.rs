@@ -9,11 +9,16 @@ mod test;
 pub fn place(program: &str, path: &str) -> Result<PathBuf> {
     relative(program)?;
     relative(path)?;
-    Ok(match path.strip_prefix("proofs/") {
-        Some(name) => PathBuf::from(format!("tests/image/.tmp/proofs/{program}.foreign"))
-            .join(relative(name)?),
-        None => PathBuf::from("tests/image").join(relative(path)?),
-    })
+    Ok(
+        match path
+            .strip_prefix("proofs/")
+            .filter(|name| PathBuf::from(name).components().count() == 1)
+        {
+            Some(name) => PathBuf::from(format!("tests/image/.tmp/proofs/{program}.foreign"))
+                .join(relative(name)?),
+            None => PathBuf::from("tests/image").join(relative(path)?),
+        },
+    )
 }
 
 pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> Result<u8> {
@@ -40,6 +45,38 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
             if let Some(value) = std::env::var_os(name) {
                 cmd.env(name, value);
             }
+        }
+        if std::env::var_os("RUSTUP_HOME").is_none()
+            && let Some(home) = std::env::var_os("HOME")
+        {
+            cmd.env("RUSTUP_HOME", PathBuf::from(home).join(".rustup"));
+        }
+        // Resolve the lockfile and registry before the actual link runs
+        // offline. This is the only foreign-image phase allowed network.
+        let mut fetch = work.command("cargo");
+        fetch.env_remove("CARGO_NET_OFFLINE").args([
+            "fetch",
+            "--locked",
+            "--manifest-path",
+            "tests/image/native/image/Cargo.toml",
+        ]);
+        for name in [
+            "PATH",
+            "CARGO_HOME",
+            "LIBURING_INCLUDE",
+            "LIBURING_LIB",
+            "RUSTUP_HOME",
+        ] {
+            if let Some((_, Some(value))) = cmd.get_envs().find(|(key, _)| *key == name) {
+                fetch.env(name, value);
+            }
+        }
+        let fetched = process::output(&mut fetch)?;
+        let mut fetched_text = String::new();
+        let fetched_code = finish(fetched, &mut fetched_text)?;
+        text.push_str(&fetched_text);
+        if fetched_code != 0 {
+            return Ok(fetched_code);
         }
     }
     let output = process::output(&mut cmd)?;
