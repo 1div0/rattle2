@@ -310,6 +310,9 @@ impl Session {
                 }
                 if let Some((_, feed, on)) = self.feed_of(stream) {
                     feed.leave(on.own);
+                    if let Some(info) = feed.info {
+                        self.end_info(info, false);
+                    }
                 }
                 self.end_asker(engine, stream, false);
             }

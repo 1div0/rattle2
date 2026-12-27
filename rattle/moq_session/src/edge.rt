@@ -944,7 +944,8 @@ impl Endpoint {
     /// together, as they come, change and go. What the peer gives up on it is asked for once more by another. Whoever wants its
     /// newest groups goes on at `resume` if they had it from elsewhere before. If that breaks off before anything came, the next
     /// `follow` needs it again. The track may have subscriptions besides. False if the path isn't one, if the
-    /// track is followed already, or if what feeds it wouldn't go with it, as for `subscribe`. It goes on until `unfollow`, or [`Event::Over`].
+    /// track is followed already, or if what feeds it wouldn't go with it, as for `subscribe`. With no identity, a later request may
+    /// reach another broadcast of the path. It goes on until `unfollow`, or [`Event::Over`].
     pub fn follow(&mut self, path: &str, identity: Option<&Identity>, name: &str, track: Track, resume: Option<u64>) -> bool {
         let Ok(path) = Path::new(path) else { return false };
         let Some(it) = self.it_mut() else { return false };

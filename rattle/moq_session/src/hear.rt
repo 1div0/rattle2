@@ -465,7 +465,10 @@ impl Session {
         // The peer may keep what it says next at hand for the subscription, so its Track Stream stays until that is answered.
         let is_answered = on.own.is_answered();
         let asked = if on.own.is_followed { None } else { on.own.stream() };
-        if is_answered {
+        let is_done = feed.told.is_some()
+            && on.own.fills.is_empty()
+            && on.own.main.as_ref().is_none_or(|it| it.asked.end().is_some());
+        if is_answered || is_done {
             self.end_info(id, false);
         }
         if let Some(stream) = asked {
@@ -498,7 +501,10 @@ impl Session {
         let Some((key, feed, mut on)) = self.feed_of(id) else { return Ok(Heard::More) };
         let Ok(heard) = feed.hear(engine, &mut on, id, msg) else { return Err(SessionError::ProtocolViolation) };
         let (info, has_info) = (feed.info, feed.told.is_some());
-        if heard.is_ready {
+        let is_done = feed.told.is_some()
+            && on.own.fills.is_empty()
+            && on.own.main.as_ref().is_none_or(|it| it.asked.end().is_some());
+        if heard.is_ready || is_done {
             if let (Some(info), true) = (info, has_info) {
                 self.end_info(info, false);
             }
