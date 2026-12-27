@@ -38,6 +38,28 @@ pub(super) fn find(
                 "SNEK_RUNNER names {}, which isn't there",
                 path.display()
             );
+            #[cfg(unix)]
+            {
+                let bytes = fs::read(&path)?;
+                let machine = bytes
+                    .get(18..20)
+                    .and_then(|it| it.try_into().ok())
+                    .map(u16::from_le_bytes);
+                let expected = if cfg!(target_arch = "x86_64") {
+                    62
+                } else if cfg!(target_arch = "aarch64") {
+                    183
+                } else {
+                    0
+                };
+                ensure!(
+                    machine == Some(expected),
+                    "SNEK_RUNNER {} targets ELF machine {}, but this host needs {}; build snek_runner for this host",
+                    path.display(),
+                    machine.map_or_else(|| "unknown".to_owned(), |it| it.to_string()),
+                    expected
+                );
+            }
             fs::copy(path, to)?;
             Ok(Some((hash(to)?, Vec::new())))
         }

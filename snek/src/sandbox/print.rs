@@ -1,16 +1,23 @@
 //! Package the verdict and slice the MIR reached by each interpreter entry.
 use super::*;
 
-pub(super) fn package(work: &Work<'_>, args: &[String], text: &mut String) -> Result<u8> {
+pub(super) fn package(
+    work: &Work<'_>,
+    args: &[String],
+    run_program: bool,
+    text: &mut String,
+) -> Result<u8> {
     let [_, folder, libraries, exports, shown, interpreted, calls] = args else {
         bail!("invalid printing command")
     };
     let leaf = |p: &str| p.rsplit('/').next().unwrap_or_default().to_owned();
     let name = leaf(folder);
     let mir = format!("proofs/{name}.mir");
-    let program = process::output(&mut work.executable(&format!("proofs/{name}"))?)?;
-    if !program.status.success() {
-        return finish(program, text);
+    if run_program {
+        let program = process::output(&mut work.executable(&format!("proofs/{name}"))?)?;
+        if !program.status.success() {
+            return finish(program, text);
+        }
     }
     let tool = || work.executable("proofs/mirtext");
     let list = process::output(tool()?.args(["list", &mir]))?;

@@ -16,6 +16,101 @@ fn joined(axiom: Option<&str>) -> Mode {
 }
 
 #[test]
+fn hosted_runner_uses_the_unified_builder() {
+    let mut runner = program("snek_runner");
+    runner.is_foreign = true;
+    let crates = stacked(&[runner]);
+    let mut plan = Plan::new().for_hosted(true);
+    plan.add(
+        &crates,
+        &Mode::HostedLinked {
+            executable: Some(Level::Default),
+        },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    let hosted = plan
+        .steps()
+        .find(|(_, step)| step.command.first().map(String::as_str) == Some(HOSTED_BUILD))
+        .expect("hosted runner build");
+    assert!(hosted.1.command.iter().any(|it| it == "snek_runner::main"));
+    assert!(
+        hosted
+            .1
+            .inputs
+            .contains_key("proofs/snek_runner.hosted.json")
+    );
+    let package = plan
+        .steps()
+        .find(|(_, step)| step.outputs == ["proofs/snek_runner.hosted.json"])
+        .expect("hosted runner package");
+    assert!(
+        package
+            .1
+            .command
+            .starts_with(&words(["hosted-mirtext", "package"]))
+    );
+    assert!(
+        package
+            .1
+            .command
+            .windows(2)
+            .any(|it| { it[0] == "proofs/snek_runner.mir" && it[1] == "snek_runner" })
+    );
+    let proof = &plan.aims()[0];
+    assert!(matches!(
+        proof.claim,
+        Claim::Conditional { axioms: None, .. }
+    ));
+    let kinds: Vec<_> = proof
+        .needs
+        .iter()
+        .map(|id| plan.step(*id).unwrap().kind)
+        .collect();
+    assert!(kinds.contains(&Kind::Theorem) && kinds.contains(&Kind::Typing));
+    assert!(!kinds.contains(&Kind::Build));
+    assert!(
+        !plan
+            .steps()
+            .any(|(_, step)| matches!(step.kind, Kind::Image | Kind::Verdict))
+    );
+}
+
+#[test]
+fn hosted_runner_plain_proof_does_not_build_an_executable() {
+    let mut runner = program("snek_runner");
+    runner.is_foreign = true;
+    let crates = stacked(&[runner]);
+    let mut plan = Plan::new().for_hosted(true);
+    plan.add(
+        &crates,
+        &Mode::HostedLinked { executable: None },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        !plan
+            .steps()
+            .any(|(_, step)| { step.command.first().map(String::as_str) == Some(HOSTED_BUILD) })
+    );
+    assert!(
+        plan.aims()
+            .iter()
+            .any(|aim| { matches!(aim.claim, Claim::Conditional { .. }) })
+    );
+    assert!(
+        !plan
+            .aims()
+            .iter()
+            .any(|aim| matches!(aim.claim, Claim::Proven { .. }))
+    );
+}
+
+#[test]
 fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     let axioms = |mode: &Mode| {
         let plan = plan(&[library("a"), program("b")], mode);
@@ -186,6 +281,165 @@ fn printing_sees_the_types_of_the_crates_below() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn hosted_executable_depends_on_the_mir_package() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let crates = stacked(&[program("b")]);
+    plan.add(
+        &crates,
+        &Mode::Prove {
+            executable: Some(Level::Default),
+        },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    let build = plan
+        .steps()
+        .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
+        .map(|(_, it)| it)
+        .unwrap();
+    let package = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["proofs/b.hosted.json"])
+        .unwrap();
+    assert_eq!(
+        build.inputs.get("proofs/b.hosted.json"),
+        Some(&From::Step(package.0))
+    );
+    assert_eq!(build.outputs, ["proofs/b"]);
+}
+
+#[test]
+fn hosted_unproved_uses_the_unproved_output_name() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &Mode::Unproved, &logic(), &tools(), None)
+        .unwrap();
+    let build = plan
+        .steps()
+        .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(build.outputs, ["proofs/b-unproved"]);
+    assert_eq!(plan.exports()[0].name, "b-unproved");
+}
+
+#[test]
+fn hosted_helpers_are_copied_with_their_attested_bytes() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let mut tools = tools();
+    let binary = file("mirtext binary");
+    tools.hosted_helpers.insert("mirtext".to_owned(), binary);
+    tools
+        .stale_helpers
+        .insert("interpret".to_owned(), file("stale source"));
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &PROVE, &logic(), &tools, Some(&printing()))
+        .unwrap();
+    let helper = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["proofs/mirtext"])
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(helper.command, words(["copy-helper", "proofs/.mirtext"]));
+    assert_eq!(helper.inputs["proofs/.mirtext"], From::File(binary));
+    let rebuilt = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["proofs/interpret"])
+        .map(|(_, it)| it)
+        .unwrap();
+    assert!(rebuilt.command.starts_with(&words(["missing-helper"])));
+    assert!(
+        rebuilt
+            .command
+            .iter()
+            .any(|it| it.contains("source hash mismatch"))
+    );
+    assert!(rebuilt.inputs.is_empty());
+}
+
+#[test]
+fn an_attested_hosted_helper_package_uses_the_unified_builder() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let mut tools = tools();
+    let package = file("mirtext hosted package");
+    tools.hosted_packages.insert("mirtext".to_owned(), package);
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &PROVE, &logic(), &tools, Some(&printing()))
+        .unwrap();
+    let helper = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["proofs/mirtext"])
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(
+        helper.command,
+        words([
+            HOSTED_BUILD,
+            "mirtext::main",
+            env!("SNEK_HOSTED_DIGEST"),
+            "--unproved",
+        ])
+    );
+    assert_eq!(
+        helper.inputs["proofs/mirtext.hosted.json"],
+        From::File(package)
+    );
+}
+
+#[test]
+fn stale_hosted_helpers_are_packaged_before_the_unified_builder() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let mut tools = tools();
+    tools
+        .stale_helpers
+        .insert("interpret".to_owned(), file("stale source"));
+    tools
+        .hosted_tooling
+        .insert("hosted_mir".to_owned(), file("hosted MIR compiler"));
+    tools
+        .hosted_tooling
+        .insert("join".to_owned(), file("join compiler"));
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &PROVE, &logic(), &tools, Some(&printing()))
+        .unwrap();
+    let package = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["proofs/interpret.hosted.json"])
+        .expect("stale helper package");
+    assert!(
+        package
+            .1
+            .command
+            .starts_with(&words(["hosted-helper", "interpret"]))
+    );
+    assert!(package.1.inputs.contains_key("ours/interpret/src/main.rt"));
+    assert!(package.1.inputs.contains_key("proofs/hosted_mir"));
+    assert!(package.1.inputs.contains_key("proofs/join"));
+    let build = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["proofs/interpret"])
+        .expect("stale helper hosted build");
+    assert_eq!(
+        build.1.inputs.get("proofs/interpret.hosted.json"),
+        Some(&From::Step(package.0))
+    );
+}
+
+#[test]
+fn print_skips_the_discarded_smoke_run_off_x86_linux() {
+    let script = include_str!("../../../rattle/print.sh");
+    assert!(script.contains("[ \"$(uname -s)\" = Linux ] && [ \"$(uname -m)\" = x86_64 ]"));
+    assert!(script.contains("\n\t\"./$crate\" >/dev/null\nfi"));
 }
 
 #[test]
