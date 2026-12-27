@@ -274,10 +274,9 @@ fn check(world: World) -> Result<Stats, Error<Trace<World>>> {
         .map(|report| report.stats)
 }
 
-fn live(
-    mut checker: Checker<World>,
-    goals: Vec<(&'static str, Box<dyn Fn(&World) -> bool>)>,
-) -> Result<Stats, Error<Trace<World>>> {
+type CoverGoal = (&'static str, Box<dyn Fn(&World) -> bool>);
+
+fn live(mut checker: Checker<World>, goals: Vec<CoverGoal>) -> Result<Stats, Error<Trace<World>>> {
     for (name, goal) in goals {
         checker = checker.cover(name, goal);
     }
