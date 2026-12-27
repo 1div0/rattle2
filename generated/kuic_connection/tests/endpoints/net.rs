@@ -53,6 +53,8 @@ pub struct Datagram {
 #[derive(Clone)]
 pub struct Setup {
     pub config: Config,
+    /// The max UDP payload in the transport parameters.
+    pub max_udp_payload: u16,
     /// How many packets a key may seal.
     pub seals: u64,
     /// The ID that a server's Retry chose, and its token.
@@ -68,6 +70,7 @@ impl Setup {
         config.congestion = Congestion::Fixed(1 << 20);
         Setup {
             config,
+            max_udp_payload: 1472,
             seals: u64::MAX,
             retried: None,
             lifetime: None,
@@ -94,7 +97,7 @@ pub fn start(now: u64, is_server: bool, setup: &Setup) -> (Start, Vec<u8>) {
     let says = Says {
         is_server,
         ours: ours.to_vec(),
-        max_udp_payload: 1472,
+        max_udp_payload: setup.max_udp_payload,
         grease: true,
         may_move: true,
         first: is_server.then(|| FIRST.to_vec()),

@@ -312,6 +312,13 @@ fn reduced_limits() {
     exchange(&mut pair, &mut now);
     assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 3));
     assert!(pair[1].reads.is_empty());
+
+    let mut fresh = setup();
+    fresh.max_udp_payload = 1200;
+    let mut pair = ends(false, &fresh);
+    let mut now = START;
+    exchange(&mut pair, &mut now);
+    assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 0x0a));
 }
 
 // New grants must wake a blocked writer without waiting for MAX_STREAM_DATA.

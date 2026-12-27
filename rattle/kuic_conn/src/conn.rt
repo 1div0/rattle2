@@ -122,7 +122,7 @@ impl Names {
     pub(crate) fn max_udp_payload(&self) -> u16 {
         match &self.peer {
             Some(peer) => peer.max_udp_payload,
-            None => u16::MAX,
+            None => self.remembered.map(|it| it.max_udp_payload).unwrap_or(u16::MAX),
         }
     }
 

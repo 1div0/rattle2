@@ -35,6 +35,7 @@ const MISSING_EXTENSION: u8 = 0x6d;
 pub(crate) struct Grants {
     streams: Params,
     pub(crate) datagram: Option<u64>,
+    pub(crate) max_udp_payload: u16,
     ids: u64,
 }
 
@@ -53,7 +54,8 @@ impl Grants {
             max_uni: params.initial_max_streams_uni().into_inner(),
         };
         let datagram = params.max_datagram_frame_size().map(|it| it.into_inner());
-        Grants { streams, datagram, ids: params.active_connection_id_limit().into_inner() }
+        let max_udp_payload = u16::try_from(params.max_udp_payload_size().into_inner()).unwrap_or(u16::MAX);
+        Grants { streams, datagram, max_udp_payload, ids: params.active_connection_id_limit().into_inner() }
     }
 
     fn covers(&self, saved: &Grants) -> bool {
@@ -62,7 +64,8 @@ impl Grants {
         new.max_data >= old.max_data && new.max_bi >= old.max_bi && new.max_uni >= old.max_uni
             && new.limits.bidi_local >= old.limits.bidi_local && new.limits.bidi_remote >= old.limits.bidi_remote
             && new.limits.uni >= old.limits.uni && (!old.limits.reset_at || new.limits.reset_at)
-            && self.datagram.unwrap_or(0) >= saved.datagram.unwrap_or(0) && self.ids >= saved.ids
+            && self.datagram.unwrap_or(0) >= saved.datagram.unwrap_or(0)
+            && self.max_udp_payload >= saved.max_udp_payload && self.ids >= saved.ids
     }
 }
 
@@ -74,6 +77,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let Ok(Some(params)) = self.session.params() else { return };
         if self.core.start_zero_rtt(&mut self.session) {
             let grants = Grants::new(&params);
+            self.core.limit_mtu(grants.max_udp_payload);
             self.parts.streams.set_params(grants.streams);
             self.names.remembered = Some(grants);
         }
