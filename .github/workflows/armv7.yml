@@ -7,6 +7,19 @@ on:
     branches: [main]
     paths:
       - rattle/**
+      - ffi/**
+      - json/**
+      - kuic_buffer/**
+      - model/**
+      - mux/**
+      - native/**
+      - priority/**
+      - record/**
+      - slab/**
+      - stand-ins/**
+      - track/**
+      - wait/**
+      - worker/**
       - mir2rs/**
       - mir2rs-rt/**
       - snek/**
@@ -14,6 +27,7 @@ on:
       - Cargo.*
       - rust-toolchain.toml
       - flake.*
+      - nix/rattle-root.nix
       - nix/shells/default.nix
       - snek.toml
       - .github/workflows/armv7.yml
