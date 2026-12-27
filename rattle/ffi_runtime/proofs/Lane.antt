@@ -301,7 +301,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         ⨾ with_plain (λ _. tt)
         ⨾ (owns_its_fields option_type defines (arguments_of (Maybe U))).closes (variant 1 [ y ]) (option_of U 1 [ v ])
 
-  its_some : {A : Type 0} {y it : A} → some y ≡ some it → y ≡ it
+  pub its_some : {A : Type 0} {y it : A} → some y ≡ some it → y ≡ it
   its_some {A} {y} = ap (λ (o : Option A). elim o [ none ↦ y | some z ↦ z ])
 
   with_bytes : {p : Pointer} {size : ℕ} → HasBlock p ⊎ (size ≡ 0) → (size ≡ 0 → ⊥) → HasBlock p

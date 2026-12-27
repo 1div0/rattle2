@@ -33,7 +33,6 @@ pub from Rattle.ffi_runtime.crate.proofs.Lane {𝓁} use
     lane-impl-Lane-T-end-by_hand, lane-impl-Lane-T-enter-by_hand, lane-impl-Lane-T-leave-by_hand,
     lane-impl-Lane-T-look-by_hand, lane-impl-Lane-T-new-by_hand, lane-impl-Lane-T-open-by_hand,
     lane-impl-Lane-T-put-by_hand, lane-impl-Lane-T-shut-by_hand
-pub from Rattle.ffi_runtime.crate.proofs.Lasting {𝓁} use life-impl-Idle-outlasts-by_hand
 pub from Rattle.ffi_runtime.crate.proofs.Life {𝓁} use
     life-Ended-threads-by_hand, life-Idle-threads-by_hand, life-Life-threads-by_hand, life-Piece-threads-by_hand,
     life-Vacant-threads-by_hand, life-impl-Idle-end-by_hand, life-impl-Idle-new-by_hand, life-impl-Life-join-by_hand,
@@ -47,8 +46,8 @@ pub from Rattle.ffi_runtime.crate.proofs.Parts {𝓁} use
     part-Part-agrees-by_hand, part-impl-Copy-for-Part-U-by_hand, part-impl-Part-U-get-by_hand, part-impl-Part-U-of-by_hand,
     part-impl-Part-U-part-by_hand
 pub from Rattle.ffi_runtime.crate.proofs.Spare {𝓁} use
-    spare-Spare-threads-by_hand, spare-impl-Spare-X-give-by_hand, spare-impl-Spare-X-is_empty-by_hand,
-    spare-impl-Spare-X-new-by_hand, spare-impl-Spare-X-take-by_hand
+    spare-Spare-agrees-by_hand, spare-Spare-threads-by_hand, spare-impl-Spare-Entry-T-give-by_hand, spare-impl-Spare-Entry-T-into_inner-by_hand,
+    spare-impl-Spare-Entry-T-take-by_hand, spare-impl-Spare-X-is_empty-by_hand, spare-impl-Spare-X-of-by_hand
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.ffi_runtime.specs.Lemmas.Machine use replay_next, replay_none
 

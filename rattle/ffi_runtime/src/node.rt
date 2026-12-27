@@ -8,10 +8,10 @@ use crate::gate::{Armed, Gate, Hold, Status, Take, Turn};
 use crate::lend::{Lend, Use};
 use crate::life::{Idle, Piece};
 use crate::object::emptied;
-use crate::spare::Spare;
+use crate::spare::{Entry, Spare};
 use ffi_parked::{Parked, Two};
 use history::Seen;
-use std::cell::HasKey;
+use std::cell::{HasKey, Seen as Of};
 use std::marker::Model;
 use core::sync::SetOnce;
 use std::algebra::Half;
@@ -66,13 +66,19 @@ pub(crate) fn vacant<T>() -> Slot<T>
 /// A place beside a node, for the use that stands for a lane's.
 pub(crate) type Stand = Spot<Slot<Use>>;
 /// Another, which has the node in it while that lends nothing. So the pool only passes this place's address around.
-pub(crate) type Berth = Spot<Slot<Resting>>;
+pub(crate) type Berth = Spot<Slot<Entry<Resting>>>;
 
 pub(crate) struct Resting {
     node: &'static Node,
     armed: Armed,
     stand: Stand,
     ghost fits: { (names armed.gate.1 ≡ node.now) × (stand.value ≡ None) },
+}
+
+/// Any of them will do.
+impl HasKey for Resting {
+    ghost Key = { Unit };
+    ghost key = { λ _. tt };
 }
 
 /// The places beside a node, with nothing in them.
@@ -90,19 +96,27 @@ pub(crate) struct Free {
     ghost fits: { names armed.gate.1 ≡ node.now },
 }
 
-/// A node that lent a value before. A node's memory stays a node's, since borrows of that value may still name it. The first
-/// handle sets this, since only code can say how a `Spare` is laid out, not the proof of a static's first value.
-static SPARE: SetOnce<Spare<Resting>> = SetOnce::new();
+/// Has one node that lent a value before, or none.
+struct Pool {
+    spare: Spare<Entry<Resting>>,
+    /// What every entry names, in proofs only.
+    first: Of<Resting>,
+    ghost same: { (spare.at ≡ None) × (spare.value.first ≡ first) },
+}
+
+/// A node's memory stays a node's, since borrows of the value that it lent may still name it. The first node that is given back
+/// sets this.
+static SPARE: SetOnce<Pool> = SetOnce::new();
 /// The others, which only a thread needs that has several handles.
-static FREE: Mutex<Vec<Spot<Resting>>> = Mutex::new(Vec::new());
+static FREE: Mutex<Vec<Spot<Entry<Resting>>>> = Mutex::new(Vec::new());
 
 /// One that lent a value before, if there is one.
 #[inline]
 #[partial]
 pub(crate) fn ready() -> Free {
-    if let Some(spare) = SPARE.get() {
-        if !spare.is_empty() {
-            if let Some(found) = spare.take() {
+    if let Some(pool) = SPARE.get() {
+        if !pool.spare.is_empty() {
+            if let Some(found) = pool.spare.take() {
                 return Free::of(found);
             }
         }
@@ -115,19 +129,33 @@ pub(crate) fn ready() -> Free {
 
 #[cold]
 #[partial]
-fn stored() -> Option<Spot<Resting>> {
-    if SPARE.get().is_none() {
-        let _ = SPARE.set_with(|| Spare::new());
-    }
+fn stored() -> Option<Spot<Entry<Resting>>> {
     let mut free = FREE.lock();
     let found = free.pop();
     free.unlock();
     found
 }
 
+/// The pool starts with this node, unless another thread was first.
 #[cold]
 #[partial]
-fn store(resting: Spot<Resting>) {
+fn start(resting: Resting, berth: Berth)
+    requires { berth.value ≡ None }
+{
+    let mut berth = berth;
+    let first = Of::of(&resting);
+    berth.as_mut().put(Entry { first: first.clone(), value: resting });
+    if let Err(pool) = SPARE.set(Pool { spare: Spare::of(berth.filled()), first }) {
+        let Pool { spare, first: _ } = pool;
+        if let Some(resting) = spare.into_inner() {
+            store(resting);
+        }
+    }
+}
+
+#[cold]
+#[partial]
+fn store(resting: Spot<Entry<Resting>>) {
     let mut free = FREE.lock();
     free.push(resting);
     free.unlock();
@@ -157,8 +185,8 @@ impl Free {
 
     #[inline]
     #[total]
-    fn of(found: Spot<Resting>) -> Free {
-        let (Resting { node, armed, stand }, berth) = emptied(found);
+    fn of(found: Spot<Entry<Resting>>) -> Free {
+        let (Entry { first: _, value: Resting { node, armed, stand } }, berth) = emptied(found);
         Free { node, armed, beside: Beside { stand, berth } }
     }
 
@@ -166,16 +194,17 @@ impl Free {
     #[partial]
     pub(crate) fn give_back(self) {
         let Free { node, armed, beside: Beside { stand, berth } } = self;
-        let mut berth = berth;
-        berth.as_mut().put(Resting { node, armed, stand });
-        let resting = berth.filled();
-        let Some(spare) = SPARE.get() else {
-            return store(resting);
+        let resting = Resting { node, armed, stand };
+        let Some(pool) = SPARE.get() else {
+            return start(resting, berth);
         };
-        if !spare.is_empty() {
+        let mut berth = berth;
+        berth.as_mut().put(Entry { first: pool.first.clone(), value: resting });
+        let resting = berth.filled();
+        if !pool.spare.is_empty() {
             return store(resting);
         }
-        if let Some(other) = spare.give(resting) {
+        if let Some(other) = pool.spare.give(resting) {
             store(other);
         }
     }

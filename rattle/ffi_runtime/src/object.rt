@@ -1,29 +1,29 @@
 //! What the head of a handle's block holds: who uses the value in the block's room, and how it is lent. `Object` knows the value's
 //! type, and its node who uses it.
 //!
-//! The content has a lock of its own, which only a thread takes that has the node's lock or the value alone.
+//! Only a thread takes the content that has the node's lock or the value alone, so nobody ever waits for it.
 //!
 //! A use that ends with its call may take neither: one use stands for all of these, and the lane counts them.
 
-ghost { from Rattle.ffi_runtime.specs.Objects use At, Began, Closes, IsContent, IsLaned, IsObject, Keys, code_by, code_of, keys, place_of, places };
+ghost { from Rattle.ffi_runtime.specs.Objects use At, Began, Closes, IsLaned, IsObject, Places, code_by, code_of, place_of, places };
 ghost { from Rattle.ffi_runtime.specs.Nodes use Happened, IsAway, IsLink, Took, away, lent_for, link_code, names, now };
 
-use crate::block::Spot;
+use crate::block::{Seam, Spot};
 use crate::gate::{Gate, Rest, Start, Status, Turn, unseen};
 use crate::kept::{Kept, Lent};
 use crate::lend::{Lend, Use};
 use crate::lane::{Address, CLOSED, Lane, OUT};
-use crate::life::{Ended, Idle, Piece, Vacant};
+use crate::life::{Idle, Piece, Vacant};
 use crate::loan::KeptMut;
-use crate::node::{Berth, Beside, Node, Reserved, Stand, full};
+use crate::node::{Berth, Beside, Node, Reserved, Stand};
 use crate::part::Part;
 use crate::refs::Ref;
+use crate::spare::{Entry, Spare};
 use history::Seen;
 use std::algebra::Half;
 use std::cell::{HasKey, Seen as Of};
 use std::marker::Unconditional;
 use std::slot::Slot;
-use std::sync::KeyedMutex;
 
 /// How the value is lent, which is also who has its place.
 pub(crate) enum Place<T> {
@@ -45,33 +45,38 @@ pub(crate) struct Inner<T> {
     ghost says: { (specs.nodes.count link ≡ code_of place) × At place (place_of at) },
 }
 
-/// The inner part goes with the object, and then its lifetime is over.
-#[derive_where(Drop)]
-struct Content<T> {
-    inner: Slot<Inner<T>>,
-    over: Option<Ended>,
-    link: Of<Half>,
-    life: Of<Idle>,
-    at: Of<Spot<T>>,
-    ghost says: { IsContent inner over link life at },
+/// It stays with one value, in one place.
+impl<T> HasKey for Inner<T> {
+    ghost Key = { Places };
+    ghost key = { λ it. places it };
 }
 
-impl<T> HasKey for Content<T> {
-    ghost Key = { Keys };
-    ghost key = { λ it. keys it };
-}
+/// Where the inner part is, next to the value's room.
+pub(crate) type Den<T> = Spot<Slot<Entry<Inner<T>>>>;
 
 /// It is linear: a handle takes it apart with its block.
 pub struct Object<T> {
     pub(crate) node: &'static Node,
-    content: KeyedMutex<Content<T>>,
-    life: Idle,
+    content: Spare<Entry<Inner<T>>>,
+    /// What joins the content's place and the value's room again.
+    pub(crate) seam: Seam<Slot<Entry<Inner<T>>>, Slot<T>>,
     pub(crate) at: Of<Spot<T>>,
     track: Track<T>,
     berth: Berth,
-    ghost linked: { IsObject node.now content.first life at },
+    ghost linked: { IsObject node.now content seam at },
     ghost laned: { IsLaned node.now track (place_of at) },
     ghost bare: { berth.value ≡ None },
+}
+
+/// What is left of one.
+pub(crate) struct Parts<T> {
+    pub(crate) node: &'static Node,
+    pub(crate) inner: Inner<T>,
+    pub(crate) seam: Seam<Slot<Entry<Inner<T>>>, Slot<T>>,
+    pub(crate) den: Den<T>,
+    /// The node is lost if this isn't back, which no contract rules out.
+    pub(crate) beside: Option<Beside>,
+    ghost fits: { den.at ≡ seam.head },
 }
 
 /// What a use needs that goes past the locks.
@@ -547,25 +552,31 @@ impl<T> Object<T> {
 
     #[inline]
     #[total]
-    pub(crate) fn of(node: &'static Node, inner: Inner<T>, track: Track<T>, berth: Berth) -> Object<T>
+    pub(crate) fn of(
+        node: &'static Node,
+        inner: Inner<T>,
+        track: Track<T>,
+        berth: Berth,
+        seam: Seam<Slot<Entry<Inner<T>>>, Slot<T>>,
+        den: Den<T>,
+    ) -> Object<T>
         requires { (inner.link.name ≡ node.now.link) × IsLaned node.now track (place_of inner.at) × (berth.value ≡ None) }
-        ensures { (result.node.now ≡ node.now) × (place_of result.at ≡ place_of inner.at) }
+        requires places { (den.value ≡ None) × (den.at ≡ seam.head) × (seam.room ≡ place_of inner.at) }
+        ensures { (result.node.now ≡ node.now) × (result.seam ≡ seam) }
     {
-        let link = Of::of(&inner.link);
-        let life = Idle::new();
-        let its_life = Of::of(&life);
-        let (at, its_place) = (inner.at.clone(), inner.at.clone());
-        let content = KeyedMutex::new(Content { inner: full(inner), over: None, link, life: its_life, at: its_place });
-        Object { node, content, life, at, track, berth }
+        let at = inner.at.clone();
+        let mut den = den;
+        den.as_mut().put(Entry { first: Of::of(&inner), value: inner });
+        Object { node, content: Spare::of(den.filled()), seam, at, track, berth }
     }
 
     #[inline]
     #[partial]
-    pub(crate) fn take_apart(self) -> (&'static Node, Inner<T>, Option<Beside>)
-        ensures node { result.0.now ≡ self.node.now }
-        ensures inner { places result.1 ≡ record { link = self.node.now.link; at = place_of self.at } }
+    pub(crate) fn take_apart(self) -> Parts<T>
+        ensures same { (result.node.now ≡ self.node.now) × (result.seam ≡ self.seam) }
+        ensures inner { places result.inner ≡ record { link = self.node.now.link; at = self.seam.room } }
     {
-        let Object { node, content, life, at: _, track: Track { lane, place: _, stand }, berth } = self;
+        let Object { node, content, seam, at: _, track: Track { lane, place: _, stand }, berth } = self;
         let beside = match lane.end(stand) {
             Some(stand) => Some(Beside { stand, berth }),
             None => {
@@ -573,19 +584,10 @@ impl<T> Object<T> {
                 None
             }
         };
-        let inner = content.with(move |content|
-            requires { content.old.life.1 ≡ life }
-            ensures same { keys content.new ≡ keys content.old }
-            ensures inner { places result ≡ specs.objects.places_in content.old }
-        {
-            if let Some(ended) = content.over.take() {
-                life.outlasts(ended);
-                unreachable!()
-            }
-            content.over = Some(life.end());
-            content.inner.take()
-        });
-        (node, inner, beside)
+        // Whoever took the content had the object, though no contract says that it is back.
+        let Some(content) = content.into_inner() else { 'never: loop {} };
+        let (Entry { first: _, value: inner }, den) = emptied(content);
+        Parts { node, inner, seam, den, beside }
     }
 
     /// Does this with the value's place.
@@ -601,30 +603,20 @@ impl<T> Object<T> {
             (inner : _) × (new : _) × specs.objects.IsIn self.now inner × F-FnOnce.post work inner (new, result)
         }
     {
-        let life = &self.life;
-        self.content.with(move |content|
-            requires life { content.old.life.1 ≡ life.now }
-            requires allowed {
-                (inner : _) → places inner ≡ specs.objects.places_in content.old → F-FnOnce.pre work inner
+        let content = 'waiting: loop {
+            if let Some(content) = self.content.take() {
+                break 'waiting content;
             }
-            requires keeps {
-                (inner : _) (out : _) → places inner ≡ specs.objects.places_in content.old → F-FnOnce.post work inner out
-                → places out.0 ≡ places inner
-            }
-            ensures same { keys content.new ≡ keys content.old }
-            ensures ran {
-                (inner : _) × (new : _) × (places inner ≡ specs.objects.places_in content.old)
-                × F-FnOnce.post work inner (new, result)
-            }
-        {
-            if let Some(ended) = content.over.take() {
-                life.outlasts(ended);
-                unreachable!()
-            }
-            let (inner, out) = work(content.inner.take());
-            content.inner.put(inner);
-            out
-        })
+        };
+        let (Entry { first, value: inner }, den) = emptied(content);
+        let (inner, out) = work(inner);
+        let mut den = den;
+        den.as_mut().put(Entry { first, value: inner });
+        if let Some(other) = self.content.give(den.filled()) {
+            // No contract says that there is none.
+            other.lose();
+        }
+        out
     }
 
     /// What the value is lent as, to a use that begins while the thread has the node's lock.
