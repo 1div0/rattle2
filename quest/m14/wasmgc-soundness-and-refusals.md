@@ -39,5 +39,6 @@ Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (o
 
 ## Related
 
+- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - if `mir2llvm -> wasm32` wins and retires `mir2wasmgc` before this quest runs, retire this quest alongside `mir2wasmgc`
 - [Fix mir2llvm Node-API cross-target ABI, unified JS MaybeNan/f32 validation, and Go/Swift kept-borrow FFI bugs](/quest/m13/node-abi-and-js-floats.md) - unifies `shared.mjs` float validation with `web.mjs`
 - [Delete concluded spikes, fallible_collections, and stale cache/JS drag](/quest/m9/delete-concluded-spikes-and-dead-drag.md) - removes `translate.rs` `"player"` hack and duplicate `parity/js/qmux.ts`
