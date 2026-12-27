@@ -665,6 +665,12 @@ impl Writer<'_> {
         if function.err.is_some() || !function.ok.is_object() {
             return Err("it gives a value that borrows beside or inside another value".into());
         }
+        let changes = |ty: &Type| {
+            matches!(ty.some(), Type::Ref(Mutability::Mut, _)) && self.borrowing(ty).is_some()
+        };
+        if args.iter().any(|it| changes(&it.1)) {
+            return Err("it changes a value that borrows, and gives another that does".into());
+        }
         let class = self.abi.object(i);
         let made = |parts: &str| {
             format!("    Some({class} {{ handle: call::handle(retained::Kept::new({parts})) }})\n")

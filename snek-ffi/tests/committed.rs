@@ -134,6 +134,7 @@ fn glue() {
     let names = all_names();
     let c = [
         "rattle/boundary",
+        "rattle/kept",
         "rattle/lent",
         "rattle/moq_wire",
         "rattle/slab",

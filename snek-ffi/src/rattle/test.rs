@@ -243,9 +243,17 @@ fn values_that_borrow_and_are_refused() {
         Type::Ref(_, it) => Type::Ref(Mutability::Mut, it),
         it => it,
     };
+    let changed = two.clone();
     let both = vec![function(&["c", "run"], &[two.clone(), two], COUNT)];
     let error = why(own(), both);
     assert!(error.contains("changes two values that borrow"), "{error}");
+    let [mut gives] = keeps(Type::Object(0));
+    gives.params.push(Param {
+        name: "p1".into(),
+        ty: changed,
+    });
+    let error = glue(vec![own(), bytes()], vec![gives]).expect_err("it has none");
+    assert!(error.contains("gives another that does"), "{error}");
     let own = Object {
         lifetimes: 2,
         ..own()
