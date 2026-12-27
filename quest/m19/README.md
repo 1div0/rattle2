@@ -25,6 +25,10 @@ Non-goals: a formally verified non-x86-64 processor/weak-memory model or backend
    - Cut `snek.toml` over to `kixel-ai/rattle`'s `sha256_*` stdlib commit (rebuilding every platform currently pinned in `snek.toml`) to accelerate `rattle/sha256` & `snek_runner` ([`/quest/m19/adopt-wave1-fork-stdlib`](/quest/m19/adopt-wave1-fork-stdlib.md)).
    - Enable native `aarch64-darwin` proving on macOS once [`kixel-ai/rattle#7`](https://github.com/kixel-ai/rattle/issues/7) (Mach-O `LC_UUID` + Darwin `build-static.sh`) lands ([`/quest/m19/macos-arm64-proving`](/quest/m19/macos-arm64-proving.md)), then cut `snek-v0.3.0` ([`/quest/m19/release-snek-v0-3-0`](/quest/m19/release-snek-v0-3-0.md)).
    - Low priority (cross-repo): standalone pre-compiled `rattle` + `stdlib` GitHub Releases usable without `snek` tracked in [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8).
+4. **Fork roadmap tracked in [`kixel-ai/rattle`](https://github.com/kixel-ai/rattle) (filed 2026-12-27):**
+   - [`kixel-ai/rattle#10`](https://github.com/kixel-ai/rattle/issues/10) — add Linux `io_uring`, batched UDP (`sendmmsg`/`recvmmsg`), and UDP offload/metadata socket options (`UDP_SEGMENT`/GSO, `UDP_GRO`, `IP_RECVTOS`, `IP_PKTINFO`, `IP_MTU_DISCOVER`) to `std::os::linux` for native Rattle QUIC relays.
+   - [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) — unblock 32-bit `core`/`alloc`/`std` proofs (`AtomicTypes::wide`, `InnerIsize::MIN`, target-width `usize::BITS`) for `wasm32`/`armv7`.
+   - [`kixel-ai/rattle#12`](https://github.com/kixel-ai/rattle/issues/12) — raise/mitigate AnTT's ~3,000-function crate proof ceiling and improve prover throughput.
 
 **What is proven vs tested:** Rattle's MIR proofs remain proven by AnTT identically on `x86_64-linux` and `aarch64-linux`. The `mir2llvm`-compiled `aarch64-linux` `rattle` executable is **tested** (matching upstream's own unverified x86-64 `build/rattle`, which links unverified Rust `antt` + musl without proofs), backed by differential byte-for-byte MIR parity against `x86_64-linux`.
 
