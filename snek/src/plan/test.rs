@@ -414,6 +414,36 @@ fn hosted_helpers_are_copied_with_their_attested_bytes() {
 }
 
 #[test]
+fn an_attested_hosted_helper_package_uses_the_unified_builder() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let mut tools = tools();
+    let package = file("mirtext hosted package");
+    tools.hosted_packages.insert("mirtext".to_owned(), package);
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &PROVE, &logic(), &tools, Some(&printing()))
+        .unwrap();
+    let helper = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["/proofs/mirtext"])
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(
+        helper.command,
+        words([
+            HOSTED_BUILD,
+            "mirtext::main",
+            env!("SNEK_HOSTED_DIGEST"),
+            "--unproved",
+        ])
+    );
+    assert_eq!(
+        helper.inputs["/proofs/mirtext.hosted.json"],
+        From::File(package)
+    );
+}
+
+#[test]
 fn stale_hosted_helpers_are_packaged_before_the_unified_builder() {
     let mut plan = Plan::new();
     plan.hosted = true;

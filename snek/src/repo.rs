@@ -857,6 +857,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     let mut hosted_helpers = BTreeMap::new();
     let mut stale_helpers = BTreeMap::new();
     let mut hosted_tooling = BTreeMap::new();
+    let mut hosted_packages = BTreeMap::new();
     let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
     let mut attested = BTreeMap::new();
     if hosted {
@@ -881,18 +882,37 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         for name in ["mirtext", "interpret", "lines"] {
             let actual = helper_source_hash(name)?;
             let binary = pins.stdlib.join(name);
-            // A binary without a matching manifest entry is never trusted on a hosted host.
-            // The plan rebuilds it from the current sources through a hosted MIR package.
-            if attested
+            let matches = attested
                 .get(name)
-                .is_some_and(|expected| *expected == actual)
-                && binary.is_file()
-            {
-                ensure_helper_arch(name, &binary)?;
-                hosted_helpers.insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
-            } else {
-                stale_helpers.insert(name.to_owned(), actual);
+                .is_some_and(|expected| *expected == actual);
+            // A binary without a matching manifest entry is never trusted on a hosted host.
+            // If the ELF belongs to another architecture, use the source-attested package,
+            // which the unified hosted builder can compile for this host.
+            if matches && binary.is_file() {
+                match ensure_helper_arch(name, &binary) {
+                    Ok(()) => {
+                        hosted_helpers
+                            .insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
+                        continue;
+                    }
+                    Err(error) if !pins.stdlib.join(format!("{name}.hosted.json")).is_file() => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
             }
+            if matches {
+                let package = pins.stdlib.join(format!("{name}.hosted.json"));
+                if package.is_file() {
+                    hosted_packages.insert(name.to_owned(), store.add_bytes(&fs::read(package)?)?);
+                    continue;
+                }
+                bail!(
+                    "the attested {name} helper is missing from {}; install a matching helper bundle or rebuild it with the hosted mir2llvm builder",
+                    pins.stdlib.display()
+                );
+            }
+            stale_helpers.insert(name.to_owned(), actual);
         }
         for name in ["hosted_mir", "join"] {
             let path = pins.stdlib.join(name);
@@ -915,6 +935,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         hosted_helpers,
         stale_helpers,
         hosted_tooling,
+        hosted_packages,
         hosted_files,
     })
 }

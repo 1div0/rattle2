@@ -903,7 +903,13 @@ impl Host {
         let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
         let action = Action::of(mode);
         let record = |aim: &Aim| {
-            let target = ledger::target_of(&aim.claim);
+            let target = ledger::target_of(&aim.claim).map(|target| {
+                if self.uses_hosted() && target == Target::Linux {
+                    Target::Hosted
+                } else {
+                    target
+                }
+            });
             target.map_or(Ok(None), |it| self.repo.record(&aim.folder, it))
         };
         let (session, printed, verdicts) = self.drive(session, action, &asks, &folders, record)?;

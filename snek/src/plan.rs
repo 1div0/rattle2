@@ -433,6 +433,8 @@ pub struct Tools {
     pub stale_helpers: BTreeMap<String, Digest>,
     /// Native helper-package tools shipped in the hosted bundle.
     pub hosted_tooling: BTreeMap<String, Digest>,
+    /// Architecture-neutral hosted MIR packages shipped in the hosted bundle.
+    pub hosted_packages: BTreeMap<String, Digest>,
     /// All hosted packer sources, separate from printing inputs so they do not stale every MIR manifest.
     pub hosted_files: BTreeMap<String, Digest>,
 }
@@ -1137,6 +1139,10 @@ impl Plan {
 
     /// Builds the runner's MIR package without making an ARM native Rattle image. The process
     /// imports are linked by the hosted LLVM builder, which compiles `process.c` for this host.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the plan already has all inputs for this one hosted runner path"
+    )]
     fn hosted_linked(
         &mut self,
         crates: &[Crate],
@@ -1762,6 +1768,22 @@ impl Plan {
                 crate_name: name.to_owned(),
                 command: words(["cp", &format!("/proofs/.{name}"), &output]),
                 inputs: [(format!("/proofs/.{name}"), From::File(*binary))].into(),
+                outputs: vec![output],
+                has_checkout: false,
+                kept: None,
+            };
+            return self.push(step);
+        }
+        if self.hosted
+            && let Some(package) = tools.hosted_packages.get(name)
+        {
+            let output = format!("/proofs/{name}");
+            let entry = format!("{name}::main");
+            let step = Step {
+                kind: Kind::Build,
+                crate_name: name.to_owned(),
+                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                inputs: [(format!("/proofs/{name}.hosted.json"), From::File(*package))].into(),
                 outputs: vec![output],
                 has_checkout: false,
                 kept: None,
