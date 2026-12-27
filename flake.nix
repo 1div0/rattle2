@@ -55,6 +55,9 @@
               version = self.shortRev or self.dirtyShortRev or "unknown";
             };
             pythons = import ./nix/pythons.nix { inherit pkgs; };
+            # Which no shell has, as only `just snek-ffi-javascript` runs it.
+            inherit (pkgs) deno;
+            hermes = import ./nix/hermes.nix { inherit pkgs; };
           }
           // import ./nix/rattle-root.nix { inherit pkgs lib isLinux; };
         }

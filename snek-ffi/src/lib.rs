@@ -7,6 +7,7 @@
 //! - [`abi`] decides each C name and signature, which [`header`] and [`mod@rattle`] then write. [`cpp`] writes C++
 //!   over that, [`go`] Go and [`swift`] Swift.
 //! - [`python`] writes an extension that calls the crate from Rattle, with none of those C functions between.
+//! - [`native`] does so for Node, Bun, Deno and React Native, with the API that [`typescript`] declares for WebAssembly too.
 
 #![cfg_attr(
     not(test),
@@ -21,11 +22,12 @@ pub mod header;
 pub mod ir;
 pub mod lock;
 pub mod name;
+pub mod native;
 mod package;
 pub mod python;
 pub mod rattle;
 pub mod swift;
-pub mod typescript;
 
 pub use mir2rs::MANIFEST;
 pub use package::{Caller, Files, Library, crossing, files, read, read_with, refused};
+pub use snek_ts as typescript;

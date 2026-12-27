@@ -6,14 +6,23 @@
   pkg-config,
   zstd,
   rust-bin,
+  bubblewrap,
+  bash,
+  coreutils,
+  util-linux,
   binaryen,
   curl,
   git,
+  gnutar,
+  python3,
+  # Where Rattle's /usr is, on the hosts that can run it.
+  rattle-root ? null,
   version,
 }:
 let
   toolchain = (lib.importTOML ../rust-toolchain.toml).toolchain.channel;
   rust = rust-bin.stable.${toolchain}.minimal;
+  isProving = rattle-root != null;
 in
 (makeRustPlatform {
   cargo = rust;
@@ -28,6 +37,10 @@ in
       fileset = lib.fileset.unions [
         (lib.fileset.fileFilter (it: it.hasExt "rs" || it.name == "Cargo.toml") ../.)
         ../Cargo.lock
+        ../flake.lock
+        ../flake.nix
+        ../nix/rattle-root.nix
+        ../nix/shells/default.nix
         ../mir2llvm
         ../mir2rs
         ../mir2wasmgc
@@ -45,8 +58,12 @@ in
         ../rattle/ffi_runtime
         ../rattle/history
         ../rattle/interpret
+        ../rattle/interpret.sh
         ../rattle/lines
         ../rattle/mirtext
+        ../rattle/napi_raw
+        ../rattle/napi_values
+        ../rattle/print.sh
         ../rattle/record
         ../rattle/sha256
         ../rattle/snek_key
@@ -56,9 +73,12 @@ in
         ../rattle/snek_schedule
         ../rattle/snek_standing
         ../rattle/snek_runner
-
+        ../rattle/sandbox.sh
+        ../rattle/snek.sh
+        ../rattle/steps.py
         ../snek
         ../snek-ffi
+        ../snek-ts
         ../snek.toml
       ];
     };
@@ -76,13 +96,23 @@ in
     ];
     # Where nixpkgs has `zstd-sys` look.
     buildInputs = [ zstd ];
-    # Prefer the user's own tools.
+    # The user's own come first, but for the sandbox, whose version is ours.
     postInstall = ''
       wrapProgram "$out/bin/snek" \
+        ${lib.optionalString isProving "--set-default SNEK_RATTLE_ROOT ${rattle-root} --prefix PATH : ${
+          lib.makeBinPath [
+            bubblewrap
+            bash
+            coreutils
+            util-linux
+          ]
+        }"} \
         --suffix PATH : ${
           lib.makeBinPath [
             curl
             git
+            gnutar
+            python3
             binaryen
           ]
         }

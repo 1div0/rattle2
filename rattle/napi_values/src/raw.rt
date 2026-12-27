@@ -1,0 +1,119 @@
+//! Each function of Node-API with how long what it gives is there. `mir2llvm` calls Node-API for each import, and `napi_raw` says what
+//! the types stand for.
+
+pub use napi_raw::{BIGINT, BOOLEAN, EXTERNAL, FUNCTION, NULL, NUMBER, OBJECT, RANGE_ERROR, STRING, SYMBOL, TYPE_ERROR, UNDEFINED};
+pub use napi_raw::{Done, Env, Js, Raised, Words};
+
+use core::num::MaybeNan;
+
+/// `napi_typeof`.
+#[inline]
+#[never_panics]
+pub fn kind(env: &Env<'_>, js: &Js) -> i32 {
+    napi_raw::kind(env, js)
+}
+
+/// `napi_get_null`.
+#[inline]
+#[never_panics]
+pub fn null<'s>(env: &Env<'s>) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::null(env) }
+}
+
+/// `napi_get_boolean`.
+#[inline]
+#[never_panics]
+pub fn boolean<'s>(env: &Env<'s>, value: bool) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::boolean(env, value) }
+}
+
+/// `napi_get_value_bool`, or `false` of anything else.
+#[inline]
+#[never_panics]
+pub fn get_boolean(env: &Env<'_>, js: &Js) -> bool {
+    napi_raw::get_boolean(env, js)
+}
+
+/// `napi_create_double`.
+#[inline]
+#[never_panics]
+pub fn number<'s>(env: &Env<'s>, value: MaybeNan<f64>) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::number(env, value) }
+}
+
+/// `napi_get_value_double`, or a NaN of anything else.
+#[inline]
+#[never_panics]
+pub fn get_number(env: &Env<'_>, js: &Js) -> MaybeNan<f64> {
+    napi_raw::get_number(env, js)
+}
+
+/// `napi_get_value_int64`, which drops a fraction and has 0 for what isn't finite, or 0 of anything else.
+#[inline]
+#[never_panics]
+pub fn get_integer(env: &Env<'_>, js: &Js) -> i64 {
+    napi_raw::get_integer(env, js)
+}
+
+/// `napi_create_bigint_words`, of one word or two.
+#[inline]
+#[never_panics]
+pub fn bigint<'s>(env: &Env<'s>, is_negative: bool, low: u64, high: u64) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::bigint(env, is_negative, low, high) }
+}
+
+/// `napi_get_value_bigint_words`. It counts all words, and gives two of them. Of anything else it gives `usize::MAX` words.
+#[inline]
+#[never_panics]
+pub fn get_bigint(env: &Env<'_>, js: &Js) -> Words {
+    napi_raw::get_bigint(env, js)
+}
+
+/// The bytes of a `Uint8Array` where they lie, unless other threads share them, or `None` of anything else.
+#[inline]
+#[never_panics]
+pub fn bytes<'b, 's>(env: &'b Env<'s>, js: &'s Js) -> Option<&'b [u8]> {
+    unsafe { napi_raw::bytes(env, js) }
+}
+
+/// A new `Uint8Array` with a copy of these bytes.
+#[inline]
+#[never_panics]
+pub fn copied<'s>(env: &Env<'s>, bytes: &[u8]) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::copied(env, bytes) }
+}
+
+/// `napi_create_array_with_length`.
+#[inline]
+#[never_panics]
+pub fn array<'s>(env: &Env<'s>, len: u32) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::array(env, len) }
+}
+
+/// How many items an array has, or -1 of anything else.
+#[inline]
+#[never_panics]
+pub fn length(env: &Env<'_>, js: &Js) -> i64 {
+    napi_raw::length(env, js)
+}
+
+/// `napi_get_element`, which may run a getter.
+#[inline]
+#[never_panics]
+pub fn item<'s>(env: &mut Env<'s>, array: &'s Js, at: u32) -> Result<&'s Js, Raised> {
+    unsafe { napi_raw::item(env, array, at) }
+}
+
+/// `napi_set_element`, which may run a setter.
+#[inline]
+#[never_panics]
+pub fn put<'s>(env: &mut Env<'s>, array: &'s Js, at: u32, item: &'s Js) -> Done {
+    napi_raw::put(env, array, at, item)
+}
+
+/// Has an error of this class with this message be pending, or what it failed with.
+#[inline]
+#[never_panics]
+pub fn throw(env: &Env<'_>, class: i32, message: &[u8]) -> Raised {
+    napi_raw::throw(env, class, message)
+}

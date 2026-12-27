@@ -29,7 +29,7 @@ fn every_list_layout_has_its_own_binding() {
         );
         assert!(out.contains(&format!("readonly {name}:")));
         assert!(out.contains(&format!("\"make\"(values: Iterable<number>): {name};")));
-        assert!(out.contains(&format!("\"split\"(value: {name}): T0[];")));
+        assert!(out.contains(&format!("\"split\"(value: {name}): U53[];")));
     }
 }
 
