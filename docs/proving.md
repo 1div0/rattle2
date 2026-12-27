@@ -265,3 +265,7 @@ We tried a [fork](https://github.com/kixel-ai/rattle/compare/main...perf) with t
 | The standard library | 2139 s | 2187 s |
 
 These are medians of 5 rounds with nothing proven yet, but one run for the standard library. After an edit of the last crate, it took 3 to 5% more. Most of the time goes to AnTT, which none of the 13 changes. So we dropped it, and trust one compiler instead of two. A faster `just prove` has to come from AnTT, or from giving it less to check.
+
+## Release planning
+
+`snek release plan` and `snek release bump` classify workspace changes into fix, additive, and breaking semver phases using the root `snek.toml` `[release]` table. `--max` can tighten a policy ceiling, and `--no-check` skips configured policy while retaining an explicit maximum. Rustdoc and `cargo-semver-checks` results, packaging, and release planning are tested. Rattle proves only the MIR.

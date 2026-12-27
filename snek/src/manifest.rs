@@ -62,7 +62,11 @@ pub struct Root {
     #[serde(default = "host_only")]
     pub targets: Vec<Runner>,
     /// The repository on GitHub that owns these crates.
+    #[serde(default)]
     pub repository: String,
+    /// Release planning and bumping policy, configured only at the repository root.
+    #[serde(default)]
+    pub release: Option<toml::Value>,
     /// Public HTTPS base for MIR, line maps and the pinned standard library.
     pub mir_url: Option<String>,
     /// What proves all crates.
@@ -724,7 +728,9 @@ impl Oracle {
 
 impl Root {
     fn check(&self) -> Result<(), Error> {
-        check_word(&self.repository)?;
+        if !self.repository.is_empty() {
+            check_word(&self.repository)?;
+        }
         check_path("the root", &self.crates_dir)?;
         check_word(&self.crates_dir)?;
         check_word(self.stdlib_repository())?;

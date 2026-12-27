@@ -348,6 +348,14 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Plan and bump Rust workspace releases
+    #[cfg(feature = "release")]
+    Release {
+        #[arg(value_name = "COMMAND")]
+        command: String,
+        #[arg(trailing_var_arg = true)]
+        args: Vec<String>,
+    },
     /// Tidy the cache that all checkouts of this host share
     #[command(subcommand)]
     Cache(cmd::cache::Cache),
@@ -1669,6 +1677,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
         ),
         Task::Lookup(it) => lookup::run(&it),
         Task::Status { chosen, target } => cmd::status::run(chosen, target),
+        #[cfg(feature = "release")]
+        Task::Release { command, args } => {
+            let mut release_args = vec![command];
+            release_args.extend(args);
+            snek_release::run(&release_args).map(|()| ExitCode::SUCCESS)
+        }
         Task::Cache(command) => cmd::cache::run(command, limits),
         Task::Explain { chosen, target } => cmd::explain::run(chosen, target),
         Task::Fetch { crates } => cmd::fetch::run(crates),

@@ -167,6 +167,26 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             }
         }
     }
+    // Release planning keeps rustdoc JSON and downloaded crate archives outside the step store.
+    for folder in [root.join("release/rustdoc"), root.join("release/crates")] {
+        if !folder.is_dir() || folder.is_symlink() {
+            continue;
+        }
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if is_old(meta.modified()?, limits, now) {
+                discard(&meta);
+                if !is_dry {
+                    if meta.is_dir() {
+                        fs::remove_dir_all(entry.path())?;
+                    } else {
+                        fs::remove_file(entry.path())?;
+                    }
+                }
+            }
+        }
+    }
     // Hosted LLVM keeps one executable per content key outside the step/object store. Remove
     // complete old entries, while leaving a live build's temporary directory alone.
     let hosted = root.join("hosted");

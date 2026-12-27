@@ -21,7 +21,7 @@ Non-goals: changing `mirtext`'s `SCHEMA_VERSION` or diffing AnTT `requires`/`ens
   - **Foreign imports (`imports`):** adding a new `unsafe extern "Rattle"` import or changing an existing import's signature/source introduces a new foreign trust assumption and is `breaking`; removing an import is `additive` (or `none` if unchanged).
   - **Exports (`snek.toml` `[rs]` / `[ffi]`):** removing an entry from `exports` (or adding an export to `[ffi].refused`) is `breaking`; adding a new export is `additive`.
   - **Targets (`targets`):** dropping a target from `#![targets(...)]` is `breaking`; adding one is `additive`.
-- **Structured output:** return `Report { level: Level, breaks: Vec<Finding>, additions: Vec<Finding>, notes: Vec<String>, unchecked: Vec<&'static str> }` with human- and JSON-readable item paths, reasons, and explicit `unchecked` surface caveats (constants, traits, type aliases, re-exports, non-`From`/`TryFrom` trait impls, AnTT contract bodies), matching the finding shape used by [`snek-release`](/quest/m20/snek-release-plan-and-bump.md).
+- **Structured output:** return `Report { level: Level, breaks: Vec<Finding>, additions: Vec<Finding>, notes: Vec<String>, unchecked: Vec<&'static str> }` with human- and JSON-readable item paths, reasons, and explicit `unchecked` surface caveats (constants, traits, type aliases, re-exports, non-`From`/`TryFrom` trait impls, AnTT contract bodies), matching the finding shape used by [`snek-release`](/quest/m20/README.md).
 - **Baseline helper:** add a helper in `snek` that reads `mir/rpkg.sha256` from a baseline git ref/tag (or unpacked `.crate` archive) and loads the baseline `.rpkg.zst` from `~/.cache/snek/mir` (fetching from `mir_url` if absent). Return explicit variants:
   - `Baseline::Loaded(Package)` when readable;
   - `Baseline::Missing` when the baseline has no `mir/rpkg.sha256` (e.g., first migration of an existing Rust crate to Rattle);
@@ -30,6 +30,6 @@ Non-goals: changing `mirtext`'s `SCHEMA_VERSION` or diffing AnTT `requires`/`ens
 
 ## Related
 
-- [Port lean `rust2-release` `plan` and `bump` core into `snek`](/quest/m20/snek-release-plan-and-bump.md) - runs in parallel; shares the finding/level model
+- [Port lean `rust2-release` `plan` and `bump` core into `snek`](/quest/m20/README.md) - runs in parallel; shares the finding/level model
 - [Wire Rattle input/output checks and `snek release publish`](/quest/m20/snek-release-rattle-and-publish.md) - runs this check fail-first before invoking `cargo-semver-checks`
 - [Add `snek ffi publish` over platform CLIs](/quest/m20/snek-ffi-publish.md) - runs this check alongside `snek-ffi`'s `api.json` lock

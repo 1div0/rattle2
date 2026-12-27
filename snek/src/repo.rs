@@ -166,8 +166,18 @@ impl Repo {
     fn above(start: &Path) -> Result<Self> {
         for folder in start.ancestors() {
             let file = folder.join("snek.toml");
-            if file.is_file() && read_toml::<toml::Table>(&file)?.contains_key("repository") {
-                return Self::at(fs::canonicalize(folder)?);
+            if file.is_file() {
+                let table = read_toml::<toml::Table>(&file)?;
+                let named = table.contains_key("repository") || table.contains_key("release");
+                let crate_release = if table.contains_key("release") {
+                    let cargo = folder.join("Cargo.toml");
+                    cargo.is_file() && !read_toml::<toml::Table>(&cargo)?.contains_key("workspace")
+                } else {
+                    false
+                };
+                if named && !crate_release {
+                    return Self::at(fs::canonicalize(folder)?);
+                }
             }
         }
         bail!(

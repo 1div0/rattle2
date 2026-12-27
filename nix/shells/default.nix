@@ -61,6 +61,7 @@
     ++ [
       pkgs.nodejs_24
       pkgs.binaryen
+      pkgs.cargo-semver-checks
       pkgs.bun
       (pkgs.runCommand "chromium-headless" { } ''
         mkdir -p "$out/bin"

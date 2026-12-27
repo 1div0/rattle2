@@ -30,7 +30,6 @@ Non-goals: publishing FFI bindings ([`snek-ffi-publish`](/quest/m20/snek-ffi-pub
 ## Required
 
 - [Fast Rattle Interface semver diff](/quest/m20/rattle-interface-semver.md) - supplies `snek-semver` for the fast Rattle input-side check
-- [Port lean rust2-release plan and bump core into snek](/quest/m20/snek-release-plan-and-bump.md) - supplies `snek-release`, `[release]` config, and cached `cargo-semver-checks`
 
 ## Related
 
