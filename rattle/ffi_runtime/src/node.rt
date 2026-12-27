@@ -7,10 +7,13 @@ use crate::block::{Both, Spot, rooted};
 use crate::gate::{Gate, Hold, Status, Take, Turn};
 use crate::lend::{Lend, Use};
 use crate::life::{Idle, Piece};
+use crate::object::emptied;
+use crate::spare::Spare;
 use ffi_parked::{Parked, Two};
 use history::Seen;
 use std::cell::HasKey;
 use std::marker::Model;
+use core::sync::SetOnce;
 use std::algebra::Half;
 use std::boxed::Box;
 use std::slot::{Slot, empty_array, from_array};
@@ -62,35 +65,109 @@ pub(crate) fn vacant<T>() -> Slot<T>
 
 /// A place beside a node, for the use that stands for a lane's.
 pub(crate) type Stand = Spot<Slot<Use>>;
+/// Another, which has the node in it while that lends nothing. So the pool only passes this place's address around.
+pub(crate) type Berth = Spot<Slot<Resting>>;
+
+pub(crate) struct Resting {
+    node: &'static Node,
+    link: Half,
+    stand: Stand,
+    ghost fits: { (link.name ≡ node.now.link) × (stand.value ≡ None) },
+}
+
+/// The places beside a node, with nothing in them.
+pub(crate) struct Beside {
+    pub(crate) stand: Stand,
+    pub(crate) berth: Berth,
+    ghost bare: { (stand.value ≡ None) × (berth.value ≡ None) },
+}
 
 /// A node that lends nothing, and what the object needs that takes it. The gate tells what the link's other half counts.
 pub(crate) struct Free {
     pub(crate) node: &'static Node,
     pub(crate) link: Half,
-    pub(crate) stand: Stand,
-    ghost fits: { (link.name ≡ node.now.link) × (stand.value ≡ None) },
+    pub(crate) beside: Beside,
+    ghost fits: { link.name ≡ node.now.link },
 }
 
-/// The nodes that lent a value before. A node's memory stays a node's, since borrows of that value may still name it.
-static FREE: Mutex<Vec<Free>> = Mutex::new(Vec::new());
+/// A node that lent a value before. A node's memory stays a node's, since borrows of that value may still name it. The first
+/// handle sets this, since only code can say how a `Spare` is laid out, not the proof of a static's first value.
+static SPARE: SetOnce<Spare<Resting>> = SetOnce::new();
+/// The others, which only a thread needs that has several handles.
+static FREE: Mutex<Vec<Spot<Resting>>> = Mutex::new(Vec::new());
 
 /// One that lent a value before, if there is one.
 #[inline]
 #[partial]
 pub(crate) fn pooled() -> Option<Free> {
+    if let Some(spare) = SPARE.get() {
+        if !spare.is_empty() {
+            if let Some(found) = spare.take() {
+                return Some(Free::of(found));
+            }
+        }
+    }
+    match stored() {
+        None => None,
+        Some(found) => Some(Free::of(found)),
+    }
+}
+
+#[cold]
+#[partial]
+fn stored() -> Option<Spot<Resting>> {
+    if SPARE.get().is_none() {
+        let _ = SPARE.set_with(|| Spare::new());
+    }
     let mut free = FREE.lock();
-    let node = free.pop();
+    let found = free.pop();
     free.unlock();
-    node
+    found
+}
+
+#[cold]
+#[partial]
+fn store(resting: Spot<Resting>) {
+    let mut free = FREE.lock();
+    free.push(resting);
+    free.unlock();
+}
+
+impl Beside {
+    /// Nobody uses the places any more, nor the node.
+    #[inline]
+    #[total]
+    pub(crate) fn lose(self) {
+        let Beside { stand, berth } = self;
+        stand.lose();
+        berth.lose();
+    }
 }
 
 impl Free {
     #[inline]
+    #[total]
+    fn of(found: Spot<Resting>) -> Free {
+        let (Resting { node, link, stand }, berth) = emptied(found);
+        Free { node, link, beside: Beside { stand, berth } }
+    }
+
+    #[inline]
     #[partial]
     pub(crate) fn give_back(self) {
-        let mut free = FREE.lock();
-        free.push(self);
-        free.unlock();
+        let Free { node, link, beside: Beside { stand, berth } } = self;
+        let mut berth = berth;
+        berth.as_mut().put(Resting { node, link, stand });
+        let resting = berth.filled();
+        let Some(spare) = SPARE.get() else {
+            return store(resting);
+        };
+        if !spare.is_empty() {
+            return store(resting);
+        }
+        if let Some(other) = spare.give(resting) {
+            store(other);
+        }
     }
 }
 
@@ -135,12 +212,13 @@ impl Node {
     /// It lasts as long as the process.
     #[inline]
     #[total]
-    pub(crate) fn new(gate: Gate) -> (&'static Node, Stand)
-        ensures node { result.0.now ≡ names gate }
-        ensures stand { result.1.value ≡ None }
+    pub(crate) fn new(gate: Gate) -> (&'static Node, Beside)
+        ensures { result.0.now ≡ names gate }
     {
         let head = Node { locked: KeyedMutex::new(Locked { gate: full(gate), parked: full(None) }) };
-        rooted(Box::new(Both { head, room: vacant() }))
+        let (node, room) = rooted(Box::new(Both { head, room: Both { head: vacant(), room: vacant() } }));
+        let (stand, berth) = room.split();
+        (node, Beside { stand, berth })
     }
 
     /// Takes one step, or more that others see as one.

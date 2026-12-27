@@ -1,0 +1,54 @@
+//! One address that threads take out and put back in one step each, without a lock.
+
+use crate::block::Spot;
+use std::marker::{Owns, PhantomData};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+/// It has a place, or none. Whoever takes it has the place alone, and what others did there happened before.
+pub struct Spare<X>(AtomicPtr<X>, PhantomData<*mut X>);
+
+unsafe impl<X> Owns for Spare<X> {
+    ghost Value = { Unit };
+    ghost decode = { λ _ _. tt };
+    ghost definition = { specs.spare.spare_definition Self-mir X-name };
+}
+
+unsafe impl<X: Send> Send for Spare<X> {}
+unsafe impl<X: Send> Sync for Spare<X> {}
+
+impl<X> Spare<X> {
+    #[total]
+    pub fn new() -> Spare<X> {
+        Spare(AtomicPtr::new(null_mut()), PhantomData)
+    }
+
+    /// Whether it had no place at some time. So a caller may leave a step out that would do nothing.
+    #[inline]
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.0.load(Ordering::Relaxed).addr() == 0
+    }
+
+    #[inline]
+    #[total]
+    pub fn take(&self) -> Option<Spot<X>> {
+        let found = self.0.swap(null_mut(), Ordering::AcqRel);
+        if found.addr() == 0 {
+            return None;
+        }
+        Some(Spot(found))
+    }
+
+    /// If it had another, that comes back.
+    #[inline]
+    #[total]
+    pub fn give(&self, spot: Spot<X>) -> Option<Spot<X>> {
+        let Spot(place) = spot;
+        let found = self.0.swap(place, Ordering::AcqRel);
+        if found.addr() == 0 {
+            return None;
+        }
+        Some(Spot(found))
+    }
+}

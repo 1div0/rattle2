@@ -15,7 +15,7 @@ use crate::lend::{Lend, Use};
 use crate::lane::{Address, CLOSED, Lane, OUT};
 use crate::life::{Ended, Idle, Piece, Vacant};
 use crate::loan::KeptMut;
-use crate::node::{Node, Reserved, Stand, full};
+use crate::node::{Berth, Beside, Node, Reserved, Stand, full};
 use crate::part::Part;
 use crate::refs::Ref;
 use history::Seen;
@@ -68,8 +68,10 @@ pub struct Object<T> {
     life: Idle,
     pub(crate) at: Of<Spot<T>>,
     track: Track<T>,
+    berth: Berth,
     ghost linked: { IsObject node.now content.first life at },
     ghost laned: { IsLaned node.now track (place_of at) },
+    ghost bare: { berth.value ≡ None },
 }
 
 /// What a use needs that goes past the locks.
@@ -562,8 +564,8 @@ impl<T> Object<T> {
 
     #[inline]
     #[total]
-    pub(crate) fn of(node: &'static Node, inner: Inner<T>, track: Track<T>) -> Object<T>
-        requires { (inner.link.name ≡ node.now.link) × IsLaned node.now track (place_of inner.at) }
+    pub(crate) fn of(node: &'static Node, inner: Inner<T>, track: Track<T>, berth: Berth) -> Object<T>
+        requires { (inner.link.name ≡ node.now.link) × IsLaned node.now track (place_of inner.at) × (berth.value ≡ None) }
         ensures { (result.node.now ≡ node.now) × (place_of result.at ≡ place_of inner.at) }
     {
         let link = Of::of(&inner.link);
@@ -571,18 +573,23 @@ impl<T> Object<T> {
         let its_life = Of::of(&life);
         let (at, its_place) = (inner.at.clone(), inner.at.clone());
         let content = KeyedMutex::new(Content { inner: full(inner), over: None, link, life: its_life, at: its_place });
-        Object { node, content, life, at, track }
+        Object { node, content, life, at, track, berth }
     }
 
     #[inline]
     #[partial]
-    pub(crate) fn take_apart(self) -> (&'static Node, Inner<T>, Option<Stand>)
+    pub(crate) fn take_apart(self) -> (&'static Node, Inner<T>, Option<Beside>)
         ensures node { result.0.now ≡ self.node.now }
         ensures inner { places result.1 ≡ record { link = self.node.now.link; at = place_of self.at } }
-        ensures stand { (it : _) → result.2 ≡ Some it → it.value ≡ None }
     {
-        let Object { node, content, life, at: _, track: Track { lane, place: _, stand } } = self;
-        let stand = lane.end(stand);
+        let Object { node, content, life, at: _, track: Track { lane, place: _, stand }, berth } = self;
+        let beside = match lane.end(stand) {
+            Some(stand) => Some(Beside { stand, berth }),
+            None => {
+                berth.lose();
+                None
+            }
+        };
         let inner = content.with(move |content|
             requires { content.old.life.1 ≡ life }
             ensures same { keys content.new ≡ keys content.old }
@@ -595,7 +602,7 @@ impl<T> Object<T> {
             content.over = Some(life.end());
             content.inner.take()
         });
-        (node, inner, stand)
+        (node, inner, beside)
     }
 
     /// Does this with the value's place.

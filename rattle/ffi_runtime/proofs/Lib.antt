@@ -12,6 +12,7 @@ pub mod Lends
 pub mod Life
 pub mod Loans
 pub mod Parts
+pub mod Spare
 pub mod Visits
 pub from Rattle.ffi_runtime.crate.proofs.Beside {𝓁} use life-impl-Life-agrees-by_hand, life-impl-Vacant-beside-by_hand
 pub from Rattle.ffi_runtime.crate.proofs.Exclusives {𝓁} use
@@ -21,7 +22,7 @@ pub from Rattle.ffi_runtime.crate.proofs.Block {𝓁} use
     block-Hull-threads-by_hand, block-Shelf-threads-by_hand, block-impl-Copy-for-Shelf-A-B-by_hand,
     block-impl-Shelf-A-B-get-by_hand, block-impl-Shelf-A-B-end-by_hand, block-impl-Hull-A-B-join-by_hand,
     block-Shelf-agrees-by_hand, block-Spot-agrees-by_hand, block-impl-Hull-A-B-open-by_hand, block-impl-Hull-A-B-shelve-by_hand, block-impl-Spot-X-as_mut-by_hand,
-    block-impl-Spot-T-as_slot-by_hand, block-impl-Spot-Slot-T-filled-by_hand, block-impl-Spot-X-leak-by_hand
+    block-impl-Spot-T-as_slot-by_hand, block-impl-Spot-Slot-T-filled-by_hand, block-impl-Spot-X-leak-by_hand, block-impl-Spot-Both-A-B-split-by_hand
 pub from Rattle.ffi_runtime.crate.proofs.Kept {𝓁} use
     kept-Kept-agrees-by_hand, kept-Kept-threads-by_hand, kept-Lent-agrees-by_hand, kept-Lent-threads-by_hand,
     kept-impl-Kept-T-new-by_hand, kept-impl-Copy-for-Lent-U-by_hand, kept-impl-Lent-U-get-by_hand, kept-impl-Lent-U-get_alone-by_hand, kept-impl-Kept-T-end-by_hand
@@ -44,6 +45,9 @@ pub from Rattle.ffi_runtime.crate.proofs.Loans {𝓁} use
 pub from Rattle.ffi_runtime.crate.proofs.Parts {𝓁} use
     part-Part-agrees-by_hand, part-impl-Copy-for-Part-U-by_hand, part-impl-Part-U-get-by_hand, part-impl-Part-U-of-by_hand,
     part-impl-Part-U-part-by_hand
+pub from Rattle.ffi_runtime.crate.proofs.Spare {𝓁} use
+    spare-Spare-threads-by_hand, spare-impl-Spare-X-give-by_hand, spare-impl-Spare-X-is_empty-by_hand,
+    spare-impl-Spare-X-new-by_hand, spare-impl-Spare-X-take-by_hand
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.ffi_runtime.specs.Lemmas.Machine use replay_next, replay_none
 

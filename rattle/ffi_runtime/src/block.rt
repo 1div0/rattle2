@@ -172,6 +172,19 @@ pub(crate) fn rooted<A: 'static, B>(both: Box<Both<A, B>>) -> (&'static A, Spot<
     (head.leak(), room)
 }
 
+impl<A, B> Spot<Both<A, B>> {
+    /// Its two places, each on its own.
+    #[inline]
+    #[total]
+    pub fn split(self) -> (Spot<A>, Spot<B>)
+        ensures head { result.0.value ≡ self.value.head }
+        ensures room { result.1.value ≡ self.value.room }
+    {
+        let Spot(place) = self;
+        (Spot(unsafe { &raw mut (*place).head }), Spot(unsafe { &raw mut (*place).room }))
+    }
+}
+
 impl<A, B> Hull<A, B> {
     #[inline]
     #[total]

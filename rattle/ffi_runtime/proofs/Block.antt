@@ -533,6 +533,62 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 ⨾ tuple_in Result 3 (has (fields_use (as_tuple Result 3)) refl) all_three _
                 ⨾ with_clause λ _. record { head = (refl, refl); room = (refl, refl) }))
 
+  pub block-impl-Spot-Both-A-B-split-by_hand : goals.block-impl-Spot-Both-A-B-split
+  block-impl-Spot-Both-A-B-split-by_hand G B x uses met _ =
+      let all = goals.block-impl-Spot-Both-A-B-split-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      implementing src.block-impl-Spot-Both-A-B-split [ concrete_of x.A.name, concrete_of x.B.name ]
+        (goal_contract contracts.block-impl-Spot-Both-A-B-split-contract none B x) K refl refl
+        λ (a, _) τ t lasts _. do
+          let instance builtins = G.runtime.builtins
+          let A = x.A.name
+          let C = x.B.name
+          let T = types.block-Both-name A C
+          let m = right_of (left_of a.models)
+          let spots = has contracts.block-Spot-ownership refl
+          have [ "pre" ] [ "spot" ] (
+              first _ ⨾ first _
+              ⨾ owned_out (spot_means spots T) (concrete_of (types.block-Spot-name T)) (left_of a.models) _)
+          z ← obtain "spot" itself
+          let p = z.0
+          have [ "spot" ] [ "_", "place" ] itself
+          is_place ← learn [ "place" ] (for_each λ w. first _ ⨾ points_place _ whole _ w)
+          rewriting 0 refl (sym z.1)
+          have [ "place" ] [ "head", "room", "padding" ]
+              (open_block (has (fields_use both_data) refl) K A C (known_struct K (concrete_of T) refl) m p)
+          past_copies refl
+          assigning refl
+          addressing refl is_place
+          assigning refl
+          addressing refl is_place
+          assigning refl
+          assigning refl
+          returning refl
+          let Result =
+              ((contracts.block-impl-Spot-Both-A-B-split-contract.at_generics S.declarations x).callable.stated a.ghost).result
+          let Head = types.block-Spot-name A
+          let Room = types.block-Spot-name C
+          let h = head_in (concrete_of A) (concrete_of C) p
+          let r = room_in (concrete_of A) (concrete_of C) p
+          let one = pair (pointer_model h) (left_of (right_of m))
+          let two = pair (pointer_model r) (left_of (right_of (right_of m)))
+          let both = variant 0 [ one, two ]
+          leaving [ "head", "room" ] refl (
+              choosing _ both (
+                mono
+                    (add_emp ⨾ mono (give refl) itself ⨾ choosing _ (h, refl) itself
+                      ⨾ owned_in (spot_means spots A) (concrete_of Head) one (holding (concrete_of Head) h))
+                    (add_emp ⨾ mono (give refl) itself ⨾ choosing _ (r, refl) itself
+                      ⨾ owned_in (spot_means spots C) (concrete_of Room) two (holding (concrete_of Room) r)
+                      ⨾ alone)
+                ⨾ data_in
+                    (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both
+                    (aggregate (concrete_of Result) 0
+                      (to_values [ holding (concrete_of Head) h, holding (concrete_of Room) r ])) refl
+                ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _
+                ⨾ with_clause λ _. record { head = refl; room = refl }))
+
   pub block-impl-Hull-A-B-shelve-by_hand : goals.block-impl-Hull-A-B-shelve
   block-impl-Hull-A-B-shelve-by_hand G B x uses met _ =
       let all = goals.block-impl-Hull-A-B-shelve-uses in

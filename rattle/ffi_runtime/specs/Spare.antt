@@ -1,0 +1,27 @@
+-- What a `Spare` holds: no address, or that of a place with something in it, which is whoever's that takes it.
+from Rattle.core.specs.Threads.Atomic use definition_marked, only_latest
+from Rattle.core.specs.Threads.AtomicWord use AtomicInvariant, Kind, only_updates, pointers
+from Rattle.core.specs.Unsafe.Memory use value_at
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer
+from RattleOwnership.Formula use Definition, Formula, feither
+from RattleOwnership.Formula.Binders use fsome, ftruth
+from RattleOwnership.Model use Model
+from RattleOwnership.Name use Name
+from std.Path use ◌≡◌
+
+instance abbrev pub pointer_kind : Kind
+pointer_kind = pointers
+
+mod _ {𝓁} ⦃D : Declarations⦄ where
+  abbrev pub is_there : Name {𝓁} → Pointer → Formula {𝓁}
+  is_there X p = fsome Model λ m. value_at X p m
+
+  abbrev pub may_be_there : Name {𝓁} → Pointer → Formula {𝓁}
+  may_be_there X p = feither (ftruth (p.address ≡ 0)) (is_there X p)
+
+  abbrev pub spare_holds : Name {𝓁} → Model → AtomicInvariant {𝓁}
+  spare_holds X _ = only_latest only_updates (may_be_there X)
+
+  abbrev pub spare_definition : (self : Concrete) → Name {𝓁} → Definition {𝓁}
+  spare_definition self X = definition_marked self (spare_holds X)

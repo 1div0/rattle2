@@ -276,7 +276,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
 
   -- ---- Results that are options
 
-  abbrev option_type : DataType
+  abbrev pub option_type : DataType
   option_type = core.option-Option-type core_mir.option-Option
 
   abbrev Maybe : Name → Name
@@ -286,14 +286,14 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   option_of U k fields = aggregate (concrete_of (Maybe U)) k (to_values fields)
 
   mod _ (G : Basics) (defines : Defines option_type.head.id (owning_fields option_type S.declarations)) (U : Name) where
-    none_in : emp ⊢ own (Maybe U) (variant 0 []) (option_of U 0 [])
+    pub none_in : emp ⊢ own (Maybe U) (variant 0 []) (option_of U 0 [])
     none_in =
         data_in ⦃B = G.runtime.builtins⦄ (structure_of (datatype_at option_type (Maybe U))) (variant 0 [])
           (option_of U 0 []) refl
         ⨾ with_plain (λ _. tt)
         ⨾ (owns_its_fields option_type defines (arguments_of (Maybe U))).closes (variant 0 []) (option_of U 0 [])
 
-    some_in : (y : Model) (v : Value) → own U y v ⊢ own (Maybe U) (variant 1 [ y ]) (option_of U 1 [ v ])
+    pub some_in : (y : Model) (v : Value) → own U y v ⊢ own (Maybe U) (variant 1 [ y ]) (option_of U 1 [ v ])
     some_in y v =
         alone
         ⨾ data_in ⦃B = G.runtime.builtins⦄ (structure_of (datatype_at option_type (Maybe U))) (variant 1 [ y ])
