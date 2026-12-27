@@ -33,6 +33,10 @@ It publishes nothing.
 
 - [Kotlin](/quest/m13/ffi-python-and-kotlin.md) - writes what the JAR and the AAR hold
 
+## Related
+
+- [Add `snek ffi publish` over platform CLIs](/quest/m20/snek-ffi-publish.md) - publishes the packages that `snek ffi pack` builds
+
 ## Hosts
 
 - macos - only Xcode builds the XCFramework, on `mini`. The Linux targets build on `azure-arm` and `fedora` from there
