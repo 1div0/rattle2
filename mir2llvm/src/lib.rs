@@ -180,11 +180,7 @@ pub fn translate(
     request: &Request,
     options: &Options,
 ) -> Result<Module, String> {
-    check(request, options)?;
-    let options = Options {
-        features: options.llvm_features(),
-        ..options.clone()
-    };
+    let options = check(request, options)?;
     emit::emit(Types::new(program), request, &options, None)
 }
 
@@ -198,15 +194,11 @@ pub fn translate_units(
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>, String> {
-    check(request, options)?;
-    let options = Options {
-        features: options.llvm_features(),
-        ..options.clone()
-    };
+    let options = check(request, options)?;
     units::emit(Types::new(program), request, &options, count)
 }
 
-fn check(request: &Request, options: &Options) -> Result<(), String> {
+fn check(request: &Request, options: &Options) -> Result<Options, String> {
     options.check()?;
     let mut symbols = BTreeSet::new();
     for path in request.exports {
@@ -217,5 +209,8 @@ fn check(request: &Request, options: &Options) -> Result<(), String> {
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    Ok(())
+    Ok(Options {
+        features: options.llvm_features(),
+        ..options.clone()
+    })
 }
