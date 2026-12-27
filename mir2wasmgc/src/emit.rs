@@ -941,6 +941,25 @@ impl<'t, 'p> Emitter<'t, 'p> {
         Ok(made)
     }
 
+    fn has_static_values(values: &[Vec<Val>]) -> bool {
+        values.iter().any(|it| Self::has_static_parts(it))
+    }
+
+    fn has_static_parts(parts: &[Val]) -> bool {
+        parts
+            .iter()
+            .flat_map(|it| &it.code)
+            .any(Self::has_static_expr)
+    }
+
+    fn has_static_expr(expr: &Expr) -> bool {
+        match expr {
+            Expr::Static(_) => true,
+            Expr::Elements(_, values, _) => Self::has_static_values(values),
+            _ => false,
+        }
+    }
+
     fn place_static(&mut self, path: &str, var: Var) -> Result<Vec<Expr>> {
         let (item, own) = self.static_type(path)?;
         let environment = self.terms(&item.terms);
@@ -1179,6 +1198,15 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         for ((it, rep), &part) in
                             value.parts.iter_mut().zip(&reps).zip(&member.parts)
                         {
+                            if form.is_enum
+                                && (info.parts[part].pointers.len() > 1
+                                    || info.parts[part].arrays.len() > 1)
+                                && it.code.iter().any(Self::has_static_expr)
+                            {
+                                return Err(
+                                    "no translation for a static in a shared enum pointer".into()
+                                );
+                            }
                             let whole = self.rep(&info.parts[part], &vars)?;
                             it.code = memory::widen(std::mem::take(&mut it.code), rep, &whole)?;
                         }
@@ -1217,6 +1245,18 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 ..value
             });
         }
+        let unknown = vars.iter().try_fold(false, |unknown, &var| {
+            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
+        })?;
+        // A constant can be recast before its destination has shared its pointer
+        // target. Preserve its symbolic static until that target is known, so an
+        // array pointer gets both its block and index operands.
+        if unknown && Self::has_static_parts(&value.parts) {
+            return Ok(Value {
+                vars: vars.to_vec(),
+                ..value
+            });
+        }
         let codes = self.codes(&value, vars)?;
         let parts = value.parts.into_iter().zip(codes);
         Ok(Value {
@@ -1249,6 +1289,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     self.static_code(&path, vars[part.pointers[0]])?
                 }
                 [Expr::Elements(element, values, times)] => {
+                    let (_, _, first) = part.arrays[0];
+                    let count = self.shapes.info(*element).pointers;
+                    let vars = &vars[first..first + count];
                     let block = self.elements(*element, values, *times, vars)?;
                     vec![block]
                 }
@@ -1307,11 +1350,11 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         let path = path.clone();
                         self.static_code(&path, vars[part.pointers[0]])?
                     }
-                    [Expr::Elements(inner, values, times)] => {
+                    [Expr::Elements(inner, inner_values, inner_times)] => {
                         let (_, _, first) = part.arrays[0];
                         let count = self.shapes.info(*inner).pointers;
                         let vars = vars[first..first + count].to_vec();
-                        vec![self.elements(*inner, values, *times, &vars)?]
+                        vec![self.elements(*inner, inner_values, *inner_times, &vars)?]
                     }
                     code => code.to_vec(),
                 });
@@ -1395,37 +1438,52 @@ impl<'t, 'p> Emitter<'t, 'p> {
             return Err("no translation for a size of memory that nothing says the type of".into());
         };
         let own = own as i64;
-        let mut all: Option<Expr> = None;
-        let mut add = |it: Expr| {
-            all = Some(match all.take() {
-                None => it,
-                Some(all) => Expr::op(I::I32Add, [all, it]),
-            });
-        };
+        if bytes.more % own != 0 {
+            return Err("no translation for a part of a value in memory".into());
+        }
+        if bytes.terms.iter().all(|(_, times)| times % own == 0) {
+            let mut all = Vec::new();
+            if bytes.more != 0 {
+                all.push(Expr::I32((bytes.more / own) as i32));
+            }
+            for (name, times) in &bytes.terms {
+                let it = named
+                    .get(name)
+                    .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
+                let it = Expr::op(I::I32WrapI64, [it.clone()]);
+                let it = match times / own {
+                    1 => it,
+                    times => Expr::op(I::I32Mul, [it, Expr::I32(times as i32)]),
+                };
+                all.push(it);
+            }
+            return all
+                .into_iter()
+                .reduce(|a, b| Expr::op(I::I32Add, [a, b]))
+                .ok_or("a size of nothing".into());
+        }
+        let mut all = Vec::new();
+        if bytes.more != 0 {
+            all.push(Expr::I64(bytes.more));
+        }
         for (name, times) in &bytes.terms {
             let it = named
                 .get(name)
                 .ok_or_else(|| format!("a number of bytes is of {name}, which has no code"))?;
-            let low = |it: Expr| Expr::op(I::I32WrapI64, [it]);
-            let times_of = |it: Expr, times: i64| match times {
-                1 => it,
-                _ => Expr::op(I::I32Mul, [it, Expr::I32(times as i32)]),
-            };
-            add(match times % own {
-                0 => times_of(low(it.clone()), times / own),
-                _ => {
-                    let bytes = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
-                    low(Expr::op(I::I64DivS, [bytes, Expr::I64(own)]))
-                }
-            });
+            let term = Expr::op(I::I64Mul, [it.clone(), Expr::I64(*times)]);
+            all.push(term);
         }
-        if bytes.more % own != 0 {
-            return Err("no translation for a part of a value in memory".into());
-        }
-        if bytes.more != 0 {
-            add(Expr::I32((bytes.more / own) as i32));
-        }
-        all.ok_or("a size of nothing".into())
+        let all = all
+            .into_iter()
+            .reduce(|a, b| Expr::op(I::I64Add, [a, b]))
+            .ok_or("a size of nothing")?;
+        let remainder = Expr::op(I::I64RemS, [all.clone(), Expr::I64(own)]);
+        // A non-divisible runtime sum cannot be represented as an element index. Make the
+        // divisor zero in that case so the generated module traps instead of truncating it.
+        let divisible = Expr::op(I::I64ExtendI32U, [Expr::op(I::I64Eqz, [remainder])]);
+        let divisor = Expr::op(I::I64Mul, [Expr::I64(own), divisible]);
+        let count = Expr::op(I::I64DivS, [all, divisor]);
+        Ok(Expr::op(I::I32WrapI64, [count]))
     }
 
     /// The place that a pointer leads to, for a value of a type.

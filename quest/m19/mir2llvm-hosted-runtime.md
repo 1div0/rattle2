@@ -24,7 +24,6 @@ The 2026-12-26 spike audited all 56,176 functions reachable from `rattle::main` 
 
 ## Related
 
-- [Parallel LLVM codegen units and `extern "Rust"` shim linking in `mir2llvm`](/quest/m19/mir2llvm-parallel-cgus-and-rust-shims.md) - parallel prerequisite for compiling `compiler/cli/rattle`
 - [Build native `aarch64-linux` `rattle` via `mir2llvm` and verify MIR parity](/quest/m19/arm64-rattle-build-and-parity.md) - consumes this hosted runtime
 
 ## Hosts
