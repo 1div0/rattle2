@@ -45,6 +45,15 @@ impl Identity {
         }))
     }
 
+    /// The same, but the client doesn't say which name it asks for, as if it had only an address.
+    pub fn nameless(&self) -> Identity {
+        Identity(self.0.as_ref().map(|(client, server)| {
+            let mut client = ClientConfig::clone(client);
+            client.enable_sni = false;
+            (Arc::new(client), server.clone())
+        }))
+    }
+
     /// The same test pair with an empty trust store, to exercise unknown_ca.
     pub fn untrusted() -> Identity {
         Identity(configs(false, false).ok())
@@ -248,11 +257,15 @@ impl Session {
         Some((HeaderKey(Some(keys.header)), PacketKey(Some(keys.packet))))
     }
 
-    /// rustls removes the server's QUIC read secret on rejection.
+    /// rustls removes the server's QUIC read secret on rejection. It decides
+    /// as it takes the ClientHello's transport parameters, which are there
+    /// even if that has neither SNI nor ALPN.
     pub fn early_data_accepted(&self) -> Option<bool> {
         match self.tls.as_ref()? {
             Connection::Client(client) if self.is_done() => Some(client.is_early_data_accepted()),
-            Connection::Server(server) if self.known => Some(server.zero_rtt_keys().is_some()),
+            Connection::Server(server) if self.has_params() => {
+                Some(server.zero_rtt_keys().is_some())
+            }
             _ => None,
         }
     }
@@ -376,7 +389,7 @@ impl Level {
 }
 
 /// Overwrites the bytes with zeros, also where the compiler sees that nobody reads them again, which lets it leave out a `fill`.
-fn wipe(bytes: &mut [u8]) {
+pub(crate) fn wipe(bytes: &mut [u8]) {
     for byte in bytes {
         // SAFETY: a reference may be written through.
         unsafe { std::ptr::write_volatile(byte, 0) };

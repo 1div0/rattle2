@@ -172,11 +172,5 @@ pub fn register(tls: tls::Session, server: bool, multipath: bool) -> u64 {
 }
 
 pub fn source() -> u64 {
-    provider::add_random(|high| {
-        loop {
-            if let Some(value) = crypto::draw(high).expect("system randomness") {
-                break value;
-            }
-        }
-    })
+    provider::add_random(|high| crypto::draw(high).expect("system randomness"))
 }
