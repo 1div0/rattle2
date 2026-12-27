@@ -1,7 +1,7 @@
 //! One early-data flight, against both rustls and a deterministic ticket
 //! provider. The latter can run under Miri, where rind is unavailable.
 
-use kuic_connection::{Connection, Fail, Lost};
+use kuic_connection::{Connection, Fail, Lost, Wake};
 use stand_ins::provider::{self, HeaderKey, Level, PacketKey, Packets, RetryCheck, Session};
 
 use crate::net::{End, LATENCY, START, Setup, start};
@@ -257,8 +257,20 @@ fn full_queue() {
     assert_eq!(server.reads[0].1, b"saved");
 }
 
-// Accepting a ticket cannot reduce a remembered grant, even if the
-// client has yet to use it.
+// Deliver one flight per direction. The second exchange carries the
+// client's Finished and the server's HANDSHAKE_DONE.
+fn exchange([client, server]: &mut [End; 2], now: &mut u64) {
+    let (from, to) = (client, server);
+    let until = *now + 2 * LATENCY;
+    for packet in from.alone(now, until) {
+        to.receive(*now, &packet);
+    }
+    let until = *now + 2 * LATENCY;
+    for packet in to.alone(now, until) {
+        from.receive(*now, &packet);
+    }
+}
+
 fn reduced_limits() {
     for datagram in [true, false] {
         let mut fresh = setup();
@@ -267,39 +279,61 @@ fn reduced_limits() {
         } else {
             fresh.config.limits.stream_receive_window = Some(11);
         }
-        let [mut client, mut server] = ends(false, &fresh);
+        // Accepting a ticket cannot reduce even an unused grant.
+        let mut pair = ends(false, &fresh);
         let mut now = START;
-        for packet in client.alone(&mut now, START + 2 * LATENCY) {
-            server.receive(now, &packet);
-        }
-        for packet in server.alone(&mut now, START + 4 * LATENCY) {
-            client.receive(now, &packet);
-        }
-        assert!(matches!(client.lost(), Some(Lost::Fault(code, _, _)) if code.get() == 0x0a));
+        exchange(&mut pair, &mut now);
+        assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 0x0a));
+
+        // After rejection the fresh grants apply, including to a stream
+        // that already exists. The first byte still has to arrive.
+        let mut pair = ends(true, &fresh);
+        let Ok(Some(id)) = pair[0].conn.open(true, None, 0) else {
+            panic!("ticket stream")
+        };
+        assert!(matches!(pair[0].conn.write(id, b"a"), Ok(Some(1))));
+        let mut now = START;
+        exchange(&mut pair, &mut now);
+        assert_eq!(pair[0].conn.max_datagram_size(), (!datagram).then_some(62));
+        let available = if datagram { 11 } else { 10 };
+        assert!(matches!(pair[0].conn.write(id, &[1; 12]), Ok(Some(n)) if n == available));
+        exchange(&mut pair, &mut now);
+        assert!(pair.iter().all(|end| end.conn.is_confirmed()));
+        assert_eq!(
+            pair[1].reads[0].1,
+            [vec![b'a'], vec![1; available]].concat()
+        );
     }
+
+    let mut fresh = setup();
+    fresh.config.limits.stream_receive_window = Some(11);
+    let mut pair = ends(true, &fresh);
+    pair[0].say(vec![1; 12]);
+    let mut now = START;
+    exchange(&mut pair, &mut now);
+    assert!(matches!(pair[0].lost(), Some(Lost::Fault(code, _, _)) if code.get() == 3));
+    assert!(pair[1].reads.is_empty());
 }
 
-// A rejected ticket does not make fresh, lower parameters fatal when no
-// application bytes were written under the old grant.
-fn rejected_reduced_limits() {
-    for datagram in [true, false] {
-        let mut fresh = setup();
-        if datagram {
-            fresh.config.datagram_receive_buffer = None;
-        } else {
-            fresh.config.limits.stream_receive_window = Some(11);
-        }
-        let [mut client, mut server] = ends(true, &fresh);
-        let mut now = START;
-        for packet in client.alone(&mut now, START + 2 * LATENCY) {
-            server.receive(now, &packet);
-        }
-        for packet in server.alone(&mut now, START + 4 * LATENCY) {
-            client.receive(now, &packet);
-        }
-        assert!(client.conn.is_confirmed());
-        assert!(server.conn.is_confirmed());
-    }
+// New grants must wake a blocked writer without waiting for MAX_STREAM_DATA.
+fn raised_limits(reject: bool) {
+    let mut fresh = setup();
+    fresh.config.limits.stream_receive_window = Some(128);
+    let mut pair = ends(reject, &fresh);
+    let Ok(Some(id)) = pair[0].conn.open(true, None, 0) else {
+        panic!("ticket stream")
+    };
+    assert!(matches!(pair[0].conn.write(id, &[1; 12]), Ok(Some(12))));
+    assert!(matches!(pair[0].conn.write(id, b"x"), Ok(None)));
+    let mut now = START;
+    exchange(&mut pair, &mut now);
+    assert!(
+        pair[0]
+            .wakes
+            .iter()
+            .any(|w| matches!(w, Wake::Write(key) if *key == id.get()))
+    );
+    assert!(matches!(pair[0].conn.write(id, &[1; 128]), Ok(Some(116))));
 }
 
 // The non-Miri TLS test calls this too, so the provider table is checked
@@ -308,8 +342,8 @@ fn rejected_reduced_limits() {
 pub fn tickets() {
     full_queue();
     reduced_limits();
-    rejected_reduced_limits();
     for reject in [false, true] {
+        raised_limits(reject);
         flight(&mut ends(reject, &setup()), reject);
     }
     assert_eq!(provider::entries(), 0);

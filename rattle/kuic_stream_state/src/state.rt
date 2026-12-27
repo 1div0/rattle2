@@ -108,8 +108,11 @@ impl StreamsState {
             if !params.limits.reset_at && slot.sending.reset().is_some_and(|it| it.reliable > 0) {
                 return false;
             }
+            if slot.out.room() > 0 {
+                pending.stream_data_blocked.remove(&key);
+                self.waits.wake(key, Wait::Write);
+            }
         }
-        self.outbound.pass_credit(&mut self.waits);
         true
     }
 

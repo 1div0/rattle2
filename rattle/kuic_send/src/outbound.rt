@@ -59,15 +59,6 @@ impl Outbound {
 
     pub fn set_limits(&mut self, limits: Limits, max_data: u64, waits: &mut Waits) {
         self.limits = limits;
-        let ids = self.book.ids();
-        for id in ids {
-            let max_data = match id % 4 {
-                0 => limits.bidi_remote,
-                1 => limits.bidi_local,
-                _ => limits.uni,
-            };
-            self.book.raise(id, max_data);
-        }
         self.raise_all(max_data, waits);
     }
 
