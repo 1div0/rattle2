@@ -202,7 +202,10 @@ fn check(out: &mut String) -> Option<usize> {
 #[unconfined]
 fn main() -> u8 {
     // The worker must relinquish its rights before handling even simulated peers.
-    if !lockdown::lock_down() { return 2; }
+    if !lockdown::lock_down() {
+        io::stderr().write_all(b"native_klaw_lifecycle: lockdown failed. This test needs Linux 6.12 or later with Landlock\n").ok();
+        return 2;
+    }
     let mut out = String::new();
     let Some(states) = check(&mut out) else {
         io::stderr().write_all(out.as_bytes()).ok();
