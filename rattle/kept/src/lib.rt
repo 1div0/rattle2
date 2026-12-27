@@ -1,0 +1,6 @@
+//! What keeps a borrow, for tests of the Swift that `snek ffi` writes. Swift can't bind all of `boundary`, which has the same.
+
+#![never_panics]
+
+pub mod cases;
+pub use cases::{Label, Page, Reader, label, sum};

@@ -1,8 +1,8 @@
-// Times AAC kernels in WebAssembly from `mir2rs` and, for the parsers, `mir2wasmgc`. It refuses to time anything that differs.
+// Times scalar and simd128 AAC kernels from `mir2rs`. It refuses to time anything that differs.
 
 import { readFileSync } from "node:fs";
 
-const [scalar, simd, collectedPath] = process.argv.slice(2);
+const [scalar, simd] = process.argv.slice(2);
 
 /** Numbers of about the size that a decoder has. */
 function floats(count, seed) {
@@ -46,19 +46,6 @@ async function wasm(path) {
 	};
 }
 
-/** The parsers as `mir2wasmgc` has them, whose arrays are the engine's own. It refuses the filterbanks. */
-async function collected(path) {
-	const own = (await WebAssembly.instantiate(readFileSync(path))).instance.exports;
-	const input = own.$new_u8(4096);
-	bytes.forEach((it, at) => own.$set_u8(input, at, it));
-	const lines = own.$new_i16(1024);
-	return {
-		clear: () => {},
-		spectral: (book) => own.spectral(input, 4096, 0, book, lines, 1024),
-		read: () => Int16Array.from({ length: 1024 }, (_, at) => own.$get_i16(lines, at)),
-	};
-}
-
 const works = [
 	["synthesize", 0, 1024],
 	["synthesize", 2, 1024],
@@ -90,19 +77,17 @@ function least(run) {
 	return (found / each) * 1e6;
 }
 
-const kinds = [await wasm(scalar), await wasm(simd), await collected(collectedPath)];
+const kinds = [await wasm(scalar), await wasm(simd)];
 const found = {};
 for (const [name, argument, count] of works) {
 	const answers = kinds.map((it) => {
-		if (it[name] === undefined) return undefined;
 		it.clear();
 		// The second call has what the first left.
 		it[name](argument);
-		const given = it[name](argument);
-		const answer = (it.read?.() ?? given).slice(0, count);
+		const answer = it[name](argument).slice(0, count);
 		return Buffer.from(answer.buffer, 0, answer.byteLength).toString("base64");
 	});
-	if (answers.some((it) => it !== undefined && it !== answers[0]) || !/[^A=]/.test(answers[0])) throw new Error(`${name} ${argument} differs`);
-	found[`${name} ${argument}`] = kinds.map((it) => (it[name] === undefined ? null : least(() => it[name](argument))));
+	if (answers[0] !== answers[1] || !/[^A=]/.test(answers[0])) throw new Error(`${name} ${argument} differs`);
+	found[`${name} ${argument}`] = kinds.map((it) => least(() => it[name](argument)));
 }
 console.log(JSON.stringify(found));

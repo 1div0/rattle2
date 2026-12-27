@@ -2,10 +2,9 @@
 
 mod run;
 
-use mir2wasmgc::{Options, Source};
+use mir2wasmgc::Source;
 use rattle_ir::parse::parse;
-use run::KINDS;
-use run::engines::at_once;
+use run::OPTIMIZED;
 use run::oracle::{CALLS_OF_MEMORY, Case, IN_MEMORY, MEMORY, answers, caller, operators};
 use serde_json::json;
 
@@ -27,7 +26,7 @@ fn supported_scalar_transmutes() {
                  return _2
              }}"
         );
-        translate(&mir, &["f"], KINDS[0]).unwrap_or_else(|error| panic!("{a} and {b}: {error}"));
+        translate(&mir, &["f"]).unwrap_or_else(|error| panic!("{a} and {b}: {error}"));
     }
 }
 
@@ -87,37 +86,18 @@ fn transmute_preserves_bytes() {
     compare(mir, &entries, calls, &entries);
 }
 
-fn translate(mir: &str, entries: &[&str], options: Options) -> Result<Vec<u8>, String> {
-    mir2wasmgc::translate(&parse(mir)?, entries, options)
+fn translate(mir: &str, entries: &[&str]) -> Result<Vec<u8>, String> {
+    mir2wasmgc::translate(&parse(mir)?, entries, OPTIMIZED)
 }
 
-/// Compares each line that Rust's `main` prints with what every kind of module gives in every engine.
+/// Compares each line that Rust's `main` prints with what the module gives in every engine.
 #[track_caller]
 fn compare(mir: &str, entries: &[&str], calls: &str, own: &[&str]) {
     let folder = tempfile::tempdir().expect("a folder");
     let answers = answers(mir, entries, calls, folder.path());
-    let write = |(at, options)| {
-        let file = folder.path().join(format!("{at}.wasm"));
-        std::fs::write(&file, translate(mir, own, options).expect("a module")).expect("a file");
-        file
-    };
-    let write = &write;
-    let kinds = KINDS.into_iter().enumerate();
-    let modules = at_once(kinds.map(|it| move || write(it)).collect());
-    let given = json!({ "modules": modules, "answers": answers }).to_string();
-    for (engine, seen) in run::engines()
-        .iter()
-        .zip(run::everywhere("compare.mjs", &given))
-    {
-        let seen = seen.as_array().expect("one for each module");
-        assert_eq!(seen.len(), KINDS.len());
-        for (options, seen) in KINDS.iter().zip(seen) {
-            assert_eq!(seen["wrong"], 0, "{options:?} in {engine:?}: {seen:#}");
-            for it in own {
-                assert!(!seen["called"][it].is_null(), "nothing calls {it}");
-            }
-        }
-    }
+    let file = folder.path().join("program.wasm");
+    std::fs::write(&file, translate(mir, own).expect("a module")).expect("a file");
+    run::compare(&[file], &answers, own);
 }
 
 /// Every operator on each type that it is for. Some on 128 bits are refused, and what
@@ -127,7 +107,7 @@ fn each_operator_on_each_type() {
     let mut cases = operators();
     let mut refused = Vec::new();
     cases.retain(|it| {
-        let error = translate(&it.mir(), &[&it.name], KINDS[0]).err();
+        let error = translate(&it.mir(), &[&it.name]).err();
         refused.extend(error.map(|error| (it.name.clone(), error)));
         refused.last().is_none_or(|last| last.0 != it.name)
     });
@@ -208,7 +188,7 @@ fn float_min_max_keep_first_signed_zero_and_ignore_nan() {
 fn memory_and_control() {
     let mut own = IN_MEMORY.to_vec();
     for it in ["moved", "ordered_bytes"] {
-        let error = translate(MEMORY, &[it], KINDS[0]).expect_err("bytes as a `u128`");
+        let error = translate(MEMORY, &[it]).expect_err("bytes as a `u128`");
         assert!(
             error.contains("a pointer leads to two types, u8 and u128"),
             "{error}"
@@ -332,25 +312,21 @@ fn no_length_is_cut_short() {
         type core::result::Result<t0, t1> { variant(t0) variant(t1) }"#;
     let own = Source::read(&run::source("varint")).expect("its proof");
     let folder = tempfile::tempdir().expect("a folder");
-    let mut given = Vec::new();
-    for (at, options) in KINDS.into_iter().enumerate() {
-        let files = ["asks", "slices"].map(|it| folder.path().join(format!("{it}{at}.wasm")));
-        let modules = [
-            translate(mir, &["asks"], options),
-            mir2wasmgc::generate(&own, options),
-        ];
-        for (file, module) in files.iter().zip(modules) {
-            std::fs::write(file, module.expect("a module")).expect("a file");
-        }
-        given.push(files);
+    let files = ["asks", "slices"].map(|it| folder.path().join(format!("{it}.wasm")));
+    let modules = [
+        translate(mir, &["asks"]),
+        mir2wasmgc::generate(&own, OPTIMIZED),
+    ];
+    for (file, module) in files.iter().zip(modules) {
+        std::fs::write(file, module.expect("a module")).expect("a file");
     }
     let wanted = json!({
         // A block of 8 bytes, the first too long, and one whose length has the 32 low bits of 8.
         "asked": [7, 1, 1],
         "lent": ["fine", "unreachable", "unreachable"],
     });
-    for seen in run::everywhere("lengths.mjs", &json!(given).to_string()) {
-        assert_eq!(seen, json!([wanted, wanted, wanted, wanted]));
+    for seen in run::everywhere("lengths.mjs", &json!(files).to_string()) {
+        assert_eq!(seen, wanted);
     }
 }
 
@@ -605,39 +581,22 @@ fn pointer_distance_traps_when_provenance_is_unknown() {
         type Quad { variant(u32, u32, u32, u32) }
     "#;
     let folder = tempfile::tempdir().expect("a folder");
-    let files: Vec<_> = KINDS
-        .into_iter()
-        .enumerate()
-        .map(|(at, options)| {
-            let file = folder.path().join(format!("trap{at}.wasm"));
-            std::fs::write(
-                &file,
-                translate(
-                    mir,
-                    &[
-                        "distance_dangling",
-                        "distance_distinct",
-                        "distance_field",
-                        "offset_misaligned",
-                        "oversized_object_copy",
-                    ],
-                    options,
-                )
-                .expect("a module"),
-            )
-            .expect("a file");
-            file.to_string_lossy().into_owned()
-        })
-        .collect();
-    for seen in run::everywhere("traps.mjs", &json!(files).to_string()) {
+    let file = folder.path().join("trap.wasm");
+    let entries = [
+        "distance_dangling",
+        "distance_distinct",
+        "distance_field",
+        "offset_misaligned",
+        "oversized_object_copy",
+    ];
+    std::fs::write(&file, translate(mir, &entries).expect("a module")).expect("a file");
+    for seen in run::everywhere("traps.mjs", file.to_str().expect("a path")) {
         assert_eq!(
             seen,
-            json!([
-                { "dangling": "unreachable", "distinct": "unreachable", "field": "unreachable", "misaligned": "trap", "oversized": "trap" },
-                { "dangling": "unreachable", "distinct": "unreachable", "field": "unreachable", "misaligned": "trap", "oversized": "trap" },
-                { "dangling": "unreachable", "distinct": "unreachable", "field": "unreachable", "misaligned": "trap", "oversized": "trap" },
-                { "dangling": "unreachable", "distinct": "unreachable", "field": "unreachable", "misaligned": "trap", "oversized": "trap" },
-            ])
+            json!({
+                "dangling": "unreachable", "distinct": "unreachable", "field": "unreachable",
+                "misaligned": "trap", "oversized": "trap",
+            })
         );
     }
 }

@@ -24,3 +24,29 @@ fn refuses_to_return_a_view_of_swift_memory_as_a_foreign_borrow() {
         "{error}"
     );
 }
+
+#[test]
+fn a_value_that_borrows_retains_its_lender() {
+    let library = crate::read(std::path::Path::new("../rattle/kept"), crate::Caller::C).unwrap();
+    let source = &files(&library).unwrap()[0].1;
+    let body = |name: &str| {
+        let (_, rest) = source.split_once(&format!("func `{name}`(")).unwrap();
+        rest.split_once("\n}\n").unwrap().0
+    };
+    for (name, expected) in [
+        ("reader", "return Reader(v0!, keeps: self.owner)"),
+        ("over", "return Reader(v0!, keeps: arg_bytes.owner)"),
+        ("label", "return Label(v0!, keeps: arg_bytes.owner)"),
+        ("new_blank", "return Label(v0!, keeps: nil)"),
+        // What it lends is of its lender, and stays without it.
+        (
+            "rest",
+            "return BytesRef(v0, self.owner.keeps ?? self.owner)",
+        ),
+    ] {
+        assert!(body(name).contains(expected), "{}", body(name));
+    }
+    assert!(source.contains("return Label(v0!, keeps: self.owner.keeps)"));
+    // A `BytesRef` may be of Swift's own memory, which a call can't keep.
+    assert!(body("over").starts_with("_ arg_bytes: borrowing Bytes"));
+}

@@ -2,7 +2,7 @@
 //!
 //! Rattle's proof is of the MIR. That this crate translates it right is only tested, against Rattle's own interpreter.
 //!
-//! All that a program allocates is the garbage collector's: structs, and arrays of numbers or of structs. A hybrid module also has
+//! All that a program allocates is the garbage collector's: structs, and arrays of numbers or of structs. A module also has
 //! a linear memory, just for the slices of numbers that a host lends for a call. MIR that would need more is refused by name.
 #![cfg_attr(
     not(test),
