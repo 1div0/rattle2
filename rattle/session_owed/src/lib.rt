@@ -1,0 +1,15 @@
+//! What the peer still owes of one track, by all subscriptions that bring it.
+//!
+//! A track has a feed for each way in which it is asked for: one that follows its readers, and one for each subscription by hand.
+//! [`Asks`](asks::Asks) has the subscriptions of one feed, and [`Owing`](owing::Owing) looks at those of all. `session_feed` decides
+//! what to ask for and what an answer means, and gives groups up through here.
+#![total]
+#![never_panics]
+
+pub mod ask;
+pub mod asks;
+pub mod judge;
+pub mod owing;
+pub mod spare;
+pub mod starts;
+pub mod torn;

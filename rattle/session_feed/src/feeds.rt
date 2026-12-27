@@ -1,0 +1,214 @@
+//! All that brings one track: what its readers want, as `Session::follow` asks for it, and any subscriptions by hand besides.
+//!
+//! This alone knows what the track is still owed, by whichever of them. None gives up a group that another one owes, and if one
+//! follows the readers, only that decides about the groups that are missing. The others tell it where to look, and who needn't wait
+//! for what the peer has no more.
+
+use crate::feed::Feed;
+use kio::clock::Instant;
+use moq_lite::TrackInfo;
+use session_owed::asks::Asks;
+use session_owed::owing::{Owing, abort, look};
+use session_owed::spare::add;
+use session_parts::cover::Cover;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// The feeds of one track.
+#[derive(Drop)]
+pub struct TrackFeeds {
+    feeds: Vec<Feed>,
+    /// What each of these asks for, in the same order.
+    asks: Vec<Asks>,
+    made: u64,
+}
+
+impl TrackFeeds {
+    pub fn new() -> TrackFeeds {
+        TrackFeeds { feeds: Vec::new(), asks: Vec::new(), made: 0 }
+    }
+
+    /// Whether this feed is for the same track of the peer's as these.
+    pub fn takes(&self, feed: &Feed) -> bool {
+        self.feeds.iter().all(|it| it.is_like(feed))
+    }
+
+    /// Gives its number, which is the only one of these.
+    pub fn add(&mut self, feed: Feed, asks: Asks) -> u64 {
+        let mut feed = feed;
+        let number = self.made;
+        self.made = number.saturating_add(1);
+        feed.number = number;
+        'feeds: for it in self.feeds.iter_mut() {
+            it.reopen();
+        }
+        self.feeds.push(feed);
+        self.asks.push(asks);
+        number
+    }
+
+    pub fn len(&self) -> usize {
+        self.feeds.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.feeds.is_empty()
+    }
+
+    pub fn asks(&self) -> &[Asks] {
+        self.asks.as_slice()
+    }
+
+    /// The one at this place, and what all of them are owed.
+    #[inline]
+    pub fn at(&mut self, at: usize) -> Option<(&mut Feed, Owing<'_>)> {
+        let owing = Owing::at(self.asks.as_mut_slice(), at)?;
+        Some((self.feeds.get_mut(at)?, owing))
+    }
+
+    /// The one that has this Subscribe Stream.
+    #[inline]
+    pub fn of(&mut self, stream: Id) -> Option<(&mut Feed, Owing<'_>)> {
+        // Most tracks have one.
+        let at = if self.asks.len() == 1 { 0 } else { self.asks.iter().position(|it| it.has(stream))? };
+        let (feed, on) = self.at(at)?;
+        if on.own.has(stream) { Some((feed, on)) } else { None }
+    }
+
+    fn place(&self, number: u64) -> Option<usize> {
+        self.feeds.iter().position(|it| it.number == number)
+    }
+
+    pub fn numbered(&mut self, number: u64) -> Option<(&mut Feed, Owing<'_>)> {
+        let at = self.place(number)?;
+        self.at(at)
+    }
+
+    /// The one that has this Track Stream.
+    pub fn told_by(&mut self, info: Id) -> Option<(&mut Feed, Owing<'_>)> {
+        let at = self.feeds.iter().position(|it| it.info == Some(info))?;
+        self.at(at)
+    }
+
+    /// The one that follows the readers.
+    pub fn followed(&mut self) -> Option<(&mut Feed, Owing<'_>)> {
+        let at = self.asks.iter().position(|it| it.is_followed)?;
+        self.at(at)
+    }
+
+    /// What the peer said of the track that follows the readers.
+    pub fn told(&self) -> Option<TrackInfo> {
+        let at = self.asks.iter().position(|it| it.is_followed)?;
+        self.feeds.get(at)?.told
+    }
+
+    /// Whether the peer said the same of the track whenever it did, as that never changes.
+    pub fn agrees(&self, info: &TrackInfo) -> bool {
+        self.feeds.iter().all(|it| it.told.is_none_or(|told| told == *info))
+    }
+
+    /// When the first of them has something to do by itself.
+    pub fn due(&self) -> Option<Instant> {
+        let mut due: Option<Instant> = None;
+        'feeds: for at in 0..self.feeds.len() {
+            let (Some(feed), Some(own)) = (self.feeds.get(at), self.asks.get(at)) else { break };
+            due = match (due, feed.due(own)) {
+                (Some(one), Some(other)) if one <= other => Some(one),
+                (one, None) => one,
+                (_, other) => other,
+            };
+        }
+        due
+    }
+
+    /// The Subscribe Streams that the peer ended so long ago that no more groups' streams come for them.
+    pub fn overdue(&self, now: Instant) -> Vec<Id> {
+        let mut all = Vec::new();
+        'asks: for own in self.asks.iter() {
+            'fills: for fill in own.fills.iter() {
+                if fill.until.is_some_and(|until| until <= now) {
+                    all.push(fill.stream);
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether this group may still come by some subscription but this one.
+    pub fn owes_besides(&self, key: u64, stream: Id) -> bool
+        ensures { result ≡ false → key < 2 ^ 64 - 1 → specs.AllBesides stream key self.now.asks }
+    {
+        let mut is_owed = false;
+        'asks: for it in self.asks.iter() {
+            is_owed = is_owed || it.owes_besides(key, stream);
+        }
+        is_owed
+    }
+
+    /// Ends a group whose stream broke off, unless some subscription still owes it. Whether it did.
+    pub fn abort(&self, engine: &mut Engine, group: Id, key: u64) -> bool {
+        let (is_owed, until) = look(self.asks.as_slice(), key);
+        // One that is about to ask for more may ask for this one.
+        if is_owed || key >= until || self.asks.iter().any(|it| it.is_followed && it.is_behind) {
+            return false;
+        }
+        abort(self.asks.as_slice(), engine, group, key);
+        true
+    }
+
+    /// What was here of a group is lost, and nobody brings it any more.
+    pub fn look_again(&mut self, key: u64) {
+        let mut look = Cover::new();
+        let _ = look.insert(key, key.saturating_add(1));
+        'feeds: for it in self.feeds.iter_mut() {
+            it.look_at(&look);
+        }
+    }
+
+    /// Takes one out. The others then look for what only that one owed.
+    pub fn take(&mut self, number: u64) -> Option<(Feed, Asks)> {
+        let at = self.place(number)?;
+        if at >= self.feeds.len() || at >= self.asks.len() {
+            return None;
+        }
+        let mut feed = self.feeds.remove(at);
+        let asks = self.asks.remove(at);
+        if let Some(it) = self.feeds.first_mut() {
+            feed.leave_fetches(it);
+        }
+        'feeds: for it in self.feeds.iter_mut() {
+            it.recheck();
+        }
+        Some((feed, asks))
+    }
+
+    /// Takes any out, once all of them end.
+    pub fn pop(&mut self) -> Option<(Feed, Asks)>
+        ensures {
+            elim result [
+                Some _ ↦ length self.new.feeds < length self.old.feeds
+                | None ↦ length self.new.feeds ≤ length self.old.feeds
+            ]
+        }
+    {
+        let asks = self.asks.pop()?;
+        Some((self.feeds.pop()?, asks))
+    }
+
+    /// The one that follows the readers looks wherever the others would.
+    pub fn gather(&mut self) {
+        if self.feeds.len() < 2 {
+            return;
+        }
+        let Some(place) = self.asks.iter().position(|it| it.is_followed) else { return };
+        let mut look = Cover::new();
+        'feeds: for at in 0..self.feeds.len() {
+            if let (Some(it), true) = (self.feeds.get_mut(at), at != place) {
+                it.hand_over(&mut look);
+            }
+        }
+        if let Some(it) = self.feeds.get_mut(place) {
+            it.look_at(&look);
+        }
+    }
+}
