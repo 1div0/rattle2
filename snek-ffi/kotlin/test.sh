@@ -26,7 +26,11 @@ for name in "${names[@]}"; do
 		cat "$made/build.log" >&2
 		exit 1
 	}
-	cp "$made/lib/lib${name}_kt.$extension" "$out/"
+	if [ "${#target[@]}" != 0 ]; then
+		cp "$made/lib/android-x64/lib${name}_kt.$extension" "$out/"
+	else
+		cp "$made/lib/lib${name}_kt.$extension" "$out/"
+	fi
 	sources+=("$made"/kotlin/*.kt)
 	case $name in
 	gates)
@@ -40,7 +44,10 @@ for name in "${names[@]}"; do
 	*)
 		"$SNEK_FFI_REPLAY" kotlin "rattle/$name" >"$made/Replay.kt"
 		# Give each replay its own package so ART can run all of them from one dex.
-		{ echo "package replay.$name"; cat "$made/Replay.kt"; } >"$made/Check.kt"
+		{
+			echo "package replay.$name"
+			cat "$made/Replay.kt"
+		} >"$made/Check.kt"
 		sources+=("$made/Check.kt")
 		tests+=("replay.$name.CheckKt")
 		;;

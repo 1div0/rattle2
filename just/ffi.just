@@ -75,5 +75,4 @@ ffi-bench:
 [group('bench')]
 snek-ffi-kotlin-measure:
     nix develop --command quest gate cargo build -q -p snek
-    nix develop .#llvm --command quest gate target/debug/snek c slab_kt --level 3 --out .tmp/kt-lib
     SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" snek-ffi/kotlin/measure.sh

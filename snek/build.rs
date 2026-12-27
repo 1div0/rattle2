@@ -10,7 +10,7 @@ use std::path::Path;
 use std::{env, fs, io};
 
 /// Files and folders, by their paths in this repository.
-const BUNDLED: [&str; 21] = [
+const BUNDLED: [&str; 22] = [
     // A step of a proof sees these, or what they compile.
     "rattle/corpus/join",
     "rattle/interpret",
@@ -28,6 +28,7 @@ const BUNDLED: [&str; 21] = [
     "rattle/cpython_raw",
     "rattle/cpython_values",
     "rattle/history",
+    "rattle/jni_raw",
     "rattle/record",
     // The pins, and what Nix makes the sandbox's /usr of.
     "flake.lock",

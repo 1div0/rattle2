@@ -10,9 +10,9 @@ d8=("$ANDROID_HOME"/build-tools/*/d8)
 	--output "$out/device/tests.zip" "$out/tests.jar" "$COROUTINES" "$KOTLIN_STDLIB"
 {
 	echo 'set -eu'
-	echo 'export LD_LIBRARY_PATH="$PWD"'
+	printf "export LD_LIBRARY_PATH=\"\$PWD\"\n"
 	for test in "$@"; do
-		printf 'dalvikvm -Xcheck:jni -Djava.library.path="$PWD" -cp tests.zip %s\n' "$test"
+		printf "dalvikvm -Xcheck:jni -Djava.library.path=\"\$PWD\" -cp tests.zip %s\n" "$test"
 	done
 } >"$out/device/run.sh"
-mir2llvm/tests/programs/emulator.sh "$out/device"
+bash mir2llvm/tests/programs/emulator.sh "$out/device"

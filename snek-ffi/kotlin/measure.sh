@@ -7,6 +7,7 @@ cd "$root"
 out=.tmp/ffi-kotlin/measure
 rm -rf "$out"
 mkdir -p "$out"
-"${SNEK_BIN:-target/debug/snek}" ffi slab --lang kotlin --out "$out"
-nix develop .#kotlin --command bash -euc 'kotlinc -J-Xmx2g "$1/compileOnly"/*.kt "$1/kotlin"/*.kt "$2" -include-runtime -d "$1/measure.jar"' _ "$out" snek-ffi/kotlin/measure.kt
-nix develop .#kotlin --command java -Xcheck:jni -Djava.library.path="${KOTLIN_LIB:-.tmp/kt-lib}" -cp "$out/measure.jar" MeasureKt
+"${SNEK_BIN:-target/debug/snek}" ffi ffi --lang kotlin --out "$out"
+nix develop .#llvm --command "${SNEK_BIN:-target/debug/snek}" c rattle2_moq_kt --level 3 --out "$out/lib"
+nix develop .#kotlin --command kotlinc -J-Xmx2g "$out"/compileOnly/*.kt "$out"/kotlin/*.kt snek-ffi/kotlin/measure.kt -include-runtime -d "$out/measure.jar"
+nix develop .#kotlin --command java -Xcheck:jni -Djava.library.path="$out/lib" -cp "$out/measure.jar" MeasureKt
