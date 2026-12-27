@@ -11,6 +11,18 @@ Extend [`rattle/moq_ietf_session`](/rattle/moq_ietf_session) and [`rattle/ietf_t
 - Verify with two-endpoint `klaw` schedules (reordered subgroups, stream/buffer exhaustion, datagram drops) and bidirectional interop against `moq-net`'s IETF driver (debug, release, ASan, Miri).
 - **Trust base:** Rattle proves 64-bit MIR only; `mir2rs` and interop tests are tested only. Run `just mir --upload` and `just ci`.
 
+## Required
+
+- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md) - new feature expansion in `m11` is paused until the first two graduations retire (Decided 2026-12-27)
+
+## Waiting
+
+- moq-dev/moq: [Graduate moq_auth from rattle2 as native Rattle](https://github.com/moq-dev/moq/issues/13783) lands and `retire-moq-auth` retires the shadow port (new `m11` feature expansion paused until the first two graduations retire; Decided 2026-12-27). Check that `moq-dev/moq#13783` is closed and `rattle/moq_auth` is deleted.
+
+## Related
+
+- [Retire `moq_auth` shadow port after `moq` graduation](/quest/m14/retire-moq-auth.md) - second graduation gating `m11` feature expansion
+
 ## Hosts
 
 - linux - proving the new Rattle crates and uploading MIR requires `x86_64` Linux

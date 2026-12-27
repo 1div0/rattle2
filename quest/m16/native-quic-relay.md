@@ -27,6 +27,8 @@ Parked: parked/m16/native-quic-relay @ c59ce96b3ce60f5f635f40bfd8fe12b70a335352 
 ## Required
 
 - [/quest/m16/native-quic-stream-session-adapter](/quest/m16/native-quic-stream-session-adapter.md)
+- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md) - new moonshot assembly in `m16` is paused until the first two graduations retire (Decided 2026-12-27)
+- [Retire `moq_auth` shadow port after `moq` graduation](/quest/m14/retire-moq-auth.md) - new moonshot assembly in `m16` is paused until the first two graduations retire (Decided 2026-12-27)
 
 ## Related
 

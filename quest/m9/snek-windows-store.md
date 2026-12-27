@@ -47,5 +47,6 @@ Treat the compile-time Unix-import failure and the runtime Windows mandatory-loc
 
 ## Related
 
+- [Harden snek staged runner, snek_runner trust boundary, process teardown, and release gates](/quest/m9/snek-staged-runner-hardening.md) - owns `#525`'s Windows regressions in `sandbox.rs`, `cores.rs`, and `process.rs`
 - [release-snek-v0-1-1.md](/quest/m9/release-snek-v0-1-1.md) - Windows `snek` cache reliability affects standalone releases
 - [release-snek-v0-2-0.md](/quest/m19/release-snek-v0-2-0.md) - multi-arch `snek` release

@@ -33,6 +33,14 @@ Preserve PR #458's tested/runtime boundary while moving peer request ownership, 
    - Run `just mir --upload ietf_requests moq_ietf_session sessions_c` and `nix develop --command quest gate just ci` on `x86_64` Linux.
    - **Trust base:** Rattle proves 64-bit MIR only; `mir2rs`, `klaw`, ASan/Miri, and `moq-net` wire interop remain tested only.
 
+## Required
+
+- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md) - new feature/proof expansion in `m11` is paused until the first two graduations retire (Decided 2026-12-27)
+
+## Waiting
+
+- moq-dev/moq: [Graduate moq_auth from rattle2 as native Rattle](https://github.com/moq-dev/moq/issues/13783) lands and `retire-moq-auth` retires the shadow port (new `m11` feature/proof expansion paused until the first two graduations retire; Decided 2026-12-27). Check that `moq-dev/moq#13783` is closed and `rattle/moq_auth` is deleted.
+
 ## Hosts
 
 - linux - proving Rattle/AnTT contracts and running `just mir --upload` require `x86_64` Linux
@@ -44,6 +52,7 @@ Preserve PR #458's tested/runtime boundary while moving peer request ownership, 
 
 ## Related
 
+- [Retire `moq_auth` shadow port after `moq` graduation](/quest/m14/retire-moq-auth.md) - second graduation gating `m11` expansion
 - [namespaces-and-publish.md](/quest/m11/moq-ietf-session/namespaces-and-publish.md) - reuses `ietf_requests` `PeerRequests`
 - [subscribe-and-datagrams.md](/quest/m11/moq-ietf-session/subscribe-and-datagrams.md) - reuses `ietf_requests` `PeerRequests`
 - [fetch.md](/quest/m11/moq-ietf-session/fetch.md) - reuses `ietf_requests` `PeerRequests`
