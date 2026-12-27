@@ -41,7 +41,7 @@ listings() {
 	if [ "$(uname -m)" = aarch64 ]; then
 		rattle/sandbox.sh --offline --build "$work/build" bash -euo pipefail -c '
 			env -C ../antt cargo build --release --offline --locked --package antt \
-				--target-dir "$PWD/build/cargo" \
+				--target-dir /rattle/rattle/build/cargo \
 				--config profile.release.lto=false --config profile.release.codegen-units=16 >&2
 			cat compiler/backend/abi/tables/listings/line.rt
 			build/cargo/release/antt nf --whole --no-cache compiler/backend/abi/tables/assembly/src/Print.antt text | tr -d "\""' >"$work/listings.rt"
