@@ -63,6 +63,7 @@ impl Engine {
             self.requeue(track);
         }
         self.regrace(track);
+        self.settle_tail(track);
         if let Some(range) = range {
             has_news = answers && self.reopen(track, range, since, next) || has_news;
             // The source says where that starts, even if others want the same.

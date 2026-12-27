@@ -76,10 +76,15 @@ fn an_empty_track_starts_where_the_source_goes_on() {
     plays(12);
 }
 
+#[test]
+fn a_track_is_over_if_only_groups_too_old_for_all_are_late() {
+    plays(13);
+}
+
 /// Nor does giving them up as well.
 #[test]
 fn going_on_brings_no_skipped_group_back() {
-    plays(13);
+    plays(14);
 }
 
 /// Random readers, groups and answers. Nobody gets a group twice, waits for one that is there, or is left waiting once all is

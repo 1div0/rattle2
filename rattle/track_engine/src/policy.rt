@@ -266,15 +266,26 @@ impl Engine {
             let before = self.ledger.entry(&it.gaps_bill).bytes;
             if self.ledger.change(&it.gaps_bill, Entry::new(bytes, FREE, 0)) {
                 it.written = it.written.saturating_add(bytes.saturating_sub(before));
-                it.line.settle(&mut self.woken);
+                self.settle_tail(track);
                 return;
             }
             if !it.line.pop_gap(&mut self.woken) {
                 break;
             }
         }
-        it.line.settle(&mut self.woken);
         self.ledger.change(&it.gaps_bill, Entry::new(0, FREE, 0));
+        self.settle_tail(track);
+    }
+
+    /// Whether a track that ended is over depends on its gaps, and on who still waits for them.
+    #[total]
+    pub(crate) fn settle_tail(&mut self, track: Id) {
+        let Some(it) = self.tracks.get_mut(track) else { return };
+        if !it.line.is_open() {
+            // One more, as `reopen` has it.
+            let patience = it.demand.patience().map(|it| it.saturating_add(1));
+            it.line.settle(patience, &mut self.woken);
+        }
     }
 
     /// Gives up on the groups that were late first, as if their time had passed.

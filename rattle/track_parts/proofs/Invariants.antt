@@ -6,7 +6,7 @@ from Rattle.track_parts.crate.given use
     group-impl-Group-close-given, group-impl-Group-drop_head-given, group-impl-Group-keep-given, group-impl-Group-shed-given, group-move_all-given, owed-due-given,
     owed-settle_all-given, tail-cancel-given, timeline-impl-Timeline-close_gaps-given,
     timeline-impl-Timeline-expire-given, timeline-impl-Timeline-finish-given, timeline-impl-Timeline-fold_old-given, timeline-impl-Timeline-reopen-given,
-    timeline-impl-Timeline-seek-given, timeline-impl-Timeline-trim-given, timeline-impl-Timeline-wake_late-given
+    timeline-impl-Timeline-seek-given, timeline-impl-Timeline-trim-given, timeline-impl-Timeline-is_awaited-given, timeline-impl-Timeline-wake_late-given
 from Rattle.track_parts.crate.proofs.Owing use OutTo
 from Rattle.track_parts.specs use AllAfter, Framed, GapsBelow, KeysBelow, KeysFrom, KeysOutside, Past, SameWait, Weighed, size, wakers, whole
 from Rattle.track_parts.crate.proofs.Spans use QuietTo
@@ -185,6 +185,12 @@ abbrev pub timeline-impl-Timeline-seek {𝓁} : timeline-impl-Timeline-seek-give
 timeline-impl-Timeline-seek = record {
   seek = λ now. now.high ≤ length now.self.now.gaps;
   seek-measure = λ now. now.high - now.low;
+}
+
+abbrev pub timeline-impl-Timeline-is_awaited {𝓁} : timeline-impl-Timeline-is_awaited-given {𝓁, _}
+timeline-impl-Timeline-is_awaited = record {
+  gaps = λ _. 0 ≤ 0;
+  gaps-measure = λ now. length now.self.gaps - now.at;
 }
 
 abbrev pub timeline-impl-Timeline-wake_late {𝓁} : timeline-impl-Timeline-wake_late-given {𝓁, _}

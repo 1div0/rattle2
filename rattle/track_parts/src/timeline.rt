@@ -126,7 +126,7 @@ impl Timeline {
         !self.ends
     }
 
-    /// Whether no group comes any more, also no late one.
+    /// Whether no group comes any more, also no late one that somebody waits for, as `settle` says.
     #[inline]
     #[total]
     pub fn is_over(&self) -> bool {
@@ -255,15 +255,34 @@ impl Timeline {
         self.tail.wake(woken);
     }
 
-    /// A track that ended is over once nothing is late, and isn't while something is. To call after its gaps changed.
+    /// Whether a late group is worth waiting for, if nobody waits for longer than `patience`, or somebody always does if that is
+    /// `None`.
     #[total]
-    pub fn settle(&mut self, woken: &mut Vec<u64>)
+    fn is_awaited(&self, patience: Option<u64>) -> bool {
+        let mut at = 0;
+        'gaps: while at < self.gaps.len() {
+            let is_stale = match (self.gaps.get(at), patience) {
+                (Some(gap), Some(patience)) => gap.stale().is_some_and(|age| patience <= age),
+                _ => false,
+            };
+            if !is_stale {
+                return true;
+            }
+            at += 1;
+        }
+        false
+    }
+
+    /// A track that ended is over once nothing is late, or only what was given up for all who wait no longer than `patience`. It
+    /// isn't before. To call after its gaps or that changed.
+    #[total]
+    pub fn settle(&mut self, patience: Option<u64>, woken: &mut Vec<u64>)
         ensures { (self.new.groups ≡ self.old.groups) × (self.new.gaps ≡ self.old.gaps) }
     {
         if !self.ends {
             return;
         }
-        if !self.gaps.is_empty() {
+        if self.is_awaited(patience) {
             self.tail.reopen();
         } else if self.tail.is_open() {
             self.tail.finish(woken);
