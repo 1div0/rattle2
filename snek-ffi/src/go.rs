@@ -51,8 +51,9 @@ pub fn files_without(library: &crate::Library, left_out: &[&str]) -> Result<crat
 // Rattle proved the MIR of {crates} and of the C functions under this package. What LLVM makes of it, and the Go, are only tested.
 //
 // A `*T` owns a value that stays the library's. Free it, or leave that to the garbage collector. A `TRef` is a borrow of one, `&T`, and
-// keeps it from the collector: AsRef makes it, and functions lend others. Copy it freely. A function that takes a `*T` where Rattle
-// takes a `T` moves the value out, which frees it. Each call checks what it gets, and one that Rust's borrow checker would refuse
+// keeps it from the collector: AsRef makes it, and functions lend others. Copy it freely. A `*T` whose value borrows from another `*T`
+// keeps that one too, but once you Free the other, calls that would read it return ErrOutlived. A function that takes a `*T` where
+// Rattle takes a `T` moves the value out, which frees it. Each call checks what it gets, and one that Rust's borrow checker would refuse
 // returns ErrFreed, ErrExclusive, ErrBorrowed or ErrOutlived, and does nothing. Any goroutine may use all of them.
 //
 // Every other type is a plain value, which Go copies as it copies any. Go's `==` only compiles where it is Rattle's too: other
@@ -640,13 +641,18 @@ impl Writer<'_> {
         if abi.api.only_frees(i) {
             self.shims += &format!("#cgo noescape go_{c}_free\n#cgo nocallback go_{c}_free\n");
         }
+        // One that borrows has what lent it, whether a call or a clone made it.
+        let (keeps, keep) = match self.is_borrowing(i) {
+            true => (", keeps *handle_", "\tit.h.keeps = keeps\n"),
+            false => ("", ""),
+        };
         self.line(format!(
             "{}type {name} struct {{\n\th handle_\n}}\n\n\
              // Free ends it now. A call that uses it meanwhile finishes first, and any later one fails with ErrFreed, as one through a\n\
              // borrow of it does. It may be called again, from any goroutine, and on nil.\n\
              func (self *{name}) Free() {{\n\tif self != nil {{\n\t\tself.h.end_()\n\t}}\n}}\n\n\
              func free_{c}(raw uintptr) {{\n\tC.go_{c}_free(C.uintptr_t(raw))\n}}\n\n\
-             func lift_{c}(raw C.uintptr_t) *{name} {{\n\tif raw == 0 {{\n\t\treturn nil\n\t}}\n\tit := new({name})\n\tit.h.start_(uintptr(raw), free_{c})\n\treturn it\n}}\n",
+             func lift_{c}(raw C.uintptr_t{keeps}) *{name} {{\n\tif raw == 0 {{\n\t\treturn nil\n\t}}\n\tit := new({name})\n{keep}\tit.h.start_(uintptr(raw), free_{c})\n\treturn it\n}}\n",
             docs(
                 &format!("{name} is {path}.\n\n{}\n\n{}", it.docs, header::alone(it)),
                 ""
@@ -859,13 +865,21 @@ impl Writer<'_> {
         (format!(" {own} {name};"), declare(&c, name, abi), made)
     }
 
+    /// Whether an object borrows from another value, and so keeps what lent it.
+    fn is_borrowing(&self, i: usize) -> bool {
+        self.go.abi.api.objects[i].lifetimes > 0
+    }
+
     /// What Go gets of a slot.
     fn given(&self, ty: &Type, e: &str, lender: &str) -> String {
         let abi = self.go.abi;
         match abi.ty(ty) {
             Ty::Handle { object, .. } => {
                 let c = abi.object(object);
-                format!("lift_{c}({e})")
+                match self.is_borrowing(object) {
+                    true => format!("lift_{c}({e}, {lender})"),
+                    false => format!("lift_{c}({e})"),
+                }
             }
             it @ (Ty::Ref(i) | Ty::Mut(i)) => {
                 let form = &abi.api.objects[i].form;
@@ -916,7 +930,11 @@ impl Writer<'_> {
             } else {
                 name.clone()
             };
+            // What borrows lends no more than what it borrowed, which stays without it.
+            let is_borrowing = matches!(ty.base(), Type::Object(i) if self.is_borrowing(*i));
             lenders.push(match c {
+                Ty::Handle { .. } if is_borrowing => format!("{e}.h.keeps_()"),
+                Ty::Ref(_) if is_borrowing => format!("{e}.lender.keeps_()"),
                 Ty::Handle { .. } if is_optional => e,
                 Ty::Handle { .. } => format!("&{e}.h"),
                 Ty::Ref(_) | Ty::Mut(_) => format!("{e}.lender"),
@@ -978,6 +996,11 @@ impl Writer<'_> {
                 body.args.push(format!("&{name}"));
             }
             body.after += &format!("\tr.{name} = {made};\n");
+            // A clone of what borrows borrows the same.
+            let loan = match function.access {
+                Access::Clone if ty.is_object() => Some(Arg::Receiver),
+                _ => loan,
+            };
             let given = self.given(ty, &format!("c.{name}"), &lender(loan));
             match is_err {
                 true => failure = given,

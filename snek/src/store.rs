@@ -425,6 +425,15 @@ impl Store {
         self.root.join("steps")
     }
 
+    /// Pin the runner before opening either its folder or its setup lock. Setup itself runs another
+    /// snek, so it must let go of the gate before waiting for the lock or starting that process.
+    pub fn runner(&self, key: Digest) -> Result<PathBuf> {
+        let gate = gate(&self.root)?;
+        gate.lock_shared()?;
+        self.pin(&gate, [key])?;
+        Ok(self.root.join("runners").join(key.to_string()))
+    }
+
     /// Keeps what a step made, all of which is in this run's folder.
     pub fn keep(&self, key: Digest, step: &str, outputs: &Outputs) -> Result<()> {
         let digests: Vec<_> = outputs.values().copied().collect();

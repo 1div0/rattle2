@@ -44,6 +44,15 @@ fn carryless_multiply_uses_llvm_feature_names() {
             text.contains(&format!("\"target-features\"=\"{llvm}\"")),
             "{text}"
         );
+        let units =
+            hosted::translate_units(&mir, "test::main", &options, NonZeroUsize::new(2).unwrap())
+                .unwrap();
+        let joined: String = units.iter().map(|it| it.text.as_str()).collect();
+        assert!(joined.contains(&format!("@llvm.{intrinsic}(")), "{joined}");
+        assert!(
+            joined.contains(&format!("\"target-features\"=\"{llvm}\"")),
+            "{joined}"
+        );
     }
 }
 
@@ -164,4 +173,33 @@ fn only_calls_with_a_known_linux_signature() {
                 .contains("test::main")
         );
     }
+}
+
+#[test]
+fn hosted_units_include_one_process_entry() {
+    let mir = program("");
+    let options = Options {
+        target: Target::LinuxArm64,
+        ..Options::default()
+    };
+    let units = hosted::translate_units(
+        &parse(&mir).unwrap(),
+        "test::main",
+        &options,
+        NonZeroUsize::new(4).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(units.len(), 4);
+    assert_eq!(
+        units
+            .iter()
+            .filter(|it| it.text.contains("@mir2llvm_main"))
+            .count(),
+        1
+    );
+    assert!(
+        units
+            .iter()
+            .any(|it| it.text.contains("define internal fastcc i8 @f"))
+    );
 }

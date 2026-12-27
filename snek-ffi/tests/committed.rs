@@ -88,10 +88,7 @@ fn shapes_that_one_caller_does_not_get() {
         for path in own.filter(|it| *it != "boundary::owned::returned") {
             let error = write(Some(path.as_str())).err();
             let error = error.unwrap_or_else(|| panic!("{path} isn't refused"));
-            let why = match caller {
-                Caller::C => "borrow",
-                Caller::Python => path.rsplit("::").next().unwrap_or_default(),
-            };
+            let why = path.rsplit("::").next().unwrap_or_default();
             assert!(error.contains(why), "{path}: {error}");
         }
     }
@@ -137,6 +134,7 @@ fn glue() {
     let names = all_names();
     let c = [
         "rattle/boundary",
+        "rattle/kept",
         "rattle/lent",
         "rattle/moq_wire",
         "rattle/slab",

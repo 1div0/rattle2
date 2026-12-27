@@ -168,12 +168,16 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
  * {library}_hold or a call still uses when you free its handle stays until the last use ends. T_free then allocates one small
  * block, and drops nothing: the thread that ends the last use does, or either one if both happen at once.
  *
+ * A handle whose value borrows from another handle's is one use of that, until its own value is dropped or moves out: nothing changes or
+ * moves the other value before. If you free the other handle first, what would read the borrow fails with SNEK_STATUS_OUTLIVED.
+ *
  * A `T_ref` is a borrow, `&T`: a value with nothing to free, of which a copy is the same borrow. T_as_ref makes one of a handle,
  * and functions lend them. Each use checks it, and fails with SNEK_STATUS_OUTLIVED once what lent it was changed, moved out or
  * freed. Only text and lists of numbers can be read in place, through ptr and len, which nothing checks: only until then, or
  * while {library}_hold holds it. Of any other, len is how many items it has, and only the functions here follow ptr. Take node and epoch
- * as they are: a null node says that nothing checks ptr. Where a function takes or gives an `Option`, a null handle or a null ptr is
- * none. Anywhere else a null one ends the program, as a number does that no variant of an enum has.
+ * as they are: a null node says that nothing checks ptr. Where a function takes or gives an `Option`, none is a null handle, or a
+ * borrow with a null ptr, a null node and a len of 0: a T_ref that is all zeros. A null ptr and node with any other len end the program,
+ * and so does none anywhere else, or a number that no variant of an enum has.
  *
  * Every other struct is a plain value, which is copied as C copies it.
  *

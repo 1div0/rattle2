@@ -21,7 +21,7 @@ pub mod session;
 mod stream;
 
 pub use announcing::announce_cases;
-pub use cases::{pair_cases, peer_cases};
+pub use cases::{pair_cases, peer_cases, wants_cases, wants_scene};
 pub use feeding::feed_cases;
 pub use framing::frame_cases;
 pub use life::life_cases;

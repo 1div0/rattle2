@@ -62,4 +62,5 @@ def main():
     steps.rattle("build", steps.PROOFS / "lines", "--unproved", "-O3", "--crate-name", "lines", "--library-crates", library, *words)
 
 
-main()
+if __name__ == "__main__":
+    main()
