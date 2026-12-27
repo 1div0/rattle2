@@ -59,9 +59,21 @@ while let Some(event) = it.next_event() { act(event) }
 
 Use `Endpoint::enable_zero_rtt()` on the server and a TLS provider that supports tickets on both ends. Only enable this for operations that are safe to replay. The provider owns the ticket store and must reject early data before the handshake if its remembered transport limits no longer apply. The [rustls test provider](../../native/src/tls.rs) opts in with `Identity::resumable()`.
 
-A client can use the ticket's stream and DATAGRAM grants before it receives the server's first flight. Only a known destination can receive a separate early packet at the endpoint. An existing connection can buffer up to four unopened packets of at most 65,535 bytes each, including ones that overtake the Initial. The server delivers early data only after TLS accepts it and retains its 0-RTT receive key until an authenticated 1-RTT packet arrives. On rejection the client queues reliable data for 1-RTT again. It never retransmits a DATAGRAM. Fresh limits are checked against remembered grants only when early data was accepted. After rejection the client continues with the fresh limits and closes only if an already-open stream or written bytes exceed them.
+**Enable both or neither.** `Endpoint::enable_zero_rtt()` decides whether the server reads 0-RTT packets, and `Identity::resumable()` whether its TLS accepts early data. Nothing checks that they agree, as an endpoint never sees the TLS session:
 
-The 64-bit MIR proof covers unique packet numbers per linear sealing key, the buffer bounds, retirement of the client's early key and removal of rejected packets from flight without resetting packet numbers. The provider must supply fresh keys. Ticket handling, the translation and delivery of retransmissions are [tested](../../generated/kuic_connection/tests/endpoints/early.rs). The pinned `kuic` disables early data, so the comparison covers the default behavior. [Resumption tests](../../generated/kuic_connection/tests/endpoints/tls.rs) exercise accepted and rejected tickets with rustls.
+| Endpoint | TLS | What happens |
+|---|---|---|
+| Enabled | Resumable | Early data is delivered |
+| Enabled | Not resumable | There are no tickets, so no client sends any |
+| Not enabled | Resumable | **Avoid this.** TLS tells the client that its early data was accepted, but [`join`](../kuic_endpoint/src/endpoint.rt) has the connection ignore each 0-RTT packet. The client sends its streams again only once it finds the packets lost, and its early DATAGRAMs are gone |
+
+To keep tickets but refuse early data, have TLS do so: call `Session::reject_early_data()` on the server's session before it reads anything.
+
+A client can use the ticket's stream and DATAGRAM grants before it receives the server's first flight. Only a known destination can receive a separate early packet at the endpoint. One in front of the Initial that starts an attempt, in the same datagram and to the same ID, stays with that attempt. An existing connection can buffer up to four unopened packets of at most 65,535 bytes each, including ones that overtake the Initial. The server delivers early data only after TLS accepts it and retains its 0-RTT receive key until an authenticated 1-RTT packet arrives. On rejection the client queues reliable data for 1-RTT again. It never retransmits a DATAGRAM. Fresh limits are checked against remembered grants only when early data was accepted. After rejection the client continues with the fresh limits and closes only if an already-open stream or written bytes exceed them. That is INTERNAL_ERROR, since a server may reject early data and grant less.
+
+A 0-RTT packet may come late, or be a replay, also after the handshake. So it may have only [the frames that RFC 9000's table 3 allows](../kuic_packets_in/README.md#quic-receiving), and it never moves the path, whatever address it comes from.
+
+The 64-bit MIR proof covers unique packet numbers per linear sealing key, the buffer bounds, retirement of the client's early key, which frames 0-RTT may have, and removal of rejected packets from flight without resetting packet numbers. The provider must supply fresh keys. That 0-RTT moves no path, the coalesced Initial, ticket handling, the translation and delivery of retransmissions are not proven, but [tested](../../generated/kuic_connection/tests/endpoints/early.rs). The pinned `kuic` disables early data, so the comparison covers the default behavior. [Resumption tests](../../generated/kuic_connection/tests/endpoints/tls.rs) exercise accepted and rejected tickets with rustls.
 
 ## Several paths
 

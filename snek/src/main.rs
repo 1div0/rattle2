@@ -12,6 +12,7 @@
 )]
 
 mod affected;
+pub mod baseline;
 mod binding;
 mod bundle;
 #[cfg(feature = "llvm")]

@@ -1668,6 +1668,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "snek-semver"
+version = "0.0.0"
+dependencies = [
+ "rattle-ir",
+]
+
+[[package]]
 name = "snek-ts"
 version = "0.0.0"
 dependencies = [
