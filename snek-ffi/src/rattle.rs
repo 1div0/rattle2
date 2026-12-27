@@ -646,7 +646,7 @@ fn invariants(name: &str, generics: &BTreeSet<&str>, has_kept: bool) -> String {
     }
     let mut text = format!(
         "{INVARIANTS}from Rattle.{name}.crate.given use {}\nfrom Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden\n\
-         from Rattle.history.contracts use Ledger-read-Hidden, Seen-read-Hidden\n",
+         from Rattle.history.contracts use Ledger-read-Hidden\n",
         goals.join(", ")
     );
     // A `Single` speaks of a length.
@@ -663,13 +663,13 @@ fn invariants(name: &str, generics: &BTreeSet<&str>, has_kept: bool) -> String {
     for it in generics {
         let _ = write!(
             text,
-            "\npub ffi_runtime-{it}-is_parametric {{𝓁}} :\n  ⦃the-Seen-read : Seen-read-Hidden {{𝓁}}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {{𝓁}}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {{𝓁}}⦄ → ffi_runtime-{it}-is_parametric-goal {{𝓁}}\n\
+            "\npub ffi_runtime-{it}-is_parametric {{𝓁}} :\n  ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {{𝓁}}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {{𝓁}}⦄ → ffi_runtime-{it}-is_parametric-goal {{𝓁}}\n\
              ffi_runtime-{it}-is_parametric = grind{}\n",
             with(it)
         );
     }
     if has_kept {
-        text += "\npub ffi_runtime-retained-State-is_parametric {𝓁} :\n  ⦃the-Seen-read : Seen-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {𝓁}⦄ → ffi_runtime-retained-State-is_parametric-goal {𝓁}\nffi_runtime-retained-State-is_parametric = grind length-map\n";
+        text += "\npub ffi_runtime-retained-State-is_parametric {𝓁} :\n  ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {𝓁}⦄ → ffi_runtime-retained-State-is_parametric-goal {𝓁}\nffi_runtime-retained-State-is_parametric = grind length-map\n";
     }
     text
 }
