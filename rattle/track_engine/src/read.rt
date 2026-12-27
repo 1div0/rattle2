@@ -3,6 +3,7 @@
 use crate::engine::{Engine, Event};
 use crate::parts::{Parked, Place, Reader};
 use rangemap::one_sided::at_or_after;
+use track_demand::demand::{Range, Start};
 use track_parts::group::Found;
 use track_ledger::ledger::{Entry, RECORDED};
 use track_parts::owed::{Moment, Ticket};
@@ -76,7 +77,7 @@ impl Engine {
         let next = start.unwrap_or(it.line.next().saturating_sub(1));
         let record = self.ledger.open(Entry::new(0, RECORDED, 0))?;
         let budget = Moment::at(budget);
-        let reader = Reader { track, next, end, budget, group: None, position: 0, parked: None, asks: None, record };
+        let reader = Reader { track, next, end, budget, group: None, position: 0, parked: None, asks: None, since: None, is_sure: false, record };
         match self.readers.insert(reader) {
             Ok(id) => {
                 if let Some(it) = self.tracks.get_mut(track) {
@@ -95,7 +96,7 @@ impl Engine {
     pub(crate) fn end_reader(&mut self, reader: Reader)
         ensures { specs.SameTables self.old self.new }
     {
-        let Reader { track: _, next: _, end: _, budget: _, group: _, position: _, parked: _, asks: _, record } = reader;
+        let Reader { track: _, next: _, end: _, budget: _, group: _, position: _, parked: _, asks: _, since: _, is_sure: _, record } = reader;
         self.ledger.close(record);
     }
 
@@ -360,6 +361,21 @@ impl Engine {
         if from >= end {
             return Step::End(Ended::Range);
         }
+        let is_live = matches!(it.asks, Some(Range { start: Start::Live { min: Some(_), .. }, .. }));
+        // Only the source knows where the newest groups start. Whatever is here may be much older.
+        let is_unsure = is_live && !it.is_sure && self.tracks.get(track).is_some_and(|it| it.answers && it.line.is_open());
+        if is_unsure {
+            return self.wait_tail(reader, track, u64::MAX, waker);
+        }
+        if let Some(since) = it.since {
+            // Once the track ended, the newest one that was here is as good.
+            let is_newest = matches!(it.asks, Some(Range { start: Start::Live { min: Some(0), .. }, .. }));
+            let answers = || self.tracks.get(track).is_some_and(|it| it.answers);
+            if from < since && (it.is_sure || is_newest && answers()) {
+                // What others still wait for before that isn't for this one.
+                return self.skip_to(reader, since);
+            }
+        }
         let mut key = from;
         // What is before this is gone, and not only too late.
         let mut settled = from;
@@ -381,13 +397,10 @@ impl Engine {
                 }
                 Look::Tail | Look::Gap(_) if settled > from => return self.skip_to(reader, settled),
                 Look::Tail => {
-                    let Some(it) = self.tracks.get_mut(track) else { return Step::End(Ended::Closed) };
-                    let Some(ticket) = it.line.park(key, reader.slot(), waker) else { return Step::End(Ended::Closed) };
-                    it.looks_back = it.looks_back || key > from;
-                    if let Some(it) = self.readers.get_mut(reader) {
-                        it.parked = Some(Parked { place: Place::Tail, ticket, waker });
+                    if let Some(it) = self.tracks.get_mut(track) {
+                        it.looks_back = it.looks_back || key > from;
                     }
-                    return Step::Wait(ticket);
+                    return self.wait_tail(reader, track, key, waker);
                 }
                 Look::Gap(until) => return self.wait_gap(reader, track, key, waker, until),
                 _ if key > from => break,
@@ -428,7 +441,11 @@ impl Engine {
                 return Look::Here(group);
             }
             Spot::Next => return if track.line.is_open() { Look::Tail } else { Look::Finished },
-            Spot::Late { opened, last } => {
+            // The source gave them up for whoever isn't more patient.
+            Spot::Late { last, stale: Some(age), .. } if end == u64::MAX && budget.wall <= age => {
+                return Look::Past { next: last.saturating_add(1), is_late: false };
+            }
+            Spot::Late { opened, last, .. } => {
                 let given_up = opened.saturating_add(track.grace);
                 if given_up > self.now {
                     return match self.patience_for_none(id, key, end, budget) {
@@ -451,6 +468,17 @@ impl Engine {
             }
         }
         Look::Past { next: found, is_late: false }
+    }
+
+    /// The track isn't at this key yet.
+    #[total]
+    fn wait_tail(&mut self, reader: Id, track: Id, key: u64, waker: u64) -> Step {
+        let Some(it) = self.tracks.get_mut(track) else { return Step::End(Ended::Closed) };
+        let Some(ticket) = it.line.park(key, reader.slot(), waker) else { return Step::End(Ended::Closed) };
+        if let Some(it) = self.readers.get_mut(reader) {
+            it.parked = Some(Parked { place: Place::Tail, ticket, waker });
+        }
+        Step::Wait(ticket)
     }
 
     #[total]
