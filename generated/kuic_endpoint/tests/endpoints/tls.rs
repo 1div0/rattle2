@@ -5,7 +5,9 @@ use rattle_native::{provider as crypto, tls};
 use stand_ins::provider::{self, Keeper, Level};
 use std::sync::{Arc, Mutex};
 
-use crate::net::{CLIENT, Host, Net, Policy, SECOND, SERVER, WALL, client, keyed, place, server};
+use crate::net::{
+    CLIENT, Datagram, Host, Net, Policy, SECOND, SERVER, WALL, client, keyed, place, server,
+};
 use crate::session::{level, session, source};
 
 struct Keys {
@@ -52,6 +54,15 @@ impl Keeper for Keys {
 }
 
 fn host(identity: &Arc<tls::Identity>, is_server: bool, now: u64) -> Host {
+    host_with(identity, is_server, now, is_server)
+}
+
+/// A server that ignores 0-RTT, though its TLS would take it.
+fn without_early(identity: &Arc<tls::Identity>) -> Host {
+    host_with(identity, true, 0, false)
+}
+
+fn host_with(identity: &Arc<tls::Identity>, is_server: bool, now: u64, is_early: bool) -> Host {
     let identity = identity.clone();
     let random = source();
     let mut settings = if is_server {
@@ -70,7 +81,7 @@ fn host(identity: &Arc<tls::Identity>, is_server: bool, now: u64) -> Host {
     let Ok(mut endpoint) = Endpoint::new(&settings, keeper, random) else {
         panic!("valid settings");
     };
-    if is_server {
+    if is_early {
         endpoint.enable_zero_rtt();
     }
     let make = move |begun: Begun, config: &_| {
@@ -126,10 +137,79 @@ fn resumed_attempt() {
     assert_eq!(net.hosts[1].links[&attempt].heard(), [b"ticket".as_slice()]);
 }
 
+/// Takes all that the client sends off the network, for which the pacer takes some time.
+fn caught(net: &mut Net<2>) -> Vec<Datagram> {
+    let mut all = Vec::new();
+    for _ in 0..50 {
+        net.run(SECOND / 1000);
+        all.extend(net.flights.drain(..).map(|it| it.1));
+    }
+    all
+}
+
+/// A client may put 0-RTT in front of the Initial that starts its attempt, all in one datagram.
+fn early_comes_first() {
+    let identity = Arc::new(tls::Identity::resumable());
+    for is_enabled in [true, false] {
+        let mut net = Net::new([host(&identity, false, 0), host(&identity, true, 0)]);
+        dial(&mut net, Vec::new());
+        if !is_enabled {
+            net.hosts[1] = without_early(&identity);
+        }
+        net.hosts[1].policy = Policy::Hold;
+        let id = net.hosts[0]
+            .dial(net.now, SERVER, Vec::new())
+            .expect("resumes");
+        let mut hello = caught(&mut net);
+        net.hosts[0]
+            .links
+            .get_mut(&id)
+            .unwrap()
+            .say(b"first".to_vec());
+        let early = caught(&mut net);
+        // Long headers of type 0 and 1.
+        let early = early.iter().find(|it| it.bytes[0] & 0xb0 == 0x90);
+        let early = early.expect("a 0-RTT packet").bytes.clone();
+        assert_eq!(hello[0].bytes[0] & 0xb0, 0x80);
+
+        // Another ID in front, which the connection would hold against the Initial (RFC 9000, section 12.2).
+        let mut other = hello[0].clone();
+        other.bytes.splice(0..0, early.iter().copied());
+        other.bytes[6] ^= 1;
+        let now = net.now;
+        if is_enabled {
+            net.hosts[1].receive(now, other);
+            assert_eq!(net.hosts[1].endpoint.sizes().attempts, 0);
+        }
+        // 0-RTT alone starts nothing.
+        let mut alone = hello[0].clone();
+        alone.bytes = early.clone();
+        net.hosts[1].receive(now, alone);
+        assert_eq!(net.hosts[1].endpoint.sizes().attempts, 0);
+
+        hello[0].bytes.splice(0..0, early);
+        // The ClientHello may take more, but the first alone starts it.
+        for datagram in hello {
+            net.hosts[1].receive(now, datagram);
+            assert_eq!(net.hosts[1].endpoint.sizes().attempts, 1);
+        }
+        let attempt = net.hosts[1].held.pop().expect("an attempt");
+        net.hosts[1].accept(now, attempt);
+        let link = net.hosts[1].links.get_mut(&attempt).unwrap();
+        let heard = link.heard();
+        // Before the client could answer.
+        assert_eq!(heard, [b"first".as_slice()].repeat(usize::from(is_enabled)));
+        net.run(2 * SECOND);
+        assert!(net.hosts[0].links[&id].conn.is_confirmed());
+        assert_eq!(net.hosts[1].links[&attempt].heard(), [b"first".as_slice()]);
+    }
+}
+
 /// One test, as it counts all entries of the table.
 #[test]
 fn a_real_tls_works() {
     resumed_attempt();
+    early_comes_first();
     let identity = Arc::new(tls::Identity::new());
     let host = |is_server, now| host(&identity, is_server, now);
     let start = crate::net::START;

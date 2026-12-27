@@ -5,6 +5,11 @@ use std::collections::BTreeSet;
 
 use rind::{aead, constant_time, hkdf, hmac, rand};
 
+use crate::tls::wipe;
+
+#[cfg(test)]
+mod test;
+
 /// RFC 9001 section 5.8 fixes both for v1. The tag authenticates only the pseudo-packet.
 pub fn retry_tag(dst: &[u8], packet: &[u8], out: &mut [u8]) -> bool {
     const KEY: [u8; 16] = 0xbe0c_690b_9f66_575a_1d76_6b54_e368_c84e_u128.to_be_bytes();
@@ -38,26 +43,52 @@ pub fn is_same(a: &[u8], b: &[u8]) -> bool {
     a.len() == 16 && constant_time::verify(a, b).is_ok()
 }
 
-/// Draw once. A remainder of 2^64 modulo the range has no matching peers, so
-/// reject it. The caller must propagate failure or draw again, never clamp.
+/// A uniform number up to `high`. False only if the system gives no random
+/// bytes, which the caller must propagate and never replace by a number.
 pub fn random(high: u64, out: &mut u64) -> bool {
-    let Ok(Some(n)) = draw(high) else {
+    let Ok(n) = draw(high) else {
         return false;
     };
     *out = n;
     true
 }
 
-/// Rust callers can resample a rejected value without masking an entropy failure.
-pub fn draw(high: u64) -> Result<Option<u64>, rind::Error> {
-    let mut bytes = [0; 8];
-    rand::fill(&mut bytes)?;
-    let value = u64::from_le_bytes(bytes);
-    Ok(match high.checked_add(1) {
-        None => Some(value),
-        Some(n) if value >= n.wrapping_neg() % n => Some(value % n),
-        _ => None,
+/// The same for Rust callers, with the reason of a failure.
+pub fn draw(high: u64) -> Result<u64, rind::Error> {
+    sample(high, || {
+        let mut bytes = [0; 8];
+        rand::fill(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
     })
+}
+
+/// The lowest 2^64 modulo the range would favor some remainders, so draw again
+/// for those. Fewer than half of all numbers are, so it takes two draws at most
+/// on average, and 64 rejections in a row have a chance below 2^-64.
+fn sample<E>(high: u64, mut next: impl FnMut() -> Result<u64, E>) -> Result<u64, E> {
+    let Some(n) = high.checked_add(1) else {
+        return next();
+    };
+    let least = n.wrapping_neg() % n;
+    loop {
+        let value = next()?;
+        if value >= least {
+            return Ok(value % n);
+        }
+    }
+}
+
+/// Signs with a key derived from the endpoint's secret. `key` only lends the
+/// room to derive it in, and is wiped whatever comes of it.
+fn reset_key(secret: &[u8], key: &mut [u8; 32]) -> Option<hmac::Key> {
+    let derived = hkdf::Salt::new(&hkdf::HKDF_SHA256, &[])
+        .extract(secret)
+        .and_then(|prk| prk.fill(&[b"moq-quic reset key"], key));
+    let signs = derived
+        .is_ok()
+        .then(|| hmac::Key::new(&hmac::HMAC_SHA256, key));
+    wipe(key);
+    signs
 }
 
 pub struct Keeper {
@@ -79,13 +110,7 @@ impl Keeper {
                 let tokens = hkdf::Salt::new(&hkdf::HKDF_SHA256, &[])
                     .extract(master)
                     .ok()?;
-                let mut key = [0; 32];
-                hkdf::Salt::new(&hkdf::HKDF_SHA256, &[])
-                    .extract(reset)
-                    .ok()?
-                    .fill(&[b"moq-quic reset key"], &mut key)
-                    .ok()?;
-                Some((tokens, hmac::Key::new(&hmac::HMAC_SHA256, &key)))
+                Some((tokens, reset_key(reset, &mut [0; 32])?))
             })
             .flatten();
         Self {
@@ -123,20 +148,23 @@ impl Keeper {
     }
 
     /// kuic derives a separate AES-256-GCM key for each random 16-byte nonce.
-    /// Reserve the final 16 bytes of the slice for the tag.
+    /// Reserve the final 16 bytes of the slice for the tag. If it can't seal,
+    /// it wipes the slice, so that nobody sends the token in the clear.
     pub fn seal_token(&self, nonce: &[u8], bytes: &mut [u8]) -> bool {
-        let Some(key) = self.token_key(nonce) else {
-            return false;
-        };
-        let Some((plain, out)) = bytes.split_last_chunk_mut::<16>() else {
-            return false;
-        };
+        let is_sealed = self.try_seal_token(nonce, bytes).is_some();
+        if !is_sealed {
+            wipe(bytes);
+        }
+        is_sealed
+    }
+
+    fn try_seal_token(&self, nonce: &[u8], bytes: &mut [u8]) -> Option<()> {
+        let key = self.token_key(nonce)?;
+        let (plain, out) = bytes.split_last_chunk_mut::<16>()?;
         let iv = aead::Nonce::assume_unique_for_key([0; 12]);
-        let Ok(tag) = key.seal_in_place_separate_tag(iv, &[], plain) else {
-            return false;
-        };
+        let tag = key.seal_in_place_separate_tag(iv, &[], plain).ok()?;
         out.copy_from_slice(tag.as_ref());
-        true
+        Some(())
     }
 
     pub fn open_token(&self, nonce: &[u8], bytes: &mut [u8]) -> bool {
