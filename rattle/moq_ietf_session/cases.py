@@ -1,5 +1,5 @@
 """Prints inputs, each as hexadecimal, for the functions of `cases.rt`: random scripts, and conversations of a peer that says
-what it may, in any order and pieces, and much that it may not. The interpreter runs both functions on all of them."""
+what it may, in any order and pieces, and much that it may not. Also exercise both request ID parities."""
 
 import random
 
@@ -197,3 +197,17 @@ cases = [random.randbytes(4 + size) for size in range(0, 150, 2)]
 for make in [subscribed, subscribed, subscribing, subscribing, anything]:
     cases += [make() for _ in range(45)]
 print(*dict.fromkeys(it.hex() for it in cases), sep="\n")
+
+# Make the first redirect and timeout visible to the interpreter comparison even after a second GOAWAY.
+talk = Talk(is_client=1)
+setup = talk.open(False)
+talk.send(setup, SAID + typed(0x10, text(b"https://b/x"), 500))
+talk.send(setup, typed(0x10, 0, 0))
+print("peer_cases", talk.script.hex(), "keep")
+
+# Deliver requests out of order, then try an update with the other stream's current ID.
+talk = Talk()
+talk.send(talk.open(True), subscribe(4))
+second = talk.open(True)
+talk.send(second, subscribe(0) + update(2) + update(4))
+print("peer_cases", talk.script.hex(), "keep")

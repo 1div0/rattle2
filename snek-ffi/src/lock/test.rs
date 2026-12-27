@@ -128,8 +128,33 @@ fn other_rules() {
     let breaks = old.breaks(&Lock::new(&api(), "c")).unwrap();
     assert_eq!(
         breaks,
-        ["the C ABI of everything: its rules were 0 and are 2"]
+        ["the C ABI of everything: its rules were 0 and are 3"]
     );
+}
+
+#[test]
+fn a_changed_discriminant_before_another_enum() {
+    let mut old = api();
+    for name in ["First", "Last"] {
+        old.enums.push(crate::ir::Enum {
+            path: vec!["c".into(), name.into()],
+            docs: String::new(),
+            variants: vec![crate::ir::Variant {
+                name: "Only".into(),
+                docs: String::new(),
+                discriminant: 0,
+                fields: Vec::new(),
+                tuple: false,
+            }],
+            methods: Vec::new(),
+            is_kind: false,
+        });
+    }
+    let mut now = old.clone();
+    now.enums[0].variants[0].discriminant = 1;
+    let changes = Lock::new(&old, "c").breaks(&Lock::new(&now, "c")).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].starts_with("`c_First` was"), "{changes:?}");
 }
 
 #[test]

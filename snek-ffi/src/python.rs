@@ -110,7 +110,7 @@ fn modules(api: &Api) -> BTreeSet<&str> {
 /// The crates of Rattle with the functions of the extension, for the folder of all crates. Their `[c.python]` has CPython's tables.
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
     let api = with_parts(&library.api)?;
-    let abi = Abi::new(&api, &library.name)?;
+    let abi = Abi::for_names(&api, &library.name)?;
     let python = Python {
         api: &api,
         package: "",

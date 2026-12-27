@@ -185,11 +185,12 @@ fn write() -> Result<(), Error> {
             answered.push(it);
         }
     }
-    let abi = Abi::new(&library.api, &library.name)?;
+    // A Python replay needs no C layout, just like the extension it calls.
+    let abi = || Abi::new(&library.api, &library.name);
     let program = match language {
-        "c" => c::program(&abi, &calls, &answered)?,
-        "cpp" => cpp::program(&abi, &calls, &answered)?,
-        "swift" | "--swift" => swift::program(&abi, &calls, &answered, &cases)?,
+        "c" => c::program(&abi()?, &calls, &answered)?,
+        "cpp" => cpp::program(&abi()?, &calls, &answered)?,
+        "swift" | "--swift" => swift::program(&abi()?, &calls, &answered, &cases)?,
         "go" => {
             let out = PathBuf::from(words.next().ok_or(usage)?);
             for (path, text) in snek_ffi::go::files_without(&library, refused)? {
@@ -197,7 +198,7 @@ fn write() -> Result<(), Error> {
                 std::fs::create_dir_all(path.parent().ok_or("no folder")?)?;
                 std::fs::write(path, text)?;
             }
-            let program = go::program(&abi, &calls, &answered)?;
+            let program = go::program(&abi()?, &calls, &answered)?;
             let name = format!("{}_replay_test.go", library.name);
             return Ok(std::fs::write(out.join(name), program)?);
         }

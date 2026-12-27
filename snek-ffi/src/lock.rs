@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The number of the rules that make a C ABI of an [`Api`]. Count it up when the same `Api` gets another ABI.
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 3;
 
 /// The name of the file, next to the crate's `snek.toml`.
 pub const FILE: &str = "api.json";
@@ -162,6 +162,10 @@ fn lines<T: Serialize>(items: &[T]) -> Result<String, String> {
 
 /// The name that a C declaration declares: a function's is before its parameters, and a type's comes last.
 fn declares(declaration: &str) -> &str {
+    // An enum's constants follow its typedef in the same declaration group.
+    let declaration = declaration
+        .split_once(";\nenum {")
+        .map_or(declaration, |it| it.0);
     let word = |it: char| !it.is_ascii_alphanumeric() && it != '_';
     let head = match declaration.starts_with("typedef") {
         true => declaration.trim_end().trim_end_matches(';'),

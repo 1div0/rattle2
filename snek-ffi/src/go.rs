@@ -551,6 +551,7 @@ impl Writer<'_> {
             return Ok(());
         }
         self.claim(&tag, &format!("{go}'s variants"))?;
+        let c_tag = self.go.abi.tag(i);
         let mut declared = String::new();
         let [mut lowers, mut lifts] = [const { String::new() }; 2];
         for (v, shown) in it.variants.iter().zip(&shown) {
@@ -577,7 +578,7 @@ impl Writer<'_> {
             if about.is_empty() { "" } else { "//\n" }
         ));
         let lowers = format!(
-            "\tc.tag = C.{name}_tag(it.Tag)\n\tswitch it.Tag {{\n{lowers}\tdefault:\n\t\t{wrong}\n\t}}\n"
+            "\tc.tag = C.{c_tag}(it.Tag)\n\tswitch it.Tag {{\n{lowers}\tdefault:\n\t\t{wrong}\n\t}}\n"
         );
         let lifts = format!("\tit.Tag = {tag}(c.tag)\n\tswitch it.Tag {{\n{lifts}\t}}\n");
         self.both_ways(&name, &ty, &lowers, &lifts);

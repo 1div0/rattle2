@@ -38,9 +38,28 @@ pub fn collect(source: &mir2rs::Library, caller: crate::Caller) -> Result<(Api, 
         }
     }
     let mut api = convert(&source.name, &made, &effects(source, &made))?;
+    if caller == crate::Caller::C {
+        check_opaque(&api)?;
+    }
     api.crates.clone_from(&source.crates);
     let sources = sources(&source.name, &made);
     Ok((api, sources))
+}
+
+/// Python keeps these values inside Rattle. Only the C family passes their bytes by value.
+pub(crate) fn check_opaque(api: &Api) -> Result<()> {
+    for record in &api.records {
+        if let Some(room) = record.opaque
+            && !room.fits_c()
+        {
+            return Err(format!(
+                "no C form of opaque `Copy` type {} with alignment {}. The C ABI supports only 1, 2, 4 or 8 bytes. Remove `Copy` or wrap it behind a handle",
+                record.path.join("::"),
+                room.align
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Where Rattle's source has each type and function of an [`Api`], by the path that the API has for it. Those that the crate has no
