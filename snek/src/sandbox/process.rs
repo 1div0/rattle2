@@ -75,10 +75,12 @@ impl Drop for Group {
 fn kill_inherited(pid: i32) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        return kill_process_tree(pid, Signal::KILL);
+        kill_process_tree(pid, Signal::KILL)
     }
     #[cfg(not(target_os = "linux"))]
-    crate::unix::kill_process(pid, Signal::KILL)
+    {
+        crate::unix::kill_process(pid, Signal::KILL)
+    }
 }
 
 #[cfg(target_os = "linux")]
