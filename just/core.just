@@ -58,12 +58,12 @@ migrate from to *options: toolchain
 mir *arguments: toolchain
     quest gate rattle/snek.sh prove --write --affected {{ arguments }}
 
-# Find where each statement of these programs is written, which `just c --debug` needs on any host, and write the hash of that to their lines.sha256. Rattle compiles them again for that, so it needs x86-64 Linux. `just mir` does it again for those that have one, and `just upload` uploads the lines too.
+# Find where each statement of these programs is written, which `just c --debug` needs on any host, and write the hash of that to their lines.sha256. Rattle compiles them again for that, so it needs x86-64 or ARM64 Linux. `just mir` does it again for those that have one, and `just upload` uploads the lines too.
 [group('core')]
 lines +programs: toolchain
     quest gate rattle/snek.sh lines {{ programs }}
 
-# Upload the MIR that this host proved to mir_url (`SNEK_R2_*`), for hosts that can't run Rattle. `just ci` on x86-64 Linux fails if the store lacks some.
+# Upload the MIR that this host proved to mir_url (`SNEK_R2_*`), for hosts that can't run Rattle. `just ci` on x86-64 or ARM64 Linux fails if the store lacks some.
 [group('core')]
 upload *programs: toolchain
     quest gate rattle/snek.sh upload {{ programs }}

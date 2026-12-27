@@ -110,6 +110,30 @@ fn hosted_runner_plain_proof_does_not_build_an_executable() {
     );
 }
 
+/// Its image can't be linked there, so nothing claims a verdict or its axioms.
+#[test]
+fn a_hosted_plan_proves_a_foreign_program_and_builds_none() {
+    let add = |executable| {
+        let mut it = program("native_ffi");
+        it.is_foreign = true;
+        let mut plan = Plan::new().for_hosted(true);
+        let mode = Mode::HostedLinked { executable };
+        let added = plan.add(&stacked(&[it]), &mode, &logic(), &tools(), None);
+        added.map(|()| plan)
+    };
+    let plan = add(None).unwrap();
+    let kinds: Vec<_> = plan.steps().map(|(_, step)| step.kind).collect();
+    assert!(kinds.contains(&Kind::Theorem) && kinds.contains(&Kind::Typing));
+    let is_native = |it: &Kind| matches!(it, Kind::Image | Kind::Verdict | Kind::Build);
+    assert!(!kinds.iter().any(is_native), "{kinds:?}");
+    let claims: Vec<_> = plan.aims().iter().map(|it| &it.claim).collect();
+    let [Claim::Conditional { axioms: None, .. }] = claims[..] else {
+        panic!("{claims:?}");
+    };
+    let refused = add(Some(Level::Default)).unwrap_err().to_string();
+    assert!(refused.contains("hosted mir2llvm refuses"), "{refused}");
+}
+
 #[test]
 fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     let axioms = |mode: &Mode| {

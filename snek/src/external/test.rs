@@ -57,10 +57,8 @@ impl World {
         let root = self.path("ours");
         fs::create_dir_all(&root).unwrap();
         run(&root, &["init", "-q"]);
-        let zeros = "0".repeat(64);
         let text = format!(
-            "targets = []\nrepository = \"a/b\"\nupstream = {{}}\n[rattle]\ncommit = \"{}\"\ncompiler = \"{zeros}\"\n\
-             stdlib = {{ release = \"r\", sha256 = \"{zeros}\" }}\n{external}",
+            "targets = []\nrepository = \"a/b\"\nupstream = {{}}\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n{external}",
             "0".repeat(40)
         );
         for (path, text) in [

@@ -7,10 +7,8 @@ use tempfile::TempDir;
 fn checkout() -> (TempDir, Repo) {
     let folder = TempDir::new().unwrap();
     let root = fs::canonicalize(folder.path()).unwrap();
-    let zeros = "0".repeat(64);
     let snek = format!(
-        "targets = [\"host\"]\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\ncompiler = \"{zeros}\"\n\
-         [rattle.stdlib]\nrelease = \"r\"\nsha256 = \"{zeros}\"\n[upstream]\n",
+        "targets = [\"host\"]\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream]\n",
         "0".repeat(40)
     );
     fs::create_dir(root.join("rattle")).unwrap();

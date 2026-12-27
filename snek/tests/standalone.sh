@@ -2,8 +2,8 @@
 # standalone.sh SNEK
 #
 # Tests this executable of `snek` in a repository that has none of our scripts, just a snek.toml and crates. On any host it gets
-# the MIR of `spike` and translates that. On x86-64 Linux it also proves a crate there, and checks that an edit of what is
-# bundled reaches the keys of the proof. Elsewhere it checks that `snek` refuses to prove.
+# the MIR of `spike` and translates that. Where `snek` proves, it also proves a crate there without Nix, `bwrap` or LLVM, and checks
+# that an edit of what is bundled reaches the keys of the proof. Elsewhere it checks that `snek` refuses to prove.
 set -euo pipefail
 
 work=$(mktemp -d)
@@ -64,18 +64,15 @@ has slab_py cpython cpython_glue cpython_raw cpython_values ffi_free ffi_runtime
 if "$snek" drift >"$work/log" 2>&1; then fail "a repository without ports has a drift"; fi
 says 'none of these ports any file'
 
-host=$(uname -sm)
-if [ "$host" != "Linux x86_64" ]; then
+if ! "$snek" toolchain --can-prove; then
+	# Each release has to prove on these.
+	case $(uname -sm) in "Linux x86_64" | "Linux aarch64") fail "it can't prove on this host" ;; esac
 	run status rattle/spike
 	says 'rattle/spike mir: unknown'
 	says 'and so has this host'
 	for words in prove check; do
 		if "$snek" "$words" spike >"$work/log" 2>&1; then fail "it can $words here"; fi
-		if [[ "$host" = "Linux aarch64" || "$host" = "Darwin arm64" ]]; then
-			grep -Eq 'pinned Rattle|matching hosted compiler|hosted mir2llvm' "$work/log" || fail "it doesn't explain the ARM64 refusal"
-		else
-			grep -Eq 'this host cannot run Rattle or hosted mir2llvm programs|hosted mir2llvm' "$work/log" || fail "it doesn't explain the unsupported-host refusal"
-		fi
+		says "can't run the pinned Rattle on this host"
 	done
 	echo "snek works in another repository, and proves nothing on this host"
 	exit
@@ -83,6 +80,14 @@ fi
 
 # shellcheck source=snek/tests/without-nix.sh
 source "$ours/snek/tests/without-nix.sh"
+# Proving takes no LLVM, also where `mir2llvm` compiled our tools.
+unset MIR2LLVM_CLANG
+mkdir "$work/no-llvm"
+for it in clang opt llc; do
+	printf '#!/bin/sh\necho "a proof ran %s" >&2\nexit 1\n' "$it" >"$work/no-llvm/$it"
+done
+chmod +x "$work/no-llvm"/*
+PATH=$work/no-llvm:$PATH
 run toolchain
 run prove --check slab_c
 says 'rattle/slab_c: proven'
@@ -191,7 +196,7 @@ run status doubled --target mir
 says 'rattle/doubled mir: proven'
 # Every step runs in it, so none is proven any more.
 planted "$work/step" 'SNEK_SANDBOX_DIGEST='
-if [ -z "${SNEK_RUNNER:-}" ]; then
+if [ -z "${SNEK_RUNNER:-}" ] && [ "$(uname -m)" = x86_64 ]; then
 	if "$work/step" status doubled --target mir >"$work/log" 2>&1; then fail "a runner for another sandbox"; fi
 	says 'snek toolchain'
 fi

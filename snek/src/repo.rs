@@ -6,7 +6,7 @@ use snek::answers::Wanted;
 use snek::cases::{self, Case};
 use snek::explain::Record;
 use snek::ledger::Target;
-use snek::manifest::{self, Entry, Manifest, Root};
+use snek::manifest::{self, Entry, Host, Manifest, Root};
 use snek::modules::{declares_foreign, of_program};
 use snek::plan::{Crate, Foreign, Logic, Tools};
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,7 +30,7 @@ pub struct Repo {
     pub crates_dir: String,
 }
 
-/// The Rattle that all is proved with, from the root's `snek.toml` or as `snek` brings it, and where `snek toolchain` puts it.
+/// The Rattle that this host proves with, from the root's `snek.toml` or as `snek` brings it, and where `snek toolchain` puts it.
 pub struct Pins {
     pub commit: String,
     pub compiler: Digest,
@@ -196,25 +196,38 @@ impl Repo {
         path.strip_prefix(&self.crates_dir)?.strip_prefix('/')
     }
 
-    /// The pins, for the caches in this folder.
+    /// The pins for this host, for the caches in this folder.
     pub fn pins(root: &Root, caches: &Path) -> Result<Pins> {
-        let (rattle, stdlib) = (&root.rattle, &root.rattle.stdlib);
+        let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
+        Self::pins_for(root, caches, arch, os)
+    }
+
+    fn pins_for(root: &Root, caches: &Path, arch: &str, os: &str) -> Result<Pins> {
+        let rattle = &root.rattle;
+        let own = Host::of(arch, os).and_then(|it| rattle.hosts.get(&it));
+        let own = own.with_context(|| {
+            let known: Vec<_> = rattle.hosts.keys().map(|it| it.as_str()).collect();
+            format!(
+                "there is no pinned Rattle for {arch}-{os} in `[rattle.hosts]` of snek.toml, which has {}",
+                known.join(" and ")
+            )
+        })?;
         let cache = caches.join("rattle2").join(&rattle.commit);
-        let stdlib_folder = cache.join(format!("stdlib-{}", stdlib.sha256));
+        let stdlib_folder = cache.join(format!("stdlib-{}", own.stdlib));
         let quoted = |it: &Path| {
             let it = it.to_str().context("the cache's folder isn't UTF-8")?;
             Ok::<_, anyhow::Error>(format!("'{}'", it.replace('\'', "'\\''")))
         };
         let shell = [
             ("RATTLE_COMMIT", rattle.commit.clone()),
-            ("RATTLE_SHA256", rattle.compiler.to_string()),
+            ("RATTLE_SHA256", own.compiler.to_string()),
             ("RATTLE_CACHE", quoted(&cache)?),
             ("STDLIB", quoted(&stdlib_folder)?),
         ];
         Ok(Pins {
             commit: rattle.commit.clone(),
-            compiler: rattle.compiler,
-            stdlib_hash: stdlib.sha256.to_string(),
+            compiler: own.compiler,
+            stdlib_hash: own.stdlib.to_string(),
             mir_url: root.mir_url.clone(),
             stdlib: stdlib_folder,
             checkout: cache.join("src"),
@@ -240,11 +253,7 @@ impl Repo {
         let mut own: toml::Table = read_toml(&file)?;
         if !own.contains_key("rattle") {
             let mut ours: toml::Table = toml::from_str(bundle::text("snek.toml")?)?;
-            let repository = ours.remove("repository").context("ours has one")?;
-            let mut rattle = ours.remove("rattle").context("ours has one")?;
-            let stdlib = rattle.get_mut("stdlib").and_then(toml::Value::as_table_mut);
-            let stdlib = stdlib.context("ours has one")?;
-            stdlib.entry("repository").or_insert(repository);
+            let rattle = ours.remove("rattle").context("ours has one")?;
             own.insert("rattle".to_owned(), rattle);
         }
         if let Some(url) = own.get("mir_url").and_then(toml::Value::as_str) {
@@ -708,11 +717,12 @@ pub fn is_of_cargo(part: &str) -> bool {
 /// What the manifests say that decides a program's MIR and answers, and nothing of the rest.
 fn settings(manifest: &Manifest, chain: &[String], folder: &str) -> Digest {
     let rattle = &manifest.root().rattle;
-    let mut parts = vec![
-        rattle.commit.clone(),
-        rattle.compiler.to_string(),
-        rattle.stdlib.sha256.to_string(),
-    ];
+    // Those of every host, so that each of them writes the same.
+    let mut parts = vec![rattle.commit.clone(), rattle.hosts.len().to_string()];
+    for (host, it) in &rattle.hosts {
+        parts.push(host.as_str().to_owned());
+        parts.extend([it.compiler, it.stdlib].map(|it| it.to_string()));
+    }
     for it in chain {
         parts.push(it.clone());
         if it == folder {
@@ -855,7 +865,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     let mut stale_helpers = BTreeMap::new();
     let mut hosted_tooling = BTreeMap::new();
     let mut hosted_packages = BTreeMap::new();
-    let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let hosted = !crate::is_native();
     let mut attested = BTreeMap::new();
     if hosted {
         let manifest = pins.stdlib.join("helpers.sha256");

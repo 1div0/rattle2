@@ -153,22 +153,50 @@ fn host_only() -> Vec<Runner> {
 pub struct Rattle {
     /// The commit of its source.
     pub commit: String,
-    /// The hash of the compiler that this commit builds.
-    pub compiler: Digest,
-    /// The bundle with that compiler, its logic and its proven standard library.
-    pub stdlib: Stdlib,
+    /// What each host that proves runs of it, in the order of their names. Every `sources.sha256` attests them all, so that it is the
+    /// same whichever of them wrote it.
+    pub hosts: BTreeMap<Host, Binaries>,
 }
 
-/// The pinned standard library.
+/// A host that Rattle can prove on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[non_exhaustive]
+pub enum Host {
+    /// ARM64 Linux, whose compiler `mir2llvm` makes.
+    #[serde(rename = "aarch64-linux")]
+    Arm64Linux,
+    /// x86-64 Linux, whose compiler Rattle makes itself.
+    #[serde(rename = "x86_64-linux")]
+    X64Linux,
+}
+
+impl Host {
+    /// The name that `snek.toml` has for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Host::Arm64Linux => "aarch64-linux",
+            Host::X64Linux => "x86_64-linux",
+        }
+    }
+
+    /// The one with this architecture and system, by Rust's names for them.
+    pub fn of(arch: &str, os: &str) -> Option<Self> {
+        match (arch, os) {
+            ("aarch64", "linux") => Some(Host::Arm64Linux),
+            ("x86_64", "linux") => Some(Host::X64Linux),
+            _ => None,
+        }
+    }
+}
+
+/// The pinned files for one host.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Stdlib {
-    /// The repository on GitHub with that release, if it isn't the one that has the MIR.
-    pub repository: Option<String>,
-    /// The release that has it.
-    pub release: String,
-    /// The hash of the bundle.
-    pub sha256: Digest,
+pub struct Binaries {
+    /// The hash of its compiler.
+    pub compiler: Digest,
+    /// The hash of the bundle with that compiler, the logic and the proven standard library.
+    pub stdlib: Digest,
 }
 
 /// A repository that crates are ported from.
@@ -727,17 +755,9 @@ impl Root {
         check_word(&self.repository)?;
         check_path("the root", &self.crates_dir)?;
         check_word(&self.crates_dir)?;
-        check_word(self.stdlib_repository())?;
-        check_word(&self.rattle.stdlib.release)?;
         check_commit(&self.rattle.commit)?;
         let pins = self.upstream.values().flat_map(|it| it.pins.values());
         pins.map(String::as_str).try_for_each(check_commit)
-    }
-
-    /// The repository on GitHub whose release has the pinned standard library.
-    pub fn stdlib_repository(&self) -> &str {
-        let own = self.rattle.stdlib.repository.as_ref();
-        own.unwrap_or(&self.repository)
     }
 
     /// The commit of a pin such as `moq.wire`.

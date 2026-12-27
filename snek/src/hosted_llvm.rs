@@ -175,7 +175,7 @@ pub(crate) fn host_target() -> Result<Target> {
 
 /// Whether this binary should use the hosted backend for executable-running paths.
 pub(crate) const fn use_hosted() -> bool {
-    !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    !crate::is_native()
 }
 
 /// Checks the tools only on the path that is about to compile native code.

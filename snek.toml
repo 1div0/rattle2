@@ -10,16 +10,22 @@ mir_url = "https://mir.moq.dev"
 # The folders in rattle/ with crates that are proved another way: with programs that others wrote, or with another library.
 skipped = ["corpus", "stdlib32"]
 
-# The Rattle that proves all of them. `just bootstrap` built the compiler from that commit, and others got the same file:
-# https://github.com/anthropics/rattle/issues/13
+# The Rattle that proves all of them, by its commit in https://github.com/kixel-ai/rattle.
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
-compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
 
-# That compiler with its logic and standard library, checked and proven, which `just stdlib` built from the same commit.
-[rattle.stdlib]
-release = "stdlib-3237c149"
-sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
+# For each host, the compiler of that commit, and the bundle of it with its logic and standard library, checked and proven there.
+# `just stdlib` built both bundles. Each `sources.sha256` attests all of these, so every host writes the same one.
+#
+# `just bootstrap` built this compiler, and others got the same file: https://github.com/anthropics/rattle/issues/13
+[rattle.hosts.x86_64-linux]
+compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+stdlib = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
+
+# `mir2llvm` compiled this one from the MIR of the same source (docs/proving.md#the-arm64-bundle). Its bundle also has our tools.
+[rattle.hosts.aarch64-linux]
+compiler = "26943cbedefc84d665db0a9440f908d2c5ba12fa1db990ce7d9839179cf78327"
+stdlib = "65942464a24bdfb82a41ad47abd37f12975e04d738e6b1383d905aec8e779a9d"
 
 # What the crates port, or are compared with, by the commit that each was ported from.
 [upstream.moq]

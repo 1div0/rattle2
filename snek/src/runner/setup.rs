@@ -128,7 +128,8 @@ fn states(pins: &Pins) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn install(pins: &Pins) -> Result<()> {
-    if !crate::can_prove() || std::env::var_os("SNEK_RUNNER").is_some_and(|it| !it.is_empty()) {
+    // Elsewhere the Rust decides.
+    if !crate::is_native() || std::env::var_os("SNEK_RUNNER").is_some_and(|it| !it.is_empty()) {
         return Ok(());
     }
     let store = Store::open(&cache()?, SystemTime::now())?;

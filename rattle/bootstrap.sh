@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bootstrap.sh
 #
-# Builds the compiler of the pinned Rattle from Anthropic's source, which takes hours, holds it to the pinned hash, and puts
+# Builds the compiler of the pinned Rattle from its source, which takes hours, holds it to the pinned hash, and puts
 # both in the cache folder. `snek toolchain` gets the same compiler from our bundle instead.
 set -euo pipefail
 
@@ -17,7 +17,7 @@ trap 'rm -rf "$work"' EXIT
 
 new=$work/new
 git init -q "$new"
-git -C "$new" fetch -q --depth 1 https://github.com/anthropics/rattle "$RATTLE_COMMIT"
+git -C "$new" fetch -q --depth 1 https://github.com/kixel-ai/rattle "$RATTLE_COMMIT"
 git -C "$new" checkout -q FETCH_HEAD
 rm -rf "$new/.git"
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Rename the GitHub repository from `kixel-ai/rattle2` to `kixel-ai/snek` — together with `~/.cache/rattle2` (`~/.cache/snek/rattle`), `~/.cache/rattle2-ci` (`~/.cache/snek/tests`), the `rattle/rattle2_moq_*` / `ffi` `rattle2-moq` crates (`snek-moq` / `snek_moq_*`), and `RATTLE2_*` environment/native identifiers — after Wave 2 (`snek-drop-bwrap-sandbox.md` and `snek-multi-arch-proving.md`) lands and before publishing `snek-v0.2.0`, removing the `kixel-ai/rattle` vs `kixel-ai/rattle2` naming confusion cleanly in one pass so `snek-v0.2.0` and downstream unblocking in `moq-dev/kodecs` and `moq-dev/moq` start on `kixel-ai/snek` from day one.
+Rename the GitHub repository from `kixel-ai/rattle2` to `kixel-ai/snek` — together with `~/.cache/rattle2` (`~/.cache/snek/rattle`), `~/.cache/rattle2-ci` (`~/.cache/snek/tests`), the `rattle/rattle2_moq_*` / `ffi` `rattle2-moq` crates (`snek-moq` / `snek_moq_*`), and `RATTLE2_*` environment/native identifiers — after Wave 2 (done) and before publishing `snek-v0.2.0`, removing the `kixel-ai/rattle` vs `kixel-ai/rattle2` naming confusion cleanly in one pass so `snek-v0.2.0` and downstream unblocking in `moq-dev/kodecs` and `moq-dev/moq` start on `kixel-ai/snek` from day one.
 
 Non-goals: changing the public `https://mir.moq.dev` object-store layout (already content-addressed by SHA-256), editing historical issue/PR/commit URLs or upstream Apache-2.0 attribution notices (`.agents/skills/*/NOTICE`, `Changed by rattle2:` headers in `rattle/fallible_collections/proofs/*.antt`), or migrating unrelated downstream repositories before they adopt `snek-v0.2.0` (GitHub automatically redirects `kixel-ai/rattle2` -> `kixel-ai/snek`).
 
@@ -35,11 +35,7 @@ Implementation steps (after the maintainer completes the GitHub repo rename belo
 
 ## Waiting
 
-- Maintainer (action): once the bwrap-free staged runner and [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md) land (with no conflicting `/quest-yolo` workers mid-flight), rename the GitHub repository via `gh repo rename snek -R kixel-ai/rattle2` (or GitHub Settings) and confirm host remotes/checkouts are ready.
-
-## Required
-
-- [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
+- Maintainer (action): with no conflicting `/quest-yolo` workers mid-flight, rename the GitHub repository via `gh repo rename snek -R kixel-ai/rattle2` (or GitHub Settings) and confirm host remotes/checkouts are ready.
 
 ## Related
 

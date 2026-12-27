@@ -136,9 +136,10 @@ pub enum Mode {
     Foreign,
     /// Link the foreign code of the last one, a program, and prove it, given just the axioms that are committed.
     Linked(Foreign),
-    /// Link the hosted runner's foreign contracts, optionally building its hosted executable.
+    /// Prove a program with foreign code where its image can't be linked: the theorem and the types of each crate under the foreign
+    /// contracts, and no verdict.
     HostedLinked {
-        /// How to compile the runner, if an executable was explicitly requested.
+        /// How to compile it, if an executable was explicitly requested. Only `snek_runner` can be.
         executable: Option<Level>,
     },
     /// Add the last one to its image, which is the result of that link.
@@ -828,13 +829,13 @@ impl Plan {
         if let Some(it) = libraries.iter().find(|it| !it.has("src/lib.rt")) {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
-        if self.hosted
-            && matches!(
-                mode,
-                Mode::Foreign | Mode::Linked(_) | Mode::HostedLinked { .. } | Mode::Joined { .. }
-            )
-            && name != "snek_runner"
-        {
+        let is_refused = match mode {
+            Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. } => true,
+            // Only its process imports have a hosted C runtime.
+            Mode::HostedLinked { executable } => executable.is_some() && name != "snek_runner",
+            _ => false,
+        };
+        if self.hosted && is_refused {
             return Err(Error::Unsupported(
                 "hosted mir2llvm refuses foreign code and native images on this host".to_owned(),
             ));

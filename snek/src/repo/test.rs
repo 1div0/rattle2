@@ -178,8 +178,12 @@ repository = "o/r"
 upstream = {}
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+[rattle.hosts.x86_64-linux]
 compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-stdlib = { release = "stdlib", sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa" }
+stdlib = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
+[rattle.hosts.aarch64-linux]
+compiler = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+stdlib = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 "#;
 
 /// A program and what it uses, in a repository of Git's.
@@ -256,6 +260,10 @@ fn the_sources_are_all_that_the_mir_comes_from() {
     // The programs are those of `snek`, whatever the repository has in their place.
     assert!(!before.contains("rattle/print.sh"));
 
+    let (rest, hosts) = ROOT.split_once("[rattle.hosts.x86_64-linux]").unwrap();
+    let (intel, arm) = hosts.split_once("[rattle.hosts.aarch64-linux]").unwrap();
+    let reordered =
+        format!("{rest}[rattle.hosts.aarch64-linux]{arm}[rattle.hosts.x86_64-linux]{intel}");
     // What the MIR and the answers depend on, and what they don't.
     for (file, text, is_same) in [
         ("rattle/a/proofs/lib/f.antt", "module g", false),
@@ -277,6 +285,25 @@ fn the_sources_are_all_that_the_mir_comes_from() {
         ("rattle/other/src/lib.rt", "fn g() {}", true),
         ("rattle/p/inner/src/lib.rt", "fn g() {}", true),
         ("snek.toml", &ROOT.replace("3237c149", "4237c149"), false),
+        // The binaries of either host, whichever this one is, but not the order that the file has them in.
+        ("snek.toml", &ROOT.replace("f33002fb", "e33002fb"), false),
+        ("snek.toml", &ROOT.replace("ed0eff63", "dd0eff63"), false),
+        (
+            "snek.toml",
+            &ROOT.replace(&"a".repeat(64), &"c".repeat(64)),
+            false,
+        ),
+        (
+            "snek.toml",
+            &ROOT.replace(&"b".repeat(64), &"c".repeat(64)),
+            false,
+        ),
+        (
+            "snek.toml",
+            ROOT.split_once("[rattle.hosts.aarch64").unwrap().0,
+            false,
+        ),
+        ("snek.toml", &reordered, true),
         ("snek.toml", &ROOT.replace("o/r", "o/s"), true),
     ] {
         let path = repo.root.join(file);
@@ -347,12 +374,40 @@ fn a_crate_can_be_named_as_a_part() {
 #[test]
 fn the_shell_gets_the_pins() {
     let root: Root = toml::from_str(ROOT).unwrap();
-    let pins = Repo::pins(&root, Path::new("/home/it's/$HOME")).unwrap();
+    let caches = Path::new("/home/it's/$HOME");
+    let pins = Repo::pins_for(&root, caches, "x86_64", "linux").unwrap();
     let script = format!("{}echo \"$RATTLE_CACHE\"; echo \"$STDLIB\"", pins.shell);
     let said = output(Command::new("bash").args(["-euc", &script])).unwrap();
     let cache = format!("/home/it's/$HOME/rattle2/{}", root.rattle.commit);
     assert_eq!(pins.checkout, Path::new(&cache).join("src"));
     assert_eq!(said, format!("{cache}\n{}\n", pins.stdlib.display()));
+}
+
+#[test]
+fn each_host_gets_its_own_pins() {
+    let root: Root = toml::from_str(ROOT).unwrap();
+    let pins = |root: &Root, arch: &str, os: &str| {
+        let pins = Repo::pins_for(root, Path::new("/cache"), arch, os);
+        pins.map(|it| (it.compiler.to_string(), it.stdlib_hash))
+    };
+    let arm = pins(&root, "aarch64", "linux").unwrap();
+    assert_eq!(arm, ("a".repeat(64), "b".repeat(64)));
+    let intel = pins(&root, "x86_64", "linux").unwrap();
+    assert!(intel.0.starts_with("f33002fb") && intel.1.starts_with("ed0eff63"));
+
+    let mut only_intel = root.clone();
+    only_intel.rattle.hosts.remove(&Host::Arm64Linux);
+    for (root, arch, os) in [
+        (&only_intel, "aarch64", "linux"),
+        (&root, "aarch64", "macos"),
+    ] {
+        let error = pins(root, arch, os).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("no pinned Rattle for {arch}-{os}")),
+            "{error}"
+        );
+        assert!(error.contains("x86_64-linux"), "{error}");
+    }
 }
 
 /// What each `[oracle]` names is here.
@@ -515,9 +570,8 @@ fn another_repository_gets_the_pins_and_the_crates_of_snek() {
     let (root, ours) = (manifest.root(), Repo::find().unwrap().manifest().unwrap());
     let ours = ours.root();
     assert_eq!(root.rattle.commit, ours.rattle.commit);
-    assert_eq!(root.rattle.stdlib.sha256, ours.rattle.stdlib.sha256);
-    // The standard library is in our releases, and the MIR in its own.
-    assert_eq!(root.stdlib_repository(), ours.repository);
+    let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
+    assert_eq!(hosts(root), hosts(ours));
     assert_eq!(root.repository, "o/r");
     assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
 

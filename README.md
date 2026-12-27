@@ -18,7 +18,7 @@ This is an unofficial experiment, not affiliated with Anthropic. Plans are in [q
 ## Quickstart
 
 ```bash
-nix develop --command just ci   # every check, which on x86-64 Linux proves with Rattle what changed
+nix develop --command just ci   # every check, which on x86-64 and ARM64 Linux proves with Rattle what changed
 just toolchain                  # get the pinned Rattle and its proven standard library, then bootstrap the runner
 just check moq_wire             # try the proofs of a crate in seconds, which proves nothing
 just prove moq_wire             # prove a crate and all below it
@@ -27,7 +27,7 @@ just test slab                  # test the Rust of a crate on each target that t
 just docs                       # write the table and the index below from the pages that they link, and check every link
 ```
 
-Only x86-64 Linux runs Rattle. Any other host gets the MIR and tests the rest. [Proving a crate](docs/proving.md) and [the guide](rattle/GUIDE.md) say how to write one, and [Development](docs/development.md#development) has all commands.
+x86-64 and ARM64 Linux run Rattle, [the latter compiled by `mir2llvm`](docs/proving.md#the-arm64-bundle). Any other host gets the MIR and tests the rest. [Proving a crate](docs/proving.md) and [the guide](rattle/GUIDE.md) say how to write one, and [Development](docs/development.md#development) has all commands.
 
 Trusted proof steps run the pinned Rattle compiler in fresh relative staging directories with copied read-only inputs, fixed read-only links to the shared toolchain and a cleared environment. This prevents accidental relative reads and store mutation. It is not an OS mount namespace, so deliberate absolute host reads and network access are outside this boundary. Proofs need neither `bwrap` nor Nix `rattle-root`. [Our scripts](rattle/sandbox.sh) keep networkless `bwrap` for untrusted third-party corpora and a separate Nix environment for builds.
 
@@ -58,7 +58,7 @@ Trusted proof steps run the pinned Rattle compiler in fresh relative staging dir
 | [`boundary`](rattle/boundary), which only exists to test the translators, never panics and always ends, but for the functions that say otherwise by `#[partial]` or `total_if` | **Proven** by Rattle, about its MIR. What it gives is only tested |
 | [`mir2wasmgc`](docs/mir2wasmgc.md#straight-to-webassembly-gc), behind `snek js`, translates MIR to WebAssembly that has the engine collect its garbage | **Tested**, [in detail](docs/mir2wasmgc.md#straight-to-webassembly-gc), against Rattle's interpreter and `mir2rs` |
 | [`collections`](rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
-| `snek` alone proves a crate in [another repository](docs/proving.md#in-another-repository), where none of our scripts are, and an edit of a script that is bundled in it reaches the keys of the proof | **Tested** on x86-64 Linux. The crate there is **proven** by Rattle, about its MIR |
+| `snek` alone proves a crate in [another repository](docs/proving.md#in-another-repository), where none of our scripts are, and an edit of a script that is bundled in it reaches the keys of the proof | **Tested** on x86-64 and ARM64 Linux. The crate there is **proven** by Rattle, about its MIR |
 | [A package for crates.io](docs/proving.md#a-proven-crate-on-cratesio) that `snek rs materialize` fills answers as Rattle's interpreter does, and builds without `snek` | **Tested**, [in detail](docs/proving.md#a-proven-crate-on-cratesio). No proof covers the Rust in it |
 | [TypeScript and Python](docs/rust2.md#other-languages) get the same as Rust does from the codecs, the frame cache, the auth decisions and the media parsers | **Tested**, [in detail](docs/rust2.md#other-languages) |
 | [`h264_transform`](docs/simd.md#kernels-on-vectors), H.264's 4x4 SATD, transform and quantization with `Simd`, gives what the matrices say, and so does the same without vectors | **Proven** by Rattle, about its MIR, [in detail](docs/simd.md#kernels-on-vectors) |

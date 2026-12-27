@@ -4,7 +4,7 @@
 
 Less than we expected. Proving `sum` and compiling our Rattle tools both worked on the first try, and MIR maps to Rust almost line by line. What it cost:
 
-- **The toolchain.** Anthropic publishes no compiler, and building it took 2 hours and 10 minutes on 24 cores. [Others got the same file](https://github.com/anthropics/rattle/issues/13), byte for byte. Each user then has to prove the standard library too. We did both once, and `just toolchain` downloads the result.
+- **The toolchain.** Anthropic publishes no compiler, and building it took 2 hours and 10 minutes on 24 cores. [Others got the same file](https://github.com/anthropics/rattle/issues/13), byte for byte. Each user then has to prove the standard library too. We did both once, and `just toolchain` downloads the result. For ARM64 Linux, [`mir2llvm` compiled it](proving.md#the-arm64-bundle).
 - **The sandbox.** `snek` runs the pinned trusted compiler directly in a fresh Rust-staged directory with read-only inputs and a cleared environment. This catches accidental relative dependencies and prevents store mutation. It is not an OS mount namespace. `rattle/sandbox.sh` keeps `bwrap` for untrusted corpora and FHS builds.
 - **Generics.** Even `bytes.len()` is a call to a generic function, so the translator has to make an instance for each type, and work out which `impl` it uses.
 - **The boundary.** Most of what a proof takes for granted isn't in the MIR, so `mirtext` takes it from what the compiler resolved, and only what that leaves out, such as a parameter's name, from the source.
@@ -12,7 +12,7 @@ Less than we expected. Proving `sum` and compiling our Rattle tools both worked 
 ## Development
 
 ```bash
-nix develop --command just ci   # every check, which on x86-64 Linux proves with Rattle what changed
+nix develop --command just ci   # every check, which on x86-64 and ARM64 Linux proves with Rattle what changed
 just toolchain                  # get the pinned Rattle and its proven standard library, then bootstrap the runner
 just wait                       # prove rattle/wait, and run it
 just hls                        # prove rattle/hls, and run it
@@ -65,7 +65,7 @@ just mir2wasm-bench             # compare it with mir2rs, rustc and LLVM
 just llvm                       # compare the objects of mir2llvm with Rattle's interpreter
 nix develop .#tv --command cargo run -p mir2llvm-tv # check each function that mir2llvm writes against its MIR, with Z3 and Bitwuzla
 just c c_abi_models             # make a shared and a static library that C calls, of proven MIR and with no Rust. `--target all` makes it for each platform, and `--debug` writes what debuggers need
-just lines c_abi_models         # write where each statement of its MIR is in the source, for `--debug`. Only on x86-64 Linux
+just lines c_abi_models         # write where each statement of its MIR is in the source, for `--debug`. Only on Linux
 just platforms                  # run C programs with it on each platform that this host has
 just android                    # run them on Android in the SDK's emulator, a download of some GB
 just c cpython_models           # do that for a library that CPython loads

@@ -2,9 +2,9 @@
 
 ## Goal
 
-Publish attested `snek-v0.2.0` archives from `main` via [`.github/workflows/release.yml`](/.github/workflows/release.yml) (whose release notes are updated by [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md)) for `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, and `x86_64-windows`, immediately unblocking downstream Rattle rewrites on `azure-arm` in [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) and [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) in parallel.
+Publish attested `snek-v0.2.0` archives from `main` via [`.github/workflows/release.yml`](/.github/workflows/release.yml) (whose release notes already say that both Linux platforms prove) for `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, and `x86_64-windows`, immediately unblocking downstream Rattle rewrites on `azure-arm` in [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) and [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) in parallel.
 
-Non-goals: editing `.github/workflows/release.yml` (already completed in [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md)), expanding the release matrix to `x86_64-darwin` or `aarch64-windows`, macOS proving (ships in [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)), or publishing standalone non-`snek` releases on `kixel-ai/rattle` (tracked in [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8)).
+Non-goals: editing `.github/workflows/release.yml` (done in [#561](https://github.com/kixel-ai/rattle2/pull/561)), expanding the release matrix to `x86_64-darwin` or `aarch64-windows`, macOS proving (ships in [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)), or publishing standalone non-`snek` releases on `kixel-ai/rattle` (tracked in [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8)).
 
 ## Plan
 
@@ -12,7 +12,7 @@ Decided 2026-12-26 (maintainer, `/quest-plan`):
 - ✅ Keep the existing 4-target `snek` release matrix (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`) and cut `snek-v0.2.0` once bwrap-free + `aarch64-linux` proving lands (rejected: adding `x86_64-darwin` or `aarch64-windows`).
 - ✅ Unblock `moq-dev/moq` Rattle setup ([`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480)) in parallel with `moq-dev/kodecs#642` / [`#679`](https://github.com/moq-dev/kodecs/issues/679) as soon as `snek-v0.2.0` ships (rejected: keeping `moq` waiting sequentially on `kodecs#539`).
 
-Steps once the bwrap-free staged runner, [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md), and [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) are merged on `main`:
+Steps once [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) is merged on `main`:
 
 - Trigger `gh workflow run release.yml --ref main -f version=0.2.0` and wait for all four build jobs (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`, each verified by `snek/tests/standalone.sh`) and the `publish` job to succeed.
 - Verify `gh release view snek-v0.2.0` lists all four `snek-<platform>.tar.gz` archives + `SHA256SUMS`, verify `gh attestation verify` passes, and verify the pre-compiled `aarch64-linux` and `x86_64-linux` `stdlib-<sha>.tar.zst` bundles fetch cleanly from `https://mir.moq.dev`.
@@ -20,11 +20,10 @@ Steps once the bwrap-free staged runner, [`/quest/m19/snek-multi-arch-proving.md
 
 ## Waiting
 
-- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after the bwrap-free staged runner, [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md), and [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) land on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
+- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) lands on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
 
 ## Required
 
-- [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
 - [Rename `kixel-ai/rattle2` to `kixel-ai/snek` before `release-snek-v0-2-0`](/quest/m19/rename-rattle2-to-snek.md)
 
 ## Related
