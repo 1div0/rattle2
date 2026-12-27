@@ -167,7 +167,7 @@ grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
 run rs translator-digest
 binary=$(sed -n 2p "$work/log")
 planted() {
-    python3 -I - "$binary" "$1" "$2" <<'PYTHON'
+	python3 -I - "$binary" "$1" "$2" <<'PYTHON'
 import os, re, secrets, sys
 program, out, marker = sys.argv[1:]
 old = open(program, "rb").read()

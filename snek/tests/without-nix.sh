@@ -4,7 +4,7 @@
 # Exercise the actual proof commands without bwrap or Nix.
 unset SNEK_RATTLE_ROOT
 if command -v bwrap >/dev/null || command -v nix >/dev/null; then
-    PATH=$(python3 -I - "$work" <<'PYTHON'
+	PATH=$(python3 -I - "$work" <<'PYTHON'
 import os, pathlib, sys
 paths = []
 for index, folder in enumerate(os.get_exec_path()):
@@ -22,4 +22,6 @@ PYTHON
 	)
 	export PATH
 fi
-if command -v bwrap >/dev/null || command -v nix >/dev/null; then echo "unexpected proof dependency on PATH" >&2; exit 1; fi
+if command -v bwrap >/dev/null || command -v nix >/dev/null; then
+	echo "unexpected proof dependency on PATH" >&2; exit 1
+fi
