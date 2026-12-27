@@ -224,7 +224,8 @@ impl Endpoint {
         it.session.is_quiet()
     }
 
-    /// The peer's redirect URI and timeout from its first GOAWAY. The timeout is in milliseconds, with zero meaning no deadline.
+    /// The peer's first session GOAWAY. An empty redirect URI means the same destination.
+    /// The timeout is in milliseconds, with zero meaning no deadline.
     pub fn goaway(&self) -> Option<(&str, u64)> {
         self.it()?.session.goaway()
     }
@@ -244,7 +245,7 @@ impl Endpoint {
     }
 
     /// Subscribes to a track from `start` to before `end`, and puts its groups in `track`, which takes no more once that is
-    /// over. `None` if it can't be asked for.
+    /// over. `None` if it can't be asked for, permanently once [`Endpoint::goaway`] reports a GOAWAY.
     pub fn subscribe(&mut self, broadcast: &str, name: &str, start: Start, end: Option<u64>, priority: i8, track: Track) -> Option<Stream> {
         let start = match start {
             Start::Oldest => From::Oldest,

@@ -590,8 +590,9 @@ fn a_connection_has_rules() {
         (&[&setup[..]][..], false, None),
         (&[&setup[..], &setup[..]], false, Some("0x3")),
         (&[&setup[..]], true, Some("0x3")),
-        // Only a client says a path.
+        // Only a client says a path or an authority.
         (&[&[0xaf, 0, 4, 1, 2, b'/', b'a']], false, Some("0x8")),
+        (&[&[0xaf, 0, 3, 5, 1, b'a']], false, Some("0x19")),
         // A GOAWAY, and then something else.
         (&[&[0xaf, 0, 0, 0x10, 2, 0, 0]], false, None),
         (&[&[0xaf, 0, 0, 0x03, 0]], false, Some("0x3")),
@@ -614,19 +615,26 @@ fn a_connection_has_rules() {
 
 #[test]
 fn a_goaway_is_visible_and_stops_new_requests() {
-    let mut it = Alone::new(endpoint(true));
+    let (mut it, asked) = Alone::subscriber();
     let uri = b"https://b/x";
     let mut goaway = vec![0xaf, 0, 0, 0x10, (uri.len() + 3) as u8, uri.len() as u8];
     goaway.extend_from_slice(uri);
     goaway.extend_from_slice(&[0x81, 0xf4]);
-    it.open(false, &goaway);
+    let setup = it.open(false, &goaway).0;
+    it.tell(setup, &[0x10, 2, 0, 0]);
     assert_eq!(it.end.goaway(), Some(("https://b/x", 500)));
-    assert!(it.has("goaway"), "{:?}", it.log);
+    assert_eq!(it.log.iter().filter(|it| *it == "goaway").count(), 1);
+    let sink = it.end.open_track().unwrap();
     assert!(
         it.end
-            .subscribe("a", "v", Start::Oldest, None, 0, it.track)
+            .subscribe("a", "v", Start::Oldest, None, 0, sink)
             .is_none()
     );
+    // An answer on another stream can follow GOAWAY.
+    it.tell(asked, &accepts(7));
+    it.tell(asked, &done(0));
+    assert!(it.has("complete 1"), "{:?}", it.log);
+    assert_eq!(it.closed(), None);
 
     let mut server = Alone::new(endpoint(false));
     server.open(false, &goaway);
@@ -636,6 +644,27 @@ fn a_goaway_is_visible_and_stops_new_requests() {
         "clients cannot redirect: {:?}",
         server.log
     );
+}
+
+#[test]
+fn a_request_goaway_does_not_drain_the_session() {
+    let goaway = [0x10, 2, 0, 0];
+    let (mut subscriber, asked) = Alone::subscriber();
+    subscriber.tell(asked, &accepts(7));
+    subscriber.tell(asked, &goaway);
+    subscriber.tell(asked, &done(0));
+    assert!(subscriber.has("complete 1"));
+
+    let mut publisher = Alone::publisher(1);
+    let stream = publisher.open(true, &asks(0, &[0])).0;
+    publisher.tell(stream, &goaway);
+    publisher.tell(stream, &changes(2, &[1, 0x11, 1]));
+    assert!(publisher.said[&stream.serial()].ends_with(&[7, 1, 0]));
+    for it in [&subscriber, &publisher] {
+        assert_eq!(it.end.goaway(), None);
+        assert!(!it.has("goaway"));
+        assert_eq!(it.closed(), None);
+    }
 }
 
 /// The groups that a publisher sent, by the bytes of its streams.
@@ -726,34 +755,17 @@ fn a_publisher_hears_updates() {
 /// Peer request IDs belong to streams, so a reordered pair is valid while a live duplicate is not.
 #[test]
 fn peer_request_ids_are_stream_owned() {
-    let mut it = Alone::new(Endpoint::with_limits(
-        1 << 16,
-        64,
-        256,
-        false,
-        Limits {
-            streams: 256,
-            groups: 1,
-        },
-    ));
-    assert!(it.end.publish("a", "v", it.track));
-    let first = it.open(true, &asks(2, &[0])).0;
+    let mut it = Alone::publisher(0);
+    let first = it.open(true, &asks(4, &[0])).0;
     let second = it.open(true, &asks(0, &[0])).0;
+    it.tell(second, &changes(2, &[0]));
     assert_eq!(it.closed(), None, "out-of-order IDs are admitted");
     assert!(it.said.contains_key(&first.serial()));
-    assert!(it.said.contains_key(&second.serial()));
+    assert!(it.said[&second.serial()].ends_with(&[7, 1, 0]));
+    it.tell(second, &changes(4, &[0]));
+    assert_eq!(it.closed(), Some("0x4"), "another stream owns 4");
 
-    let mut duplicate = Alone::new(Endpoint::with_limits(
-        1 << 16,
-        64,
-        256,
-        false,
-        Limits {
-            streams: 256,
-            groups: 1,
-        },
-    ));
-    assert!(duplicate.end.publish("a", "v", duplicate.track));
+    let mut duplicate = Alone::publisher(0);
     duplicate.open(true, &asks(0, &[0]));
     duplicate.open(true, &asks(0, &[0]));
     assert_eq!(
@@ -766,12 +778,37 @@ fn peer_request_ids_are_stream_owned() {
 /// REQUEST_UPDATE must use a fresh, higher ID with the peer's parity.
 #[test]
 fn peer_request_updates_require_fresh_ids() {
-    let mut it = Alone::publisher(1);
-    let stream = it.open(true, &asks(0, &[0])).0;
-    it.tell(stream, &changes(2, &[1, 0x11, 1]));
+    for invalid in [2, 4, 5] {
+        let mut it = Alone::publisher(1);
+        let stream = it.open(true, &asks(0, &[0])).0;
+        it.tell(stream, &changes(4, &[1, 0x11, 1]));
+        assert_eq!(it.closed(), None);
+        it.tell(stream, &changes(invalid, &[1, 0x11, 0]));
+        assert_eq!(it.closed(), Some("0x4"), "request {invalid}");
+    }
+}
+
+#[test]
+fn retiring_a_peer_stream_releases_its_request_slot() {
+    let limits = Limits {
+        streams: 12,
+        groups: 1,
+    };
+    let mut it = Alone::new(Endpoint::with_limits(1 << 16, 64, 256, false, limits));
+    assert!(it.end.publish("a", "v", it.track));
+    // Three of the twelve streams are for peer requests. Retire one while the other two keep their IDs.
+    let [first, _, _] = [0, 2, 4].map(|request| it.open(true, &asks(request, &[0])).0);
+    assert!(it.end.accept(true).is_none());
+    // FIN ends updates only. The publisher can keep serving until its half is stopped as well.
+    it.end.fin(first);
+    it.turn();
+    assert!(it.end.accept(true).is_none());
+    it.end.stopped(first, 1);
+    it.turn();
+    let next = it.open(true, &asks(6, &[0])).0;
     assert_eq!(it.closed(), None);
-    it.tell(stream, &changes(2, &[1, 0x11, 1]));
-    assert_eq!(it.closed(), Some("0x4"));
+    assert_eq!(it.said[&next.serial()][0], 4, "SUBSCRIBE_OK");
+    assert!(it.end.accept(true).is_none());
 }
 
 /// A track may leave out any number of groups, and a subscriber may pause as often as it likes.
@@ -863,9 +900,16 @@ type Asked<'a> = (&'a [u8], Result<Vec<u8>, &'a str>);
 #[test]
 fn a_publisher_checks_its_subscriber() {
     let refused = |code: u8| vec![5, 3, code, 0, 0];
-    let cases: [Asked; 9] = [
+    let cases: [Asked; 10] = [
         // The number of a request is one of the peer's: even, as it opened the connection.
         (&asks(1, &[0]), Err("0x4")),
+        // A nine-byte varint can carry 2^62, which has the right parity but is just out of range.
+        (
+            &[
+                3, 15, 0xff, 0x40, 0, 0, 0, 0, 0, 0, 0, 1, 1, b'a', 1, b'v', 0,
+            ],
+            Err("0x4"),
+        ),
         (&changes(2, &[0]), Err("0x3")),
         // An object filter, which would let through what it excludes.
         (&asks(0, &[1, 0x25, 1, 0]), Ok(refused(0x36))),

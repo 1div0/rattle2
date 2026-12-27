@@ -94,7 +94,7 @@ pub struct Session {
     /// The redirect URI and timeout from the peer's first GOAWAY. A zero timeout has no deadline.
     pub(crate) peer_goaway_uri: String,
     pub(crate) peer_goaway_timeout: u64,
-    /// Whether the application has been told about the peer's GOAWAY.
+    /// Whether the application still needs to hear about the peer's GOAWAY.
     pub(crate) tell_goaway: bool,
     /// Our subscriptions by their requests' numbers.
     subscriptions: BTreeMap<u64, Id>,
@@ -107,11 +107,6 @@ pub struct Session {
     closing: Option<SessionError>,
     pub(crate) is_closed: bool,
     ghost few: { length offers ≤ types.session-OFFERS_MAX },
-}
-
-/// What our SETUP says.
-fn options() -> Option<Vec<u8>> {
-    ietf_setup::setup::options()
 }
 
 impl Session {
@@ -140,7 +135,7 @@ impl Session {
             closing: None,
             is_closed: false,
         };
-        let hello = match options() {
+        let hello = match ietf_setup::setup::options() {
             Some(options) => Hello::new(options.as_slice()),
             None => Err(Pipe::new()),
         };

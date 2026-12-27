@@ -30,4 +30,3 @@ pub fn route(is_client: bool, has_path: bool, has_authority: bool) -> Result<(),
         Ok(())
     }
 }
-

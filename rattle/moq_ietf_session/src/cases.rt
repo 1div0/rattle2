@@ -2,11 +2,11 @@
 //! something is wrong, and that says what.
 
 use crate::edge::{Endpoint, Event, Group, Limits, Reader, Start, Step, Stream, Track};
-use ietf_requests::Ids;
+use ietf_requests::{Ids, REQUESTS_END};
 use session_checks::pair::{End, Event as Happened, Pair, write};
 use session_checks::script::{self, Script, Talk, fold, groups, limits};
 
-/// It says nothing that another session doesn't.
+/// The only session-specific event is GOAWAY. Its payload stays on the endpoint until `heed` reads it.
 impl End<()> for Endpoint {
     fn happened(&mut self) -> Happened<()> {
         match self.next() {
@@ -182,13 +182,12 @@ pub fn peer_cases(bytes: &[u8]) -> u64 {
 pub fn request_cases(bytes: &[u8]) -> u64 {
     let is_client = bytes.len() % 2 == 0;
     let mut ids = Ids::new(is_client);
-    let Some(first) = ids.peek() else { return 0 };
-    if !ids.owns(first) || !ids.advance() {
+    let first = if is_client { 0 } else { 1 };
+    if ids.peek() != Some(first) || !ids.advance() || ids.peek() != Some(first + 2) {
         return 0;
     }
     let mut last = Ids::last(is_client);
-    let Some(final_id) = last.peek() else { return 0 };
-    if !last.owns(final_id) || !last.advance() || last.peek().is_some() || final_id >= (1 << 62) {
+    if last.peek() != Some(REQUESTS_END - 2 + first) || !last.advance() || last.peek().is_some() || last.advance() {
         return 0;
     }
     100

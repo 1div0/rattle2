@@ -402,6 +402,15 @@ impl Session {
             Err(error) => return wrong(error),
         };
         let start = r.position();
+        // As in moq-net, skip a request migration in either direction. Only the SETUP stream drains the session.
+        if kind == GoAway::ID && matches!(stream.role, Role::Publication(_) | Role::Subscription(_)) {
+            let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
+            if let Err(error) = read {
+                return wrong(error);
+            }
+            stream.inbox.skip(r.position());
+            return Ok(Heard::More);
+        }
         match &stream.role {
             Role::Setup(_) => self.hear_goaway(id, kind, start),
             Role::Asked(_) => self.hear_request(engine, id, kind, start),
@@ -470,12 +479,12 @@ impl Session {
         Ok(Heard::More)
     }
 
-    /// Claims a peer request ID for this stream, rejecting reuse while either stream is active.
+    /// Only the current ID of each live peer stream is reserved. Streams can arrive out of order.
     fn claim_peer(&mut self, request: u64, id: Id) -> Result<(), SessionError> {
         if !is_peer(request, self.is_client) {
             return Err(code::INVALID_REQUEST_ID);
         }
-        for (_, owned) in self.peer_requests.iter() {
+        'owners: for (_, owned) in self.peer_requests.iter() {
             if *owned == request {
                 return Err(code::INVALID_REQUEST_ID);
             }
@@ -487,8 +496,7 @@ impl Session {
         Ok(())
     }
 
-    /// Claims the next request ID for this stream. IDs may be interleaved across streams, but
-    /// each stream's request sequence is strictly increasing and no live stream shares an ID.
+    /// Replace this stream's current ID with a higher one that no other stream currently owns.
     fn claim_update(&mut self, request: u64, id: Id) -> Result<(), SessionError> {
         if !is_peer(request, self.is_client) {
             return Err(code::INVALID_REQUEST_ID);
@@ -499,8 +507,8 @@ impl Session {
         if request <= previous {
             return Err(code::INVALID_REQUEST_ID);
         }
-        for (stream, owned) in self.peer_requests.iter() {
-            if *stream != id.serial() && *owned == request {
+        'owners: for (_, owned) in self.peer_requests.iter() {
+            if *owned == request {
                 return Err(code::INVALID_REQUEST_ID);
             }
         }
@@ -518,7 +526,7 @@ impl Session {
             }
             _ => return Err(SessionError::ProtocolViolation),
         }
-        let (count, request, track_namespace, track_name, filter, priority, has_fill, is_paused, has_ranges) = {
+        let (count, request, track, filter, priority, has_fill, is_paused, has_ranges) = {
             let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
             let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
             let read: Result<Subscribe<'_>, DecodeError> = decode(&mut r, VERSION);
@@ -530,8 +538,7 @@ impl Session {
             (
                 count,
                 msg.request_id.0,
-                msg.track_namespace.clone(),
-                String::from(msg.track_name),
+                self.find(&msg.track_namespace, msg.track_name),
                 msg.filter,
                 msg.subscriber_priority,
                 msg.fill.is_some(),
@@ -540,7 +547,6 @@ impl Session {
             )
         };
         self.claim_peer(request, id)?;
-        let track = self.find(&track_namespace, track_name.as_str());
         let Some(track) = track else {
             self.refuse(id, moq_ietf::error::to_code(&Error::Stream(StreamError::NotFound), Asks::Subscribe));
             return Ok(Heard::Enough);
@@ -594,18 +600,6 @@ impl Session {
     }
 
     fn hear_update(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
-        if kind == GoAway::ID {
-            let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
-            let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
-            let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
-            let count = r.position();
-            if let Err(error) = read {
-                return wrong(error);
-            }
-            let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
-            stream.inbox.skip(start.saturating_add(count));
-            return Ok(Heard::More);
-        }
         if kind != SubscribeUpdate::ID {
             return Err(SessionError::ProtocolViolation);
         }
@@ -640,16 +634,6 @@ impl Session {
     fn hear_answer(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
         let until = self.grace();
         let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
-        if kind == GoAway::ID {
-            let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
-            let read: Result<GoAway<'_>, DecodeError> = decode(&mut r, VERSION);
-            let count = r.position();
-            if let Err(error) = read {
-                return wrong(error);
-            }
-            stream.inbox.skip(start.saturating_add(count));
-            return Ok(Heard::More);
-        }
         let Role::Subscription(it) = &mut stream.role else { return Ok(Heard::Enough) };
         if it.is_done() {
             // Nothing follows that.

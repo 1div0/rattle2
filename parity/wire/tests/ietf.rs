@@ -203,7 +203,7 @@ fn goaway_is_visible_over_the_wire() {
 fn bounded_stream_and_request_ids_interoperate_both_ways() {
     for is_client in [true, false] {
         run(async {
-            let (origin, _route, track) = published();
+            let (origin, _route, mut track) = published();
             write_small(&track, 0);
             let endpoint = Endpoint::with_limits(
                 1 << 16,
@@ -220,31 +220,31 @@ fn bounded_stream_and_request_ids_interoperate_both_ways() {
                 ..common::Theirs::default()
             };
             let (_session, mut driver) = link(theirs, is_client, 256, endpoint).await;
-            for key in 1..=3 {
-                let sink = driver.endpoint.open_track().unwrap();
-                let mut reader = Ours::new(&mut driver.endpoint, sink);
-                reader.wanted = small;
-                let start = if key == 1 {
-                    Start::Oldest
-                } else {
-                    Start::At(key - 1)
-                };
-                let stream = driver
-                    .endpoint
-                    .subscribe("a/b", "video", start, None, 0, sink)
-                    .unwrap();
-                until(&mut driver, |it| {
-                    (reader.read(&mut it.endpoint) == [key - 1]).then_some(())
-                })
-                .await;
-                assert!(driver.endpoint.update(stream, key as i8, Some(key + 1)));
-                write_small(&track, key);
-                until(&mut driver, |it| {
-                    reader.read(&mut it.endpoint).contains(&key).then_some(())
-                })
-                .await;
+            let sink = driver.endpoint.open_track().unwrap();
+            let mut reader = Ours::new(&mut driver.endpoint, sink);
+            reader.wanted = small;
+            let stream = driver
+                .endpoint
+                .subscribe("a/b", "video", Start::Oldest, None, 0, sink)
+                .unwrap();
+            until(&mut driver, |it| {
+                (reader.read(&mut it.endpoint) == [0]).then_some(())
+            })
+            .await;
+            // Observe SUBSCRIBE and each REQUEST_UPDATE at the publisher before changing the wish again.
+            for priority in 0..=3 {
+                if priority != 0 {
+                    assert!(driver.endpoint.update(stream, priority, None));
+                }
+                let demand = during(&mut driver, track.subscription_changed())
+                    .await
+                    .unwrap()
+                    .expect("the publisher still has the subscription");
+                assert_eq!(demand.ranges[0].priority, priority);
             }
-            assert_eq!(driver.closed, None);
+            let _finished = track.finish().unwrap();
+            let outcome = until(&mut driver, |it| it.outcome.take()).await;
+            assert_eq!((outcome, driver.closed), (Outcome::Complete, None));
         });
     }
 }
