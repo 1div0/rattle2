@@ -166,7 +166,7 @@ pub enum Edit {
     /// They are the same.
     Same,
     Change(SubscribeUpdate),
-    /// All that is wanted came, or was given up.
+    /// All that is wanted came, or was given up. An update can't say so, and the peer still has its ranges: end the subscription.
     Nothing,
 }
 

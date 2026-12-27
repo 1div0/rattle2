@@ -283,8 +283,8 @@ impl Engine {
         let Some(it) = self.tracks.get_mut(track) else { return };
         if !it.line.is_open() {
             // One more, as `reopen` has it.
-            let patience = it.demand.patience().map(|it| it.saturating_add(1));
-            it.line.settle(patience, &mut self.woken);
+            let (patience, until) = it.demand.patience();
+            it.line.settle(patience.saturating_add(1), until, &mut self.woken);
         }
     }
 

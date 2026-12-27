@@ -321,6 +321,11 @@ fn is_over_without_what_is_too_old(engine: &mut Engine, track: Id, checks: &mut 
     // It waits for these, however late they are.
     ask(engine, other, Range { end: Some(2), ..live(None, Some(3)) });
     checks.that(engine.is_over(track) == Some(false));
+    // But nothing after its end.
+    ask(engine, other, Range { end: Some(0), ..live(None, Some(3)) });
+    checks.that(engine.is_over(track) == Some(true));
+    ask(engine, other, Range { end: Some(1), ..ALL });
+    checks.that(engine.is_over(track) == Some(false));
     engine.close_reader(other);
     checks.that(engine.is_over(track) == Some(true));
 }

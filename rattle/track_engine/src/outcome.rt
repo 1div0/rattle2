@@ -79,7 +79,8 @@ impl Engine {
         self.tracks.get(track)?.holes.after(count)
     }
 
-    /// Whether no more groups come, also no late ones that a reader's range waits for. `None` if the track is gone.
+    /// Whether no more groups come, also no late ones. Those that the source gave up for as long as every range waits don't count,
+    /// but others do even if no range has them: only the source knows that it doesn't bring them. `None` if the track is gone.
     #[inline]
     #[total]
     pub fn is_over(&self, track: Id) -> Option<bool> {

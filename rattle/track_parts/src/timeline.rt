@@ -255,15 +255,14 @@ impl Timeline {
         self.tail.wake(woken);
     }
 
-    /// Whether a late group is worth waiting for, if nobody waits for longer than `patience`, or somebody always does if that is
-    /// `None`.
+    /// Whether a late group is worth waiting for, if nobody waits for longer than `patience`, but for those before `until`.
     #[total]
-    fn is_awaited(&self, patience: Option<u64>) -> bool {
+    fn is_awaited(&self, patience: u64, until: u64) -> bool {
         let mut at = 0;
         'gaps: while at < self.gaps.len() {
-            let is_stale = match (self.gaps.get(at), patience) {
-                (Some(gap), Some(patience)) => gap.stale().is_some_and(|age| patience <= age),
-                _ => false,
+            let is_stale = match self.gaps.get(at) {
+                Some(gap) => until <= gap.first() && gap.stale().is_some_and(|age| patience <= age),
+                None => false,
             };
             if !is_stale {
                 return true;
@@ -273,16 +272,16 @@ impl Timeline {
         false
     }
 
-    /// A track that ended is over once nothing is late, or only what was given up for all who wait no longer than `patience`. It
-    /// isn't before. To call after its gaps or that changed.
+    /// A track that ended is over once nothing is late, or only what was given up for all who wait no longer than `patience`, and
+    /// isn't before `until`. To call after its gaps or those two changed.
     #[total]
-    pub fn settle(&mut self, patience: Option<u64>, woken: &mut Vec<u64>)
+    pub fn settle(&mut self, patience: u64, until: u64, woken: &mut Vec<u64>)
         ensures { (self.new.groups ≡ self.old.groups) × (self.new.gaps ≡ self.old.gaps) }
     {
         if !self.ends {
             return;
         }
-        if self.is_awaited(patience) {
+        if self.is_awaited(patience, until) {
             self.tail.reopen();
         } else if self.tail.is_open() {
             self.tail.finish(woken);
