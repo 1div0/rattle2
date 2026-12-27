@@ -55,6 +55,7 @@ fn stops_inside(frames: &[(Vec<u8>, usize)]) -> bool {
 /// What became of the groups.
 #[derive(Default)]
 struct Seen {
+    groups: u64,
     /// Have a frame that both refuse.
     refused: u64,
     /// Have one that stops inside a block, which only ours refuses.
@@ -64,16 +65,22 @@ struct Seen {
 /// On this many groups.
 pub fn fuzz(count: u64) {
     let threads = 8;
-    let (refused, inside) = std::thread::scope(|scope| {
+    let (refused, inside, observed) = std::thread::scope(|scope| {
         let running: Vec<_> = (0..threads)
-            .map(|seed| scope.spawn(move || explore(count / threads, seed)))
+            .map(|part| {
+                let count = count / threads + u64::from(part < count % threads);
+                scope.spawn(move || explore(count, part))
+            })
             .collect();
         (running.into_iter())
             .map(|it| it.join().expect("the same"))
-            .fold((0, 0), |sum, it| (sum.0 + it.refused, sum.1 + it.inside))
+            .fold((0, 0, 0), |sum, it| {
+                (sum.0 + it.refused, sum.1 + it.inside, sum.2 + it.groups)
+            })
     });
+    assert_eq!(observed, count, "flate: observed group count");
     println!(
-        "flate: the same answers to {count} groups, of which {refused} have a frame that is refused, but for {inside} \
+        "flate: the same answers to {observed} groups, of which {refused} have a frame that is refused, but for {inside} \
          that stop inside a block"
     );
 }
@@ -114,6 +121,7 @@ fn explore(count: u64, seed: u64) -> Seen {
             }
             answers(&mut decoder, &group, &mut seen);
         }
+        seen.groups += 1;
     }
     seen
 }
