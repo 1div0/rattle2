@@ -30,6 +30,8 @@ pub enum Caller {
     Python,
     /// Node and React Native, whose addon does too.
     JavaScript,
+    /// Kotlin and Java through the JVM native interface.
+    Kotlin,
 }
 
 /// What a crate's `snek.toml` says of its bindings. `snek` has the rest of it, and refuses a key that it doesn't know.
@@ -42,6 +44,8 @@ struct Manifest {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct Ffi {
+    /// Reader poll and wake queue, as paths from the crate root.
+    pub poll: Option<[String; 2]>,
     #[serde(default)]
     refused: Vec<String>,
     #[serde(default)]
@@ -101,7 +105,21 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             }
         }
         sources.parts = all.parts;
-        api.of_rattle(caller != Caller::Python);
+        sources.poll = all.poll;
+        api.of_rattle(matches!(caller, Caller::C | Caller::JavaScript));
+        // Kotlin data classes provide their own hashCode. Never request a synthetic Rust hash from JNI.
+        if caller == Caller::Kotlin {
+            let methods = api
+                .records
+                .iter_mut()
+                .filter(|it| it.opaque.is_none())
+                .map(|it| &mut it.methods)
+                .chain(api.enums.iter_mut().map(|it| &mut it.methods))
+                .chain(api.objects.iter_mut().map(|it| &mut it.methods));
+            for all in methods {
+                all.retain(|it| it.access != crate::ir::Access::Hash);
+            }
+        }
         Ok(Library {
             name: source.name.clone(),
             api,

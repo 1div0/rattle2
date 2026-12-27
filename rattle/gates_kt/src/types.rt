@@ -1,0 +1,60 @@
+// Written by `snek ffi`. Do not edit.
+
+use ffi_runtime::call::Text;
+use ffi_runtime::cross::{Borrow, Loan, Near};
+use ffi_runtime::exclusive::Exclusive;
+use ffi_runtime::handle::Handle;
+use std::mem::MaybeUninit;
+
+/// C has no number of 128 bits.
+#[repr(C)]
+#[derive(Clone, Copy, Drop)]
+pub struct snek_u128 {
+    pub lo: u64,
+    pub hi: u64,
+}
+
+#[inline]
+pub(crate) fn lower_u128(it: u128) -> snek_u128 {
+    snek_u128 { lo: (it & 0xffff_ffff_ffff_ffff) as u64, hi: (it >> 64) as u64 }
+}
+
+#[inline]
+pub(crate) fn lift_u128(it: snek_u128) -> u128 {
+    (it.hi as u128) << 64 | it.lo as u128
+}
+
+#[inline]
+pub(crate) fn lower_i128(it: i128) -> snek_u128 {
+    lower_u128(it.cast_unsigned())
+}
+
+#[inline]
+pub(crate) fn lift_i128(it: snek_u128) -> i128 {
+    lift_u128(it).cast_signed()
+}
+
+pub struct gates_waits_Count {
+    pub(crate) handle: Handle<Exclusive<waits::gate::Count>>,
+}
+
+pub struct gates_waits_Count_ref {
+    pub(crate) lent: Near<Exclusive<waits::gate::Count>>,
+}
+
+pub struct gates_waits_Gate {
+    pub(crate) handle: Handle<waits::gate::Gate>,
+}
+
+pub struct gates_waits_Gate_ref {
+    pub(crate) lent: Near<waits::gate::Gate>,
+}
+
+pub struct gates_waits_Guest {
+    pub(crate) handle: Handle<waits::gate::Guest>,
+}
+
+pub struct gates_waits_Guest_ref {
+    pub(crate) lent: Near<waits::gate::Guest>,
+}
+

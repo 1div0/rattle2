@@ -53,6 +53,7 @@ pub fn foreign(folder: &Path) -> Result<Foreign, String> {
     let node = c.get("node").map(|it| it.clone().try_into::<Addon>());
     Ok(Foreign {
         binding: Binding {
+            jni: c.get("jni").and_then(toml::Value::as_bool).unwrap_or(false),
             exports: names("exports"),
             imports: names("imports"),
             opaque: list("opaque").into_iter().collect(),

@@ -79,6 +79,7 @@ fn shapes_that_one_caller_does_not_get() {
             match caller {
                 Caller::C => snek_ffi::crossing(&library, &names),
                 Caller::Python => python::crossing(&library, &names),
+                Caller::Kotlin => snek_ffi::kotlin::crossing(&library, &names),
                 Caller::JavaScript => native::crossing(&library, &names),
             }
         };
@@ -178,7 +179,7 @@ fn all_names() -> Names {
     names
 }
 
-/// The functions that Rattle proves for C, CPython and Node-API are what `snek ffi` writes now, and no body has an `unsafe`: what each of the runtime's types
+/// The functions that Rattle proves for C, CPython, JNI and Node-API are what `snek ffi` writes now, and no body has an `unsafe`: what each of the runtime's types
 /// promises then holds, whatever is written here. For Node-API it is two, which say how long what an import gives is there, as an import
 /// has no name for that.
 #[test]
@@ -200,8 +201,17 @@ fn glue() {
         "rattle/waits",
         "ffi",
     ];
+    let kotlin = [
+        "ffi",
+        "rattle/slab",
+        "rattle/moq_auth",
+        "rattle/moq_wire",
+        "rattle/moq_track",
+        "snek-ffi/kotlin/gates",
+    ];
     let all = (c.map(|it| (it, "c", Caller::C)).into_iter())
         .chain(python.map(|it| (it, "python", Caller::Python)))
+        .chain(kotlin.map(|it| (it, "kotlin", Caller::Kotlin)))
         .chain(["rattle/moq_wire", "rattle/slab"].map(|it| (it, "node", Caller::JavaScript)));
     for (given, language, caller) in all {
         let library = snek_ffi::read(&Path::new("..").join(given), caller)
@@ -214,6 +224,10 @@ fn glue() {
             "node" => (
                 snek_ffi::rattle::node::crate_of(&library.name),
                 native::crossing(&library, &names),
+            ),
+            "kotlin" => (
+                snek_ffi::kotlin::crate_of(&library.name),
+                snek_ffi::kotlin::crossing(&library, &names),
             ),
             _ => (
                 snek_ffi::rattle::python::crate_of(&library.name),

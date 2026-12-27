@@ -5,6 +5,7 @@ use snek::manifest::C;
 
 pub fn of(c: &C) -> Binding {
     Binding {
+        jni: c.jni,
         exports: c.exports.clone(),
         imports: c.imports.clone(),
         opaque: c.opaque.clone(),

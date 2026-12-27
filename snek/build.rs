@@ -33,6 +33,7 @@ const BUNDLED: &[&str] = &[
     "rattle/cpython_raw",
     "rattle/cpython_values",
     "rattle/history",
+    "rattle/jni_raw",
     "rattle/napi_raw",
     "rattle/napi_values",
     "rattle/record",

@@ -13,27 +13,27 @@ pub use track_parts::group::Came;
 pub use track_parts::owed::Moment;
 
 /// A track, until it is closed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[total]
 pub struct Track(Id);
 
 /// A group, until it is evicted.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[total]
 pub struct Group(Id);
 
 /// A reader of one track, until it is closed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[total]
 pub struct Reader(Id);
 
 /// What a connection's tracks share.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[total]
 pub struct Session(Id);
 
 /// Groups that somebody keeps.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[total]
 pub struct Pin(Id);
 
