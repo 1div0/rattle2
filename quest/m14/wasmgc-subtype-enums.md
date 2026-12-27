@@ -8,6 +8,9 @@ Non-goals: keeping `number | Limbs` (dropped in favor of `U53` + native `bigint`
 
 ## Plan
 
+Decided 2026-12-27 (maintainer, `/quest-plan`):
+- ✅ Freeze new `mir2wasmgc` feature work behind [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md). If `mir2llvm -> wasm32` wins the spike, drop this quest and transfer `#173` to `mir2llvm -> wasm32` (rejected: continuing WasmGC feature work before running the `mir2llvm -> wasm32` comparison).
+
 Decided 2026-12-26 (from throwaway WasmGC spike):
 - ✅ Lower multi-variant data enums to WasmGC `sub final` variant structs before adding per-message `moq_wire` splits, and add per-message player exports (`#173`) **only if** the post-filter, subtype-enum `moq_wire` lite-07 bundle still exceeds **40 kB gzipped** (spike baseline: test-harness exclusion dropped `moq_wire` from 280.6 kB to 71.5 kB gz, of which 18.1% of WAT lines were flat `Message` enum marshaling; 4-field `sub final` structs ran **3.2x faster on Chromium** [13.9 vs 44.8 ns], **6.6x faster on JSC/Bun** [43.2 vs 285.3 ns] at the boundary, and **17.5x faster on JSC internally** [0.20 vs 3.51 ns/iter]; hot-path framing alone is 2.2 kB gz). Rejected: splitting `moq_wire` before measuring subtype structs + harness filtering.
 - ✅ Cross proven `U53` (`<= 2^53 - 1`) scalars via `f64`/`i32` (3.8–4.8 ns across V8 and JSC, 3–5x faster than `BigInt` on JSC) and general 64/128-bit integers via native `bigint`, matching [Node and React Native](/docs/snek-ffi.md#node-and-react-native).
@@ -25,6 +28,10 @@ Implementation:
 - **Verification (proven vs tested):**
   - **Proven:** only 64-bit Rattle MIR (and any added `moq_wire` wrapper functions if `#173` splits). **Tested only:** `mir2wasmgc` subtype-struct codegen, `U53` crossings, Binaryen `wasm-opt`, and Node/Bun/Chromium parity.
   - Run full `mir2wasmgc` interpreter-replay and random-program tests against `mir2rs` in Node, Bun, and headless Chromium, plus `just gc-bench` and `just ci`.
+
+## Required
+
+- [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md) - freezes new WasmGC features until the LLVM `wasm32` comparison settles
 
 ## Closes
 

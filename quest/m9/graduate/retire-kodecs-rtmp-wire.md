@@ -23,7 +23,7 @@ Steps once [moq-dev/kodecs#691](https://github.com/moq-dev/kodecs/pull/691) land
    - *If `retire-kodecs-h265` already landed:* remove whichever surviving RTMP README page remained and update [`README.md`](/README.md) and [`quest/README.md`](/quest/README.md) if their link target changed.
    - Remove `kodecs_rtmp_wire` from [`docs/snek-ffi.md`](/docs/snek-ffi.md) (updating the crate count prose).
    - Run `just docs` to regenerate the [`README.md`](/README.md) catalog/index and verify all internal links (`docs/catalog.py --check`).
-5. **Verify:** run `just ci` and `just drift` (confirming `kodecs_rtmp_wire` is gone from drift tracking and `snek/src/repo/test.rs::every_oracle_has_its_harness_and_answers` passes).
+5. **Verify:** run `just ci`, verify `snek/src/repo/test.rs::every_oracle_has_its_harness_and_answers` passes, and verify `just drift` no longer lists `kodecs_rtmp_wire`.
 
 ## Waiting
 
@@ -36,4 +36,3 @@ Steps once [moq-dev/kodecs#691](https://github.com/moq-dev/kodecs/pull/691) land
 ## Related
 
 - [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - shares `parity/kodecs/`, `[upstream.kodecs.pins].parsers`, and `rattle/kodecs_h265/README.md`
-- [Unify oracle upstream pins and collapse parity/* into parity/moq and parity/kodecs](/quest/m9/parity-single-pin.md) - collapses remaining ungraduated `kodecs` parity harnesses
