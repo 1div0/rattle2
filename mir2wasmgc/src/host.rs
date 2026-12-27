@@ -325,6 +325,18 @@ impl Entry {
                 continue;
             };
             let (start, length) = (own[0].clone(), own[1].clone());
+            let lead = emitter.lead(vars[0])?;
+            let stride = match lead {
+                Lead::Linear(leaf) => Some(crate::memory::size(leaf)),
+                Lead::Elements(_) if emitter.is_hybrid => {
+                    let element = element(emitter, vars[0])?;
+                    match emitter.shapes.info(element).shape {
+                        Shape::Leaf(leaf) => Some(crate::memory::size(leaf)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             let is_long = match emitter.is_hybrid {
                 true => Expr::op(I::I32LtS, [length.clone(), Expr::I32(0)]),
                 false => {
@@ -333,7 +345,16 @@ impl Entry {
                 }
             };
             checks.push(Statement::If(is_long, vec![Statement::Unreachable], vec![]));
-            let pointer = match (emitter.lead(vars[0])?, emitter.is_hybrid) {
+            if let Some(stride) = stride {
+                let most = (i32::MAX as u32 / stride) as i32;
+                let too_many = Expr::op(I::I32GtU, [length.clone(), Expr::I32(most)]);
+                checks.push(Statement::If(
+                    too_many,
+                    vec![Statement::Unreachable],
+                    vec![],
+                ));
+            }
+            let pointer = match (lead, emitter.is_hybrid) {
                 (Lead::Linear(_), _) => vec![start],
                 (Lead::Elements(_), false) => vec![start, Expr::I32(0)],
                 (Lead::Elements(array), true) => {

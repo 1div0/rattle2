@@ -805,6 +805,7 @@ dependencies = [
  "rattle-typed",
  "serde",
  "serde_json",
+ "sha2",
  "snek-ffi",
  "tempfile",
  "toml",
