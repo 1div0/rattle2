@@ -12,7 +12,8 @@ export async function wire(api, lines, measure) {
 		const decoded = api.split(core[method](draft, kind, api.copy(bytes)));
 		api.end();
 		if (decoded.tag === "None") return null;
-		const { consumed, written } = core.Decoded.split(decoded.fields[0]).fields;
+		// Its fields are private, so only the low-level split opens it, in their order.
+		const [consumed, written] = api.split(decoded.fields[0]).fields;
 		const encoded = api.split(written);
 		return { consumed: Number(consumed), reencoded: encoded.tag === "None" ? null : hexOf(api.copyOut(encoded.fields[0])) };
 	}
