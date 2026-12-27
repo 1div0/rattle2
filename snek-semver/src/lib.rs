@@ -108,22 +108,16 @@ impl Report {
     }
 }
 
-/// Export roots. `refused` is the `[ffi].refused` set and is treated as a removal.
+/// Export roots used to scope the published surface.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExportFilter {
     pub exports: Vec<String>,
-    pub refused: Vec<String>,
 }
 impl ExportFilter {
     pub fn new(exports: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             exports: exports.into_iter().map(Into::into).collect(),
-            refused: Vec::new(),
         }
-    }
-    pub fn with_refused(mut self, refused: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.refused = refused.into_iter().map(Into::into).collect();
-        self
     }
 }
 
@@ -170,7 +164,6 @@ impl<'a> Comparator<'a> {
         self.impls();
         self.imports();
         self.targets();
-        self.exports();
     }
     fn selected(&self, path: &str, old: bool) -> bool {
         let Some(filter) = self.filter else {
@@ -204,7 +197,7 @@ impl<'a> Comparator<'a> {
                 }
             }
             if let Some(shape) = pkg.interface.types.get(&root) {
-                for field in &shape.fields {
+                for field in shape.fields.iter().filter(|field| field.is_public) {
                     for ty in type_paths(&field.ty) {
                         if ty == path {
                             return true;
@@ -510,9 +503,8 @@ impl<'a> Comparator<'a> {
                 _ => {}
             }
         }
-        let all_public = old.fields.iter().all(|f| f.is_public);
         for (name, f) in &new_map {
-            if !old_map.contains_key(name) && f.is_public && all_public {
+            if !old_map.contains_key(name) && f.is_public {
                 self.gate(
                     path,
                     false,
@@ -559,12 +551,18 @@ impl<'a> Comparator<'a> {
                     Finding::new(&p, format!("enum variant {name} removed")),
                     true,
                 ),
-                Some(n) if v.form != n.form || !fields_equal(&v.fields, &n.fields) => self.gate(
-                    path,
-                    true,
-                    Finding::new(&p, format!("enum variant {name} changed")),
-                    true,
-                ),
+                Some(n)
+                    if v.form != n.form
+                        || !fields_equal(&v.fields, &n.fields)
+                        || v.ghosts != n.ghosts =>
+                {
+                    self.gate(
+                        path,
+                        true,
+                        Finding::new(&p, format!("enum variant {name} changed")),
+                        true,
+                    )
+                }
                 _ => {}
             }
         }
@@ -584,19 +582,39 @@ impl<'a> Comparator<'a> {
         ) else {
             return;
         };
-        if a.repr.discriminants != b.repr.discriminants {
+        let names = self
+            .new
+            .interface
+            .types
+            .get(path)
+            .and_then(|shape| shape.variants.as_ref());
+        let changed = if let Some(names) = names.filter(|names| !names.is_empty()) {
+            let values = |definition: &rattle_ir::syntax::Definition| {
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(index, variant)| {
+                        (
+                            variant.name.clone(),
+                            definition
+                                .repr
+                                .discriminants
+                                .get(index)
+                                .copied()
+                                .unwrap_or(index as i64),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+            values(a) != values(b)
+        } else {
+            a.repr.discriminants != b.repr.discriminants
+        };
+        if changed {
             self.gate(
                 path,
                 true,
                 Finding::new(format!("type {path}"), "enum discriminant changed"),
-                true,
-            );
-        }
-        if a.generics != b.generics || a.variants != b.variants {
-            self.gate(
-                path,
-                true,
-                Finding::new(format!("type {path}"), "MIR definition fields changed"),
                 true,
             );
         }
@@ -657,18 +675,14 @@ impl<'a> Comparator<'a> {
     fn imports(&mut self) {
         for (path, old) in &self.old.interface.imports {
             match self.new.interface.imports.get(path) {
-                None => self.gate(
-                    path,
-                    true,
-                    Finding::new(format!("import {path}"), "foreign import removed"),
-                    false,
-                ),
-                Some(new) if old != new => self.gate(
-                    path,
-                    true,
-                    Finding::new(format!("import {path}"), "foreign import signature changed"),
-                    true,
-                ),
+                None => self.report.additions.push(Finding::new(
+                    format!("import {path}"),
+                    "foreign import removed",
+                )),
+                Some(new) if old != new => self.report.breaks.push(Finding::new(
+                    format!("import {path}"),
+                    "foreign import signature changed",
+                )),
                 _ => {}
             }
         }
@@ -679,57 +693,47 @@ impl<'a> Comparator<'a> {
             .keys()
             .filter(|p| !self.old.interface.imports.contains_key(*p))
         {
-            self.gate(
-                path,
-                false,
-                Finding::new(format!("import {path}"), "unsafe foreign import added"),
-                true,
-            );
+            self.report.breaks.push(Finding::new(
+                format!("import {path}"),
+                "unsafe foreign import added",
+            ));
         }
     }
     fn targets(&mut self) {
-        for (crate_name, old) in &self.old.interface.targets {
-            let new = self.new.interface.targets.get(crate_name);
-            for target in old {
-                if !new.is_some_and(|x| x.contains(target)) {
-                    self.report.breaks.push(Finding::new(
-                        format!("target {crate_name}/{target}"),
-                        "target removed",
-                    ));
-                }
-            }
-        }
-        for (crate_name, new) in &self.new.interface.targets {
-            let old = self.old.interface.targets.get(crate_name);
-            for target in new {
-                if !old.is_some_and(|x| x.contains(target)) {
-                    self.report.additions.push(Finding::new(
-                        format!("target {crate_name}/{target}"),
-                        "target added",
-                    ));
-                }
-            }
-        }
-    }
-    fn exports(&mut self) {
-        let Some(filter) = self.filter else { return };
-        let old: BTreeSet<_> = filter.exports.iter().collect();
-        let new: BTreeSet<_> = filter.exports.iter().collect();
-        for x in old.difference(&new) {
-            self.report
-                .breaks
-                .push(Finding::new(format!("export {x}"), "export removed"));
-        }
-        for x in new.difference(&old) {
-            self.report
-                .additions
-                .push(Finding::new(format!("export {x}"), "export added"));
-        }
-        for x in &filter.refused {
-            if filter.exports.contains(x) {
+        let names: BTreeSet<_> = self
+            .old
+            .interface
+            .targets
+            .keys()
+            .chain(self.new.interface.targets.keys())
+            .collect();
+        for name in names {
+            let old: BTreeSet<_> = self
+                .old
+                .interface
+                .targets
+                .get(name)
+                .filter(|x| !x.is_empty())
+                .map(|x| x.iter().cloned().collect())
+                .unwrap_or_else(|| ["<all>".to_owned()].into());
+            let new: BTreeSet<_> = self
+                .new
+                .interface
+                .targets
+                .get(name)
+                .filter(|x| !x.is_empty())
+                .map(|x| x.iter().cloned().collect())
+                .unwrap_or_else(|| ["<all>".to_owned()].into());
+            for target in old.difference(&new) {
                 self.report.breaks.push(Finding::new(
-                    format!("ffi export {x}"),
-                    "export was refused",
+                    format!("target {name}/{target}"),
+                    "target removed",
+                ));
+            }
+            for target in new.difference(&old) {
+                self.report.additions.push(Finding::new(
+                    format!("target {name}/{target}"),
+                    "target added",
                 ));
             }
         }
@@ -745,8 +749,7 @@ pub fn diff_with_export_lists(
     old_refused: &[String],
     new_refused: &[String],
 ) -> Report {
-    let filter =
-        ExportFilter::new(new_exports.iter().cloned()).with_refused(new_refused.iter().cloned());
+    let filter = ExportFilter::new(old_exports.iter().cloned());
     let mut report = compare(old, new, Some(&filter));
     let old_set: BTreeSet<_> = old_exports.iter().collect();
     let new_set: BTreeSet<_> = new_exports.iter().collect();
@@ -811,28 +814,68 @@ fn key_impl(it: &Impl) -> String {
     format!("{} for {:?}<{:?}>", it.trait_name, it.ty, it.arguments)
 }
 fn clauses(path: &str, old: &[String], new: &[String], mut emit: impl FnMut(Finding, bool)) {
-    let parse = |x: &String| {
-        let star = x.ends_with('*');
-        (x.trim_end_matches('*').to_owned(), star)
+    let count = |items: &[String]| {
+        let mut out: BTreeMap<(String, bool), usize> = BTreeMap::new();
+        for item in items {
+            let star = item.ends_with('*');
+            *out.entry((item.trim_end_matches('*').to_owned(), star))
+                .or_default() += 1;
+        }
+        out
     };
-    let a: BTreeMap<_, _> = old.iter().map(parse).collect();
-    let b: BTreeMap<_, _> = new.iter().map(parse).collect();
-    for (k, star) in &a {
-        if let Some(nstar) = b.get(k) {
-            if star != nstar {
+    let a = count(old);
+    let b = count(new);
+    let keys: BTreeSet<_> = a.keys().chain(b.keys()).cloned().collect();
+    for (keyword, star) in keys {
+        let ac = a.get(&(keyword.clone(), star)).copied().unwrap_or(0);
+        let bc = b.get(&(keyword.clone(), star)).copied().unwrap_or(0);
+        if ac > bc {
+            let promise = matches!(keyword.as_str(), "ensures" | "total_if" | "panics_only_if");
+            for _ in 0..ac - bc {
                 emit(
-                    Finding::new(path, format!("clause {k} changed starred form")),
-                    true,
-                )
+                    Finding::new(path, format!("clause {keyword} removed")),
+                    promise,
+                );
             }
-        } else {
-            let promise = matches!(k.as_str(), "ensures" | "total_if" | "panics_only_if");
-            emit(Finding::new(path, format!("clause {k} removed")), promise);
+        } else if bc > ac {
+            let promise = matches!(keyword.as_str(), "ensures" | "total_if" | "panics_only_if");
+            for _ in 0..bc - ac {
+                emit(
+                    Finding::new(path, format!("clause {keyword} added")),
+                    !promise,
+                );
+            }
         }
     }
-    for k in b.keys().filter(|k| !a.contains_key(*k)) {
-        let promise = matches!(k.as_str(), "ensures" | "total_if" | "panics_only_if");
-        emit(Finding::new(path, format!("clause {k} added")), !promise);
+    let names: BTreeSet<_> = old
+        .iter()
+        .map(|x| x.trim_end_matches('*'))
+        .chain(new.iter().map(|x| x.trim_end_matches('*')))
+        .collect();
+    for keyword in names {
+        let a_star = old
+            .iter()
+            .filter(|x| x.trim_end_matches('*') == keyword && x.ends_with('*'))
+            .count();
+        let a_plain = old
+            .iter()
+            .filter(|x| x.trim_end_matches('*') == keyword && !x.ends_with('*'))
+            .count();
+        let b_star = new
+            .iter()
+            .filter(|x| x.trim_end_matches('*') == keyword && x.ends_with('*'))
+            .count();
+        let b_plain = new
+            .iter()
+            .filter(|x| x.trim_end_matches('*') == keyword && !x.ends_with('*'))
+            .count();
+        if (a_star > 0 && b_plain > 0 && b_star == 0) || (a_plain > 0 && b_star > 0 && a_star == 0)
+        {
+            emit(
+                Finding::new(path, format!("clause {keyword} changed starred form")),
+                true,
+            );
+        }
     }
 }
 

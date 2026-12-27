@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use rattle_ir::pkg::{self, Package};
+use serde::Deserialize;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -30,7 +31,21 @@ pub fn load(
 ) -> Result<Baseline> {
     let relative = crate_path.join("mir/rpkg.sha256");
     let relative = relative.to_str().context("baseline path is not UTF-8")?;
+    let root = std::env::current_dir()?
+        .ancestors()
+        .find(|path| path.join(".git").exists())
+        .map(Path::to_owned)
+        .context("can't find repository root")?;
+    let valid = Command::new("git")
+        .current_dir(&root)
+        .args(["rev-parse", "--verify", &format!("{reference}^{{commit}}")])
+        .output()?;
+    ensure!(
+        valid.status.success(),
+        "baseline reference `{reference}` is not available"
+    );
     let output = Command::new("git")
+        .current_dir(&root)
         .args(["show", &format!("{reference}:{relative}")])
         .output()
         .with_context(|| format!("can't read baseline {reference}"))?;
@@ -57,6 +72,18 @@ pub fn load_from_archive(
 
 fn is_hash(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|it| it.is_ascii_hexdigit())
+}
+
+fn schema_version(bytes: &[u8]) -> Result<u32> {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        schema_version: u32,
+    }
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    decoder.disable_recursion_limit();
+    Ok(Header::deserialize(&mut decoder)
+        .context("package has no schema_version")?
+        .schema_version)
 }
 
 fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Baseline> {
@@ -92,15 +119,12 @@ fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Ba
     decoder
         .read_to_end(&mut json)
         .context("can't unpack baseline MIR")?;
-    let version = serde_json::from_slice::<serde_json::Value>(&json)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("schema_version")
-                .and_then(serde_json::Value::as_u64)
-        })
-        .and_then(|it| u32::try_from(it).ok())
-        .context("baseline MIR has no schema_version")?;
+    ensure!(
+        snek::Digest::of(&json).to_string() == hash,
+        "baseline package {hash} has the wrong SHA-256"
+    );
+    let version = schema_version(&json)?;
+
     if version < pkg::SCHEMA_VERSION {
         return Ok(Baseline::OlderSchema { version });
     }
@@ -116,11 +140,7 @@ fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Ba
 
 /// The same loader for an already available package object.
 pub fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
-    let version = serde_json::from_slice::<serde_json::Value>(bytes)?
-        .get("schema_version")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|it| u32::try_from(it).ok())
-        .context("package has no schema_version")?;
+    let version = schema_version(bytes)?;
     if version < pkg::SCHEMA_VERSION {
         return Ok(Baseline::OlderSchema { version });
     }
