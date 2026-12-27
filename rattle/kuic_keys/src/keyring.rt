@@ -292,13 +292,13 @@ impl<H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop> Keyring<H, S, 
     }
 
     /// The handshake is confirmed: a server completed it, or a client heard so. From now on we may start key phases.
+    /// A server's 0-RTT receive key stays until its first authenticated 1-RTT packet.
     pub fn confirm(&mut self)
         ensures { (self.new.initial ≡ None) × (self.new.handshake ≡ None) × (self.new.one_rtt ≡ self.old.one_rtt) × (self.new.confirmed ≡ true) }
         ensures behind { specs.NoneNew self.old self.new }
     {
         replace(&mut self.initial, None);
         replace(&mut self.handshake, None);
-        replace(&mut self.zero_rtt, None);
         self.confirmed = true;
     }
 

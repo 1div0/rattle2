@@ -129,6 +129,21 @@ pub fn start(now: u64, is_server: bool, setup: &Setup) -> (Start, Vec<u8>) {
     (start, says)
 }
 
+#[test]
+fn a_bare_connection_can_disable_zero_rtt() {
+    let setup = Setup::new();
+    let (start, says) = start(START, true, &setup);
+    let toys = Toys {
+        says,
+        seed: 5,
+        seals: setup.seals,
+        failures: 1000,
+    };
+    let mut connection = Connection::insecure(start, &setup.config, toys)
+        .unwrap_or_else(|_| panic!("valid settings"));
+    connection.disable_zero_rtt();
+}
+
 /// One end with its endpoint and its application.
 pub struct End {
     pub conn: Connection,

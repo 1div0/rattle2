@@ -373,6 +373,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         let early = packet.is_zero_rtt();
         let arrived = packet.arrived();
         self.on_opened(now, SpaceId::Data);
+        if !early && self.core.side() == Side::Server {
+            self.core.discard_zero_rtt();
+        }
         // What the peer's rate earned by now, before the packet uses it up.
         self.parts.streams.grant_receive_rate(now, &mut self.parts.packets.data.pending);
         let mut close = None;

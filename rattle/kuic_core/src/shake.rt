@@ -147,6 +147,13 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
         }
     }
 
+    /// A server has received authenticated 1-RTT, so reordered 0-RTT can no longer be useful.
+    pub fn discard_zero_rtt(&mut self)
+        ensures lasts { specs.Continues self.old self.new }
+    {
+        self.ring.discard_zero_rtt();
+    }
+
     /// Both Retry (RFC 9000, 17.2.3) and rejection lose the early flight.
     /// Retry keeps the ticket key, so new transmissions must use new numbers.
     pub fn resend_early<T: Streams>(&mut self, now: Instant, packets: &mut PacketSpaces, streams: &mut T, frequency: &AckFrequencyState)
