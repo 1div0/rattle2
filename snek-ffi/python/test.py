@@ -703,11 +703,13 @@ def test_visits():
 
 def test_imports():
     """Threads run the same extension at once, past the lock of `import`. Each class is made once, and all of its module are whole."""
-    [library] = pathlib.Path(boundary.__path__[0]).glob("_native.*.so")
-    with tempfile.TemporaryDirectory() as folder:
+    suffixes = tuple(importlib.machinery.EXTENSION_SUFFIXES)
+    [library] = (it for it in pathlib.Path(boundary.__path__[0]).glob("_native.*") if it.name.endswith(suffixes))
+    # Windows keeps the file of a library for as long as a process has it.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == "nt") as folder:
         for turn in range(12):
             # Another file has classes of its own, which nothing made yet.
-            path = pathlib.Path(folder, f"{turn}.so")
+            path = pathlib.Path(folder, f"{turn}{library.suffix}")
             shutil.copyfile(library, path)
             start, modules = threading.Barrier(THREADS), [None] * THREADS
 

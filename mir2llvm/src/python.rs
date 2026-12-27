@@ -6,7 +6,10 @@
 //!
 //! The loader supplies the attached thread and live arguments. All targets have pointers and a `Py_ssize_t` of 64 bits.
 
-use crate::{Binding, Module};
+use crate::abi::{self, Value, Way};
+use crate::code::{Kind, POINTER, U64};
+use crate::crossing::result_text;
+use crate::{Binding, Module, Target};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -35,6 +38,17 @@ pub enum Abi {
     Abi3,
     /// Each from 3.15 on, also those without a GIL, where only CPython knows how large an object is.
     Abi3t,
+}
+
+impl Abi {
+    /// The DLL that has this ABI on Windows, where a library says which file has each name. It passes each on to the CPython of the
+    /// process, whatever version that is.
+    pub fn dll(self) -> &'static str {
+        match self {
+            Abi::Abi3 => "python3.dll",
+            Abi::Abi3t => "python3t.dll",
+        }
+    }
 }
 
 /// An extension module.
@@ -374,18 +388,24 @@ go:
     }
 }
 
-/// The entry point of an extension, and what only its host has beside the binding's own.
+/// The entry point of an extension, and what it may take of CPython, the binding's own too.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub export: String,
-    pub host: BTreeSet<String>,
+    pub functions: BTreeSet<String>,
+    /// CPython's variables, which Windows' linker has to tell from functions.
+    pub data: BTreeSet<String>,
+    /// The file that has them all, which only a library for Windows has to say.
+    pub dll: Option<&'static str>,
 }
 
 impl Extension {
-    /// Adds the tables to a translated module, and all that it imports as `mir2llvm_py_NAME`. `host` names what else it imports.
+    /// Adds the tables to a module that was translated for this target, and all that it imports as `mir2llvm_py_NAME`. `host` names
+    /// what else it imports.
     pub fn add(
         &self,
         module: &mut Module,
+        target: Target,
         binding: &Binding,
         interface: &Interface,
         host: &BTreeSet<String>,
@@ -504,15 +524,26 @@ define ptr @{export}() {{ ret ptr @py.slots }}"
             "@py.exceptions = private constant [{} x %py.exception] [\n{exceptions}  %py.exception zeroinitializer\n]",
             self.exceptions.len() + 1
         );
+        let bool = format!("{} i1", abi::extension(target, Kind::Bool));
         for (symbol, ours) in OWN {
             if own.imports(symbol) {
-                own.out += ours;
+                own.out += &ours.replace("BOOL", bool.trim_start());
             }
+        }
+        if own.imports("mir2llvm_py_type_flags") {
+            own.out += match target.is_windows() {
+                true => FLAGS_WINDOWS,
+                false => FLAGS,
+            };
+        }
+        let slice = Slice::new(target)?;
+        if own.imports("mir2llvm_py_text") {
+            own.out += &slice.fill(TEXT);
         }
         for (ty, bytes) in NUMBERS {
             let symbol = format!("{PREFIX}items_{ty}");
             if own.imports(&symbol) {
-                let text = ITEMS.replace("SYMBOL", &symbol);
+                let text = slice.fill(ITEMS).replace("SYMBOL", &symbol);
                 own.out += &text.replace("BYTES", &bytes.to_string());
             }
         }
@@ -545,13 +576,15 @@ define ptr @{export}() {{ ret ptr @py.slots }}"
         if let Some(it) = unknown.next() {
             return Err(format!("nothing is known as {it}"));
         }
-        join(&mut module.text, &own.out, &mut own.host);
+        let data = join(&mut module.text, &own.out, target, &mut own.host);
         let theirs = binding.imports.values();
         own.host
             .extend(theirs.filter(|it| !it.starts_with(PREFIX)).cloned());
         Ok(Entry {
             export,
-            host: own.host,
+            functions: own.host,
+            data,
+            dll: target.is_windows().then(|| abi.dll()),
         })
     }
 
@@ -665,28 +698,56 @@ define ptr @mir2llvm_py_class(i64 %n, ptr %base, i64 %size) {
 /// What the crates can import, by its name. Each has the types in `cpython_raw`, and those of the instances in the extension's own
 /// crate, as their value is of a type of its own.
 const OWN: &[(&str, &str)] = &[
+    // Not a table of addresses, as those of another DLL's variables are only known to code.
     (
         "mir2llvm_py_known",
         "\
-@py.known = private constant [10 x ptr] [ptr @_Py_NoneStruct, ptr @_Py_TrueStruct, ptr @_Py_FalseStruct, ptr @_Py_NotImplementedStruct, ptr @PyExc_TypeError, ptr @PyExc_OverflowError, ptr @PyExc_IndexError, ptr @PyExc_ImportError, ptr @PyExc_RuntimeError, ptr @PyExc_Exception]
 define ptr @mir2llvm_py_known(i32 %which) alwaysinline {
-  %n = zext i32 %which to i64
-  %at = getelementptr [10 x ptr], ptr @py.known, i64 0, i64 %n
-  %it = load ptr, ptr %at, align 8
-  %is_data = icmp ult i32 %which, 4
-  br i1 %is_data, label %own, label %exception
+  switch i32 %which, label %none [
+    i32 0, label %own
+    i32 1, label %true
+    i32 2, label %false
+    i32 3, label %other
+    i32 4, label %type
+    i32 5, label %overflow
+    i32 6, label %index
+    i32 7, label %import
+    i32 8, label %runtime
+    i32 9, label %any
+  ]
 own:
-  ret ptr %it
+  ret ptr @_Py_NoneStruct
+true:
+  ret ptr @_Py_TrueStruct
+false:
+  ret ptr @_Py_FalseStruct
+other:
+  ret ptr @_Py_NotImplementedStruct
+type:
+  br label %exception
+overflow:
+  br label %exception
+index:
+  br label %exception
+import:
+  br label %exception
+runtime:
+  br label %exception
+any:
+  br label %exception
 exception:
-  %class = load ptr, ptr %it, align 8
+  %at = phi ptr [ @PyExc_TypeError, %type ], [ @PyExc_OverflowError, %overflow ], [ @PyExc_IndexError, %index ], [ @PyExc_ImportError, %import ], [ @PyExc_RuntimeError, %runtime ], [ @PyExc_Exception, %any ]
+  %class = load ptr, ptr %at, align 8
   ret ptr %class
+none:
+  unreachable
 }
 ",
     ),
     (
         "mir2llvm_py_is",
         "\
-define zeroext i1 @mir2llvm_py_is(ptr %a, ptr %b) alwaysinline {
+define BOOL @mir2llvm_py_is(ptr %a, ptr %b) alwaysinline {
   %r = icmp eq ptr %a, %b
   ret i1 %r
 }
@@ -695,7 +756,7 @@ define zeroext i1 @mir2llvm_py_is(ptr %a, ptr %b) alwaysinline {
     (
         "mir2llvm_py_is_main",
         "\
-define zeroext i1 @mir2llvm_py_is_main() {
+define BOOL @mir2llvm_py_is_main() {
   %it = call ptr @PyInterpreterState_Get()
   %n = call i64 @PyInterpreterState_GetID(ptr %it)
   %r = icmp eq i64 %n, 0
@@ -706,7 +767,7 @@ define zeroext i1 @mir2llvm_py_is_main() {
     (
         "mir2llvm_py_is_bytes",
         "\
-define zeroext i1 @mir2llvm_py_is_bytes(ptr %it) alwaysinline {
+define BOOL @mir2llvm_py_is_bytes(ptr %it) alwaysinline {
   %class = call ptr @mir2llvm_py_type(ptr %it)
   %r = icmp eq ptr %class, @PyBytes_Type
   ret i1 %r
@@ -716,7 +777,7 @@ define zeroext i1 @mir2llvm_py_is_bytes(ptr %it) alwaysinline {
     (
         "mir2llvm_py_is_view",
         "\
-define zeroext i1 @mir2llvm_py_is_view(ptr %it) alwaysinline {
+define BOOL @mir2llvm_py_is_view(ptr %it) alwaysinline {
   %class = call ptr @mir2llvm_py_type(ptr %it)
   %r = icmp eq ptr %class, @PyMemoryView_Type
   ret i1 %r
@@ -726,7 +787,7 @@ define zeroext i1 @mir2llvm_py_is_view(ptr %it) alwaysinline {
     (
         "mir2llvm_py_is_float",
         "\
-define zeroext i1 @mir2llvm_py_is_float(ptr %it) alwaysinline {
+define BOOL @mir2llvm_py_is_float(ptr %it) alwaysinline {
   %class = call ptr @mir2llvm_py_type(ptr %it)
   %is = icmp eq ptr %class, @PyFloat_Type
   br i1 %is, label %yes, label %other
@@ -736,20 +797,6 @@ other:
   %n = call i32 @PyType_IsSubtype(ptr %class, ptr @PyFloat_Type)
   %r = icmp ne i32 %n, 0
   ret i1 %r
-}
-",
-    ),
-    (
-        "mir2llvm_py_text",
-        "\
-define { ptr, i64 } @mir2llvm_py_text(ptr %it) {
-  %len = alloca i64, align 8
-  store i64 0, ptr %len, align 8
-  %at = call ptr @PyUnicode_AsUTF8AndSize(ptr %it, ptr %len)
-  %n = load i64, ptr %len, align 8
-  %a = insertvalue { ptr, i64 } undef, ptr %at, 0
-  %b = insertvalue { ptr, i64 } %a, i64 %n, 1
-  ret { ptr, i64 } %b
 }
 ",
     ),
@@ -848,6 +895,94 @@ none:
     ),
 ];
 
+/// CPython has an `unsigned long` here, of 64 bits but on Windows.
+const FLAGS: &str = "\
+define i64 @mir2llvm_py_type_flags(ptr %class) alwaysinline {
+  %flags = call i64 @PyType_GetFlags(ptr %class)
+  ret i64 %flags
+}
+";
+/// There it has 32, and nothing says what the rest of its register has.
+const FLAGS_WINDOWS: &str = "\
+define i64 @mir2llvm_py_type_flags(ptr %class) alwaysinline {
+  %flags = call i32 @PyType_GetFlags(ptr %class)
+  %wide = zext i32 %flags to i64
+  ret i64 %wide
+}
+";
+
+/// How a function here gives an address, `%start`, and a length, `%n`: as C gives a struct of both, which is how `crossing.rs` calls it.
+struct Slice {
+    result: String,
+    /// The parameter before all others, if the result goes to memory of the caller's.
+    out: String,
+    end: &'static str,
+}
+
+impl Slice {
+    fn new(target: Target) -> Result<Self> {
+        let value = Value {
+            size: 16,
+            align: 8,
+            scalars: vec![(0, POINTER), (8, U64)],
+            is_aggregate: true,
+        };
+        let way = abi::convention(target, &[], Some(&value))?.result;
+        let result = result_text(&way);
+        let (out, end) = match (&way, result.as_str()) {
+            (Way::Address(attributes), _) => (
+                format!("ptr {attributes} %out, "),
+                "\
+  store ptr %start, ptr %out, align 8
+  %out.n = getelementptr i8, ptr %out, i64 8
+  store i64 %n, ptr %out.n, align 8
+  ret void
+",
+            ),
+            (_, "{ ptr, i64 }") => (
+                String::new(),
+                "\
+  %a = insertvalue { ptr, i64 } undef, ptr %start, 0
+  %b = insertvalue { ptr, i64 } %a, i64 %n, 1
+  ret { ptr, i64 } %b
+",
+            ),
+            (_, "[2 x i64]") => (
+                String::new(),
+                "\
+  %address = ptrtoint ptr %start to i64
+  %a = insertvalue [2 x i64] undef, i64 %address, 0
+  %b = insertvalue [2 x i64] %a, i64 %n, 1
+  ret [2 x i64] %b
+",
+            ),
+            _ => {
+                return Err(format!(
+                    "no function gives C a slice as `{result}` on {}",
+                    target.name()
+                ));
+            }
+        };
+        Ok(Slice { result, out, end })
+    }
+
+    fn fill(&self, text: &str) -> String {
+        text.replace("RESULT", &self.result)
+            .replace("OUT", &self.out)
+            .replace("  END\n", self.end)
+    }
+}
+
+const TEXT: &str = "\
+define RESULT @mir2llvm_py_text(OUTptr %it) {
+  %len = alloca i64, align 8
+  store i64 0, ptr %len, align 8
+  %start = call ptr @PyUnicode_AsUTF8AndSize(ptr %it, ptr %len)
+  %n = load i64, ptr %len, align 8
+  END
+}
+";
+
 /// The numbers that a buffer can have, and the size of each.
 const NUMBERS: [(&str, u64); 12] = [
     ("u8", 1),
@@ -866,7 +1001,7 @@ const NUMBERS: [(&str, u64); 12] = [
 
 /// All numbers of a buffer, or none if their address isn't aligned. Of no numbers there is always a slice, whose address isn't null.
 const ITEMS: &str = "\
-define { ptr, i64 } @SYMBOL(ptr %buffer) {
+define RESULT @SYMBOL(OUTptr %buffer) {
   %buf = load ptr, ptr %buffer, align 8
   %at = getelementptr i8, ptr %buffer, i64 16
   %bytes = load i64, ptr %at, align 8
@@ -877,46 +1012,59 @@ define { ptr, i64 } @SYMBOL(ptr %buffer) {
   %is_aligned = icmp eq i64 %left, 0
   %some = select i1 %is_aligned, ptr %buf, ptr null
   %start = select i1 %is_empty, ptr inttoptr (i64 BYTES to ptr), ptr %some
-  %a = insertvalue { ptr, i64 } undef, ptr %start, 0
-  %b = insertvalue { ptr, i64 } %a, i64 %n, 1
-  ret { ptr, i64 } %b
+  END
 }
 ";
 
-/// CPython's own that the functions above call, as LLVM declares each.
-const HOST: &[(&str, &str)] = &[
-    ("PyBaseObject_Type", "external global ptr"),
-    ("PyBytes_Type", "external global ptr"),
-    ("PyCFunction_NewEx", "ptr (ptr, ptr, ptr)"),
-    ("PyDescr_NewMethod", "ptr (ptr, ptr)"),
-    ("PyErr_NewExceptionWithDoc", "ptr (ptr, ptr, ptr, ptr)"),
-    ("PyExc_Exception", "external global ptr"),
-    ("PyExc_ImportError", "external global ptr"),
-    ("PyExc_IndexError", "external global ptr"),
-    ("PyExc_OverflowError", "external global ptr"),
-    ("PyExc_RuntimeError", "external global ptr"),
-    ("PyExc_TypeError", "external global ptr"),
-    ("PyFloat_Type", "external global ptr"),
-    ("PyInterpreterState_Get", "ptr ()"),
-    ("PyInterpreterState_GetID", "i64 (ptr)"),
-    ("PyMemoryView_Type", "external global ptr"),
-    ("PyObject_GetTypeData", "ptr (ptr, ptr)"),
-    ("PyTuple_Size", "i64 (ptr)"),
-    ("PyType_FromSpecWithBases", "ptr (ptr, ptr)"),
-    ("PyType_GenericAlloc", "ptr (ptr, i64)"),
-    ("PyType_GetSlot", "ptr (ptr, i32)"),
-    ("PyType_IsSubtype", "i32 (ptr, ptr)"),
-    ("PyUnicode_AsUTF8AndSize", "ptr (ptr, ptr)"),
-    ("Py_DecRef", "void (ptr)"),
-    ("Py_TYPE", "ptr (ptr)"),
-    ("_Py_FalseStruct", "external global ptr"),
-    ("_Py_NoneStruct", "external global ptr"),
-    ("_Py_NotImplementedStruct", "external global ptr"),
-    ("_Py_TrueStruct", "external global ptr"),
+/// CPython's variables that the functions above use.
+const VARIABLES: [&str; 14] = [
+    "PyBaseObject_Type",
+    "PyBytes_Type",
+    "PyExc_Exception",
+    "PyExc_ImportError",
+    "PyExc_IndexError",
+    "PyExc_OverflowError",
+    "PyExc_RuntimeError",
+    "PyExc_TypeError",
+    "PyFloat_Type",
+    "PyMemoryView_Type",
+    "_Py_FalseStruct",
+    "_Py_NoneStruct",
+    "_Py_NotImplementedStruct",
+    "_Py_TrueStruct",
 ];
 
-/// Adds the text to the module, which may have declared what that defines, or what it only calls.
-fn join(module: &mut String, own: &str, host: &mut BTreeSet<String>) {
+/// CPython's functions that the functions above call, as LLVM declares each. LONG is an `unsigned long`.
+const HOST: &[(&str, &str, &str)] = &[
+    ("PyCFunction_NewEx", "ptr", "ptr, ptr, ptr"),
+    ("PyDescr_NewMethod", "ptr", "ptr, ptr"),
+    ("PyErr_NewExceptionWithDoc", "ptr", "ptr, ptr, ptr, ptr"),
+    ("PyInterpreterState_Get", "ptr", ""),
+    ("PyInterpreterState_GetID", "i64", "ptr"),
+    ("PyObject_GetTypeData", "ptr", "ptr, ptr"),
+    ("PyTuple_Size", "i64", "ptr"),
+    ("PyType_FromSpecWithBases", "ptr", "ptr, ptr"),
+    ("PyType_GenericAlloc", "ptr", "ptr, i64"),
+    ("PyType_GetFlags", "LONG", "ptr"),
+    ("PyType_GetSlot", "ptr", "ptr, i32"),
+    ("PyType_IsSubtype", "i32", "ptr, ptr"),
+    ("PyUnicode_AsUTF8AndSize", "ptr", "ptr, ptr"),
+    ("Py_DecRef", "void", "ptr"),
+    ("Py_TYPE", "ptr", "ptr"),
+];
+
+/// Adds the text to the module, which may have declared what that defines, or what it only calls. The functions of CPython's in it go to
+/// `host`, and this gives its variables.
+fn join(
+    module: &mut String,
+    own: &str,
+    target: Target,
+    host: &mut BTreeSet<String>,
+) -> BTreeSet<String> {
+    let (long, variable) = match target.is_windows() {
+        true => ("i32", "external dllimport global ptr"),
+        false => ("i64", "external global ptr"),
+    };
     let is_ours =
         |line: &&str| line.starts_with("declare ") && line.contains(&format!("@{PREFIX}"));
     let kept: Vec<&str> = module.lines().filter(|it| !is_ours(it)).collect();
@@ -925,23 +1073,25 @@ fn join(module: &mut String, own: &str, host: &mut BTreeSet<String>) {
         let mut lines = all.lines().filter(|it| it.starts_with("declare "));
         lines.any(|it| it.contains(&format!("@{name}(")))
     };
-    for (name, ty) in HOST {
-        let used = own.match_indices(&format!("@{name}")).any(|(at, it)| {
+    let is_used = |name: &str| {
+        own.match_indices(&format!("@{name}")).any(|(at, it)| {
             let next = own.as_bytes().get(at + it.len());
             !next.is_some_and(|it| it.is_ascii_alphanumeric() || *it == b'_')
-        });
-        if !used {
-            continue;
-        }
+        })
+    };
+    let mut data = BTreeSet::new();
+    for name in VARIABLES.into_iter().filter(|it| is_used(it)) {
+        data.insert(name.to_string());
+        let _ = writeln!(all, "@{name} = {variable}");
+    }
+    for (name, result, takes) in HOST.iter().filter(|it| is_used(it.0)) {
         host.insert(name.to_string());
-        if is_there(&all, name) {
-            continue;
+        if !is_there(&all, name) {
+            let result = result.replace("LONG", long);
+            let _ = writeln!(all, "declare {result} @{name}({takes})");
         }
-        let _ = match ty.split_once(" (") {
-            Some((result, takes)) => writeln!(all, "declare {result} @{name}({takes}"),
-            None => writeln!(all, "@{name} = {ty}"),
-        };
     }
     all += own;
     *module = all;
+    data
 }
