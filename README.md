@@ -2381,7 +2381,7 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 `read` and `write` take any message, so a page that reads one kind has the code of all. Before, `moq_wire` had only the four kinds that the tests send, and took 98,785 bytes at `opt-level = 3`, 36,588 gzipped.
 
 | With a payload of 1,200 bytes | Calls into the .wasm | Bytes in | Bytes out | Copies of the payload by Rust | Rust | Node | Python | Kotlin/JVM direct JNI | Kotlin/ART direct JNI |
-|---|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|---|---|
 | Read a `GROUP` | 1 | 18 | 32 | | 9 ns | 0.1 µs | 0.3 µs | 0.608 µs | 1.246 µs |
 | Write one | 2 | 28 | 18 | | 34 ns | 0.3 µs | 0.3 µs | 0.887 µs | 1.221 µs |
 | Read a datagram | 2 | 1,217 | 1,233 | 1 | 24 ns | 1.0 µs | 0.5 µs | 0.657 µs | 1.294 µs |
