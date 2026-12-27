@@ -71,8 +71,8 @@ impl Links {
 
     /// The same for one of the peer's.
     #[must_use]
-    pub fn insert_theirs(&mut self, stream: Stream, is_bidi: bool) -> bool {
-        self.add(Link { stream, id: None, is_bidi, is_theirs: true, priority: 0, sends: is_bidi, reads: true, may_write: false, may_read: false, is_ending: false })
+    pub fn insert_theirs(&mut self, stream: Stream, is_bidi: bool, priority: i64) -> bool {
+        self.add(Link { stream, id: None, is_bidi, is_theirs: true, priority, sends: is_bidi, reads: true, may_write: false, may_read: false, is_ending: false })
     }
 
     fn add(&mut self, link: Link) -> bool {

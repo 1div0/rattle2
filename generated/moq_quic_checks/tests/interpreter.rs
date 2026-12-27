@@ -2,9 +2,9 @@
 
 const CASES: &str = include_str!("../../../rattle/moq_quic_checks/mir/cases.txt");
 
-record::agree! { CASES, moq_quic_checks: pair_cases wire_cases flow_cases }
+record::agree! { CASES, moq_quic_checks: pair_cases wire_cases flow_cases rule_cases }
 
-/// Less says which `return` of `rattle/moq_quic_checks/src/{cases,flow}.rt` it was.
+/// Less says which `return` of `rattle/moq_quic_checks/src/{cases,flow,rules}.rt` it was.
 const WRONG: u64 = 100;
 
 /// Fewer with debug checks, which take 20 times as long.
@@ -50,4 +50,11 @@ fn any_client_is_borne() {
 #[cfg_attr(miri, ignore = "the recorded cases are enough")]
 fn any_group_and_datagram_arrives() {
     scripts(43, 90, moq_quic_checks::flow_cases);
+}
+
+/// Nothing may follow a SETUP, and no group keeps an answer waiting.
+#[test]
+#[cfg_attr(miri, ignore = "the recorded cases are enough")]
+fn each_rule_holds() {
+    scripts(44, 14, moq_quic_checks::rule_cases);
 }

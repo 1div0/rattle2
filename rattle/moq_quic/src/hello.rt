@@ -196,7 +196,10 @@ impl Hello {
                     self.step = Step::Drain;
                     return Told::Busy;
                 }
-                streams.give_back(id, len.min(lease.len), None, pending);
+                if len != lease.len {
+                    return Told::Failed(Fault::Malformed);
+                }
+                streams.give_back(id, len, None, pending);
                 self.answer()
             }
         }
@@ -229,6 +232,13 @@ impl Hello {
     }
 
     fn linger(&mut self, id: StreamId, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        match streams.lease(id, 1, pending) {
+            // Nothing may come after the SETUP.
+            Ok(Some(lease)) if lease.len > 0 => return Told::Failed(Fault::Malformed),
+            Ok(Some(lease)) => streams.give_back(id, lease.len, None, pending),
+            // The client may leave the stream however it likes.
+            _ => {}
+        }
         if let Ok(None) = streams.ended(id) {
             return Told::Wait;
         }

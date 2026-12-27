@@ -1,5 +1,7 @@
 //! Specialize the same connection as the Rust export. Keep the linear
 //! connection private so no caller can use a step that failed to draw.
+//! [`Connection::core_mut`] lends it for its streams and datagrams. Send
+//! only by [`Connection::transmit`], which looks for that failure.
 
 use crate::{Keeper, Session};
 use kio::clock::{Instant, Wall};

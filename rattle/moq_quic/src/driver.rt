@@ -37,6 +37,9 @@ pub const PATIENCE: u64 = 30_000;
 /// In nanoseconds.
 const MILLISECOND: u64 = 1_000_000;
 
+/// The priority of answers to the peer, as the session gives its own requests. Groups with less could keep them waiting forever.
+const ANSWER: i8 = 127;
+
 /// Half of the orders that a priority has room for.
 const ORDERS: i64 = 1 << 55;
 
@@ -534,9 +537,14 @@ impl Driver {
             self.accepts[kind(is_bidi)] = false;
             return;
         };
-        if !self.links.insert_theirs(stream, is_bidi) {
+        let priority = urgency(ANSWER, 0);
+        if !self.links.insert_theirs(stream, is_bidi, priority) {
             self.fault();
             return;
+        }
+        if is_bidi {
+            // One that the peer stopped already has none.
+            let _ = streams.set_priority(id, priority);
         }
         self.join(stream, id, streams, session);
     }

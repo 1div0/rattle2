@@ -1,4 +1,4 @@
-"""Prints inputs, each as hexadecimal, for the functions of `cases.rt` and `flow.rt`: random scripts, and clients that say what a session may hear, in any
+"""Prints inputs, each as hexadecimal, for the functions of `cases.rt`, `flow.rt` and `rules.rt`: random scripts, and clients that say what a session may hear, in any
 pieces and with any end, and much that it may not. The interpreter runs each function on all of them."""
 
 import random
@@ -134,7 +134,12 @@ def flowing():
     return bytes(script)
 
 
+def ruled():
+    """One of the rules."""
+    return bytes([random.randrange(2), random.randrange(256), random.randrange(10), random.randrange(9), random.randrange(2)]) + random.randbytes(8)
+
+
 cases = [random.randbytes(6 + size) for size in range(0, 60, 2)]
-for make in [talking, talking, crowded, publishing, publishing, flowing]:
+for make in [talking, talking, crowded, publishing, publishing, flowing, ruled]:
     cases += [make() for _ in range(40)]
 print(*dict.fromkeys(it.hex() for it in cases), sep="\n")

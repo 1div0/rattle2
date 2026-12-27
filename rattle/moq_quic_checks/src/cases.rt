@@ -21,7 +21,7 @@ const LAST: u32 = 4000;
 const BYE: u32 = 71;
 /// Version negotiation failed.
 const VERSION: u32 = 0x15;
-const PROTOCOL: u32 = 3;
+pub(crate) const PROTOCOL: u32 = 3;
 
 /// Two sessions, each with its driver, over the network.
 #[derive(Drop)]
@@ -31,7 +31,7 @@ pub(crate) struct Talk {
     pub(crate) ends: [Endpoint; 2],
     alpn: Option<Vec<u8>>,
     pub(crate) hash: u64,
-    overs: [Option<End>; 2],
+    pub(crate) overs: [Option<End>; 2],
     pub(crate) is_complete: bool,
     is_refused: bool,
     pub(crate) is_stuck: bool,
@@ -576,7 +576,7 @@ fn code(byte: usize) -> VarInt {
 }
 
 /// Lets so much time pass, while only the server has a session.
-fn raw(talk: &mut Talk, time: u64) {
+pub(crate) fn raw(talk: &mut Talk, time: u64) {
     let end = talk.net.now.saturating_add(time);
     talk.net.transmit(CLIENT);
     talk.drive(SERVER);

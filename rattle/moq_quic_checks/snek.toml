@@ -15,6 +15,7 @@ exports = [
   "moq_quic_checks::cases::pair_cases",
   "moq_quic_checks::cases::wire_cases",
   "moq_quic_checks::flow::flow_cases",
+  "moq_quic_checks::rules::rule_cases",
 ]
 
 # What Rattle's interpreter runs, for the tests to compare.
@@ -22,6 +23,7 @@ interpreted = [
   "moq_quic_checks::cases::pair_cases",
   "moq_quic_checks::cases::wire_cases",
   "moq_quic_checks::flow::flow_cases",
+  "moq_quic_checks::rules::rule_cases",
 ]
 
 [rs.stand-ins]
