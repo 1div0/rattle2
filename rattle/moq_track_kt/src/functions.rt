@@ -152,6 +152,13 @@ pub unsafe fn moq_track_cache_trace(c_bytes: moq_track_Bytes_ref, c_status: Opti
     Some(moq_track_Bytes { handle: call::handle(given) })
 }
 
+pub unsafe fn moq_track_settled_scene(c_number: u64) -> u64
+    requires { ⊤ }
+{
+    let given = moq_track::settled_scene(c_number);
+    given
+}
+
 pub unsafe fn moq_track_wanted_trace(c_bytes: moq_track_Bytes_ref, c_status: Option<&mut i32>) -> Option<moq_track_Bytes>
     requires { ⊤ }
     panics_only_if { (c_status ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
@@ -318,6 +325,23 @@ pub unsafe fn moq_track_cache_cases(c_bytes: moq_track_Bytes_ref, c_status: Opti
         Ok(it) => it,
     };
     let given = moq_track::cache_cases(a0.get());
+    a0.end();
+    given
+}
+
+pub unsafe fn moq_track_settled_cases(c_bytes: moq_track_Bytes_ref, c_status: Option<&mut i32>) -> u64
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
+{
+    if c_bytes.lent.is_none() { missing() }
+    let a0 = match c_bytes.lent.begin() {
+        Err(why) => {
+            refused(c_status, why);
+            return 0;
+        }
+        Ok(it) => it,
+    };
+    let given = moq_track::settled_cases(a0.get());
     a0.end();
     given
 }
