@@ -127,7 +127,9 @@ fn is_missing(engine: &Engine, track: Id, key: u64) -> bool {
 /// Plays one, and gives the number of its first check that failed, or 0.
 #[total]
 pub fn settled_scene(number: u64) -> u64 {
-    let config = Config::new(if number == 5 || number == 17 || number == 23 { 4096 } else { 1 << 20 }).with_expiry(u64::MAX).with_grace(u64::MAX);
+    let budget = if number == 5 || number == 17 || number == 23 { 4096 } else { 1 << 20 };
+    let grace = if number == 21 || number == 22 { 5 } else { u64::MAX };
+    let config = Config::new(budget).with_expiry(u64::MAX).with_grace(grace);
     let mut engine = Engine::new(config);
     let mut checks = Checks { count: 0, failed: 0 };
     match engine.open_track(None, 0, true) {
@@ -630,7 +632,8 @@ fn leaves_nobody_at_the_end(engine: &mut Engine, track: Id, checks: &mut Checks)
 /// since then, and not since the clock began.
 #[total]
 fn counts_from_the_first_group(engine: &mut Engine, track: Id, is_late: bool, checks: &mut Checks) {
-    come(engine, track, 0, live(None, Some(5)));
+    // So what is late is given up in time.
+    engine.set_answers(track, false);
     engine.advance(100);
     engine.expect(track, 3);
     engine.pass(track, 9);
@@ -641,6 +644,8 @@ fn counts_from_the_first_group(engine: &mut Engine, track: Id, is_late: bool, ch
     checks.that(is_missing(engine, track, 2) && is_missing(engine, track, 3));
     engine.advance(104);
     checks.that(put(engine, track, 10, 1) && is_missing(engine, track, 2));
+    engine.advance(105);
+    checks.that(put(engine, track, 11, 1) && !is_missing(engine, track, 2));
 }
 
 /// Whoever waits for any group is woken by one that was evicted and that another reader asks for.
@@ -649,13 +654,17 @@ fn hears_of_what_is_fetched(engine: &mut Engine, track: Id, checks: &mut Checks)
     'keys: for key in 0..20 {
         checks.that(put(engine, track, key, 512));
     }
+    // This leaves room for one more, as an eviction would wake everybody too.
+    let Some(group) = engine.begin(track, 20) else { return checks.that(false) };
+    engine.write_frame(group, Frame { bytes: PAYLOAD.split_at(512).0, left: 0, time: Some(20) });
+    engine.abort(group);
     checks.that(!engine.has(track, 0) && engine.has(track, 19));
     let Some(any) = engine.open_reader(track, Some(u64::MAX), u64::MAX, 0) else { return checks.that(false) };
     let Some(reader) = engine.open_reader(track, Some(0), u64::MAX, u64::MAX) else { return checks.that(false) };
     checks.that(matches!(engine.wait_any(any, 7), Step::Wait(_)));
     wakes(engine);
     checks.that(matches!(engine.wait_any(any, 7), Step::Wait(_)));
-    checks.that(engine.poll(reader, 1) == Step::Group(0));
+    checks.that(matches!(engine.poll(reader, 1), Step::Group(0)));
     checks.that(wakes(engine));
 }
 
