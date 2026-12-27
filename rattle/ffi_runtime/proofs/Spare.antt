@@ -1,0 +1,572 @@
+-- `spare.rt`, by hand.
+from RattleGenerated.Prelude use ThisTarget
+mod Spare {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, suc, zero
+use Rattle.core.contracts {𝓁} as core
+use Rattle.core.mir as core_mir
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    asking_only, calls_down, passing_in, rewriting_latest, scalar_owned, scalars, size_by_model, the_callee, typing_latest, with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Unlimited {𝓁} use implementing_plain
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use
+    Means, known_struct, owned_in, owned_out, starred_fact, the_row, with_a_parameter, without_starred
+from Rattle.core.specs.Lemmas.Threads.AtomicSharing {𝓁} use look_marked, marking, struct_value
+from Rattle.core.specs.Lemmas.Threads.AtomicTypes {𝓁} use a_pointer
+from Rattle.core.specs.Lemmas.Threads.LatestCalls {𝓁} use glancing, updating
+from Rattle.core.specs.Lemmas.Threads.Threadless {𝓁} use in_core, in_shared_under
+from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among, ghost_of, with_clause
+from Rattle.core.specs.Threads.Atomic use Access, loads, owned_under, swaps
+from Rattle.core.specs.Threads.AtomicWord use IsJustA, MarksAnAtomic, is_pointer, only_field, only_updates
+use Rattle.core.types {𝓁} as core_types
+use Rattle.ffi_runtime.contracts {𝓁} as contracts
+use Rattle.ffi_runtime.crate.goals {𝓁} as goals
+from Rattle.ffi_runtime.crate.proofs.Kept {𝓁} use right_is_smaller, spot_means
+from Rattle.ffi_runtime.crate.proofs.Lane {𝓁} use its_some, none_in, option_type, some_in
+use Rattle.ffi_runtime.crate.src
+use Rattle.ffi_runtime.mir
+from Rattle.ffi_runtime.specs.Spare use
+    IsAt, Like, at_in, entry_in, if_it_stays, is_there, may_be_there, pointer_kind, spare_definition, spare_holds
+use Rattle.ffi_runtime.types {𝓁} as types
+from Rattle.std.specs.Lemmas.Threadless {𝓁} use in_std
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists, given, truth
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleStatements.Goal {𝓁} use IsMet, at_height
+from RattleDescriptions.Function {𝓁} use lasts_the_call
+from RattleStatements.Proofs.Calls {𝓁} use all_met_above, called, declared_at, known_by
+from RattleStatements.Proofs.Floors {𝓁} use may_call_at, to_height
+from RattleDescriptions.DataType {𝓁} use fields_use, fixed_in, parameter_in, parameters_in
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleDescriptions.Linking.HostFacts {𝓁} use SupportsAtomicPointers
+from RattleDescriptions.Rows {𝓁} use calls_rows
+from RattleDescriptions.Use {𝓁} use Basics, lower_rank, of_the_host
+from RattleGenerated.Logic.Types.Kept use seen
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Target use unsigned_word
+from RattleLanguage.Types use Concrete, instance_of, to_args
+from RattleLanguage.Value use Pointer, Value, ptr
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Formula {𝓁} use ftrue
+from RattleOwnership.Meaning {𝓁} use defining, mean, own
+from RattleOwnership.Model use Model, left_of, nil, number, number_of, pair, right_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of, life_in
+from RattleOwnership.Observations.Observing use observed
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.References use pointer_from, pointer_model, scalar_model, variant
+from RattleOwnership.Source {𝓁} use pointer_source
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Values use a_usize, field_pointer, first_value, integer_of, pointer_of, raw_pointer_type, usize_type
+from RattleSep.Derived {𝓁} use acquire
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Typing use declared_variants
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing
+from RattleSep.Statements.Known use Known
+from RattleContracts.Forms.Facts use by_fact
+from Rattle.core.specs.Lemmas.Tokens {𝓁} use for_ever
+from Rattle.core.specs.Lemmas.Threads.PlainSharing {𝓁} use atomic_owned, scalar_is_copy, scalars_copy
+from RattleSep.Statements.Scalars use typed_raw
+from RattleSep.Statements.Steps {𝓁} use assigning, branching, returning, rewriting, typing
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, along, comm, first, itself, mono, same, second, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use either, on_left, on_right
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside, give
+from RattleSpecs.Proofs.SepScript {𝓁} use entailed, have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Owned {𝓁} use scalar_out
+from RattleTypes.Builtin.Shared {𝓁} use ref_out
+from RattleTypes.Lifetime use meet_left, meet_right, ⊑_refl
+from RattleTypes.Observing use observed_possible
+from RattleTypes.Rules.Threadless {𝓁} use by_shape, in_some
+from RattleTyping.Givens {𝓁} use use_among
+from RattleIntegers.Integer use eqb_ℤ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use [], append-nil, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev word_type : Concrete
+word_type = concrete_of (core_types.sync-atomic-plain-Atomic-name (Scalar Ty.raw_pointer))
+
+abbrev marker_type : Concrete
+marker_type = instance_of core_types.marker-PhantomData-head.id (to_args [ raw_pointer_type ])
+
+abbrev Spare : Name → Name
+Spare = types.spare-Spare-name
+
+pub spare-Spare-agrees-by_hand : goals.spare-Spare-agrees
+spare-Spare-agrees-by_hand _ _ _ _ _ _ agrees = record {
+  on = λ m small. let rest = right_of m in
+      ap (λ value. record { at = at_in m; value = value })
+        (agrees.on (right_of rest) (omega (small, right_is_smaller m, right_is_smaller rest)));
+}
+
+pub spare-Spare-threads-by_hand : goals.spare-Spare-threads
+spare-Spare-threads-by_hand D K a =
+    let instance declarations = D in
+    let X = (parameters_in contracts.spare-Spare-head a).type 0 in
+    (λ is_send. hlevel (by_shape, is_send, in_core, in_std),
+      λ is_send κ m p. in_some _ _ λ _.
+        in_shared_under (spare_holds X m) κ _ (hlevel by_shape) (hlevel (by_shape, is_send, in_core, in_std)),
+      λ is_send. hlevel (by_shape, is_send, in_core, in_std))
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  its_meaning : Defines types.spare-Spare-head.id
+        (λ a. spare_definition (fixed_in a).self (parameter_in types.spare-Spare-head a 0))
+      → (X : Name)
+      → Means types.spare-Spare-head.id (arguments_of (Spare X)) (spare_definition (concrete_of (Spare X)) X)
+  its_meaning defines X = with_a_parameter types.spare-Spare-head.id spare_definition X defines
+
+  its_layout : (K : Known) (X : Name)
+      → K.types types.spare-Spare-head.id ≡ some mir.spare-Spare
+      → K.types core_types.marker-PhantomData-head.id ≡ some core_mir.marker-PhantomData
+      → IsJustA raw_pointer_type word_type
+      → MarksAnAtomic (concrete_of (Spare X))
+  its_layout K X has_struct has_marker word = (word_type, marker_type,
+      declared_variants (K.has_types _ _ has_struct) (to_args [ concrete_of X ]) refl,
+      declared_variants (K.has_types _ _ has_marker) (to_args [ raw_pointer_type ]) refl,
+      word)
+
+  held_defining : (X : Name) (m : Model) (p : Pointer)
+      → mean (owned_under (spare_holds X m) p) ⊢ defining (owned_under (spare_holds X m) p)
+  held_defining X m p = itself
+
+  pub spare-impl-Spare-X-is_empty-by_hand : goals.spare-impl-Spare-X-is_empty
+  spare-impl-Spare-X-is_empty-by_hand G B x uses met _ =
+      let all = goals.spare-impl-Spare-X-is_empty-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let its = contracts.spare-impl-Spare-X-is_empty-contract in
+      let during = B.witnesses.during in
+      let bounds = all_met_above G B.wanted.is_total (its.at_generics S.declarations x).constraints
+          (to_height B during 0 ⊑_refl) met in
+      let fact = fact_among G B.callees all uses in
+      let addr = core.ptr-impl-mut-T-addr-contract in
+      let f = core.sync-atomic-plain-impl-Atomic-mut-T-load-contract in
+      let rows = core.sync-atomic-plain-impl-Atomic-mut-T-load-rows in
+      implementing_plain src.spare-impl-Spare-X-is_empty [ concrete_of x.X.name ] its none B x K refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let X = x.X.name
+          let Self = Spare X
+          let κ = a.ghost.0 0
+          let is_within = ⊑_trans lasts (meet_left κ during)
+          let lives = ⊑_trans lasts (meet_right κ during)
+          let m = left_of a.models
+          let p = pointer_of (first_value a.values)
+          let access : Access = record {
+            action = loads;
+            lifetime = κ;
+            address = field_pointer (concrete_of Self) 0 0 p;
+            order = 0;
+            is_order = omega;
+          }
+          have [ "pre" ] [ "spare" ] (first _ ⨾ first _ ⨾ ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+          update [ "spare", "alive" ] [ "spare", "alive" ] (
+              look_marked is_pointer
+                (a_pointer (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                (concrete_of Self) (spare_holds X) τ m p
+                (its_meaning (has contracts.spare-Spare-ownership refl) X) (held_defining X m) is_within)
+          is_field ← obtain "spare" itself
+          past_copies refl
+          addressing refl is_field
+          assigning refl
+          seen ←
+              glancing τ t is_pointer access only_updates (may_be_there X m) refl "spare"
+                (the_row G B f rows (record { T = x.X }) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+          past_copies refl
+          address ←
+              invoking τ t
+                (declared_at B.wanted (
+                  called G addr (record { T = x.X }) (at_height B during B.witnesses.level 0) (has (calls_function addr) refl) tt bounds))
+                (scalars [ ptr seen ]) [] "address" refl lives (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (scalar_owned G Ty.raw_pointer (ptr seen) ⨾ alone ⨾ with_plain λ _. asking_only B.wanted tt)
+          typed ← typing_latest refl
+          y ← obtain "address" itself
+          is ← learn [ "address" ] (first _ ⨾ scalar_out (Ty.int (unsigned_word S.declarations.target)) y address)
+          said ← learn [ "address" ] (second _ ⨾ observed_possible _)
+          let n : (n : ℕ) × (address ≡ a_usize n) × (n ≡ (seen).address) =
+              (number_of y, (size_by_model typed).0 ∙ ap (λ m. a_usize (number_of m)) is, said.1.lower)
+          rewriting_latest refl n.1
+          assigning refl
+          returning refl
+          let is_none = Value.bool (eqb_ℤ (integer_of (a_usize n.0)) (integer_of (a_usize 0)))
+          leaving [] refl (
+              choosing _ (scalar_model is_none) (scalar_owned G Ty.bool is_none ⨾ with_plain λ _. tt))
+
+  stays_there : (stays : ℕ) {p q : Pointer} → p ≡ q → IsAt (if_it_stays stays q) p
+  stays_there stays {p} {q} is = by (eqb stays 0) where
+    by : (roams : Bool) → IsAt (cond roams none (some q)) p
+    by true = tt
+    by false = is
+
+  -- What was there, if it was anything, is whoever's that took it.
+  taken_out : (X : Name) (m : Model) (p : Pointer) → ¬ (p.address ≡ 0) → mean (may_be_there X m p) ⊢ mean (is_there X m p)
+  taken_out X m p is = either (for_each λ none. absurd (is none)) itself
+
+  pub spare-impl-Spare-Entry-T-take-by_hand : goals.spare-impl-Spare-Entry-T-take
+  spare-impl-Spare-Entry-T-take-by_hand G B x uses met _ =
+      let all = goals.spare-impl-Spare-Entry-T-take-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let its = contracts.spare-impl-Spare-Entry-T-take-contract in
+      let during = B.witnesses.during in
+      let bounds = all_met_above G B.wanted.is_total (its.at_generics S.declarations x).constraints
+          (to_height B during 0 ⊑_refl) met in
+      -- An entry lives as long as what it is of.
+      let longer =
+          subst (λ all. IsMet G B.wanted.is_total (at_height B during B.witnesses.level 0) (lasts_the_call all) × Unit {𝓁 + 1})
+            (sym (append-nil (life_in x.T.name))) bounds.1 in
+      let fact = fact_among G B.callees all uses in
+      let addr = core.ptr-impl-mut-T-addr-contract in
+      let f = core.sync-atomic-plain-impl-Atomic-mut-T-swap-contract in
+      let rows = core.sync-atomic-plain-impl-Atomic-mut-T-swap-rows in
+      let null = core.ptr-null_mut-contract in
+      implementing_plain src.spare-impl-Spare-Entry-T-take [ concrete_of x.T.name, x.T-HasKey-witness ] its none B x K refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let kept = contracts.spare-Entry-kept_invariants S.declarations (seen x.T) (record { T-HasKey = x.T-HasKey })
+          let E = (contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept).name
+          let Self = Spare E
+          let κ = a.ghost.0 0
+          let is_within = ⊑_trans lasts (meet_left κ during)
+          let lives = ⊑_trans lasts (meet_right κ during)
+          let m = left_of a.models
+          let p = pointer_of (first_value a.values)
+          have [ "pre" ] [ "spare" ] (first _ ⨾ first _ ⨾ ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+          update [ "spare", "alive" ] [ "spare", "alive" ] (
+              look_marked is_pointer
+                (a_pointer (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                (concrete_of Self) (spare_holds E) τ m p
+                (its_meaning (has contracts.spare-Spare-ownership refl) E) (held_defining E m) is_within)
+          is_field ← obtain "spare" itself
+          past_copies refl
+          addressing refl is_field
+          v ←
+              invoking τ t
+                (declared_at B.wanted (
+                  called G null (record { T = contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept }) (at_height B during B.witnesses.level 0) (has (calls_function null) refl) tt longer))
+                (scalars []) [] "null" refl lives (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (with_plain λ _. asking_only B.wanted tt)
+          typed ← typing_latest refl
+          rewriting_latest refl (typed_raw typed).0
+          y ← obtain "null" itself
+          is ← learn [ "null" ] (first _ ⨾ scalar_out Ty.raw_pointer y v)
+          said ← learn [ "null" ] (second _ ⨾ observed_possible _)
+          let none = pointer_of v
+          let is_null : none.address ≡ 0 =
+              sym (ap (λ v. (pointer_from (scalar_model v)).address) (typed_raw typed).0)
+                ∙ ap (λ m. (pointer_from m).address) is ∙ said.1.lower
+          let access : Access = record {
+            action = swaps none;
+            lifetime = κ;
+            address = field_pointer (concrete_of Self) 0 0 p;
+            order = 3;
+            is_order = omega;
+          }
+          have [] [ "mine" ] (give is_null ⨾ on_left _ ⨾ same (mean (may_be_there E m none)))
+          past_copies refl
+          assigning refl
+          found ←
+              updating τ t is_pointer access only_updates (may_be_there E m) (may_be_there E m none) (may_be_there E m) tt
+                (λ _ _. entailed (mono (acquire _) itself ⨾ comm _ _)) "spare" "mine"
+                (the_row G B f rows (record { T = contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept }) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+          past_copies refl
+          address ←
+              invoking τ t
+                (declared_at B.wanted (
+                  called G addr (record { T = contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept }) (at_height B during B.witnesses.level 0) (has (calls_function addr) refl) tt longer))
+                (scalars [ ptr found ]) [] "address" refl lives (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (scalar_owned G Ty.raw_pointer (ptr found) ⨾ alone ⨾ with_plain λ _. asking_only B.wanted tt)
+          typed ← typing_latest refl
+          y ← obtain "address" itself
+          is ← learn [ "address" ] (first _ ⨾ scalar_out (Ty.int (unsigned_word S.declarations.target)) y address)
+          said ← learn [ "address" ] (second _ ⨾ observed_possible _)
+          let n : (n : ℕ) × (address ≡ a_usize n) × (n ≡ (found).address) =
+              (number_of y, (size_by_model typed).0 ∙ ap (λ m. a_usize (number_of m)) is, said.1.lower)
+          rewriting_latest refl n.1
+          assigning refl
+          let options = has (fields_use option_type) refl
+          let Place = types.block-Spot-name E
+          is_some ← branching refl λ _. do
+            assigning refl
+            returning refl
+            leaving [] refl (choosing _ (variant 0 []) (none_in G options Place ⨾ with_clause λ _ it e. absurd (cc only e)))
+          have [ "mine" ] [ "mine" ] (taken_out E m found λ none. absurd (grind only (is_some, n.2, none)))
+          k ← obtain "mine" itself
+          assigning refl
+          assigning refl
+          past_copies refl
+          returning refl
+          let made = pair (pointer_model found) (k.0).0
+          leaving [ "mine" ] refl (
+              choosing _ (variant 1 [ made ]) (
+                add_emp
+                ⨾ mono (give refl) itself
+                ⨾ choosing _ (found, refl) itself
+                ⨾ owned_in (spot_means (has contracts.block-Spot-ownership refl) E) (concrete_of Place) made _
+                ⨾ some_in G options Place made _
+                ⨾ with_clause λ π it e.
+                  (sym (ap (λ o. o.value.first) (its_some e)) ∙ ap (λ y. (y, x.T.decode π y)) (k.0).1,
+                    subst (λ o. IsAt (at_in m) o) (ap (λ o. o.at) (its_some e)) k.1)))
+
+  pub spare-impl-Spare-Entry-T-give-by_hand : goals.spare-impl-Spare-Entry-T-give
+  spare-impl-Spare-Entry-T-give-by_hand G B x uses met _ =
+      let all = goals.spare-impl-Spare-Entry-T-give-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let its = contracts.spare-impl-Spare-Entry-T-give-contract in
+      let during = B.witnesses.during in
+      let bounds = all_met_above G B.wanted.is_total (its.at_generics S.declarations x).constraints
+          (to_height B during 0 ⊑_refl) met in
+      -- An entry lives as long as what it is of.
+      let longer =
+          subst (λ all. IsMet G B.wanted.is_total (at_height B during B.witnesses.level 0) (lasts_the_call all) × Unit {𝓁 + 1})
+            (sym (append-nil (life_in x.T.name))) bounds.1 in
+      let fact = fact_among G B.callees all uses in
+      let addr = core.ptr-impl-mut-T-addr-contract in
+      let f = core.sync-atomic-plain-impl-Atomic-mut-T-swap-contract in
+      let rows = core.sync-atomic-plain-impl-Atomic-mut-T-swap-rows in
+      implementing_plain src.spare-impl-Spare-Entry-T-give [ concrete_of x.T.name, x.T-HasKey-witness ] its none B x K refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let kept = contracts.spare-Entry-kept_invariants S.declarations (seen x.T) (record { T-HasKey = x.T-HasKey })
+          let E = (contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept).name
+          let Self = Spare E
+          let κ = a.ghost.0 0
+          let is_within = ⊑_trans lasts (meet_left κ during)
+          let lives = ⊑_trans lasts (meet_right κ during)
+          let m = left_of a.models
+          let p = pointer_of (first_value a.values)
+          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+          have [ "pre" ] [ "spare", "spot" ] (
+              first _
+              ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+                  (first _ ⨾ owned_out (spot_means (has contracts.block-Spot-ownership refl) E) (concrete_of (types.block-Spot-name E)) _ _))
+          z ← obtain "spot" itself
+          let mine = z.0
+          rewriting 1 refl (sym z.1)
+          have [ "spot" ] [ "is", "spot" ] itself
+          is ← obtain "is" itself
+          let entry : Like (entry_in m) × IsAt (at_in m) (pointer_from (pointer_model mine)) =
+              ((right_of (left_of (right_of a.models)), λ i. (facts.1.0.0 i).0),
+                subst (λ o. IsAt (at_in m) (pointer_from o)) is facts.1.0.1)
+          have [ "spot" ] [ "mine" ] (choosing _ entry itself ⨾ on_right _ ⨾ same (mean (may_be_there E m mine)))
+          past_copies refl
+          assigning refl
+          update [ "spare", "alive" ] [ "spare", "alive" ] (
+              look_marked is_pointer
+                (a_pointer (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                (concrete_of Self) (spare_holds E) τ m p
+                (its_meaning (has contracts.spare-Spare-ownership refl) E) (held_defining E m) is_within)
+          is_field ← obtain "spare" itself
+          past_copies refl
+          addressing refl is_field
+          let access : Access = record {
+            action = swaps mine;
+            lifetime = κ;
+            address = field_pointer (concrete_of Self) 0 0 p;
+            order = 3;
+            is_order = omega;
+          }
+          past_copies refl
+          assigning refl
+          found ←
+              updating τ t is_pointer access only_updates (may_be_there E m) (may_be_there E m mine) (may_be_there E m) tt
+                (λ _ _. entailed (mono (acquire _) itself ⨾ comm _ _)) "spare" "mine"
+                (the_row G B f rows (record { T = contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept }) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+          past_copies refl
+          address ←
+              invoking τ t
+                (declared_at B.wanted (
+                  called G addr (record { T = contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept }) (at_height B during B.witnesses.level 0) (has (calls_function addr) refl) tt longer))
+                (scalars [ ptr found ]) [] "address" refl lives (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (scalar_owned G Ty.raw_pointer (ptr found) ⨾ alone ⨾ with_plain λ _. asking_only B.wanted tt)
+          typed ← typing_latest refl
+          y ← obtain "address" itself
+          is ← learn [ "address" ] (first _ ⨾ scalar_out (Ty.int (unsigned_word S.declarations.target)) y address)
+          said ← learn [ "address" ] (second _ ⨾ observed_possible _)
+          let n : (n : ℕ) × (address ≡ a_usize n) × (n ≡ (found).address) =
+              (number_of y, (size_by_model typed).0 ∙ ap (λ m. a_usize (number_of m)) is, said.1.lower)
+          rewriting_latest refl n.1
+          assigning refl
+          let options = has (fields_use option_type) refl
+          let Place = types.block-Spot-name E
+          is_some ← branching refl λ _. do
+            assigning refl
+            returning refl
+            leaving [] refl (choosing _ (variant 0 []) (none_in G options Place ⨾ with_clause λ _ it e. absurd (cc only e)))
+          have [ "mine" ] [ "mine" ] (taken_out E m found λ none. absurd (grind only (is_some, n.2, none)))
+          k ← obtain "mine" itself
+          assigning refl
+          assigning refl
+          past_copies refl
+          returning refl
+          let made = pair (pointer_model found) (k.0).0
+          leaving [ "mine" ] refl (
+              choosing _ (variant 1 [ made ]) (
+                add_emp
+                ⨾ mono (give refl) itself
+                ⨾ choosing _ (found, refl) itself
+                ⨾ owned_in (spot_means (has contracts.block-Spot-ownership refl) E) (concrete_of Place) made _
+                ⨾ some_in G options Place made _
+                ⨾ with_clause λ π it e.
+                  (sym (ap (λ o. o.value.first) (its_some e)) ∙ ap (λ y. (y, x.T.decode π y)) (k.0).1,
+                    subst (λ o. IsAt (at_in m) o) (ap (λ o. o.at) (its_some e)) k.1)))
+
+  pub spare-impl-Spare-X-of-by_hand : goals.spare-impl-Spare-X-of
+  spare-impl-Spare-X-of-by_hand G B x uses met _ =
+      let all = goals.spare-impl-Spare-X-of-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let its = contracts.spare-impl-Spare-X-of-contract in
+      let during = B.witnesses.during in
+      let new = core.sync-atomic-plain-impl-Atomic-mut-T-new-contract in
+      implementing_plain src.spare-impl-Spare-X-of [ concrete_of x.X.name ] its none B x K refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let X = x.X.name
+          let Self = Spare X
+          let spot = left_of a.models
+          let m = pair (number (ghost_of a).stays) spot
+          have [ "pre" ] [ "spot" ] (
+              first _ ⨾ first _ ⨾ owned_out (spot_means (has contracts.block-Spot-ownership refl) X) (concrete_of (types.block-Spot-name X)) _ _)
+          z ← obtain "spot" itself
+          let mine = z.0
+          have [ "spot" ] [ "is", "spot" ] itself
+          is ← obtain "is" itself
+          have [ "spot" ] [ "mine" ] (
+              choosing _ ((entry_in m, refl), stays_there (ghost_of a).stays (ap pointer_from (sym is))) itself
+              ⨾ on_right _ ⨾ same (mean (may_be_there X m mine)))
+          rewriting 0 refl (sym z.1)
+          past_copies refl
+          assigning refl
+          past_copies refl
+          u ←
+              invoking τ t
+                (declared_at B.wanted (
+                  called G new (record { T = x.X }) (at_height B during B.witnesses.level 0) (has (calls_function new) refl) tt tt))
+                (scalars [ ptr mine ]) [] "word" refl lasts (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (scalar_owned G Ty.raw_pointer (ptr mine) ⨾ alone ⨾ without_starred (asking_only B.wanted tt))
+          made ← obtain "word" (
+              starred_fact _ _ _ λ u. IsJustA raw_pointer_type word_type × (only_field (only_field u) ≡ ptr mine))
+          assigning refl
+          past_copies refl
+          assigning refl
+          returning refl
+          leaving [ "mine" ] refl (
+              choosing _ m (
+                add_emp
+                ⨾ comm _ _
+                ⨾ along (λ v. mean (owned_under (spare_holds X m) (pointer_of v))) (sym made.1)
+                ⨾ held_defining X m _
+                ⨾ give (its_layout K X refl refl made.0)
+                ⨾ owned_in (its_meaning (has contracts.spare-Spare-ownership refl) X) (concrete_of Self) m (marking (concrete_of Self) marker_type u)
+                ⨾ with_clause λ _. refl))
+
+  pub spare-impl-Spare-Entry-T-into_inner-by_hand : goals.spare-impl-Spare-Entry-T-into_inner
+  spare-impl-Spare-Entry-T-into_inner-by_hand G B x uses met _ =
+      let all = goals.spare-impl-Spare-Entry-T-into_inner-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let its = contracts.spare-impl-Spare-Entry-T-into_inner-contract in
+      let during = B.witnesses.during in
+      let bounds = all_met_above G B.wanted.is_total (its.at_generics S.declarations x).constraints
+          (to_height B during 0 ⊑_refl) met in
+      -- An entry lives as long as what it is of.
+      let longer =
+          subst (λ all. IsMet G B.wanted.is_total (at_height B during B.witnesses.level 0) (lasts_the_call all) × Unit {𝓁 + 1})
+            (sym (append-nil (life_in x.T.name))) bounds.1 in
+      let addr = core.ptr-impl-mut-T-addr-contract in
+      let into = core.sync-atomic-plain-impl-Atomic-T-into_inner-contract in
+      implementing_plain src.spare-impl-Spare-Entry-T-into_inner [ concrete_of x.T.name, x.T-HasKey-witness ] its none B x K refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let kept = contracts.spare-Entry-kept_invariants S.declarations (seen x.T) (record { T-HasKey = x.T-HasKey })
+          let E = (contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept).name
+          let Self = Spare E
+          let m = left_of a.models
+          have [ "pre" ] [ "spare" ] (first _ ⨾ first _ ⨾ owned_out (its_meaning (has contracts.spare-Spare-ownership refl) E) (concrete_of Self) _ _)
+          _ ← obtain "spare" itself
+          typed ← typing 0 refl
+          let (values, is, _) =
+              struct_value (known_struct {types = [ word_type, marker_type ]} K (concrete_of Self) refl) typed
+          let word = values.0
+          have [ "spare" ] [ "spare" ] (
+              first _ ⨾ along (λ v. mean (may_be_there E m (pointer_of (only_field (only_field (only_field v)))))) (sym is))
+          rewriting 0 refl (sym is)
+          past_copies refl
+          assigning refl
+          past_copies refl
+          seen ←
+              invoking τ t
+                (the_callee G B into (record { T = pointer_source Ty.raw_pointer }) (has (calls_function into) refl)
+                  (tt, (record { satisfied = by_fact (scalar_is_copy G B Ty.raw_pointer (has scalars_copy refl)) }, (for_ever, tt))))
+                (passing_in [] [ nil ] [ word ]) [] "seen" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (atomic_owned (has core.sync-atomic-plain-Atomic-ownership refl) Ty.raw_pointer nil word
+                  ⨾ alone
+                  ⨾ without_starred (asking_only B.wanted tt))
+          is_seen ← obtain "seen" (starred_fact _ _ _ λ u. only_field (only_field word) ≡ u)
+          let found = pointer_of seen
+          typed_seen ← typing_latest refl
+          let is_found : seen ≡ ptr found = (typed_raw typed_seen).0
+          have [ "spare" ] [ "mine" ] (along (λ v. mean (may_be_there E m (pointer_of v))) is_seen)
+          rewriting_latest refl is_found
+          past_copies refl
+          address ←
+              invoking τ t
+                (declared_at B.wanted (
+                  called G addr (record { T = contracts.spare-Entry-source S.declarations x.T x.T-HasKey-witness kept }) (at_height B during B.witnesses.level 0) (has (calls_function addr) refl) tt longer))
+                (scalars [ ptr found ]) [] "address" refl lasts (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (scalar_owned G Ty.raw_pointer (ptr found) ⨾ alone ⨾ with_plain λ _. asking_only B.wanted tt)
+          typed ← typing_latest refl
+          y ← obtain "address" itself
+          is ← learn [ "address" ] (first _ ⨾ scalar_out (Ty.int (unsigned_word S.declarations.target)) y address)
+          said ← learn [ "address" ] (second _ ⨾ observed_possible _)
+          let n : (n : ℕ) × (address ≡ a_usize n) × (n ≡ (found).address) =
+              (number_of y, (size_by_model typed).0 ∙ ap (λ m. a_usize (number_of m)) is, said.1.lower)
+          rewriting_latest refl n.1
+          assigning refl
+          let options = has (fields_use option_type) refl
+          let Place = types.block-Spot-name E
+          is_some ← branching refl λ _. do
+            assigning refl
+            returning refl
+            leaving [] refl (choosing _ (variant 0 []) (none_in G options Place ⨾ with_clause λ _ it e. absurd (cc only e)))
+          have [ "mine" ] [ "mine" ] (taken_out E m found λ none. absurd (grind only (is_some, n.2, none)))
+          k ← obtain "mine" itself
+          assigning refl
+          assigning refl
+          past_copies refl
+          returning refl
+          let made = pair (pointer_model found) (k.0).0
+          leaving [ "mine" ] refl (
+              choosing _ (variant 1 [ made ]) (
+                add_emp
+                ⨾ mono (give refl) itself
+                ⨾ choosing _ (found, refl) itself
+                ⨾ owned_in (spot_means (has contracts.block-Spot-ownership refl) E) (concrete_of Place) made _
+                ⨾ some_in G options Place made _
+                ⨾ with_clause λ π it e.
+                  (sym (ap (λ o. o.value.first) (its_some e)) ∙ ap (λ y. (y, x.T.decode π y)) (k.0).1,
+                    subst (λ o. IsAt (at_in m) o) (ap (λ o. o.at) (its_some e)) k.1)))
+
