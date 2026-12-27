@@ -202,6 +202,21 @@ fn a_method_that_lends() {
     let (source, proofs) = text(&[borrow(Type::Object(0))]);
     assert!(source.contains("c_self.lent.begin()"), "{source}");
     has(proofs, &["cross-Packed", "cross-Single", "object-Shared"]);
+
+    let count = Function {
+        loans: vec![Some(Arg::Receiver)],
+        ..method("count", Receiver::Ref, &[], borrow(COUNT))
+    };
+    let files = glue(vec![object(Form::Hidden, true, vec![count])], vec![])
+        .expect("the C functions");
+    let source = files
+        .iter()
+        .find(|it| it.0 == "c_c/src/of_own.rt")
+        .expect("its functions")
+        .1
+        .clone();
+    assert!(source.contains("c::Own::count(own.get())"), "{source}");
+    assert!(!source.contains("count(it)"), "{source}");
 }
 
 #[test]

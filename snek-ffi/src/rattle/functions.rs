@@ -540,7 +540,9 @@ impl Writer<'_> {
                 }
                 Type::Object(_) => {
                     // A use that lends nothing ends with its call, and takes no lock unless something else has the value.
-                    let lends = function.slots().any(|it| it.1 == Some(arg));
+                    let lends = function
+                        .slots()
+                        .any(|it| it.0.some().is_ref() && it.1 == Some(arg));
                     if lends && !is_option && self.is_alone(function, arg) {
                         panics.push(format!("(¬ (IsThere {c}.old.lent))"));
                         let _ = writeln!(checks, "    if {c}.lent.is_none() {{ missing() }}");
