@@ -297,29 +297,6 @@ fn live(mut checker: Checker<World>, goals: Vec<CoverGoal>) -> Result<Stats, Err
 #[test]
 #[cfg_attr(miri, ignore = "too many schedules")]
 fn every_schedule_delivers() {
-    for closes in [true, false] {
-        for (producers, pushes, consumers) in [(1, 2, 1), (1, 2, 2), (2, 1, 1), (2, 1, 2)] {
-            let world = World::new(producers, pushes, consumers, closes, Bug::None);
-            let lively =
-                live(klaw::checker(world), vec![]).unwrap_or_else(|error| panic!("{error}"));
-            assert!(lively.quiet > 0, "nothing came to its end");
-            println!("{producers}x{pushes} to {consumers}, closes: {closes}: {lively:?}");
-        }
-    }
-}
-
-#[test]
-fn the_model_is_sound() {
-    klaw::checker(World::new(1, 1, 1, true, Bug::None))
-        .audit()
-        .check()
-        .unwrap_or_else(|error| panic!("{error}"));
-}
-
-/// The schedules that the rules are about do happen.
-#[test]
-fn the_races_are_reached() {
-    let world = World::new(1, 2, 2, true, Bug::None);
     let is_stale = |it: &World| {
         it.threads.iter().any(|thread| match thread {
             Thread::Wake(id, woken, Then::Wait(wait)) if woken.is_empty() => {
@@ -336,14 +313,34 @@ fn the_races_are_reached() {
             _ => false,
         })
     };
-    live(
-        klaw::checker(world),
-        vec![
-            ("a stale wait", Box::new(is_stale)),
-            ("a wake before the park", Box::new(is_early)),
-        ],
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
+    for closes in [true, false] {
+        for (producers, pushes, consumers) in [(1, 2, 1), (1, 2, 2), (2, 1, 1), (2, 1, 2)] {
+            let world = World::new(producers, pushes, consumers, closes, Bug::None);
+            let goals = if closes && (producers, pushes, consumers) == (1, 2, 2) {
+                vec![
+                    (
+                        "a stale wait",
+                        Box::new(is_stale) as Box<dyn Fn(&World) -> bool>,
+                    ),
+                    ("a wake before the park", Box::new(is_early)),
+                ]
+            } else {
+                vec![]
+            };
+            let lively =
+                live(klaw::checker(world), goals).unwrap_or_else(|error| panic!("{error}"));
+            assert!(lively.quiet > 0, "nothing came to its end");
+            println!("{producers}x{pushes} to {consumers}, closes: {closes}: {lively:?}");
+        }
+    }
+}
+
+#[test]
+fn the_model_is_sound() {
+    klaw::checker(World::new(1, 1, 1, true, Bug::None))
+        .audit()
+        .check()
+        .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[track_caller]

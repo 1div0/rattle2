@@ -636,42 +636,17 @@ const CROSSING: Bounds = Bounds {
     closes: true,
 };
 
-fn come_to_rest(bounds: Bounds) {
+fn come_to_rest(bounds: Bounds, goals: Vec<CoverGoal>) {
     let world = World::new(bounds, Bug::None);
-    let lively = live(klaw::checker(world), vec![]).unwrap_or_else(|error| panic!("{error}"));
+    let lively = live(klaw::checker(world), goals).unwrap_or_else(|error| panic!("{error}"));
     assert!(lively.quiet > 0, "nothing came to its end");
     println!("{bounds:?}: {lively:?}");
 }
 
 #[test]
 fn every_schedule_comes_to_rest() {
-    come_to_rest(TIGHT);
-    come_to_rest(Bounds { window: 1, ..TIGHT });
-}
-
-#[test]
-fn more_room_changes_nothing() {
-    come_to_rest(Bounds { room: 2, ..TIGHT });
-}
-
-/// Its schedules are most of all. A build without optimizations, for which `snek test` sets the variable, has one byte less to send.
-#[test]
-fn crossing_closes_come_to_rest() {
-    come_to_rest(if option_env!("SNEK_SMOKE").is_some() {
-        Bounds {
-            bytes: 1,
-            ..CROSSING
-        }
-    } else {
-        CROSSING
-    });
-}
-
-/// The rules are about something: each of these happens.
-#[test]
-fn the_races_are_reached() {
-    live(
-        klaw::checker(World::new(TIGHT, Bug::None)),
+    come_to_rest(
+        TIGHT,
         vec![
             ("a blocked writer", Box::new(World::is_blocked)),
             (
@@ -682,34 +657,71 @@ fn the_races_are_reached() {
                 }),
             ),
         ],
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
-    live(
-        klaw::checker(World::new(CROSSING, Bug::None)),
-        vec![
-            (
-                "both closed before hearing of it",
-                Box::new(|it: &World| {
-                    it.sides
-                        .iter()
-                        .all(|it| matches!(it.cause, Some(Told::Here(_))))
-                }),
-            ),
-            (
-                "the transport is full as the endpoint closes",
-                Box::new(|it: &World| {
-                    it.sides[SERVER].cause.is_some()
-                        && !it.sides[SERVER].is_ended
-                        && it.ways[SERVER].len() == 1
-                }),
-            ),
-            (
-                "a blocked writer hears of a close",
-                Box::new(|it: &World| it.is_blocked() && it.sides[CLIENT].cause.is_some()),
-            ),
-        ],
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
+    );
+    come_to_rest(Bounds { window: 1, ..TIGHT }, vec![]);
+}
+
+#[test]
+fn more_room_changes_nothing() {
+    come_to_rest(Bounds { room: 2, ..TIGHT }, vec![]);
+}
+
+/// Its schedules are most of all. A build without optimizations, for which `snek test` sets the variable, has one byte less to send.
+#[test]
+fn crossing_closes_come_to_rest() {
+    let bounds = if option_env!("SNEK_SMOKE").is_some() {
+        Bounds {
+            bytes: 1,
+            ..CROSSING
+        }
+    } else {
+        CROSSING
+    };
+    if option_env!("SNEK_SMOKE").is_some() {
+        come_to_rest(bounds, vec![]);
+        for goal in [
+            Box::new(|it: &World| {
+                it.sides
+                    .iter()
+                    .all(|it| matches!(it.cause, Some(Told::Here(_))))
+            }) as Box<dyn Fn(&World) -> bool>,
+            Box::new(|it: &World| {
+                it.sides[SERVER].cause.is_some()
+                    && !it.sides[SERVER].is_ended
+                    && it.ways[SERVER].len() == 1
+            }),
+            Box::new(|it: &World| it.is_blocked() && it.sides[CLIENT].cause.is_some()),
+        ] {
+            let found = klaw::checker(World::new(CROSSING, Bug::None)).find(goal);
+            assert!(found.expect("no bound").is_some());
+        }
+    } else {
+        come_to_rest(
+            bounds,
+            vec![
+                (
+                    "both closed before hearing of it",
+                    Box::new(|it: &World| {
+                        it.sides
+                            .iter()
+                            .all(|it| matches!(it.cause, Some(Told::Here(_))))
+                    }),
+                ),
+                (
+                    "the transport is full as the endpoint closes",
+                    Box::new(|it: &World| {
+                        it.sides[SERVER].cause.is_some()
+                            && !it.sides[SERVER].is_ended
+                            && it.ways[SERVER].len() == 1
+                    }),
+                ),
+                (
+                    "a blocked writer hears of a close",
+                    Box::new(|it: &World| it.is_blocked() && it.sides[CLIENT].cause.is_some()),
+                ),
+            ],
+        );
+    }
 }
 
 /// What each event makes of a world.

@@ -436,7 +436,11 @@ fn holds(scene: Scene, outcomes: &[Ended]) {
         "outcome 4",
         "outcome 5",
     ];
-    let goals = outcomes
+    assert!(
+        outcomes.len() <= NAMES.len(),
+        "too many outcomes: {outcomes:?}"
+    );
+    let mut goals: Vec<Goal> = outcomes
         .iter()
         .zip(NAMES)
         .map(|(outcome, name)| {
@@ -447,7 +451,11 @@ fn holds(scene: Scene, outcomes: &[Ended]) {
             )
         })
         .collect();
-    let stats = live(scene, goals).unwrap_or_else(|error| panic!("{scene:?}: {error}"));
+    if scene == SCENE {
+        goals.push(Goal::State("a group is early", Box::new(World::is_early)));
+    }
+    let stats = live(scene, goals)
+        .unwrap_or_else(|error| panic!("{scene:?}, outcomes {outcomes:?}: {error}"));
     println!("{scene:?}: {stats:?}");
 }
 
@@ -473,16 +481,6 @@ fn time_stops_nobody() {
         ..SCENE
     };
     holds(scene, &[Ended::Complete]);
-}
-
-/// A group comes before the answer that names its track.
-#[test]
-fn a_group_waits_for_its_name() {
-    live(
-        SCENE,
-        vec![Goal::State("a group is early", Box::new(World::is_early))],
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]
