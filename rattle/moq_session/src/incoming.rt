@@ -331,14 +331,14 @@ impl Session {
                 }
             }
             Turn::Finish(stream) => {
-                let info = self.info_after_ask(stream);
+                let info = self.info_after_ask(key, number);
                 self.end_asker(engine, stream, false);
                 if let Some(info) = info {
                     self.end_info(info, false);
                 }
             }
             Turn::Cancel(stream) => {
-                let info = self.info_after_ask(stream);
+                let info = self.info_after_ask(key, number);
                 self.end_asker(engine, stream, true);
                 if let Some(info) = info {
                     self.end_info(info, false);
@@ -440,8 +440,8 @@ impl Session {
         Some(feed)
     }
 
-    fn info_after_ask(&mut self, stream: Id) -> Option<Id> {
-        let (_, feed, on) = self.feed_of(stream)?;
+    fn info_after_ask(&mut self, key: u64, number: u64) -> Option<Id> {
+        let (feed, on) = self.incoming.get_mut(&key)?.numbered(number)?;
         if feed.told.is_some() && on.own.main.is_none() && on.own.fills.is_empty() {
             feed.info
         } else {
