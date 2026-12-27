@@ -313,14 +313,14 @@ fn knows_no_start_without_a_group(checks: &mut Checks) {
     checks.that(asked.has(&bounded) == Some(Some(21)) && asked.has(&all).is_none());
     checks.that(made(asked.edit(&[want(all)], &mut met)) == Made::Change(1, 1, 0));
     checks.that(asked.ranges().as_slice() == [all]);
-    // It is known from before that these start at 7, whether the peer answered or not.
-    let joined = range(Some(Anchor::Joined { at: Position { group: 7, frame: 0 }, max }), None);
-    'answers: for is_answered in [false, true] {
-        let Some(mut asked) = open(&[Want { range: bounded, base: Some(7) }], &[]) else { return checks.that(false) };
+    // It is known from before where these start, whether the peer answered or not.
+    'answers: for (base, is_answered) in [(7, false), (7, true), (0, false), (0, true)] {
+        let joined = range(Some(Anchor::Joined { at: Position { group: base, frame: 0 }, max }), None);
+        let Some(mut asked) = open(&[Want { range: bounded, base: Some(base) }], &[]) else { return checks.that(false) };
         if is_answered {
             checks.that(asked.hear(start(0, None)).is_ok());
         }
-        checks.that(asked.has(&bounded) == Some(Some(7)));
+        checks.that(asked.has(&bounded) == Some(Some(base)));
         checks.that(made(asked.edit(&[want(all)], &mut met)) == Made::Change(1, 1, 0));
         checks.that(asked.ranges().as_slice() == [joined]);
     }

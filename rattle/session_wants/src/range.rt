@@ -109,6 +109,11 @@ pub fn low(range: &Range) -> u64
     }
 }
 
+/// Whether a range says which group it starts with.
+pub fn is_placed(range: &Range) -> bool {
+    matches!(range.start, Some(Anchor::Absolute(_)) | Some(Anchor::Joined { .. }))
+}
+
 /// A range ends before this group.
 pub fn high(range: &Range) -> u64
     ensures { result ≡ specs.high range.now }

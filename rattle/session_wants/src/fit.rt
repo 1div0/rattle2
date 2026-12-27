@@ -1,7 +1,7 @@
 //! Fewer ranges for more: moq-net's `lite/subscriber/fit.rs`.
 
 use crate::asked::Wanted;
-use crate::range::{bare, high, longer, low, max_age, position, urgent};
+use crate::range::{bare, high, is_placed, longer, low, max_age, position, urgent};
 use moq_lite::{Anchor, Policy, Range};
 
 /// How many ranges a subscription has at most. An update that takes out all of them and adds as many still fits a pipe, with
@@ -11,7 +11,7 @@ pub const RANGES_MAX: usize = 64;
 /// What two ranges join by.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// It starts at a group or a time.
+    /// It starts at a group or a time. Both are on one line, as a group's number is the time that it starts at.
     Placed,
     Oldest,
     Live,
@@ -61,7 +61,7 @@ fn join(one: &Wanted, other: &Wanted) -> Wanted
     let end = if high(one) < high(other) { other.end } else { one.end };
     let policy: Policy = urgent(one.policy(), other.policy());
     let range = Range { start, end, priority: policy.priority, order: policy.order };
-    Wanted { range, wish: bare(&range), base: base.min(low(&range)), low: low(&range), high: ends.max(high(&range)) }
+    Wanted { range, wish: bare(&range), base: base.min(low(&range)), low: low(&range), high: ends.max(high(&range)), is_placed: is_placed(&range) }
 }
 
 /// Joins ranges until there are `most` or fewer: first those with the narrowest gap between them, and then all of one kind.

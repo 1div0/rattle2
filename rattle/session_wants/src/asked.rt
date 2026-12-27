@@ -4,7 +4,7 @@
 //! group, and proves it.
 
 use crate::fit::{RANGES_MAX, fit};
-use crate::range::{bare, high, longer, low, max_age, retuned, trim, urgent};
+use crate::range::{bare, high, is_placed, longer, low, max_age, retuned, trim, urgent};
 use moq_coding::coding::DecodeError;
 use moq_lite::{Anchor, Edge, Groups, LiveRanges, Policy, Range, RangeEdit, SubscribeResponse, SubscribeUpdate, Version};
 use session_parts::cover::Cover;
@@ -31,6 +31,8 @@ pub struct Wanted {
     pub low: u64,
     /// Its readers want none from this one on.
     pub high: u64,
+    /// It is known that it starts with `base`, which a time or the newest groups don't say by themselves.
+    pub is_placed: bool,
 }
 
 impl Wanted {
@@ -38,14 +40,14 @@ impl Wanted {
         ensures { result.range ≡ range }
         ensures all { (result.base ≡ specs.low range) × (result.high ≡ specs.high range) }
     {
-        Wanted { range, wish: bare(&range), base: low(&range), low: low(&range), high: high(&range) }
+        Wanted { range, wish: bare(&range), base: low(&range), low: low(&range), high: high(&range), is_placed: is_placed(&range) }
     }
 
     /// The caller fills in the range.
     fn of(span: &Span) -> Wanted
         ensures { (result.base ≡ span.now.base) × (result.high ≡ span.now.high) }
     {
-        Wanted { range: span.wish, wish: span.wish, base: span.base, low: span.low, high: span.high }
+        Wanted { range: span.wish, wish: span.wish, base: span.base, low: span.low, high: span.high, is_placed: span.is_placed }
     }
 }
 
@@ -64,6 +66,8 @@ struct Span {
     /// The group that is there, if the peer said that there is one.
     found: Option<u64>,
     high: u64,
+    /// See [`Wanted`].
+    is_placed: bool,
 }
 
 impl Span {
@@ -71,7 +75,7 @@ impl Span {
         ensures { (result.base ≡ it.now.base) × (result.high ≡ it.now.high) }
         ensures owes { (key : ℕ) → specs.takes it.now key ≡ true → specs.in_span result key ≡ true }
     {
-        Span { id, wish: it.wish, base: it.base, low: it.low, floor: 0, from: None, found: None, high: it.high }
+        Span { id, wish: it.wish, base: it.base, low: it.low, floor: 0, from: None, found: None, high: it.high, is_placed: it.is_placed }
     }
 
     /// None before this comes by it, as far as is known.
@@ -93,8 +97,7 @@ impl Span {
             Some(self.base)
         } else if self.found.is_some() {
             self.from
-        } else if self.low > 0 && !matches!(self.wish.start, Some(Anchor::Time(_))) {
-            // It is placed at a group.
+        } else if self.is_placed {
             Some(self.base)
         } else {
             None
@@ -716,5 +719,7 @@ pub fn place(range: &Range, base: Option<u64>, cover: &Cover) -> Option<Wanted>
         (_, None) => return Some(Wanted::new(*range)),
     };
     let rest = trim(range, base, cover)?;
-    Some(Wanted { range: rest, wish: bare(range), base, low: low(&rest), high: high(range) })
+    // More may come up to a time, so its group may still be a later one.
+    let is_placed = !matches!(range.start, Some(Anchor::Time(_)));
+    Some(Wanted { range: rest, wish: bare(range), base, low: low(&rest), high: high(range), is_placed })
 }
