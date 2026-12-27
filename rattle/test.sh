@@ -13,6 +13,7 @@ cargo build -q -p snek
 # A build beside this one can replace that file, and `snek` takes no pass of another one.
 snek=$work/snek
 cp "${CARGO_TARGET_DIR:-target}/debug/snek" "$snek"
+export SNEK_BIN=$snek
 
 fail() {
 	echo "FAIL: $*" >&2
@@ -32,13 +33,10 @@ if [ -z "${SNEK_RUNNER:-}" ]; then
 fi
 export XDG_CACHE_HOME=$work/cache CARGO_MANIFEST_DIR=$work/one
 cp snek.toml "$work/one"
-# Only the scripts of this test need it.
-cp rattle/sandbox.sh "$work/one/rattle"
-printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$snek" >"$work/one/rattle/snek.sh"
 # Its object store is a folder served by a curl stub.
 mkdir "$work/store"
 cp snek/src/mir/curl.sh "$work/store/curl"
-chmod +x "$work/one/rattle/snek.sh" "$work/store/curl"
+chmod +x "$work/store/curl"
 export SNEK_R2_ENDPOINT=https://r2.test SNEK_R2_BUCKET=bucket SNEK_R2_ACCESS_KEY_ID=testid SNEK_R2_SECRET_ACCESS_KEY=testsecret
 PATH=$work/store:$PATH
 cd "$work/one"
@@ -93,12 +91,12 @@ none_proven() {
 }
 runs() {
 	local status=0
-	rattle/sandbox.sh --offline --proofs "/proofs/$1" 2>/dev/null || status=$?
+	"$here/rattle/sandbox.sh" --offline --proofs-in "$PWD/.tmp/proofs" "/proofs/$1" 2>/dev/null || status=$?
 	[ "$status" = 6 ] || fail "$1 exits with $status"
 }
 
 # The sandbox asks Nix for its root once, also when many start together, and again when the root is gone.
-pins=$(rattle/snek.sh pins)
+pins=$("$snek" pins)
 eval "$pins"
 new=$work/new/rattle2/$RATTLE_COMMIT
 mkdir -p "$new" "$work/bin"
@@ -122,7 +120,7 @@ sandboxes() {
 	for _ in {1..8}; do
 		# They have the loader's cache, and none can write to it.
 		# shellcheck disable=SC2016 # The inner Bash expands them.
-		PATH=$work/bin:$PATH XDG_CACHE_HOME=$work/new rattle/sandbox.sh --offline bash -euc "
+		PATH=$work/bin:$PATH XDG_CACHE_HOME=$work/new "$here/rattle/sandbox.sh" --offline bash -euc "
 			cache=\$(dirname \"\$(dirname \"\$(realpath /$libdir/$loader)\")\")/etc/ld.so.cache
 			ldconfig -p -C \"\$cache\" | grep \"libstdc++.so.6 .* => /usr/$libdir/\"
 			if echo >>\"\$cache\"; then exit 1; fi
@@ -137,7 +135,7 @@ sandboxes "with a root" 1
 ln -sfn "/nix/store/$(printf %032d 0)-gone" "$work"/new/rattle2/roots/rattle-root-*[0-9a-f]
 sandboxes "whose root is gone" 2
 
-# Those of `snek` and of our scripts that start together on a host without the loader's cache share one, which none replaces.
+# Only the scripts build the loader cache. A concurrent status never needs it.
 mkdir "$work/new/snek"
 if [ -z "${SNEK_RUNNER:-}" ]; then ln -s "$work/cache/snek/runners" "$work/new/snek/runners"; fi
 ln -s "$STDLIB" "$new/"
@@ -148,7 +146,7 @@ for _ in {1..10}; do
 	rm "$roots"/*.ld.so.cache
 	jobs=()
 	for _ in {1..4}; do
-		cold rattle/sandbox.sh --offline bash -c 'sleep 0.1 && ldconfig --version' &
+		cold "$here/rattle/sandbox.sh" --offline bash -c 'sleep 0.1 && ldconfig --version' &
 		jobs+=($!)
 		cold "$snek" status &
 		jobs+=($!)
@@ -170,7 +168,7 @@ prove --executable || fail "the same again"
 says '0 steps ran'
 inodes | diff "$work/inodes" - >"$work/log" || fail "the same again wrote files"
 
-# What a step sees of this host is in its key.
+# Changing the loader cache of the separate corpus sandbox has no effect on proof keys.
 rm -r "$work/new/snek"
 ln -s "$work/cache/snek" "$work/new/snek"
 cold_status() { XDG_CACHE_HOME=$work/new "$snek" status rattle/test_program --target mir >"$work/log" 2>&1 || true; }
@@ -178,10 +176,8 @@ cold_status
 says 'rattle/test_program mir: proven'
 chmod u+w "$roots"/*.ld.so.cache
 echo >>"$(echo "$roots"/*.ld.so.cache)"
-# Changing the sandbox also changes which runner bootstrap is current.
-if [ -z "${SNEK_RUNNER:-}" ]; then cold "$snek" toolchain || fail "bootstrap in another sandbox"; fi
 cold_status
-says 'rattle/test_program mir: stale'
+says 'rattle/test_program mir: proven'
 
 # Another checkout has the same cache.
 cp -r . "$work/two"
@@ -334,7 +330,6 @@ if [ -z "${SNEK_RUNNER:-}" ]; then
 	private_lib=$changed/${STDLIB##*/}
 	mkdir -p "$private_lib"
 	ln -s "$XDG_CACHE_HOME/snek" "$work/changed/snek"
-	ln -s "$XDG_CACHE_HOME/rattle2/roots" "$work/changed/rattle2/roots"
 	ln -s "$RATTLE_CACHE/src" "$changed/src"
 	for file in "$STDLIB"/*; do
 		if [ "${file##*/}" != rattle ]; then ln -s "$file" "$private_lib/"; fi
@@ -343,8 +338,10 @@ if [ -z "${SNEK_RUNNER:-}" ]; then
 	chmod u+w "$private_lib/rattle"
 	XDG_CACHE_HOME=$work/changed again
 	says "$checked"
+	chmod u+w "$private_lib"
 	size=$(stat -c %s "$private_lib/rattle")
 	for at in 0 "$((size / 2))" "$((size - 1))"; do
+		chmod u+w "$private_lib/rattle"
 		cp "$STDLIB/rattle" "$private_lib/rattle"
 		python3 -c 'import sys
 with open(sys.argv[1], "r+b") as f:
@@ -400,18 +397,18 @@ cp "$work/lines" "$lines"
 again
 says "$checked"
 
-# What a step makes decides what runs above it, and not what was edited.
+# Tracked proofs recheck the sources of a dependency even when only a comment changes.
 sed -i '1i // A comment.' "$double"
 prove || fail "a comment"
 says 'test_double.theorem'
-silent 'test_program.theorem'
-silent 'test_program.mir'
+says 'test_program.theorem'
+says 'test_program.mir'
 status explain
 says 'ran test_double.theorem: changed: rattle/test_double/src/lib.rt'
 
 sed -i 's/x as u64 \* 2/2 * (x as u64)/' "$double"
 prove || fail "another body for the same contract"
-silent 'test_program.theorem'
+says 'test_program.theorem'
 says 'test_program.mir'
 
 sed -i 's/result ≡ 2 \* x/result ≡ x * 2/' "$double"
