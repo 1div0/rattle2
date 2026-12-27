@@ -14,7 +14,7 @@ stand-ins = { workspace = true }
 [build-dependencies]
 mir2rs = { workspace = true }
 
-# WASI has no threads for it, and in QEMU the search takes long and finds nothing else.
+# WASI has no threads for it, and on 32-bit targets the search takes long and finds nothing else.
 [target.'cfg(target_pointer_width = "64")'.dev-dependencies]
 klaw = { workspace = true }
 

@@ -1,0 +1,228 @@
+//! A program that calls Rust in each way that an `extern "Rust"` block can, and has some of each thing that one unit of LLVM's
+//! may need of another: generics, tables of a `dyn`, statics with addresses, thread locals and function pointers.
+//!
+//! `mir2llvm/tests/shims.rs` runs its MIR beside `mir2llvm/tests/shims/facade.rs`. No proof covers it.
+
+#![targets("x86_64-linux")]
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[rust_path = "facade"]
+extern "Rust" {
+    type Counted: Drop + Send + Sync;
+
+    #[rust_name = "Counted::new"]
+    fn counted(value: u32) -> Counted;
+
+    #[rust_name = "Counted::get"]
+    fn get(counted: &Counted) -> &u32;
+
+    #[rust_name = "Counted::absorb"]
+    fn absorb(counted: &mut Counted, other: Counted);
+
+    type Text: Drop;
+
+    #[rust_name = "Text::new"]
+    fn new_text(start: &str) -> Text;
+
+    #[rust_name = "Text::push"]
+    fn push(text: &mut Text, more: &str);
+
+    #[rust_name = "Text::push_bytes"]
+    fn push_bytes(text: &mut Text, more: &[u8]);
+
+    #[rust_name = "Text::as_str"]
+    fn as_str(text: &Text) -> &str;
+
+    #[rust_name = "Text::as_bytes"]
+    fn as_bytes(text: &Text) -> &[u8];
+
+    fn say(line: &str);
+    fn live() -> usize;
+    fn negate(value: i8, flag: &mut bool) -> i8;
+    fn reverse(values: &mut [u16]);
+    fn spill(a: u8, b: i16, c: u32, d: i64, e: usize, split: &[u8], x: f32, last: i8, y: f64) -> bool;
+    fn narrow(value: i64) -> i16;
+    fn next(letter: char) -> char;
+    fn half(value: f32) -> f32;
+    fn scaled(value: f64, by: isize) -> f64;
+    fn sum(values: *const u64, count: usize) -> u64;
+
+    /// C's `__int128` has an alignment that `mir2llvm` doesn't pass.
+    fn wide(value: u128) -> u128;
+}
+
+static NAMES: [&str; 4] = ["zero", "one", "two", "three"];
+
+/// `std::thread_local!` would register a drop, which `mir2llvm` refuses.
+#[thread_local]
+static CALLS: AtomicU64;
+
+trait Shape {
+    const SIDES: u64;
+
+    fn area(&self) -> u64;
+
+    fn name(&self) -> &'static str {
+        NAMES[(Self::SIDES % 4) as usize]
+    }
+}
+
+trait Named {
+    fn describe(&self) -> String;
+}
+
+#[derive(Drop)]
+struct Square(u64);
+
+#[derive(Drop)]
+struct Triangle(u64, u64);
+
+impl Shape for Square {
+    const SIDES: u64 = 4;
+
+    fn area(&self) -> u64 {
+        self.0.wrapping_mul(self.0)
+    }
+}
+
+impl Shape for Triangle {
+    const SIDES: u64 = 3;
+
+    fn area(&self) -> u64 {
+        self.0.wrapping_mul(self.1) / 2
+    }
+}
+
+impl<T: Shape> Named for T {
+    fn describe(&self) -> String {
+        format!("{} has {}", self.name(), self.area())
+    }
+}
+
+/// A handle in a struct and in an enum, whose drops Rust runs.
+#[derive(Drop)]
+struct Pair {
+    first: Counted,
+    second: Option<Counted>,
+}
+
+fn count_call() -> u64 {
+    unsafe { CALLS.fetch_add(1, Ordering::Relaxed) }.wrapping_add(1)
+}
+
+fn twice(value: u64) -> u64 {
+    count_call();
+    value.wrapping_mul(2)
+}
+
+fn plus_seven(value: u64) -> u64 {
+    count_call();
+    value.wrapping_add(7)
+}
+
+fn mix(total: u64, value: u64) -> u64 {
+    (total ^ value).wrapping_mul(0x100_0000_01b3)
+}
+
+fn handles(seed: u64) -> u64 {
+    let mut total = seed;
+    {
+        let mut sum = counted((seed % 100) as u32);
+        absorb(&mut sum, counted(2));
+        total = mix(total, *get(&sum) as u64);
+        total = mix(total, live() as u64);
+    }
+    total = mix(total, live() as u64);
+    let pair = Pair { first: counted(4), second: Some(counted(5)) };
+    total = mix(total, live() as u64);
+    let Pair { first, second } = pair;
+    total = mix(total, *get(&first) as u64);
+    drop(second);
+    mix(total, live() as u64)
+}
+
+fn texts(seed: u64) -> u64 {
+    let mut text = new_text("é, ");
+    push(&mut text, "");
+    push(&mut text, NAMES[(seed % 4) as usize]);
+    push_bytes(&mut text, &[]);
+    push_bytes(&mut text, b", bytes");
+    let mut total = as_str(&text).len() as u64;
+    for &it in as_bytes(&text) {
+        total = mix(total, it as u64);
+    }
+    say(as_str(&text));
+    total
+}
+
+fn scalars(seed: u64) -> u64 {
+    let mut flag = seed % 2 == 0;
+    let mut total = (negate((seed % 100) as i8, &mut flag) as i64).cast_unsigned();
+    total = mix(total, flag as u64);
+    let mut values = [1u16, 2, 3, (seed % 1000) as u16];
+    reverse(&mut values);
+    for it in values {
+        total = mix(total, it as u64);
+    }
+    total = mix(total, spill(1, -2, 3, -4, 5, &[6, 7], 8.5, -9, 10.5) as u64);
+    total = mix(total, spill(1, -2, 3, -4, 5, &[6, 8], 8.5, -9, 10.5) as u64);
+    // What Rust cuts off stays in the register.
+    total = mix(total, (narrow(-((seed % 1000) as i64) - 0x1234_5678_0000) as i64).cast_unsigned());
+    total = mix(total, next('a') as u64);
+    total = mix(total, half(5.0).to_bits() as u64);
+    total = mix(total, scaled(1.25, -3).to_bits());
+    let more = [seed, 2, 3];
+    mix(total, sum(more.as_ptr(), more.len()))
+}
+
+fn shapes(seed: u64) -> u64 {
+    let all: [Box<dyn Named + Drop>; 2] = [Box::new(Square(seed % 50)), Box::new(Triangle(seed % 30, 4))];
+    let mut total = 0;
+    for it in &all {
+        let text = it.describe();
+        say(&text);
+        total = mix(total, text.len() as u64);
+    }
+    let steps: [fn(u64) -> u64; 3] = [twice, plus_seven, twice];
+    for (index, step) in steps.iter().enumerate() {
+        if (seed >> index) & 1 == 0 {
+            total = step(total);
+        }
+    }
+    mix(total, count_call())
+}
+
+fn words(seed: u64) -> u64 {
+    let mut lengths: HashMap<u64, String> = HashMap::new();
+    for index in 0..seed % 40 {
+        lengths.insert(index, format!("{index}:{}", index.wrapping_mul(seed) % 97));
+    }
+    let mut total = lengths.len() as u64;
+    for index in 0..40 {
+        if let Some(it) = lengths.get(&index) {
+            total = mix(total, it.len() as u64);
+        }
+    }
+    total
+}
+
+/// Says some lines, and gives a number that depends on every answer.
+pub fn run(seed: u64) -> u64 {
+    let mut total = handles(seed);
+    total = mix(total, texts(seed));
+    total = mix(total, scalars(seed));
+    total = mix(total, shapes(seed));
+    mix(total, words(seed))
+}
+
+/// What `mir2llvm` has to refuse.
+pub fn unsupported(value: u64) -> u64 {
+    wide(value as u128) as u64
+}
+
+/// Only a program has an allocator. What calls `run` is the test's.
+fn main() {
+    run(0);
+}
