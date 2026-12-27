@@ -24,8 +24,8 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 - **A handle is one allocation**: a value and all that says who may use it are in [one block](src/block.rt), which never moves. Whatever keeps the value after C freed the handle, such as a reader, is one more owner of the block. Owners are counted under the lock of the node, up to 2⁶⁴ − 1, after which the block is never freed.
 - **C may free a handle during a use**, such as a hold. The node counts the uses already, so a hold isn't an owner. [`ffi_free`](../ffi_free) leaves the handle with the node, as a [`dyn`](../ffi_parked/src/lib.rt) that hides its type, and whatever ends the last use frees it. Only that allocates, one small block. The value's drop must never panic, which each binding proves of its own types. If one may, the binding has no proof.
 
-- **All values share one kind of node**, which knows no type: an epoch, and who uses the value, under one lock. A node is never freed but lends the next value. So a borrow that C kept for too long still has a node to ask, which answers `Outlived`.
-- **A call that only reads a handle's own value takes no lock**, but one step on an atomic to begin and one to end, in [the lane](src/lane.rt) of the handle. One use at the node stands for all of these. The first call takes the lock for it, and leaves it there when it ends. A call that needs the value alone, or a free, first ends the one that stands, unless a call goes on, and then it is refused as before. A value of no bytes has no lane.
+- **All values share one kind of node**, which knows no type: an epoch, and who uses the value, under one lock. A node is never freed but lends the next value. So a borrow that C kept for too long still has a node to ask, which answers `Outlived`. Whoever frees a value gets its node ready for the next one, under the lock that the free has anyway, so making a handle takes no step at the node. The last node that was given back waits in [a `Spare`](src/spare.rt), from which one atomic step takes it, and any others in a list with a lock.
+- **A call that only reads a handle's own value, or lends a part of it, takes no lock**, but one step on an atomic to begin and one to end, in [the lane](src/lane.rt) of the handle. One use at the node stands for all of these. It lies in a place beside the node, where each such call reads at which epoch to lend. The first call takes the lock for it, and leaves it there when it ends. A call that needs the value alone, or a free, first ends the one that stands, unless a call goes on, and then it is refused as before. A value of no bytes has no lane.
 - **Each answer is that of [a small machine](specs/Gate.antt)**, after all that happened to the node before. That is a log, which exists only in the proof. A call takes the `Seen` of an earlier one, and its answer comes after that.
 - **[Laws](src/laws.rt), [claims](../ffi_cases/src/claims.rt) and [walks](../ffi_cases/src/walks.rt) say it as a caller would**: what no two uses can have at once, what a borrow reads and when it is over, and what each call of three walks answers.
 - **A call with a `&mut` may lend** a `&mut` or a `&` of a part of the value, until the next use of the value itself. Then the value is back as C left it. Until that, the block has [a loan](src/loan.rt) in the value's place, so no code of ours can touch the value.
@@ -41,6 +41,10 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | Its address leads to memory of the value, which nobody else reads, writes, moves or frees until C gives the hold back | **Proven**, up to the slice whose address [`hold_bytes`](../ffi_cases/src/bytes.rt) gives. That C stays within it, and writes only then, is its promise |
 | What the value is after C wrote there | **Not proven**: a contract only says that it is a value of its type |
 | A call in the lane reads the value while nobody changes, moves or frees it, and whoever ends the use that stands is the only one to | **Proven**, from the lane's atomic up |
+| What a call in the lane lends stands just as long as what one at the node lends | **Proven**: each has the node and the epoch of one use, and the lifetime that the value had for that use |
+| A node of the pool lends nothing and is ready for a value, and only one thread gets it | **Proven**, from the `Spare`'s atomic up |
+| What a handle's block says of its value is that value's, whoever took it out last, and only one thread has it at a time | **Proven**, of [`Spare`](src/spare.rt) |
+| Nobody ever waits for that, as only a thread takes it that has the node's lock or the value alone | **Not proven**, only seen by the tests ending. A thread would spin |
 | The block of a handle, which has the lane, outlives each call in it | Only **tested**, with AddressSanitizer, where a call and a free end at once. No contract speaks of the block then: the count of uses keeps it, and C's promise to free a handle once |
 | A value that borrows has a use of its lender of its own. A call that changes, moves or takes it gets it only when no other call uses it, and reads just what was lent. The count of calls that share it is that of the pieces that they hold | **Proven**, of [`Kept`](src/retained.rt) |
 | It is refused once its lender was freed, it is dropped before its use of the lender ends, and the last use frees a lender that C freed before | Only **tested**, with AddressSanitizer and LeakSanitizer, also where [C](../../snek-ffi/replay/handles.c), [C++](../../snek-ffi/replay/handles.cpp), [Go](../../snek-ffi/go/uses_test.go) and [Swift](../../snek-ffi/swift/kept.swift) race the lender's free with calls. That each such use is ended once is checked by Rattle's compiler, as it is linear |
@@ -49,13 +53,13 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | Nothing is parked at a node whose value nobody uses, so no freed handle is left behind there | **Proven**: [`IsLocked`](specs/Nodes.antt), an invariant of the node |
 | A free during a use parks the handle, the last use to end drops its value, and `free` drops the value unless a reader or a hold still has it | Only **tested**, with LeakSanitizer, also where a `free` and a release race. The contract says nothing if `free` gives nothing back |
 | C gets the right status and value from moves, closes, borrows, holds, loans, views and 4 threads | **Tested** at `-O0` with AddressSanitizer, and at `-O3` |
-| A call ends, and a node of the pool is empty | **Not proven**. The second is looked at when it runs |
+| A call ends, and the place beside a node always comes back | **Not proven**. The second is looked at when it runs, and a node without it is never used again |
 
 **The claims and walks are what sees a mistake that the code and its specification share.** We planted 20 of those by hand, and 29 in one of the two, before a handle was one block. The proofs refused all but two, and 9 of them only by the claims and walks. No proof sees a `free` that leaks, which AddressSanitizer does, or a shared use that ends borrows for no reason, which the C program does. Nothing was planted in what is new since.
 
 - **The epoch has 64 bits and stops at the last one.** What is lent then is over from the start, so none ever stands again by chance.
 - **A value that borrows** is [a `Kept`](src/retained.rt): the use of its lender that goes on, and beside it the rest of the value. Each call makes the value of the two. A call that shares it reads the borrow for its own time, and one that changes it has it alone, and may only leave a part of what it borrowed.
-- **Orders of atomics:** the lane's are the only ones that a proof here names. Only the thread with the lock touches all other state, and the lock is Rattle's `KeyedMutex`.
+- **Orders of atomics:** those of the lane and of `Spare` are the only ones that a proof here names. Only the thread with the lock touches all other state, and the lock is Rattle's `KeyedMutex`.
 
 **`loom` tried each of these with two or three threads**, on small models before the Python runtime moved to `ffi_runtime`. The following claims now cover any number of threads.
 
@@ -70,7 +74,18 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | `direct_uses_end_a_loan_once` | `a_loan` and `a_view` for a first use that shares the value, `a_change_ends_borrows` for one that has it alone, and the machine's `after_shared`, by which the next one ends none |
 | `one_invalidation_per_published_epoch` | `a_borrow`: a use that shares or gives back ends no borrow |
 
-Instructions of the same call from C, as callgrind counts them on x86-64:
+**What a call from C costs**, by `swole` on a Ryzen 9 9950X, as the median of seven runs in turn. *Before* is with a lane that only reads took, and with a lock for what the block says of its value:
+
+| ns and instructions | Before | Now |
+|---|---:|---:|
+| Read a field of a value | 16.0 / 104 | 16.0 / 102 |
+| Borrow the bytes of a value | 33.4 / 256 | **15.4 / 87** |
+| Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
+| The same of `ffi_cases`, by hand | 62.4 / 598 | **38.0 / 509** |
+
+Nearly all of the time to make and free one was in its atomic steps, of which 4 are left of 8. These are for one thread, and the first call after a change of the value still takes the lock.
+
+Instructions of the same call from C, as callgrind counted them on x86-64 before there was a lane:
 
 | | Earlier Rust runtime | `ffi_runtime` |
 |---|---|---|
@@ -82,7 +97,7 @@ Instructions of the same call from C, as callgrind counts them on x86-64:
 | Make one, add a byte and free it | **579** | 753 |
 | Make a reader and free it | **536** | 673 |
 
-With one block, a handle is made and freed for 128 instructions less than with a `Box` in it, but lending costs 33 more and a reader 138 more.
+With one block, a handle was made and freed for 128 instructions less than with a `Box` in it, but lending cost 33 more and a reader 138 more.
 
 And the CPU time of one when threads do nothing else to one handle, as the median of three runs on a shared Xeon with 32 cores. These are from before a handle was one block, and its lock is still one:
 
@@ -92,4 +107,4 @@ And the CPU time of one when threads do nothing else to one handle, as the media
 | 8 | **48**, 946 ns | **20**, 587 ns |
 | 32 | **56**, 3,039 ns | **25**, 3,776 ns |
 
-The earlier Rust runtime kept readers apart in a table. Lending still takes the lock. A C call that only reads a handle’s own value can now use the fast path above.
+The earlier Rust runtime kept readers apart in a table. A C call that reads a handle’s own value or lends from it now takes the lane instead, which is still one atomic for all threads. Nobody measured that with many.

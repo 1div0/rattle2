@@ -109,7 +109,7 @@ rust2 has futures, callback traits and constants too, which we left out, as no p
 
 **A change that breaks callers is refused.** `snek ffi --lock` writes what a crate exports to its `api.json`, as for [`moq_wire`](../rattle/moq_wire/api.json), [`slab`](../rattle/slab/api.json) and [`ffi`'s library](../ffi/api.json). Each later run compares C's declarations with those, the types that are the same in C, such as `Cache` and `Option<Cache>`, and which handles many threads may read at once. `--breaking` lets a change through, and `just ci` fails if the file isn't of the MIR. For `boundary`, whose examples may change, [its C surface](../snek-ffi/surface/boundary.h) is there for a review to read.
 
-**What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one, and one that lends a field takes the lock once. A read through a borrow that a call lent, bytes or text as an argument, and a `&mut` still take it twice. That is still more than the Rust that C called before, which kept readers apart without a lock, and nothing for a function of numbers. These are from before there was a lane:
+**What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value, or lends from it, takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one. A read through a borrow that a call lent, bytes or text as an argument, and a `&mut` still take it twice. That is still more than the Rust that C called before, which kept readers apart without a lock, and nothing for a function of numbers. These are from before there was a lane:
 
 | From C, in ns and instructions | In Rust | In Rattle |
 |---|---:|---:|
@@ -131,11 +131,16 @@ Medians on one core of a shared Core Ultra 7 270K, with fat LTO for the Rust and
 | From C, in ns and instructions | Before | Now |
 |---|---:|---:|
 | Read a field of a value | 42 / 240 | **15 / 121** |
-| Borrow the bytes of a value | 45 / 272 | 41 / 275 |
 | Hold borrowed bytes, and release them | 42 / 323, and one allocation | 44 / 249, and none |
-| Make a handle, and free it | 85 / 432 | 85 / 486 |
 
-A call that lends has to say at which epoch, which only the lock tells it, so the lane doesn't help that one.
+Since then a call also lends from the lane, and the free of one handle readies the node of the next. The same calls on a Ryzen 9 9950X, as [the median of seven runs in turn](../rattle/ffi_runtime/README.md#who-may-use-a-handle):
+
+| From C, in ns and instructions | Before | Now |
+|---|---:|---:|
+| Borrow the bytes of a value | 33.4 / 256 | **15.4 / 87** |
+| Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
+
+That is about what they cost through Rust in the first table, though that was another machine.
 
 **To prove `moq_wire_c`**, the 1,143 functions that `moq_wire` makes, takes 13.4 s of CPU time for the theorem and 4.0 s for the MIR.
 
