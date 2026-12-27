@@ -2,10 +2,11 @@
 //! something is wrong, and that says what.
 
 use crate::edge::{Endpoint, Event, Group, Limits, Reader, Start, Step, Stream, Track};
+use ietf_requests::{Ids, REQUESTS_END};
 use session_checks::pair::{End, Event as Happened, Pair, write};
-use session_checks::script::{self, Script, Talk, groups, limits};
+use session_checks::script::{self, Script, Talk, fold, groups, limits};
 
-/// It says nothing that another session doesn't.
+/// The only session-specific event is GOAWAY. Its payload stays on the endpoint until `heed` reads it.
 impl End<()> for Endpoint {
     fn happened(&mut self) -> Happened<()> {
         match self.next() {
@@ -19,6 +20,7 @@ impl End<()> for Endpoint {
             Event::Unsubscribed(it) => Happened::Unsubscribed(it),
             Event::Refused(it, code) => Happened::Refused(it, code),
             Event::Close(code) => Happened::Close(code),
+            Event::GoAway => Happened::Heard(()),
             Event::Busy => Happened::Busy,
             Event::Idle => Happened::Idle,
         }
@@ -109,7 +111,12 @@ impl End<()> for Endpoint {
     }
 
     fn heed(&mut self, _it: (), _now: u64, hash: u64) -> u64 {
-        hash
+        let Some((uri, timeout)) = self.goaway() else { return hash };
+        let mut hash = fold(hash, 7);
+        for byte in uri.as_bytes() {
+            hash = fold(hash, *byte as u64);
+        }
+        fold(hash, timeout)
     }
 }
 
@@ -168,4 +175,20 @@ pub fn peer_cases(bytes: &[u8]) -> u64 {
         Ok(hash) => hash.max(100),
         Err(why) => why,
     }
+}
+
+/// Exercises both request parities and the final ID in each bounded namespace.
+/// This is run by the interpreter and by the translated Rust cases.
+pub fn request_cases(bytes: &[u8]) -> u64 {
+    let is_client = bytes.len() % 2 == 0;
+    let mut ids = Ids::new(is_client);
+    let first = if is_client { 0 } else { 1 };
+    if ids.peek() != Some(first) || !ids.advance() || ids.peek() != Some(first + 2) {
+        return 0;
+    }
+    let mut last = Ids::last(is_client);
+    if last.peek() != Some(REQUESTS_END - 2 + first) || !last.advance() || last.peek().is_some() || last.advance() {
+        return 0;
+    }
+    100
 }

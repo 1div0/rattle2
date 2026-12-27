@@ -67,7 +67,19 @@ all=()
 ! wants go || all+=(go)
 for it in "${crates[@]}" handles messages; do ! wants "$it" || all+=("$it.c" "$it.cpp"); done
 for it in "${all[@]}"; do
-	case $it in go) go & ;; handles.* | messages.*) "${it%.*}" "$it" & ;; *) replay "$it" "rattle/${it%.*}" "rattle/${it%.*}/mir" & ;; esac
+	case $it in
+	go) go & ;;
+	handles.* | messages.*) "${it%.*}" "$it" & ;;
+	# Replay Signal, its payloads and Refused out parameters with short enums in C11, C23 and C++23.
+	boundary.*)
+		if [ "$it" = boundary.c ]; then
+			replay boundary23.c rattle/boundary rattle/boundary/mir -std=c23 -fshort-enums &
+			jobs+=($!)
+		fi
+		replay "$it" rattle/boundary rattle/boundary/mir -fshort-enums &
+		;;
+	*) replay "$it" "rattle/${it%.*}" "rattle/${it%.*}/mir" & ;;
+	esac
 	jobs+=($!)
 done
 failed=0

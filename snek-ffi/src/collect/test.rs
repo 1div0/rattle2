@@ -39,6 +39,34 @@ fn types() -> Vec<Named> {
 }
 
 #[test]
+fn opaque_copy_alignment() {
+    // waits::Ticket is an opaque Copy struct around a u128. Python calls Rattle directly.
+    let folder = std::path::Path::new("../rattle/waits");
+    let error = crate::read(folder, crate::Caller::C)
+        .err()
+        .expect("C must refuse Ticket");
+    assert!(
+        error.contains("Ticket")
+            && error.contains("alignment 16")
+            && error.contains("Remove `Copy`"),
+        "{error}"
+    );
+    let mut library = crate::read(folder, crate::Caller::Python).unwrap();
+    // A hand-written API can bypass collection, but still cannot emit a header.
+    for align in [0, 3, 16] {
+        let ticket = library
+            .api
+            .records
+            .iter_mut()
+            .find(|it| it.path.last().unwrap() == "Ticket")
+            .unwrap();
+        ticket.opaque.as_mut().unwrap().align = align;
+        let error = crate::files(&library).unwrap_err();
+        assert!(error.contains(&format!("alignment {align}")), "{error}");
+    }
+}
+
+#[test]
 fn a_struct_without_fields() {
     let mut empty = opaque("Empty", "copy");
     empty.kind = Rc::new(Kind::Value(api::Value {

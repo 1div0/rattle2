@@ -60,6 +60,8 @@ struct Scene {
     /// How many streams an endpoint has, and groups at once for the subscription.
     streams: u32,
     at_once: u32,
+    /// Use the other two request slots of FEW for tracks the publisher doesn't have.
+    fill_requests: bool,
     /// SETUP may come after anything else, and not only first.
     is_setup_late: bool,
     /// The timers of an endpoint fire at any time, as nobody says how long anything else takes.
@@ -78,6 +80,7 @@ const SCENE: Scene = Scene {
     size: 12,
     streams: 256,
     at_once: 32,
+    fill_requests: false,
     is_setup_late: false,
     has_time: false,
 };
@@ -127,6 +130,8 @@ struct World {
     has_updated: bool,
     has_lost: bool,
     outcome: Option<Ended>,
+    /// Which of the other requests got a refusal.
+    refused: Vec<u64>,
     /// The subscriber gave up a group while it still wanted all, as too many came before the name of their track, or one came too
     /// late. Then only time says that it won't come.
     has_lost_group: bool,
@@ -176,6 +181,18 @@ impl End {
         } else {
             reader = Some(end.open_reader(track, Some(0)).expect("room"));
             subscription = end.subscribe("a", "v", Start::Oldest, None, 0, track);
+            if scene.fill_requests {
+                for name in ["audio", "text"] {
+                    let sink = end.open_track().unwrap();
+                    end.subscribe("a", name, Start::Oldest, None, 0, sink)
+                        .unwrap();
+                }
+                let sink = end.open_track().unwrap();
+                assert!(
+                    end.subscribe("a", "more", Start::Oldest, None, 0, sink)
+                        .is_none()
+                );
+            }
         }
         End {
             end,
@@ -238,6 +255,7 @@ impl World {
             has_updated: false,
             has_lost: false,
             outcome: None,
+            refused: Vec::new(),
             has_lost_group: false,
             closed: None,
             clocks: [0; 2],
@@ -267,6 +285,16 @@ impl World {
                 && !lane.is_bidi
             {
                 self.has_lost_group |= self.outcome.is_none();
+            }
+            if let Event::Refused(stream, NOT_FOUND) = event
+                && self.scene.fill_requests
+                && stream.serial() != SUBSCRIBE
+            {
+                if self.refused.contains(&stream.serial()) {
+                    self.broken = Some("a request was refused twice");
+                }
+                self.refused.push(stream.serial());
+                continue;
             }
             match self.carry(side, end, event) {
                 None => {}
@@ -357,6 +385,9 @@ impl Machine for World {
         }
         if !self.is_at_rest() {
             return Err("a stream stays open");
+        }
+        if self.scene.fill_requests && self.refused.len() != 2 {
+            return Err("a missing track did not get its own refusal");
         }
         let Some(outcome) = self.outcome else {
             return Ok(());
@@ -457,6 +488,18 @@ fn holds(scene: Scene, outcomes: &[Ended]) {
     let stats = live(scene, goals)
         .unwrap_or_else(|error| panic!("{scene:?}, outcomes {outcomes:?}: {error}"));
     println!("{scene:?}: {stats:?}");
+}
+
+#[test]
+fn a_full_request_share_drains_in_any_order() {
+    let scene = Scene {
+        fill_requests: true,
+        before: 0,
+        later: 0,
+        is_over: true,
+        ..FEW
+    };
+    holds(scene, &[Ended::Complete]);
 }
 
 #[test]

@@ -24,7 +24,7 @@ pub enum Ty {
     U128,
     /// The struct of a plain value.
     Struct(String),
-    /// An enumeration, passed as its C enum, which is an `int`.
+    /// An enumeration, passed as a typedef of `int32_t`.
     Enum(String),
     /// A handle of this object: `const` when only borrowed.
     Handle {
@@ -99,6 +99,13 @@ pub struct Abi<'a> {
 impl<'a> Abi<'a> {
     /// The C ABI of `api`, which the library `lib` exports. It refuses an `api` whose names clash in C.
     pub fn new(api: &'a Api, lib: &str) -> Result<Self, String> {
+        // Hand-written APIs and locks need not have gone through collection.
+        crate::collect::check_opaque(api)?;
+        Self::for_names(api, lib)
+    }
+
+    /// The Python extension shares these names but has no C value parameters.
+    pub(crate) fn for_names(api: &'a Api, lib: &str) -> Result<Self, String> {
         let prefix = single(lib.trim_matches('_'));
         if !prefix.starts_with(|it: char| it.is_ascii_alphabetic()) {
             return Err(format!("no C name can start with `{lib}`"));
@@ -131,6 +138,16 @@ impl<'a> Abi<'a> {
 
     pub fn enumeration(&self, i: usize) -> String {
         self.name(&self.api.enums[i].path)
+    }
+
+    /// The signed 32-bit type of an enumeration or of the tag beside its payload.
+    pub fn tag(&self, i: usize) -> String {
+        let name = self.enumeration(i);
+        if self.api.enums[i].is_bare() {
+            name
+        } else {
+            join(&name, "tag")
+        }
     }
 
     pub fn object(&self, i: usize) -> String {
@@ -387,7 +404,7 @@ impl<'a> Abi<'a> {
         if it.is_bare() {
             return Ok(());
         }
-        self.claim(join(&self.enumeration(i), "tag"), what.to_string())?;
+        self.claim(self.tag(i), what.to_string())?;
         let members = it.variants.iter().filter(|it| !it.fields.is_empty());
         let members = members.map(|it| member(&it.name));
         apart(members.chain(["tag".to_string()]), what)
