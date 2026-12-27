@@ -1173,7 +1173,7 @@ fn is_same(form: &Form, parts: &[Part]) -> bool {
 }
 
 /// What C passed, as our own call takes it, with the types.
-fn ours(code: &mut Code, form: &Form, way: &Way, registers: &[String]) -> Vec<String> {
+pub(crate) fn ours(code: &mut Code, form: &Form, way: &Way, registers: &[String]) -> Vec<String> {
     match (way, registers) {
         (Way::Parts(parts), _) if is_same(form, parts) => parts
             .iter()
@@ -1222,7 +1222,7 @@ fn types(way: &Way) -> Vec<String> {
 }
 
 /// The type of what a call gives in registers.
-fn whole_type(parts: &[Part]) -> String {
+pub(crate) fn whole_type(parts: &[Part]) -> String {
     match parts {
         [] => "void".into(),
         [only] => only.ty.clone(),
@@ -1233,7 +1233,7 @@ fn whole_type(parts: &[Part]) -> String {
     }
 }
 
-fn result_text(way: &Way) -> String {
+pub(crate) fn result_text(way: &Way) -> String {
     match way {
         Way::Address(_) => "void".into(),
         Way::Parts(parts) => {

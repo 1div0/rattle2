@@ -46,8 +46,17 @@
   shell.packages =
     lib.optionals isLinux [
       pkgs.bubblewrap
-      pkgs.qemu-user
       pkgs.zstd
+    ]
+    ++ lib.optionals (isLinux && pkgs.stdenv.hostPlatform.isAarch64) [
+      pkgs.util-linux # linux32 probes for native AArch32.
+    ]
+    ++ lib.optionals (isLinux && pkgs.stdenv.hostPlatform.isx86_64) [
+      # Only the two x86 ISA fallback tests need QEMU.
+      (pkgs.runCommand "qemu-x86_64" { } ''
+        mkdir -p "$out/bin"
+        ln -s ${pkgs.qemu-user}/bin/qemu-x86_64 "$out/bin/qemu-x86_64"
+      '')
     ]
     ++ lib.optionals (!isLinux) [ pkgs.flock ]
     ++ [

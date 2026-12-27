@@ -132,6 +132,7 @@ impl EffectTable {
                 FuncKind::Hook(RuntimeHook::HasKept | RuntimeHook::SkipValid) => {}
                 FuncKind::StandIn(_)
                 | FuncKind::ForeignImport { .. }
+                | FuncKind::RustShim(_)
                 | FuncKind::Declared
                 | FuncKind::Refused(_) => seeds.own.flags = EffectFlags::ALL,
             }
@@ -362,6 +363,12 @@ impl Seeds<'_, '_> {
         };
         self.own.flags |= match intrinsic {
             Intrinsic::Wait | Intrinsic::Wake | Intrinsic::SystemCall(_) => EffectFlags::MAY_BLOCK,
+            // Only the hosted backend supplies these. A library binding cannot make promises
+            // about the allocator or the thread entry supplied by another runtime.
+            Intrinsic::MapPages
+            | Intrinsic::RemapPages
+            | Intrinsic::UnmapPages
+            | Intrinsic::Spawn => EffectFlags::FOREIGN,
             Intrinsic::OverflowingAdd
             | Intrinsic::OverflowingSub
             | Intrinsic::OverflowingMul

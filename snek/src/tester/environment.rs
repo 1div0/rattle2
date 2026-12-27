@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 /// What a test program may use, in seconds of CPU. With a mistake in `mir2rs` a loop may never end, and all of them together would
-/// keep the host busy until someone looks. The most that one uses is 40, for the runtime on armv7 in QEMU.
+/// keep the host busy until someone looks.
 const MOST_CPU: u32 = 200;
 
 pub type Environment = BTreeMap<OsString, OsString>;

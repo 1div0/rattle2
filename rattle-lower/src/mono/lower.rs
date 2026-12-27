@@ -170,7 +170,7 @@ impl<'p> Lowerer<'_, 'p> {
                 path,
                 arguments: arguments.to_vec(),
                 source,
-                kind: kind_of(path, self.request, self.exports),
+                kind: kind_of(path, self.types.program, self.request, self.exports),
                 signature,
                 scope: Scope::default(),
             });

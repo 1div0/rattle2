@@ -176,6 +176,7 @@ fn target(name: &str) -> Target {
         arch: "x86_64",
         os: "linux",
         triple: "x86_64-unknown-linux-gnu".to_owned(),
+        has_aarch32: false,
     };
     named(&host, name).unwrap()
 }
