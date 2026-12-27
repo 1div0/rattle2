@@ -20,6 +20,7 @@ pub mod cpp;
 pub mod go;
 pub mod header;
 pub mod ir;
+pub mod kotlin;
 pub mod lock;
 pub mod name;
 pub mod native;

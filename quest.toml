@@ -24,6 +24,7 @@ shell = [
   "nix/shells/android.nix",
   "nix/shells/bench.nix",
   "nix/shells/go.nix",
+  "nix/shells/kotlin.nix",
   "nix/shells/llvm.nix",
   "nix/shells/nightly.nix",
   "nix/shells/platforms.nix",
@@ -59,8 +60,9 @@ inputs = [
   "snek-ffi/**",
   "snek-ts/**",
   "snek/**",
+  "snek-semver/**",
 ]
-run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-ffi --example replay --example bind"
+run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-semver --lib -p snek-ffi --example replay --example bind"
 
 # The MIR that this host lacks, from the releases of this repository. It fails if a crate was edited since its MIR was made.
 [setup.mir]
@@ -243,6 +245,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -320,6 +323,7 @@ paths = [
   "snek-ts/**",
   "snek.toml",
   "snek/**",
+  "snek-semver/**",
   # What is bundled in `snek`.
   "flake.lock",
   "rattle/corpus/join/**",
@@ -333,6 +337,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -350,7 +355,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-ts'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
@@ -413,6 +418,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -485,6 +491,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -649,6 +656,8 @@ paths = [
   "rattle/**/snek.toml",
   "rattle/*/mir/**",
   "rattle/*/src/**",
+  "rattle/corpus/join/**",
+  "rattle/*_kt/**",
   "rattle/*_c/**",
   "rattle/*_node/**",
   "rattle/*_py/**",
@@ -714,6 +723,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -791,6 +801,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -853,6 +864,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -1016,6 +1028,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -1094,6 +1107,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -1113,6 +1127,86 @@ run = '''
 export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
 snek-ffi/python/test.sh
+'''
+
+[tests.snek-ffi-kotlin]
+tier = "gate"
+paths = [
+  "nix/shells/llvm.nix",
+  "*/Cargo.toml",
+  "Cargo.*",
+  "flake.lock",
+  "generated/*/Cargo.toml",
+  "generated/build.rs",
+  "generated/lib.rs",
+  "generated/boundary/**",
+  "generated/moq_wire/**",
+  "generated/slab/**",
+  "generated/spike/**",
+  "mir2llvm/**",
+  "mir2rs/**",
+  "mir2rs-rt/**",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "rattle/**/snek.toml",
+  "rattle/**/src/lib.rt",
+  "rattle/*_kt/**",
+  "rattle/moq_auth/mir/**",
+  "ffi/library.toml",
+  "rattle/moq_mux_core/mir/**",
+  "rattle/moq_track/mir/**",
+  "rattle/moq_wire/mir/**",
+  "rattle/slab/mir/**",
+  "rattle/sha256/**",
+  "rattle/snek_key/**",
+  "rattle/snek_ledger/**",
+  "rattle/snek_plan/**",
+  "rattle/snek_builds/**",
+  "rattle/snek_schedule/**",
+  "rattle/snek_standing/**",
+  "rattle/snek_runner/**",
+  "rattle/snek.sh",
+  "rattle/waits/mir/**",
+  "rust-toolchain.toml",
+  "snek-ffi/**",
+  "snek-ts/**",
+  "nix/rattle-root.nix",
+  "nix/shells/kotlin.nix",
+  "snek.toml",
+  "snek/**",
+  "stand-ins/**",
+  # What is bundled in `snek`.
+  "rattle/corpus/join/**",
+  "rattle/ffi_free/**",
+  "rattle/ffi_parked/**",
+  "rattle/ffi_runtime/**",
+  "rattle/cpython/**",
+  "rattle/cpython_glue/**",
+  "rattle/cpython_raw/**",
+  "rattle/cpython_values/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
+  "rattle/history/**",
+  "rattle/jni_raw/**",
+  "rattle/interpret/**",
+  "rattle/lines/**",
+  "rattle/mirtext/**",
+  "rattle/hosted/pack.py",
+  "rattle/hosted/compiler.py",
+  "rattle/hosted/make.py",
+  "rattle/hosted/src/**",
+  "rattle/interpret.sh",
+  "rattle/lines/make.py",
+  "rattle/steps.py",
+  "rattle/record/**",
+  "flake.nix",
+  "nix/shells/default.nix",
+]
+after = ["snek", "mir"]
+run = '''
+export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
+nix develop .#kotlin --command snek-ffi/kotlin/test.sh
 '''
 
 # The same calls from Node, Bun, Deno, and Hermes with the module for React Native, which no device runs here: `just snek-ffi-app` does.
@@ -1168,6 +1262,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
@@ -1255,6 +1350,7 @@ paths = [
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/history/**",
+  "rattle/jni_raw/**",
   "rattle/interpret/**",
   "rattle/lines/**",
   "rattle/mirtext/**",
