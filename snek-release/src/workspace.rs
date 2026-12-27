@@ -128,7 +128,7 @@ impl std::fmt::Display for PathDependency {
     }
 }
 
-/// The optional `[workspace.metadata.release]` table.
+/// The release configuration from the repository root `snek.toml`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Config {
@@ -143,6 +143,9 @@ pub struct Config {
     /// `plan` enforces by default.
     #[serde(default)]
     pub policy: BTreeMap<String, Ceiling>,
+    /// FFI-specific release settings, reserved for the publisher.
+    #[serde(default)]
+    pub ffi: Option<toml::Value>,
 }
 
 /// The highest level a crate may release at, in a policy or `plan --max`.
@@ -185,6 +188,7 @@ impl std::str::FromStr for Ceiling {
 
 pub fn release_cache() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".cache")))
         .context("neither HOME nor XDG_CACHE_HOME is set")?;
@@ -375,7 +379,24 @@ impl Workspace {
                 .and_then(toml::Value::as_bool)
                 == Some(true);
         }
-        Self::new(canonicalize(root)?, target_dir, crates, meta)
+        let root = canonicalize(root)?;
+        let path = root.join("snek.toml");
+        let config = if path.is_file() {
+            let table: toml::Table = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?
+                .parse()
+                .with_context(|| format!("parsing {}", path.display()))?;
+            table
+                .get("release")
+                .map(|value| {
+                    Config::deserialize(value.clone()).context("invalid snek.toml [release]")
+                })
+                .transpose()?
+                .unwrap_or_default()
+        } else {
+            Config::default()
+        };
+        Self::new(root, target_dir, crates, meta, config)
     }
 
     fn new(
@@ -383,19 +404,13 @@ impl Workspace {
         target_dir: PathBuf,
         crates: Vec<Crate>,
         meta: Option<serde_json::Value>,
+        config: Config,
     ) -> Result<Self> {
-        #[cfg(not(test))]
         if meta.as_ref().and_then(|m| m.get("release")).is_some() {
             bail!(
                 "[workspace.metadata.release] in Cargo.toml is refused. Put release configuration in the root snek.toml [release]"
             );
         }
-        let config = match meta.as_ref().and_then(|m| m.get("release")) {
-            None => Config::default(),
-            Some(value) => {
-                Config::deserialize(value).context("invalid [workspace.metadata.release]")?
-            }
-        };
         let workspace = Workspace {
             root,
             target_dir,
@@ -435,7 +450,7 @@ impl Workspace {
             if let Some(command) = command {
                 ensure!(
                     command.first().is_some_and(|program| !program.is_empty()),
-                    "[workspace.metadata.release] {key} must name a program as its first element"
+                    "snek.toml [release] {key} must name a program as its first element"
                 );
             }
         }
@@ -443,7 +458,7 @@ impl Workspace {
         for (group, members) in &config.groups {
             ensure!(
                 !members.is_empty(),
-                "[workspace.metadata.release] group {group} has no members"
+                "snek.toml [release] group {group} has no members"
             );
             let mut lines = BTreeSet::new();
             for member in members {
@@ -636,6 +651,7 @@ mod tests {
     }
 
     fn workspace(release: serde_json::Value) -> Result<Workspace> {
+        let config = Config::deserialize(release).map_err(anyhow::Error::from)?;
         let package = |name: &str, version: &str, publish: serde_json::Value| {
             serde_json::json!({
                 "name": name, "version": version, "manifest_path": format!("/w/{name}/Cargo.toml"),
@@ -652,7 +668,7 @@ mod tests {
             ],
             "workspace_root": "/w",
             "target_directory": "/w/target",
-            "metadata": {"release": release, "other-tool": {"anything": true}},
+            "metadata": {"other-tool": {"anything": true}},
         });
         let meta: Metadata = serde_json::from_value(meta).unwrap();
         Workspace::new(
@@ -660,6 +676,7 @@ mod tests {
             meta.target_directory,
             crates(meta.packages),
             meta.metadata,
+            config,
         )
     }
 
@@ -713,7 +730,7 @@ mod tests {
         );
         assert!(refused(serde_json::json!({"check": "just api-diff"})).contains("invalid type"));
         assert!(
-            refused(serde_json::json!(["groups"])).contains("invalid [workspace.metadata.release]")
+            refused(serde_json::json!(["groups"])).contains("invalid type")
         );
         assert!(
             refused(serde_json::json!({"policy": {"nope": "fix"}})).contains("neither a group nor")

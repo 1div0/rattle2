@@ -168,14 +168,14 @@ impl Repo {
             let file = folder.join("snek.toml");
             if file.is_file() {
                 let table = read_toml::<toml::Table>(&file)?;
-                let named = table.contains_key("repository") || table.contains_key("release");
-                let crate_release = if table.contains_key("release") {
+                let repository = table.contains_key("repository");
+                let crate_release = if !repository && table.contains_key("release") {
                     let cargo = folder.join("Cargo.toml");
                     cargo.is_file() && !read_toml::<toml::Table>(&cargo)?.contains_key("workspace")
                 } else {
                     false
                 };
-                if named && !crate_release {
+                if (repository || table.contains_key("release")) && !crate_release {
                     return Self::at(fs::canonicalize(folder)?);
                 }
             }

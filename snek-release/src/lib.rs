@@ -14,7 +14,8 @@ mod solve;
 mod surface;
 mod toolchain;
 mod workspace;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+pub use rustdoc::{CAP_LINTS, cap_lints};
 use std::path::PathBuf;
 pub fn run(args: &[String]) -> Result<()> {
     let mut args = args.iter();
@@ -79,13 +80,41 @@ pub fn run(args: &[String]) -> Result<()> {
     let index = index::Index::new(&location)?;
     let plan = match command {
         "plan" => {
-            let rev = candidate.as_deref().or(changed.as_deref());
-            let mut p = match rev {
+            let mut p = match candidate.as_deref() {
                 Some(r) => plan::candidate(manifest.as_deref(), &index, r)?,
                 None => plan::plan(manifest.as_deref(), &index)?,
             };
+            if let Some(rev) = changed.as_deref() {
+                let workspace = workspace::Workspace::load(manifest.as_deref())?;
+                let output = std::process::Command::new("git")
+                    .current_dir(&workspace.root)
+                    .args(["diff", "--name-only", rev])
+                    .output()
+                    .context("listing changes for --changed")?;
+                if !output.status.success() {
+                    bail!(
+                        "git diff {rev} failed: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
+                let files = String::from_utf8(output.stdout)?;
+                let selected: Vec<String> = workspace
+                    .crates
+                    .iter()
+                    .filter(|c| {
+                        let relative = c.dir.strip_prefix(&workspace.root).unwrap_or(&c.dir);
+                        files
+                            .lines()
+                            .any(|file| PathBuf::from(file).starts_with(relative))
+                    })
+                    .map(|c| c.name.clone())
+                    .collect();
+                scope_plan(&mut p, &workspace, &selected)?;
+            }
             if let Some(name) = package {
-                p.crates.retain(|c| c.name == name);
+                let workspace = workspace::Workspace::load(manifest.as_deref())?;
+                ensure!(workspace.get(&name).is_some(), "unknown package {name}");
+                scope_plan(&mut p, &workspace, &[name])?;
             }
             p
         }
@@ -100,5 +129,29 @@ pub fn run(args: &[String]) -> Result<()> {
     if command == "plan" {
         plan.check(check, max)?
     };
+    Ok(())
+}
+
+fn scope_plan(
+    plan: &mut plan::Plan,
+    workspace: &workspace::Workspace,
+    selected: &[String],
+) -> Result<()> {
+    let mut keep: std::collections::BTreeSet<String> = selected.iter().cloned().collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for krate in &workspace.crates {
+            if krate.deps.iter().any(|d| keep.contains(&d.package))
+                && keep.insert(krate.name.clone())
+            {
+                changed = true;
+            }
+        }
+    }
+    plan.crates.retain(|c| keep.contains(&c.name));
+    plan.units
+        .retain(|u| u.crates.iter().any(|c| keep.contains(&c.name)));
+    plan.blocked.retain(|b| keep.contains(&b.name));
     Ok(())
 }

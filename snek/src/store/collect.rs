@@ -76,13 +76,42 @@ struct Gone {
 pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Collected> {
     let runs = root.join("runs");
     if !runs.exists() {
-        // No run opened it yet.
+        // Release artifacts are independent of proof runs and must still obey cache limits.
+        let mut kept = 0_u64;
+        let mut freed = 0_u64;
+        let mut copies = 0_usize;
+        for folder in [
+            root.join("release/rustdoc"),
+            root.join("release/crates"),
+            root.join("release/baseline-target"),
+        ] {
+            if !folder.is_dir() || folder.is_symlink() {
+                continue;
+            }
+            for entry in fs::read_dir(&folder)? {
+                let entry = entry?;
+                let meta = entry.metadata()?;
+                if is_old(meta.modified()?, limits, now) || limits.size == 0 {
+                    copies = copies.saturating_add(1);
+                    freed = freed.saturating_add(meta.len());
+                    if !is_dry {
+                        if meta.is_dir() {
+                            fs::remove_dir_all(entry.path())?;
+                        } else {
+                            fs::remove_file(entry.path())?;
+                        }
+                    }
+                } else {
+                    kept = kept.saturating_add(meta.len());
+                }
+            }
+        }
         return Ok(Collected {
             entries: 0,
             objects: 0,
-            copies: 0,
-            freed: 0,
-            left: 0,
+            copies,
+            freed,
+            left: kept,
         });
     }
     // No run pins anything until this is over, so the pins stay as they are.
@@ -168,7 +197,11 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         }
     }
     // Release planning keeps rustdoc JSON and downloaded crate archives outside the step store.
-    for folder in [root.join("release/rustdoc"), root.join("release/crates")] {
+    for folder in [
+        root.join("release/rustdoc"),
+        root.join("release/crates"),
+        root.join("release/baseline-target"),
+    ] {
         if !folder.is_dir() || folder.is_symlink() {
             continue;
         }
