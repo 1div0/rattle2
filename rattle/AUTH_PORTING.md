@@ -214,4 +214,4 @@ We wrote these as contracts on the slice. **`auto` proved each with no help, on 
 
 All of it is one or two crates, far below what Rattle can prove at once: proving the slice took seconds. The counts are from the slice.
 
-Before step 4 ships, run moq's own `claims/algebra.rs` and `corpus.json` on the translation, as [`kongest`](/rattle/kongest/README.md#inside-moq) does.
+Before step 4 ships, run moq's own `claims/algebra.rs` and `corpus.json` on the translation, as the historical [`kongest`](/rattle/kongest/README.md#inside-moq-historical) comparison did.

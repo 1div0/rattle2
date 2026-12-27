@@ -48,15 +48,10 @@ h264-cabac mode:
 opus-range mode:
     quest gate generated/opus_range/kodecs.sh {{ mode }}
 
-# Run moq's own tests on the translated kongest (replace or lockstep; debug, release, asan, sims or cc-sim), or compare its instructions (count; controllers, kuic or kuic-kbr).
+# Record the kio and rand_pcg stand-ins' answers and compare them with the real crates on x86-64 Linux.
 [group('parity')]
-moq patch what:
-    quest gate generated/kongest/moq.sh {{ patch }} {{ what }}
-
-# Prove rattle/kongest and its stand-ins with the pinned Rattle, and compare them with moq's kongest and the real crates.
-[group('parity')]
-kongest: toolchain
-    quest gate rattle/kongest.sh
+stand-ins: toolchain
+    quest gate rattle/stand_ins.sh
 
 # Run rattle/kuic_conn and what it sends and reads with, unproved and in Rattle's interpreter, and that many random connections. `record` writes down what the first two print, and `bulk` times packets.
 [group('parity')]
