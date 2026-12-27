@@ -64,7 +64,10 @@ class ReaderPump internal constructor(private val engine: ENGINE) {
                 do { next++ } while (next in pending)
                 token = next
                 pending[token] = signal
-                result = try { command(engine, token) } finally {
+                result = try { command(engine, token) } catch (failure: Throwable) {
+                    pending.remove(token)
+                    throw failure
+                } finally {
                     while (!stopped) {
                         val waker = Bindings.POP(engine) ?: break
                         pending.remove(waker)?.let(ready::add)
