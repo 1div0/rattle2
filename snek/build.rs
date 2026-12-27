@@ -18,6 +18,7 @@ const BUNDLED: &[&str] = &[
     "rattle/lines",
     "rattle/mirtext",
     "rattle/hosted/pack.py",
+    "rattle/hosted/compiler.py",
     "rattle/print.sh",
     "rattle/steps.py",
     // Crates that those of any repository can use.

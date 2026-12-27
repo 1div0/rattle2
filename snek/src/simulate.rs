@@ -81,8 +81,9 @@ pub fn tools() -> Tools {
         marking: named(&["/ours/steps.py", "/ours/lines/make.py"]),
         hosted_helpers: BTreeMap::new(),
         stale_helpers: BTreeMap::new(),
-        hosted_helper_packages: BTreeMap::new(),
         hosted_tooling: BTreeMap::new(),
+        hosted_packer: None,
+        hosted_compiler: None,
     }
 }
 

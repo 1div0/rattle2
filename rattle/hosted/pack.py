@@ -6,26 +6,27 @@ Runs in the sandbox, and writes what /proofs/hosted_mir makes of a crate with on
 
 import subprocess
 import sys
+import shutil
 from pathlib import Path
 
 sys.path.insert(0, "/ours")
 import steps
+from hosted import compiler
 
 
 def main():
     name, root, *functions = sys.argv[1:]
-    library = list(steps.standard_library(Path("library")).values())
-    named = ["--crate-name", name, "--library-crates", ",".join(it.name for it in library)]
-    source = steps.each("--interface", [it.file("rti") for it in library])
-    source += steps.each("--codegen-interface", [it.file("rtc") for it in library]) + [root]
-    own = steps.PROOFS / name
-    steps.rattle("bodies", f"{own}.rtb", *named, "--export-output", f"{own}.rtg", *source)
-    steps.rattle("shims", f"{own}.shims.rs", *named, *source)
-    whole = f"{own}.whole"
-    bodies = [it.file("rtb") for it in library] + [f"{own}.rtb"]
-    subprocess.run([steps.PROOFS / "join", whole, name, *bodies], check=True)
-    with open(f"{own}.hosted.json", "wb") as out:
-        subprocess.run([steps.PROOFS / "hosted_mir", whole, *functions], check=True, stdout=out)
+    # Exporting the pinned compiler's own MIR gives this source edit the same complete
+    # dependency graph as the bundle build. The old helper package is never reused.
+    export = Path("/tmp/compiler-export")
+    subprocess.run(
+        ["/rattle/rattle/bootstrap/export-compiler-mir.sh", export, "/stdlib/rattle"],
+        check=True,
+    )
+    out = Path("/tmp/hosted-packages")
+    out.mkdir()
+    compiler.main(export, out, steps.PROOFS / "join", steps.PROOFS / "hosted_mir")
+    shutil.copyfile(out / f"{name}.hosted.json", steps.PROOFS / f"{name}.hosted.json")
 
 
 main()

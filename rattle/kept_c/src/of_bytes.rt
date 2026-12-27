@@ -117,3 +117,4 @@ pub unsafe fn kept_Bytes_hash(c_self: kept_Bytes_ref, c_status: Option<&mut i32>
     own.end();
     given
 }
+

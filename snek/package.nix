@@ -63,6 +63,8 @@ in
         ../rattle/mirtext
         ../rattle/napi_raw
         ../rattle/napi_values
+        ../rattle/hosted/pack.py
+        ../rattle/hosted/compiler.py
         ../rattle/print.sh
         ../rattle/record
         ../rattle/sha256

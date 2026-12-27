@@ -674,6 +674,13 @@ impl Host {
                     },
                     _ => continue,
                 };
+                if self.uses_hosted()
+                    && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. })
+                {
+                    // Hosted mir2llvm deliberately has no foreign-image ABI. Leave these aims
+                    // out of status/check instead of aborting the whole repository scan.
+                    continue;
+                }
                 let tests;
                 let inputs = if mode == Mode::Tests
                     && let Some(folder) = chain.folders.last().and_then(|it| self.crates().ours(it))

@@ -272,7 +272,9 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
             // MIR and feeds it to the hosted builder without asking Rattle to prove arithmetic
             // in the generated loop.
             add(Mode::Entry {
-                path: entry(folder),
+                // The hosted runtime invokes a zero-argument `main`; it reads the benchmark
+                // arguments through `std::env`, just like the native driver.
+                path: format!("{}::main", name_of(folder)),
             })?;
         } else {
             add(Mode::Unproved)?;

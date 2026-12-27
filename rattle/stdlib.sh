@@ -72,17 +72,16 @@ rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /
 	python3 -I /ours/lines/make.py
 cp "$work/helpers/"{mirtext,interpret,lines} "$work/bundle/stdlib/"
 
-# Keep hosted MIR packages beside the helpers. A source edit can then regenerate the package in
-# the snek plan and lower the fresh package with mir2llvm instead of executing a stale ELF.
-# shellcheck disable=SC2016 # The inner Bash expands its helper names.
-rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib --bind "$work/helpers" /proofs \
-	bash -euo pipefail -c '
-		python3 -I /ours/hosted/make.py
-		python3 -I /ours/steps.py corpus
-		for helper in mirtext interpret lines; do
-			python3 -I /ours/hosted/pack.py "$helper" "/ours/$helper/src/main.rt" "$helper::main" os::thread_local::destroy_all
-		done
-	'
+# Keep hosted MIR packages beside the helpers. Exporting the pinned compiler graph first gives
+# the packer every compiler crate that mirtext, interpret and lines import. These packages are
+# regenerated from the current helper sources, so a later source edit never reuses an old package.
+mkdir -p "$work/helpers/export"
+rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
+    --bind "$work/helpers" /out --bind "$work/helpers/export" /export \
+    bash -euo pipefail -c '
+        /rattle/rattle/bootstrap/export-compiler-mir.sh /export /stdlib/rattle
+        HOSTED_EXPORT=/export python3 -I /ours/hosted/compiler.py
+    '
 cp "$work/helpers/"*.hosted.json "$work/bundle/stdlib/"
 cp "$work/helpers/"{hosted_mir,join} "$work/bundle/stdlib/"
 

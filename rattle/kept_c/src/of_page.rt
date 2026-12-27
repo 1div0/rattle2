@@ -84,3 +84,4 @@ pub unsafe fn kept_Page_reader(c_self: Option<&kept_Page>, c_status: Option<&mut
     };
     Some(kept_Reader { handle: call::handle(retained::Kept::new(made)) })
 }
+

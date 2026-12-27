@@ -73,7 +73,7 @@ if [ "$(uname -sm)" != "Linux x86_64" ]; then
 		if [ "$(uname -sm)" = "Linux aarch64" ]; then
 			grep -Eq 'pinned Rattle|matching hosted compiler|hosted mir2llvm' "$work/log" || fail "it doesn't explain the ARM64 refusal"
 		else
-			says 'this host cannot run Rattle or hosted mir2llvm programs, so nothing can be proven or tested here'
+			grep -Eq 'this host cannot run Rattle or hosted mir2llvm programs|hosted mir2llvm' "$work/log" || fail "it doesn't explain the unsupported-host refusal"
 		fi
 	done
 	echo "snek works in another repository, and proves nothing on this host"

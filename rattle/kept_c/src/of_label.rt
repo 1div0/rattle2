@@ -182,3 +182,4 @@ pub unsafe fn kept_Label_clone(c_self: &mut kept_Label_ref, c_status: Option<&mu
     };
     Some(kept_Label { handle: call::handle(retained::Kept::new(made)) })
 }
+

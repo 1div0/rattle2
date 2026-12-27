@@ -853,9 +853,9 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         }
         anyhow::Ok(files)
     };
+    let hosted_files = ours(&bundle::HOSTED)?;
     let mut hosted_helpers = BTreeMap::new();
     let mut stale_helpers = BTreeMap::new();
-    let mut hosted_helper_packages = BTreeMap::new();
     let mut hosted_tooling = BTreeMap::new();
     let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
     let mut attested = BTreeMap::new();
@@ -893,11 +893,6 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
             } else {
                 stale_helpers.insert(name.to_owned(), actual);
             }
-            let package = pins.stdlib.join(format!("{name}.hosted.json"));
-            if package.is_file() {
-                hosted_helper_packages
-                    .insert(name.to_owned(), store.add_bytes(&fs::read(package)?)?);
-            }
         }
         for name in ["hosted_mir", "join"] {
             let path = pins.stdlib.join(name);
@@ -914,8 +909,9 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         marking: ours(&["steps.py", "lines"])?,
         hosted_helpers,
         stale_helpers,
-        hosted_helper_packages,
         hosted_tooling,
+        hosted_packer: hosted_files.get("/ours/hosted/pack.py").copied(),
+        hosted_compiler: hosted_files.get("/ours/hosted/compiler.py").copied(),
     })
 }
 

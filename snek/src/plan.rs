@@ -426,10 +426,12 @@ pub struct Tools {
     pub hosted_helpers: BTreeMap<String, Digest>,
     /// Helper binaries present in the bundle whose source hash is stale.
     pub stale_helpers: BTreeMap<String, Digest>,
-    /// Hosted MIR packages used to rebuild helpers through mir2llvm.
-    pub hosted_helper_packages: BTreeMap<String, Digest>,
     /// Native helper-package tools shipped in the hosted bundle.
     pub hosted_tooling: BTreeMap<String, Digest>,
+    /// The hosted helper packer, which is separate from the printing inputs so it does not stale every MIR manifest.
+    pub hosted_packer: Option<Digest>,
+    /// The compiler dependency packer used by the hosted helper fallback.
+    pub hosted_compiler: Option<Digest>,
 }
 
 /// What to print of a proven program.
@@ -1633,6 +1635,12 @@ impl Plan {
                 }
                 inputs.insert("/proofs/hosted_mir".to_owned(), From::File(*hosted_mir));
                 inputs.insert("/proofs/join".to_owned(), From::File(*join));
+                if let Some(packer) = tools.hosted_packer {
+                    inputs.insert("/ours/hosted/pack.py".to_owned(), From::File(packer));
+                }
+                if let Some(compiler) = tools.hosted_compiler {
+                    inputs.insert("/ours/hosted/compiler.py".to_owned(), From::File(compiler));
+                }
                 let package_step = self.push(Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
@@ -1647,7 +1655,7 @@ impl Plan {
                     ]),
                     inputs,
                     outputs: vec![package_path.clone()],
-                    has_checkout: false,
+                    has_checkout: true,
                     kept: None,
                 });
                 let step = Step {
@@ -1661,21 +1669,8 @@ impl Plan {
                 };
                 return self.push(step);
             }
-            if let Some(package) = tools.hosted_helper_packages.get(name) {
-                let entry = format!("{name}::main");
-                let step = Step {
-                    kind: Kind::Build,
-                    crate_name: name.to_owned(),
-                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST]),
-                    inputs: [(format!("/proofs/{name}.hosted.json"), From::File(*package))].into(),
-                    outputs: vec![output],
-                    has_checkout: false,
-                    kept: None,
-                };
-                return self.push(step);
-            }
             let message = format!(
-                "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); the bundle has no hosted MIR package, so rebuild the helper bundle or install LLVM 23 clang/opt/llc"
+                "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); rebuild it from the current sources with the hosted mir2llvm packer, or install a matching helper bundle"
             );
             let script = format!("echo '{}' >&2; exit 1", message.replace('\'', "'\\''"));
             let step = Step {

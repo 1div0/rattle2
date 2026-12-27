@@ -121,3 +121,4 @@ pub unsafe fn kept_Reader_rest(c_self: &mut kept_Reader_ref, c_status: Option<&m
     own.end(); hown.end();
     kept_Bytes_ref { lent: lent }
 }
+

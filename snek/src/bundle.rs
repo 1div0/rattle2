@@ -17,14 +17,16 @@ mod test;
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
 /// Our own files and folders that print a program, and run the interpreter.
-pub const PRINTING: [&str; 6] = [
+pub const PRINTING: [&str; 5] = [
     "print.sh",
     "interpret.sh",
     "steps.py",
     "mirtext",
     "interpret",
-    "hosted/pack.py",
 ];
+
+/// Hosted-only packer. It is embedded in the bundle, but does not affect a crate's MIR source hash.
+pub const HOSTED: [&str; 2] = ["hosted/pack.py", "hosted/compiler.py"];
 
 /// The folder that has them in the repository of `snek`. A program's `sources.sha256` names them so in every repository.
 const HOME: &str = "rattle";
