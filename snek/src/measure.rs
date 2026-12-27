@@ -287,8 +287,7 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
                 && it.1.crate_name == name_of(folder)
                 && (!host.uses_hosted()
                     || kind != Kind::Build
-                    || it.1.command.first().map(String::as_str)
-                        == Some(snek::plan::HOSTED_BUILD))
+                    || it.1.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD))
         };
         let step = plan.steps().find(is_it)?.0;
         made.get(&step)?.values().next().copied()

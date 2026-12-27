@@ -86,7 +86,7 @@ pub fn of(host: &Host, folder: &str) -> Result<Lines> {
         functions += &format!("{it}\n");
     }
     let functions = host.store.add_bytes(functions.as_bytes())?;
-    let mut plan = Plan::new();
+    let mut plan = Plan::new().for_hosted(host.uses_hosted());
     let mode = Mode::Marks { functions };
     plan.add(&crates, &mode, &host.logic, &host.tools, None)?;
     let names = crates

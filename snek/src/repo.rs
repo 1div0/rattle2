@@ -847,26 +847,26 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     let mut hosted_helpers = BTreeMap::new();
     let mut stale_helpers = BTreeMap::new();
     let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
-    let manifest = pins.stdlib.join("helpers.sha256");
     let mut attested = BTreeMap::new();
-    if let Ok(text) = fs::read_to_string(&manifest) {
-        for line in text.lines().filter(|it| !it.trim().is_empty()) {
-            let (expected, name) = line
-                .split_once(' ')
-                .with_context(|| format!("{manifest:?} has no separator in `{line}`"))?;
-            let name = name.trim_start();
-            let expected: Digest = expected
-                .parse()
-                .with_context(|| format!("{manifest:?} has no SHA-256 source hash for `{name}`"))?;
-            if !["mirtext", "interpret", "lines"].contains(&name) {
-                bail!("{manifest:?} names unsupported helper `{name}`")
-            }
-            if attested.insert(name.to_owned(), expected).is_some() {
-                bail!("{manifest:?} names helper `{name}` more than once")
+    if hosted {
+        let manifest = pins.stdlib.join("helpers.sha256");
+        if let Ok(text) = fs::read_to_string(&manifest) {
+            for line in text.lines().filter(|it| !it.trim().is_empty()) {
+                let (expected, name) = line
+                    .split_once(' ')
+                    .with_context(|| format!("{manifest:?} has no separator in `{line}`"))?;
+                let name = name.trim_start();
+                let expected: Digest = expected.parse().with_context(|| {
+                    format!("{manifest:?} has no SHA-256 source hash for `{name}`")
+                })?;
+                if !["mirtext", "interpret", "lines"].contains(&name) {
+                    bail!("{manifest:?} names unsupported helper `{name}`")
+                }
+                if attested.insert(name.to_owned(), expected).is_some() {
+                    bail!("{manifest:?} names helper `{name}` more than once")
+                }
             }
         }
-    }
-    if hosted {
         for name in ["mirtext", "interpret", "lines"] {
             let actual = helper_source_hash(name)?;
             let binary = pins.stdlib.join(name);
@@ -915,6 +915,33 @@ fn helper_source_hash(name: &str) -> Result<Digest> {
         bail!("snek has no bundled rattle/steps.py")
     };
     files.push((path.to_owned(), bytes.to_vec()));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
+}
+
+#[cfg(test)]
+fn helper_source_hash_at(checkout: &Path, name: &str) -> Result<Digest> {
+    let root = checkout.join("rattle");
+    let mut files = Vec::new();
+    walk(&root, &format!("{name}/src"), &mut |path, whole| {
+        let path = path.trim_start_matches('/');
+        files.push((format!("rattle/{path}"), fs::read(whole)?));
+        Ok(())
+    })?;
+    if let Some(script) = match name {
+        "interpret" => Some("interpret.sh"),
+        "lines" => Some("lines/make.py"),
+        _ => None,
+    } {
+        let path = checkout.join("rattle").join(script);
+        files.push((format!("rattle/{script}"), fs::read(path)?));
+    }
+    let steps = checkout.join("rattle/steps.py");
+    files.push(("rattle/steps.py".to_owned(), fs::read(steps)?));
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let listing = files
         .iter()

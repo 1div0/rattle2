@@ -661,7 +661,9 @@ impl Host {
             for target in &targets {
                 let mode = match target {
                     Target::Mir => self.proving(chain, None, reader)?.0,
-                    Target::Linux if last.files.contains_key("src/lib.rt") => Mode::Tests,
+                    Target::Linux | Target::Hosted if last.files.contains_key("src/lib.rt") => {
+                        Mode::Tests
+                    }
                     Target::Trial => match self.repo.record(&last.folder, *target)? {
                         Some(record) => Mode::Trial { only: record.only },
                         None => continue,
@@ -686,7 +688,13 @@ impl Host {
         }
         let session = Session::new(&plan, self.toolchain.clone(), Policy::OnlyLook, drive::JOBS);
         let record = |aim: &Aim| {
-            let target = ledger::target_of(&aim.claim);
+            let target = ledger::target_of(&aim.claim).map(|target| {
+                if self.uses_hosted() && target == Target::Linux {
+                    Target::Hosted
+                } else {
+                    target
+                }
+            });
             target.map_or(Ok(None), |it| self.repo.record(&aim.folder, it))
         };
         let (session, _, verdicts) =
@@ -959,7 +967,13 @@ impl Host {
         // Of the aims that are about one crate, the record is of the one that `status` would ask about.
         let mut recorded = BTreeMap::new();
         for (at, aim) in plan.aims().iter().enumerate() {
-            let target = ledger::target_of(&aim.claim);
+            let target = ledger::target_of(&aim.claim).map(|target| {
+                if self.uses_hosted() && target == Target::Linux {
+                    Target::Hosted
+                } else {
+                    target
+                }
+            });
             let settled = ledger::settle(&session, aim);
             if let (Some(it), Ok(standing)) = (&verdicts, &settled) {
                 it.agree(&plan, at, standing)?;

@@ -368,6 +368,8 @@ pub enum Error {
     NotAProgram(String),
     /// This one is no library, and the mode needs one.
     NotALibrary(String),
+    /// The selected host backend cannot compile this mode safely.
+    Unsupported(String),
     /// This one uses a crate that doesn't come before it.
     NotBelow(String, String),
 }
@@ -382,6 +384,7 @@ impl fmt::Display for Error {
             }
             Error::NotAProgram(it) => write!(f, "{it} is not a program"),
             Error::NotALibrary(it) => write!(f, "{it} is a program, and its tests need a library"),
+            Error::Unsupported(it) => f.write_str(it),
             Error::NotBelow(it, dep) => {
                 write!(f, "{it} uses `{dep}`, which doesn't come before it")
             }
@@ -790,6 +793,12 @@ impl Plan {
                 executable: Some(_),
             } if !last.has("src/main.rt") => {
                 return Err(Error::NotAProgram(last.folder.clone()));
+            }
+            Mode::Unproved if self.hosted => {
+                return Err(Error::Unsupported(
+                    "unproved hosted builds are unsupported on this host; use `snek prove` with an executable or a native host"
+                        .to_owned(),
+                ));
             }
             Mode::Unproved => {
                 self.build(&crates, last);

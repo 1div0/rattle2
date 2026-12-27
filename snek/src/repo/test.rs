@@ -655,8 +655,8 @@ fn helper_source_hash_covers_sources_and_helper_scripts() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
     }
-    let before = helper_source_hash(root, "interpret").unwrap();
+    let before = helper_source_hash_at(root, "interpret").unwrap();
     fs::write(root.join("rattle/interpret.sh"), b"changed").unwrap();
-    let after = helper_source_hash(root, "interpret").unwrap();
+    let after = helper_source_hash_at(root, "interpret").unwrap();
     assert_ne!(before, after);
 }

@@ -26,6 +26,9 @@ pub enum Target {
     /// Rattle's own binary, whose `#[test]` functions run.
     #[serde(rename = "x86_64-linux")]
     Linux,
+    /// A hosted executable lowered and linked by mir2llvm.
+    #[serde(rename = "mir2llvm-hosted")]
+    Hosted,
     /// A trial, which shows nothing for sure.
     #[serde(rename = "trial")]
     Trial,
@@ -33,13 +36,14 @@ pub enum Target {
 
 impl Target {
     /// All that there are.
-    pub const ALL: [Target; 3] = [Target::Mir, Target::Linux, Target::Trial];
+    pub const ALL: [Target; 4] = [Target::Mir, Target::Linux, Target::Hosted, Target::Trial];
 
     /// Its name.
     pub fn as_str(self) -> &'static str {
         match self {
             Target::Mir => "mir",
             Target::Linux => "x86_64-linux",
+            Target::Hosted => "mir2llvm-hosted",
             Target::Trial => "trial",
         }
     }
@@ -59,7 +63,7 @@ impl fmt::Display for UnknownTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "`{}` is no target; there are mir, x86_64-linux and trial",
+            "`{}` is no target; there are mir, x86_64-linux, mir2llvm-hosted and trial",
             self.0
         )
     }

@@ -37,13 +37,7 @@ pub(crate) const fn use_hosted() -> bool {
 pub(crate) fn check_tools() -> Result<()> {
     let mut missing = Vec::new();
     for name in ["clang", "opt", "llc"] {
-        let mut command = if name == "clang" {
-            std::env::var_os("MIR2LLVM_CLANG")
-                .map(Command::new)
-                .unwrap_or_else(|| Command::new(name))
-        } else {
-            Command::new(name)
-        };
+        let mut command = Command::new(name);
         match command.arg("--version").output() {
             Ok(output) if output.status.success() => {
                 let text = String::from_utf8_lossy(&output.stdout);
@@ -163,10 +157,33 @@ impl Builder {
             .arg("-o")
             .arg(temporary.join("program"));
         tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
-        if folder.exists() {
-            fs::remove_dir_all(&folder)?;
+        if folder.exists() && !force {
+            fs::remove_dir_all(&temporary)?;
+            return Ok(executable);
         }
-        fs::rename(&temporary, &folder)?;
+        if folder.exists() {
+            let old = self
+                .cache
+                .join(format!(".{}.{}.old", key, std::process::id()));
+            if old.exists() {
+                fs::remove_dir_all(&old)?;
+            }
+            fs::rename(&folder, &old)?;
+            if let Err(error) = fs::rename(&temporary, &folder) {
+                let _ = fs::rename(&old, &folder);
+                let _ = fs::remove_dir_all(&temporary);
+                return Err(error.into());
+            }
+            fs::remove_dir_all(old)?;
+        } else {
+            if let Err(error) = fs::rename(&temporary, &folder) {
+                if executable.is_file() {
+                    let _ = fs::remove_dir_all(&temporary);
+                    return Ok(executable);
+                }
+                return Err(error.into());
+            }
+        }
         Ok(executable)
     }
 }
