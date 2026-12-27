@@ -53,14 +53,6 @@ async function opened(kind, file, host, Lender) {
 		};
 	}
 	const own = (await WebAssembly.instantiate(module, imports)).exports;
-	if (own.memory === undefined) {
-		const lend = (bytes) => {
-			const it = own.$new_u8(bytes.length);
-			for (let at = 0; at < bytes.length; at++) own.$set_u8(it, at, bytes[at]);
-			return it;
-		};
-		return { own, lend, call: (name, bytes) => own[name](lend(bytes), bytes.length) };
-	}
 	// Rust's allocator has no page that it didn't ask for itself.
 	const heap = own.heap ?? { value: own.memory.grow(2) * 0x10000 };
 	const lender = new Lender({ memory: own.memory, heap });
@@ -112,7 +104,7 @@ async function comb(all, host, files) {
 	const bits = (it) => new Uint32Array(Float32Array.of(it).buffer)[0];
 	const [runs, checks] = [{}, []];
 	for (const [kind, { own }] of Object.entries(all)) {
-		let samples = new Float32Array(START + COUNT);
+		let samples;
 		if (own.run !== undefined) {
 			const at = own.memory.grow(1) * 0x10000;
 			samples = new Float32Array(own.memory.buffer, at, START + COUNT);
@@ -134,16 +126,6 @@ async function comb(all, host, files) {
 			const memory = description.memories[parameters[0].lent];
 			const [at] = values.allocate(memory, START + COUNT);
 			const made = values.take(parameters[1].of, { object: "it" });
-			if (memory.linear === null) {
-				runs[kind] = () => own.filter_in_place(at, START + COUNT, ...made);
-				checks.push(() => {
-					fill(samples);
-					samples.forEach((it, i) => values.store(memory, [at, 0], i, [it]));
-					runs[kind]();
-					return Array.from(samples, (_, i) => values.load(memory, [at, 0], i)[0]);
-				});
-				continue;
-			}
 			samples = new Float32Array(own.memory.buffer, at, START + COUNT);
 			runs[kind] = () => own.filter_in_place(at, START + COUNT, ...made);
 		}
