@@ -350,9 +350,9 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 - **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `rattle2-moq` have, and [a value that borrows another](#other-languages-without-rust2), which C, C++, Go, Swift and Python have. The package for Node has no `package.json` until [the packager](../quest/m13/ffi-release.md) writes one.
 
-**Bulk byte copies bring the WebAssembly path close to the native path for payload work:** at 1,200 bytes, copying a frame out fell from 98.6 µs to 3.5 µs, and writing a datagram fell from 227.9 µs to 8.2 µs in a paired Node run. The full three-backend benchmark measured 4.3 µs and 34.9 µs respectively because it also includes the surrounding message operations. `just snek-ffi-javascript-measure` makes the same calls through both, in turn and in one process. Each starts from JavaScript's own values and looks at all that it gets:
+**Bulk byte copies greatly reduce WebAssembly payload conversion time:** at 1,200 bytes, copying a frame out fell from 98.6 µs to 3.5 µs, and writing a datagram fell from 227.9 µs to 8.2 µs in a paired Node run. The full three-backend benchmark measured 4.3 µs and 34.9 µs respectively. Those full operations remain about 8 and 6 times slower than `snek ffi`, which also avoids the surrounding Wasm message calls. `just snek-ffi-javascript-measure` makes the same calls through both, in turn and in one process. Each starts from JavaScript's own values and looks at all that it gets:
 
-| With a payload of 1,200 bytes | Copies of it | By rust2 | `snek ffi` | rust2 | WebAssembly by `snek js` |
+| With a payload of 1,200 bytes | rust2 copies | `snek ffi` copies | rust2 | `snek ffi` | WebAssembly by `snek js` |
 |---|---:|---:|---:|---:|---:|
 | Call a method that gives a number | | | 0.26 µs | 0.041 µs | 1.2 µs |
 | Read a `GROUP` | | | 4.2 µs | 0.21 µs | 5.7 µs |

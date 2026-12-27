@@ -135,6 +135,9 @@ async function theirs(folder) {
 }
 
 const all = [await theirs(rust2), await snek(node), await snek(web)];
+// The counter sees host memcpy and memmove calls, but not the Wasm loop that
+// transfers bytes between the GC heap and linear memory.
+if (way === "count") all.pop();
 const names = ["rust2", "`snek ffi`", "WebAssembly by `snek js`"].slice(0, all.length);
 console.log(`| With a payload of ${SIZE} bytes, ${way === "count" ? "copies of it" : "nanoseconds"} | ${names.join(" | ")} |`);
 console.log(`|---|${"---:|".repeat(all.length)}`);

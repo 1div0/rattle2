@@ -293,7 +293,7 @@ export async function instantiate(wasm, json) {
 		const length = Number(pointer.pop());
 		if (length < 0 || length > 0x7fff_ffff) throw new RangeError("array too long");
 		let result;
-		if (memory.load_bytes && length) {
+		if (isBytes(memory) && memory.load_bytes && length) {
 			const view = stage(length);
 			invoke(memory.load_bytes, ...pointer, view.byteOffset, length);
 			result = view.slice();

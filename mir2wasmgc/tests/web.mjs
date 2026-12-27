@@ -181,7 +181,9 @@ export async function main([input], host) {
 		shared(api, description);
 		const { instance } = await WebAssembly.instantiate(wasm);
 		byteBounds(instance.exports, description);
-		byteCopies(await instantiate(wasm, json), description);
+		const bytesApi = await instantiate(wasm, json);
+		byteCopies(bytesApi, description);
+		await byteNewtype(wasm, json, description, instantiate);
 	}
 	const results = {};
 	for (const { name, path, cases, exports } of crates) {
@@ -548,6 +550,22 @@ function byteCopies(api, description) {
 	assert(text.split(owned) === "λ" && last.byteLength === 0, "decode across growth");
 	api.end();
 	refuses(() => temporary.bytes, "expired region");
+}
+
+// A one-field u8 newtype has the same WasmGC shape as u8, but its generated
+// binding still exposes handles. Bulk metadata must not change that API.
+async function byteNewtype(wasm, json, description, instantiate) {
+	const altered = JSON.parse(json);
+	const vector = altered.bindings.types.Vec_String.make[1];
+	const memory = altered.types[vector].vec.memory;
+	const bytes = altered.memories.find((it) => it.load_bytes);
+	 altered.memories[memory].load_bytes = bytes.load_bytes;
+	const api = await instantiate(wasm, JSON.stringify(altered));
+	const text = api.types.String.make("démo");
+	const list = api.types.Vec_String.make([text]);
+	const items = api.copyOut(list);
+	assert(Array.isArray(items), "one-field byte newtype stayed a list");
+	assert(api.types.String.split(items[0]) === "démo", "one-field byte newtype stayed a handle");
 }
 
 function refuses(run, why) {

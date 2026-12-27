@@ -275,6 +275,7 @@ impl<'i> Describer<'i> {
                     emitter.shapes.info(shape).shape,
                     Shape::Leaf(Leaf::Int(Int::U8))
                 )
+                && matches!(self.description.types.get(of), Some(Is::Integer(8, false)))
             {
                 memory.load_bytes = Some(self.bytes(emitter, shape, array, true)?);
                 memory.store_bytes = Some(self.bytes(emitter, shape, array, false)?);
