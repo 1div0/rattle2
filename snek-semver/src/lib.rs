@@ -681,6 +681,19 @@ impl<'a> Comparator<'a> {
         for (key, item) in new.iter().filter(|(key, _)| !old.contains_key(*key)) {
             self.impl_finding(key, item, false, "From/TryFrom implementation added");
         }
+        for (key, old_item) in &old {
+            if let Some(new_item) = new.get(key)
+                && !old_item.is_bounded
+                && new_item.is_bounded
+            {
+                self.impl_finding(
+                    key,
+                    new_item,
+                    true,
+                    "From/TryFrom implementation removed or tightened",
+                );
+            }
+        }
     }
     fn impl_finding(&mut self, key: &str, item: &Impl, old: bool, reason: &str) {
         let selected = self.filter.is_none()
@@ -1355,5 +1368,90 @@ mod tests {
         new.interface.functions = old.interface.functions.clone();
         let report = compare(&old, &new, Some(&ExportFilter::new(["f"])));
         assert!(report.breaks.iter().any(|f| f.path == "type T"));
+    }
+
+    #[test]
+    fn function_signature_and_clause_keywords_are_directional() {
+        let with_function = |sig: Signature| {
+            let mut package = package();
+            package.interface.functions.insert("f".into(), sig);
+            package
+        };
+        let mut old = package();
+        let mut new = package();
+        let mut old_sig = function(true);
+        old_sig.parameters.push(rattle_ir::interface::Parameter {
+            name: "x".into(),
+            ty: Type::Unit,
+        });
+        old.interface.functions.insert("f".into(), old_sig.clone());
+        let mut docs_only = old_sig.clone();
+        docs_only.docs.push("new docs".into());
+        docs_only.parameters[0].name = "renamed".into();
+        new.interface.functions.insert("f".into(), docs_only);
+        let report = diff(&old, &new);
+        assert_eq!(report.level, Level::None);
+
+        for (keyword, addition, removal) in [
+            ("ensures", Level::Additive, Level::Breaking),
+            ("total_if", Level::Additive, Level::Breaking),
+            ("panics_only_if", Level::Additive, Level::Breaking),
+            ("requires", Level::Breaking, Level::Additive),
+            ("where", Level::Breaking, Level::Additive),
+            ("unknown", Level::Breaking, Level::Additive),
+        ] {
+            let mut a = package();
+            let mut b = package();
+            let mut added = function(true);
+            added.clauses = vec![keyword.into()];
+            a.interface.functions.insert("f".into(), function(true));
+            b.interface.functions.insert("f".into(), added);
+            assert_eq!(diff(&a, &b).level, addition, "adding {keyword}");
+            assert_eq!(diff(&b, &a).level, removal, "removing {keyword}");
+
+            let mut starred = function(true);
+            starred.clauses = vec![format!("{keyword}*")];
+            let mut plain = function(true);
+            plain.clauses = vec![keyword.into()];
+            let a = with_function(plain);
+            let b = with_function(starred);
+            assert_eq!(diff(&a, &b).level, Level::Breaking, "starred {keyword}");
+            assert_eq!(diff(&b, &a).level, Level::Breaking, "unstarred {keyword}");
+        }
+
+        let a = with_function(old_sig);
+        let mut b = package();
+        b.interface.functions.insert("f".into(), function(true));
+        assert_eq!(diff(&a, &b).level, Level::Breaking);
+        let mut total = function(false);
+        let mut not_unsafe = function(true);
+        total.is_total = true;
+        not_unsafe.is_unsafe = true;
+        assert_eq!(
+            diff(&with_function(function(false)), &with_function(total)).level,
+            Level::Additive
+        );
+        assert_eq!(
+            diff(&with_function(not_unsafe), &with_function(function(true))).level,
+            Level::Additive
+        );
+    }
+
+    #[test]
+    fn conversion_bounds_are_breaking_when_tightened() {
+        let conversion = |bounded| Impl {
+            arguments: vec![Type::Unit],
+            is_bounded: bounded,
+            module: "m".into(),
+            trait_name: "From".into(),
+            ty: Type::Unit,
+        };
+        let mut old = package();
+        let mut new = package();
+        old.interface.impls.push(conversion(false));
+        new.interface.impls.push(conversion(true));
+        let report = diff(&old, &new);
+        assert_eq!(report.level, Level::Breaking);
+        assert!(report.breaks.iter().any(|f| f.reason.contains("tightened")));
     }
 }
