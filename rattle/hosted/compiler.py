@@ -68,7 +68,7 @@ hash_logic | compiler/proving/logic-hashes/quote.sh > build/compiler/proving/log
 hash_compiler | compiler/cli/source-hash/quote.sh > build/compiler/cli/source-hash/src/lib.rt
 mkdir -p {export}
 for crate in $(crates compiler/cli/rattle); do
-    echo "$(name "$crate") $(for dependency in $(dependencies "$crate"); do name "$dependency"; done)"
+    echo "$(name "$crate") $(root "$crate")" $(for dependency in $(dependencies "$crate"); do name "$dependency"; done)
 done > {export}/crates
 for crate in $(crates compiler/cli/rattle); do
     source_step {compiler} {export} "$crate" interface

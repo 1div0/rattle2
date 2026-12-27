@@ -71,7 +71,7 @@ aarch64) expected_machine=183 ;;
 esac
 compiler_magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/rattle" | tr -d ' \n')
 compiler_machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/rattle" | tr -d ' \n')
-if [ "$compiler_magic" = 7f454c46 ] && [ "$compiler_machine" = "$expected_machine" ]; then
+if [ "$(uname -m)" = x86_64 ] && [ "$compiler_magic" = 7f454c46 ] && [ "$compiler_machine" = "$expected_machine" ]; then
 	# Hosted targets use these helpers directly. Build them once into the bundle, then attest the
 	# exact source trees below so ordinary hosted printing needs no LLVM tools.
 	mkdir -p "$work/helpers"
@@ -122,7 +122,7 @@ if [ "$compiler_magic" = 7f454c46 ] && [ "$compiler_machine" = "$expected_machin
 		printf '%s %s\n' "$hash" "$helper" >>"$work/bundle/stdlib/helpers.sha256"
 	done
 else
-	echo "warning: rattle compiler targets ELF machine ${compiler_machine:-unknown}, expected $expected_machine; skipping hosted helper packaging until a native compiler bundle is available" >&2
+	echo "warning: skipping hosted helper packaging on $(uname -m); the pinned Rattle compiler emits x86-64 helper executables, so build hosted helpers with mir2llvm" >&2
 fi
 
 # Every step starts without AnTT's cache, so nobody needs one. A file in both logics is stored once.

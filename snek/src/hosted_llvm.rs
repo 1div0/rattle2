@@ -102,6 +102,11 @@ impl Builder {
         force: bool,
         proven: bool,
     ) -> Result<PathBuf> {
+        let process_source: &[u8] = if entry.starts_with("snek_runner::") {
+            include_bytes!("../../rattle/snek_runner/process.c").as_slice()
+        } else {
+            &[]
+        };
         let key = Digest::of_parts([
             b"snek hosted mir2llvm v2",
             package,
@@ -113,6 +118,7 @@ impl Builder {
             &[proven as u8],
             mir2llvm::RUNTIME.as_bytes(),
             hosted::RUNTIME.as_bytes(),
+            process_source,
         ]);
         let folder = self.cache.join(key.to_string());
         let executable = folder.join("program");
@@ -128,9 +134,31 @@ impl Builder {
         // `snek`'s verdict step emits the ordinary `mirtext program` JSON. Helper rebuild
         // packages may use `rattle/hosted` JSON because they cross an `extern "Rust"` boundary.
         // Accept both formats while keeping the format-specific readers strict.
-        let program = pkg::program(package)
-            .or_else(|_| pkg::hosted(package))
-            .map_err(|it| anyhow::anyhow!(it))?;
+        let (program, interface) = match pkg::Package::read(package) {
+            Ok(package) => (package.program, Some(package.interface)),
+            Err(error) if entry.starts_with("snek_runner::") => {
+                bail!("snek_runner hosted package is not a full mirtext package: {error}")
+            }
+            Err(_) => (
+                pkg::program(package)
+                    .or_else(|_| pkg::hosted(package))
+                    .map_err(|it| anyhow::anyhow!(it))?,
+                None,
+            ),
+        };
+        let foreign = if entry.starts_with("snek_runner::") {
+            &[
+                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
+                ("snek_runner::foreign::wait", "snek_runner_wait"),
+            ][..]
+        } else {
+            &[][..]
+        };
+        let request = mir2llvm::Request {
+            interface: interface.as_ref(),
+            foreign,
+            ..mir2llvm::Request::default()
+        };
         let options = Options {
             target: self.target,
             facts: if proven {
@@ -140,8 +168,14 @@ impl Builder {
             },
             ..Options::default()
         };
-        let mut modules =
-            vec![hosted::translate(&program, entry, &options).map_err(|it| anyhow::anyhow!(it))?];
+        let mut modules = hosted::translate_units_with_request(
+            &program,
+            entry,
+            &options,
+            NonZeroUsize::MIN,
+            &request,
+        )
+        .map_err(|it| anyhow::anyhow!(it))?;
         if modules.iter().any(|it| it.needs_wide) {
             modules.push(mir2llvm::wide(&options).map_err(|it| anyhow::anyhow!(it))?);
         }
@@ -162,13 +196,23 @@ impl Builder {
         };
         let hosted_o = compile_c("hosted", hosted::RUNTIME)?;
         let runtime_o = compile_c("runtime", mir2llvm::RUNTIME)?;
+        let process_o = if entry.starts_with("snek_runner::") {
+            Some(compile_c(
+                "snek_runner_process",
+                include_str!("../../rattle/snek_runner/process.c"),
+            )?)
+        } else {
+            None
+        };
         let mut link = tools::clang(self.target);
         link.args(["-pthread", "-lm"])
             .args(&objects)
             .arg(&runtime_o)
-            .arg(&hosted_o)
-            .arg("-o")
-            .arg(work.join("program"));
+            .arg(&hosted_o);
+        if let Some(process_o) = &process_o {
+            link.arg(process_o);
+        }
+        link.arg("-o").arg(work.join("program"));
         tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
         fs::create_dir_all(&folder)?;
         let temporary = folder.join(format!(".program.{}.tmp", std::process::id()));

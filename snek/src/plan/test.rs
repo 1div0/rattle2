@@ -63,6 +63,32 @@ fn only_the_committed_axioms_pass() {
 }
 
 #[test]
+fn hosted_runner_uses_the_unified_builder() {
+    let mut runner = program("snek_runner");
+    runner.is_foreign = true;
+    let crates = stacked(&[runner]);
+    let mut plan = Plan::new().for_hosted(true);
+    plan.add(&crates, &Mode::Linked(foreign()), &logic(), &tools(), None)
+        .unwrap();
+    let hosted = plan
+        .steps()
+        .find(|(_, step)| step.command.first().map(String::as_str) == Some(HOSTED_BUILD))
+        .expect("hosted runner build");
+    assert!(hosted.1.command.iter().any(|it| it == "snek_runner::main"));
+    assert!(
+        hosted
+            .1
+            .inputs
+            .contains_key("/proofs/snek_runner.hosted.json")
+    );
+    assert!(!plan.steps().any(|(_, step)| step.kind == Kind::Image));
+    assert!(matches!(
+        plan.aims().first().map(|it| &it.claim),
+        Some(Claim::Conditional { .. })
+    ));
+}
+
+#[test]
 fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     let axioms = |mode: &Mode| {
         let plan = plan(&[library("a"), program("b")], mode);

@@ -32,12 +32,22 @@ pub fn translate_units(
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>> {
+    translate_units_with_request(program, main, options, count, &Request::default())
+}
+
+/// The same hosted translation with explicit interface and foreign-function metadata.
+pub fn translate_units_with_request(
+    program: &Program,
+    main: &str,
+    options: &Options,
+    count: NonZeroUsize,
+    request: &Request,
+) -> Result<Vec<Module>> {
     if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
         return Err(format!("no hosted runtime for {}", options.target.name()));
     }
-    let request = Request::default();
-    let options = crate::check(&request, options)?;
-    crate::units::emit_program(Types::new(program), &request, &options, count, Some(main))
+    let options = crate::check(request, options)?;
+    crate::units::emit_program(Types::new(program), request, &options, count, Some(main))
 }
 
 // The scalar operands of the pinned library's raw Linux calls. The trailing path sizes belong to Rattle's contracts.

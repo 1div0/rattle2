@@ -788,15 +788,13 @@ impl Plan {
         if let Some(it) = libraries.iter().find(|it| !it.has("src/lib.rt")) {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
-        if self.hosted && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. }) {
-            let detail = if name == "snek_runner" {
-                "; snek_runner uses foreign process syscalls unavailable to hosted mir2llvm"
-            } else {
-                ""
-            };
-            return Err(Error::Unsupported(format!(
-                "hosted mir2llvm refuses foreign code and native images on this host{detail}"
-            )));
+        if self.hosted
+            && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. })
+            && name != "snek_runner"
+        {
+            return Err(Error::Unsupported(
+                "hosted mir2llvm refuses foreign code and native images on this host".to_owned(),
+            ));
         }
         match mode {
             Mode::Tests if !last.has("src/lib.rt") => {
@@ -886,7 +884,11 @@ impl Plan {
             Mode::Linked(foreign) => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
                 self.prove(last, &mut own, &planned, logic);
-                self.linked(&crates, last, &own, &planned, logic, foreign);
+                if self.hosted && last.name() == "snek_runner" {
+                    self.hosted_linked(&crates, last, &own, &planned, logic, tools);
+                } else {
+                    self.linked(&crates, last, &own, &planned, logic, foreign);
+                }
             }
             _ if last.has("src/main.rt") => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
@@ -1120,6 +1122,110 @@ impl Plan {
         self.export(own.stem.clone(), joined, executable);
         self.export(format!("{}.axioms", own.stem), joined, list.clone());
         (joined, list)
+    }
+
+    /// Builds the runner's MIR package without making an ARM native Rattle image. The process
+    /// imports are linked by the hosted LLVM builder, which compiles `process.c` for this host.
+    fn hosted_linked(
+        &mut self,
+        crates: &[Crate],
+        last: &Crate,
+        own: &Planned,
+        below: &[Planned],
+        logic: &Logic,
+        tools: &Tools,
+    ) {
+        let path = own.file("mir");
+        let mir = self.verdict(own, below, logic, &path, words(["--mir"]), None);
+        self.export(format!("{}.mir", own.stem), mir, path.clone());
+
+        let expansion_step = self.expansion(last, own, below);
+        let expansion = own.file("expansion");
+        let package = format!("/proofs/{}.hosted.json", own.stem);
+        let entry = format!("{}::main", own.name);
+        let mirtext = self.tool("mirtext", tools);
+        let root = root_of(last, Role::Program);
+        let mut command = words(["/proofs/mirtext", "package", &path, &own.name, &root]);
+        command.extend([expansion.clone(), own.file("rti")]);
+        let mut inputs = BTreeMap::from([
+            (path.clone(), From::Step(mir)),
+            ("/proofs/mirtext".to_owned(), From::Step(mirtext)),
+            (expansion.clone(), From::Step(expansion_step)),
+        ]);
+        if let Some(interface) = own.interface {
+            inputs.insert(own.file("rti"), From::Step(interface));
+        }
+        inputs.extend(last.below("src").into_iter().map(|(file, digest)| {
+            (
+                format!("/crates/{}/{file}", last.name()),
+                From::File(digest),
+            )
+        }));
+        for it in crates.iter().filter(|it| it.folder != last.folder) {
+            let Some(planned) = below.iter().find(|planned| planned.name == it.name()) else {
+                continue;
+            };
+            let root = root_of(it, Role::Library);
+            let interface = planned.file("rti");
+            command.extend([planned.name.clone(), root, interface.clone()]);
+            inputs.extend(it.below("src").into_iter().map(|(file, digest)| {
+                (format!("/crates/{}/{file}", it.name()), From::File(digest))
+            }));
+            if let Some(step) = planned.interface {
+                inputs.insert(interface, From::Step(step));
+            }
+        }
+        command.extend([
+            "--".to_owned(),
+            entry.clone(),
+            "os::thread_local::destroy_all".to_owned(),
+        ]);
+        let step = self.push(Step {
+            kind: Kind::Build,
+            crate_name: own.stem.clone(),
+            command,
+            inputs,
+            outputs: vec![package.clone()],
+            has_checkout: false,
+            kept: None,
+        });
+
+        let executable = format!("/proofs/{}", own.stem);
+        let hosted = self.push(Step {
+            kind: Kind::Build,
+            crate_name: own.stem.clone(),
+            command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+            inputs: [(package.clone(), From::Step(step))].into(),
+            outputs: vec![executable.clone()],
+            has_checkout: false,
+            kept: None,
+        });
+        self.export(own.stem.clone(), hosted, executable);
+        let mut proof = proof_of(below, own);
+        proof.push(mir);
+        self.aim(
+            &last.folder,
+            Claim::Conditional {
+                foreign: foreign_of(below, [own]),
+                axioms: None,
+            },
+            proof,
+        );
+        // The lowering and hosted C runtime are tested artifacts, so keep their build separate
+        // from the conditional MIR proof.
+        self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
+    }
+
+    /// Expands a program root for a full `mirtext package` invocation.
+    fn expansion(&mut self, last: &Crate, own: &Planned, below: &[Planned]) -> StepId {
+        let expansion = own.file("expansion");
+        let mut draft = Draft::new(Kind::Expand, "expand", own, &expansion);
+        draft.named(own, &[]);
+        source_words(&mut draft, below);
+        draft
+            .add(vec![root_of(last, Role::Program)])
+            .sees(&at(last), last.below("src"));
+        self.push(draft.done(vec![expansion]))
     }
 
     /// Links a program's foreign code, adds the program to that, and compares the axioms that this took with those that
@@ -1679,7 +1785,7 @@ impl Plan {
                         .iter()
                         .map(|(path, digest)| (path.clone(), From::File(*digest))),
                 );
-                let package_script = "python3 -I -c 'import sys; sys.path.insert(0, \"/ours\"); from pathlib import Path; from hosted import compiler; compiler.main(Path(\"/tmp/compiler-export\"), Path(\"/proofs\"), Path(\"/proofs/join\"), Path(\"/proofs/hosted_mir\"))'";
+                let package_script = "cd /rattle/rattle && python3 -I -c 'import sys; sys.path.insert(0, \"/ours\"); from pathlib import Path; from hosted import compiler; compiler.main(Path(\"/tmp/compiler-export\"), Path(\"/proofs\"), Path(\"/proofs/join\"), Path(\"/proofs/hosted_mir\"))'";
                 let package_step = self.push(Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),

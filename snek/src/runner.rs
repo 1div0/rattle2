@@ -319,10 +319,8 @@ impl Program {
     ) -> Result<Option<Self>> {
         #[cfg(feature = "llvm")]
         if crate::hosted_llvm::use_hosted() {
-            ensure!(
-                std::env::var_os("SNEK_RUNNER").is_none(),
-                "SNEK_RUNNER is unavailable on hosted hosts; snek runs the plan directly and builds Rattle programs through mir2llvm"
-            );
+            // Hosted plans build `snek_runner` through mir2llvm and its process C runtime. The
+            // native bootstrap runner is intentionally unused on these hosts.
             return Ok(None);
         }
         // `snek prove snek_runner` replaces its own program.

@@ -593,14 +593,16 @@ impl Host {
             match crates.last() {
                 Some(last)
                     if is_program
-                        && (self.uses_hosted() && self.declared(&chain).is_some()
+                        && (self.uses_hosted()
+                            && self.declared(&chain).is_some()
+                            && last.name() != "snek_runner"
                             || !self.uses_hosted() && self.declared(&chain).is_none())
                         && (self.uses_hosted() || self.need_image(&crates)?) =>
                 {
                     notes.push(Note {
                         step: last.name().to_owned(),
                     text: if self.uses_hosted() {
-                        "not tested: hosted mir2llvm refuses foreign code and native images on this host\n".to_owned()
+                        "not tested: hosted mir2llvm refuses this foreign image on this host\n".to_owned()
                     } else {
                         "not proved: it calls foreign code, and its snek.toml has no [foreign]\n".to_owned()
                     },
@@ -675,10 +677,11 @@ impl Host {
                     _ => continue,
                 };
                 if self.uses_hosted()
-                    && matches!(mode, Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. })
+                    && (matches!(mode, Mode::Foreign | Mode::Joined { .. })
+                        || matches!(mode, Mode::Linked(_)) && last.name() != "snek_runner")
                 {
-                    // Hosted mir2llvm deliberately has no foreign-image ABI. Leave these aims
-                    // out of status/check instead of aborting the whole repository scan.
+                    // Hosted mir2llvm has no general foreign-image ABI. The runner is the one
+                    // supported exception because its process imports have a hosted C runtime.
                     continue;
                 }
                 let tests;
