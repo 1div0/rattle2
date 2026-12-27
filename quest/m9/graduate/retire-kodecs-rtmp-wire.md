@@ -36,4 +36,3 @@ Steps once [moq-dev/kodecs#691](https://github.com/moq-dev/kodecs/pull/691) land
 ## Related
 
 - [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - shares `parity/kodecs/`, `[upstream.kodecs.pins].parsers`, and `rattle/kodecs_h265/README.md`
-- [Unify oracle upstream pins and collapse parity/* into parity/moq and parity/kodecs](/quest/m9/parity-single-pin.md) - collapses remaining ungraduated `kodecs` parity harnesses

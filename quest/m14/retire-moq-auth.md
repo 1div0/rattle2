@@ -2,17 +2,20 @@
 
 ## Goal
 
-Once `moq-dev/moq` owns `moq_auth` (and its `moq`-owned foundations `kio`, `paths`, `kixel_net`) as native Rattle for both `rs/moq-auth` and `js/auth` ([moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783)), delete `rattle/moq_auth`, `generated/moq_auth`, `parity/auth`, and `moq_auth`'s drift pin from `rattle2` (and repoint remaining `rattle2` crates and `ffi` cleanly to `moq-dev/moq`'s canonical Rattle crates via pinned external Git dependencies).
+Once `moq-dev/moq` owns `moq_auth` (and its `moq`-owned foundations `kio`, `paths`, `kixel_net`) as native Rattle for `rs/moq-auth` ([moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783)), delete `rattle/moq_auth`, `generated/moq_auth`, `parity/auth`, and `moq_auth`'s drift pin from `rattle2` (and repoint remaining `rattle2` crates and `ffi` cleanly to `moq-dev/moq`'s canonical Rattle crates via pinned external Git dependencies). `js/auth` is decoupled and follows once [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md) settles the web backend.
 
 ## Plan
 
+Decided 2026-12-27 (maintainer, `/quest-plan`):
+- ✅ Split [`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) so `rs/moq-auth` (Rust-only via `snek rs`) graduates immediately once `snek-v0.2.0` and `kodecs#539` land, without waiting on `js/auth` or `mir2wasmgc` (rejected: keeping `rs/moq-auth` coupled to `js/auth` on `mir2wasmgc`).
+
 Decided 2026-12-25:
-- ✅ Graduate `moq_auth` second (Vertical Slice #2, after `kodecs_h265` proves the Rust + `crates.io` workflow), covering both `rs/moq-auth` and `js/auth` via `snek js` (rejected: starting with `moq_auth` first; keeping `rust2-wasm` for `js/auth`).
+- ✅ Graduate `moq_auth` second (Vertical Slice #2, after `kodecs_h265` proves the Rust + `crates.io` workflow) (rejected: starting with `moq_auth` first; keeping `rust2-wasm` for `js/auth`).
 - ✅ Delete `parity/auth`, `[oracle.files]`, and `moq_auth`'s drift pin in the same graduation cutover after migrating unique regression vectors into permanent `moq-auth` tests (rejected: keeping a frozen historical oracle for one release cycle).
 
-Steps once [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783) lands on `moq-dev/moq` `main`:
+Steps once the `rs/moq-auth` half of [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783) lands on `moq-dev/moq` `main`:
 
-- Verify all unique regression vectors from [`parity/auth`](/parity/auth) are covered by `moq-dev/moq`'s permanent Rust and JS auth tests.
+- Verify all unique regression vectors from [`parity/auth`](/parity/auth) are covered by `moq-dev/moq`'s permanent Rust auth tests.
 - Add pinned `[external.*]` entries in root [`snek.toml`](/snek.toml) pointing at the landed `moq-dev/moq` commit SHA for any moved foundation crates (`kio`, `paths`, `kixel_net`) still depended on by ungraduated `rattle2` crates (`moq_wire`, `moq_route`, `moq_session`, `kongest`, etc.), and delete their duplicate `rattle/` copies here so one canonical copy exists. (`record` is bundled inside `snek` by standalone `snek`, so neither `moq` nor `rattle2` duplicates it or depends back on `rattle2`.)
 - Delete `rattle/moq_auth`, `generated/moq_auth`, `parity/auth`, and `[upstream.moq.pins].auth` from [`snek.toml`](/snek.toml) (plus `rattle/moq_auth/src/{cases,leases}.rt` from [`flake.nix`](/flake.nix) `rustfmt.includes`).
 - Update [`quest.toml`](/quest.toml), [`Cargo.toml`](/Cargo.toml), [`ffi/`](/ffi) (retiring duplicate `ffi` scaffolding once `moq` owns it), and [`README.md`](/README.md).
@@ -20,11 +23,12 @@ Steps once [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783) land
 
 ## Waiting
 
-- moq-dev/moq: [Graduate moq_auth from rattle2 as native Rattle (rs/moq-auth + js/auth via snek js)](https://github.com/moq-dev/moq/issues/13783) lands on `moq-dev/moq` `main` (with both `rs/moq-auth` and `js/auth` built from Rattle and unique `parity/auth` vectors migrated). Check that issue `#13783` is closed on `moq-dev/moq`.
+- moq-dev/moq: `rs/moq-auth` (plus `kio`, `paths`, `kixel_net`) lands on `moq-dev/moq` `main` per [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) (`js/auth` decoupled behind the `mir2llvm -> wasm32` spike). Check `moq-dev/moq` `main` for native-Rattle `rs/moq-auth` and migrated `parity/auth` vectors.
 
 ## Related
 
 - [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - Vertical Slice #1 preceding `moq_auth`
+- [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md) - settles the web backend for `js/auth`
 
 ## Hosts
 

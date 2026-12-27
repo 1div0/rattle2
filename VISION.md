@@ -16,7 +16,7 @@
 - **One backend per target, fewest intermediates:**
   - *x86-64 Linux servers:* Rattle's native compiler—Rattle-native binaries (e.g. QUIC/MoQ relay) with Landlock, verified syscalls, OOM-abort freedom, zero Rust on the hot path.
   - *FFI & non-x86-64 hosts:* `mir2llvm` straight to LLVM, skipping `rustc` (and C for Python/Kotlin/Node) with typed Rattle contracts instead of `void*`.
-  - *Web:* `mir2wasmgc` (WasmGC + linear I/O) via `snek js`, one shared module per app over zero-copy WebTransport/WebCodecs/WebGPU.
+  - *Web:* `snek js` — currently `mir2wasmgc` (frozen for new features), actively spiking `mir2llvm -> wasm32` to evaluate converging onto the single SMT-validated LLVM backend with one shared module per app over zero-copy WebTransport/WebCodecs/WebGPU.
   - *Rust & `crates.io`:* `mir2rs` emitting unchecked `unsafe` Rust on 64-bit, checked once at boundaries via newtypes.
 - **Rethink code for Rattle:** Kill `Arc<Mutex<T>>` soup and brittle `async` Rust via single-owner sans-IO engines, linear obligations (sealing keys, wake tickets), lock-free rings, `mir2llvm-tv`, and native-Rattle `klaw` liveness.
 - **LLM-first & CPU-first:** Expose Rattle types across bindings (zero hidden copies); optimize proving/CI for CPU time; benchmark native Rattle apart from LLVM/`rustc`.
