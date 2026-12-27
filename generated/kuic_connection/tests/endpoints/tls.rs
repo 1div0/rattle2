@@ -81,16 +81,15 @@ fn resumed(identity: &Identity, reject: bool) -> [End; 2] {
     })
 }
 
-fn resumes() {
-    let identity = Identity::resumable();
-    let mut first = resumed(&identity, false);
+fn resumes(identity: &Identity) {
+    let mut first = resumed(identity, false);
     assert!(matches!(first[0].conn.open(true, None, 0), Ok(None)));
     let mut now = START;
     talk(&mut first, &mut now, START + 1000 * MILLI);
     assert!(first.iter().all(|end| end.conn.is_confirmed()));
     drop(first);
     for reject in [false, true] {
-        let mut pair = resumed(&identity, reject);
+        let mut pair = resumed(identity, reject);
         let mut now = crate::early::flight(&mut pair, reject);
         talk(&mut pair, &mut now, START + 1000 * MILLI);
         assert!(pair.iter().all(|end| end.conn.is_confirmed()));
@@ -103,7 +102,9 @@ fn resumes() {
 #[test]
 fn a_real_tls_works() {
     crate::early::tickets();
-    resumes();
+    resumes(&Identity::resumable());
+    // The server decides on early data as soon as it has the whole ClientHello, also if that has neither SNI nor ALPN.
+    resumes(&Identity::resumable().nameless());
     assert_eq!(provider::entries(), 0);
     let mut now = START;
     let mut pair = ends(true);

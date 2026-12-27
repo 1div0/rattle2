@@ -388,9 +388,6 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         'frames: loop {
             let done = match packet.next(&self.rules, &mut self.stats.frames_received) {
                 None => break,
-                Some(Ok(Frame::Ack(_) | Frame::Crypto(_) | Frame::PathResponse(_) | Frame::AckFrequency(_) | Frame::ImmediateAck | Frame::ObservedAddress(_))) if early => {
-                    Err(TransportError::new(Code::PROTOCOL_VIOLATION, "illegal frame in 0-RTT"))
-                }
                 Some(Ok(Frame::Close(it))) => {
                     // The rest of the packet still counts.
                     close = Some(Lost::of(&it));
@@ -411,8 +408,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
         }
         let read = self.core.finish_data(packet, now, self.parts.frequency.max_ack_delay(), self.arrivals.as_mut());
         self.parts.streams.queue_max_streams(&mut self.parts.packets.data.pending);
-        // A peer that says goodbye from another address gets the answer there.
-        if read.is_newest && !read.probes && self.names.may_move && !self.core.route().is_at(arrived.remote, arrived.local) {
+        // A peer that says goodbye from another address gets the answer there. 0-RTT may be late or replayed, and nobody moves before the
+        // handshake is confirmed (RFC 9000, section 9), so it moves nothing.
+        if !early && read.is_newest && !read.probes && self.names.may_move && !self.core.route().is_at(arrived.remote, arrived.local) {
             if let Err(error) = self.migrate(now, &arrived) {
                 return Err(match close {
                     Some(lost) => lost,
