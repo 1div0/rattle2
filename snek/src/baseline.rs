@@ -165,4 +165,17 @@ mod test {
             load_bytes(format!(r#"{{"schema_version":{}}}"#, pkg::SCHEMA_VERSION).as_bytes());
         assert!(result.is_err());
     }
+
+    #[test]
+    fn missing_archive_baseline_is_reported() {
+        let archive = tempfile::tempdir().expect("temporary archive");
+        let result = load_from_archive(
+            archive.path(),
+            Path::new("missing-crate"),
+            archive.path(),
+            None,
+        )
+        .expect("missing baseline is not an error");
+        assert!(matches!(result, Baseline::Missing));
+    }
 }

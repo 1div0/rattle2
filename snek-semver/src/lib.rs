@@ -923,7 +923,7 @@ fn clauses(path: &str, old: &[String], new: &[String], mut emit: impl FnMut(Find
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rattle_ir::interface::{self, Field, Shape, Signature};
+    use rattle_ir::interface::{self, Field, Form, Impl, Shape, Signature, Variant};
     use rattle_ir::syntax::{Definition, Program, Repr};
 
     fn package() -> Package {
@@ -980,6 +980,16 @@ mod tests {
         let report = diff(&package, &package);
         assert_eq!(report.level, Level::None);
         assert!(report.breaks.is_empty() && report.additions.is_empty());
+        let exports: Vec<_> = package
+            .interface
+            .functions
+            .keys()
+            .take(2)
+            .cloned()
+            .collect();
+        let scoped = diff_with_export_lists(&package, &package, &exports, &exports, &[], &[]);
+        assert_eq!(scoped.level, Level::None);
+        assert!(scoped.breaks.is_empty() && scoped.additions.is_empty());
     }
 
     #[test]
@@ -1100,5 +1110,250 @@ mod tests {
         assert!(r.breaks.iter().any(|x| x.reason.contains("removed")));
         assert!(r.breaks.iter().any(|x| x.reason.contains("refused")));
         assert!(r.additions.iter().any(|x| x.reason.contains("added")));
+    }
+
+    #[test]
+    fn focused_interface_rules_have_expected_levels() {
+        let level = |old: Package, new: Package| diff(&old, &new).level;
+
+        let mut old = package();
+        let mut new = old.clone();
+        let mut old_shape = shape();
+        old_shape.fields = vec![Field {
+            docs: vec!["old docs".into()],
+            is_public: false,
+            name: "private".into(),
+            ty: Type::Unit,
+        }];
+        let mut new_shape = old_shape.clone();
+        new_shape.docs = vec!["new docs".into()];
+        new_shape.fields.push(Field {
+            docs: vec![],
+            is_public: false,
+            name: "also_private".into(),
+            ty: Type::Unit,
+        });
+        old.interface.types.insert("T".into(), old_shape);
+        new.interface.types.insert("T".into(), new_shape);
+        assert_eq!(level(old, new), Level::None);
+
+        let mut old = package();
+        let mut new = old.clone();
+        let mut old_shape = shape();
+        old_shape.fields = vec![Field {
+            docs: vec![],
+            is_public: true,
+            name: "x".into(),
+            ty: Type::Unit,
+        }];
+        let mut new_shape = old_shape.clone();
+        new_shape.fields.push(Field {
+            docs: vec![],
+            is_public: false,
+            name: "private".into(),
+            ty: Type::Unit,
+        });
+        old.interface.types.insert("T".into(), old_shape);
+        new.interface.types.insert("T".into(), new_shape);
+        assert_eq!(level(old, new), Level::Breaking);
+
+        let mut old = package();
+        let mut new = old.clone();
+        let mut old_shape = shape();
+        old_shape.fields = vec![Field {
+            docs: vec![],
+            is_public: false,
+            name: "x".into(),
+            ty: Type::Unit,
+        }];
+        let mut new_shape = old_shape.clone();
+        new_shape.fields[0].is_public = true;
+        old.interface.types.insert("T".into(), old_shape);
+        new.interface.types.insert("T".into(), new_shape);
+        assert_eq!(level(old, new), Level::Additive);
+
+        let mut old = package();
+        let mut new = old.clone();
+        old.interface
+            .targets
+            .insert("linux".into(), vec!["x86".into()]);
+        new.interface.targets.insert("linux".into(), vec![]);
+        assert_eq!(level(old, new), Level::Additive);
+        let mut old = package();
+        let mut new = old.clone();
+        old.interface.targets.insert("linux".into(), vec![]);
+        new.interface
+            .targets
+            .insert("linux".into(), vec!["x86".into()]);
+        assert_eq!(level(old, new), Level::Breaking);
+
+        let mut old = package();
+        let mut new = old.clone();
+        let variant_a = |name: &str| Variant {
+            docs: vec![],
+            fields: vec![],
+            form: Form::Unit,
+            ghosts: vec![],
+            name: name.into(),
+        };
+        old.interface.types.insert(
+            "E".into(),
+            Shape {
+                variants: Some(vec![variant_a("A"), variant_a("B")]),
+                ..shape()
+            },
+        );
+        new.interface.types.insert(
+            "E".into(),
+            Shape {
+                variants: Some(vec![variant_a("B"), variant_a("A")]),
+                ..shape()
+            },
+        );
+        let definition = Definition {
+            generics: Default::default(),
+            variants: vec![],
+            repr: Repr {
+                discriminants: vec![1, 2],
+                ..Default::default()
+            },
+        };
+        old.program
+            .definitions
+            .insert("E".into(), definition.clone());
+        new.program.definitions.insert("E".into(), definition);
+        assert_eq!(level(old, new), Level::Breaking);
+
+        let mut old = package();
+        let mut new = old.clone();
+        old.interface.types.insert("T".into(), shape());
+        new.interface.types.insert(
+            "T".into(),
+            Shape {
+                is_send: false,
+                is_sync: false,
+                has_owns: true,
+                ..shape()
+            },
+        );
+        assert_eq!(level(old, new), Level::Breaking);
+        let mut old = package();
+        let mut new = old.clone();
+        old.interface.types.insert(
+            "T".into(),
+            Shape {
+                is_send: false,
+                is_sync: false,
+                has_owns: true,
+                ..shape()
+            },
+        );
+        new.interface.types.insert("T".into(), shape());
+        assert_eq!(level(old, new), Level::Additive);
+
+        let mut old = package();
+        let mut new = old.clone();
+        old.interface.imports.insert("ffi".into(), function(true));
+        assert_eq!(level(old, new.clone()), Level::Additive);
+        new.interface.imports.insert("ffi".into(), function(false));
+        assert_eq!(level(package(), new), Level::Breaking);
+
+        let mut old = package();
+        let new = old.clone();
+        old.interface.impls.push(Impl {
+            arguments: vec![Type::Unit],
+            is_bounded: false,
+            module: "m".into(),
+            trait_name: "From".into(),
+            ty: Type::Unit,
+        });
+        assert_eq!(level(old, new), Level::Breaking);
+        let old = package();
+        let mut new = package();
+        new.interface.impls.push(Impl {
+            arguments: vec![Type::Unit],
+            is_bounded: false,
+            module: "m".into(),
+            trait_name: "TryFrom".into(),
+            ty: Type::Unit,
+        });
+        assert_eq!(level(old, new), Level::Additive);
+
+        let mut old = package();
+        let mut new = old.clone();
+        let c_field = |name: &str| Field {
+            docs: vec![],
+            is_public: true,
+            name: name.into(),
+            ty: Type::Unit,
+        };
+        old.interface.types.insert(
+            "C".into(),
+            Shape {
+                fields: vec![c_field("a"), c_field("b")],
+                reprs: vec!["C".into()],
+                ..shape()
+            },
+        );
+        new.interface.types.insert(
+            "C".into(),
+            Shape {
+                fields: vec![c_field("b"), c_field("a")],
+                reprs: vec!["C".into()],
+                ..shape()
+            },
+        );
+        assert_eq!(level(old, new), Level::Breaking);
+
+        let mut old = package();
+        let mut new = old.clone();
+        let mut old_function = function(true);
+        old_function.clauses = vec!["ensures".into(), "ensures".into()];
+        let mut new_function = function(true);
+        new_function.clauses = vec!["ensures".into()];
+        old.interface.functions.insert("f".into(), old_function);
+        new.interface.functions.insert("f".into(), new_function);
+        assert_eq!(level(old, new), Level::Breaking);
+
+        let mut old = package();
+        let mut new = old.clone();
+        let mut old_function = function(true);
+        old_function.clauses = vec![];
+        let mut new_function = function(true);
+        new_function.clauses = vec!["ensures".into()];
+        old.interface.functions.insert("f".into(), old_function);
+        new.interface.functions.insert("f".into(), new_function);
+        assert_eq!(level(old, new), Level::Additive);
+    }
+
+    #[test]
+    fn scope_reaches_public_field_types_and_leaves_private_changes_unchecked() {
+        let mut old = package();
+        let mut new = old.clone();
+        let mut old_t = shape();
+        old_t.fields = vec![Field {
+            docs: vec![],
+            is_public: true,
+            name: "value".into(),
+            ty: Type::Unit,
+        }];
+        let mut new_t = old_t.clone();
+        new_t.fields[0].ty = Type::Never;
+        old.interface.types.insert("T".into(), old_t);
+        new.interface.types.insert("T".into(), new_t);
+        old.interface.functions.insert(
+            "f".into(),
+            Signature {
+                result: Type::Named {
+                    arguments: vec![],
+                    lifetimes: vec![],
+                    path: "T".into(),
+                },
+                ..function(true)
+            },
+        );
+        new.interface.functions = old.interface.functions.clone();
+        let report = compare(&old, &new, Some(&ExportFilter::new(["f"])));
+        assert!(report.breaks.iter().any(|f| f.path == "type T"));
     }
 }
