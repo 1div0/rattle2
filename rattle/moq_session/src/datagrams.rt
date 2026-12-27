@@ -297,7 +297,7 @@ impl Session {
         }
         let stream = self.add(engine, Stream::ours(Role::DatagramsIn(Taking::new(wants, id, track)), CONTROLS))?;
         self.subscribe = next;
-        self.subscriptions.insert(id, stream);
+        self.datagrams_in.insert(id, stream);
         Some(stream)
     }
 
@@ -352,7 +352,7 @@ impl Session {
         }
     {
         let it = body::read(bytes)?;
-        let id = *self.subscriptions.get(&it.subscribe)?;
+        let id = *self.datagrams_in.get(&it.subscribe)?;
         let track = match &self.streams.get(id)?.role {
             Role::DatagramsIn(taking) => taking.track(it.timestamp)?,
             _ => return None,
@@ -373,7 +373,7 @@ impl Session {
     // ---- The end
 
     /// The peer ended its half of a stream.
-    pub(crate) fn end_datagrams(&mut self, engine: &mut Engine, id: Id, is_whole: bool) {
+    pub(crate) fn end_datagrams(&mut self, id: Id, is_whole: bool) {
         let Some(stream) = self.streams.get_mut(id) else { return };
         match &mut stream.role {
             Role::DatagramsOut(it, _) => {
@@ -387,13 +387,20 @@ impl Session {
                 } else {
                     Outcome::Refused(StreamError::MalformedTrack.to_code())
                 };
-                self.conclude(engine, id, outcome);
+                self.end_taking(id, outcome);
             }
             _ => {}
         }
     }
 
-    /// Ends one of our subscriptions, and gives its Subscribe ID if it wasn't over. `feed` tells its track and the application.
+    /// Ends one of our subscriptions.
+    pub(crate) fn end_taking(&mut self, id: Id, outcome: Outcome) {
+        if let Some(name) = self.conclude_datagrams(id, outcome) {
+            self.datagrams_in.remove(&name);
+        }
+    }
+
+    /// The same, but for its place among them, and gives its Subscribe ID if it wasn't over. `feed` tells its track and the application.
     pub(crate) fn conclude_datagrams(&mut self, id: Id, outcome: Outcome) -> Option<u64>
         ensures keeps { specs.Keeps self.old self.new }
     {

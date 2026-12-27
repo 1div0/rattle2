@@ -111,7 +111,7 @@ pub fn put_back<T>(owned: Owned<'_, T>) {
     let _ = owned.put_back(unseen());
 }
 
-/// Lends what a handle's list has, under one lock.
+/// Lends what a handle's list has, in one use as `Near::lend` does.
 #[inline]
 #[partial]
 pub fn lend_whole<T: Sync + 'static, U: Sync + 'static, F: FnOnce(&T) -> &[U] + Unconditional + Drop>(

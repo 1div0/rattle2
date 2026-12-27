@@ -109,7 +109,7 @@ rust2 has futures, callback traits and constants too, which we left out, as no p
 
 **A change that breaks callers is refused.** `snek ffi --lock` writes what a crate exports to its `api.json`, as for [`moq_wire`](../rattle/moq_wire/api.json), [`slab`](../rattle/slab/api.json) and [`ffi`'s library](../ffi/api.json). Each later run compares C's declarations with those, the types that are the same in C, such as `Cache` and `Option<Cache>`, and which handles many threads may read at once. `--breaking` lets a change through, and `just ci` fails if the file isn't of the MIR. For `boundary`, whose examples may change, [its C surface](../snek-ffi/surface/boundary.h) is there for a review to read.
 
-**What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one, and one that lends a field takes the lock once. A read through a borrow that a call lent, bytes or text as an argument, and a `&mut` still take it twice. That is still more than the Rust that C called before, which kept readers apart without a lock, and nothing for a function of numbers. These are from before there was a lane:
+**What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value, or lends from it, takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one. A read through a borrow that a call lent, bytes or text as an argument, a `&mut`, and a call that lends from one handle while it uses another still take it twice. That is still more than the Rust that C called before, which kept readers apart without a lock, and nothing for a function of numbers. These are from before there was a lane:
 
 | From C, in ns and instructions | In Rust | In Rattle |
 |---|---:|---:|
@@ -131,11 +131,17 @@ Medians on one core of a shared Core Ultra 7 270K, with fat LTO for the Rust and
 | From C, in ns and instructions | Before | Now |
 |---|---:|---:|
 | Read a field of a value | 42 / 240 | **15 / 121** |
-| Borrow the bytes of a value | 45 / 272 | 41 / 275 |
 | Hold borrowed bytes, and release them | 42 / 323, and one allocation | 44 / 249, and none |
-| Make a handle, and free it | 85 / 432 | 85 / 486 |
 
-A call that lends has to say at which epoch, which only the lock tells it, so the lane doesn't help that one.
+Since then a call also lends from the lane, and the free of one handle readies the node of the next. The same calls on a Ryzen 9 9950X, as [the median of seven runs in turn](../rattle/ffi_runtime/README.md#who-may-use-a-handle), of which those of the method were a later set:
+
+| From C, in ns and instructions | Before | Now |
+|---|---:|---:|
+| Borrow the bytes of a value | 33.4 / 256 | **15.4 / 87** |
+| Call a method that lends its bytes | 38.0 / 253 | **15.8 / 87** |
+| Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
+
+That is about what they cost through Rust in the first table, though that was another machine.
 
 **To prove `moq_wire_c`**, the 1,143 functions that `moq_wire` makes, takes 13.4 s of CPU time for the theorem and 4.0 s for the MIR.
 
@@ -242,13 +248,13 @@ The first is the median of five rounds. The others are of nine earlier ones on t
 
 ## Python
 
-`--lang python` writes a CPython extension as Rattle, whose functions CPython calls with no C ABI of ours between, and the package around it with its types. One build works on every CPython from 3.11 on, and another, by `--python abi3t`, from 3.15 on also without a GIL. **Not on Windows yet:** `snek c` refuses that, as it can't say there which file has CPython's functions.
+`--lang python` writes a CPython extension as Rattle, whose functions CPython calls with no C ABI of ours between, and the package around it with its types. One build works on every CPython from 3.11 on, and another, by `--python abi3t`, from 3.15 on also without a GIL. For Windows it is a `.pyd`, which any host makes: `snek c slab_py --python abi3 --target windows-x64`. That takes CPython's names from `python3.dll`, and an `abi3t` one from `python3t.dll`, so it isn't bound to one version there either.
 
 ```bash
 rattle/snek.sh ffi slab --lang python             # the package and the Rattle extension
 just mir slab_py                                   # prove it. Git has the result, so no later step needs Rattle
 rattle/snek.sh c slab_py --python abi3 --out LIBRARY
-cp LIBRARY/libslab_py.so .tmp/ffi/slab/python/slab/_native.abi3.so # .dylib on a Mac
+cp LIBRARY/libslab_py.so .tmp/ffi/slab/python/slab/_native.abi3.so # .dylib on a Mac, and slab_py.pyd to _native.pyd for Windows
 ```
 
 ```python
@@ -266,7 +272,9 @@ cache.push(group, slab.Bytes.view(b"next"))  # ends the borrow: each later use o
 | A function that CPython calls uses the crate's only where its `requires` holds, stays in bounds and never overflows | **Proven** by Rattle about the MIR of [each crate that `snek ffi` writes](../rattle/slab_py), if [these 66 contracts](../rattle/slab_py/imports.axioms) hold. The generated Python glue has no separate panic-freedom theorem. No contract says what a function gives back |
 | Who may use a value, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), for any number of threads |
 | A `Reader` or `Slip` keeps its lender in use across shared calls, moves and clones | **Proven** in [the runtime's MIR](../rattle/ffi_runtime/src/retained.rt) and [the glue's](../rattle/cpython_glue/src/kept.rt), under the same foreign contracts. Each instance owns a reading. Its shared-call count equals the number of outstanding linear pieces of its own lifetime. A move or exclusive call requires a zero count. A clone acquires a separate use of the same runtime lender, including its epoch. For foreign views, the lifetime of the backing object depends on CPython reference counting. |
-| CPython keeps those 66: 40 are of functions of its stable ABI, and 26 of small ones that [`mir2llvm` writes](../mir2llvm/src/python.rs) for what a macro or a table of CPython's has | Assumed, from its documentation. [Calls of each shape](../rattle/cpython_cases) are **tested**, and `clang` compares each signature with `Python.h` |
+| CPython keeps those 66: 39 are of functions of its stable ABI, and 27 of small ones that [`mir2llvm` writes](../mir2llvm/src/python.rs) for what a macro, a table or an `unsigned long` of CPython's has | Assumed, from its documentation. [Calls of each shape](../rattle/cpython_cases) are **tested**, and `clang` compares each signature with this host's `Python.h` |
+| Each call of those 27 has the ABI of its definition on every target, and the extension links there | **Tested** by `just llvm c`, for `abi3` and `abi3t`. LLVM itself accepts two that differ |
+| An extension runs on Windows | **Tested** by hand on x86-64: the recorded calls of all four libraries, and [`test.py`](../snek-ffi/python/test.py) but for what counts allocations. `abi3` ran on CPython 3.13, and `abi3t` on 3.15 with a GIL and without. ARM64 is only linked |
 | No reference to an object is lost or given back twice | **Checked by Rattle's compiler**, as [such a reference is linear](../rattle/cpython_bytes/README.md#cpythons-rules-as-types). No theorem states it. No function that `snek ffi` writes has an `unsafe`, which [a test](../snek-ffi/tests/committed.rs) looks for |
 | Each function of `moq_wire`, `slab`, `boundary` and [`rattle2-moq`](#a-library-of-several-crates) does what Rattle's interpreter does, but for the [eight of `boundary`](../rattle/boundary/snek.toml) that Python refuses | **Tested** by [`snek-ffi/python/test.sh`](../snek-ffi/python/test.sh) on CPython 3.15: each recorded call, by position and by name. CPython 3.11 and 3.15 without a GIL make only `boundary`'s, by position. AddressSanitizer checks the extension, and finds what leaks but on 3.11, which leaks by itself. It fails if nothing calls a function |
 | A string, a list, a message and bytes go from one call into another with no copy, and no call allocates without saying so | **Tested** [there](../snek-ffi/python/test.py), by [counting](../snek-ffi/python/allocations.c) each allocation |

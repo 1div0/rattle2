@@ -620,6 +620,22 @@ impl Pair {
     pub fn first(&mut self) -> &Counter { &self.one }
 }
 RATTLE
+exported ffi_read '"ffi_read::impl-Counter::new", "ffi_read::impl-Counter::twice"' <<'RATTLE'
+#[derive(Drop)]
+pub struct Counter { count: u32 }
+impl Counter {
+    pub fn new(count: u32) -> Counter { Counter { count } }
+    pub fn twice(&self) -> u64 { self.count as u64 * 2 }
+}
+RATTLE
+exported ffi_lend '"ffi_lend::impl-Page::new", "ffi_lend::impl-Page::bytes"' <<'RATTLE'
+#[derive(Drop)]
+pub struct Page { bytes: [u8; 4] }
+impl Page {
+    pub fn new(bytes: [u8; 4]) -> Page { Page { bytes } }
+    pub fn bytes(&self) -> &[u8] { &self.bytes }
+}
+RATTLE
 exported ffi_text '"ffi_text::size"' <<'RATTLE'
 pub fn size(text: &str) -> usize { text.len() }
 RATTLE
@@ -645,7 +661,7 @@ pub fn next(reader: &mut Reader<'_>) -> Option<u8> {
 }
 RATTLE
 printf '[ffi]\nparts = { "ffi_kept::Reader" = "u8" }\n' >>rattle/ffi_kept/snek.toml
-crates=(ffi_plain ffi_handle ffi_part ffi_text ffi_bytes ffi_kept)
+crates=(ffi_plain ffi_handle ffi_part ffi_read ffi_lend ffi_text ffi_bytes ffi_kept)
 "$snek" prove --write "${crates[@]}" >"$work/log" 2>&1 || fail "the crates to write C functions for"
 for crate in "${crates[@]}"; do
 	"$snek" ffi "$crate" --lang c >"$work/log" 2>&1 || fail "the C functions of $crate"
@@ -660,6 +676,8 @@ cp rattle/ffi_bytes_c/proofs/Invariants.antt "$stale"
 [ ! -e rattle/ffi_plain_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for plain values"
 [ ! -e rattle/ffi_handle_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for a handle alone"
 [ "$(goals ffi_part)" = cross-Packed ] || fail "ffi_part has the proofs of $(goals ffi_part)"
+[ "$(goals ffi_read)" = 'cross-Packed cross-Single' ] || fail "ffi_read has the proofs of $(goals ffi_read)"
+[ "$(goals ffi_lend)" = cross-Packed ] || fail "ffi_lend has the proofs of $(goals ffi_lend)"
 [ ! -e rattle/ffi_text_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for a text alone"
 [ "$(goals ffi_bytes)" = cross-Packed ] || fail "ffi_bytes has the proofs of $(goals ffi_bytes)"
 [ "$(goals ffi_kept)" = 'cross-Packed cross-Single object-Shared retained-State' ] || fail "ffi_kept has the proofs of $(goals ffi_kept)"

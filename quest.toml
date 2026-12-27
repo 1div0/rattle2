@@ -144,6 +144,7 @@ paths = [
   "Cargo.*",
   "flake.lock",
   "generated/*/Cargo.toml",
+  "generated/moq_relay/tests/handoff.txt",
   # What compares an `imports.axioms`.
   # The foreign code of `rattle/native_ffi`.
   "native/**",
@@ -166,6 +167,12 @@ if [ "$(uname -sm)" = "Linux x86_64" ]; then
   rattle/snek.sh toolchain
   rattle/zlib/check.sh
   rattle/snek.sh prove --check
+  # Compare the native search with the same transcript as moq_relay/tests/handoff.rs.
+  rattle/snek.sh prove --executable native_klaw_handoff native_klaw_lifecycle
+  .tmp/proofs/native_klaw_handoff > .tmp/handoff.txt
+  diff -u generated/moq_relay/tests/handoff.txt .tmp/handoff.txt
+  .tmp/proofs/native_klaw_lifecycle > .tmp/lifecycle.txt
+  grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
   # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
   rattle/test_runner.sh
 else
@@ -188,6 +195,7 @@ snek/tests/standalone.sh "${CARGO_TARGET_DIR:-target}/debug/snek"
 tier = "gate"
 paths = [
   "**/*.rs",
+  "generated/moq_relay/tests/handoff.txt",
   "**/*clippy.toml",
   "**/Cargo.toml",
   "Cargo.*",
@@ -281,6 +289,7 @@ paths = [
   "rattle/loudness/mir/**",
   "rattle/moq_auth/**",
   "rattle/moq_jitter/mir/**",
+  "rattle/moq_json/mir/**",
   "rattle/native_ffi/native_ffi.verdict.axioms",
   "rattle/rbsp/mir/**",
   "rattle/snek_ledger/src/command.rt",

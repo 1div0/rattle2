@@ -51,8 +51,15 @@ export function regions(memory, base = 0) {
 			at,
 			length,
 			get bytes() {
-				if (!ranges.has(token)) throw new TypeError("expired region");
-				return new Uint8Array(memory.buffer, at, length);
+				const range = ranges.get(token);
+				if (!range) throw new TypeError("expired region");
+				// The caller can shadow .buffer on the view. Keep the identity private.
+				const buffer = memory.buffer;
+				if (range.buffer !== buffer) {
+					range.view = new Uint8Array(buffer, at, length);
+					range.buffer = buffer;
+				}
+				return range.view;
 			},
 		});
 		ranges.set(token, { at, end, length });

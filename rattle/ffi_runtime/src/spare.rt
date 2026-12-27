@@ -1,0 +1,97 @@
+//! One address that threads take out and put back in one step each, without a lock.
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from Rattle.ffi_runtime.specs.Spare use IsAt, if_it_stays };
+
+use crate::block::Spot;
+use std::cell::{HasKey, Seen as Of};
+use std::marker::{Owns, PhantomData};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+/// What a place has in it that a `Spare` passes on. An `impl Owns` can't cite `HasKey`. So this does, and the `Spare` only keeps `first`
+/// the same, as `std`'s `KeyedCell` does.
+#[derive(Drop)]
+#[keyed_by(HasKey)]
+pub struct Entry<T: HasKey> {
+    pub first: Of<T>,
+    pub value: T,
+    ghost has_its_key: { T-HasKey.key value ≡ T-HasKey.key first.1 },
+}
+
+/// It has a place, or none. Whoever takes it has the place alone, and what others did there happened before. A contract sees the
+/// entry that it was made with. It is linear, so that nobody loses a place that some block needs back.
+pub struct Spare<X>(AtomicPtr<X>, PhantomData<*mut X>);
+
+unsafe impl<X> Owns for Spare<X> {
+    ghost Value = { specs.spare.Spare X };
+    ghost decode = { λ ends model. specs.spare.spare_of (X-decode ends) model };
+    ghost agrees = { true };
+    ghost definition = { specs.spare.spare_definition Self-mir X-name };
+}
+
+unsafe impl<X: Send> Send for Spare<X> {}
+unsafe impl<X: Send> Sync for Spare<X> {}
+
+impl<X> Spare<X> {
+    /// Whether it had no place at some time. So a caller may leave a step out that would do nothing.
+    #[inline]
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.0.load(Ordering::Relaxed).addr() == 0
+    }
+
+    /// It has this place, and only ever this one unless `stays` is 0.
+    #[inline]
+    #[total]
+    pub fn of(spot: Spot<X>) -> Spare<X>
+        ghost stays: { ℕ }
+        ensures { result ≡ record { at = if_it_stays stays spot.at; value = spot.value } }
+    {
+        let Spot(place) = spot;
+        Spare(AtomicPtr::new(place), PhantomData)
+    }
+}
+
+impl<T: HasKey> Spare<Entry<T>> {
+    #[inline]
+    #[total]
+    pub fn take(&self) -> Option<Spot<Entry<T>>>
+        ensures { (it : _) → result ≡ Some it → (it.value.first ≡ self.now.value.first) × IsAt self.now.at it.at }
+    {
+        let found = self.0.swap(null_mut(), Ordering::AcqRel);
+        if found.addr() == 0 {
+            return None;
+        }
+        Some(Spot(found))
+    }
+
+    /// If it had another, that comes back.
+    #[inline]
+    #[total]
+    pub fn give(&self, spot: Spot<Entry<T>>) -> Option<Spot<Entry<T>>>
+        requires { (spot.value.first ≡ self.now.value.first) × IsAt self.now.at spot.at }
+        ensures { (it : _) → result ≡ Some it → (it.value.first ≡ self.now.value.first) × IsAt self.now.at it.at }
+    {
+        let Spot(place) = spot;
+        let found = self.0.swap(place, Ordering::AcqRel);
+        if found.addr() == 0 {
+            return None;
+        }
+        Some(Spot(found))
+    }
+
+    /// Nobody else can take it any more, so this takes no step that others see.
+    #[inline]
+    #[total]
+    pub fn into_inner(self) -> Option<Spot<Entry<T>>>
+        ensures { (it : _) → result ≡ Some it → (it.value.first ≡ self.value.first) × IsAt self.at it.at }
+    {
+        let Spare(word, _) = self;
+        let found = word.into_inner();
+        if found.addr() == 0 {
+            return None;
+        }
+        Some(Spot(found))
+    }
+}
