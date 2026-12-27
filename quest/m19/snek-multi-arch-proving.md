@@ -28,10 +28,8 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
 
 ## Required
 
-- [/quest/m19/arm64-rattle-build-and-parity](/quest/m19/arm64-rattle-build-and-parity.md)
 - [Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
 - [Use `mir2llvm` as universal non-x86-64 hosted executable backend in `snek`](/quest/m19/snek-llvm-hosted-fallback.md)
-
 ## Related
 
 - [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - publishes `snek-v0.2.0` right after this lands, unblocking `moq-dev/kodecs#679` and `moq-dev/moq#14480`
