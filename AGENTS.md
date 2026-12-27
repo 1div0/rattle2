@@ -11,7 +11,7 @@ rattle2 is a public set of experiments that compile [Rattle](https://github.com/
 - Make costly operations explicit, such as a copy or a conversion in a binding, so that callers can avoid them.
 - Change APIs freely. None is public yet, so pick the better shape over compatibility, with no shims, and update every caller in the same PR. Downstream repositories pin a commit, so when a change breaks one, such as a `snek.toml` key or a bundle format, file an issue there.
 - Lean on Rattle's own primitives (ghost state, linear types, separation-logic borrows, `#[total]`, leveled locks) instead of porting Rust workarounds, and factor recurring proof patterns into reusable helpers.
-- Disposition every automated review thread (e.g. CodeRabbit) before merging — fix genuine bugs or reply with concrete evidence; never check in large machine-generated FFI glue crates that blow past review limits, and never batch-approve `trust_boundary` or `pivot` decisions without verifying each choice against the diff.
+- Disposition every automated review thread (e.g. CodeRabbit) before merging — fix genuine bugs or reply with concrete evidence; never check in new large machine-generated FFI glue crates that blow past review limits, and never batch-approve `trust_boundary` or `pivot` decisions without verifying each choice against the diff.
 - Prioritize downstream graduations over new expansion: before planning new feature quests or refactors of temporary Rust bootstrap tools, confirm the work either unblocks an active downstream graduation (`moq-dev/kodecs`, `moq-dev/moq`) or fixes a verified correctness, security, or CI defect.
 
 # Rattle & AnTT highlights

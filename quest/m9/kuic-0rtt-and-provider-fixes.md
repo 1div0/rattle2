@@ -2,14 +2,14 @@
 
 ## Goal
 
-Fix the verified P1/P2 bugs from [`#475`](https://github.com/kixel-ai/rattle2/pull/475), [`#446`](https://github.com/kixel-ai/rattle2/pull/446), and [`#441`](https://github.com/kixel-ai/rattle2/pull/441): push 0-RTT allowed-frame filtering into `kuic_packets_in`'s proven `Frames.antt` (rejecting `0x1d` application close and all RFC 10069 multipath frames in 0-RTT), forbid 0-RTT connection migration, correct stale/overclaimed `**Proven**` text in `kuic_packets_in/README.md`, fix single-draw rejection sampling permanently poisoning native QUIC `Connection`, and wipe derived reset keys / failed token buffers in `native/src/provider.rs`.
+Fix the verified P1/P2 bugs from [`#475`](https://github.com/kixel-ai/rattle2/pull/475), [`#446`](https://github.com/kixel-ai/rattle2/pull/446), and [`#441`](https://github.com/kixel-ai/rattle2/pull/441): push 0-RTT allowed-frame filtering into `kuic_packets_in`'s proven `Frames.antt` (rejecting all RFC 10069 multipath frames alongside the already-excluded RFC 9000 Table 3 frames in 0-RTT while keeping RFC 9000-permitted `0x1d` application close), forbid 0-RTT connection migration, correct stale/overclaimed `**Proven**` text in `kuic_packets_in/README.md`, fix single-draw rejection sampling permanently poisoning native QUIC `Connection`, and wipe derived reset keys / failed token buffers in `native/src/provider.rs`.
 
 Non-goals: adding new QUIC protocol features, redesigning `native_kuic_provider`'s owned `Keeper` architecture, or assembling the experimental native QUIC relay ([`/quest/m16/native-quic-relay.md`](/quest/m16/native-quic-relay.md)).
 
 ## Plan
 
-1. **Move 0-RTT RFC 9000 Table 3 frame filtering into proven `kuic_packets_in` & forbid 0-RTT migration (`#475`)**
-   - Extend `Rules` and `specs/Frames.antt` in [`rattle/kuic_packets_in`](/rattle/kuic_packets_in) to enforce the 0-RTT frame allowlist directly (proving `Frame::Close(Close::Application(_))` `0x1d` and all RFC 10069 multipath frames — `PathAck`, `PathAbandon`, `PathStatus`, `MaxPathId`, `PathsBlocked`, `PathCidsBlocked` — are rejected with `PROTOCOL_VIOLATION` in 0-RTT, even after handshake completes and `rules.multipath = true` while server `zero_rtt` keys remain installed). Remove or back up the incomplete ad-hoc arm at [`rattle/kuic_conn/src/hear.rt:391-404`](/rattle/kuic_conn/src/hear.rt#L391-L404).
+1. **Move 0-RTT RFC 9000 Table 3 + multipath frame filtering into proven `kuic_packets_in` & forbid 0-RTT migration (`#475`)**
+   - Extend `Rules` and `specs/Frames.antt` in [`rattle/kuic_packets_in`](/rattle/kuic_packets_in) to enforce the 0-RTT frame allowlist directly (proving the RFC 9000 Table 3 exclusions — `ACK`, `CRYPTO`, `PATH_RESPONSE`, `HANDSHAKE_DONE`, `NEW_TOKEN`, `ACK_FREQUENCY`, `IMMEDIATE_ACK`, `OBSERVED_ADDRESS` — plus all RFC 10069 multipath frames `PathAck`, `PathAbandon`, `PathStatus`, `MaxPathId`, `PathsBlocked`, `PathCidsBlocked` are rejected with `PROTOCOL_VIOLATION` in 0-RTT even after handshake completes and `rules.multipath = true` while server `zero_rtt` keys remain installed; keep `Frame::Close(Close::Application(_))` `0x1d` permitted in 0-RTT per RFC 9000 Table 3 `01`). Remove or back up the incomplete ad-hoc arm at [`rattle/kuic_conn/src/hear.rt:391-404`](/rattle/kuic_conn/src/hear.rt#L391-L404).
    - Guard `self.migrate(now, &arrived)` with `!early` at [`rattle/kuic_conn/src/hear.rt:415-416`](/rattle/kuic_conn/src/hear.rt#L415-L416) so a reordered/replayed 0-RTT packet can never trigger connection migration (RFC 9000 §9.3).
    - Fix [`rattle/kuic_packets_in/README.md`](/rattle/kuic_packets_in/README.md) lines 27, 30, and 44 so it accurately reflects server 0-RTT unopened-packet buffering (`open.rt:118`, `specs/Open.antt:145`) and the now-proven 0-RTT Table 3 frame rules.
 
@@ -25,7 +25,7 @@ Non-goals: adding new QUIC protocol features, redesigning `native_kuic_provider`
 
 4. **Verification (proven vs tested)**
    - **Proven:** 64-bit Rattle MIR of `kuic_packets_in`, `kuic_conn`, `kuic_endpoint`, `kuic_connection`, and `native_kuic_provider` (`just mir --upload`), including the new `Frames.antt` 0-RTT frame allowlist proof.
-   - **Tested only:** regression tests for `0x1d` and `PATH_ACK` inside 0-RTT, reordered 0-RTT migration rejection, coalesced `[0-RTT, Initial]` unknown-CID acceptance, native provider random-loop/key-wipe tests, `just parity`, and `just ci`.
+   - **Tested only:** regression tests for `PATH_ACK`/multipath rejection inside 0-RTT (and continued acceptance of RFC 9000 `0x1d` in 0-RTT), reordered 0-RTT migration rejection, coalesced `[0-RTT, Initial]` unknown-CID acceptance, native provider random-loop/key-wipe tests, `just parity`, and `just ci`.
 
 ## Hosts
 

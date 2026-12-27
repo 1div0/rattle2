@@ -13,15 +13,6 @@ Prove the two properties deferred from followed-track subscriptions per the main
 ## Required
 
 - [ranges-asked-feed.md](/quest/m11/moq-lite-session/ranges-asked-feed.md) - followed tracks must land before strengthening their proofs
-- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md) - new feature/proof expansion in `m11` is paused until the first two graduations retire (Decided 2026-12-27)
-
-## Waiting
-
-- moq-dev/moq: [Graduate moq_auth from rattle2 as native Rattle](https://github.com/moq-dev/moq/issues/13783) lands and `retire-moq-auth` retires the shadow port (new `m11` feature/proof expansion paused until the first two graduations retire; Decided 2026-12-27). Check that `moq-dev/moq#13783` is closed and `rattle/moq_auth` is deleted.
-
-## Related
-
-- [Retire `moq_auth` shadow port after `moq` graduation](/quest/m14/retire-moq-auth.md) - second graduation gating `m11` expansion
 
 ## Hosts
 
