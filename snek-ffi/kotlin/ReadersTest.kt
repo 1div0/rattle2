@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.kixel.rattle.moq_track.Bindings as B
 
 fun main() = runBlocking {
+    check(runCatching { B.Vec_Range_new(-1) }.exceptionOrNull() is IllegalArgumentException)
     B.Vec_Range_new(1).use { ranges ->
         fun reject(view: Vec_RangeRef, index: Long) {
             check(runCatching { B.Vec_Range_get(view, index) }.exceptionOrNull() is IllegalArgumentException)

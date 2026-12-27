@@ -32,6 +32,15 @@ pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
 #[derive(Clone, Copy)]
 pub struct Kotlin<'a>(pub &'a Abi<'a>);
 
+// Keep Kotlin keywords usable and avoid shadowing the frame inside call { ... }.
+fn parameter(name: &str) -> String {
+    let name = match name.trim_end_matches('_') {
+        "b" | "base" | "Native" | "Loan" | "Unit" | "Outcome" => format!("{name}_"),
+        _ => crate::name::parameter(name),
+    };
+    format!("`{name}`")
+}
+
 fn list(all: impl Iterator<Item = String>) -> String {
     all.collect::<Vec<_>>().join(", ")
 }
@@ -269,7 +278,6 @@ impl Kotlin<'_> {
             .replace("BYTES", &method(bytes))
             .replace("GROUP", &self.ty(&hold.params[0].ty)?)
             .replace("HOLD", &method(hold))
-            .replace("END", &method(end))
             .replace("CLOSE", &method(close));
         Ok((engine, code))
     }
@@ -358,7 +366,7 @@ impl Kotlin<'_> {
                 "class {name}{suffix} private constructor(@get:JvmSynthetic internal val loan: Loan) {{\n    companion object {{\n        @JvmSynthetic internal fun wrap(it: Loan) = {name}{suffix}(it)"
             );
             if form.is_bytes() {
-                *out += "        @JvmStatic fun copyOf(bytes: ByteArray) = view(direct(bytes))\n        @JvmStatic fun view(buffer: ByteBuffer): BytesPLACE {\n            val part = buffer.slice()\n".replace("BytesPLACE", &format!("{name}{suffix}")).as_str();
+                *out += "        @JvmStatic fun copyOf(bytes: ByteArray) = view(direct(bytes))\n        /**\n         * Views the remaining direct bytes without copying. The caller must not\n         * modify the buffer while a native call uses this view. Use copyOf for\n         * an independent snapshot.\n         */\n        @JvmStatic fun view(buffer: ByteBuffer): BytesPLACE {\n            val part = buffer.slice()\n".replace("BytesPLACE", &format!("{name}{suffix}")).as_str();
                 if *suffix == "Mut" {
                     *out += "            require(!part.isReadOnly)\n";
                 }
@@ -386,7 +394,7 @@ impl Kotlin<'_> {
                 native(declarations, &format!("{raw}_write"), 5, false);
                 let _ = writeln!(
                     out,
-                    "    @JvmOverloads fun write(bytes: ByteArray, offset: Long = 0) {{\n        require(offset in 0..size && bytes.size <= size - offset)\n        transfer(loan, direct(bytes)) {{ out, source, address, _, status ->\n            Native.{raw}_write(out, source, address, bytes.size.toLong(), offset, status)\n        }}\n    }}"
+                    "    @JvmOverloads fun write(bytes: ByteArray, offset: Long = 0) {{\n        require(offset in 0..size && bytes.size <= size - offset)\n        transfer(loan, frames.get().scratch(bytes.size).apply {{ put(bytes) }}) {{ out, source, address, _, status ->\n            Native.{raw}_write(out, source, address, bytes.size.toLong(), offset, status)\n        }}\n    }}"
                 );
                 native(declarations, &format!("{raw}_copy_mut"), 4, false);
                 let _ = writeln!(out, "    fun copy() = copy(loan, Native::{raw}_copy_mut)");
@@ -409,6 +417,11 @@ impl Kotlin<'_> {
         let sig = self.0.sig(f, owner);
         let recv = f.receiver.zip(owner).map(|(r, t)| r.of(self.0.api, t));
         let params: Vec<_> = recv.iter().chain(f.params.iter().map(|p| &p.ty)).collect();
+        let names: Vec<_> = recv
+            .iter()
+            .map(|_| "self".to_owned())
+            .chain(f.params.iter().map(|p| parameter(&p.name)))
+            .collect();
         let mut args = vec!["base".to_string()];
         let mut fields = vec![];
         let mut setup = String::new();
@@ -417,8 +430,7 @@ impl Kotlin<'_> {
         if direct {
             offset = offset.max(self.layout(&f.oks()[0])?.size.next_multiple_of(8));
         }
-        for (n, &t) in params.iter().enumerate() {
-            let v = format!("a{n}");
+        for (&t, v) in params.iter().zip(names.iter().cloned()) {
             fields.push(format!("{v}: {}", self.ty(t)?));
             let at = offset;
             let optional = t.some() != t;
@@ -445,7 +457,10 @@ impl Kotlin<'_> {
         if f.access == Access::Item {
             // Rattle's list accessor aborts for an invalid index. Keep that
             // native precondition from becoming a process-wide JVM abort.
-            setup += "        require(a1 in 0 until a0.size)\n";
+            setup += &format!(
+                "        require({} in 0 until {}.size)\n",
+                names[1], names[0]
+            );
         }
         let mut values = vec![];
         for (t, loan) in f.slots() {
@@ -468,8 +483,8 @@ impl Kotlin<'_> {
                                 Arg::Static => unreachable!(),
                             };
                             match self.0.ty(params[n]) {
-                                Ty::Handle { .. } => format!("a{n}"),
-                                Ty::Ref(_) | Ty::Mut(_) => format!("a{n}.loan.root"),
+                                Ty::Handle { .. } => names[n].clone(),
+                                Ty::Ref(_) | Ty::Mut(_) => format!("{}.loan.root", names[n]),
                                 _ => return Err(format!("invalid lender {arg:?}")),
                             }
                         }
@@ -509,6 +524,15 @@ impl Kotlin<'_> {
         } else if f.is_group() {
             answer = format!("if (b.get(0).toInt() != 0) {answer} else null");
         }
+        let notes = self.0.api.notes(f, &parameter);
+        if !f.docs.is_empty() || !notes.is_empty() {
+            *out += "    /**\n";
+            for line in f.docs.lines().chain(notes.iter().map(String::as_str)) {
+                let safe = line.replace("/*", "/ *").replace("*/", "* /");
+                let _ = writeln!(out, "     * {safe}");
+            }
+            *out += "     */\n";
+        }
         let _ = writeln!(
             out,
             "    @JvmStatic fun {}({}): {result} = call {{\n{setup}        Native.{}({})\n{check}        {answer}\n    }}",
@@ -523,6 +547,7 @@ impl Kotlin<'_> {
 
 fn range(i: Int, v: &str) -> String {
     let bounds = match i {
+        Int::Usize => "0L..Long.MAX_VALUE",
         Int::U8 => "0L..255L",
         Int::U16 => "0L..65535L",
         Int::U32 => "0L..4294967295L",

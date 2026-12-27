@@ -41,15 +41,10 @@ class ReaderPump internal constructor(private val engine: ENGINE) {
     internal fun shutdown() {
         val waiting = synchronized(this) {
             if (stopped) return
-            // With no waiters, leave the drop to Lifetime after all active calls
-            // release their pins. Raw engine users need no pump or extra borrow.
-            if (pending.isNotEmpty()) {
-                Bindings.END(engine)
-                while (Bindings.POP(engine) != null) {}
-            }
             stopped = true
             pending.values.toList().also { pending.clear() }
         }
+        // Lifetime drops the engine after active raw calls release their pins.
         // Cancel every coroutine, even if its waker left the native queue.
         waiting.forEach { it.cancel(CancellationException("Engine closed")) }
     }

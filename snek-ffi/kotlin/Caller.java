@@ -16,7 +16,9 @@ public final class Caller {
         try {
             stale.copy();
             throw new AssertionError("Stale loan still works");
-        } catch (BindingError expected) {}
+        } catch (BindingError expected) {
+            if (expected.getStatus() != 6 || !expected.getMessage().contains("invalid")) throw expected;
+        }
         BytesRef fresh = bytes.asRef();
         if (!Arrays.equals(fresh.copy(), new byte[] {3, 4})) throw new AssertionError();
         bytes.close();

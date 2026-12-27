@@ -303,7 +303,9 @@ These are medians of nine rounds of CPU time on a shared and busy host, with CPy
 
 ## Kotlin/JVM and Android
 
-`snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. JNI entry points take flat `Long` words and addresses into a per-thread direct `ByteBuffer` in native byte order. A `u64` keeps its bits in a signed `Long`. The wrapper checks the range of narrower integers. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps each thread’s last 64 returned handles in a nursery. Close owned handles explicitly with Kotlin’s `use` or Java’s try-with-resources. A phantom reference handles eventual cleanup after eviction. Opaque ids compare and hash through Rattle, so a copy can look up the original key in a map.
+`snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. JNI entry points take flat `Long` words and addresses into a per-thread direct `ByteBuffer` in native byte order. A `u64` keeps its bits in a signed `Long`. The wrapper checks the range of narrower integers and rejects negative sizes. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps each thread’s last 64 returned handles in a nursery. Close owned handles explicitly with Kotlin’s `use` or Java’s try-with-resources. A phantom reference handles eventual cleanup after eviction. Opaque ids compare and hash through Rattle, so a copy can look up the original key in a map.
+
+Generated bindings give each parameter a name and document copies and loans in KDoc. `BytesRef.view` lends the remaining bytes in a direct buffer. Keep those bytes unchanged during every call that uses the view. Give `BytesMut.view` exclusive access for the duration of each call. Use `copyOf` for an independent snapshot. A thread reuses a direct scratch buffer for `copy` and `write` up to the largest transfer so far.
 
 Rattle proves the MIR of each generated crate assuming the [contract for `jni_raw::address`](../rattle/slab_kt/imports.axioms). The generated LLVM `Java_*` JNI entry points, Kotlin wrappers, JVM and ART layers are tested by [replay](../snek-ffi/examples/replay), [HotSpot race tests](../snek-ffi/kotlin/race.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
 
@@ -321,7 +323,7 @@ Run `just snek-ffi-kotlin` for HotSpot or `just snek-ffi-kotlin-android` for ART
 
 ## Leaf calls
 
-Python's GIL or a garbage collector may wait for a call that never waits itself. So each function in `api.json` has two facts, for the languages that need them. C only has them in the file. Python keeps the GIL across a call that has both, and Go gets `#cgo nocallback` for one with the first, and for a `Free` that only frees memory: Go panics if a call that is marked so calls back.
+Python's GIL or a garbage collector may wait for a call that never waits itself. So each function in `api.json` has two facts, for the languages that need them. C only has them in the file. Kotlin requires both for `@FastNative` and also checks that the wrapper only passes plain values and returns a scalar or unit. Python keeps the GIL across a call that has both, and Go gets `#cgo nocallback` for one with the first, and for a `Free` that only frees memory: Go panics if a call that is marked so calls back.
 
 | Fact | What the crate's function never does, with all that it calls |
 |---|---|

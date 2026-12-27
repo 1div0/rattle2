@@ -12,7 +12,15 @@ sealed interface Outcome<out T, out E> {
     data class Err<E>(val value: E): Outcome<Nothing, E>
 }
 
-class BindingError(val status: Int): IllegalStateException("Native borrow refused ($status)")
+private fun statusMessage(status: Int) = when (status) {
+    1 -> "a handle's value was moved out"
+    2 -> "a handle is borrowed exclusively"
+    3 -> "a handle is already borrowed"
+    6 -> "a borrow is invalid because its lender was borrowed exclusively, moved out, or freed"
+    else -> "an unknown native status"
+}
+
+class BindingError(val status: Int): IllegalStateException("Native borrow refused ($status): ${statusMessage(status)}")
 
 // Never hold the monitor across native code. The drop of a Guest can itself wait for a Gate.
 internal class Lifetime(private val pointer: Long, private val free: (Long, Long) -> Unit): Runnable {
@@ -100,6 +108,7 @@ internal class Loan(val root: Any, val at: Long, val length: Long, val node: Lon
 private class Frame {
     val b = ByteBuffer.allocateDirect(FRAME_SIZE).order(ByteOrder.nativeOrder())
     val base = addressOf(b)
+    private var storage: ByteBuffer? = null
     private val roots = arrayOfNulls<Any>(ROOT_COUNT)
     private var count = 0
 
@@ -128,6 +137,14 @@ private class Frame {
     fun bufferAddress(buffer: ByteBuffer): Long {
         roots[count++] = buffer
         return addressOf(buffer)
+    }
+
+    fun scratch(size: Int): ByteBuffer {
+        val buffer = storage?.takeIf { it.capacity() >= size }
+            ?: ByteBuffer.allocateDirect(maxOf(1, size)).also { storage = it }
+        buffer.clear()
+        buffer.limit(size)
+        return buffer
     }
 
     fun read(offset: Int, root: Any) = Loan(root, b.getLong(offset), b.getLong(offset + 8),
@@ -164,7 +181,7 @@ private fun direct(bytes: ByteArray): ByteBuffer =
 private fun copy(loan: Loan, operation: (Long, Long, Long, Long, Long) -> Unit): ByteArray {
     require(loan.length in 0..Int.MAX_VALUE.toLong())
     val bytes = ByteArray(loan.length.toInt())
-    val buffer = ByteBuffer.allocateDirect(maxOf(1, bytes.size))
+    val buffer = frames.get().scratch(bytes.size)
     transfer(loan, buffer, operation)
     buffer.get(bytes)
     return bytes

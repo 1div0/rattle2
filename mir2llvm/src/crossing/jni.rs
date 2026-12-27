@@ -81,6 +81,7 @@ impl<'t> Emitter<'t> {
         if parameters.len() != source.parameters.len() || source.receiver.is_some() {
             return Err("JNI requires a free function matching its interface".into());
         }
+        let mut has_lent = false;
         for (&ty, arg) in parameters.iter().zip(&source.parameters) {
             let mut next = || {
                 let var = format!("%p{}", own.len());
@@ -89,6 +90,7 @@ impl<'t> Emitter<'t> {
             };
             let raw = next();
             let lent = self.lent(&arg.ty)?;
+            has_lent |= lent.is_some();
             if lent.is_none() {
                 self.check_address(ty, &arg.ty, false)?;
             }
@@ -126,6 +128,7 @@ impl<'t> Emitter<'t> {
                 arguments.extend(value::passed(&mut code, &form, &at));
             }
         }
+        self.check_crossing_result(source, result, has_lent)?;
         if *self.types.get(result) != Type::Unit {
             self.check_c(result, false)?;
         }
