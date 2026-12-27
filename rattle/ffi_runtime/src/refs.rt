@@ -99,6 +99,19 @@ impl<U: 'static> Using<U> {
         (Using { of: Use { lend, piece }, part: whole }, Ref { lend: by, part })
     }
 
+    /// The same use goes on, and leads to a part of this part alone.
+    #[inline]
+    #[partial]
+    pub fn narrow<V: Sync + 'static, F: FnOnce(&[U]) -> &[V] + Unconditional>(self, part: F) -> Using<V>
+        ensures lender { result.of.lend ≡ self.of.lend }
+        ensures part { F-FnOnce.post part (record { now = self.part.value }) (record { now = result.part.value }) }
+    {
+        let (held, lent) = self.lend(part);
+        let Using { of, part: _ } = held;
+        let Ref { lend: _, part } = lent;
+        Using { of, part }
+    }
+
     #[inline]
     #[total]
     pub(crate) fn into_use(self) -> Use

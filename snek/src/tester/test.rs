@@ -93,7 +93,6 @@ fn embedded_rattle_paths(root: &Path) -> BTreeSet<String> {
         "mir2rs-rt",
         "rattle-ir",
         "rattle-lower",
-        "rattle-typed",
         "record",
         "snek",
     ] {

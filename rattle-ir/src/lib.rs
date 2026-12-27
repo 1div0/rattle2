@@ -11,8 +11,8 @@
 //! - [`marks`] says which statement each mark of `rattle/lines` is of. `rattle_lower::lines` says where that is written.
 //! - [`surface`] says which types in a signature can cross to another language, and [`written`] finds the types that signatures name.
 //!
-//! `mir2rs` and every generated crate build this, so what only other translators need is in `rattle-lower`, which gives the whole
-//! program with nothing generic left, and `rattle-typed`, which finds what its pointers lead to.
+//! `mir2rs` and every generated crate build this. `rattle-lower` gives other translators the whole program with nothing generic
+//! left. `mir2wasmgc` finds what its pointers lead to.
 
 #![cfg_attr(
     not(test),

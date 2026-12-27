@@ -576,6 +576,190 @@ static void races(void) {
 		FAILS(boundary_hash(it.lent, &status), SNEK_STATUS_OUTLIVED);
 	}
 }
+// What borrows keeps its lender as it was. A lender that is freed before stays until then, but no more is read of it.
+static void keeps(void) {
+	boundary_Journal *journal = journal_of(7);
+	boundary_Journal_push(journal, 8, &status);
+	boundary_Reader *reader = boundary_Journal_reader(journal, &status);
+	CHECK(status == 0);
+	FAILS(boundary_Journal_push(journal, 9, &status), SNEK_STATUS_BORROWED);
+	FAILS(boundary_Journal_finish(journal, &status), SNEK_STATUS_BORROWED);
+	CHECK(SAYS(boundary_Journal_bytes(boundary_Journal_as_ref(journal), &status), "\7\10"));
+	boundary_option_u8 next = boundary_Reader_next(reader, &status);
+	CHECK(status == 0 && next.some && next.value == 7);
+	// What it lends is the journal's, and lasts without it.
+	boundary_Bytes_ref rest = boundary_Reader_rest(boundary_Reader_as_ref(reader), &status);
+	CHECK(status == 0 && SAYS(rest, "\10"));
+	next = boundary_Reader_next(reader, &status);
+	CHECK(status == 0 && next.some && next.value == 8 && !boundary_Reader_next(reader, &status).some && status == 0);
+	boundary_Reader_free(reader);
+	CHECK(boundary_hash(rest, &status) == boundary_hash(BYTES(boundary, "\10"), &status) && status == 0);
+	boundary_Journal_push(journal, 9, &status);
+	CHECK(status == 0);
+	FAILS(boundary_hash(rest, &status), SNEK_STATUS_OUTLIVED);
+
+	// AddressSanitizer sees that the bytes are there, and that the reader's end frees them.
+	reader = boundary_Journal_reader(journal, &status);
+	rest = boundary_Reader_rest(boundary_Reader_as_ref(reader), &status);
+	CHECK(status == 0);
+	boundary_Journal_free(journal);
+	CHECK(SAYS(rest, "\7\10\11"));
+	FAILS(boundary_Reader_next(reader, &status), SNEK_STATUS_OUTLIVED);
+	FAILS(boundary_Reader_rest(boundary_Reader_as_ref(reader), &status), SNEK_STATUS_OUTLIVED);
+	FAILS(boundary_hash(rest, &status), SNEK_STATUS_OUTLIVED);
+	boundary_Reader_free(reader);
+	boundary_Reader_free(NULL);
+	ABORTS(boundary_Reader_next(NULL, &status));
+	ABORTS(boundary_Reader_rest((boundary_Reader_ref){0}, &status));
+	ABORTS(boundary_Journal_reader(NULL, &status));
+
+	// Nor may an empty lender change.
+	journal = boundary_Journal_new();
+	reader = boundary_Journal_reader(journal, &status);
+	FAILS(boundary_Journal_push(journal, 1, &status), SNEK_STATUS_BORROWED);
+	CHECK(!boundary_Reader_next(reader, &status).some && status == 0);
+	boundary_Reader_free(reader);
+	(void)boundary_Journal_finish(journal, &status);
+	CHECK(status == 0);
+	FAILS(boundary_Journal_reader(journal, &status), SNEK_STATUS_MOVED);
+	boundary_Journal_free(journal);
+
+	// A clone borrows for itself.
+	boundary_Bytes *bytes = boundary_Bytes_clone(BYTES(boundary, "\4ab"), &status);
+	boundary_Slip *slip = boundary_slip(bytes, &status);
+	boundary_Slip *other = boundary_Slip_clone(boundary_Slip_as_ref(slip), &status);
+	CHECK(status == 0);
+	boundary_Slip_free(slip);
+	FAILS(boundary_Bytes_as_mut(bytes, &status), SNEK_STATUS_BORROWED);
+	boundary_Bytes_ref to = boundary_Slip_get_written_to(boundary_Slip_as_ref(other), &status);
+	CHECK(status == 0 && SAYS(to, "ab"));
+	// A call that takes it ends its borrow.
+	(void)boundary_slip_number(other, &status);
+	CHECK(status == 0);
+	FAILS(boundary_slip_number(other, &status), SNEK_STATUS_MOVED);
+	FAILS(boundary_Slip_which(boundary_Slip_as_ref(other), &status), SNEK_STATUS_MOVED);
+	FAILS(boundary_Slip_clone(boundary_Slip_as_ref(other), &status), SNEK_STATUS_MOVED);
+	CHECK(boundary_Bytes_as_mut(bytes, &status).len == 3 && status == 0);
+	FAILS(boundary_hash(to, &status), SNEK_STATUS_OUTLIVED);
+	boundary_Slip_free(other);
+	// Freeing the clone's lender leaves the last clone.
+	slip = boundary_Slip_new_written(bytes, (boundary_Stamp){.is_paid = true, .day = 3}, &status);
+	other = boundary_Slip_clone(boundary_Slip_as_ref(slip), &status);
+	CHECK(status == 0);
+	boundary_Bytes_free(bytes);
+	boundary_Slip_free(slip);
+	FAILS(boundary_Slip_clone(boundary_Slip_as_ref(other), &status), SNEK_STATUS_OUTLIVED);
+	FAILS(boundary_slip_number(other, &status), SNEK_STATUS_OUTLIVED);
+	boundary_Slip_free(other);
+
+	// One that borrows nothing has no lender, and gives none of the bytes: that is all zeros.
+	slip = boundary_Slip_new_blank();
+	to = boundary_Slip_get_written_to(boundary_Slip_as_ref(slip), &status);
+	CHECK(status == 0 && !to.ptr && !to.node && to.len == 0);
+	CHECK(boundary_Slip_which(boundary_Slip_as_ref(slip), &status) == BOUNDARY_SLIP_KIND_BLANK && status == 0);
+	boundary_Slip_free(slip);
+}
+
+// Threads use what borrows while another frees its lender. Each call is right or refused, and whoever ends last frees the bytes.
+struct kept {
+	boundary_Journal *journal;
+	boundary_Reader *reader, *other;
+	boundary_Bytes *bytes;
+	boundary_Slip *slip;
+	atomic_bool go;
+	atomic_int sum;
+};
+static void begins(struct kept *it) {
+	while (!atomic_load(&it->go)) sched_yield();
+}
+static void *reads_on(void *data) {
+	struct kept *it = data;
+	begins(it);
+	for (uint8_t last = 0;;) {
+		snek_status status = 0;
+		const boundary_option_u8 next = boundary_Reader_next(it->reader, &status);
+		if (status == SNEK_STATUS_EXCLUSIVE || status == SNEK_STATUS_BORROWED) continue;
+		CHECK(status == 0 || status == SNEK_STATUS_OUTLIVED);
+		if (status || !next.some) return NULL;
+		// Each byte is read once, and in order.
+		CHECK(next.value > last);
+		last = next.value;
+		it->sum += last;
+	}
+}
+static void *looks_on(void *data) {
+	struct kept *it = data;
+	begins(it);
+	for (int n = 0; n < 20; n++) {
+		snek_status status = 0;
+		const boundary_Bytes_ref rest = boundary_Reader_rest(boundary_Reader_as_ref(it->reader), &status);
+		CHECK(status == 0 || status == SNEK_STATUS_OUTLIVED || status == SNEK_STATUS_EXCLUSIVE);
+		if (status) continue;
+		boundary_hold_room held;
+		boundary_hold(rest.node, rest.epoch, false, &status, &held);
+		CHECK(status == 0 || status == SNEK_STATUS_OUTLIVED);
+		if (status == 0) CHECK(rest.len == 0 || rest.ptr[rest.len - 1] == 40);
+		boundary_release(rest.node, rest.epoch, false, &held);
+	}
+	return NULL;
+}
+static void *copies(void *data) {
+	struct kept *it = data;
+	begins(it);
+	for (int n = 0; n < 20; n++) {
+		snek_status status = 0;
+		boundary_Slip *own = boundary_Slip_clone(boundary_Slip_as_ref(it->slip), &status);
+		CHECK((own && status == 0) || (!own && status == SNEK_STATUS_OUTLIVED));
+		if (!own) return NULL;
+		const boundary_Bytes_ref to = boundary_Slip_get_written_to(boundary_Slip_as_ref(own), &status);
+		CHECK(status == SNEK_STATUS_OUTLIVED || (status == 0 && to.len == 2));
+		status = 0;
+		if (n % 2) (void)boundary_slip_number(own, &status);
+		CHECK(status == 0 || status == SNEK_STATUS_OUTLIVED);
+		boundary_Slip_free(own);
+	}
+	return NULL;
+}
+static void *frees_reader(void *data) {
+	struct kept *it = data;
+	begins(it);
+	boundary_Reader_free(it->other);
+	return NULL;
+}
+static void *frees_lenders(void *data) {
+	struct kept *it = data;
+	begins(it);
+	boundary_Journal_free(it->journal);
+	boundary_Bytes_free(it->bytes);
+	return NULL;
+}
+static void outlives(void) {
+	for (int n = 0; n < 400; n++) {
+		struct kept it = {.journal = boundary_Journal_new(), .bytes = boundary_Bytes_clone(BYTES(boundary, "\4ab"), &status)};
+		for (uint8_t byte = 1; byte <= 40; byte++) boundary_Journal_push(it.journal, byte, &status);
+		it.reader = boundary_Journal_reader(it.journal, &status);
+		it.other = boundary_Journal_reader(it.journal, &status);
+		it.slip = boundary_slip(it.bytes, &status);
+		CHECK(status == 0);
+		// In every other round nobody frees the lenders meanwhile.
+		const bool is_freed = n % 2;
+		void *(*const all[])(void *) = {reads_on, reads_on, looks_on, copies, copies, frees_reader, frees_lenders};
+		const int count = is_freed ? 7 : 6;
+		pthread_t threads[7];
+		for (int i = 0; i < count; i++) CHECK(pthread_create(&threads[i], NULL, all[i], &it) == 0);
+		atomic_store(&it.go, true);
+		for (int i = 0; i < count; i++) CHECK(pthread_join(threads[i], NULL) == 0);
+		CHECK(is_freed ? it.sum <= 820 : it.sum == 820);
+		if (!is_freed) FAILS(boundary_Journal_push(it.journal, 1, &status), SNEK_STATUS_BORROWED);
+		boundary_Reader_free(it.reader);
+		boundary_Slip_free(it.slip);
+		if (is_freed) continue;
+		boundary_Journal_push(it.journal, 1, &status);
+		CHECK(status == 0);
+		boundary_Journal_free(it.journal);
+		boundary_Bytes_free(it.bytes);
+	}
+}
 static void threads(void) {
 	boundary_Counter *counter = boundary_Counter_new();
 	CHECK(boundary_Counter_add(boundary_Counter_as_ref(counter), 1, &status) == 1);
@@ -617,6 +801,8 @@ int main(void) {
 	at = "lists", lists();
 	at = "threads", threads();
 	at = "races", races();
+	at = "keeps", keeps();
+	at = "outlives", outlives();
 	at = "calls", calls();
 	return 0;
 }

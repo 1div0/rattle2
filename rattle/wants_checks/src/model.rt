@@ -1,0 +1,362 @@
+//! Any script of one subscription, beside a plain model of its peer: the ranges by their Range IDs, and which of a few groups came.
+
+use crate::WRONG;
+use crate::scenes::{SCENES, placed, range, want, wants_scene};
+use moq_coding::Order;
+use moq_lite::{
+    Anchor, Applied, Edge, Groups, LiveRanges, Position, Range, SubscribeDrop, SubscribeEnd, SubscribeResponse, SubscribeStart, Version,
+};
+use session_parts::cover::Cover;
+use session_wants::asked::{Asked, Edit, Want};
+use std::time::Duration;
+
+/// No script names a later group.
+const KEYS: u64 = 32;
+
+struct Script<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Drop for Script<'a> {
+    fn drop(&mut self);
+}
+
+impl<'a> Script<'a> {
+    fn byte(&mut self) -> u64
+        ensures { result < 256 }
+    {
+        match self.rest.split_first() {
+            Some((first, rest)) => {
+                self.rest = rest;
+                *first as u64
+            }
+            None => 0,
+        }
+    }
+}
+
+/// What the peer has, by the draft alone.
+#[derive(Drop)]
+struct Peer {
+    ranges: LiveRanges,
+    /// Where each range starts that it answered, by its Range ID.
+    starts: Vec<(u64, u64)>,
+    /// Which groups came, or won't.
+    came: Vec<bool>,
+    end: u64,
+}
+
+/// The first group that a range names, if it does.
+fn first(range: &Range) -> Option<u64> {
+    match range.start {
+        Some(Anchor::Absolute(at)) => Some(at.group),
+        Some(Anchor::Joined { at, max: _ }) => Some(at.group),
+        _ => None,
+    }
+}
+
+/// The first group after a range.
+fn last(range: &Range) -> u64 {
+    match range.end {
+        Some(Anchor::Absolute(at)) => at.group,
+        Some(Anchor::Time(at)) => at.saturating_add(1),
+        _ => u64::MAX,
+    }
+}
+
+fn is_in(came: &Vec<bool>, key: u64) -> bool {
+    match usize::try_from(key) {
+        Ok(at) => came.get(at).copied().unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+impl Peer {
+    fn has(&self, key: u64) -> bool {
+        is_in(&self.came, key)
+    }
+
+    fn began(&self, id: u64) -> Option<u64> {
+        'starts: for (it, from) in self.starts.iter() {
+            if *it == id {
+                return Some(*from);
+            }
+        }
+        None
+    }
+
+    /// Whether some range has this group, wherever it starts if `anywhere`. Otherwise it starts where the peer said.
+    fn covers(&self, key: u64, anywhere: bool) -> bool {
+        'ranges: for (id, range) in self.ranges.numbered() {
+            let mut from = first(&range).unwrap_or(0);
+            if !anywhere {
+                from = from.max(self.began(id).unwrap_or(0));
+            }
+            if from <= key && key < last(&range) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether some range has a start that says nothing of its group.
+    fn is_vague(&self) -> bool {
+        'ranges: for (_, range) in self.ranges.numbered() {
+            if first(&range).is_none() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the range starts or ends with a group that came, though it says which those are.
+    fn is_loose(&self, range: &Range) -> bool {
+        let Some(from) = first(range) else { return false };
+        let end = last(range);
+        self.has(from) || end > 0 && end < KEYS && self.has(end - 1)
+    }
+}
+
+/// A range of a few groups, times or ages, of which many are alike.
+fn wish(kind: u64, more: u64) -> Range {
+    let at = more % 16;
+    let max = if more / 16 % 4 == 0 { None } else { Some(Duration::from_millis(more / 16 % 4 * 200)) };
+    let start = match kind % 8 {
+        0 => None,
+        1 | 2 | 3 => placed(at),
+        4 => Some(Anchor::Time(at)),
+        5 => Some(Anchor::Joined { at: Position { group: at, frame: 0 }, max }),
+        6 => Some(Anchor::Live { min: Some(Duration::ZERO), max }),
+        _ => Some(Anchor::Live { min: None, max }),
+    };
+    let end = match kind / 8 % 4 {
+        0 => placed(at + 1 + more / 16),
+        1 => Some(Anchor::Time(at + more / 16)),
+        _ => None,
+    };
+    let order = if kind / 32 % 2 == 0 { Order::Descending } else { Order::Ascending };
+    Range { priority: (kind / 64 % 4) as i8, order, ..range(start, end) }
+}
+
+fn wishes(script: &mut Script<'_>) -> Vec<Want> {
+    let mut wants = Vec::new();
+    let count = script.byte();
+    // Some don't fit in a message.
+    let count = if count >= 250 { count % 4 + 70 } else { count % 4 + 1 };
+    'wants: for _ in 0..count {
+        let (kind, more) = (script.byte(), script.byte());
+        wants.push(want(wish(kind, more)));
+    }
+    wants
+}
+
+/// Whether two ranges differ in no more than what an update changes in place.
+fn is_same(one: &Range, other: &Range) -> bool {
+    let is_start = match (one.start, other.start) {
+        (Some(Anchor::Live { min: one, .. }), Some(Anchor::Live { min: other, .. })) => one == other,
+        (Some(Anchor::Joined { at: one, .. }), Some(Anchor::Joined { at: other, .. })) => one == other,
+        (one, other) => one == other,
+    };
+    is_start && one.end == other.end
+}
+
+/// Compares the two sides. Gives the rule that is broken, or 0.
+fn check(asked: &Asked, peer: &Peer, wants: &[Want]) -> u64 {
+    let ranges = asked.ranges();
+    let numbered = peer.ranges.numbered();
+    if ranges.len() != numbered.len() || ranges.len() > 64 {
+        return 11;
+    }
+    'same: for (one, (_, other)) in ranges.iter().zip(numbered.iter()) {
+        if *one != *other {
+            return 12;
+        }
+    }
+    // A group that is there by a time may be where that is, though the peer was asked from an older one on. See `Asked::learn`.
+    let is_vague = peer.is_vague() || wants.iter().any(|it| matches!(it.range.start, Some(Anchor::Time(_))));
+    let mut is_done = peer.end < u64::MAX;
+    'keys: for key in 0..KEYS + 8 {
+        let is_open = !peer.has(key) && key < peer.end;
+        let is_owed = is_open && peer.covers(key, false);
+        let (is_said, until) = asked.look(key);
+        if until <= key {
+            return 13;
+        }
+        if is_said && !is_owed {
+            return 14;
+        }
+        if is_owed && !is_said && !is_vague {
+            return 15;
+        }
+        is_done = is_done && !is_said;
+        // Whoever wants it by its number has a range for it.
+        'wants: for it in wants {
+            if is_open && matches!(first(&it.range), Some(from) if from <= key) && key < last(&it.range) && !peer.covers(key, true) {
+                return 16;
+            }
+        }
+    }
+    if peer.end <= KEYS && asked.is_settled() != is_done {
+        return 17;
+    }
+    0
+}
+
+/// What the ranges become, and whether that is right. 0, or the rule that was broken. `None` if nothing is left to ask for, which
+/// ends the subscription.
+fn change(asked: &mut Asked, peer: &mut Peer, before: &[Want], wants: &[Want], met: &mut Vec<Want>) -> Option<u64> {
+    let had = peer.ranges.numbered();
+    let edit = asked.edit(wants, met);
+    match edit {
+        Err(_) => Some(21),
+        Ok(Edit::Same) => Some(0),
+        Ok(Edit::Nothing) => {
+            // Each of them has nothing left to come.
+            'met: for it in wants {
+                if let Some(from) = first(&it.range) {
+                    'keys: for key in from..last(&it.range).min(KEYS) {
+                        if !peer.has(key) {
+                            return Some(22);
+                        }
+                    }
+                }
+            }
+            None
+        }
+        Ok(Edit::Change(msg)) => {
+            let Ok(applied) = peer.ranges.apply(msg.ranges) else { return Some(23) };
+            if msg.priority != peer.ranges.top().priority || msg.order != peer.ranges.top().order {
+                return Some(24);
+            }
+            let Applied::Edit { retired, added, retuned: _ } = applied else { return Some(25) };
+            // A range that is still wanted stays, if there was no need to join any.
+            let mut stays = had.len() == before.len() && wants.len() <= 64;
+            'before: for it in before {
+                stays = stays && wants.iter().any(|other| is_same(&it.range, &other.range));
+            }
+            // Two that are alike may become one.
+            'alike: for (at, it) in before.iter().enumerate() {
+                stays = stays && !before.iter().skip(at.saturating_add(1)).any(|other| is_same(&it.range, &other.range));
+            }
+            if stays && !retired.is_empty() {
+                return Some(26);
+            }
+            // One that was joined may start or end as one that the peer had, of which some came since.
+            'added: for (_, range) in added.iter() {
+                if wants.len() <= 64 && peer.is_loose(range) {
+                    return Some(27);
+                }
+            }
+            Some(0)
+        }
+    }
+}
+
+/// One subscription whose readers come, change and go, while the peer answers and sends groups in any order. First a scene, so that
+/// Rattle's interpreter runs those too.
+pub fn wants_cases(bytes: &[u8]) -> u64 {
+    let mut script = Script { rest: bytes };
+    let broken = wants_scene(script.byte() % SCENES);
+    if broken != 0 {
+        return broken;
+    }
+    let mut came = Vec::new();
+    let mut cover = Cover::new();
+    let some = script.byte();
+    'came: for key in 0..KEYS + 8 {
+        let is_in = key < 8 && some >> key & 1 == 1;
+        if is_in {
+            let _ = cover.insert(key, key + 1);
+        }
+        came.push(is_in);
+    }
+    let mut wants = wishes(&mut script);
+    let Some(mut asked) = Asked::open(Version::Lite07, 3, wants.as_slice(), cover) else {
+        'keys: for key in 0..KEYS {
+            let is_wanted = wants.iter().any(|it| matches!(first(&it.range), Some(from) if from <= key) && key < last(&it.range));
+            if is_wanted && !is_in(&came, key) {
+                return 31;
+            }
+        }
+        return WRONG;
+    };
+    let ranges = asked.ranges();
+    let mut peer = Peer { ranges: LiveRanges::new(Version::Lite07, ranges.as_slice()), starts: Vec::new(), came, end: u64::MAX };
+    'loose: for it in ranges.iter() {
+        if peer.is_loose(it) {
+            return 32;
+        }
+    }
+    let mut met = Vec::new();
+    let mut hash: u64 = 7;
+    'steps: for _ in 0..bytes.len().min(200) {
+        let broken = check(&asked, &peer, wants.as_slice());
+        if broken != 0 {
+            return broken;
+        }
+        if script.rest.is_empty() {
+            break;
+        }
+        let (op, more) = (script.byte(), script.byte());
+        match op % 8 {
+            0 | 1 => {
+                let next = wishes(&mut script);
+                let had = met.len();
+                match change(&mut asked, &mut peer, wants.as_slice(), next.as_slice(), &mut met) {
+                    None => return hash.max(WRONG),
+                    Some(0) => {}
+                    Some(broken) => return broken,
+                }
+                hash = hash.wrapping_mul(31).wrapping_add(had as u64);
+                wants = next;
+            }
+            2 | 3 | 4 => {
+                let key = more % KEYS;
+                let end = (key + 1 + op / 64).min(KEYS);
+                if asked.account(key, end).is_some() {
+                    return 33;
+                }
+                'keys: for key in key..end {
+                    if let Some(it) = peer.came.get_mut(key as usize) {
+                        *it = true;
+                    }
+                }
+            }
+            5 | 6 => {
+                let mut open = None;
+                'ranges: for (id, range) in peer.ranges.numbered() {
+                    if peer.began(id).is_none() && open.is_none() {
+                        open = Some((id, range));
+                    }
+                }
+                let Some((id, range)) = open else { continue };
+                let from = first(&range).unwrap_or(0).saturating_add(more % 8);
+                let is_none = from >= last(&range);
+                let start = if is_none { None } else { Some(from) };
+                let msg = SubscribeStart { id, start, largest: Edge::Empty };
+                if asked.hear(SubscribeResponse::Start(msg)).is_err() || asked.hear(SubscribeResponse::Start(msg)).is_ok() {
+                    return 34;
+                }
+                peer.starts.push((id, if is_none { last(&range) } else { from }));
+            }
+            _ => {
+                let start = more % KEYS;
+                let groups = Groups { start, end: start + 1 };
+                let is_right = asked.hear(SubscribeResponse::Drop(SubscribeDrop { groups })).is_ok() == asked.is_started();
+                if !is_right {
+                    return 35;
+                }
+                if op / 8 == 0 && peer.end == u64::MAX {
+                    if asked.hear(SubscribeResponse::End(SubscribeEnd { group: start })).is_err() {
+                        return 36;
+                    }
+                    peer.end = start;
+                }
+            }
+        }
+        if let Some((from, to)) = asked.owed(more % KEYS) {
+            hash = hash.wrapping_mul(31).wrapping_add(from).wrapping_mul(31).wrapping_add(to);
+        }
+    }
+    hash.max(WRONG)
+}

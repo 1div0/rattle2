@@ -1,0 +1,78 @@
+//! See `snek-ffi/swift/kept.swift`, which calls each of these.
+
+/// Bytes that readers borrow.
+#[derive(Drop)]
+pub struct Page {
+    bytes: Vec<u8>,
+}
+
+impl Page {
+    pub fn new(bytes: &[u8]) -> Page {
+        Page { bytes: bytes.to_vec() }
+    }
+
+    pub fn push(&mut self, byte: u8) {
+        self.bytes.push(byte);
+    }
+
+    pub fn reader(&self) -> Reader<'_> {
+        Reader { rest: self.bytes.as_slice() }
+    }
+}
+
+/// Borrows a page, or bytes.
+#[derive(Clone, Drop)]
+pub struct Reader<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    /// Reads these bytes, from anywhere.
+    pub fn over(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { rest: bytes }
+    }
+
+    /// One of what it hasn't read yet. With this and the next, another crate keeps a reader beside the owner of what it borrows.
+    pub fn from_parts(rest: &'a [u8]) -> Reader<'a> {
+        Reader { rest }
+    }
+
+    pub fn into_parts(self) -> &'a [u8] {
+        self.rest
+    }
+
+    pub fn next(&mut self) -> Option<u8> {
+        let (first, rest) = self.rest.split_first()?;
+        self.rest = rest;
+        Some(*first)
+    }
+
+    /// It outlives the reader.
+    pub fn rest(&self) -> &'a [u8] {
+        self.rest
+    }
+}
+
+/// The sum of what the reader has left.
+pub fn sum(reader: Reader<'_>) -> u64 {
+    let mut sum: u64 = 0;
+    for it in reader.rest.iter() {
+        sum = sum.wrapping_add(*it as u64);
+    }
+    sum
+}
+
+/// It borrows its text, if it has any.
+#[derive(Clone, Copy)]
+pub enum Label<'a> {
+    Blank,
+    Written { text: &'a [u8], number: u32 },
+}
+
+/// The bytes after the first, which is the number.
+pub fn label<'a>(bytes: &'a [u8]) -> Label<'a> {
+    match bytes.split_first() {
+        Some((number, text)) => Label::Written { text, number: *number as u32 },
+        None => Label::Blank,
+    }
+}

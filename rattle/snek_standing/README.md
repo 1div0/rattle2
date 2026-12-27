@@ -7,7 +7,7 @@
 | Whether a crate declares functions without a body, and which files only its program has, it reads from their bytes. It misses no `extern`, not even one for Rattle's own functions, and marks no file that is outside of `src/` or that the library names | **Proven** by Rattle, about its MIR, for any bytes, [in detail](#the-standing-in-rattle) |
 <!-- /proven -->
 
-[`snek_standing`](.) says what is known of a crate: what a run shows, what of it may be `conditional` and on which axioms, and what the record of an earlier run adds. **The Rust [`ledger`](../../snek/src/ledger.rs) and [`explain`](../../snek/src/explain.rs) decide by default.**
+[`snek_standing`](.) says what is known of a crate: what a run shows, what of it may be `conditional` and on which axioms, and what the record of an earlier run adds. The Rust bootstrap uses [`ledger`](../../snek/src/ledger.rs) and [`explain`](../../snek/src/explain.rs).
 
 **`conditional`** needs a plan that is a whole proof, as [`proven` does](../snek_plan/README.md#the-plan-in-rattle), of the crates and in the role that were asked for: a library, a program with foreign code of its own, or one that is added to an image. A plan that isn't is `Wrong`, which is never `unknown` or `stale`. For any plan and any history of runs:
 

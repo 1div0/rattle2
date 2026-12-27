@@ -51,7 +51,7 @@ pub fn f93_rest(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
     let own = read_Reader(python, this, "Reader.rest", "Reader.rest() argument 'self'")?;
     let owner = own.owner(python);
     let given = {
-        let kown = join_Reader(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Reader(own.rest(), own.items());
         let (own, lent) = own.lend(move |rest, it| boundary::owned::Reader::rest(&join_Reader(rest, it)));
         own.end();
         lent
