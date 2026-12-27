@@ -279,7 +279,7 @@ fn find() -> Result<Option<PathBuf>> {
 }
 
 /// A process of the runner, which only has to be told what to do.
-struct Started(Child);
+struct Started(Child, crate::sandbox::process::Group);
 
 impl Drop for Started {
     fn drop(&mut self) {
@@ -325,13 +325,14 @@ impl Program {
     }
 
     fn start(&self) -> Result<Started> {
-        let child = Command::new(&self.path)
+        let mut command = Command::new(&self.path);
+        command
             .current_dir(&self.root)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn();
-        let mut child =
-            Started(child.with_context(|| format!("can't start {}", self.path.display()))?);
+            .stdout(Stdio::piped());
+        let (child, group) = crate::sandbox::process::spawn(&mut command)
+            .with_context(|| format!("can't start {}", self.path.display()))?;
+        let mut child = Started(child, group);
         write(child.0.stdin.as_mut().context("no stdin")?, &self.host)?;
         Ok(child)
     }
@@ -624,7 +625,7 @@ impl Runner<'_> {
                         let (word, ended, text) = match how {
                             0 => ("passed", Ended::Passed(outputs), text),
                             1 => ("FAILED", Ended::Refused, text),
-                            _ => ("BROKEN", Ended::Broken(text), String::new()),
+                            _ => ("BROKEN", Ended::Broken(text.clone()), text),
                         };
                         let step = steps.get(id).context("no such step")?.1;
                         let took = starts

@@ -6,20 +6,16 @@
   pkg-config,
   zstd,
   rust-bin,
-  bubblewrap,
   binaryen,
   curl,
   git,
   gnutar,
   python3,
-  # Where Rattle's /usr is, on the hosts that can run it.
-  rattle-root ? null,
   version,
 }:
 let
   toolchain = (lib.importTOML ../rust-toolchain.toml).toolchain.channel;
   rust = rust-bin.stable.${toolchain}.minimal;
-  isProving = rattle-root != null;
 in
 (makeRustPlatform {
   cargo = rust;
@@ -36,7 +32,6 @@ in
         ../Cargo.lock
         ../flake.lock
         ../flake.nix
-        ../nix/rattle-root.nix
         ../nix/shells/default.nix
         ../mir2llvm
         ../mir2rs
@@ -61,7 +56,6 @@ in
         ../rattle/mirtext
         ../rattle/print.sh
         ../rattle/record
-        ../rattle/snek_runner/src/step.sh
         ../rattle/steps.py
         ../snek
         ../snek-ffi
@@ -85,7 +79,6 @@ in
     # The user's own come first, but for the sandbox, whose version is ours.
     postInstall = ''
       wrapProgram "$out/bin/snek" \
-        ${lib.optionalString isProving "--set-default SNEK_RATTLE_ROOT ${rattle-root} --prefix PATH : ${lib.makeBinPath [ bubblewrap ]}"} \
         --suffix PATH : ${
           lib.makeBinPath [
             curl

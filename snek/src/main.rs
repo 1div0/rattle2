@@ -433,6 +433,7 @@ impl Host {
         let store = Store::open(&caches.join("snek"), SystemTime::now())?;
         let sandbox = Sandbox::new(&caches, &pins, &store)?;
         let runner = Program::open(&repo, &store, &sandbox)?;
+        snek::plan::set_expand_tracked_inputs(true);
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
         let compiler = match (&runner, policy) {
             // It hashes that itself, and refuses to do anything if this isn't what it gets. `drive_here` does without it.
@@ -1595,6 +1596,19 @@ fn json_error(error: &str) {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .is_some_and(|it| it == "__step")
+    {
+        return match sandbox::worker::main(std::env::args()) {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => {
+                eprintln!("error: snek worker: {error:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let cli = Cli::try_parse().unwrap_or_else(|error| {
         if error.use_stderr() {
             json_error(&error.to_string());

@@ -120,7 +120,7 @@ fn settle() -> Result<bool, String> {
         return Err(String::from("a step reads from one after it"));
     };
     let shared = Shared { scratch, checked: Mutex::new(HashSet::new()), cores: drive::cores(&cores)? };
-    let run = Run { extras, sealed, bwrap: host.bwrap.clone(), root, steps, shared: Arc::new(shared) };
+    let run = Run { extras, sealed, root, steps, shared: Arc::new(shared) };
     let (sender, events) = listen();
     let mut compiler = Compiler { expected, hash: Some(compiler) };
     drive::run(&mut schedule, &run, &mut compiler, &sender, &events)?;

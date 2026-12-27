@@ -52,10 +52,26 @@ fn main() -> io::Result<()> {
     println!("cargo::rerun-if-changed=build");
     println!("cargo::rustc-env=SNEK_TRANSLATOR_DIGEST={digest}");
     for (name, paths) in [
-        ("SNEK_SANDBOX_DIGEST", &["snek/src/sandbox.rs", "snek/src/sandbox/process.rs", "snek/src/sandbox/tool.rs", "snek/src/sandbox/run.rs", "snek/src/image.rs", "snek/src/cores.rs"][..]),
+        (
+            "SNEK_SANDBOX_DIGEST",
+            &[
+                "snek/src/sandbox.rs",
+                "snek/src/sandbox/process.rs",
+                "snek/src/sandbox/tool.rs",
+                "snek/src/sandbox/run.rs",
+                "snek/src/image.rs",
+                "snek/src/cores.rs",
+            ][..],
+        ),
         ("SNEK_PRINT_DIGEST", &["snek/src/sandbox/print.rs"][..]),
-        ("SNEK_INTERPRET_DIGEST", &["snek/src/sandbox/interpret.rs"][..]),
-        ("SNEK_LINES_DIGEST", &["snek/src/lines.rs","snek/src/sandbox/marks.rs"][..]),
+        (
+            "SNEK_INTERPRET_DIGEST",
+            &["snek/src/sandbox/interpret.rs"][..],
+        ),
+        (
+            "SNEK_LINES_DIGEST",
+            &["snek/src/lines.rs", "snek/src/sandbox/marks.rs"][..],
+        ),
     ] {
         let digest = digest_files(root, paths)?;
         for path in paths {

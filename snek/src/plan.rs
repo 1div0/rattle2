@@ -14,6 +14,13 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+static EXPAND_TRACKED_INPUTS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_expand_tracked_inputs(expand: bool) {
+    EXPAND_TRACKED_INPUTS.store(expand, Ordering::Relaxed);
+}
 
 #[cfg(test)]
 mod test;
@@ -687,14 +694,31 @@ impl Plan {
     fn push(&mut self, mut step: Step) -> StepId {
         // Rattle rechecks the sources recorded in contracts, theorems and typings. Those
         // producers already include the sources inherited from their own dependencies.
-        if matches!(step.kind, Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict) {
-            let parents: BTreeSet<_> = step.inputs.values().filter_map(|from| match from {
-                From::Step(id) => self.step(*id).filter(|it| matches!(it.kind, Kind::Contracts | Kind::Theorem | Kind::Typing)).map(|_| *id),
-                _ => None,
-            }).collect();
+        if EXPAND_TRACKED_INPUTS.load(Ordering::Relaxed)
+            && matches!(
+                step.kind,
+                Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
+            )
+        {
+            let parents: BTreeSet<_> = step
+                .inputs
+                .values()
+                .filter_map(|from| match from {
+                    From::Step(id) => self
+                        .step(*id)
+                        .filter(|it| {
+                            matches!(it.kind, Kind::Contracts | Kind::Theorem | Kind::Typing)
+                        })
+                        .map(|_| *id),
+                    _ => None,
+                })
+                .collect();
             for parent in parents.into_iter().filter_map(|id| self.step(id)) {
                 for (path, from) in &parent.inputs {
-                    if matches!(from, From::File(_)) || path.ends_with(".rti") || path.ends_with(".rtc") {
+                    if matches!(from, From::File(_))
+                        || path.ends_with(".rti")
+                        || path.ends_with(".rtc")
+                    {
                         step.inputs.insert(path.clone(), *from);
                     }
                 }
@@ -1522,7 +1546,11 @@ impl Plan {
         self.push(Step {
             kind: Kind::Build,
             crate_name: name.to_owned(),
-            command: if name == "lines" { words(["tool", name, LINES]) } else { words(["tool", name]) },
+            command: if name == "lines" {
+                words(["tool", name, LINES])
+            } else {
+                words(["tool", name])
+            },
             inputs: files
                 .map(|(path, digest)| (path.clone(), From::File(*digest)))
                 .collect(),

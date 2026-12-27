@@ -34,7 +34,6 @@ pub struct Extra {
 pub struct Run {
     pub extras: Vec<Extra>,
     pub sealed: Sealed,
-    pub bwrap: String,
     pub root: String,
     /// The folder with the receipts.
     pub steps: String,
@@ -276,36 +275,33 @@ fn keep(schedule: &Schedule, run: &Run, id: usize, files: &[Entry]) -> Result<()
 fn job(schedule: &Schedule, run: &Run, id: usize, before: String) -> Result<Job, String> {
     let (step, extra): (&Step, &Extra) = (&schedule.ledger.steps[id], &run.extras[id]);
     let files = inputs(schedule, id)?;
-    let how = match &extra.links {
-        Some(program) => {
-            let [script] = step.command.as_slice() else { return Err(String::from("an image is made by one script")) };
-            let script = String::from_utf8(script.clone()).map_err(|_| String::from("a script's path isn't UTF-8"))?;
-            let mut places = Vec::new();
-            for it in &files {
-                let path = String::from_utf8(it.path.clone()).map_err(|_| String::from("a source's path isn't UTF-8"))?;
-                // `snek` has put there what Rattle wrote, where the script expects it.
-                let place = match path.strip_prefix("/proofs/") {
-                    Some(name) => format!("{}/.tmp/proofs/{program}.foreign/{name}", run.root),
-                    None => format!("{}/{path}", run.root),
-                };
-                places.push((place, it.digest));
-            }
-            How::Script { root: run.root.clone(), script, files: places }
+    let script = match extra.links.as_ref() {
+        Some(_) => {
+            let [script] = step.command.as_slice() else { return Err(String::from("an image is made by one script")); };
+            Some(script.clone())
         }
-        None => {
-            let shown: Vec<(String, Vec<u8>)> =
-                files.iter().map(|it| (run.shared.place(&it.digest), it.path.clone())).collect();
-            let before = if before.is_empty() { None } else { Some(before) };
-            let mut words = run.sealed.start(&run.bwrap, step.has_checkout, &shown, &before);
-            words.push(extra.kept.clone().unwrap_or_default());
-            words.push(step.outputs.len().to_string().into_bytes());
-            words.extend(step.outputs.iter().cloned());
-            words.extend(step.command.iter().cloned());
-            How::Sealed { words, lends_cores: extra.lends_cores }
-        }
+        None => None,
     };
-    // The script reads the checkout itself.
-    let inputs = if extra.links.is_some() { Vec::new() } else { files.into_iter().map(|it| it.digest).collect() };
+    let image = extra.links.as_deref().unwrap_or("-");
+    let mut words = Vec::new();
+    words.push(run.sealed.worker.clone().into_bytes());
+    words.push(b"__step".to_vec());
+    for value in [&run.sealed.stdlib, &run.sealed.checkout, &run.sealed.commit] { words.push(value.as_bytes().to_vec()); }
+    words.push(image.as_bytes().to_vec());
+    words.push(if step.has_checkout { b"1" } else { b"0" }.to_vec());
+    words.push(extra.kept.clone().unwrap_or_default());
+    words.push(if before.is_empty() { b"-".to_vec() } else { before.as_bytes().to_vec() });
+    words.push(step.outputs.len().to_string().into_bytes());
+    words.extend(step.outputs.iter().cloned());
+    words.push(files.len().to_string().into_bytes());
+    for file in &files {
+        words.push(run.shared.place(&file.digest).into_bytes());
+        words.push(file.path.clone());
+    }
+    words.push(b"--".to_vec());
+    if let Some(script) = script { words.push(script); } else { words.extend(step.command.iter().cloned()); }
+    let how = How::Sealed { words, lends_cores: extra.lends_cores };
+    let inputs = files.into_iter().map(|it| it.digest).collect();
     Ok(Job { id, inputs, outputs: step.outputs.clone(), kept: extra.kept.clone(), how })
 }
 

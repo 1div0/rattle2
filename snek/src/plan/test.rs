@@ -133,8 +133,7 @@ fn each_file_that_a_command_names_is_there() {
                 .command
                 .iter()
                 .flat_map(|it| it.split(['=', ',', ' ', '>', '<']));
-            for path in named.filter(|it| it.starts_with("proofs/") || it.starts_with("crates/"))
-            {
+            for path in named.filter(|it| it.starts_with("proofs/") || it.starts_with("crates/")) {
                 let is_there =
                     step.inputs.contains_key(path) || step.outputs.iter().any(|it| it == path);
                 assert!(
@@ -214,11 +213,7 @@ fn the_interpreter_sees_only_what_a_function_reaches() {
     for ((id, step), (name, cases)) in steps.into_iter().zip(each) {
         let slice = format!("proofs/b.{name}.slice");
         let sees: Vec<_> = step.inputs.keys().map(String::as_str).collect();
-        let expected = [
-            &slice,
-            "proofs/cases.txt",
-            "proofs/interpret",
-        ];
+        let expected = [&slice, "proofs/cases.txt", "proofs/interpret"];
         assert_eq!(sees, expected);
         assert_eq!(step.inputs[&slice], From::Step(print));
         assert_eq!(step.inputs["proofs/cases.txt"], From::File(file(cases)));

@@ -1,261 +1,478 @@
 //! The pinned compiler and the programs we execute are trusted. A fresh directory
 //! catches accidental relative reads and keeps writes away from the shared store.
-use crate::{cores::Cores,repo::Pins,store::{Hashing,Store,copy}};
-use anyhow::{Context,Result,ensure,bail};
-use snek::{Digest,plan::{Kind,Step},session::{Outputs,Resolved}};
-use std::{ffi::OsString,fs::{self,File},io::{self,Write},path::{Component,Path,PathBuf},process::{Command,Output,Stdio},thread};
-use tempfile::{NamedTempFile,TempDir};
+use crate::{
+    cores::Cores,
+    repo::Pins,
+    store::{Hashing, Store, copy},
+};
+use anyhow::{Context, Result, bail, ensure};
+use snek::{
+    Digest,
+    plan::{Kind, Step},
+    session::{Outputs, Resolved},
+};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use std::{
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, Write},
+    path::{Component, Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+};
+use tempfile::{NamedTempFile, TempDir};
 mod interpret;
 mod marks;
 mod print;
 pub mod process;
 mod run;
-mod tool;
 #[cfg(test)]
 mod test;
+mod tool;
+pub(crate) mod worker;
 
-const LAYOUT:&str="proofs crates tests tmp home kept stdlib rattle";
-const CODE:&str=concat!("SNEK_SANDBOX_DIGEST=",env!("SNEK_SANDBOX_DIGEST"));
+const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
+const CODE: &str = concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST"));
 
 pub struct Done {
-    pub status:u8,
-    pub outputs:Outputs,
-    pub text:String,
-    pub kept:Option<NamedTempFile>,
+    pub status: u8,
+    pub outputs: Outputs,
+    pub text: String,
+    pub kept: Option<NamedTempFile>,
 }
 pub struct Sandbox {
-    sealed:Sealed,
-    places:Vec<OsString>,
-    cores:Cores,
+    sealed: Sealed,
+    places: Vec<OsString>,
+    cores: Cores,
 }
 struct Sealed {
-    stdlib:PathBuf,
-    checkout:PathBuf,
-    commit:String,
-    work_root:PathBuf,
+    stdlib: PathBuf,
+    checkout: PathBuf,
+    commit: String,
+    work_root: PathBuf,
 }
 impl Sealed {
-    fn digest(&self)->Digest {
-        Digest::of_parts([LAYOUT.as_bytes(),self.commit.as_bytes(),CODE.as_bytes()])
+    fn digest(&self) -> Digest {
+        Digest::of_parts([LAYOUT.as_bytes(), self.commit.as_bytes(), CODE.as_bytes()])
     }
 }
 
 impl Sandbox {
-    pub fn new(caches:&Path,pins:&Pins,_store:&Store)->Result<Self>{
-        let work_root=caches.join("rattle2/snek");
+    pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
+        let work_root = caches.join("rattle2/snek");
         fs::create_dir_all(&work_root)?;
         sweep_stale(&work_root)?;
-        let sealed=Sealed{stdlib:pins.stdlib.clone(),checkout:pins.checkout.clone(),commit:pins.commit.clone(),work_root};
-        for folder in [&sealed.stdlib,&sealed.checkout] {
-            ensure!(folder.is_dir(),"missing {}",folder.display());
+        let sealed = Sealed {
+            stdlib: pins.stdlib.clone(),
+            checkout: pins.checkout.clone(),
+            commit: pins.commit.clone(),
+            work_root,
+        };
+        for folder in [&sealed.stdlib, &sealed.checkout] {
+            ensure!(folder.is_dir(), "missing {}", folder.display());
             freeze(folder)?;
         }
-        let places=vec![pins.stdlib.clone().into(),pins.stdlib_hash.clone().into(),pins.checkout.clone().into(),pins.commit.clone().into(),CODE.into()];
-        Ok(Self{sealed,places,cores:Cores::new(thread::available_parallelism()?.get())?})
+        let worker = std::env::var_os("SNEK_WORKER")
+            .map(PathBuf::from)
+            .unwrap_or(std::env::current_exe()?);
+        let worker = if worker
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("snek-"))
+        {
+            worker
+                .parent()
+                .and_then(|dir| {
+                    let candidate = dir.parent()?.join("snek");
+                    candidate.is_file().then_some(candidate)
+                })
+                .unwrap_or(worker)
+        } else {
+            worker
+        };
+        let places = vec![
+            pins.stdlib.clone().into(),
+            pins.stdlib_hash.clone().into(),
+            pins.checkout.clone().into(),
+            pins.commit.clone().into(),
+            CODE.into(),
+            worker.into(),
+        ];
+        Ok(Self {
+            sealed,
+            places,
+            cores: Cores::new(thread::available_parallelism()?.get())?,
+        })
     }
-    pub fn cores(&self)->&Cores{&self.cores}
-    pub fn places(&self)->&[OsString]{&self.places}
-    pub fn digest(&self)->Digest{self.sealed.digest()}
-    pub fn run(&self,step:&Step,resolved:&Resolved,store:&Store,kept:Option<&Path>)->Result<Done>{
-        let image=(step.kind==Kind::Image).then_some(step.crate_name.as_str());
-        let files=resolved.inputs.iter().map(|(name,d)|Ok((name.as_str(),store.file(*d)?))).collect::<Result<Vec<_>>>()?;
-        let work=self.sealed.stage(files,image)?;
-        let result=work.run(&step.command,&step.outputs,step.kept.as_deref(),kept,image,Some(&self.cores.pipe))?;
-        let mut outputs=Outputs::new();
-        if result.status==0 {
+    pub fn cores(&self) -> &Cores {
+        &self.cores
+    }
+    pub fn places(&self) -> &[OsString] {
+        &self.places
+    }
+    pub fn digest(&self) -> Digest {
+        self.sealed.digest()
+    }
+    pub fn run(
+        &self,
+        step: &Step,
+        resolved: &Resolved,
+        store: &Store,
+        kept: Option<&Path>,
+    ) -> Result<Done> {
+        if std::env::var_os("SNEK_SCALE_STUB").is_some() {
+            let mut outputs = Outputs::new();
             for name in &step.outputs {
-                let mut file=store.temporary()?;
-                let mut hashing=Hashing::new(&mut file);
-                copy(&mut work.output(name)?,&mut hashing)?;
-                let digest=hashing.digest();
-                store.add(digest,file)?;
-                outputs.insert(name.clone(),digest);
+                let bytes = format!("scale-stub:{}:{}\n", step.name(), name).into_bytes();
+                let digest = Digest::of(&bytes);
+                let mut file = store.temporary()?;
+                file.write_all(&bytes)?;
+                store.add(digest, file)?;
+                outputs.insert(name.clone(), digest);
+            }
+            return Ok(Done {
+                status: 0,
+                outputs,
+                text: String::new(),
+                kept: None,
+            });
+        }
+        let image = (step.kind == Kind::Image).then_some(step.crate_name.as_str());
+        let files = resolved
+            .inputs
+            .iter()
+            .map(|(name, d)| Ok((name.as_str(), store.file(*d)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let work = self.sealed.stage(files, image, step.has_checkout)?;
+        let result = work.run(
+            &step.command,
+            &step.outputs,
+            step.kept.as_deref(),
+            kept,
+            image,
+            Some(&self.cores.pipe),
+        )?;
+        let mut outputs = Outputs::new();
+        if result.status == 0 {
+            for name in &step.outputs {
+                let mut file = store.temporary()?;
+                let mut hashing = Hashing::new(&mut file);
+                copy(&mut work.output(name)?, &mut hashing)?;
+                let digest = hashing.digest();
+                store.add(digest, file)?;
+                outputs.insert(name.clone(), digest);
             }
         }
-        Ok(Done{outputs,..result})
+        Ok(Done { outputs, ..result })
     }
 }
 
-pub fn relative(path:&str)->Result<&Path>{
-    let it=Path::new(path);
-    ensure!(!path.is_empty() && it.components().all(|it|matches!(it,Component::Normal(_))),"invalid staged path {path}");
+pub fn relative(path: &str) -> Result<&Path> {
+    let it = Path::new(path);
+    ensure!(
+        !path.is_empty() && it.components().all(|it| matches!(it, Component::Normal(_))),
+        "invalid staged path {path}"
+    );
     Ok(it)
 }
 
-fn mode(path:&Path,bits:u32)->Result<()>{
+fn mode(path: &Path, bits: u32) -> Result<()> {
     #[cfg(unix)]
-    fs::set_permissions(path,fs::Permissions::from_mode(bits))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(bits))?;
     Ok(())
 }
 
-fn freeze(path:&Path)->Result<()>{
+fn freeze(path: &Path) -> Result<()> {
     #[cfg(unix)]
-    if fs::metadata(path)?.permissions().mode() & 0o777 == 0o555 {return Ok(());}
+    if fs::metadata(path)?.permissions().mode() & 0o777 == 0o555 {
+        return Ok(());
+    }
     for it in fs::read_dir(path)? {
-        let it=it?;
-        if it.file_type()?.is_dir(){freeze(&it.path())?;}
-        else if it.file_type()?.is_file(){
+        let it = it?;
+        if it.file_type()?.is_dir() {
+            freeze(&it.path())?;
+        } else if it.file_type()?.is_file() {
             #[cfg(unix)]
-            mode(&it.path(),if it.metadata()?.permissions().mode()&0o111!=0{0o555}else{0o444})?;
+            mode(
+                &it.path(),
+                if it.metadata()?.permissions().mode() & 0o111 != 0 {
+                    0o555
+                } else {
+                    0o444
+                },
+            )?;
         }
     }
-    mode(path,0o555)
+    mode(path, 0o555)
 }
 
-fn thaw(path:&Path)->io::Result<()>{
-    if fs::symlink_metadata(path)?.is_dir(){
+fn thaw(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
         #[cfg(unix)]
-        fs::set_permissions(path,fs::Permissions::from_mode(0o700))?;
-        for entry in fs::read_dir(path)?{
-            let entry=entry?;
-            if entry.file_type()?.is_dir(){thaw(&entry.path())?;}
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                thaw(&entry.path())?;
+            }
         }
     }
     Ok(())
 }
 
-fn sweep_stale(root:&Path)->Result<()> {
+fn sweep_stale(root: &Path) -> Result<()> {
     #[cfg(unix)]
     for entry in fs::read_dir(root)? {
-        let entry=entry?;
-        let name=entry.file_name();
-        let Some((pid,_))=name.to_str().and_then(|s|s.strip_prefix("work.")).and_then(|s|s.split_once('.')) else {continue};
-        let Ok(pid)=pid.parse::<i32>() else {continue};
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some((pid, _)) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("work."))
+            .and_then(|s| s.split_once('.'))
+        else {
+            continue;
+        };
+        let Ok(pid) = pid.parse::<i32>() else {
+            continue;
+        };
         // SAFETY: signal zero checks existence without delivering a signal.
-        if pid>0 && unsafe {libc::kill(pid,0)}!=0 && io::Error::last_os_error().raw_os_error()==Some(libc::ESRCH) {
-            let path=entry.path();
-            if let Err(e)=thaw(&path).and_then(|()|fs::remove_dir_all(path)) && e.kind()!=io::ErrorKind::NotFound{return Err(e.into());}
+        if pid > 0
+            && unsafe { libc::kill(pid, 0) } != 0
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            let path = entry.path();
+            if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e.into());
+            }
         }
     }
     Ok(())
 }
 
-pub struct Work<'a>{
-    dir:TempDir,
-    commit:&'a str,
+pub struct Work<'a> {
+    dir: TempDir,
+    commit: &'a str,
 }
-impl Drop for Work<'_>{
-    fn drop(&mut self){let _=thaw(self.dir.path());}
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        let _ = thaw(self.dir.path());
+    }
 }
 
 impl Sealed {
-    fn stage(&self,files:Vec<(&str,PathBuf)>,image:Option<&str>)->Result<Work<'_>>{
-        let dir=tempfile::Builder::new().prefix(&format!("work.{}.",std::process::id())).tempdir_in(&self.work_root)?;
-        let work=Work{dir,commit:&self.commit};
-        for name in ["proofs","crates","tests","tmp","home","kept"]{fs::create_dir(work.path(name))?;}
-        for (path,from) in files{
-            let path=match image {
-                Some(name)=>crate::image::place(name,path)?,
-                None=>relative(path)?.to_owned(),
-            };
-            ensure!(!path.starts_with("tmp")&&!path.starts_with("kept")&&!path.starts_with("home"),"input in scratch space");
-            let to=work.path(&path);
-            fs::create_dir_all(to.parent().context("missing parent")?)?;
-            let mut file=File::create_new(&to)?;
-            copy(&mut File::open(from)?,&mut file)?;
-            mode(&to,0o444)?;
+    pub(crate) fn stage(
+        &self,
+        files: Vec<(&str, PathBuf)>,
+        image: Option<&str>,
+        _has_checkout: bool,
+    ) -> Result<Work<'_>> {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("work.{}.", std::process::id()))
+            .tempdir_in(&self.work_root)?;
+        let work = Work {
+            dir,
+            commit: &self.commit,
+        };
+        for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
+            fs::create_dir(work.path(name))?;
         }
-        for entry in fs::read_dir(work.dir.path())?{
-            let entry=entry?;
-            if entry.file_type()?.is_dir() && !["tmp","home","kept"].iter().any(|n|entry.file_name()==*n){freeze(&entry.path())?;}
+        for (path, from) in files {
+            let path = match image {
+                Some(name) => crate::image::place(name, path)?,
+                None => relative(path)?.to_owned(),
+            };
+            ensure!(
+                !path.starts_with("tmp") && !path.starts_with("kept") && !path.starts_with("home"),
+                "input in scratch space"
+            );
+            // Declared files from the pinned Rattle checkout are already visible through its read-only symlink.
+            if image.is_some() && path.starts_with("rattle/rattle/") {
+                continue;
+            }
+            let to = work.path(&path);
+            fs::create_dir_all(to.parent().context("missing parent")?)?;
+            let mut file = File::create_new(&to)
+                .with_context(|| format!("staging {} from {}", to.display(), from.display()))?;
+            copy(&mut File::open(from)?, &mut file)?;
+            mode(&to, 0o444)?;
+        }
+        for entry in fs::read_dir(work.dir.path())? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && !["tmp", "home", "kept"]
+                    .iter()
+                    .any(|n| entry.file_name() == *n)
+            {
+                freeze(&entry.path())?;
+            }
         }
         #[cfg(unix)]
-        if image.is_none(){
-            std::os::unix::fs::symlink(&self.stdlib,work.path("stdlib"))?;
-            std::os::unix::fs::symlink(&self.checkout,work.path("rattle"))?;
+        {
+            std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
+            if _has_checkout || image.is_some() {
+                std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
+            }
         }
-        mode(work.dir.path(),0o555)?;
+        mode(work.dir.path(), 0o555)?;
         Ok(work)
     }
 }
 
-impl Work<'_>{
-    pub fn path(&self,name:impl AsRef<Path>)->PathBuf{self.dir.path().join(name)}
-    pub fn command(&self,name:&str)->Command{
-        let mut cmd=Command::new(name);
-        cmd.current_dir(self.dir.path()).env_clear().stdin(Stdio::null())
-            .env("HOME","home").env("TMPDIR","tmp").env("LANG","C.UTF-8").env("TERM","dumb").env("RATTLE_COMMIT",self.commit);
-        #[cfg(target_os="linux")]
-        cmd.env("GLIBC_TUNABLES","glibc.malloc.top_pad=67108864:glibc.malloc.hugetlb=1:glibc.malloc.tcache_count=1000");
+impl Work<'_> {
+    pub fn path(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    pub fn command(&self, name: &str) -> Command {
+        let mut cmd = Command::new(name);
+        cmd.current_dir(self.dir.path())
+            .env_clear()
+            .stdin(Stdio::null())
+            .env("HOME", "home")
+            .env("TMPDIR", "tmp")
+            .env("LANG", "C.UTF-8")
+            .env("TERM", "dumb")
+            .env("RATTLE_COMMIT", self.commit);
+        #[cfg(target_os = "linux")]
+        cmd.env(
+            "GLIBC_TUNABLES",
+            "glibc.malloc.top_pad=67108864:glibc.malloc.hugetlb=1:glibc.malloc.tcache_count=1000",
+        );
         cmd
     }
-    fn executable(&self,name:&str)->Result<Command>{
-        mode(&self.path(relative(name)?),0o555)?;
+    fn executable(&self, name: &str) -> Result<Command> {
+        mode(&self.path(relative(name)?), 0o555)?;
         Ok(self.command(name))
     }
-    fn output(&self,name:&str)->Result<File>{
-        let file=self.path(destination(name)?);
-        ensure!(fs::symlink_metadata(&file).with_context(||format!("step passed without output {name}"))?.is_file(),"invalid output {name}");
+    fn output(&self, name: &str) -> Result<File> {
+        let file = self.path(destination(name)?);
+        ensure!(
+            fs::symlink_metadata(&file)
+                .with_context(|| format!("step passed without output {name}"))?
+                .is_file(),
+            "invalid output {name}"
+        );
         Ok(File::open(file)?)
     }
-    fn run(&self,words:&[String],outputs:&[String],kept:Option<&str>,before:Option<&Path>,image:Option<&str>,cores:Option<&File>)->Result<Done>{
-        let cache=kept.map(destination).transpose()?;
-        if let (Some(cache),Some(archive))=(&cache,before){
-            let cache=self.path(cache);
+    fn run(
+        &self,
+        words: &[String],
+        outputs: &[String],
+        kept: Option<&str>,
+        before: Option<&Path>,
+        image: Option<&str>,
+        cores: Option<&File>,
+    ) -> Result<Done> {
+        let cache = kept.map(destination).transpose()?;
+        if let (Some(cache), Some(archive)) = (&cache, before) {
+            let cache = self.path(cache);
             fs::create_dir(&cache)?;
-            for entry in tar::Archive::new(File::open(archive)?).entries()?{
-                let mut entry=entry?;
-                ensure!(entry.header().entry_type().is_file()||entry.header().entry_type().is_dir(),"unexpected file in trial cache");
-                ensure!(entry.unpack_in(&cache)?,"invalid trial path");
+            for entry in tar::Archive::new(File::open(archive)?).entries()? {
+                let mut entry = entry?;
+                ensure!(
+                    entry.header().entry_type().is_file() || entry.header().entry_type().is_dir(),
+                    "unexpected file in trial cache"
+                );
+                ensure!(entry.unpack_in(&cache)?, "invalid trial path");
             }
         }
-        let mut text=String::new();
-        let status=self.execute(words,outputs,image,cores,&mut text)?;
-        let kept=if let Some(cache)=cache{
-            let cache=self.path(cache);
+        let mut text = String::new();
+        let status = self.execute(words, outputs, image, cores, &mut text)?;
+        let kept = if let Some(cache) = cache {
+            let cache = self.path(cache);
             fs::create_dir_all(&cache)?;
-            let mut file=NamedTempFile::new()?;
-            let mut tar=tar::Builder::new(&mut file);
+            let mut file = NamedTempFile::new()?;
+            let mut tar = tar::Builder::new(&mut file);
             tar.follow_symlinks(false);
-            tar.append_dir_all(".",&cache)?;
+            tar.append_dir_all(".", &cache)?;
             tar.finish()?;
             drop(tar);
             Some(file)
-        }else{None};
-        Ok(Done{status,text,kept,outputs:Outputs::new()})
+        } else {
+            None
+        };
+        Ok(Done {
+            status,
+            text,
+            kept,
+            outputs: Outputs::new(),
+        })
     }
-    fn execute(&self,words:&[String],outputs:&[String],image:Option<&str>,cores:Option<&File>,text:&mut String)->Result<u8>{
-        let (op,args)=words.split_first().context("empty command")?;
-        if let Some(program)=image{return crate::image::link(self,program,op,text);}
-        match op.as_str(){
-            "stdlib/rattle"=>{
-                let mut cmd=self.command(op);
-                let mut writes=false;
+    fn execute(
+        &self,
+        words: &[String],
+        outputs: &[String],
+        image: Option<&str>,
+        cores: Option<&File>,
+        text: &mut String,
+    ) -> Result<u8> {
+        let (op, args) = words.split_first().context("empty command")?;
+        if let Some(program) = image {
+            let script = crate::image::place(program, op)?
+                .to_string_lossy()
+                .into_owned();
+            return crate::image::link(self, program, &script, text);
+        }
+        match op.as_str() {
+            "stdlib/rattle" => {
+                let mut cmd = self.command(op);
+                let mut writes = false;
                 for word in args {
-                    if writes {cmd.arg(destination(word)?);}else{cmd.arg(word);}
-                    writes=matches!(word.as_str(),"--output"|"--codegen-output"|"--export-output");
+                    if writes {
+                        cmd.arg(destination(word)?);
+                    } else {
+                        cmd.arg(word);
+                    }
+                    writes = matches!(
+                        word.as_str(),
+                        "--output" | "--codegen-output" | "--export-output"
+                    );
                 }
-                finish(process::output(&mut cmd)?,text)
+                finish(process::output(&mut cmd)?, text)
             }
-            "tool"=>tool::build(self,args.first().context("missing tool")?,text),
-            "print"=>print::package(self,args,text),
-            "answers"=>interpret::answers(self,args,outputs,cores.context("missing interpreter slots")?,text),
-            "marks"=>marks::run(self,args,outputs,text),
-            "entry"=>run::entry(self,args,outputs,text),
-            "axioms"=>run::axioms(self,args,text),
-            "test"=>run::tests(self,args,outputs,text),
-            "count"|"time"=>run::measure(self,op,args,text),
-            _=>bail!("unknown step {op}"),
+            "tool" => tool::build(self, args.first().context("missing tool")?, text),
+            "print" => print::package(self, args, text),
+            "answers" => interpret::answers(
+                self,
+                args,
+                outputs,
+                cores.context("missing interpreter slots")?,
+                text,
+            ),
+            "marks" => marks::run(self, args, outputs, text),
+            "entry" => run::entry(self, args, outputs, text),
+            "axioms" => run::axioms(self, args, text),
+            "test" => run::tests(self, args, outputs, text),
+            "count" | "time" => run::measure(self, op, args, text),
+            _ => bail!("unknown step {op}"),
         }
     }
 }
 
-fn destination(name:&str)->Result<String>{
-    let name=name.strip_prefix("proofs/").unwrap_or(name);
-    ensure!(relative(name)?.components().count()==1,"invalid output {name}");
+fn destination(name: &str) -> Result<String> {
+    let name = name.strip_prefix("proofs/").unwrap_or(name);
+    ensure!(
+        relative(name)?.components().count() == 1,
+        "invalid output {name}"
+    );
     Ok(format!("tmp/{name}"))
 }
-fn code(output:&Output)->u8{
+fn code(output: &Output) -> u8 {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
-        if let Some(sig)=output.status.signal(){return 128_u8.saturating_add(sig as u8);}
+        if let Some(sig) = output.status.signal() {
+            return 128_u8.saturating_add(sig as u8);
+        }
     }
-    output.status.code().and_then(|c|c.try_into().ok()).unwrap_or(1)
+    output
+        .status
+        .code()
+        .and_then(|c| c.try_into().ok())
+        .unwrap_or(1)
 }
-pub fn finish(output:Output,text:&mut String)->Result<u8>{
+pub fn finish(output: Output, text: &mut String) -> Result<u8> {
     text.push_str(&String::from_utf8_lossy(&output.stdout));
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     Ok(code(&output))

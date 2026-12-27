@@ -202,7 +202,7 @@ fn try_execute(
         Some(path) => unpacked(path, store)?,
         None => None,
     };
-    let done = sandbox.run(step,resolved,store,before.as_ref().map(|it| it.path()))?;
+    let done = sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?;
     if let (Some(path), Some(kept)) = (kept_at, done.kept) {
         pack(&path, &mut kept.reopen()?)?;
     }

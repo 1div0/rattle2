@@ -3,9 +3,8 @@
 use anyhow::{Result, ensure};
 
 use std::fs::File;
-use std::io::{Read,Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-
 
 #[cfg(all(test, target_os = "linux"))]
 mod test;
@@ -26,10 +25,14 @@ impl Cores {
         let path = folder.path().join("cores");
         #[cfg(unix)]
         {
-            let name=std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+            let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
             // SAFETY: name lives through the call and is NUL-terminated.
-            let made=unsafe {libc::mkfifo(name.as_ptr(),0o600)};
-            ensure!(made==0,"can't create core pipe: {}",std::io::Error::last_os_error());
+            let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+            ensure!(
+                made == 0,
+                "can't create core pipe: {}",
+                std::io::Error::last_os_error()
+            );
         }
         let mut pipe = File::options().read(true).write(true).open(&path)?;
         pipe.write_all(&vec![b'.'; count])?;
@@ -43,11 +46,10 @@ impl Cores {
     pub fn path(&self) -> &Path {
         &self.path
     }
-
 }
-pub fn using<T>(mut pipe:&File,run: impl FnOnce()->Result<T>)->Result<T>{
+pub fn using<T>(mut pipe: &File, run: impl FnOnce() -> Result<T>) -> Result<T> {
     pipe.read_exact(&mut [0])?;
-    let result=run();
+    let result = run();
     pipe.write_all(b".")?;
     result
 }

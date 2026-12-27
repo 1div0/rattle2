@@ -17,20 +17,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 # Answers as `step.sh` does, with bytes that no other step writes.
-BWRAP = r"""#!/usr/bin/env bash
-set -euo pipefail
-key=$(printf '%s\n' "$@" | sed 's|^/.*/runs/[^/]*/||' | sha256sum | head -c 64)
-while [ "$1" != -- ]; do shift; done
-shift 5
-count=$2
-shift 2
-echo "status 0"
-for output in "${@:1:count}"; do
-	echo "16384 $output"
-	yes "$key $output" 2>/dev/null | head -c 16384
-done || true
-echo end
-"""
+# The Rust runner has an explicit internal scale stub selected by this variable.
+
 
 
 def make(root, count):
@@ -64,12 +52,11 @@ def main():
             (root / folder).mkdir()
         shared = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         (root / "cache/rattle2").symlink_to(shared / "rattle2")
-        (root / "bin/bwrap").write_text(BWRAP)
-        (root / "bin/bwrap").chmod(0o755)
         environment = os.environ | {
             "XDG_CACHE_HOME": str(root / "cache"),
             "CARGO_MANIFEST_DIR": str(root / "checkout"),
-            "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+            "PATH": os.environ["PATH"],
+            "SNEK_SCALE_STUB": "1",
         }
 
         def run(snek, *words):

@@ -139,7 +139,7 @@ impl Store {
     /// Opens the cache in this folder for a run that starts now, and deletes what runs that were killed left.
     pub fn open(root: &Path, now: SystemTime) -> Result<Self> {
         let runs = root.join("runs");
-        for folder in ["objects", UNPACKED, "steps", "runs"] {
+        for folder in ["objects", UNPACKED, "steps", "roots", "runs"] {
             let folder = root.join(folder);
             fs::create_dir_all(&folder)
                 .with_context(|| format!("can't create {}", folder.display()))?;
@@ -470,6 +470,22 @@ impl Store {
         Ok(())
     }
 
+    /// The legacy root lease used by cache collection. It is unrelated to snek's staged runner.
+    #[cfg(test)]
+    pub fn root(&self, flake: Digest) -> Option<String> {
+        let path = self.root.join("roots").join(flake.to_string());
+        let mut file = File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        let root = unsealed(&bytes).ok()?.to_owned();
+        self.stamp(&file);
+        Some(root)
+    }
+
+    #[cfg(test)]
+    pub fn set_root(&self, flake: Digest, root: &str) -> Result<()> {
+        self.seal(&self.root.join("roots").join(flake.to_string()), root)
+    }
 }
 
 /// Writes what this object has, if that has its hash.

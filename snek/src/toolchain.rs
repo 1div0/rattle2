@@ -1,8 +1,8 @@
 //! Fetches and verifies the pinned source and standard library bundle.
 
+use crate::http;
 use crate::repo::{Pins, output};
 use crate::store::hash;
-use crate::http;
 use anyhow::{Context, Result, ensure};
 #[cfg(test)]
 use snek::Digest;
@@ -124,4 +124,3 @@ fn source(commit: &str, to: &Path) -> Result<()> {
     git(&["checkout", "-q", "FETCH_HEAD"])?;
     Ok(fs::remove_dir_all(to.join(".git"))?)
 }
-
