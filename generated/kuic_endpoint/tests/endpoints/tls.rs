@@ -67,9 +67,12 @@ fn host(identity: &Arc<tls::Identity>, is_server: bool, now: u64) -> Host {
         keeper: Mutex::new(keys),
         now: WALL + now,
     }));
-    let Ok(endpoint) = Endpoint::new(&settings, keeper, random) else {
+    let Ok(mut endpoint) = Endpoint::new(&settings, keeper, random) else {
         panic!("valid settings");
     };
+    if is_server {
+        endpoint.enable_zero_rtt();
+    }
     let make = move |begun: Begun, config: &_| {
         let Ok(says) = parameters(config, &begun.says) else {
             panic!("valid settings");
@@ -93,9 +96,40 @@ fn dial(net: &mut Net<2>, token: Vec<u8>) -> u64 {
     id
 }
 
+/// Leave an attempt with the endpoint until the whole ClientHello and
+/// a separate 0-RTT datagram have arrived on its original destination ID.
+fn resumed_attempt() {
+    let identity = Arc::new(tls::Identity::resumable());
+    let mut net = Net::new([host(&identity, false, 0), host(&identity, true, 0)]);
+    dial(&mut net, Vec::new());
+    net.hosts[1].policy = Policy::Hold;
+    let id = net.hosts[0]
+        .dial(net.now, SERVER, Vec::new())
+        .expect("resumes");
+    net.run(SECOND / 10);
+    assert_eq!(net.hosts[1].held.len(), 1);
+    let client = net.hosts[0].links.get_mut(&id).unwrap();
+    assert!(matches!(client.conn.is_connected(), Ok(false)));
+    client.say(b"ticket".to_vec());
+    let before = net.hosts[1].endpoint.sizes().buffered;
+    net.run(SECOND / 10);
+    let server = &mut net.hosts[1];
+    assert!(server.endpoint.sizes().buffered > before);
+    let attempt = server.held.pop().unwrap();
+    server.accept(net.now, attempt);
+    assert_eq!(server.endpoint.sizes().buffered, 0);
+    let link = server.links.get_mut(&attempt).unwrap();
+    assert!(matches!(link.conn.is_connected(), Ok(false)));
+    assert_eq!(link.heard(), [b"ticket".as_slice()]);
+    net.run(SECOND);
+    assert!(net.hosts[0].links[&id].conn.is_confirmed());
+    assert_eq!(net.hosts[1].links[&attempt].heard(), [b"ticket".as_slice()]);
+}
+
 /// One test, as it counts all entries of the table.
 #[test]
 fn a_real_tls_works() {
+    resumed_attempt();
     let identity = Arc::new(tls::Identity::new());
     let host = |is_server, now| host(&identity, is_server, now);
     let start = crate::net::START;

@@ -125,7 +125,7 @@ pub struct Outcome {
 /// Where the sandbox's `/crates/NAME` is for the user.
 pub fn outside(path: &str, folders: &BTreeMap<String, String>) -> String {
     let inside = path
-        .strip_prefix("/crates/")
+        .strip_prefix("crates/")
         .and_then(|it| it.split_once('/'));
     let found = inside.and_then(|(name, file)| Some(format!("{}/{file}", folders.get(name)?)));
     found.unwrap_or_else(|| path.to_owned())
@@ -139,7 +139,7 @@ pub fn move_outside(report: &mut Report, folders: &BTreeMap<String, String>) {
         }
         for line in &mut problem.details {
             for (name, folder) in folders {
-                *line = line.replace(&format!("/crates/{name}/"), &format!("{folder}/"));
+                *line = line.replace(&format!("crates/{name}/"), &format!("{folder}/"));
             }
         }
         for goal in &mut problem.goals {
@@ -432,7 +432,7 @@ impl Outcome {
                 }
             }
             if let Some(name) = failure.step.strip_suffix(".print") {
-                let file = outside(&format!("/crates/{name}/snek.toml"), folders);
+                let file = outside(&format!("crates/{name}/snek.toml"), folders);
                 let _ = writeln!(text, "{file} names the functions that it prints and runs");
             }
             if failure.broken.is_none() {

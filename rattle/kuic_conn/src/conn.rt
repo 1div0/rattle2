@@ -108,6 +108,10 @@ pub(crate) struct Names {
     /// The address of ours that the peer said it sees, and how many we told it.
     pub(crate) observed: Option<ObservedAddress>,
     pub(crate) reports: u64,
+    /// The grants from a client's ticket, until live parameters replace them.
+    pub(crate) remembered: Option<crate::shake::Grants>,
+    /// A server endpoint may decline early packets even with a shared ticket provider.
+    pub(crate) receives_early: bool,
     /// The peer wants to hear its address, and our settings let us tell it.
     pub(crate) tells: bool,
     ghost short: { length token < 2 ^ 62 },
@@ -118,7 +122,7 @@ impl Names {
     pub(crate) fn max_udp_payload(&self) -> u16 {
         match &self.peer {
             Some(peer) => peer.max_udp_payload,
-            None => u16::MAX,
+            None => self.remembered.map(|it| it.max_udp_payload).unwrap_or(u16::MAX),
         }
     }
 
@@ -134,7 +138,7 @@ impl Names {
     pub(crate) fn max_datagram(&self) -> Option<u64> {
         match &self.peer {
             Some(peer) => peer.max_datagram,
-            None => None,
+            None => self.remembered.and_then(|it| it.datagram),
         }
     }
 
@@ -277,6 +281,8 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
                 peer: None,
                 observed: None,
                 reports: 0,
+                remembered: None,
+                receives_early: side == Side::Server,
                 tells: false,
             },
             session,
@@ -295,11 +301,16 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             it.queue_tokens();
         }
         if side == Side::Client {
+            it.resume();
             if let Err(error) = it.write_crypto() {
                 it.end(now, Lost::Fault(error), true);
             }
         }
         it
+    }
+
+    pub fn disable_zero_rtt(&mut self) {
+        self.names.receives_early = false;
     }
 
     pub fn is_client(&self) -> bool {
