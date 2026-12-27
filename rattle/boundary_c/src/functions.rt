@@ -576,23 +576,21 @@ pub unsafe fn boundary_last(c_bag: &mut boundary_Bag_ref, c_status: Option<&mut 
     requires { ⊤ }
 {
     if c_bag.lent.is_none() { missing() }
-    let a0 = match c_bag.lent.begin() {
+    let mut is_some = false;
+    let some = &mut is_some;
+    let lent = match c_bag.lent.lend(move |it| match boundary::parcels::last(it) {
+        None => &[],
+        Some(it) => {
+            *some = true;
+            it
+        }
+    }) {
         Err(why) => {
             refused(c_status, why);
             return boundary_Bytes_ref { lent: Borrow::none() };
         }
         Ok(it) => it,
     };
-    let mut is_some = false;
-    let some = &mut is_some;
-    let (a0, lent) = a0.lend(move |it| match boundary::parcels::last(it) {
-        None => &[],
-        Some(it) => {
-            *some = true;
-            it
-        }
-    });
-    a0.end();
     if !is_some { return boundary_Bytes_ref { lent: Borrow::none() }; }
     boundary_Bytes_ref { lent: lent }
 }

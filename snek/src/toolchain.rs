@@ -1,30 +1,18 @@
-//! `snek toolchain`: gets the pinned Rattle, and finds the /usr that it runs on.
-//!
-//! Nothing here is in the key of a step. What it puts in place is: the hash of the bundle, and where Nix has that /usr.
+//! Fetches and verifies the pinned source and standard library bundle.
 
+use crate::http;
 use crate::repo::{Pins, output};
-use crate::store::{copy, hash};
-use crate::{bundle, http};
+use crate::store::hash;
 use anyhow::{Context, Result, ensure};
+#[cfg(test)]
 use snek::Digest;
-use std::env::consts::ARCH;
+
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 #[cfg(test)]
 mod test;
-
-/// Where Nix has the /usr of each sandbox already, as the package of `snek` for x86-64 Linux says.
-pub const ROOT: &str = "SNEK_RATTLE_ROOT";
-
-/// The flake that has that /usr, and what evaluating it reads.
-const FLAKE: [&str; 4] = [
-    "flake.lock",
-    "flake.nix",
-    "nix/rattle-root.nix",
-    "nix/shells/default.nix",
-];
 
 /// The repository with Rattle's source.
 const SOURCE: &str = "https://github.com/anthropics/rattle";
@@ -114,18 +102,7 @@ fn verify(bundle: &Path, pins: &Pins) -> Result<()> {
 
 fn unpack(bundle: &Path, pins: &Pins, work: &Path) -> Result<()> {
     verify(bundle, pins)?;
-    let mut tar = Command::new("tar");
-    tar.arg("--extract").arg("--directory").arg(work);
-    let mut tar = tar
-        .args(["--file", "-", "stdlib"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .context("can't start `tar`")?;
-    let mut to = tar.stdin.take().context("no stdin")?;
-    let copied = copy(&mut zstd::Decoder::new(File::open(bundle)?)?, &mut to);
-    drop(to);
-    ensure!(tar.wait()?.success(), "`tar` can't unpack the bundle");
-    copied?;
+    tar::Archive::new(zstd::Decoder::new(File::open(bundle)?)?).unpack(work)?;
     Ok(())
 }
 
@@ -146,73 +123,4 @@ fn source(commit: &str, to: &Path) -> Result<()> {
     git(&["fetch", "-q", "--depth", "1", SOURCE, commit])?;
     git(&["checkout", "-q", "FETCH_HEAD"])?;
     Ok(fs::remove_dir_all(to.join(".git"))?)
-}
-
-/// The hash of all that decides what [`root`] finds, but for the environment.
-pub fn flake() -> Result<Digest> {
-    let mut parts = vec![ARCH.as_bytes()];
-    for it in ["flake.lock", "nix/rattle-root.nix"] {
-        parts.push(bundle::text(it)?.as_bytes());
-    }
-    Ok(Digest::of_parts(parts))
-}
-
-/// Where Nix's store has the `/usr` of each sandbox, if the package of `snek` says so.
-pub fn given() -> Result<Option<String>> {
-    let Some(root) = std::env::var_os(ROOT).filter(|it| !it.is_empty()) else {
-        return Ok(None);
-    };
-    in_store(Path::new(&root)).map(Some)
-}
-
-/// The path that the key of each step has, so nothing there can change.
-fn in_store(root: &Path) -> Result<String> {
-    let whole = fs::canonicalize(root).with_context(|| format!("can't find {}", root.display()))?;
-    ensure!(
-        whole.starts_with("/nix/store") && whole.join("usr").is_dir(),
-        "{} isn't a folder in Nix's store with a /usr, so what is in it could change",
-        whole.display()
-    );
-    Ok(whole.to_str().context("it isn't UTF-8")?.to_owned())
-}
-
-/// The same, or else what Nix builds of our flake. `caches` is the folder of this user's.
-pub fn root(caches: &Path) -> Result<String> {
-    if let Some(root) = given()? {
-        return Ok(root);
-    }
-    let roots = caches.join("rattle2/roots");
-    fs::create_dir_all(&roots)?;
-    // Nix remembers this path as what keeps the root from its garbage collection, so no other link may lead to it.
-    let link = fs::canonicalize(&roots)?.join(format!("rattle-root-{}", flake()?));
-    if !link.exists() {
-        let lock = File::create(link.with_extension("lock"))?;
-        lock.lock()?;
-        if !link.exists() {
-            build(&link)?;
-        }
-    }
-    in_store(&link)
-}
-
-/// Has Nix build the root, from a folder with just the flake, and make a link to it.
-fn build(link: &Path) -> Result<()> {
-    let folder = tempfile::tempdir()?;
-    for it in FLAKE {
-        bundle::unpack(it, folder.path())?;
-    }
-    let folder = fs::canonicalize(folder.path())?;
-    let folder = folder
-        .to_str()
-        .context("the temporary folder isn't UTF-8")?;
-    let mut nix = Command::new("nix");
-    nix.args(["--extra-experimental-features", "nix-command flakes"]);
-    nix.args(["build", "--out-link"]).arg(link);
-    nix.arg(format!("path:{folder}#rattle-root"));
-    output(&mut nix).with_context(|| {
-        format!(
-            "Nix builds the /usr that Rattle runs on, unless {ROOT} says where Nix's store has it"
-        )
-    })?;
-    Ok(())
 }

@@ -4,7 +4,7 @@
 //!
 //! `--simd-report` writes each vector operation that goes lane by lane to standard error.
 //!
-//! For a Linux process use --hosted CRATE::main --mir PROGRAM.json with the output of mirtext program.
+//! For a hosted process use --hosted CRATE::main --mir PROGRAM.json with the output of mirtext program.
 //!
 //! For `bench/bench.py`, `--mir FILE` is the MIR instead, `--rust FOLDER` writes `mir2rs`'s files in place of ours, and
 //! `--package FOLDER` writes `bench.rs` and the Rust that calls our object, and prints what that has to export.

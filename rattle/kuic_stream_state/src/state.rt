@@ -86,6 +86,36 @@ impl StreamsState {
         self.outbound.set_limits(params.limits, params.max_data, &mut self.waits);
     }
 
+    /// Replace the client's ticket credit before any 1-RTT transmission.
+    /// Only client-initiated streams can have been opened at this point.
+    pub fn replace_ticket(&mut self, params: Params, datagram: Option<usize>, pending: &mut Retransmits) -> bool {
+        self.outbound.order.drop_datagrams_over(datagram);
+        let book = &mut self.outbound.book;
+        if !book.set_max_data(params.max_data) {
+            return false;
+        }
+        'early: for key in book.ids() {
+            let Ok(raw) = VarInt::from_u64(key) else { return false };
+            let id = StreamId(raw);
+            let (count, limit) = match id.dir() {
+                Dir::Bi => (params.max_bi, params.limits.bidi_remote),
+                Dir::Uni => (params.max_uni, params.limits.uni),
+            };
+            if id.index() >= count || !book.set_limit(key, limit) {
+                return false;
+            }
+            let Some(slot) = book.get(key) else { continue };
+            if !params.limits.reset_at && slot.sending.reset().is_some_and(|it| it.reliable > 0) {
+                return false;
+            }
+            if slot.out.room() > 0 {
+                pending.stream_data_blocked.remove(&key);
+                self.waits.wake(key, Wait::Write);
+            }
+        }
+        true
+    }
+
     /// Opens what the peer opens by using a stream.
     fn touch(&mut self, id: StreamId) {
         let touch = self.ids.touch(id);
@@ -471,7 +501,7 @@ impl StreamsState {
 
     /// Drops each queued datagram with more than `most` bytes, as when the path takes less than before.
     pub fn drop_oversized_datagrams(&mut self, most: usize) -> bool {
-        self.outbound.order.drop_datagrams_over(most)
+        self.outbound.order.drop_datagrams_over(Some(most))
     }
 
     /// How many bytes the frames of all queued datagrams have.
