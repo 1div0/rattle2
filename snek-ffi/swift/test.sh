@@ -6,14 +6,15 @@ out=$1
 snek=$2
 writer=$3
 
-for name in slab moq_wire; do
-	dir=$out/$name-swift
-	"$snek" ffi "$name" --lang swift --out "$dir"
-	"$writer" --swift "rattle/$name" >"$dir/replay.swift"
+for name in slab moq_wire kept; do
+	"$snek" ffi "$name" --lang swift --out "$out/$name-swift"
 done
+for name in slab moq_wire; do "$writer" --swift "rattle/$name" >"$out/$name-swift/replay.swift"; done
 # ThreadSanitizer instruments the Swift client and binding. LLVM can only
 # instrument the C library with AddressSanitizer, which cannot coexist with it.
-nix develop .#llvm --command "$snek" c slab_c --level 1 --out "$out/plain-slab"
+for name in slab kept; do
+	nix develop .#llvm --command "$snek" c "${name}_c" --level 1 --out "$out/plain-$name"
+done
 if [ "$(uname)" = Darwin ]; then
 	exec snek-ffi/swift/run.sh "$out"
 fi
