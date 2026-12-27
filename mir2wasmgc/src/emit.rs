@@ -55,8 +55,6 @@ pub struct Emitter<'t, 'p> {
     pub gc: memory::Types,
     /// The fields whose addresses the program takes, by the struct, the variant and the number there.
     pub taken: HashSet<(ShapeId, usize, usize)>,
-    /// Whether the slices that a host gives are in linear memory.
-    pub is_hybrid: bool,
     /// A JavaScript caller can write the whole linear memory.
     pub host_memory: bool,
     /// Whether to leave out what `drops` finds.
@@ -92,14 +90,13 @@ pub struct Emitter<'t, 'p> {
 }
 
 impl<'t, 'p> Emitter<'t, 'p> {
-    pub fn new(types: &'t mut Types<'p>, is_hybrid: bool, is_optimized: bool) -> Self {
+    pub fn new(types: &'t mut Types<'p>, is_optimized: bool) -> Self {
         Emitter {
             types,
             shapes: Shapes::default(),
             vars: Vars::default(),
             gc: memory::Types::default(),
             taken: HashSet::new(),
-            is_hybrid,
             host_memory: false,
             is_optimized,
             frees: HashMap::new(),
@@ -416,9 +413,6 @@ impl<'t, 'p> Emitter<'t, 'p> {
 
     /// Whether a type has a slice of numbers, which can be in either memory.
     fn may_be_lent(&mut self, ty: Id) -> bool {
-        if !self.is_hybrid {
-            return false;
-        }
         let mut open = vec![ty];
         while let Some(it) = open.pop() {
             match self.types.get(it).clone() {
@@ -488,8 +482,8 @@ impl<'t, 'p> Emitter<'t, 'p> {
     /// Which pointers of a type are those of slices of numbers.
     pub fn lent(&mut self, ty: Id) -> Result<Vec<bool>> {
         let form = self.form(ty)?;
-        if !self.is_hybrid || form.pointers == 0 {
-            return Ok(vec![false; form.pointers]);
+        if form.pointers == 0 {
+            return Ok(Vec::new());
         }
         Ok(match self.types.get(ty).clone() {
             Type::Named(path, _)

@@ -7,23 +7,14 @@ pub mod oracle;
 pub use engines::Engine;
 use engines::at_once;
 use mir2wasmgc::Options;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// Both kinds of a module, and each with the destructors left out that only free memory.
-pub const KINDS: [Options; 4] = [
-    kind(false, false),
-    kind(false, true),
-    kind(true, false),
-    kind(true, true),
-];
-
-const fn kind(is_pure: bool, is_optimized: bool) -> Options {
-    Options {
-        is_pure,
-        is_optimized,
-        has_names: false,
-    }
-}
+/// The options used by `snek js`.
+pub const OPTIMIZED: Options = Options {
+    is_optimized: true,
+    has_names: false,
+};
 
 /// The folder that this file's crate is in.
 pub fn here() -> PathBuf {
@@ -67,4 +58,20 @@ pub fn everywhere(script: &str, given: &str) -> Vec<serde_json::Value> {
     let script = &here().join("tests").join(script);
     let run = |engine: Engine| move || engine.main(script, &[given.to_string()]);
     at_once(engines().iter().copied().map(run).collect())
+}
+
+/// Check every export against the same scalar answers in each engine.
+#[track_caller]
+pub fn compare(modules: &[PathBuf], answers: &Path, exports: &[&str]) {
+    let given = json!({ "modules": modules, "answers": answers }).to_string();
+    for (engine, seen) in engines().iter().zip(everywhere("compare.mjs", &given)) {
+        let seen = seen.as_array().expect("one for each module");
+        assert_eq!(seen.len(), modules.len());
+        for (file, seen) in modules.iter().zip(seen) {
+            assert_eq!(seen["wrong"], 0, "{file:?} in {engine:?}: {seen:#}");
+            for it in exports {
+                assert!(!seen["called"][it].is_null(), "nothing calls {it}");
+            }
+        }
+    }
 }
