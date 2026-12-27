@@ -5,6 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef BOUNDARY_CONTRACT
+#ifdef __cplusplus
+static_assert(std::is_same_v<boundary_Refused, int32_t>);
+static_assert(std::is_same_v<boundary_Signal_tag, int32_t>);
+#else
+_Static_assert(_Generic((boundary_Refused)0, int32_t: 1, default: 0), "Refused must be int32_t");
+_Static_assert(_Generic((boundary_Signal_tag)0, int32_t: 1, default: 0), "Signal tag must be int32_t");
+#endif
+#endif
+
 // What is being tried, for a failure to say.
 static const char *at = "the start";
 static snek_status status;

@@ -214,11 +214,13 @@ impl Names<'_> {
             let name = named(&e.path);
             claim(name.clone())?;
             let c = abi.enumeration(i);
+            let raw = abi.tag(i);
             let mut lower = String::new();
             let mut lift = String::new();
             *out += &format!("\npublic enum {name}: Sendable {{\n");
             for v in &e.variants {
-                let tag = abi.constant(i, &v.name);
+                // Clang imports anonymous enum constants separately from the int32_t typedef.
+                let tag = format!("{raw}({})", abi.constant(i, &v.name));
                 let k = format!("`{}`", v.name);
                 let member = member(&v.name);
                 let mut types = vec![];
@@ -519,7 +521,7 @@ public struct {name}: ~Copyable, Sendable {{
             if !direct {
                 let init = match &c {
                     Ty::Handle { .. } => "OpaquePointer? = nil".into(),
-                    Ty::Enum(name) => format!("{name} = .init(0)"),
+                    Ty::Enum(name) => format!("{name} = 0"),
                     Ty::Struct(name) => format!("{name} = .init()"),
                     Ty::Int(Int::Usize) => "Int = 0".into(),
                     Ty::Bool => "Bool = false".into(),

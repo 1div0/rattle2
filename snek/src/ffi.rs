@@ -64,8 +64,15 @@ pub fn run(task: Task) -> Result<()> {
     };
     let out = (task.out).unwrap_or_else(|| repo.root.join(".tmp/ffi").join(&task.program));
     let read = |caller| snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it));
-    let library = read(Caller::C)?;
     let lock = folder.join(snek_ffi::lock::FILE);
+    // A Python-only crate need not be representable by value in C. A lock always describes C.
+    let python_only =
+        !task.lock && !lock.exists() && task.lang.iter().all(|it| *it == Language::Python);
+    let library = read(if python_only {
+        Caller::Python
+    } else {
+        Caller::C
+    })?;
     if !task.breaking {
         check(&lock, &library)?;
     }
@@ -92,11 +99,17 @@ pub fn run(task: Task) -> Result<()> {
                 write(&out, Ok(swift))?;
             }
             Language::Python => {
-                let library = read(Caller::Python)?;
-                let names = names(&repo, &manifest, &library)?;
-                let files = snek_ffi::python::crossing(&library, &names);
+                let python;
+                let library = if python_only {
+                    &library
+                } else {
+                    python = read(Caller::Python)?;
+                    &python
+                };
+                let names = names(&repo, &manifest, library)?;
+                let files = snek_ffi::python::crossing(library, &names);
                 let files = files.map_err(|it| anyhow!(it))?;
-                write(&out.join("python"), snek_ffi::python::files(&library))?;
+                write(&out.join("python"), snek_ffi::python::files(library))?;
                 let own = snek_ffi::rattle::python::crate_of(&library.name);
                 forget(&glue, &own, &files)?;
                 write(&glue, Ok(files))?;

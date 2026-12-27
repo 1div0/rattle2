@@ -77,13 +77,13 @@ run() {
 	[ "$status" != 124 ] || echo "$1 ${*:2} hangs" >&2
 	return "$status"
 }
-# Writes the C or C++ that makes a folder's recorded calls, and runs it: `replay CRATE.LANGUAGE FOLDER ARGUMENTS...`.
+# Writes and runs the recorded calls: `replay NAME.LANGUAGE FOLDER MIR [COMPILER-FLAG...]`.
 replay() {
 	"$writer" "${1##*.}" "$2" >"$out/$1"
 	# A value that hides its fields may have nothing that tells one from another, and what is written here is no example.
 	local quiet=(-Wno-unused-variable)
 	[ "${1##*.}" = c ] || quiet+=(-Wno-missing-field-initializers -Wno-pessimizing-move -Wno-redundant-move -Wno-tautological-compare)
-	program "$1" "$out/$1" "${quiet[@]}"
+	program "$1" "$out/$1" "${quiet[@]}" "${@:4}"
 	run "$1" "$3"
 }
 
