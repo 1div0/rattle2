@@ -27,7 +27,7 @@ mod package;
 pub mod python;
 pub mod rattle;
 pub mod swift;
-pub mod typescript;
 
 pub use mir2rs::MANIFEST;
 pub use package::{Caller, Files, Library, crossing, files, read, read_with, refused};
+pub use snek_ts as typescript;

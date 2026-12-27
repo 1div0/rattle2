@@ -18,7 +18,7 @@ Implementation:
   - Keep zero-field C-like enums as plain `i32` tags (no allocation).
 - **`U53` zero-`BigInt` crossings (`mir2wasmgc/src/{host.rs,describe.rs}`, `mir2wasmgc/web.mjs`):**
   - For parameters/results whose `Repr::valid` proves `0 <= x <= 2^53 - 1`, emit `f64` (or `i32` for `<= 32` bits) at the WasmGC export shell with `i64.trunc_f64_u` / `f64.convert_i64_u`, avoiding `BigInt` allocations on hot JSC/V8 paths.
-  - In the same change, give them the type `U53` in the [shared generator](/snek-ffi/src/typescript.rs), and a `number` in the [native packages](/snek-ffi/src/native.rs) and their Rattle, which now choose by width alone. A program that switches between native code and WebAssembly has to get the same from both. `Repr::valid` is of a struct with one integer, and no crate here exports one with it yet, so the test needs a small one that does.
+  - In the same change, give them the type `U53` in the [shared generator](/snek-ts/src/lib.rs), and a `number` in the [native packages](/snek-ffi/src/native.rs) and their Rattle, which now choose by width alone. A program that switches between native code and WebAssembly has to get the same from both. `Repr::valid` is of a struct with one integer, and no crate here exports one with it yet, so the test needs a small one that does.
 - **`#173` measurement & conditional split:**
   - Measure `moq_wire` lite-07 gzipped size (`wasm-opt -O3` and `-Oz`) and V8/JSC decode/encode speed after subtype-struct lowering.
   - If the lite-07 bundle is `<= 40 kB` gzipped, record the numbers in `README.md` and close `#173`; if `> 40 kB`, add additive per-message player entrypoints (`moq-lite-07` `setup`/`announce`/`subscribe`/`group`/`datagram`/`tracks`/`goaway`) without removing `messages::{read, write}`.
