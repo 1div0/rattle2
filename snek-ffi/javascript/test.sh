@@ -45,6 +45,13 @@ package() {
 	rattle/snek.sh ffi "$1" --lang node,react-native --out "$out/made/$1"
 	cp -r "$out/made/$1/node" "$out/node/node_modules/$1"
 	cp -r "$out/made/$1/node" "$out/asan/node_modules/$1"
+	# Older presets of React Native's make each private field a plain property (`loose`), with a name of its own in each package. `run_node`
+	# has them private.
+	sed -Ei "s/#(item|own) in it/Object.hasOwn(it, '_\1_$1')/; s/#(item|own)\b/_\1_$1/g" "$out/asan/node_modules/$1/native.mjs"
+	if grep -E '#[a-z]' "$out/asan/node_modules/$1/native.mjs"; then
+		echo "a private field is left" >&2
+		return 1
+	fi
 	cp -r "$out/made/$1/react-native" "$out/react-native/node_modules/$1"
 	rattle/snek.sh js "$1" --out "$out/web/node_modules/$1"
 	for it in node asan web; do

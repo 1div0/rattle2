@@ -52,8 +52,12 @@ fn object(form: Form, sync: bool, methods: Vec<Function>) -> Object {
     }
 }
 
-/// The proofs that the C functions have, if any.
-fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
+/// What `write` makes of a crate with these.
+fn written(
+    objects: Vec<Object>,
+    functions: Vec<Function>,
+    write: impl Fn(&Abi, &Sources, &Names) -> Result<Files>,
+) -> Files {
     let api = Api {
         objects,
         functions,
@@ -81,11 +85,39 @@ fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
     names.add("c", &folder).expect("a crate");
     std::fs::remove_dir_all(folder).expect("it is there");
     let abi = Abi::new(&api, "c").expect("an ABI");
-    let files = files(&abi, &sources, &names, 0, false).expect("the C functions");
+    write(&abi, &sources, &names).expect("the functions")
+}
+
+/// The proofs that the C functions have, if any.
+fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
+    let files = written(objects, functions, |abi, sources, names| {
+        files(abi, sources, names, 0, false)
+    });
     let found = files
         .into_iter()
         .find(|it| it.0 == "c_c/proofs/Invariants.antt");
     found.map(|it| it.1)
+}
+
+/// An `Exclusive` has no drop, so what frees one for JavaScript takes the value out, or Rattle refuses the addon.
+#[test]
+fn a_handle_of_javascript_that_is_not_sync() {
+    for sync in [true, false] {
+        let new = function(&["c", "Own", "new"], &[COUNT], Type::Object(0));
+        let objects = vec![object(Form::Hidden, sync, vec![new])];
+        let files = written(objects, vec![], |abi, sources, names| {
+            let native = crate::native::Native::new(abi.api, sources)?;
+            node::files(abi, &native, sources, names, false)
+        });
+        let values = files.iter().find(|it| it.0 == "c_node/src/values.rt");
+        let free = &values.expect("the addon's own functions").1;
+        assert_eq!(free.contains("=> ended(it),"), sync, "{free}");
+        assert_eq!(
+            free.contains("it.into_value().into_inner();"),
+            !sync,
+            "{free}"
+        );
+    }
 }
 
 /// It names exactly these, in its `use`, its types and its proofs, and what only a `Single` needs only with that.

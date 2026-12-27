@@ -377,7 +377,14 @@ impl Glue<'_> {
             self.drops,
             "        Value::{key}(it) => ffi_free::{free}(it),"
         );
-        let _ = writeln!(self.frees, "        Some(Value::{key}(it)) => ended(it),");
+        // An `Exclusive` has no drop, so its value has to come out first.
+        let ended = match object.sync {
+            true => "ended(it)",
+            false => {
+                "match call::take(it) {\n            Ok(it) => {\n                let _ = it.into_value().into_inner();\n                Ok(())\n            }\n            Err(why) => Err(why),\n        }"
+            }
+        };
+        let _ = writeln!(self.frees, "        Some(Value::{key}(it)) => {ended},");
         if object.sync {
             self.writer.generics.extend(NEARBY);
             let _ = write!(

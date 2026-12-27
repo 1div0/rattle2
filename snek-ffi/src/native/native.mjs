@@ -40,16 +40,25 @@ export function bindNative(native, { functions, types, bindings }) {
 	const lends = reaches(isLent);
 
 	// What a handle has is private to it, and so are the handles of each `load`. A `WeakMap` would have the garbage collector go over all.
+	// React Native's Babel preset may make a private field a plain property, which can't change once the handle is frozen: so what it has
+	// changes instead.
 	class Handle {
 		#item;
 		constructor(item) { this.#item = item; }
-		static get(it) { return typeof it === "object" && it !== null && #item in it ? it.#item : undefined; }
-		static end(it) { it.#item = undefined; }
+		static get(it) {
+			const item = typeof it === "object" && it !== null && #item in it ? it.#item : undefined;
+			return item?.of === undefined ? undefined : item;
+		}
+		static end(it) {
+			const item = it.#item;
+			item.of = item.raw = item.keep = undefined;
+		}
 		[Symbol.dispose]() {
 			const item = Handle.get(this);
 			if (!item) return;
-			this.#item = undefined;
-			free(item.of, item.raw);
+			const { of, raw } = item;
+			Handle.end(this);
+			free(of, raw);
 		}
 	}
 	class View {
