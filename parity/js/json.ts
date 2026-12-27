@@ -63,7 +63,7 @@ export function jsonCases(api, lines, measure) {
 		return split(option).fields[0];
 	}
 	function string(handle) {
-		return text.decode(Uint8Array.from(api.copyOut(handle)));
+		return text.decode(api.copyOut(handle));
 	}
 	function list(rest, object = false) {
 		const next = object ? api.moq_json.next_member : api.moq_json.next_element;

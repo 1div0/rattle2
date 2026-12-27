@@ -166,7 +166,7 @@ async function traces(api, folder, host, measure) {
 	let drained = 0, different = 0;
 	function wasm({ name, bytes }) {
 		const trace = api.moq_track[name + "_trace"](api.copy(bytes));
-		const out = Uint8Array.from(api.copyOut(trace));
+		const out = api.copyOut(trace);
 		api.end();
 		const view = new DataView(out.buffer);
 		// The final datagram byte count belongs to the Rust cache only.

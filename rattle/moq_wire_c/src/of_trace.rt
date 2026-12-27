@@ -25,15 +25,13 @@ pub unsafe fn moq_wire_Trace_bytes(c_self: &mut moq_wire_Trace_ref, c_status: Op
     panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
 {
     if c_self.lent.is_none() { missing() }
-    let own = match c_self.lent.begin() {
+    let lent = match c_self.lent.lend(move |it| moq_wire::Trace::bytes(it)) {
         Err(why) => {
             refused(c_status, why);
             return moq_wire_Bytes_ref { lent: Borrow::none() };
         }
         Ok(it) => it,
     };
-    let (own, lent) = own.lend(move |it| moq_wire::Trace::bytes(it));
-    own.end();
     moq_wire_Bytes_ref { lent: lent }
 }
 

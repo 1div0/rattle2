@@ -7,8 +7,8 @@ use core::num::casts::FloatCast;
 use cpython_raw::{
     Known, Object, Owned, PyErr_Clear, PyFloat_AsDouble, PyFloat_FromDouble, PyIndex_Check, PyLong_AsLongLongAndOverflow,
     PyLong_FromLongLong, PyLong_FromUnsignedLongLong, PyNumber_And, PyNumber_Index, PyNumber_Lshift, PyNumber_Or, PyNumber_Rshift,
-    PyTuple_New, PyTuple_SetItem, PyTuple_Size, PyType_GetFlags, Py_DecRef, Py_NewRef, Python, Raised,
-    mir2llvm_py_is, mir2llvm_py_is_float, mir2llvm_py_known, mir2llvm_py_type,
+    PyTuple_New, PyTuple_SetItem, PyTuple_Size, Py_DecRef, Py_NewRef, Python, Raised,
+    mir2llvm_py_is, mir2llvm_py_is_float, mir2llvm_py_known, mir2llvm_py_type, mir2llvm_py_type_flags,
 };
 
 /// The bits of a class's flags that say what each class below one of CPython's own has.
@@ -18,7 +18,7 @@ const TEXT: u64 = 0x1000_0000;
 
 #[inline]
 fn has(object: &Object, flag: u64) -> bool {
-    PyType_GetFlags(mir2llvm_py_type(object)) & flag != 0
+    mir2llvm_py_type_flags(mir2llvm_py_type(object)) & flag != 0
 }
 
 #[inline]

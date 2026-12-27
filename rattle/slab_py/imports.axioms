@@ -186,11 +186,6 @@ axiom cpython_raw::PyTuple_Size, of the symbol `PyTuple_Size`
     #[never_panics]
     pub safe fn PyTuple_Size(python: Python<'_>, tuple: &Object) -> Length;
 
-axiom cpython_raw::PyType_GetFlags, of the symbol `PyType_GetFlags`
-    // Why: it reads a number of a class, which is alive.
-    #[never_panics]
-    pub safe fn PyType_GetFlags(class: &Object) -> u64;
-
 axiom cpython_raw::PyType_GetName, of the symbol `PyType_GetName`
     // Why: it gives a new reference, which the caller owns, or null with an exception that is set. It keeps no reference to its arguments but in what it makes.
     #[never_panics]
@@ -343,6 +338,11 @@ axiom cpython_raw::mir2llvm_py_type, of the symbol `mir2llvm_py_type`
     // Why: each object has a reference to its class, which nobody changes for one that `cpython_values` asks about.
     #[never_panics]
     pub safe fn mir2llvm_py_type(object: &Object) -> &Object;
+
+axiom cpython_raw::mir2llvm_py_type_flags, of the symbol `mir2llvm_py_type_flags`
+    // Why: `PyType_GetFlags` reads a number of a class, which is alive, and `mir2llvm` widens it where CPython's has 32 bits.
+    #[never_panics]
+    pub safe fn mir2llvm_py_type_flags(class: &Object) -> u64;
 
 axiom slab_pyraw::store, of the symbol `mir2llvm_py_store`
     // Why: CPython makes an instance with room for so many bytes, as `mir2llvm_py_class` asked for, and the value moves there before anyone else has the instance. Without memory for one an exception is set, and the value stays.

@@ -96,7 +96,7 @@ export class Web extends Values {
 		const list = t.vec ?? t.slice ?? t.text ?? t.string;
 		if (list) {
 			const items = this.own.copyOut(value);
-			if (t.text || t.string) return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(items));
+			if (t.text || t.string) return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(items);
 			const item = this.memories[list.memory].of;
 			if (this.types[item].integer?.[0] === 8) return hexOf(items);
 			return items.map((it, i) => this.show(item, [it], wanted?.[i]));
@@ -169,16 +169,25 @@ export async function main([input], host) {
 	if (first && second) return contractChecks(first, second, host);
 	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
 	if (widths) return lentWidthChecks(widths, host);
-	const { instantiate } = await host.load(folder + "/index.mjs");
+	const { instantiate, RegionPool } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
-	const api = await instantiate(await host.bytes(folder + "/index.wasm"), json);
+	const wasm = await host.bytes(folder + "/index.wasm");
+	const api = await instantiate(wasm, json);
 	if (nan) return nanChecks(api, description);
 	if (motion) return aliases(api, description, motion, host);
 	if (crates.length > 1) {
 		const { exercise } = await host.load(folder + "/consumer.mjs");
 		exercise(api, description.names);
 		shared(api, description);
+		// Growing this instance would overlap the replay harness's explicit offsets.
+		const other = await instantiate(await host.bytes(folder + "/index.wasm"), json);
+		poolChecks(other, RegionPool);
+		const { instance } = await WebAssembly.instantiate(wasm);
+		byteBounds(instance.exports, description);
+		const bytesApi = await instantiate(wasm, json);
+		byteCopies(bytesApi, description);
+		await byteNewtype(wasm, json, description, instantiate);
 	}
 	const results = {};
 	for (const { name, path, cases, exports } of crates) {
@@ -328,7 +337,7 @@ function syntheticLentWasm() {
 function lentWidthChecks(folder, host) {
 	const names = ["u16", "u32", "u64", "f64"];
 	const strides = [2, 4, 8, 8];
-	const memories = strides.map((linear) => ({ of: 1, pointer: 1, linear, new: null, load: null, store: null }));
+	const memories = strides.map((linear) => ({ of: 1, pointer: 1, linear, new: null, load: null, store: null, load_bytes: null, store_bytes: null }));
 	const functions = names.map((name, lent) => ({ call: name, export: name, parameters: [{ of: 0, lent, is_changed: false }], result: 1 }));
 	functions.push({
 		call: "pair",
@@ -428,6 +437,138 @@ function assert(ok, message) {
 
 function assertEqual(actual, expected, message) {
 	assert(actual.length === expected.length && actual.every((value, index) => value === expected[index]), message);
+}
+
+// Call the generated exports directly. Observe GC storage independently via scalar loads.
+function byteBounds(own, description) {
+	const m = description.memories.find((it) => it.load_bytes && it.store_bytes);
+	const [block] = own[m.new](4);
+	const size = own.memory.buffer.byteLength;
+	const at = size - 4;
+	const linear = new Uint8Array(own.memory.buffer, at, 4);
+	const gc = () => Array.from({ length: 4 }, (_, i) => own[m.load](block, 0, i));
+	linear.set([1, 2, 3, 4]);
+	own[m.store_bytes](block, 1, at + 1, 3);
+	assertEqual(gc(), [0, 2, 3, 4], "store at both ends");
+	linear.fill(5);
+	own[m.load_bytes](block, 2, at + 2, 2);
+	assertEqual(linear, [5, 5, 3, 4], "load at both ends");
+	linear.fill(0xcc);
+	for (const copy of [own[m.load_bytes], own[m.store_bytes]]) {
+		copy(null, -1, -1, 0);
+		for (const args of [
+			[block, 0, at, -1], [block, -1, at, 1], [block, 3, at, 2],
+			[block, 0x7fff_ffff, at, 2], [null, 0, at, 1],
+			[block, 0, size - 1, 2], [block, 0, 0xffff_ffff, 2],
+		]) {
+			try {
+				copy(...args);
+				throw new Error("accepted invalid range " + args.slice(1));
+			} catch (error) {
+				if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+			}
+			assertEqual(gc(), [0, 2, 3, 4], "failed store changed GC memory");
+			assert(linear.every((it) => it === 0xcc), "failed load changed linear memory");
+		}
+	}
+}
+
+function byteCopies(api, description) {
+	const { Vec_u8, Vec_String, String: text } = api.types;
+	const { StreamSlab } = api.slab;
+	const some = (option) => {
+		const { tag, fields } = api.split(option);
+		assert(tag === "Some", "missing slab piece");
+		return fields[0];
+	};
+	const strings = Vec_String.make([text.make("démo")]);
+	refuses(() => api.copyBytes(strings), "no list of bytes");
+	const items = api.copyOut(strings);
+	assert(Array.isArray(items) && text.split(items[0]) === "démo", "non-byte list");
+	for (const length of [0, 1, 15, 16, 1200, 65537]) {
+		const expected = Uint8Array.from({ length }, (_, i) => i * 71 + 9);
+		const source = expected.slice();
+		const vector = Vec_u8.make(source);
+		source.fill(0);
+		const result = api.copyOut(vector);
+		assert(result instanceof Uint8Array, "byte list");
+		refuses(() => api.copyOut(vector), "moved handle");
+		const store = StreamSlab.new(length + 2, 1);
+		// Keep a published prefix, forcing both tail and get to use a nonzero offset.
+		api.copyInto(some(StreamSlab.tail(store, 1)), [42]);
+		const prefix = some(StreamSlab.publish(store, 1));
+		const tail = some(StreamSlab.tail(store, length + 1));
+		api.copyInto(tail, new Uint8Array(length + 1).fill(0xff));
+		api.copyInto(tail, expected);
+		refusesRange(() => api.copyInto(tail, new Uint8Array(length + 2)), "too many bytes");
+		for (const bad of [-1, 256, 1.5]) {
+			refusesRange(() => Vec_u8.make([3, bad]), "out of range");
+			refusesRange(() => api.copyInto(tail, [3, bad]), "out of range");
+		}
+		const piece = some(StreamSlab.publish(store, length + 1));
+		const bytes = api.copyOut(some(StreamSlab.get(store, piece)));
+		assert(bytes instanceof Uint8Array && bytes[length] === 0xff, "short write touched suffix");
+		assertEqual(bytes.subarray(0, length), expected, "slab contents");
+		assertEqual(api.copyBytes(some(StreamSlab.get(store, prefix))), [42], "overwrote prefix");
+		assertEqual(result, expected, "vector contents after reusing staging");
+	}
+
+	const store = StreamSlab.new(4, 1);
+	const tail = some(StreamSlab.tail(store, 4));
+	let piece;
+	function* expire() {
+		yield 9;
+		piece = some(StreamSlab.publish(store, 4));
+	}
+	refuses(() => api.copyInto(tail, expire()), "expired borrow");
+	assertEqual(api.copyOut(some(StreamSlab.get(store, piece))), [0, 0, 0, 0], "expired write");
+
+	const reserved = api.reserve(16);
+	reserved.bytes.fill(0x11);
+	const temporary = api.copy(Uint8Array.of(3, 4));
+	const base = reserved.at;
+	const atEnd = () => api.region(reserved.bytes.buffer.byteLength - base - 16, 16);
+	const string = description.bindings.types.String.make[1];
+	const invalid = atEnd();
+	const before = invalid.bytes;
+	refuses(() => api.copyIn(string, [0xc0, 0x80]));
+	assert(before.byteLength === 16, "invalid UTF-8 grew memory");
+	for (const into of [false, true]) {
+		for (const grow of [true, false]) {
+			const region = grow ? atEnd() : invalid;
+			const source = region.bytes;
+			source.fill(0x22);
+			const token = into ? some(StreamSlab.tail(StreamSlab.new(16, 1), 16)) : Vec_u8.make(source);
+			if (into) api.copyInto(token, source);
+			assert(source.byteLength === (grow ? 0 : 16), "unexpected input detachment");
+			assert(region.bytes.every((it) => it === 0x22), "source overwritten");
+			region.bytes.fill(0);
+			const out = api.copyOut(token);
+			assert(out.buffer !== region.bytes.buffer && out.length === 16 && out.every((it) => it === 0x22), "aliased byte copy");
+			assertEqual(temporary.bytes, [3, 4], "temporary region overwritten");
+			assert(reserved.bytes.every((it) => it === 0x11), "reserved region overwritten");
+		}
+	}
+	const owned = text.make("λ");
+	const last = atEnd().bytes;
+	assert(text.split(owned) === "λ" && last.byteLength === 0, "decode across growth");
+	api.end();
+	refuses(() => temporary.bytes, "expired region");
+}
+
+// Bulk metadata on a non-byte list must not change its handle-based API.
+async function byteNewtype(wasm, json, description, instantiate) {
+	const altered = JSON.parse(json);
+	const vector = altered.bindings.types.Vec_String.make[1];
+	const memory = altered.types[vector].vec.memory;
+	const bytes = altered.memories.find((it) => it.load_bytes);
+	altered.memories[memory].load_bytes = bytes.load_bytes;
+	const api = await instantiate(wasm, JSON.stringify(altered));
+	const text = api.types.String.make("démo");
+	const list = api.types.Vec_String.make([text]);
+	const items = api.copyOut(list);
+	assert(Array.isArray(items), "one-field byte newtype stayed a list");
+	assert(api.types.String.split(items[0]) === "démo", "one-field byte newtype stayed a handle");
 }
 
 function refuses(run, why) {
@@ -533,6 +674,35 @@ function shared(api, description) {
 	assert(api.types.Vec_String.split(strings).length === 0, "refusal left the list intact");
 	const validate = description.functions.find((it) => it.call === "Claims::validate");
 	assert(api.split(api.call(validate.export, arg)).tag === "Ok", "authorization of moved paths");
+}
+
+function poolChecks(api, RegionPool) {
+	refusesRange(() => new RegionPool(api, 0), "invalid region pool");
+	refusesRange(() => new RegionPool(api, 1, 1.5), "invalid region pool");
+	const pool = new RegionPool(api, 3, 2);
+	const first = pool.acquire();
+	const second = pool.acquire();
+	refusesRange(() => pool.acquire(), "exhausted");
+	const view = first.bytes;
+	view.set([1, 2, 3]);
+	second.bytes.set([4, 5, 6]);
+	pool.release(first);
+	refuses(() => pool.release(first), "not checked out");
+	assert(pool.acquire() === first && first.bytes === view, "pool did not reuse region and view");
+	const buffer = view.buffer;
+	Object.defineProperty(view, "buffer", { get() { throw new Error("read caller's buffer property"); } });
+	const other = api.reserve(buffer.byteLength + 1);
+	refuses(() => pool.release(other), "not checked out");
+	api.end();
+	assert(first.bytes.buffer !== buffer && first.bytes === first.bytes, "pool retained a stale view");
+	assert(hexOf(first.bytes) === "010203" && hexOf(second.bytes) === "040506", "growth changed pooled bytes");
+	if (typeof EncodedVideoChunk === "function") {
+		const chunk = new EncodedVideoChunk({ type: "key", timestamp: 0, data: first.bytes });
+		chunk.copyTo(second.bytes);
+		assert(hexOf(second.bytes) === "010203", "WebCodecs region copy");
+	}
+	pool.release(second);
+	pool.release(first);
 }
 
 function nanChecks(api, { functions, types }) {

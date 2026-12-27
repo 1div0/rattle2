@@ -22,6 +22,7 @@ fn every_list_layout_has_its_own_binding() {
     let types = [Type::Integer(8, false), list(), list(), list()];
     let (out, bindings) = generate(&names, &types, []).unwrap();
     let tree = serde_json::to_value(bindings).unwrap();
+    assert!(out.contains("copyOut(value: Owned): Field[] | Uint8Array;"));
     for (index, name) in [(1, "Vec_u8"), (2, "Vec_u8_2"), (3, "Vec_u8_3")] {
         assert_eq!(
             tree["types"][name]["make"],
@@ -29,7 +30,7 @@ fn every_list_layout_has_its_own_binding() {
         );
         assert!(out.contains(&format!("readonly {name}:")));
         assert!(out.contains(&format!("\"make\"(values: Iterable<number>): {name};")));
-        assert!(out.contains(&format!("\"split\"(value: {name}): U53[];")));
+        assert!(out.contains(&format!("\"split\"(value: {name}): Uint8Array;")));
     }
 }
 
@@ -76,6 +77,7 @@ fn qualified_names_survive_a_different_export_order() {
         let (out, _) = generate(&names, &types, []).unwrap();
         assert!(out.contains("\"make\"(values: Iterable<number>): Vec_u8;"));
         assert!(out.contains("\"make\"(values: Iterable<bigint>): Vec_u64;"));
+        assert!(out.contains("\"split\"(value: Vec_u64): U64[];"));
         assert!(!out.contains("readonly Vec:"));
     }
 }

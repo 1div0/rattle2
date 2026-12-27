@@ -411,6 +411,15 @@ impl<'t, 'p> Emitter<'t, 'p> {
         true
     }
 
+    // split_first_chunk and friends view &[T] as &[[T; N]]. Both
+    // point into the same flat storage, so neither fixes the heap.
+    fn numeric_element(&self, mut ty: Id) -> bool {
+        while let Type::Array(inner, _) = self.types.get(ty) {
+            ty = *inner;
+        }
+        Leaf::of(self.types.get(ty)).is_some()
+    }
+
     /// Whether a type has a slice of numbers, which can be in either memory.
     fn may_be_lent(&mut self, ty: Id) -> bool {
         let mut open = vec![ty];
@@ -420,7 +429,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     let is_slice =
                         path == "core::slice::RefSlice" || path == "core::slice::MutSlice";
                     let first = arguments.first();
-                    if is_slice && first.is_some_and(|it| Leaf::of(self.types.get(*it)).is_some()) {
+                    if is_slice && first.is_some_and(|it| self.numeric_element(*it)) {
                         return true;
                     }
                     let fields = self.types.variants(&path, &arguments);
@@ -490,7 +499,7 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 if path == "core::slice::RefSlice" || path == "core::slice::MutSlice" =>
             {
                 let (held, _) = form.holds[0].ok_or("a slice holds nothing")?;
-                vec![Leaf::of(self.types.get(held)).is_some()]
+                vec![self.numeric_element(held)]
             }
             Type::Array(it, _) | Type::MaybeUninit(it) => self.lent(it)?,
             _ => {
@@ -909,7 +918,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 }
             };
             let var = self.pointer(can_change)?;
-            if self.host_memory {
+            // An empty static (e.g. the &[] left by Decoder::rest) has no bytes
+            // the host could overwrite. Its dangling pointer fits either heap.
+            if self.host_memory && self.form(ty)?.shape.is_some() {
                 self.is_on(var, Unit::Collected)?;
             }
             self.leads_to(var, ty, &vars)?;
