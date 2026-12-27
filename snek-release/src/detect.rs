@@ -166,7 +166,7 @@ impl Repo<'_> {
             .stderr(Stdio::piped())
             .spawn()
             .context("running git cat-file")?;
-        let mut stdin = child.stdin.take().expect("stdin is piped");
+        let mut stdin = child.stdin.take().context("stdin is piped")?;
         // Written alongside the read, so neither side fills a pipe the other waits on.
         let writer = std::thread::spawn(move || stdin.write_all(&input));
         let output = child.wait_with_output().context("running git cat-file")?;
@@ -177,7 +177,7 @@ impl Repo<'_> {
         );
         writer
             .join()
-            .expect("the git cat-file writer panicked")
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             .context("writing to git cat-file")?;
         let mut rest = output.stdout.as_slice();
         let mut found = Vec::with_capacity(objects.len());
@@ -362,10 +362,10 @@ impl Repo<'_> {
                     })
                 })
                 .collect();
-            let untracked = untracked.join().expect("a git thread panicked")?;
+            let untracked = crate::join(untracked)?;
             let since = since
                 .into_iter()
-                .map(|h| h.join().expect("a git thread panicked"))
+                .map(crate::join)
                 .collect::<Result<BTreeMap<_, _>>>()?;
             anyhow::Ok((untracked, since))
         })?;
@@ -1413,7 +1413,7 @@ pub fn relative(root: &Path, path: &Path) -> Result<String> {
 }
 
 /// Whether a packaged path, relative to its crate, is code: not docs, tests, benches,
-/// examples, a lockfile, or a release record.
+/// examples, or a lockfile.
 pub fn code(path: &str) -> bool {
     let first = path.split('/').next().unwrap_or_default();
     let base = path.rsplit('/').next().unwrap_or_default();
@@ -1421,8 +1421,7 @@ pub fn code(path: &str) -> bool {
         .iter()
         .any(|p| base.starts_with(p))
         || base.ends_with(".md");
-    !doc && !matches!(first, "tests" | "benches" | "examples" | ".rust2-release")
-        && base != "Cargo.lock"
+    !doc && !matches!(first, "tests" | "benches" | "examples") && base != "Cargo.lock"
 }
 
 /// A conventional-commit breaking marker: `type!:`, `type(scope)!:`, or a `BREAKING CHANGE:` footer.

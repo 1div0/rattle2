@@ -40,7 +40,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Only for `snek ffi`.
 snek-ffi = { workspace = true, optional = true }
-snek-release = { path = "../snek-release", optional = true }
+# Only for `snek release`.
+snek-release = { workspace = true, optional = true }
 # Only for the names that Git gives the files of other repositories.
 sha1 = { workspace = true }
 sha2 = { workspace = true }

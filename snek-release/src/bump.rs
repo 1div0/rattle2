@@ -1,4 +1,4 @@
-//! `rust2-release bump`: apply the plan to the manifests and `Cargo.lock`, run the `post-bump`
+//! `snek release bump`: apply the plan to the manifests and `Cargo.lock`, run the `post-bump`
 //! hook, and package every crate to publish, leaving the tree for inspection if any step fails.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,19 +10,26 @@ use semver::{Op, Version, VersionReq};
 use sha2::Digest;
 use toml_edit::{DocumentMut, Item, TableLike, Value};
 
+use crate::api::Checks;
 use crate::git;
 use crate::index::{self, Entry, Index};
-use crate::plan::{self, CratePlan, Plan, ReleaseUnit};
+use crate::plan::{self, CratePlan, Plan};
+use crate::scope::Scope;
 use crate::workspace::{PathDependency, Workspace};
 
 /// Each bumped crate's `(current, next)` version.
 type Bumps = BTreeMap<String, (Version, Version)>;
 
 /// Bump the workspace at `manifest`, or just the ready unit named by `unit`.
-pub fn bump(manifest: Option<&Path>, index: &Index, unit: Option<&str>) -> Result<Plan> {
+pub fn bump(
+    manifest: Option<&Path>,
+    index: &Index,
+    unit: Option<&str>,
+    checks: Checks,
+) -> Result<Plan> {
     let workspace = Workspace::load(manifest)?;
     let root = validate(&workspace)?;
-    let mut plan = plan::plan_workspace(&workspace, index, None)?;
+    let mut plan = plan::plan_workspace(&workspace, index, None, &Scope::Workspace, checks)?;
     if let Some(slug) = unit {
         let selected = unit_index(&plan, slug)?;
         let selected = plan.units.swap_remove(selected);
@@ -45,24 +52,11 @@ pub fn bump(manifest: Option<&Path>, index: &Index, unit: Option<&str>) -> Resul
             .map(|c| format!("{}@{}", c.name, c.next))
             .collect();
         eprintln!(
-            "After committing, pass these explicit members to `rust2-release publish` for the same workspace and registry: {}",
+            "After committing, publish these, dependencies first: {}",
             batch.join(" ")
         );
     }
     Ok(plan)
-}
-
-/// Apply and package one ready unit in a clean checkout of the tree that `plan` planned.
-pub fn apply_unit<'a>(
-    workspace: &Workspace,
-    index: &Index,
-    plan: &'a Plan,
-    slug: &str,
-) -> Result<&'a ReleaseUnit> {
-    validate(workspace)?;
-    let unit = &plan.units[unit_index(plan, slug)?];
-    apply_plan(workspace, index, &unit.crates, &plan.entries)?;
-    Ok(unit)
 }
 
 fn unit_index(plan: &Plan, slug: &str) -> Result<usize> {
@@ -122,28 +116,13 @@ fn package(
     published: &BTreeMap<String, Vec<Entry>>,
 ) -> Result<()> {
     // Concurrent runs sharing a target directory would wipe each other's stage and config.
-    let path = workspace.target_dir.join("rust2-release/bump.lock");
-    std::fs::create_dir_all(path.parent().expect("the lock has a directory"))
-        .with_context(|| format!("creating {}", path.display()))?;
-    let lock =
-        std::fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => {
-            eprintln!("waiting for another bump to release {}", path.display());
-            lock.lock()
-                .with_context(|| format!("locking {}", path.display()))?;
-        }
-        Err(std::fs::TryLockError::Error(e)) => {
-            return Err(e).with_context(|| format!("locking {}", path.display()));
-        }
-    }
+    let _lock = workspace.lock("bump")?;
 
     // Under the directory every unpacked crate verifies in, beside the staged crates, so a build
     // script's Cargo, run from either crate, reads it too; the outer Cargo reads it through
     // `--config`.
     let packaged = workspace.target_dir.join("package");
-    let staged = packaged.join("rust2-release-staged");
+    let staged = packaged.join("snek-release-staged");
     match std::fs::remove_dir_all(&staged) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -158,7 +137,7 @@ fn package(
     let ships = |name: &str| release.iter().any(|r| r == name);
     let best =
         |dep: &PathDependency| index::matching(&published[&dep.package], &dep.req, &dep.features);
-    let order = crate::grouping::order(&edited, ships, |dep| best(dep).is_some())?;
+    let order = crate::order::order(&edited, ships, |dep| best(dep).is_some())?;
     let mut packaged_first = BTreeSet::new();
     let mut roots = BTreeMap::<_, BTreeSet<_>>::new();
     for krate in order.iter().filter(|c| ships(&c.name)) {
@@ -178,7 +157,7 @@ fn package(
             {
                 let name = published
                     .get_key_value(&dep.package)
-                    .expect("a workspace index entry")
+                    .context("a workspace index entry")?
                     .0;
                 roots
                     .entry((name.as_str(), &entry.vers))
@@ -198,7 +177,7 @@ fn package(
         let entry = published[name]
             .iter()
             .find(|e| &e.vers == version)
-            .expect("a published version");
+            .context("a published version")?;
         for dep in entry
             .deps
             .iter()
@@ -229,7 +208,7 @@ fn package(
         let entry = published[name]
             .iter()
             .find(|e| &e.vers == version)
-            .expect("a published version");
+            .context("a published version")?;
         stage(
             &staged,
             name,
@@ -255,8 +234,8 @@ fn package(
         // Packaged for the registry it publishes to, as `publish` names it, which Cargo needs
         // named even for crates.io once the stage replaces it.
         match publish_url(index) {
-            Some(url) => cargo.args(["--registry", "rust2-release"]).env(
-                "CARGO_REGISTRIES_RUST2_RELEASE_INDEX",
+            Some(url) => cargo.args(["--registry", "snek-release"]).env(
+                "CARGO_REGISTRIES_SNEK_RELEASE_INDEX",
                 format!("sparse+{url}"),
             ),
             None => cargo.args(["--registry", "crates-io"]),
@@ -294,7 +273,7 @@ fn resolve_fallbacks(
 
     let scratch = tempfile::tempdir_in(&workspace.target_dir)?;
     let mut manifest = String::from(
-        "[workspace]\nresolver = \"3\"\n\n[package]\nname = \"rust2-release-fallbacks\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n",
+        "[workspace]\nresolver = \"3\"\n\n[package]\nname = \"snek-release-fallbacks\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n",
     );
     let path = |name, version| {
         Value::from(
@@ -311,20 +290,18 @@ fn resolve_fallbacks(
         writeln!(
             manifest,
             "fallback{i} = {{ package = {package}, path = {path}, features = {features} }}"
-        )
-        .unwrap();
+        )?;
     }
     let registry = publish_url(index).map(|url| Value::from(format!("sparse+{url}")).to_string());
     for registry in std::iter::once("crates-io").chain(registry.as_deref()) {
-        writeln!(manifest, "\n[patch.{registry}]").unwrap();
+        writeln!(manifest, "\n[patch.{registry}]")?;
         for (i, &(name, version)) in versions.iter().enumerate() {
             let package = Value::from(name);
             let path = path(name, version);
             writeln!(
                 manifest,
                 "staged{i} = {{ package = {package}, path = {path} }}"
-            )
-            .unwrap();
+            )?;
         }
     }
     let manifest_path = scratch.path().join("Cargo.toml");
@@ -452,7 +429,7 @@ struct Config {
 
 impl Config {
     /// Marks the file as `bump`'s, so one a killed run left is replaced and any other refused.
-    const MARKER: &str = "# Written by rust2-release bump, and removed when it finishes.\n";
+    const MARKER: &str = "# Written by snek release bump, and removed when it finishes.\n";
 
     /// Write it to `path`, also replacing the registry at `publish`, if any, that `bump` packages for.
     fn write(path: &Path, staged: &Path, publish: Option<&str>) -> Result<Self> {
@@ -466,17 +443,17 @@ impl Config {
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         }
         let mut text = format!(
-            "{}[source.crates-io]\nreplace-with = \"rust2-release-staged\"\n\n[source.rust2-release-staged]\ndirectory = {}\n",
+            "{}[source.crates-io]\nreplace-with = \"snek-release-staged\"\n\n[source.snek-release-staged]\ndirectory = {}\n",
             Self::MARKER,
             toml_edit::Value::from(staged.to_string_lossy().as_ref())
         );
         if let Some(url) = publish {
             text.push_str(&format!(
-				"\n[source.rust2-release-registry]\nregistry = {}\nreplace-with = \"rust2-release-staged\"\n",
+				"\n[source.snek-release-registry]\nregistry = {}\nreplace-with = \"snek-release-staged\"\n",
 				toml_edit::Value::from(format!("sparse+{url}"))
 			));
         }
-        let dir = path.parent().expect("a config file has a directory");
+        let dir = path.parent().context("a config file has a directory")?;
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
         Ok(Config {
@@ -537,7 +514,7 @@ fn edit_manifests(workspace: &Workspace, bumps: &mut Bumps) -> Result<bool> {
     let mut inheritors = Vec::new();
     for krate in &workspace.crates {
         let path = krate.dir.join("Cargo.toml");
-        let (_, doc) = docs.get_mut(&path).expect("every manifest is loaded");
+        let (_, doc) = docs.get_mut(&path).context("every manifest is loaded")?;
         let version = &mut doc["package"]["version"];
         let next = bumps.get(&krate.name).map(|(_, next)| next.clone());
         if version.is_none() {
@@ -573,7 +550,7 @@ fn edit_manifests(workspace: &Workspace, bumps: &mut Bumps) -> Result<bool> {
             );
         }
         if *next != krate.version {
-            let (_, doc) = docs.get_mut(&root).expect("the root manifest is loaded");
+            let (_, doc) = docs.get_mut(&root).context("the root manifest is loaded")?;
             let version = &mut doc["workspace"]["package"]["version"];
             ensure!(
                 version.is_str(),
@@ -587,7 +564,7 @@ fn edit_manifests(workspace: &Workspace, bumps: &mut Bumps) -> Result<bool> {
     }
 
     for (path, (_, doc)) in &mut docs {
-        let dir = path.parent().expect("a manifest has a directory");
+        let dir = path.parent().context("a manifest has a directory")?;
         let context = || format!("editing {}", path.display());
         if let Some(deps) = doc
             .get_mut("workspace")
@@ -681,10 +658,11 @@ pub fn raise(req: &VersionReq, text: &str, next: &Version) -> String {
 
 /// Replace a string value, keeping its surrounding whitespace and comments.
 fn set_str(item: &mut Item, text: &str) {
-    let value = item.as_value_mut().expect("a string item is a value");
-    let decor = value.decor().clone();
-    *value = Value::from(text);
-    *value.decor_mut() = decor;
+    if let Some(value) = item.as_value_mut() {
+        let decor = value.decor().clone();
+        *value = Value::from(text);
+        *value.decor_mut() = decor;
+    }
 }
 
 /// Refresh `Cargo.lock` for the bumped members with `cargo update --workspace`, which writes it in

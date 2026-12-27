@@ -16,18 +16,6 @@ use std::time::{Duration, SystemTime};
 /// The end of the names that an older snek gave the MIR, which this one has no use for.
 const OLD_MIR: &str = ".mir";
 
-fn tree_size(path: &Path) -> Result<u64> {
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir() {
-        return Ok(meta.len());
-    }
-    let mut size: u64 = 0;
-    for entry in fs::read_dir(path)? {
-        size = size.saturating_add(tree_size(&entry?.path())?);
-    }
-    Ok(size)
-}
-
 #[cfg(test)]
 mod test;
 
@@ -88,47 +76,14 @@ struct Gone {
 pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Collected> {
     let runs = root.join("runs");
     if !runs.exists() {
-        // Release artifacts are independent of proof runs and must still obey cache limits.
-        let mut freed = 0_u64;
-        let mut copies = 0_usize;
-        let mut entries = Vec::new();
-        for folder in [
-            root.join("release/rustdoc"),
-            root.join("release/crates"),
-            root.join("release/baseline-target"),
-        ] {
-            if !folder.is_dir() || folder.is_symlink() {
-                continue;
-            }
-            for entry in fs::read_dir(&folder)? {
-                let entry = entry?;
-                let meta = entry.metadata()?;
-                let size = tree_size(&entry.path())?;
-                entries.push((entry.path(), meta.modified()?, size));
-            }
-        }
-        entries.sort_by_key(|(_, at, _)| *at);
-        let mut kept: u64 = entries.iter().map(|(_, _, size)| *size).sum();
-        for (path, at, size) in entries {
-            if is_old(at, limits, now) || kept > limits.size {
-                kept = kept.saturating_sub(size);
-                copies = copies.saturating_add(1);
-                freed = freed.saturating_add(size);
-                if !is_dry {
-                    if path.is_dir() {
-                        fs::remove_dir_all(path)?;
-                    } else {
-                        fs::remove_file(path)?;
-                    }
-                }
-            }
-        }
+        // No run opened it yet, but `snek release` may have.
+        let released = releases(root, limits, now, is_dry)?;
         return Ok(Collected {
             entries: 0,
             objects: 0,
-            copies,
-            freed,
-            left: kept,
+            copies: released.files,
+            freed: released.freed,
+            left: released.left,
         });
     }
     // No run pins anything until this is over, so the pins stay as they are.
@@ -213,40 +168,6 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             }
         }
     }
-    // Release planning keeps rustdoc JSON and downloaded crate archives outside the step store.
-    let mut release_files = Vec::new();
-    for folder in [
-        root.join("release/rustdoc"),
-        root.join("release/crates"),
-        root.join("release/baseline-target"),
-    ] {
-        if !folder.is_dir() || folder.is_symlink() {
-            continue;
-        }
-        for entry in fs::read_dir(&folder)? {
-            let entry = entry?;
-            let meta = entry.metadata()?;
-            release_files.push((entry.path(), meta.modified()?, tree_size(&entry.path())?));
-        }
-    }
-    release_files.sort_by_key(|(_, at, _)| *at);
-    let mut release_left: u64 = release_files.iter().map(|(_, _, size)| *size).sum();
-    let mut release_count = 0_usize;
-    let mut release_freed = 0_u64;
-    for (path, at, size) in release_files {
-        if is_old(at, limits, now) || release_left > limits.size {
-            release_left = release_left.saturating_sub(size);
-            release_count = release_count.saturating_add(1);
-            release_freed = release_freed.saturating_add(size);
-            if !is_dry {
-                if path.is_dir() {
-                    fs::remove_dir_all(path)?;
-                } else {
-                    fs::remove_file(path)?;
-                }
-            }
-        }
-    }
     // Hosted LLVM keeps one executable per content key outside the step/object store. Remove
     // complete old entries, while leaving a live build's temporary directory alone.
     let hosted = root.join("hosted");
@@ -263,10 +184,10 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             }
         }
     }
-    drop(discard);
-    collected.copies = collected.copies.saturating_add(release_count);
-    collected.freed = collected.freed.saturating_add(release_freed);
-    collected.left = collected.left.saturating_add(release_left);
+    let released = releases(root, limits, now, is_dry)?;
+    collected.copies = collected.copies.saturating_add(released.files);
+    collected.freed = collected.freed.saturating_add(released.freed);
+    collected.left = collected.left.saturating_add(released.left);
     if is_dry {
         return Ok(collected);
     }
@@ -314,6 +235,58 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         }
     }
     Ok(collected)
+}
+
+/// What `snek release` keeps: the documented APIs of published crates, and their archives.
+const RELEASES: [&str; 2] = ["release/rustdoc", "release/crates"];
+
+/// What a collection of those did.
+struct Released {
+    files: usize,
+    freed: u64,
+    left: u64,
+}
+
+/// Deletes the old ones of those, and what was written longest ago while they are over the size by themselves. No proof uses
+/// one, and a plan that misses one fetches or documents it again.
+fn releases(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Released> {
+    let mut held = Vec::new();
+    for folder in RELEASES.map(|it| root.join(it)) {
+        if !folder.is_dir() || folder.is_symlink() {
+            continue;
+        }
+        for file in fs::read_dir(&folder)? {
+            let file = file?;
+            // A plan that ends in the meantime renames what it was writing.
+            let meta = match file.metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                found => found?,
+            };
+            held.push((meta.modified()?, file.path(), meta.len()));
+        }
+    }
+    held.sort();
+    let sizes = held.iter().map(|(_, _, size)| *size);
+    let mut done = Released {
+        files: 0,
+        freed: 0,
+        left: sizes.fold(0, u64::saturating_add),
+    };
+    for (at, path, size) in held {
+        if !is_old(at, limits, now) && done.left <= limits.size {
+            continue;
+        }
+        if !is_dry {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                removed => removed?,
+            }
+        }
+        done.files = done.files.saturating_add(1);
+        done.freed = done.freed.saturating_add(size);
+        done.left = done.left.saturating_sub(size);
+    }
+    Ok(done)
 }
 
 /// All that live runs pin.

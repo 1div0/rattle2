@@ -75,10 +75,7 @@ pub fn load(
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("an unpacking thread panicked"))
-            .collect()
+        handles.into_iter().map(crate::join).collect()
     });
     let mut members = Vec::new();
     let mut files = BTreeMap::new();
@@ -114,7 +111,7 @@ pub fn load(
             .iter()
             .find(|(name, _)| *name == krate.name)
             .map(|(_, entry)| entry.cksum.clone())
-            .expect("every baseline was published");
+            .context("every baseline was published")?;
         baselines.insert(
             krate.name.clone(),
             Baseline {
@@ -142,6 +139,7 @@ pub fn fetch(index: &Index, cache: &Path, name: &str, entry: &Entry) -> Result<V
     if let Ok(bytes) = std::fs::read(&path)
         && index::verify(&bytes, &entry.cksum).is_ok()
     {
+        workspace::used(&path)?;
         return Ok(bytes);
     }
     let bytes = index.download(name, entry)?;
@@ -187,7 +185,7 @@ pub fn unpack(bytes: &[u8], prefix: &str, dest: &Path) -> Result<BTreeSet<String
                 let mut contents = Vec::new();
                 entry.read_to_end(&mut contents)?;
                 let target = dest.join(&inner);
-                std::fs::create_dir_all(target.parent().expect("a file has a directory"))?;
+                std::fs::create_dir_all(target.parent().context("a file has a directory")?)?;
                 std::fs::write(&target, contents)?;
                 // A build script may run a script it ships directly.
                 #[cfg(unix)]

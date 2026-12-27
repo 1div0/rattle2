@@ -143,9 +143,9 @@ pub struct Config {
     /// `plan` enforces by default.
     #[serde(default)]
     pub policy: BTreeMap<String, Ceiling>,
-    /// FFI-specific release settings, reserved for the publisher.
-    #[serde(default)]
-    pub ffi: Option<toml::Value>,
+    /// What `snek ffi publish` will read. Nothing here does.
+    #[serde(default, rename = "ffi")]
+    _ffi: Option<toml::Table>,
 }
 
 /// The highest level a crate may release at, in a policy or `plan --max`.
@@ -186,6 +186,16 @@ impl std::str::FromStr for Ceiling {
     }
 }
 
+/// Say that a plan used this file of the cache, as `snek cache prune` deletes what was used longest ago first.
+pub fn used(path: &Path) -> Result<()> {
+    std::fs::File::options()
+        .append(true)
+        .open(path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+        .with_context(|| format!("touching {}", path.display()))
+}
+
+/// The release folder of the cache that all checkouts share, which `snek cache prune` bounds.
 pub fn release_cache() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .filter(|p| !p.is_empty())
@@ -272,7 +282,7 @@ fn crates(packages: Vec<Package>) -> Vec<Crate> {
             let dir = p
                 .manifest_path
                 .parent()
-                .expect("a manifest has a directory")
+                .unwrap_or(&p.manifest_path)
                 .to_path_buf();
             let artifact = p
                 .targets
@@ -348,6 +358,67 @@ struct MetaDep {
     path: Option<PathBuf>,
 }
 
+/// The `[release]` of the root `snek.toml` of the repository that holds the workspace at `root`, or the default without one.
+fn config(root: &Path, crates: &[Crate]) -> Result<Config> {
+    let mut found: Option<(PathBuf, toml::Table)> = None;
+    for folder in root.ancestors() {
+        let path = folder.join("snek.toml");
+        // A crate's own has neither key.
+        if let Some(table) = manifest(&path)?
+            && (table.contains_key("repository") || table.contains_key("release"))
+        {
+            if let Some((below, _)) = &found {
+                bail!("{}", misplaced(below, &path));
+            }
+            let is_named = table.contains_key("repository");
+            found = Some((path, table));
+            if is_named {
+                break;
+            }
+        }
+        // Another repository may hold this one.
+        if folder.join(".git").exists() {
+            break;
+        }
+    }
+    let file = found
+        .as_ref()
+        .map_or_else(|| root.join("snek.toml"), |(path, _)| path.clone());
+    for path in crates.iter().map(|c| c.dir.join("snek.toml")) {
+        if path != file && manifest(&path)?.is_some_and(|it| it.contains_key("release")) {
+            bail!("{}", misplaced(&path, &file));
+        }
+    }
+    let release = found.and_then(|(_, mut table)| table.remove("release"));
+    release.map_or_else(
+        || Ok(Config::default()),
+        |it| {
+            Config::deserialize(it)
+                .with_context(|| format!("invalid [release] in {}", file.display()))
+        },
+    )
+}
+
+fn misplaced(path: &Path, root: &Path) -> String {
+    format!(
+        "{} has a [release], which only the repository's root {} may have",
+        path.display(),
+        root.display()
+    )
+}
+
+/// The `snek.toml` at `path`, if there is one.
+fn manifest(path: &Path) -> Result<Option<toml::Table>> {
+    let text = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        text => text.with_context(|| format!("reading {}", path.display()))?,
+    };
+    let table = text.parse();
+    Ok(Some(
+        table.with_context(|| format!("parsing {}", path.display()))?,
+    ))
+}
+
 impl Workspace {
     /// Read the workspace at `manifest`, or the one around the current directory.
     pub fn load(manifest: Option<&Path>) -> Result<Self> {
@@ -380,26 +451,7 @@ impl Workspace {
                 == Some(true);
         }
         let root = canonicalize(root)?;
-        let path = root
-            .ancestors()
-            .map(|folder| folder.join("snek.toml"))
-            .find(|path| path.is_file())
-            .unwrap_or_else(|| root.join("snek.toml"));
-        let config = if path.is_file() {
-            let table: toml::Table = std::fs::read_to_string(&path)
-                .with_context(|| format!("reading {}", path.display()))?
-                .parse()
-                .with_context(|| format!("parsing {}", path.display()))?;
-            table
-                .get("release")
-                .map(|value| {
-                    Config::deserialize(value.clone()).context("invalid snek.toml [release]")
-                })
-                .transpose()?
-                .unwrap_or_default()
-        } else {
-            Config::default()
-        };
+        let config = config(&root, &crates)?;
         Self::new(root, target_dir, crates, meta, config)
     }
 
@@ -423,6 +475,28 @@ impl Workspace {
         };
         workspace.validate()?;
         Ok(workspace)
+    }
+
+    /// Wait until no other `what` uses this target directory, and keep others out until the file closes.
+    pub fn lock(&self, what: &str) -> Result<std::fs::File> {
+        let folder = self.target_dir.join("snek-release");
+        std::fs::create_dir_all(&folder)
+            .with_context(|| format!("creating {}", folder.display()))?;
+        let path = folder.join(format!("{what}.lock"));
+        let lock =
+            std::fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                eprintln!("waiting for another {what} to release {}", path.display());
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("locking {}", path.display()));
+            }
+        }
+        lock.lock()
+            .with_context(|| format!("locking {}", path.display()))?;
+        Ok(lock)
     }
 
     pub fn get(&self, name: &str) -> Option<&Crate> {
@@ -489,7 +563,8 @@ impl Workspace {
             if lines.len() > 1 {
                 let versions: Vec<String> = members
                     .iter()
-                    .map(|m| format!("{m} {}", self.get(m).unwrap().version))
+                    .filter_map(|m| self.get(m))
+                    .map(|c| format!("{} {}", c.name, c.version))
                     .collect();
                 bail!(
                     "snek.toml [release] group {group} must share one MAJOR.MINOR, but has {}",

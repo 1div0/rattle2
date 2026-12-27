@@ -83,6 +83,7 @@ sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 siphasher = "1"
 snek-ffi = { path = "snek-ffi" }
+snek-release = { path = "snek-release" }
 snek-ts = { path = "snek-ts" }
 stand-ins = { path = "stand-ins" }
 swole = "=0.2.0"

@@ -19,6 +19,17 @@ pub enum Level {
     Breaking,
 }
 
+impl std::fmt::Display for Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Level::None => "none",
+            Level::Fix => "fix",
+            Level::Additive => "additive",
+            Level::Breaking => "breaking",
+        })
+    }
+}
+
 /// One publishable crate as the solver sees it.
 #[derive(Clone, Debug)]
 pub struct Input {
@@ -122,6 +133,7 @@ fn tiny(inputs: &[Input], group: &str) -> bool {
 }
 
 /// The highest `MAJOR.MINOR` any member of `group` reaches in `next`.
+#[expect(clippy::expect_used, reason = "the group is one that an input names")]
 fn group_line(inputs: &[Input], next: &[Version], group: &str) -> (u64, u64) {
     inputs
         .iter()

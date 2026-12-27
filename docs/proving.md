@@ -267,6 +267,35 @@ We tried a [fork](https://github.com/kixel-ai/rattle/compare/main...perf) with t
 
 These are medians of 5 rounds with nothing proven yet, but one run for the standard library. After an edit of the last crate, it took 3 to 5% more. Most of the time goes to AnTT, which none of the 13 changes. So we dropped it, and trust one compiler instead of two. A faster `just prove` has to come from AnTT, or from giving it less to check.
 
-## Release planning
+## Releases of Cargo crates
 
-`snek release plan` and `snek release bump` classify workspace changes into fix, additive, and breaking semver phases using the root `snek.toml` `[release]` table. `--max` can tighten a policy ceiling, and `--no-check` skips configured policy while retaining an explicit maximum. Rustdoc and `cargo-semver-checks` results, packaging, and release planning are tested. Rattle proves only the MIR.
+`snek release` plans and bumps the versions of a Cargo workspace. Rattle proves only a crate's MIR. This planner, `cargo-semver-checks` and the packaging are **tested**, by [`snek-release`'s own suite](../snek-release/tests) against an index in a folder.
+
+```sh
+snek release plan                        # each crate's next version, why, and which can release together
+snek release plan --changed origin/main  # only what this branch can move, for a gate on a pull request
+snek release plan --package NAME         # the same for one crate
+snek release plan --candidate REV        # as merging REV would leave it
+snek release bump                        # edit the manifests and Cargo.lock, and package each crate against the others
+```
+
+A change is a `fix`, `additive` or `breaking`, by what `cargo-semver-checks`, rustdoc, the features and a `!` in a commit say. Cargo's rules turn that into a version: on `0.x` a break takes a minor and an addition a patch. `plan` exits with 1 if a crate is over its ceiling, and with 2 if it can't tell. `cargo-semver-checks` has to be on `PATH`, as it is in `nix develop`.
+
+All configuration is the `[release]` of the `snek.toml` at the repository's root, which then needs no `repository`. One in a crate's `snek.toml` is refused, and so is `[workspace.metadata.release]` in `Cargo.toml`.
+
+```toml
+[release]
+groups = { moq = ["moq-lite", "moq-net"] }  # crates that share one MAJOR.MINOR
+post-bump = ["just", "generate"]            # runs after `bump` edits the manifests
+check = ["just", "ffi-diff"]                # prints more findings, as JSON
+
+[release.policy]
+default = "additive"  # the ceiling of each crate that no other line names
+moq = "fix"           # of a group, or a crate
+```
+
+`--max LEVEL` only lowers a ceiling. To raise one, edit the file, or pass `--no-check`, which ignores the policy but no `--max`.
+
+`--changed REV` compares the working tree, or the merge of `--candidate`, with the merge base. It plans each crate with a file there, all that depend on one, and all that share a version line with those. A change of the root `Cargo.toml`, `Cargo.lock`, the toolchain or `snek.toml` is one of every crate. No other crate is looked up, downloaded, documented or checked, except that what a planned one depends on counts as it was last published. So an earlier break in a dependency shows only in a plan without the flag.
+
+What was published is kept in `~/.cache/snek/release`, which `snek cache prune` bounds by `--cache-days` and `--cache-gb`.

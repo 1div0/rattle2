@@ -348,14 +348,13 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
-    /// Plan and bump Rust workspace releases
+    /// Plan and bump the next release of a Cargo workspace
+    ///
+    /// The `[release]` of the snek.toml at the repository's root has its ceilings, groups and hooks. All of this is tested, and no
+    /// proof covers it.
     #[cfg(feature = "release")]
-    Release {
-        #[arg(value_name = "COMMAND")]
-        command: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
+    #[command(subcommand)]
+    Release(snek_release::Command),
     /// Tidy the cache that all checkouts of this host share
     #[command(subcommand)]
     Cache(cmd::cache::Cache),
@@ -1678,11 +1677,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Lookup(it) => lookup::run(&it),
         Task::Status { chosen, target } => cmd::status::run(chosen, target),
         #[cfg(feature = "release")]
-        Task::Release { command, args } => {
-            let mut release_args = vec![command];
-            release_args.extend(args);
-            snek_release::run(&release_args).map(|()| ExitCode::SUCCESS)
-        }
+        Task::Release(command) => command.run(snek_release::Checks::All),
         Task::Cache(command) => cmd::cache::run(command, limits),
         Task::Explain { chosen, target } => cmd::explain::run(chosen, target),
         Task::Fetch { crates } => cmd::fetch::run(crates),
@@ -1793,9 +1788,7 @@ fn scale() -> bool {
 
 fn main() -> ExitCode {
     #[cfg(feature = "release")]
-    if std::env::var_os(snek_release::CAP_LINTS).is_some() {
-        snek_release::cap_lints(std::env::var_os(snek_release::CAP_LINTS).unwrap_or_default());
-    }
+    snek_release::wrap_rustc();
     if std::env::args_os()
         .nth(1)
         .as_deref()

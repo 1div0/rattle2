@@ -61,11 +61,9 @@ pub struct Root {
     /// Where a crate's Rust is tested, unless its own file says.
     #[serde(default = "host_only")]
     pub targets: Vec<Runner>,
-    /// The repository on GitHub that owns these crates.
-    #[serde(default)]
-    pub repository: String,
-    /// Release planning and bumping policy, configured only at the repository root.
-    #[serde(default)]
+    /// The repository on GitHub that owns these crates. One with only crates of Cargo to release needs none.
+    pub repository: Option<String>,
+    /// How `snek release` plans and bumps the crates of Cargo, which reads it itself.
     pub release: Option<toml::Value>,
     /// Public HTTPS base for MIR, line maps and the pinned standard library.
     pub mir_url: Option<String>,
@@ -733,22 +731,20 @@ impl Oracle {
 
 impl Root {
     fn check(&self) -> Result<(), Error> {
-        if !self.repository.is_empty() {
-            check_word(&self.repository)?;
-        }
+        self.repository.as_deref().map_or(Ok(()), check_word)?;
         check_path("the root", &self.crates_dir)?;
         check_word(&self.crates_dir)?;
-        check_word(self.stdlib_repository())?;
+        self.stdlib_repository().map_or(Ok(()), check_word)?;
         check_word(&self.rattle.stdlib.release)?;
         check_commit(&self.rattle.commit)?;
         let pins = self.upstream.values().flat_map(|it| it.pins.values());
         pins.map(String::as_str).try_for_each(check_commit)
     }
 
-    /// The repository on GitHub whose release has the pinned standard library.
-    pub fn stdlib_repository(&self) -> &str {
+    /// The repository on GitHub whose release has the pinned standard library, if the file says.
+    pub fn stdlib_repository(&self) -> Option<&str> {
         let own = self.rattle.stdlib.repository.as_ref();
-        own.unwrap_or(&self.repository)
+        own.or(self.repository.as_ref()).map(String::as_str)
     }
 
     /// The commit of a pin such as `moq.wire`.

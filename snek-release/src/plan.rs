@@ -1,20 +1,20 @@
-//! `rust2-release plan`: every publishable crate's next version, and why.
+//! `snek release plan`: every publishable crate's next version, and why.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::api::{self, Finding, Source};
+use crate::api::{self, Checks, Finding, Source};
 use crate::archive;
 use crate::detect::{Changes, Commit, Repo};
 use crate::external::{self, Bump};
 use crate::git;
 use crate::grouping::{self, Flow};
 use crate::index::{self, Index};
+use crate::scope::Scope;
 use crate::solve::{self, Input, Level};
 use crate::workspace::{Ceiling, Crate, Workspace};
 
@@ -85,7 +85,7 @@ pub struct CratePlan {
     pub additions: Vec<Finding>,
     /// Commits touching the crate since `published`, newest first.
     pub commits: Vec<Commit>,
-    /// The `[workspace.metadata.release] policy` ceiling on it.
+    /// The `[release.policy]` ceiling on it.
     #[serde(skip)]
     pub policy: Option<Ceiling>,
 }
@@ -109,6 +109,18 @@ pub enum Kind {
     New,
 }
 
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Kind::None => "none",
+            Kind::Patch => "patch",
+            Kind::Minor => "minor",
+            Kind::Major => "major",
+            Kind::New => "new",
+        })
+    }
+}
+
 fn kind(published: Option<&Version>, next: &Version) -> Kind {
     match published {
         None => Kind::New,
@@ -123,24 +135,32 @@ fn kind(published: Option<&Version>, next: &Version) -> Kind {
 type Found = (Vec<index::Entry>, Changes);
 
 /// Plan the workspace at `manifest` against `index`.
-pub fn plan(manifest: Option<&Path>, index: &Index) -> Result<Plan> {
-    plan_workspace(&Workspace::load(manifest)?, index, None)
+pub fn plan(manifest: Option<&Path>, index: &Index, scope: &Scope, checks: Checks) -> Result<Plan> {
+    plan_workspace(&Workspace::load(manifest)?, index, None, scope, checks)
 }
 
 /// Plan the workspace at `manifest` as promoting `rev` would leave it: a trial merge of `rev`
 /// into `HEAD`, checked out in a scratch worktree, so the history scan sees `rev`'s commits.
 /// The merge itself is no commit a release could cite, so no crate lists it.
-pub fn candidate(manifest: Option<&Path>, index: &Index, rev: &str) -> Result<Plan> {
+/// A [`Scope::Changed`] compares that merge too.
+pub fn candidate(
+    manifest: Option<&Path>,
+    index: &Index,
+    rev: &str,
+    scope: &Scope,
+    checks: Checks,
+) -> Result<Plan> {
     let here = Workspace::load(manifest)?;
     let root = git::toplevel(&here.root)?;
     let relative = crate::workspace::strip_prefix(&here.root, &root)
         .context("the workspace is outside its repository")?;
+    let scope = scope.pinned(&root)?;
     let merge = git::trial_merge(&root, "HEAD", rev)?;
     let checkout = git::Checkout::worktree(&root, &merge)?;
     let mut workspace = Workspace::load(Some(&checkout.dir().join(relative).join("Cargo.toml")))?;
     // The worktree builds and caches into the workspace's own target directory, warm.
     workspace.target_dir = here.target_dir.clone();
-    let mut plan = plan_workspace(&workspace, index, Some(&merge))?;
+    let mut plan = plan_workspace(&workspace, index, Some(&merge), &scope, checks)?;
     for krate in &mut plan.crates {
         // The branch being promoted into sets the ceilings, not the promotion's own policy.
         krate.policy = here.ceiling(&krate.name);
@@ -149,7 +169,13 @@ pub fn candidate(manifest: Option<&Path>, index: &Index, rev: &str) -> Result<Pl
 }
 
 /// Plan against the same workspace snapshot that the bumper will edit.
-pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>) -> Result<Plan> {
+pub fn plan_workspace(
+    workspace: &Workspace,
+    index: &Index,
+    trial: Option<&str>,
+    scope: &Scope,
+    checks: Checks,
+) -> Result<Plan> {
     let toplevel = std::process::Command::new("git")
         .arg("-C")
         .arg(&workspace.root)
@@ -159,7 +185,17 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
         bail!("{} is not in a git repository", workspace.root.display());
     }
     let git_root = crate::workspace::canonicalize(String::from_utf8(toplevel.stdout)?.trim())?;
-    let crates: Vec<_> = workspace.crates.iter().filter(|c| c.publish).collect();
+    let selection = scope.select(workspace, &git_root)?;
+    // Only these are read. Of one that isn't planned, only its published versions count.
+    let crates: Vec<_> = workspace
+        .crates
+        .iter()
+        .filter(|c| c.publish && selection.needed.contains(&c.name))
+        .collect();
+    let planned: Vec<bool> = crates
+        .iter()
+        .map(|c| selection.planned.contains(&c.name))
+        .collect();
     let repo = Repo {
         root: &git_root,
         workspace: &workspace.root,
@@ -177,10 +213,7 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("an index thread panicked"))
-            .collect::<Result<_>>()
+        handles.into_iter().map(crate::join).collect::<Result<_>>()
     })?;
     let published: Vec<(String, index::Entry)> = crates
         .iter()
@@ -198,8 +231,9 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
     let compared: Vec<(&Crate, &Version)> = crates
         .iter()
         .zip(&entries)
-        .filter(|(krate, _)| baselines.crates.contains_key(&krate.name))
-        .filter_map(|(krate, entries)| Some((*krate, &index::latest(entries)?.vers)))
+        .zip(&planned)
+        .filter(|((krate, _), planned)| **planned && baselines.crates.contains_key(&krate.name))
+        .filter_map(|((krate, entries), _)| Some((*krate, &index::latest(entries)?.vers)))
         .collect();
     let history = repo.history(&compared)?;
 
@@ -208,7 +242,8 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
         let handles: Vec<_> = crates
             .iter()
             .zip(entries)
-            .map(|(krate, entries)| {
+            .zip(&planned)
+            .map(|((krate, entries), planned)| {
                 let (repo, baselines, history) = (&repo, &baselines, &history);
                 scope.spawn(move || -> Result<_> {
                     let (Some(latest), Some(baseline)) =
@@ -216,6 +251,9 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
                     else {
                         return Ok((entries, Changes::default()));
                     };
+                    if !planned {
+                        return Ok((entries, Changes::default()));
+                    }
                     let nested: Vec<&Path> = workspace
                         .crates
                         .iter()
@@ -232,10 +270,7 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("a detection thread panicked"))
-            .collect()
+        handles.into_iter().map(crate::join).collect()
     });
 
     let mut inputs = Vec::new();
@@ -285,10 +320,16 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
     };
     if let Some(command) = &workspace.config.check {
         for (package, finding) in external::run(command, &workspace.root, &workspace.target_dir)? {
-            let Some(i) = inputs.iter().position(|input| input.name == package) else {
-                bail!(
-                    "the check command names {package}, which is not a published workspace crate"
-                );
+            ensure!(
+                workspace.get(&package).is_some_and(|c| c.publish),
+                "the check command names {package}, which is not a published workspace crate"
+            );
+            let Some(i) = inputs
+                .iter()
+                .zip(&planned)
+                .position(|(input, planned)| *planned && input.name == package)
+            else {
+                continue;
             };
             let (level, bump) = match finding.bump {
                 Bump::None => continue,
@@ -308,12 +349,17 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
     let nightly_moved: Vec<bool> = crates
         .iter()
         .zip(&inputs)
-        .map(|(krate, input)| match (&nightly, &input.published) {
-            (Some(nightly), Some(published)) if baselines.crates.contains_key(&krate.name) => {
-                repo.nightly_moved(nightly, &history, &krate.name, published)
-            }
-            _ => Ok(false),
-        })
+        .zip(&planned)
+        .map(
+            |((krate, input), planned)| match (&nightly, &input.published) {
+                (Some(nightly), Some(published))
+                    if *planned && baselines.crates.contains_key(&krate.name) =>
+                {
+                    repo.nightly_moved(nightly, &history, &krate.name, published)
+                }
+                _ => Ok(false),
+            },
+        )
         .collect::<Result<_>>()?;
 
     // Check each changed library's API, then each library depending on one that breaks, until
@@ -325,7 +371,7 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
     let has_api =
         |krate: &crate::workspace::Crate| krate.targets.iter().any(|t| api::has_api(&t.kind));
     // A library dropped since its release breaks every caller; one added breaks none, and adds API.
-    for (i, krate) in crates.iter().enumerate() {
+    for (i, krate) in crates.iter().enumerate().filter(|(i, _)| planned[*i]) {
         let Some(base) = baselines.crates.get(&krate.name) else {
             continue;
         };
@@ -379,7 +425,8 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
             .collect();
         let todo: Vec<usize> = (0..inputs.len())
             .filter(|&i| {
-                !checked[i]
+                planned[i]
+                    && !checked[i]
                     && !(nightly_moved[i] && outputs[i].level == Level::Breaking)
                     && baselines
                         .crates
@@ -395,12 +442,12 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
             break outputs;
         }
         let selected: Vec<_> = todo.iter().map(|&i| crates[i]).collect();
-        let mut reports = api::check(workspace, &baselines, &selected)?;
+        let mut reports = api::check(workspace, &baselines, &selected, checks)?;
         for i in todo {
             checked[i] = true;
             let report = reports
                 .remove(&crates[i].name)
-                .expect("every checked crate reports");
+                .context("every checked crate reports")?;
             for found in &report.breaks {
                 let why = match found.source {
                     Source::CargoSemverChecks => {
@@ -442,11 +489,12 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
     }
     for (input, crate_breaks) in inputs.iter().zip(&mut breaks) {
         for (dep, req) in &input.exposes {
-            let next = &outputs[inputs
+            let next = inputs
                 .iter()
-                .position(|i| &i.name == dep)
-                .expect("a workspace crate")]
-            .next;
+                .zip(&outputs)
+                .find(|(i, _)| &i.name == dep)
+                .map(|(_, output)| &output.next)
+                .with_context(|| format!("the plan covers no {dep}, which an API exposes"))?;
             if !req.matches(next) {
                 crate_breaks.push(Finding {
 					source: Source::PublicDependency,
@@ -549,8 +597,10 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
     }
     let units = units
         .into_iter()
+        .filter(|unit| unit.members.iter().any(|&i| planned[i]))
         .map(|unit| {
-            let crates: Vec<_> = unit.members.iter().map(|&i| plans[i].clone()).collect();
+            let members = unit.members.iter().filter(|&&i| planned[i]);
+            let crates: Vec<_> = members.map(|&i| plans[i].clone()).collect();
             let mut pulls = BTreeSet::new();
             let mut shas = BTreeSet::new();
             let commits = crates
@@ -579,11 +629,14 @@ pub fn plan_workspace(workspace: &Workspace, index: &Index, trial: Option<&str>)
             }
         })
         .collect();
+    bootstrap.retain(|name| selection.planned.contains(name));
+    plans.retain(|plan| selection.planned.contains(&plan.name));
     Ok(Plan {
         crates: plans,
         units,
         blocked: blocked
             .into_iter()
+            .filter(|(i, _)| planned[*i])
             .map(|(i, blocked_by)| BlockedCrate {
                 name: crates[i].name.clone(),
                 blocked_by,
@@ -601,9 +654,8 @@ impl Plan {
             .crates
             .iter()
             .map(|c| {
-                let name = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
-                let kind = name(serde_json::to_value(c.kind).expect("a kind serializes"));
-                let level = name(serde_json::to_value(c.level).expect("a level serializes"));
+                let kind = c.kind.to_string();
+                let level = c.level.to_string();
                 [
                     c.name.clone(),
                     c.published.clone().unwrap_or_else(|| "-".into()),
@@ -644,7 +696,7 @@ impl Plan {
                 .zip(widths)
                 .map(|(cell, width)| format!("{cell:width$}"))
                 .collect();
-            writeln!(out, "{}", line.join("  ").trim_end()).unwrap();
+            out += &format!("{}\n", line.join("  ").trim_end());
         }
         let breaking: Vec<&str> = self
             .crates
@@ -653,28 +705,20 @@ impl Plan {
             .map(|c| c.name.as_str())
             .collect();
         if !breaking.is_empty() {
-            writeln!(out, "\nbreaking: {}", breaking.join(", ")).unwrap();
+            out += &format!("\nbreaking: {}\n", breaking.join(", "));
         }
         if !self.bootstrap.is_empty() {
-            writeln!(
-                out,
-                "\nfirst publish, with a token and then a Trusted Publishing registration: {}",
+            out += &format!(
+                "\nfirst publish, with a token and then a Trusted Publishing registration: {}\n",
                 self.bootstrap.join(", ")
-            )
-            .unwrap();
+            );
         }
         for unit in &self.units {
             let names: Vec<_> = unit.crates.iter().map(|c| c.name.as_str()).collect();
-            writeln!(out, "\n{}: {}", unit.slug, names.join(", ")).unwrap();
+            out += &format!("\n{}: {}\n", unit.slug, names.join(", "));
         }
         for held in &self.blocked {
-            writeln!(
-                out,
-                "\n{} waits for {}",
-                held.name,
-                held.blocked_by.join(", ")
-            )
-            .unwrap();
+            out += &format!("\n{} waits for {}\n", held.name, held.blocked_by.join(", "));
         }
         out
     }
@@ -691,7 +735,6 @@ impl Plan {
             let Some(ceiling) = ceiling.filter(|ceiling| c.level > ceiling.level()) else {
                 continue;
             };
-            let level = serde_json::to_value(c.level).expect("a level serializes");
             let mut why: Vec<String> = Vec::new();
             let list = |findings: &[Finding]| -> Vec<String> {
                 findings
@@ -719,7 +762,7 @@ impl Plan {
                 c.name,
                 c.published.as_deref().unwrap_or("-"),
                 c.next,
-                level.as_str().unwrap_or_default(),
+                c.level,
                 why.join("; ")
             ));
         }

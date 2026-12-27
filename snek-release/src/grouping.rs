@@ -1,6 +1,5 @@
 //! Partition the solved versions before selecting a batch to edit and package.
 
-use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -93,6 +92,10 @@ impl Components {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a violated invariant of the solved versions, not an input"
+)]
 /// Find the ready units and, for each held crate, the slugs that hold it back.
 pub fn partition(
     inputs: &[Input],
@@ -368,6 +371,10 @@ fn wait_graph(
     waits
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "only a component with a gated member needs a slug"
+)]
 fn slugs(
     inputs: &[Input],
     flows: &[Option<Flow>],
@@ -418,66 +425,6 @@ fn slugs(
             (root, format!("{}-{name}", flow.label()))
         })
         .collect()
-}
-
-/// Order crates so normal and build dependencies are available first.
-pub fn order(
-    workspace: &crate::workspace::Workspace,
-    ships: impl Fn(&str) -> bool,
-    published: impl Fn(&crate::workspace::PathDependency) -> bool,
-) -> anyhow::Result<Vec<&crate::workspace::Crate>> {
-    let mut out = Vec::new();
-    let mut pending: std::collections::BTreeMap<
-        &str,
-        (
-            std::collections::BTreeSet<String>,
-            Vec<crate::workspace::PathDependency>,
-        ),
-    > = std::collections::BTreeMap::new();
-    for c in workspace.crates.iter().filter(|c| c.publish) {
-        if !ships(&c.name) {
-            out.push(c);
-            continue;
-        }
-        pending.insert(
-            &c.name,
-            (
-                workspace.edges(c)?.into_iter().map(|d| d.package).collect(),
-                workspace.dev_edges(c)?,
-            ),
-        );
-    }
-    let keep: std::collections::BTreeSet<String> =
-        pending.keys().map(|k| (*k).to_owned()).collect();
-    for (hard, soft) in pending.values_mut() {
-        hard.retain(|d| keep.contains(d));
-        soft.retain(|d| keep.contains(&d.package));
-    }
-    while !pending.is_empty() {
-        let ready = pending
-            .iter()
-            .find(|(_, (h, s))| h.is_empty() && s.is_empty())
-            .map(|(n, _)| *n)
-            .or_else(|| {
-                pending
-                    .iter()
-                    .find(|(_, (h, s))| h.is_empty() && s.iter().all(&published))
-                    .map(|(n, _)| *n)
-            });
-        let Some(name) = ready else {
-            anyhow::bail!(
-                "no publish order among {:?}",
-                pending.keys().collect::<Vec<_>>()
-            )
-        };
-        pending.remove(name);
-        for (h, s) in pending.values_mut() {
-            h.remove(name);
-            s.retain(|d| d.package != name)
-        }
-        out.push(workspace.get(name).context("missing workspace crate")?)
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

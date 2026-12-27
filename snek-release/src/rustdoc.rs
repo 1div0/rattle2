@@ -16,26 +16,33 @@ const FLAGS: &str = "-Z unstable-options --document-private-items --document-hid
 
 /// Names the wrapper Cargo's `RUSTC_WORKSPACE_WRAPPER` held (empty for none) when this binary
 /// stands in for it to cap a baseline build's lints.
-pub const CAP_LINTS: &str = "RUST2_RELEASE_CAP_LINTS";
+const CAP_LINTS: &str = "SNEK_RELEASE_CAP_LINTS";
+
+/// In a program that a plan may stand in for Cargo's workspace wrapper, does that wrapper's work and exits. Its `main` calls
+/// this before it reads an argument.
+pub fn wrap_rustc() {
+    if let Some(inner) = std::env::var_os(CAP_LINTS) {
+        cap_lints(inner);
+    }
+}
 
 /// Run as a workspace wrapper: `<rustc> <args>`, through `inner` if not empty, with lints capped.
 /// An outer wrapper probing this one as a compiler (`-vV`) passes no rustc, so `$RUSTC` answers.
-pub fn cap_lints(inner: std::ffi::OsString) -> ! {
+fn cap_lints(inner: std::ffi::OsString) -> ! {
     let mut args = std::env::args_os().skip(1).peekable();
-    let probe = args
-        .peek()
-        .is_none_or(|a| a.to_string_lossy().starts_with('-'));
-    let mut rustc = if probe {
-        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-    } else if inner.is_empty() {
-        Command::new(args.next().expect("a rustc path was peeked"))
-    } else {
-        Command::new(inner)
+    let mut rustc = match args.next_if(|a| !a.to_string_lossy().starts_with('-')) {
+        None => Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into())),
+        Some(rustc) if inner.is_empty() => Command::new(rustc),
+        Some(rustc) => {
+            let mut wrapped = Command::new(inner);
+            wrapped.arg(rustc);
+            wrapped
+        }
     };
     match rustc.args(args).arg("--cap-lints=allow").status() {
         Ok(status) => std::process::exit(status.code().unwrap_or(101)),
         Err(e) => {
-            eprintln!("error: rust2-release running rustc: {e}");
+            eprintln!("error: snek running rustc: {e}");
             std::process::exit(101)
         }
     }
@@ -143,7 +150,7 @@ pub fn build(side: &Side, crates: &[Request]) -> Result<BTreeMap<String, Doc>> {
             cargo
                 .env(
                     "RUSTC_WORKSPACE_WRAPPER",
-                    std::env::current_exe().context("locating rust2-release")?,
+                    std::env::current_exe().context("locating snek")?,
                 )
                 .env(CAP_LINTS, &wrapper);
         }
@@ -287,6 +294,8 @@ pub fn baselines(
     for krate in crates {
         let (artifacts, json) = cached(krate);
         if json.is_file() && artifacts.is_file() {
+            crate::workspace::used(&json)?;
+            crate::workspace::used(&artifacts)?;
             let artifacts = std::fs::read(&artifacts)
                 .with_context(|| format!("reading {}", artifacts.display()))?;
             let artifacts =
@@ -333,7 +342,7 @@ pub fn baselines(
     let mut built = build(side, &requests)?;
     for krate in missing {
         let (artifacts, json) = cached(krate);
-        let doc = built.remove(krate.name).expect("every crate was built");
+        let doc = built.remove(krate.name).context("every crate was built")?;
         // Each written aside and renamed, so a concurrent plan never reads half a file.
         let partial = |path: &Path| path.with_extension(format!("{}.partial", std::process::id()));
         std::fs::write(partial(&artifacts), serde_json::to_vec(&doc.artifacts)?)?;
@@ -399,10 +408,10 @@ pub fn align(published: &Exposed, current: &mut Exposed) {
         }
     }
     for (then, now) in pairs {
-        let exposure = current
-            .remove(&now)
-            .expect("each alternate selects one current position");
-        current.insert(then.to_string(), exposure);
+        // Each alternate selects one current position.
+        if let Some(exposure) = current.remove(&now) {
+            current.insert(then.to_string(), exposure);
+        }
     }
 }
 

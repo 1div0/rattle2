@@ -50,17 +50,29 @@ pub struct Report {
     pub exposes: Vec<(String, VersionReq)>,
 }
 
+/// How to check a changed library's API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checks {
+    /// With rustdoc and `cargo-semver-checks`.
+    All,
+    /// Only its Cargo features, for a test of the planner. Any other change of the API goes unseen.
+    FeaturesOnly,
+}
+
 /// Check each of `crates` against its baseline: one shared rustdoc build per side, then
 /// `cargo-semver-checks` on every crate, as many at once as the host has cores.
 pub fn check(
     workspace: &Workspace,
     baselines: &Baselines,
     crates: &[&Crate],
+    checks: Checks,
 ) -> Result<BTreeMap<String, Report>> {
-    #[cfg(feature = "test-stub")]
-    if std::env::var_os(STUB).is_some() {
-        return stub(baselines, crates);
+    if checks == Checks::FeaturesOnly {
+        return features_only(baselines, crates);
     }
+    // Both sides write each API to a path that names no version, so another plan could replace one before this reads it, such
+    // as that of a candidate, and the cache would keep the wrong API.
+    let _lock = workspace.lock("plan")?;
     let base: Vec<&Baseline> = crates
         .iter()
         .map(|k| {
@@ -91,11 +103,11 @@ pub fn check(
         target: workspace.target_dir.clone(),
         locked: true,
     };
-    let baseline_target = tempfile::tempdir().context("creating a baseline rustdoc target")?;
+    let baseline_target = workspace.target_dir.join("snek-release/baseline-target");
     let base_side = rustdoc::Side {
         root: &workspace.root,
         manifest: baselines.root().join("Cargo.toml"),
-        target: baseline_target.path().to_path_buf(),
+        target: baseline_target,
         locked: false,
     };
 
@@ -112,10 +124,7 @@ pub fn check(
             )
         });
         let current = rustdoc::build(&current_side, &current_requests);
-        (
-            current,
-            published.join().expect("the baseline build panicked"),
-        )
+        (current, crate::join(published))
     });
     let (current, published) = (
         current.context("documenting the workspace")?,
@@ -194,10 +203,7 @@ pub fn check(
                 .iter()
                 .map(|(krate, base)| scope.spawn(|| one(krate, base)))
                 .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().expect("a check thread panicked"))
-                .collect()
+            handles.into_iter().map(crate::join).collect()
         });
         for ((krate, _), report) in chunk.iter().zip(done) {
             reports.insert(krate.name.clone(), report?);
@@ -206,15 +212,9 @@ pub fn check(
     Ok(reports)
 }
 
-/// Set in a `test-stub` build to skip rustdoc and `cargo-semver-checks`, so planner and workflow
-/// tests run without them. `main` refuses the feature in a build without debug assertions.
-#[cfg(feature = "test-stub")]
-pub const STUB: &str = "RUST2_RELEASE_TEST_STUB";
-
 /// [`check`] without rustdoc or `cargo-semver-checks`: only the Cargo feature diff, which needs
 /// neither, so each crate's API reads as unchanged and exposes no dependency.
-#[cfg(feature = "test-stub")]
-fn stub(baselines: &Baselines, crates: &[&Crate]) -> Result<BTreeMap<String, Report>> {
+fn features_only(baselines: &Baselines, crates: &[&Crate]) -> Result<BTreeMap<String, Report>> {
     let feature = |message| Finding {
         source: Source::Feature,
         id: None,
@@ -265,6 +265,9 @@ fn read_json(path: &Path) -> Result<serde_json::Value> {
     serde_json::from_slice(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
+/// What to do without the tool.
+const MISSING: &str = "can't run cargo-semver-checks, which has to be on PATH: use the shell of `nix develop`, or `cargo install --locked cargo-semver-checks`";
+
 /// Run `cargo-semver-checks` on two rustdoc JSON files, reading each failed lint it prints, as
 /// breaks and additions. A patch release is assumed, so every lint needing a minor or a major
 /// fails, and its type in `--list` sorts it.
@@ -284,9 +287,9 @@ fn semver_checks(baseline: &Path, current: &Path) -> Result<(Vec<Finding>, Vec<F
         .arg("--current-rustdoc")
         .arg(current)
         // It reads no manifest when given both files, so it runs where none is.
-        .current_dir(baseline.parent().expect("a file has a directory"))
+        .current_dir(baseline.parent().context("a file has a directory")?)
         .output()
-        .context("running cargo-semver-checks (is it installed? `nix develop` provides it)")?;
+        .context(MISSING)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     match output.status.code() {
         Some(0) => Ok(Default::default()),
@@ -301,7 +304,7 @@ fn semver_checks(baseline: &Path, current: &Path) -> Result<(Vec<Finding>, Vec<F
             }
             let (mut breaks, mut additions) = (Vec::new(), Vec::new());
             for finding in failed {
-                let id = finding.id.as_deref().expect("a lint has an id");
+                let id = finding.id.as_deref().context("a lint has an id")?;
                 match types.get(id).map(String::as_str) {
                     Some("major") => breaks.push(finding),
                     Some("minor") => additions.push(finding),
@@ -326,11 +329,9 @@ fn lint_types() -> Result<&'static BTreeMap<String, String>> {
     TYPES
         .get_or_init(|| {
             let output = Command::new("cargo-semver-checks")
-				.args(["semver-checks", "--list"])
-				.output()
-				.map_err(|e| {
-					format!("running cargo-semver-checks --list (is it installed? `nix develop` provides it): {e}")
-				})?;
+                .args(["semver-checks", "--list"])
+                .output()
+                .map_err(|e| format!("{MISSING}: {e}"))?;
             if !output.status.success() {
                 return Err(format!(
                     "cargo-semver-checks --list failed ({}):\n{}",
@@ -387,11 +388,10 @@ fn parse(stdout: &str) -> Vec<Finding> {
         } else if line == "Failed in:" {
             items = open;
         } else if items && let Some(item) = line.strip_prefix("  ") {
-            breaks
-                .last_mut()
-                .expect("an open failure")
-                .items
-                .push(item.trim().to_string());
+            // Only an open failure lists items.
+            if let Some(open) = breaks.last_mut() {
+                open.items.push(item.trim().to_string());
+            }
         } else {
             items = false;
         }
@@ -600,7 +600,7 @@ fn dependencies(
                 }
                 if now.iter().any(&local) {
                     let req = VersionReq::parse(&format!("^{}", t.version))
-                        .expect("a version is a requirement");
+                        .context("a version is a requirement")?;
                     if !report
                         .exposes
                         .iter()

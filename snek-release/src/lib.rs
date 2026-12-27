@@ -1,5 +1,13 @@
-//! Tested release planning and manifest bumping for snek workspaces.
-#![allow(dead_code, unused_imports, unused_mut, unexpected_cfgs)]
+//! Plans and bumps the next release of the Cargo crates in a workspace, against what its registry has.
+//!
+//! [`Command`] is what `snek release` runs. Its configuration is the `[release]` table of the repository's root `snek.toml`.
+//! All of this is tested, and no proof covers it: Rattle proves only its MIR.
+
+#![cfg_attr(
+    not(test),
+    deny(clippy::expect_used, clippy::panic, clippy::unwrap_used)
+)]
+
 mod api;
 mod archive;
 mod bump;
@@ -8,171 +16,127 @@ mod external;
 mod git;
 mod grouping;
 mod index;
+mod order;
 mod plan;
 mod rustdoc;
+mod scope;
 mod solve;
 mod surface;
 mod toolchain;
 mod workspace;
-use anyhow::{Context, Result, bail, ensure};
-pub use rustdoc::{CAP_LINTS, cap_lints};
+
+use anyhow::Result;
+use clap::{Args, Subcommand};
 use std::path::PathBuf;
-pub fn run(args: &[String]) -> Result<()> {
-    let mut args = args.iter();
-    let command = args
-        .next()
-        .map(String::as_str)
-        .context("snek release needs plan or bump")?;
-    let mut json = false;
-    let mut manifest = None;
-    let mut location = String::from(index::CRATES_IO);
-    let mut check = command == "plan";
-    let mut max = None;
-    let mut candidate = None;
-    let mut package = None;
-    let mut changed = None;
-    let mut unit = None;
-    while let Some(arg) = args.next() {
-        match (command, arg.as_str()) {
-            ("plan" | "bump", "--json") => json = true,
-            ("plan", "--no-check") => check = false,
-            ("plan", "--max") => {
-                max = Some(
-                    args.next()
-                        .context("--max takes a level")?
-                        .parse::<workspace::Ceiling>()?,
-                )
-            }
-            ("plan", "--candidate") => {
-                candidate = Some(
-                    args.next()
-                        .context("--candidate takes a revision")?
-                        .to_owned(),
-                )
-            }
-            ("plan", "--package") => {
-                package = Some(args.next().context("--package takes a name")?.to_owned())
-            }
-            ("plan", "--changed") => {
-                changed = Some(
-                    args.next()
-                        .context("--changed takes a revision")?
-                        .to_owned(),
-                )
-            }
-            ("bump", "--unit") => {
-                unit = Some(args.next().context("--unit takes a slug")?.to_owned())
-            }
-            (_, "--manifest-path") => {
-                manifest = Some(PathBuf::from(
-                    args.next().context("--manifest-path takes a path")?,
-                ))
-            }
-            (_, "--index") => {
-                location = args
-                    .next()
-                    .context("--index takes a URL or directory")?
-                    .to_owned()
-            }
-            (_, other) => bail!("unknown argument {other} to snek release {command}"),
-        }
-    }
-    let index = index::Index::new(&location)?;
-    let plan = match command {
-        "plan" => {
-            let mut p = match candidate.as_deref() {
-                Some(r) => plan::candidate(manifest.as_deref(), &index, r)?,
-                None => plan::plan(manifest.as_deref(), &index)?,
-            };
-            if let Some(rev) = changed.as_deref() {
-                let workspace = workspace::Workspace::load(manifest.as_deref())?;
-                let output = std::process::Command::new("git")
-                    .current_dir(&workspace.root)
-                    .args(["diff", "--name-only", rev])
-                    .output()
-                    .context("listing changes for --changed")?;
-                if !output.status.success() {
-                    bail!(
-                        "git diff {rev} failed: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                }
-                let files = String::from_utf8(output.stdout)?;
-                let git_root = crate::workspace::canonicalize(
-                    String::from_utf8(
-                        std::process::Command::new("git")
-                            .current_dir(&workspace.root)
-                            .args(["rev-parse", "--show-toplevel"])
-                            .output()?
-                            .stdout,
-                    )?
-                    .trim(),
-                )?;
-                let root_changed = files.lines().any(|file| {
-                    let path = PathBuf::from(file);
-                    path == PathBuf::from("Cargo.toml") || path == PathBuf::from("Cargo.lock")
-                });
-                let selected: Vec<String> = workspace
-                    .crates
-                    .iter()
-                    .filter(|c| {
-                        if root_changed {
-                            return true;
-                        }
-                        let relative = c.dir.strip_prefix(&git_root).unwrap_or(&c.dir);
-                        files
-                            .lines()
-                            .any(|file| PathBuf::from(file).starts_with(relative))
-                    })
-                    .map(|c| c.name.clone())
-                    .collect();
-                ensure!(
-                    !selected.is_empty(),
-                    "--changed {rev} did not touch a workspace crate"
-                );
-                scope_plan(&mut p, &workspace, &selected)?;
-            }
-            if let Some(name) = package {
-                let workspace = workspace::Workspace::load(manifest.as_deref())?;
-                ensure!(workspace.get(&name).is_some(), "unknown package {name}");
-                scope_plan(&mut p, &workspace, &[name])?;
-            }
-            p
-        }
-        "bump" => bump::bump(manifest.as_deref(), &index, unit.as_deref())?,
-        _ => bail!("unknown release command {command}"),
-    };
-    if json {
-        println!("{}", serde_json::to_string_pretty(&plan)?)
-    } else {
-        print!("{}", plan.summary())
-    };
-    if command == "plan" {
-        plan.check(check, max)?
-    };
-    Ok(())
+use std::process::ExitCode;
+
+pub use api::Checks;
+pub use rustdoc::wrap_rustc;
+
+/// Plan and bump the next release of a Cargo workspace
+#[derive(Subcommand)]
+pub enum Command {
+    /// Plan each crate's next version from its changes since its latest release, and check it against its ceiling
+    ///
+    /// Exits with 1 if a crate's level exceeds its `[release.policy]` in the root snek.toml.
+    Plan {
+        #[command(flatten)]
+        at: At,
+        /// Ignore `[release.policy]`, but still enforce --max
+        #[arg(long)]
+        no_check: bool,
+        /// Lower every ceiling to this level: fix, additive, or breaking. It never raises one
+        #[arg(long, value_name = "LEVEL")]
+        max: Option<workspace::Ceiling>,
+        /// Plan a trial merge of this revision into HEAD, with the ceilings of this checkout
+        #[arg(long, value_name = "REV")]
+        candidate: Option<String>,
+        /// Plan only this crate and what its release can move: its dependents, and who shares a version line with them.
+        /// Takes more than one with commas between, or again
+        #[arg(long, value_name = "NAME", value_delimiter = ',')]
+        package: Vec<String>,
+        /// The same for each crate that differs from the merge base with this revision. The others count as unchanged since
+        /// their release
+        #[arg(long, value_name = "REV", conflicts_with = "package")]
+        changed: Option<String>,
+    },
+    /// Apply the plan to the manifests and Cargo.lock, run `post-bump`, and package each crate to publish
+    Bump {
+        #[command(flatten)]
+        at: At,
+        /// Bump only this unblocked release unit of the plan
+        #[arg(long, value_name = "SLUG")]
+        unit: Option<String>,
+    },
 }
 
-fn scope_plan(
-    plan: &mut plan::Plan,
-    workspace: &workspace::Workspace,
-    selected: &[String],
-) -> Result<()> {
-    let mut keep: std::collections::BTreeSet<String> = selected.iter().cloned().collect();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for krate in &workspace.crates {
-            if krate.deps.iter().any(|d| keep.contains(&d.package))
-                && keep.insert(krate.name.clone())
-            {
-                changed = true;
+/// What to plan, and against which releases.
+#[derive(Args)]
+pub struct At {
+    /// Print the plan as JSON
+    #[arg(long)]
+    json: bool,
+    /// The workspace's Cargo.toml, instead of the one around this folder
+    #[arg(long, value_name = "PATH")]
+    manifest_path: Option<PathBuf>,
+    /// The sparse index with the published versions, as a URL or a folder
+    #[arg(long, value_name = "URL|DIR", default_value = index::CRATES_IO)]
+    index: String,
+}
+
+impl At {
+    fn print(&self, plan: &plan::Plan) -> Result<()> {
+        if self.json {
+            println!("{}", serde_json::to_string_pretty(plan)?);
+        } else {
+            print!("{}", plan.summary());
+        }
+        Ok(())
+    }
+}
+
+impl Command {
+    /// Does it, and prints the plan. It fails with 1 if that is over a ceiling, and with an error if there is none.
+    pub fn run(self, checks: Checks) -> Result<ExitCode> {
+        match self {
+            Command::Plan {
+                at,
+                no_check,
+                max,
+                candidate,
+                package,
+                changed,
+            } => {
+                let scope = match changed {
+                    Some(rev) => scope::Scope::Changed(rev),
+                    None if package.is_empty() => scope::Scope::Workspace,
+                    None => scope::Scope::Packages(package),
+                };
+                let index = index::Index::new(&at.index)?;
+                let manifest = at.manifest_path.as_deref();
+                let plan = match &candidate {
+                    Some(rev) => plan::candidate(manifest, &index, rev, &scope, checks)?,
+                    None => plan::plan(manifest, &index, &scope, checks)?,
+                };
+                at.print(&plan)?;
+                if let Err(over) = plan.check(!no_check, max) {
+                    eprintln!("error: {over:#}");
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            Command::Bump { at, unit } => {
+                let index = index::Index::new(&at.index)?;
+                let manifest = at.manifest_path.as_deref();
+                at.print(&bump::bump(manifest, &index, unit.as_deref(), checks)?)?;
             }
         }
+        Ok(ExitCode::SUCCESS)
     }
-    plan.crates.retain(|c| keep.contains(&c.name));
-    plan.units
-        .retain(|u| u.crates.iter().any(|c| keep.contains(&c.name)));
-    plan.blocked.retain(|b| keep.contains(&b.name));
-    Ok(())
+}
+
+/// What a scoped thread returned, or its panic.
+fn join<T>(thread: std::thread::ScopedJoinHandle<T>) -> T {
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
