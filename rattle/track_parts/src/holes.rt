@@ -130,6 +130,28 @@ impl Holes {
         self.lose_elsewhere(from, to);
     }
 
+    /// The same, but for those that the publisher said it never makes. That still holds, as none was here.
+    #[total]
+    pub fn give_up(&mut self, from: u64, to: u64) {
+        let mut at = from;
+        'runs: while at <= to {
+            let (first, last) = match next_of(&self.skips, at) {
+                Some(run) if run.0 <= to => run,
+                _ => {
+                    self.lose(at, to);
+                    return;
+                }
+            };
+            if at < first {
+                self.lose(at, first - 1);
+            }
+            if last >= to || last < at {
+                return;
+            }
+            at = last + 1;
+        }
+    }
+
     /// A group was here, though the publisher said that no more come around it.
     #[cold]
     #[total]
@@ -202,6 +224,12 @@ impl Holes {
             (None, Some((from, to))) => Some(Hole { from, end: to.saturating_add(1), is_skip: false }),
             (None, None) => None,
         }
+    }
+
+    /// The first keys from this one on that the publisher never makes, up to the last one, whatever else was lost before them.
+    #[total]
+    pub fn skipped(&self, key: u64) -> Option<(u64, u64)> {
+        next_of(&self.skips, key)
     }
 
     /// How many changes there were.

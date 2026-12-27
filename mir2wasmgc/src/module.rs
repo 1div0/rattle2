@@ -1,10 +1,10 @@
 //! Puts a module together: its types, functions and constants, each only once and with a number of its own.
 
 use crate::emit::{Emitter, Global};
+use crate::fold;
 use crate::ir::{self, Encoder, Expr, Function, Statement};
 use crate::memory::Defined;
 use rattle_ir::types::Result;
-use rattle_typed::fold;
 use std::collections::{BTreeSet, HashMap};
 use wasm_encoder::{
     ArrayType, CodeSection, CompositeInnerType, CompositeType, ConstExpr, DataSection, Encode,

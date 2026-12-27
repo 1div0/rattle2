@@ -1,4 +1,4 @@
-//! MIR of our own in place of some of Rattle's, for what a flat array of slots can't hold. Each function does what the contract of
+//! MIR of our own in place of some of Rattle's, for what a typed WasmGC array can't hold. Each function does what the contract of
 //! Rattle's own asks. Nothing proves that, so tests check it. All that calls these still comes from Rattle's MIR.
 //!
 //! - **`Block`**, a node of a `BTreeMap`, keeps its keys and then its values in one block of bytes. Here a block has one type of

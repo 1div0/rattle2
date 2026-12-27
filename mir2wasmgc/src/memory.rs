@@ -11,9 +11,9 @@
 use crate::emit::Emitter;
 use crate::ir::{self, Expr, Function, Statement, memory, reference};
 use crate::shape::{Class, Leaf, Part, Shape, ShapeId, Unit};
+use crate::vars::Var;
 use rattle_ir::syntax::{Format, Int};
 use rattle_ir::types::Result;
-use rattle_typed::vars::Var;
 use std::rc::Rc;
 use wasm_encoder::{AbstractHeapType, FieldType, HeapType, Instruction as I, StorageType, ValType};
 

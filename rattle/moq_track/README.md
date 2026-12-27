@@ -31,6 +31,8 @@ What must not be forgotten is a linear value, which Rattle lets nobody drop. A r
 | Nobody waits at the track's end or in a gap for a group that is there, nor in the part of a gap that a caller says won't come | **Proven** ([`Timeline`](../track_parts/src/timeline.rt)) |
 | Once a group, a gap or a track's end is asked at a time, nobody waits there for that time or an earlier one, by the clock or by the media | **Proven** (`expire` of each). That each frame and `advance` ask those that are due is only **tested** |
 | A reader that changes its range or budget no longer waits for what it wanted before, and is woken if it did | **Proven** ([`retune`](../track_engine/src/asks.rt)) |
+| When late groups are taken back, or the end of a track is, no group and no gap between others that is there changes | **Proven** ([`reopen` and `go_on`](../track_parts/src/timeline.rt)). Which groups come back is **tested** |
+| If a source says that it answers for its groups, a reader waits for what it says: which group a live reader starts with, which one there never is, which one only a more patient reader gets, and where the track ends, which is over once nothing is late that somebody waits for. A group that was skipped stays so, whoever asks for it later | **Tested** only, by [scenes and random scripts](../../generated/moq_track/tests/settling.rs): nobody gets a group twice, sleeps while one is there for it, or is left waiting once all is answered. No session answers so yet |
 | A writer only waits for readers while its group is open and has the chunk that the fastest one takes next | **Proven** ([`Group`](../track_parts/src/group.rt)). That this one's next step wakes it, or its leaving, is **tested** |
 | A writer that waits for room is woken before its group ends or is evicted. There is one for each group, and another that takes its place wakes it | **Proven**, by the type of its [place in line](../track_engine/src/stall.rt), which can only be settled. That it is woken once there is room, and the first in line once a tick to evict what can go by then, is **tested** by [scripts](../../generated/moq_track/tests/stalled.rs) |
 | The newest group up to a key isn't after it | **Proven** ([`newest`](../track_engine/src/engine.rt)). That there is none between them, how many frames it has and whether it is over is **tested** |
@@ -52,7 +54,9 @@ What must not be forgotten is a linear value, which Rattle lets nobody drop. A r
 
 ## Beside `moq-net`
 
-`just parity moq_track` runs eight scripts on `moq-net`'s own code and on ours, each on 500,000 random inputs, but `ahead` on 15,625, since it fills frames of 4 MiB. After each step, both have to say the same:
+The engine follows [moq#14229](https://github.com/moq-dev/moq/pull/14229) for late groups. A first frame at the group's timestamp key verifies its start for live joins and expiry without bounding the groups around it. [The parity harness](../../parity/net/patch.sh) backports this rule to `moq-net` at `1331ffe` until the pin moves.
+
+`just parity moq_track` compares eight scripts on that code and ours. It requests 500,000 random inputs per script except for `ahead`, which requests 15,625 because it fills frames of 4 MiB. Both sides must agree after every step.
 
 | Script | What it does |
 |---|---|
@@ -89,8 +93,9 @@ What differs from `moq-net`, which the scripts leave out:
 - **Once a track ended,** ours forgets its gaps, makes room for what its readers have on record, and can still be asked for groups that it lost. `moq-net` bills those gaps until the track is gone, and makes no room. The scripts have no broadcast, so in them `moq-net`'s can't be asked any more, and [our own script](src/cases.rt) tests that alone.
 - **Short of memory.** If all tracks together have too much, `moq-net` drops what readers took of live groups before it drops cold ones, and asks for the middle again if somebody wants it. Ours drops cold groups first, and a reader that fell off the front goes on where the group still has frames, and is told which frame that is.
 
-**What moq's TypeScript does.** `just track-js` gives three of the scripts to [`js/net`](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js/net), at that commit, on 20,000 random inputs and the recorded ones. `asked` and `datagram` always give what `moq-net` gives, but for the bytes that are kept in the end, which it has no name for. `late` does so for 99% of its inputs, if we don't count the frames that `js/net` still gives of a group before it says that it was dropped. We looked at a few of the other 1%, which most often have a dropped group or one without a frame:
+**What moq's TypeScript does.** `just track-js` gives three scripts to [`js/net`](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js/net) on 20,000 random inputs and the recorded ones. `asked` and `datagram` agree with `moq-net` on all 20,048 inputs each, apart from the final cache byte count that JS lacks. Of 20,049 `late` inputs, 18,705 agree exactly and another 1,106 differ only in frames that `js/net` delivers before reporting a dropped group. Among the other differences we found the following.
 
+- The pinned `js/net` leaves a late group unverified even when it starts at its key. In the recorded regression, its reader waits for group 0 after group 1 returns and reaches time 2. The engine expires group 0.
 - A dropped group still limits the times of those before it.
 - A reader gives a late group up for good when it first looks. So it doesn't come back to it if the group that made it late is dropped.
 

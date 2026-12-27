@@ -4,10 +4,10 @@
 | Claim | How we know |
 |---|---|
 | [`snek_schedule`](#the-schedule-in-rattle) starts each step of a plan at most once, and only after all steps below it passed or were found in the cache. It always ends, and then has said of each step above a failed one that it is blocked, and never started it | **Proven** by Rattle, about its MIR, for any plan that it takes and any answers, [in detail](#the-schedule-in-rattle) |
-| The ledger gives the same answers as the Rust `snek`, which decides by default, and so do `snek_plan` for the plans that `snek` makes, `snek_standing` and `snek_schedule` | **Tested**, [in detail](#the-schedule-in-rattle) |
+| The ledger gives the same answers as the Rust bootstrap, and so do `snek_plan` for the plans that `snek` makes, `snek_standing` and `snek_schedule` | **Tested**, [in detail](#the-schedule-in-rattle) |
 <!-- /proven -->
 
-[`snek_schedule`](.) says which step to look up in the cache or to run next, takes what came of it, and tells the ledger. It starts nothing itself. **The Rust [`Session`](../../snek/src/session.rs) decides by default.**
+[`snek_schedule`](.) says which step to look up in the cache or to run next, takes what came of it, and tells the ledger. It starts nothing itself. The Rust [`Session`](../../snek/src/session.rs) replays its decisions and drives the bootstrap.
 
 **What is proven** is about any plan that it takes, and any order in which steps end. [Its theorems](lemmas/Runs.antt) are about [a run](specs/Story.antt): the orders that it gave and the answers that it took. A crate has several steps, and all of this holds of each.
 

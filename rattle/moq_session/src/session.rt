@@ -306,6 +306,8 @@ impl Session {
             match alarm {
                 Alarm::Stream(id) => self.streams.touch(*id),
                 Alarm::Token(number) => self.present_again(engine, *number),
+                // Nothing here sets one yet.
+                Alarm::Feed(_) => {}
             }
         }
         'streams: for slot in 0..self.streams.slots() {
