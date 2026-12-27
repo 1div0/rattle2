@@ -2,7 +2,7 @@
 //!
 //! `just ci` runs the part `gate`, and `just llvm` all of them, in a shell with the pinned LLVM. Other arguments pick parts and
 //! crates: `answers`, `sanitizers` and `targets`, and `spike` or any other. `c` is the part of the gate where C calls us and we call
-//! C, and by itself it takes seconds.
+//! C, and `shims` the one where we call Rust. By themselves they take seconds.
 
 #[allow(dead_code, reason = "`emit.rs` uses the rest")]
 mod kit;
@@ -10,15 +10,16 @@ mod kit;
 use kit::platforms::{self, Programs};
 use kit::replay::{self, SUBJECTS, Subject};
 use kit::tools::Runtimes;
-use kit::{Crate, Foreign, caller, cases, lines, packaged, tools};
+use kit::{Crate, Foreign, caller, cases, lines, packaged, shims, tools};
 use mir2llvm::library::{self, Built, Library};
 use mir2llvm::python::Abi;
-use mir2llvm::{Binding, Facts, Module, Options, Request, Target};
+use mir2llvm::{Binding, Facts, Module, Options, Request, Target, units};
 use rattle_ir::interface::Interface;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_lower::lines::{Lines, Parameter, Written};
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -42,6 +43,8 @@ struct Variant {
     name: String,
     level: u32,
     options: Options,
+    /// As this many modules, or as one that has everything.
+    units: Option<NonZeroUsize>,
 }
 
 impl Variant {
@@ -54,6 +57,16 @@ impl Variant {
                 facts,
                 ..Options::default()
             },
+            units: None,
+        }
+    }
+
+    /// The same as this many modules.
+    fn split(self, count: usize) -> Variant {
+        Variant {
+            name: format!("units{count}-{}", self.name),
+            units: NonZeroUsize::new(count),
+            ..self
         }
     }
 }
@@ -79,7 +92,15 @@ fn check() -> Result<()> {
     if words == ["bits"] {
         return bits(&root.join(".tmp/mir2llvm/bits")).map(|_| ());
     }
-    let parts = ["gate", "c", "lines", "answers", "sanitizers", "targets"];
+    let parts = [
+        "gate",
+        "c",
+        "lines",
+        "shims",
+        "answers",
+        "sanitizers",
+        "targets",
+    ];
     let unknown = |it: &&String| {
         !parts.contains(&it.as_str()) && !SUBJECTS.iter().any(|own| own.name == it.as_str())
     };
@@ -92,12 +113,13 @@ fn check() -> Result<()> {
     let names = SUBJECTS.each_ref().map(|it| it.name);
     let mut picked: Vec<&'static Subject> =
         SUBJECTS.iter().filter(|it| has(&names, it.name)).collect();
-    if words == ["c"] || words == ["lines"] {
+    if ["c", "lines", "shims"].iter().any(|it| words == [*it]) {
         // It has none of them.
         picked.clear();
     }
     let folder = root.join(".tmp/mir2llvm");
     let runtimes = Arc::new(Runtimes::new(folder.join("runtime")));
+    let rust = shims::Rust::new(root, folder.join("shims"));
     let replays = prepare(root, &folder, &picked, &runtimes)?;
     let mut jobs: Vec<Job> = Vec::new();
     if has(&parts, "c") || has(&parts, "gate") {
@@ -106,6 +128,9 @@ fn check() -> Result<()> {
     }
     if ["lines", "c", "gate"].iter().any(|it| has(&parts, it)) {
         jobs.extend(traces(root));
+    }
+    if has(&parts, "shims") || has(&parts, "gate") {
+        jobs.extend(rust_jobs(&rust, &runtimes));
     }
     if has(&parts, "gate") {
         jobs.extend(gate(&replays, &runtimes));
@@ -270,12 +295,20 @@ fn stub(exports: &[String], folder: &Path) -> Result<()> {
 fn make(replay: &Replay, variant: &Variant, folder: &Path) -> Result<()> {
     let options = &variant.options;
     std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
-    let module = folder.join("module.ll");
-    std::fs::write(&module, replay.own.translate(&replay.exports, options)?)
-        .map_err(|it| it.to_string())?;
-    let object = tools::object(&module, variant.level, options)?;
-    let runtime = replay.runtimes.get(options.target, options.is_sanitized)?;
-    tools::link(folder, &[object, runtime], options)
+    let mut objects = match variant.units {
+        None => {
+            let text = replay.own.translate(&replay.exports, options)?;
+            let module = tools::save(folder.join("module.ll"), &text)?;
+            vec![tools::object(&module, variant.level, options)?]
+        }
+        Some(count) => {
+            let modules = replay.own.units(&replay.exports, options, count)?;
+            let jobs = shims::LANES;
+            units::objects(&modules, folder, variant.level, options, jobs, tools::LIMIT)?
+        }
+    };
+    objects.push(replay.runtimes.get(options.target, options.is_sanitized)?);
+    tools::link(folder, &objects, options)
 }
 
 /// What to do in a folder of its own.
@@ -385,6 +418,12 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         jobs.push(job(it, tested()));
         if it.subject.is_optimized {
             jobs.push(job(it, Variant::new("all", 3, Facts::ALL)));
+        }
+        // The largest one of these, whose functions use most of each other.
+        if it.subject.name == "moq_wire" {
+            for variant in [tested(), Variant::new("all", 3, Facts::ALL)] {
+                jobs.push(job(it, variant.split(64)));
+            }
         }
         // What differs is the data layout and the runtime, which are the same for each crate.
         if it.subject.name == "spike" {
@@ -526,6 +565,28 @@ fn ships(root: &Path) -> Vec<Job<'_>> {
             platforms::shipped(root, "ours", folder, 0, &options).map(|_| String::new())
         },
     ));
+    jobs
+}
+
+/// A program that calls Rust, as one module and as several, which all have to say the same.
+fn rust_jobs<'t>(rust: &'t shims::Rust, runtimes: &'t Runtimes) -> Vec<Job<'t>> {
+    let mut lines = tested();
+    (lines.name, lines.options.has_debug) = ("debug-O0".into(), true);
+    let mut jobs = vec![Job {
+        name: "shims-signatures".into(),
+        run: Box::new(|_| shims::signatures(rust)),
+    }];
+    for variant in [tested(), lines, Variant::new("all", 3, Facts::ALL)] {
+        let split = [1, 4, 64].map(|it| variant.clone().split(it));
+        for it in split.into_iter().chain([variant]) {
+            jobs.push(Job {
+                name: format!("shims-{}", it.name),
+                run: Box::new(move |folder| {
+                    shims::check(rust, folder, it.level, &it.options, it.units, runtimes)
+                }),
+            });
+        }
+    }
     jobs
 }
 
@@ -873,6 +934,8 @@ fn targets(replay: &Replay) -> Vec<Job<'_>> {
                 let text = replay.own.translate(&replay.exports, &options)?;
                 std::fs::write(&module, text).map_err(|it| it.to_string())?;
                 tools::object(&module, 3, &options)?;
+                let modules = replay.own.units(&replay.exports, &options, shims::LANES)?;
+                units::objects(&modules, folder, 3, &options, shims::LANES, tools::LIMIT)?;
                 replay.runtimes.get(target, false)?;
                 Ok(" (only compiled)".into())
             }),

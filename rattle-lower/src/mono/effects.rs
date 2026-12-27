@@ -132,6 +132,7 @@ impl EffectTable {
                 FuncKind::Hook(RuntimeHook::HasKept | RuntimeHook::SkipValid) => {}
                 FuncKind::StandIn(_)
                 | FuncKind::ForeignImport { .. }
+                | FuncKind::RustShim(_)
                 | FuncKind::Declared
                 | FuncKind::Refused(_) => seeds.own.flags = EffectFlags::ALL,
             }

@@ -16,10 +16,13 @@
 //!
 //! `mirtext program` writes one that only has the `program` and its version.
 //!
+//! [`hosted`] reads another file, of a whole program that calls Rust. Neither reader takes the other's.
+//!
 //! No other field has a default. A function whose body has a construct that [`crate::syntax`] lacks is refused only if a translation
 //! reaches it, and anything else that isn't as this says fails here.
 
 mod decode;
+mod hosted;
 mod text;
 pub(crate) mod wire;
 
@@ -28,6 +31,8 @@ use crate::syntax::Program;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
+
+pub use hosted::{HOSTED_VERSION, hosted};
 
 type Result<T> = std::result::Result<T, String>;
 

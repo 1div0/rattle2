@@ -41,7 +41,8 @@ impl Program {
         add(&mut self.statics, more.statics, |_, a, b| a == b)?;
         add(&mut self.thread_locals, more.thread_locals, |_, a, b| {
             a == b
-        })
+        })?;
+        add(&mut self.shims, more.shims, |_, a, b| a == b)
     }
 }
 

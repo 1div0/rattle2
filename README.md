@@ -123,6 +123,7 @@ This is an unofficial experiment, not affiliated with Anthropic. Plans are in [q
 | So do the rest, such as `comb`, and that parser and our semantics are right | **Tested**, [as below](#what-the-modules-compute) |
 | [`mir2llvm`](#straight-to-llvm) writes LLVM's IR without `rustc`, and its objects compute what the MIR says | **Tested**, [as below](#straight-to-llvm) |
 | That IR, before LLVM optimizes it, means what the MIR does, for each function of ten crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [as below](#each-function-against-its-mir) |
+| `mir2llvm` calls Rust by the shims that Rattle's compiler writes for `extern "Rust"`, and makes a large program as several modules at once | **Tested**, [as below](#a-program-that-calls-rust), on x86-64 and ARM64 Linux and ARM64 macOS |
 | [`c_abi`](#a-library-that-c-calls), functions that C calls and that call others in C, never panics, overflows or goes out of bounds, and gives what its contracts say | **Proven** by Rattle, about its MIR, for any C that keeps [six contracts](rattle/c_abi_models/imports.axioms), and if its callers keep each `requires` |
 | `mir2llvm` makes a library of it that C calls as `clang` would, and that shows only the names on a list | **Tested**, [as below](#a-library-that-c-calls), on [each platform](#every-platform) but iPhones and ARM64 Windows |
 | With `--debug`, debuggers and crash reports show the lines of the `.rt` source in it, and the names of parameters | **Tested**, [as below](#lines-for-a-debugger). No proof covers a line |
@@ -4179,11 +4180,37 @@ Node and Bun have no WebCodecs, so a `slice` stands in for making a chunk, and a
 | They work on an iPhone and on ARM64 Windows | **Not tested.** They are only compiled, and `clang` has the same data layout for each |
 | An atomic on a raw pointer changes its address by bytes | **Tested**, on [48 answers](mir2llvm/tests/pointers.txt) of Rattle's interpreter for [MIR that we wrote](mir2llvm/tests/pointers.mir), as no source gives such MIR. `mir2llvm-tv` has no rule for it |
 | It refuses what it has no rule for | **Tested**, by [name](mir2llvm/tests/translate.rs). That includes what `boundary` takes from Rust: its stand-ins, and four exports that call a closure |
+| It calls Rust as `rustc` compiled it, and several modules compute what one does | **Tested**, [as below](#a-program-that-calls-rust) |
 | `mirtext`, `rattle-ir`, `rattle-lower`, `opt`, `llc` and `clang` | Trusted |
 
 **`noalias` on two equal pointers** goes unseen in every translated crate, as no recorded call passes one address twice. Only [a function that we wrote for it](mir2llvm/tests/small.mir) has two such pointers.
 
 **`snek c --simd-report` lists each vector operation that goes lane by lane**, by its function and statement in the MIR, with the reason, and with the line for a crate that has a `lines.sha256`. For another processor, take `cargo run -p mir2llvm --example emit -- rattle/CRATE --simd-report --cpu haswell`, or `--features +ssse3`.
+
+### A program that calls Rust
+
+Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [an operating system](quest/m19/mir2llvm-hosted-runtime.md).
+
+**Calls of Rust.** `rattle shims` writes a function of Rust for each one declared, as `rattle_shim_…` with C's calling convention. Our packages of MIR have no such function, so [`rattle/hosted`](rattle/hosted/src/main.rt) writes the whole program with the list of its shims, and [`rattle_ir::pkg::hosted`](rattle-ir/src/pkg/hosted.rs) reads that. It isn't a package: each reader refuses the other's file, and no `mir/` has one. `mir2llvm` then calls the shims directly.
+
+- **What crosses:** `bool`, `char`, numbers of up to 64 bits, addresses, references, a type of Rust's own as the address of its `Box`, and `&str`, `&[T]` and `&mut [T]` as an address and a length. Any other type is refused by name, and so are a result with a length for Windows, and a shim that doesn't fit its function's MIR.
+- **A panic in a shim ends the process.** Nothing unwinds into our code.
+
+**Several modules.** [`translate_units`](mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way, and `units::objects` runs `opt` and `llc` on some at a time. A name that another module uses is `hidden`, so no other library sees it. Each module also has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline. `translate` still writes one, and the same text as before.
+
+| | One module | 4 modules | 64 modules | 64 without copies |
+|---|---|---|---|---|
+| `moq_wire`, to objects | 10.4 s | 5.5 s | 1.6 s | 0.5 s |
+| `moq_track`, to objects | 5.4 s | 3.6 s | 1.2 s | 0.4 s |
+| `moq_wire`, its program | 1 | 1.06 | 1.06 | 3.79 |
+| `moq_track`, its program | 1 | 1.05 | 1.11 | 4.58 |
+| `varint`, its program | 1 | 1.20 | 1.19 | 2.02 |
+| `h264_transform`, its program | 1 | 1.00 | 1.00 | 10.15 |
+| `wire_simd`, its program | 1 | 1.12 | 1.01 | 12.68 |
+
+The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the processor's time of [each program](mir2llvm/bench) relative to one module, as the least of 7 runs, on a busy ARM64 Linux host. In 64 modules the text of `moq_wire` is 40 MB in place of 10. No process took more than 242 MiB for it, and `objects` starts no more at once than its `jobs`.
+
+**How we test it.** [A program of ours](rattle/hosted/example/src/main.rt) passes each kind of value both ways, drops handles in structs and enums, and has generics, a `dyn`, statics, function pointers, a thread local and a `HashMap`. `rustc` compiles the same source as Rust, and both have to print the same lines for six seeds and leave no handle. That runs as one module and as 1, 4 and 64, at `-O3`, and at `-O0` with AddressSanitizer and a test of each fact, natively on ARM64 and x86-64 Linux and ARM64 macOS. `rustc`'s own IR of the shims has to have the same signatures. The recorded calls of `moq_wire` run through 64 modules too. Only x86-64 Linux can write the MIR of that program again, with `just hosted`, and `just hosted --check` says whether it is what the tests have. `just ci` doesn't run that.
 
 ### Each function against its MIR
 
