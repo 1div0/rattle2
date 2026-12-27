@@ -69,6 +69,7 @@ const CALLS: &[(&str, &[Scalar])] = &[
     ("nanosleep", &[POINTER, POINTER]),
     ("newfstatat", &[U32, POINTER, POINTER, U32, U64]),
     ("openat", &[U32, POINTER, U32, U32, U64]),
+    ("pipe2", &[POINTER, U32]),
     ("pread64", &[U32, POINTER, U64, U64]),
     ("pwrite64", &[U32, POINTER, U64, U64]),
     ("read", &[U32, POINTER, U64]),
@@ -89,6 +90,9 @@ impl Body<'_, '_> {
         registers: &[&str],
         scalars: &[Scalar],
     ) -> Result<String> {
+        if name == "pipe2" && self.code.options.target == Target::MacArm64 {
+            return Err("no translation for the system call `pipe2` on macOS".into());
+        }
         let Some((_, expected)) = CALLS.iter().find(|(it, _)| *it == name) else {
             return Err(format!("no translation for the system call `{name}`"));
         };

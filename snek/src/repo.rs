@@ -911,14 +911,12 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
             }
             stale_helpers.insert(name.to_owned(), actual);
         }
+        // These are the pinned compiler's bootstrap tools. Editing a shared
+        // mirtext source must not disable the packer needed to rebuild it.
+        // The stdlib pin covers both tools and each step keys their exact bytes.
         for name in ["hosted_mir", "join"] {
             let path = pins.stdlib.join(name);
-            let actual = helper_source_hash(name)?;
-            if path.is_file()
-                && attested
-                    .get(name)
-                    .is_some_and(|expected| *expected == actual)
-            {
+            if path.is_file() && attested.contains_key(name) {
                 ensure_helper_arch(name, &path)?;
                 hosted_tooling.insert(name.to_owned(), store.add_bytes(&fs::read(path)?)?);
             }

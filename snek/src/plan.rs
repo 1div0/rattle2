@@ -934,7 +934,8 @@ impl Plan {
             Mode::HostedLinked { executable } => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
                 self.prove(last, &mut own, &planned, logic);
-                self.hosted_linked(&crates, last, &own, &planned, logic, tools, *executable);
+                self.typing(&mut own, &planned, logic);
+                self.hosted_linked(&crates, last, &own, &planned, tools, *executable);
             }
             _ if last.has("src/main.rt") => {
                 let mut own = self.plan(last, Role::Program, &planned, logic, false);
@@ -1087,20 +1088,25 @@ impl Plan {
         own.theorem = Some(self.push(draft.done(vec![theorem.clone()])));
 
         if own.role != Role::Program {
-            let typing = own.file("typing");
-            let mut draft = Draft::proof(Kind::Typing, "typing", own, &typing);
-            draft.named(own, &[]).logic("logic", &logic.crates);
-            let known = library().into_iter().map(|it| in_library(it, "contracts"));
-            draft.add(each("--contracts", known));
-            for it in below {
-                let contracts = it.file("contracts");
-                draft.add(vec!["--contracts".to_owned(), contracts.clone()]);
-                draft.reads(it.contracts, contracts.clone());
-                draft.reads(it.contracts, format!("{contracts}.layouts"));
-            }
-            draft.add(vec![theorem.clone()]).reads(own.theorem, theorem);
-            own.typing = Some(self.push(draft.done(vec![typing])));
+            self.typing(own, below, logic);
         }
+    }
+
+    fn typing(&mut self, own: &mut Planned, below: &[Planned], logic: &Logic) {
+        let theorem = own.file("theorem");
+        let typing = own.file("typing");
+        let mut draft = Draft::proof(Kind::Typing, "typing", own, &typing);
+        draft.named(own, &[]).logic("logic", &logic.crates);
+        let known = library().into_iter().map(|it| in_library(it, "contracts"));
+        draft.add(each("--contracts", known));
+        for it in below {
+            let contracts = it.file("contracts");
+            draft.add(vec!["--contracts".to_owned(), contracts.clone()]);
+            draft.reads(it.contracts, contracts.clone());
+            draft.reads(it.contracts, format!("{contracts}.layouts"));
+        }
+        draft.add(vec![theorem.clone()]).reads(own.theorem, theorem);
+        own.typing = Some(self.push(draft.done(vec![typing])));
     }
 
     /// Links the theorems of a program and of all below it.
@@ -1170,28 +1176,19 @@ impl Plan {
         (joined, list)
     }
 
-    /// Builds the runner's MIR package without making an ARM native Rattle image. The process
-    /// imports are linked by the hosted LLVM builder, which compiles `process.c` for this host.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the plan already has all inputs for this one hosted runner path"
-    )]
+    /// A foreign verdict requires an x86 image. Check the crate theorem and typing
+    /// under its foreign contracts, as for a library. Only the unproved executable
+    /// uses the joined bodies, never a claim about a whole-program verdict.
     fn hosted_linked(
         &mut self,
         crates: &[Crate],
         last: &Crate,
         own: &Planned,
         below: &[Planned],
-        logic: &Logic,
         tools: &Tools,
         executable_level: Option<Level>,
     ) {
-        let path = own.file("mir");
-        let mir = self.verdict(own, below, logic, &path, words(["--mir"]), None);
-        self.export(format!("{}.mir", own.stem), mir, path.clone());
-
-        let mut proof = proof_of(below, own);
-        proof.push(mir);
+        let proof = proof_of(below, own);
         self.aim(
             &last.folder,
             Claim::Conditional {
@@ -1204,6 +1201,23 @@ impl Plan {
             return;
         };
 
+        let path = own.file("mir");
+        let join = self.join_tool(tools);
+        let mut command = words(["hosted-join", &own.name]);
+        command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
+        let mut draft = Draft {
+            kind: Kind::Build,
+            crate_name: own.name.clone(),
+            command,
+            inputs: BTreeMap::new(),
+        };
+        draft.reads(Some(join), "proofs/join".to_owned());
+        for it in below.iter().chain([own]) {
+            draft
+                .add(vec![it.file("rtb")])
+                .reads(it.bodies, it.file("rtb"));
+        }
+        let mir = self.push(draft.done(vec![path.clone()]));
         let expansion_step = self.expansion(last, own, below);
         let expansion = own.file("expansion");
         let package = format!("proofs/{}.hosted.json", own.stem);
@@ -1998,7 +2012,11 @@ impl Plan {
 
         // The plain harness returns 52 for unsupported tests with `io` clauses.
         let report = format!("proofs/{stem}.report");
-        let command = words(["test", &executable, &list]);
+        let command = words([
+            if self.hosted { "hosted-test" } else { "test" },
+            &executable,
+            &list,
+        ]);
         let mut draft = Draft {
             kind: Kind::Test,
             crate_name: last.name().to_owned(),

@@ -119,11 +119,14 @@ pub(super) fn tests(
     work: &Work<'_>,
     args: &[String],
     outputs: &[String],
+    hosted: bool,
     text: &mut String,
 ) -> Result<u8> {
     let ([exe, list], [report]) = (args, outputs) else {
         bail!("invalid test command")
     };
+    // Rattle traps with SIGILL on x86. mir2llvm_abort calls abort() (SIGABRT).
+    let panic_status = if hosted { 134 } else { 132 };
     let tests = fs::read_to_string(work.path(list))?;
     let (mut passed, mut failed) = (0u64, 0u64);
     let mut report_text = String::new();
@@ -145,7 +148,7 @@ pub(super) fn tests(
         text.push_str(&String::from_utf8_lossy(&result.stderr));
         let ok = match (expected, status) {
             ("", 50) => true,
-            ("panics", 132) => {
+            ("panics", code) if code == panic_status => {
                 let wanted = words.next().unwrap_or_default();
                 panic_matches(&result.stderr, wanted)
             }

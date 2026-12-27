@@ -3,6 +3,8 @@
 #
 # Builds the bundle that `snek toolchain` downloads, from the pinned source: the compiler, the logic, and the standard
 # library with its proofs. Two builds give the same bytes. OUTPUT is a .tar.zst file, which this replaces.
+# On ARM64, run in the LLVM shell with SNEK_BOOTSTRAP_STDLIB pointing to the extracted
+# x86-64 stdlib directory built from this revision. Only its MIR packages and manifest are inputs.
 set -euo pipefail
 
 [ $# = 1 ] || [ $# = 3 ] || {
@@ -14,6 +16,9 @@ if [ $# = 3 ]; then
 	[[ $3 =~ ^[a-f0-9]{64}$ ]] || {
 		echo "error: expected a SHA-256" >&2; exit 2
 	}
+fi
+if [ "$(uname -m)" = aarch64 ]; then
+	bootstrap=$(realpath "${SNEK_BOOTSTRAP_STDLIB:?set to the extracted x86-64 stdlib directory from this revision}")
 fi
 cd "$(dirname "$0")/.."
 pins=$(rattle/snek.sh pins)
@@ -73,7 +78,12 @@ aarch64) expected_machine=183 ;;
 esac
 compiler_magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/rattle" | tr -d ' \n')
 compiler_machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/rattle" | tr -d ' \n')
-if [ "$(uname -m)" = x86_64 ] && [ "$compiler_magic" = 7f454c46 ] && [ "$compiler_machine" = "$expected_machine" ]; then
+if [ "$compiler_magic" != 7f454c46 ] || [ "$compiler_machine" != "$expected_machine" ]; then
+	echo "error: the bundled compiler is not an ELF for $(uname -m)" >&2
+	exit 1
+fi
+
+if [ "$(uname -m)" = x86_64 ]; then
 	# Hosted targets use these helpers directly. Build them once into the bundle, then attest the
 	# exact source trees below so ordinary hosted printing needs no LLVM tools.
 	mkdir -p "$work/helpers"
@@ -103,28 +113,33 @@ if [ "$(uname -m)" = x86_64 ] && [ "$compiler_magic" = 7f454c46 ] && [ "$compile
 		'
 	cp "$work/helpers/"*.hosted.json "$work/bundle/stdlib/"
 	cp "$work/helpers/"{hosted_mir,join} "$work/bundle/stdlib/"
+fi
 
-	: >"$work/bundle/stdlib/helpers.sha256"
-	for helper in join hosted_mir mirtext interpret lines; do
+: >"$work/bundle/stdlib/helpers.sha256"
+for helper in join hosted_mir mirtext interpret lines; do
+	case "$helper" in
+	join) files=(rattle/corpus/join/src/main.rt rattle/steps.py) ;;
+	hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt
+		rattle/mirtext/src/json.rt rattle/mirtext/src/names.rt rattle/mirtext/src/print.rt rattle/steps.py) ;;
+	*)
+		mapfile -t files < <(find "rattle/$helper/src" -type f -print)
 		case "$helper" in
-		join) files=(rattle/corpus/join/src/main.rt rattle/steps.py) ;;
-		hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt
-			rattle/mirtext/src/json.rt rattle/mirtext/src/names.rt rattle/mirtext/src/print.rt rattle/steps.py) ;;
-		*)
-			mapfile -t files < <(find "rattle/$helper/src" -type f -print)
-			case "$helper" in
-			interpret) files+=(rattle/interpret.sh) ;;
-			lines) files+=(rattle/lines/make.py) ;;
-			esac
-			files+=(rattle/steps.py)
-			;;
+		interpret) files+=(rattle/interpret.sh) ;;
+		lines) files+=(rattle/lines/make.py) ;;
 		esac
-		hash=$(printf '%s\n' "${files[@]}" | sort | xargs sha256sum | sha256sum)
-		hash=${hash%% *}
-		printf '%s %s\n' "$hash" "$helper" >>"$work/bundle/stdlib/helpers.sha256"
-	done
-else
-	echo "warning: skipping hosted helper packaging on $(uname -m); the pinned Rattle compiler emits x86-64 helper executables, so build hosted helpers with mir2llvm" >&2
+		files+=(rattle/steps.py)
+		;;
+	esac
+	hash=$(printf '%s\n' "${files[@]}" | sort | xargs sha256sum | sha256sum)
+	hash=${hash%% *}
+	printf '%s %s\n' "$hash" "$helper" >>"$work/bundle/stdlib/helpers.sha256"
+done
+if [ "$(uname -m)" = aarch64 ]; then
+	cmp "$bootstrap/helpers.sha256" "$work/bundle/stdlib/helpers.sha256" || {
+		echo "error: bootstrap helper sources differ from this revision" >&2
+		exit 1
+	}
+	rattle/bootstrap-arm64-tools.sh "$bootstrap" "$work/bundle/stdlib"
 fi
 
 # Every step starts without AnTT's cache, so nobody needs one. A file in both logics is stored once.

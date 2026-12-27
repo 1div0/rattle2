@@ -320,3 +320,54 @@ fn hosted_steps_use_staged_tools_and_scratch_outputs() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn expected_panics_require_the_backend_signal_and_message() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: String::new(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    let harness = root.path().join("harness");
+    fs::write(
+        &harness,
+        "#!/bin/sh\necho 'panicked: abc' >&2\nkill -\"$1\" $$\n",
+    )?;
+    let list = root.path().join("list");
+    for (op, signal) in [("test", "ILL"), ("hosted-test", "ABRT")] {
+        for (sent, message, expected) in [
+            (signal, "616263", 0),
+            (signal, "646566", 1),
+            (if signal == "ILL" { "ABRT" } else { "ILL" }, "616263", 1),
+        ] {
+            fs::write(&list, format!("{sent} example panics {message}\n"))?;
+            let work = sealed.stage(
+                vec![
+                    ("proofs/exe", harness.clone()),
+                    ("proofs/list", list.clone()),
+                ],
+                None,
+                false,
+            )?;
+            let result = work.run(
+                &[op.into(), "proofs/exe".into(), "proofs/list".into()],
+                &["proofs/report".into()],
+                None,
+                None,
+                None,
+                None,
+            )?;
+            assert_eq!(
+                result.status, expected,
+                "{op} {sent} {message}: {}",
+                result.text
+            );
+        }
+    }
+    Ok(())
+}

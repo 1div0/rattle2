@@ -59,11 +59,23 @@ fn hosted_runner_uses_the_unified_builder() {
             .windows(2)
             .any(|it| { it[0] == "proofs/snek_runner.mir" && it[1] == "snek_runner" })
     );
-    assert!(!plan.steps().any(|(_, step)| step.kind == Kind::Image));
+    let proof = &plan.aims()[0];
     assert!(matches!(
-        plan.aims().first().map(|it| &it.claim),
-        Some(Claim::Conditional { .. })
+        proof.claim,
+        Claim::Conditional { axioms: None, .. }
     ));
+    let kinds: Vec<_> = proof
+        .needs
+        .iter()
+        .map(|id| plan.step(*id).unwrap().kind)
+        .collect();
+    assert!(kinds.contains(&Kind::Theorem) && kinds.contains(&Kind::Typing));
+    assert!(!kinds.contains(&Kind::Build));
+    assert!(
+        !plan
+            .steps()
+            .any(|(_, step)| matches!(step.kind, Kind::Image | Kind::Verdict))
+    );
 }
 
 #[test]

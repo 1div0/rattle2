@@ -446,6 +446,19 @@ impl Work<'_> {
                 Ok(0)
             }
             "missing-helper" => bail!("{}", args.first().context("missing helper diagnostic")?),
+            "hosted-join" => {
+                let [output] = outputs else {
+                    bail!("invalid hosted join output")
+                };
+                finish(
+                    process::output(
+                        self.executable("proofs/join")?
+                            .arg(destination(output)?)
+                            .args(args),
+                    )?,
+                    text,
+                )
+            }
             "hosted-mirtext" => run::mirtext(self, args, outputs, text),
             "print" | "hosted-print" => print::package(self, args, op == "print", text),
             "answers" => interpret::answers(
@@ -458,7 +471,7 @@ impl Work<'_> {
             "marks" => marks::run(self, args, outputs, text),
             "entry" | "hosted-entry" => run::entry(self, args, outputs, op == "hosted-entry", text),
             "axioms" => run::axioms(self, args, text),
-            "test" => run::tests(self, args, outputs, text),
+            "test" | "hosted-test" => run::tests(self, args, outputs, op == "hosted-test", text),
             "count" | "time" => run::measure(self, op, args, text),
             _ => bail!("unknown step {op}"),
         }
