@@ -52,6 +52,20 @@ impl Outgoing {
         blocked
     }
 
+    /// Sets a fresh transport limit. It is valid only when already-written
+    /// bytes fit the new limit.
+    pub(crate) fn set_limit(&mut self, max_data: u64) -> bool
+        ensures { self.new.written ≡ self.old.written }
+        ensures fits { result ≡ true ↔ self.old.written ≤ max_data }
+        ensures limit { result ≡ true → self.new.max_data ≡ max_data }
+    {
+        if self.written > max_data {
+            return false;
+        }
+        self.max_data = max_data;
+        true
+    }
+
     /// The next bytes to send, in a frame of up to `space` bytes without its type and stream.
     pub(crate) fn next(&mut self, space: usize) -> Frame
         ensures { self.new.written ≡ self.old.written }

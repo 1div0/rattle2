@@ -95,6 +95,11 @@ fn note_protected(log: &mut Vec<u64>, header: &Protected) {
             log.push(*token_len as u64);
             log.push(*len);
         }
+        Protected::ZeroRtt { dst_cid, src_cid, len, version } => {
+            log.push(5);
+            note_ids(log, *dst_cid, *src_cid, *version);
+            log.push(*len);
+        }
         Protected::Handshake { dst_cid, src_cid, len, version } => {
             log.push(1);
             note_ids(log, *dst_cid, *src_cid, *version);
@@ -136,6 +141,10 @@ fn note_header(log: &mut Vec<u64>, header: &Header) {
             log.push(0);
             note_ids(log, *dst_cid, *src_cid, *version);
         }
+        Header::ZeroRtt { dst_cid, src_cid, version, .. } => {
+            log.push(5);
+            note_ids(log, *dst_cid, *src_cid, *version);
+        }
         Header::Handshake { dst_cid, src_cid, version, .. } => {
             log.push(1);
             note_ids(log, *dst_cid, *src_cid, *version);
@@ -170,7 +179,7 @@ pub fn packet(datagram: &[u8], cid_len: usize, grease: bool, log: &mut Vec<u64>)
     let parser = FixedLength::new(cid_len.min(20));
     let mut left = datagram;
     for _ in 0..8 {
-        let it = match PartialDecode::new(left, &parser, grease) {
+        let it = match PartialDecode::first(left, &parser, grease, false) {
             Ok(it) => it,
             Err(error) => return note_drop(log, &error),
         };
