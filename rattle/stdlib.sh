@@ -35,6 +35,8 @@ sha256sum --check <<<"$RATTLE_SHA256  $work/bundle/stdlib/rattle"
 # so build native antt inside the same isolated --build sandbox.
 listings() {
 	cp -r "$RATTLE_CACHE/src" "$work/build"
+	# The source tree is shared read-only. The bootstrap mutates this private copy.
+	chmod -R u+rwX "$work/build"
 	rm -rf "$work/build/rattle/build"
 	mkdir "$work/build/rattle/build"
 	rattle/sandbox.sh --build "$work/build" /ours/fetch.sh

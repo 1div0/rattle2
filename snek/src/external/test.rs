@@ -315,6 +315,21 @@ fn what_is_not_there_is_refused() {
 }
 
 #[test]
+fn an_unused_root_pin_is_not_fetched() {
+    let world = World::new();
+    let rev = "0123456789012345678901234567890123456789";
+    let repo = world.ours(&external("unused", CODECS, rev));
+    write(
+        &repo.root.join("rattle/p/snek.toml"),
+        b"[rs]\nexports = [\"p::f\"]",
+    )
+    .unwrap();
+    let (_, externals) = world.resolve(&repo).unwrap();
+    assert!(externals.place("external/unused").is_none());
+    assert!(!world.path("cache/git").join(rev).exists());
+}
+
+#[test]
 fn crates_of_one_name_and_cycles_are_refused() {
     let world = World::new();
     let (codecs, base) = chain(&world);

@@ -10,7 +10,7 @@ use mir2llvm::library::{self, Built, Library};
 use mir2llvm::system::{self, Part};
 use mir2llvm::{Facts, Options, Request, Target, WINDOWS};
 use rattle_ir::proof;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -630,6 +630,7 @@ pub fn shipped(
         exports: exports.clone(),
         host: foreign.host,
         may_take: BTreeSet::new(),
+        dlls: BTreeMap::new(),
         level,
         limit: LIMIT,
     };

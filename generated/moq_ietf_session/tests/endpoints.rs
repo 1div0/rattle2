@@ -1,23 +1,13 @@
 //! Two endpoints over lanes that a test can block, or one with a peer that says what the test wants. What each contract
 //! leaves open, and once was wrong.
 
-use moq_ietf_session as session;
+mod common;
+
+use common::*;
 use moq_ietf_session::{Endpoint, Event, Limits, Start, Stream, Track};
-
-#[path = "../../session_endpoints.rs"]
-mod session_endpoints;
-
-use session_endpoints::{Pair, Read, put, read};
 
 /// Whether to take few inputs, as Miri does and a build without optimizations. `snek test` sets the variable.
 const IS_SMOKE: bool = cfg!(miri) || option_env!("SNEK_SMOKE").is_some();
-
-/// What an endpoint calls the first of its streams with one direction that has a group.
-const FIRST_GROUP: u64 = 1;
-
-fn endpoint(is_client: bool) -> Endpoint {
-    Endpoint::new(1 << 16, 64, 256, is_client)
-}
 
 /// Two endpoints, the track of each, and the subscription.
 fn subscribed(before: u64, start: Start) -> (Pair, Track, Track, Stream) {
@@ -36,31 +26,6 @@ fn pair(mut publisher: Endpoint, before: u64, start: Start) -> (Pair, Track, Tra
         .subscribe("a", "v", start, None, 0, sink)
         .unwrap();
     (Pair::new(publisher, subscriber), source, sink, stream)
-}
-
-/// What happened, in words.
-fn say(event: &Event) -> String {
-    match event {
-        Event::Open { stream, .. } => format!("open {}", stream.serial()),
-        Event::Write(it) => format!("write {}", it.serial()),
-        Event::Finish(it) => format!("finish {}", it.serial()),
-        Event::Reset(it, code) => format!("reset {} {code:#x}", it.serial()),
-        Event::Stop(it, code) => format!("stop {} {code:#x}", it.serial()),
-        Event::Read(it) => format!("read {}", it.serial()),
-        Event::Complete(it) => format!("complete {}", it.serial()),
-        Event::Unsubscribed(it) => format!("unsubscribed {}", it.serial()),
-        Event::Refused(it, code) => format!("refused {} {code:#x}", it.serial()),
-        Event::Close(code) => format!("close {code:#x}"),
-        Event::GoAway => "goaway".into(),
-        Event::Busy | Event::Idle => unreachable!("nobody is told of these"),
-    }
-}
-
-fn log(pair: &Pair) -> Vec<String> {
-    let events = pair.events.iter();
-    events
-        .map(|(at, it)| format!("{at}: {}", say(it)))
-        .collect()
 }
 
 #[test]
@@ -153,165 +118,6 @@ fn a_subscription_starts_where_it_wants() {
             .collect();
         assert_eq!(keys, (first..3).collect::<Vec<_>>());
         assert!(pair.ends.iter().all(Endpoint::is_quiet));
-    }
-}
-
-/// One endpoint, and a peer that says what the test wants.
-struct Alone {
-    end: Endpoint,
-    /// What the endpoint wrote to each stream, by its name.
-    said: std::collections::BTreeMap<u64, Vec<u8>>,
-    log: Vec<String>,
-    /// The track that it publishes, or subscribes to.
-    track: Track,
-    now: u64,
-}
-
-/// What an endpoint calls its subscription, which it opens after its SETUP's stream.
-const ASKED: u64 = 1;
-
-/// SUBSCRIBE_OK for a track with this alias, and none of its objects.
-fn accepts(alias: u8) -> [u8; 4] {
-    [4, 2, alias, 0]
-}
-
-/// PUBLISH_DONE as the track ended, after so many streams.
-fn done(count: u8) -> [u8; 5] {
-    [0xb, 3, 2, count, 0]
-}
-
-/// A group's stream with one object of these bytes, and then its end.
-fn stream(alias: u8, key: u8, object: &[u8]) -> Vec<u8> {
-    let head = [0x50, alias, key, 0, 0, object.len() as u8];
-    [&head[..], object, &[0, 0, 3]].concat()
-}
-
-/// SUBSCRIBE to `a` and `v` with these parameters, whose count goes first.
-fn asks(request: u8, parameters: &[u8]) -> Vec<u8> {
-    let body = [&[request, 1, 1, b'a', 1, b'v'][..], parameters].concat();
-    [&[3, body.len() as u8][..], &body].concat()
-}
-
-/// REQUEST_UPDATE with these parameters.
-fn changes(request: u8, parameters: &[u8]) -> Vec<u8> {
-    let body = [&[request][..], parameters].concat();
-    [&[2, body.len() as u8][..], &body].concat()
-}
-
-impl Alone {
-    fn new(mut end: Endpoint) -> Alone {
-        let track = end.open_track().unwrap();
-        let mut it = Alone {
-            end,
-            said: Default::default(),
-            log: Vec::new(),
-            track,
-            now: 0,
-        };
-        it.turn();
-        it
-    }
-
-    /// It opened the connection, and subscribes to all of a track.
-    fn subscriber() -> (Alone, Stream) {
-        Alone::limited(endpoint(true))
-    }
-
-    fn limited(end: Endpoint) -> (Alone, Stream) {
-        let mut it = Alone::new(end);
-        let stream = it
-            .end
-            .subscribe("a", "v", Start::Oldest, None, 0, it.track)
-            .unwrap();
-        assert_eq!(stream.serial(), ASKED);
-        it.turn();
-        (it, stream)
-    }
-
-    /// The peer opened the connection, and this has the track's groups up to `count`.
-    fn publisher(count: u64) -> Alone {
-        let mut it = Alone::new(endpoint(false));
-        assert!(it.end.publish("a", "v", it.track));
-        for key in 0..count {
-            put(&mut it.end, it.track, key, &[key as u8]);
-        }
-        it
-    }
-
-    /// Does what it asks for.
-    fn turn(&mut self) {
-        loop {
-            let event = self.end.next();
-            match event {
-                Event::Busy => continue,
-                Event::Idle => return,
-                Event::Write(stream) => loop {
-                    let bytes = self.end.bytes(stream).to_vec();
-                    self.end.wrote(stream, bytes.len());
-                    if bytes.is_empty() {
-                        break;
-                    }
-                    self.said.entry(stream.serial()).or_default().extend(bytes);
-                },
-                _ => self.log.push(say(&event)),
-            }
-        }
-    }
-
-    /// Opens a stream with these bytes, and says how many of them it took.
-    fn open(&mut self, is_bidi: bool, bytes: &[u8]) -> (Stream, usize) {
-        let stream = self
-            .end
-            .accept(is_bidi)
-            .unwrap_or_else(|| panic!("it has room: {:?}", self.log));
-        let taken = self.end.recv(stream, bytes);
-        self.turn();
-        (stream, taken)
-    }
-
-    /// The same for one direction, and ends it if it took all.
-    fn send(&mut self, bytes: &[u8]) -> Stream {
-        let (stream, taken) = self.open(false, bytes);
-        if taken == bytes.len() {
-            self.end.fin(stream);
-            self.turn();
-        }
-        stream
-    }
-
-    fn tell(&mut self, stream: Stream, bytes: &[u8]) {
-        assert_eq!(self.end.recv(stream, bytes), bytes.len());
-        self.turn();
-    }
-
-    fn wait(&mut self, millis: u64) {
-        self.now += millis;
-        self.end.advance(self.now);
-        self.turn();
-    }
-
-    /// The groups that a reader finds, and which of them are whole.
-    fn groups(&mut self) -> Vec<(u64, bool)> {
-        let reader = self.end.open_reader(self.track, Some(0)).unwrap();
-        let mut all = Vec::new();
-        for it in read(&mut self.end, reader) {
-            match it {
-                Read::Group(key) => all.push((key, false)),
-                Read::Finished => all.last_mut().unwrap().1 = true,
-                Read::Frame(_) | Read::Cut | Read::Lost => {}
-            }
-        }
-        self.end.close_reader(reader);
-        all
-    }
-
-    fn has(&self, event: &str) -> bool {
-        self.log.iter().any(|it| it == event)
-    }
-
-    /// The code with which it closed the connection.
-    fn closed(&self) -> Option<&str> {
-        self.log.iter().find_map(|it| it.strip_prefix("close "))
     }
 }
 
@@ -900,7 +706,7 @@ type Asked<'a> = (&'a [u8], Result<Vec<u8>, &'a str>);
 #[test]
 fn a_publisher_checks_its_subscriber() {
     let refused = |code: u8| vec![5, 3, code, 0, 0];
-    let cases: [Asked; 10] = [
+    let cases: [Asked; 8] = [
         // The number of a request is one of the peer's: even, as it opened the connection.
         (&asks(1, &[0]), Err("0x4")),
         // A nine-byte varint can carry 2^62, which has the right parity but is just out of range.
@@ -913,11 +719,9 @@ fn a_publisher_checks_its_subscriber() {
         (&changes(2, &[0]), Err("0x3")),
         // An object filter, which would let through what it excludes.
         (&asks(0, &[1, 0x25, 1, 0]), Ok(refused(0x36))),
-        // PUBLISH, PUBLISH_NAMESPACE, FETCH and SUBSCRIBE_NAMESPACE.
-        (&[0x1d], Ok(refused(3))),
-        (&[6], Ok(refused(3))),
+        // FETCH and TRACK_STATUS.
         (&[0x16], Ok(refused(3))),
-        (&[0x50], Ok(refused(3))),
+        (&[0xd], Ok(refused(3))),
         // No track has that name.
         (&[3, 7, 0, 1, 1, b'a', 1, b'x', 0], Ok(refused(0x10))),
         (&[9], Err("0x3")),

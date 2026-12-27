@@ -2,7 +2,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.snek_ledger.specs.Commands use Text
 from Rattle.snek_ledger.specs.Steps use Has
-from Rattle.snek_ledger.types use ledger-Step as Step, command-AN_ANTT as AN_ANTT, command-AN_CODEGEN_INTERFACE as AN_CODEGEN_INTERFACE, command-AN_CONTRACTS as AN_CONTRACTS, command-AN_INTERFACE as AN_INTERFACE, command-AN_UNTRACKED as AN_UNTRACKED
+from Rattle.snek_ledger.types use ledger-Step as Step, command-AN_ANTT as AN_ANTT, command-AN_CODEGEN_INTERFACE as AN_CODEGEN_INTERFACE, command-AN_CONTRACTS as AN_CONTRACTS, command-AN_INTERFACE as AN_INTERFACE
 use Rattle.snek_ledger.types as ledger
 from Rattle.snek_plan.specs.Crates use is_one_of, stem
 from Rattle.snek_plan.specs.Plans use AreNeeded, Is, IsLibrary, steps_of, used
@@ -71,9 +71,8 @@ common_used : (below : List Text) (logics : Logic) (made : List Planned) (it : D
     → common below logics (used below made) it ≡ common below logics made it
 common_used below logics made it =
     let start = logic CRATES_LOGIC CRATES_HASHES logics.crates it in
-    ap (say AN_UNTRACKED)
-      (ap (contracts_below below DOT_BELOW (used below made)) (sources_used below made start)
-        ∙ contracts_below_used below DOT_BELOW made (sources below made start))
+    ap (contracts_below below DOT_BELOW (used below made)) (sources_used below made start)
+      ∙ contracts_below_used below DOT_BELOW made (sources below made start)
 
 -- The steps of a library are the same with these libraries before it as with those.
 pub record AreAlike (one : Crate) (logics : Logic) (these those : List Planned) : Type 0 where
@@ -107,7 +106,7 @@ mod _ {steps : List Step} {from to : List ℕ} where
   also : {id : ℕ} {this that : Draft} → Has to id → this ≡ that → Is steps from id this → Is steps to id that
   also {id} needed same is = subst (Is steps to id) same (record {
     step = is.step; needed = needed; is_step = is.is_step; sealed = is.sealed; command = is.command; outputs = is.outputs;
-    no_more = is.no_more; no_less = is.no_less; apart = is.apart
+    no_more = is.no_more; all_inputs = is.all_inputs; apart = is.apart
   })
 
   moved : {one : Crate} {logics : Logic} {these those : List Planned} {own : Planned}

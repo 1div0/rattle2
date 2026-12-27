@@ -1,17 +1,18 @@
 -- What a handle leads to, and what its operations promise.
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Threads.Algebra.Parts use Owned
-from Rattle.ffi_runtime.specs.Block use Spot
+from Rattle.ffi_runtime.specs.Block use Seam, Spot
 from Rattle.ffi_runtime.specs.Kept use Stays
 from Rattle.ffi_runtime.specs.Lane use Addresses, Lanes
 from Rattle.ffi_runtime.specs.Loans use Keeps
-from Rattle.ffi_runtime.specs.Life use Piece
+from Rattle.ffi_runtime.specs.Life use Life, Piece
 from Rattle.ffi_runtime.specs.Gate use
     Event, empties, encode, is_loan, is_moved, lent, moved, refuses, replay, shares, takes
-from Rattle.ffi_runtime.specs.Nodes use Extends, Happened, IsTurn, Names, Refuses, Rest, Turn, away, link_code
+from Rattle.ffi_runtime.specs.Nodes use Extends, Happened, Loaned, Names, Refuses, away, link_code
 from Rattle.ffi_runtime.types use
-    Empty, Loan, object-Content, object-Inner, object-Object, object-Place, object-Says, object-Shared, object-Track
+    Empty, Loan, object-Inner, object-Object, object-Place, object-Says, object-Shared, object-Track, spare-Entry
 from Rattle.ffi_runtime.types use gate-Status, gate-Status as Status
+from Rattle.ffi_runtime.specs.Spare use Spare
 from Rattle.history.specs use Log
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleLanguage.Value use Pointer
@@ -21,11 +22,6 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
-pub record Keys : Type 0 where
-  pub link : ℕ
-  pub life : ℕ
-  pub at : Pointer
-
 -- What names a value's place: the link to its node, and where it is.
 pub record Places : Type 0 where
   pub link : ℕ
@@ -34,6 +30,9 @@ pub record Places : Type 0 where
 -- What a contract sees of a loan doesn't name the value's type.
 abbrev pub Loans : Type 0 → Type 0
 Loans _ = Keeps
+
+abbrev pub Seams : (A B : Type 0) → Type 0
+Seams _ _ = Seam
 
 abbrev pub Says : Type 0
 Says = object-Says ℕ
@@ -50,26 +49,17 @@ mod _ (T : Type 0) where
   abbrev pub Inner : Type 0
   Inner = object-Inner T Spot Stays Stays Loans
 
-  abbrev pub Content : Type 0
-  Content = object-Content T Spot Stays Stays ℕ ℕ Loans
-
   abbrev pub Track : Type 0
-  Track = object-Track T Addresses Lanes
+  Track = object-Track T Addresses Lanes Piece Names
 
   abbrev pub Object : Type 0
-  Object = object-Object T Spot Stays Stays Addresses Lanes ℕ ℕ Loans Names
+  Object = object-Object T Seams Spot Stays Stays Addresses Lanes ℕ Life Piece ℕ Loans Loaned Names Spare
 
   abbrev pub Shared : Type 0
   Shared = object-Shared T Stays Piece Names
 
   abbrev pub Spots : Type 0
   Spots = Model × Spot T
-
--- What a value needs to move into a node that was empty.
-abbrev pub Settles : Rest → Turn → (fresh : ℕ) → (link : Owned) → Type 0
-Settles rest turn fresh link =
-    IsTurn turn rest.own.name rest.link.1.name 0 × (link.name ≡ rest.link.1.name)
-      × ((replay rest.log.items).phase ≡ lent false 0) × ((replay rest.log.items).atom ≡ fresh)
 
 -- After all that was before, its owner took the value and moved it out, at once.
 abbrev pub TakesOut : Names → (since : Log) → Log → Type 0
@@ -116,23 +106,11 @@ mod _ {T : Type 0} where
   abbrev pub places : Inner T → Places
   places it = record { link = it.link.name; at = place_of it.at }
 
-  abbrev pub places_in : Content T → Places
-  places_in it = record { link = it.link.1.name; at = place_of it.at }
-
-  abbrev pub keys : Content T → Keys
-  keys it = record { link = it.link.1.name; life = it.life.1; at = place_of it.at }
-
-  abbrev pub places_if : Option (Inner T) → Option Places
-  places_if none = none
-  places_if (some it) = some (places it)
-
-  -- It is empty only once its lifetime is over.
-  abbrev pub IsContent : Option (Inner T) → Option ℕ → (Model × Owned) → (Model × ℕ) → Spots T → Type 0
-  IsContent inner none link _ at = places_if inner ≡ some (record { link = link.1.name; at = place_of at })
-  IsContent _ (some ended) _ life _ = ended ≡ life.1
-
-  abbrev pub IsObject : Names → Content T → (life : ℕ) → Spots T → Type 0
-  IsObject node first life at = keys first ≡ record { link = node.link; life = life; at = place_of at }
+  -- The content is of the value in the room next to it, and stays in its own place.
+  abbrev pub IsObject : Names → Spare (spare-Entry (Inner T)) → Seam → Spots T → Type 0
+  IsObject node content seam at =
+      (content.at ≡ some seam.head) × (seam.room ≡ place_of at)
+        × (places content.value.first.1 ≡ record { link = node.link; at = place_of at })
 
   -- The lane is of the value here, and of the lifetimes that the node counts.
   abbrev pub IsLaned : Names → Track T → (at : Pointer) → Type 0

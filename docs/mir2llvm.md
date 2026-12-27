@@ -39,7 +39,7 @@
 
 ## A program that calls Rust
 
-Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [the hosted Linux runtime](../mir2llvm/tests/hosted/README.md).
+Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. The [ARM64 Linux bootstrap](../rattle/bootstrap-arm64.sh) uses the [hosted runtime](../mir2llvm/tests/hosted/README.md), which also runs on x86-64 Linux and Apple Silicon macOS. On macOS we have tested the hosted fixture and C ABI. Building the compiler there is separate work. **Rattle's proofs end at MIR. Tests cover the translator and runtime.**
 
 **Calls of Rust.** `rattle shims` writes a function of Rust for each one declared, as `rattle_shim_…` with C's calling convention. Our packages of MIR have no such function, so [`rattle/hosted`](../rattle/hosted/src/main.rt) writes the whole program with the list of its shims, and [`rattle_ir::pkg::hosted`](../rattle-ir/src/pkg/hosted.rs) reads that. It isn't a package: each reader refuses the other's file, and no `mir/` has one. `mir2llvm` then calls the shims directly.
 
@@ -262,7 +262,7 @@ On iOS 27.2.1 the iPhone passed all 24 programs. The runner checked for 16 KiB p
 - **The Apple targets start at macOS 12.3 and iOS 16**. Before macOS 14.4 and iOS 17.4, [the runtime](../mir2llvm/src/runtime.c) waits on a dispatch semaphore per sleeper. The runtime tests exercise both paths on a recent Mac.
 - **Android on Linux** has Android's own loader and C library, from AOSP, but Linux's kernel. The emulator has all of Android on ARM64.
 - **A crate with a thread-local** gets a library for Linux and Apple only. On Windows and Android it is refused by the name that LLVM calls.
-- **A library for Windows can't take a name from its process**, as `host` says it for CPython. A DLL has to name the file that has it.
+- **A library for Windows can't take a name from its process**, as `host` says it elsewhere. A DLL has to name the file that has it, which `mir2llvm` knows for CPython's: [`python3.dll` or `python3t.dll`](snek-ffi.md#python). An addon for Node is still refused.
 
 ## Lines for a debugger
 

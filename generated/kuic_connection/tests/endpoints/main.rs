@@ -2,6 +2,7 @@
 //! work with a real TLS, that they use several paths, and where ours does something else than `kuic`.
 
 mod differences;
+mod early;
 #[cfg(all(not(debug_assertions), not(miri), target_pointer_width = "64"))]
 mod model;
 mod net;

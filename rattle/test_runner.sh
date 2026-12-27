@@ -23,7 +23,10 @@ diff "$work/rust.json" "$work/rattle.json"
 # The same answer with each receipt checked again.
 rattle/snek.sh status --json | diff "$work/rust.json" -
 # Missing setup must never pick the Rust silently. A manually named program must actually run.
-mkdir "$work/cache"
+mkdir -p "$work/cache/snek"
+# External pins are read-only Git checkouts. Share them so the missing-setup
+# fixture can remove its temporary cache without trying to delete their files.
+ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/git" "$work/cache/snek/git"
 ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/rattle2" "$work/cache/rattle2"
 for command in status check prove; do
 	if XDG_CACHE_HOME=$work/cache rattle/snek.sh "$command" snek_plan >"$work/missing" 2>&1; then exit 1; fi
@@ -39,5 +42,9 @@ done
 if XDG_CACHE_HOME=$work/cache rattle/snek.sh status snek_plan >"$work/missing" 2>&1; then exit 1; fi
 grep -qF 'the runner or its states changed' "$work/missing"
 if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan >"$work/failed" 2>&1; then exit 1; fi
-cargo test -q -p snek --bin snek runner:: -- --ignored
+if [ -z "${SNEK_BIN:-}" ]; then
+	cargo build -q -p snek --bin snek
+	SNEK_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/snek"
+fi
+SNEK_WORKER="$(realpath "$SNEK_BIN")" cargo test -q -p snek --bin snek runner:: -- --ignored
 for it in "$@"; do "$it"; done

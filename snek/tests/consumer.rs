@@ -3,11 +3,14 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "rs")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
 
 /// The test that the package has too. It asks for the answers of Rattle's interpreter where this says.
+#[cfg(feature = "rs")]
 const ANSWERS: &str = r#"
 #[test]
 fn answers() {
@@ -33,11 +36,13 @@ fn answers() {
 "#;
 
 /// A repository with one package, and the folders that its commands use.
+#[cfg(feature = "rs")]
 struct Consumer {
     folder: TempDir,
     name: &'static str,
 }
 
+#[cfg(feature = "rs")]
 fn copy(from: &Path, to: &Path) {
     if from.is_dir() {
         fs::create_dir_all(to).unwrap();
@@ -50,6 +55,7 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+#[cfg(feature = "rs")]
 impl Consumer {
     /// Of the crate of this name, which uses these.
     fn new(name: &'static str, uses: &[&str], functions: &[&str]) -> Self {
@@ -359,11 +365,13 @@ fn a_build_takes_only_rust_that_is_not_stale() {
 }
 
 #[test]
+#[cfg(feature = "rs")]
 fn kodecs_h265_is_the_same_in_a_checkout_and_in_a_package() {
     Consumer::new("kodecs_h265", &["rbsp"], &["stream_cases"]).both_ways();
 }
 
 #[test]
+#[cfg(feature = "rs")]
 fn moq_auth_is_the_same_in_a_checkout_and_in_a_package() {
     let functions = [
         "claims_cases",
@@ -378,6 +386,7 @@ fn moq_auth_is_the_same_in_a_checkout_and_in_a_package() {
 
 /// None of these builds a package.
 #[test]
+#[cfg(feature = "rs")]
 fn a_package_that_is_not_whole_is_refused() {
     let it = Consumer::new("kodecs_h265", &["rbsp"], &["stream_cases"]);
     let (package, generated) = (it.package(), it.package().join("src/generated"));
@@ -423,6 +432,7 @@ fn a_package_that_is_not_whole_is_refused() {
 
 /// The second run needs no MIR, and an edit that can change the Rust does.
 #[test]
+#[cfg(feature = "rs")]
 fn the_cache_has_what_the_same_inputs_made() {
     let it = Consumer::new("kodecs_h265", &["rbsp"], &["stream_cases"]);
     let cache = it.folder.path().join("cache");

@@ -26,10 +26,6 @@ Implementation:
   - **Proven:** only 64-bit Rattle MIR (and any added `moq_wire` wrapper functions if `#173` splits). **Tested only:** `mir2wasmgc` subtype-struct codegen, `U53` crossings, Binaryen `wasm-opt`, and Node/Bun/Chromium parity.
   - Run full `mir2wasmgc` interpreter-replay and random-program tests against `mir2rs` in Node, Bun, and headless Chromium, plus `just gc-bench` and `just ci`.
 
-## Required
-
-- [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/quest/m14/wasmgc-zero-copy-diagnostics.md) - strips test harnesses first so the 40 kB gzipped gate measures production exports
-
 ## Closes
 
 - [moq_wire: one read and write for all messages can't be tree-shaken](https://github.com/kixel-ai/rattle2/issues/173)

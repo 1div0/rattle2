@@ -1,0 +1,219 @@
+//! The namespaces that the peer publishes, and what the application knows of them.
+//!
+//! A peer can publish one namespace by several requests, and by the answers to several of ours. Then it is active until the last
+//! of them ends. Only what changed since the application asked is kept, and not how often.
+
+use crate::names::NAMES_MAX;
+use moq_coding::Path;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Each namespace once, with how many claims to it there are.
+#[derive(Drop)]
+pub struct Claims {
+    /// The application knows that these are active.
+    known: BTreeMap<Path, u64>,
+    /// These are too, but it doesn't know yet.
+    news: BTreeMap<Path, u64>,
+    /// These ended, and it doesn't know yet. They don't count as the peer's, which can't tell what the application read.
+    ended: BTreeMap<Path, ()>,
+    ghost few: { length known + length news ≤ types.names-NAMES_MAX },
+    ghost told: { length known + length ended ≤ types.names-NAMES_MAX },
+    ghost once: { (path : _) → specs.has_at known path ≡ true → specs.has_at news path ≡ false },
+    ghost over: { (path : _) → specs.has_at ended path ≡ true → specs.is_active known news path ≡ false },
+}
+
+/// The claims of one stream, to each namespace once. They are linear, so whoever ends the stream has to release them.
+pub struct Holds {
+    paths: BTreeSet<Path>,
+    ghost few: { length paths ≤ types.names-NAMES_MAX },
+}
+
+impl Holds {
+    pub fn new() -> Holds
+        ensures { result.paths ≡ [] }
+    {
+        Holds { paths: BTreeSet::new() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    /// The session is over, and its [`Claims`] with it.
+    pub fn void(self) {
+        let Holds { paths: _ } = self;
+    }
+}
+
+/// What came of a claim.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Claimed {
+    New,
+    /// The stream claims it already.
+    Again,
+    /// There are too many.
+    Full,
+}
+
+impl Claims {
+    pub fn new() -> Claims
+        ensures { (result.known ≡ []) × (result.news ≡ []) × (result.ended ≡ []) }
+    {
+        Claims { known: BTreeMap::new(), news: BTreeMap::new(), ended: BTreeMap::new() }
+    }
+
+    /// Forgets a namespace, and gives what it was.
+    fn take(&mut self, path: &Path) -> Taken
+        ensures free { specs.IsFree self.new path.now }
+        ensures active { specs.was_active result ≡ specs.is_active self.old.known self.old.news path.now }
+        ensures room {
+            specs.was_active result ≡ true → length self.new.known + length self.new.news < types.names-NAMES_MAX
+        }
+        ensures seat {
+            specs.was_told result ≡ true → length self.new.known + length self.new.ended < types.names-NAMES_MAX
+        }
+        ensures kept {
+            specs.was_active result ≡ false → (self.new.known ≡ self.old.known) × (self.new.news ≡ self.old.news)
+        }
+    {
+        if let Some(count) = self.known.remove(path) {
+            return Taken::Known(count);
+        }
+        if let Some(count) = self.news.remove(path) {
+            return Taken::News(count);
+        }
+        match self.ended.remove(path) {
+            Some(()) => Taken::Ended,
+            None => Taken::Neither,
+        }
+    }
+
+    /// Keeps one that isn't there.
+    fn put(&mut self, path: Path, it: Taken)
+        requires free { specs.IsFree self.old path }
+        requires room { specs.was_active it ≡ true → length self.old.known + length self.old.news < types.names-NAMES_MAX }
+        requires seat { specs.was_told it ≡ true → length self.old.known + length self.old.ended < types.names-NAMES_MAX }
+        ensures active { specs.is_active self.new.known self.new.news path ≡ specs.was_active it }
+    {
+        match it {
+            Taken::Known(count) => {
+                self.known.insert(path, count);
+            }
+            Taken::News(count) => {
+                self.news.insert(path, count);
+            }
+            Taken::Ended => {
+                self.ended.insert(path, ());
+            }
+            Taken::Neither => {}
+        }
+    }
+
+    fn is_active(&self, path: &Path) -> bool
+        ensures { result ≡ specs.is_active self.now.known self.now.news path.now }
+    {
+        self.known.contains_key(path) || self.news.contains_key(path)
+    }
+
+    /// One more claim. False if there are too many namespaces.
+    fn add(&mut self, path: &Path) -> bool
+        ensures active { result ≡ true → specs.is_active self.new.known self.new.news path.now ≡ true }
+        ensures full { result ≡ false → self.new ≡ self.old }
+    {
+        if self.known.len() + self.news.len() >= NAMES_MAX && !self.is_active(path) {
+            return false;
+        }
+        let now = match self.take(path) {
+            Taken::Known(count) => Taken::Known(count.saturating_add(1)),
+            Taken::News(count) => Taken::News(count.saturating_add(1)),
+            // The application never hears of the end that was.
+            Taken::Ended => Taken::Known(1),
+            Taken::Neither => Taken::News(1),
+        };
+        self.put(path.clone(), now);
+        true
+    }
+
+    /// One claim less.
+    fn lose(&mut self, path: &Path) {
+        let now = match self.take(path) {
+            Taken::Known(count) if count > 1 => Taken::Known(count - 1),
+            Taken::News(count) if count > 1 => Taken::News(count - 1),
+            Taken::Known(_) | Taken::Ended => Taken::Ended,
+            // The application never hears that there was any.
+            Taken::News(_) | Taken::Neither => Taken::Neither,
+        };
+        self.put(path.clone(), now);
+    }
+
+    /// A stream says that a namespace is active.
+    pub fn claim(&mut self, holds: &mut Holds, path: &Path) -> Claimed
+        ensures active { result ≡ types.New → specs.is_active self.new.known self.new.news path.now ≡ true }
+        ensures same { result ≢ types.New → (self.new ≡ self.old) × (holds.new ≡ holds.old) }
+    {
+        if holds.paths.contains(path) {
+            return Claimed::Again;
+        }
+        if holds.paths.len() >= NAMES_MAX || !self.add(path) {
+            return Claimed::Full;
+        }
+        holds.paths.insert(path.clone());
+        Claimed::New
+    }
+
+    /// It says that it isn't any more. False if it never said that it was.
+    pub fn release(&mut self, holds: &mut Holds, path: &Path) -> bool {
+        let is_held = holds.paths.remove(path);
+        if is_held {
+            self.lose(path);
+        }
+        is_held
+    }
+
+    /// The stream is over, and with it all that it said.
+    pub fn end(&mut self, holds: Holds) {
+        let Holds { paths } = holds;
+        let mut paths = paths;
+        'held: while let Some(path) = paths.pop_first() {
+            self.lose(&path);
+        }
+    }
+
+    pub fn has_news(&self) -> bool
+        ensures { result ≡ false → specs.IsRead self.now }
+    {
+        !self.news.is_empty() || !self.ended.is_empty()
+    }
+
+    /// A namespace that became active or ended since the application heard of it, and which of the two. `None` if it knows all.
+    /// Those that ended come first, which leaves room for the others.
+    pub fn next(&mut self) -> Option<(Path, bool)>
+        ensures news {
+            (it : _) → result ≡ Some it
+                → (specs.is_active self.old.known self.old.news it.0 ≡ it.1) × (specs.is_told self.old it.0 ≡ not it.1)
+        }
+        ensures empty { result ≡ None → specs.IsRead self.new }
+        ensures all {
+            result ≡ None → (path : _) → specs.is_told self.new path ≡ specs.is_active self.new.known self.new.news path
+        }
+    {
+        if let Some((path, _)) = self.ended.first_key_value() {
+            let path = path.clone();
+            self.ended.remove(&path)?;
+            return Some((path, false));
+        }
+        let path = self.news.first_key_value()?.0.clone();
+        let count = self.news.remove(&path)?;
+        self.known.insert(path.clone(), count);
+        Some((path, true))
+    }
+}
+
+/// What a namespace was, with how many claims.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Known(u64),
+    News(u64),
+    Ended,
+    Neither,
+}

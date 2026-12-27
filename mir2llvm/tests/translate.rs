@@ -979,7 +979,14 @@ fn an_import_that_no_host_has_is_refused() {
         let mut module =
             mir2llvm::translate(&program, &request, &Options::default()).expect("a module");
         let binding = &foreign.binding;
-        let added = tables.add(&mut module, binding, &interface, &foreign.host, Abi::Abi3);
+        let added = tables.add(
+            &mut module,
+            Options::default().target,
+            binding,
+            &interface,
+            &foreign.host,
+            Abi::Abi3,
+        );
         match added {
             Ok(_) => assert!(is_there, "{symbol}"),
             Err(error) => assert!(!is_there && error.contains(symbol), "{symbol}: {error}"),

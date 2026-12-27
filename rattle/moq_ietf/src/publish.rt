@@ -122,6 +122,8 @@ pub struct Publish<'a> {
     pub group_order: Option<GroupOrder>,
     /// The subscription's Location Filter (draft-22), `None` when absent: unfiltered.
     pub filter: Option<Filter>,
+    /// SUBSCRIBE_TRACKS_ID (draft-23): the SUBSCRIBE_TRACKS that this answers, if any. Before, nothing says so.
+    pub listing: Option<RequestId>,
 }
 
 /// Whether PUBLISH may carry FILL_PARAMETERS and SUBSCRIBE_TRACKS_ID (draft-23 section 9.8). Before draft-23 neither is
@@ -146,6 +148,10 @@ impl<'a> Message<'a> for Publish<'a> {
         let subscriber_priority = if draft20 { self.subscriber_priority } else { None };
         let filter = if draft20 { self.filter } else { None };
         let group_order = if draft20 { self.group_order } else { None };
+        let listing = match self.listing {
+            Some(it) if has_fill(version) => Some(it.0),
+            _ => None,
+        };
         encode_params!(w, version,
             0x03 => self.authorization_token,
             0x09 => self.largest_location,
@@ -154,6 +160,7 @@ impl<'a> Message<'a> for Publish<'a> {
             0x20 => subscriber_priority,
             0x21 => filter,
             0x22 => group_order,
+            0x36 => listing,
         );
 
         // Track Properties are the final field, so nothing may follow.
@@ -166,9 +173,9 @@ impl<'a> Message<'a> for Publish<'a> {
         let track_alias = r.varint()?;
 
         // GROUP_ORDER is legal on PUBLISH from draft-22, when the subscription parameters moved here; before that it
-        // closes the session. The draft-22 parameters have to parse even though reverse publishing is unsupported: an
-        // unlisted parameter fails the whole message, which would kill the session instead of letting the request reach
-        // NOT_SUPPORTED. The timeouts are dropped.
+        // closes the session. The draft-22 parameters have to parse even where nobody acts on them: an unlisted parameter
+        // fails the whole message, which would kill the session instead of letting the request get its answer. The timeouts
+        // are dropped.
         let draft20 = Filter::is_draft20(version);
         decode_params!(r, version,
             0x02 => _object_delivery_timeout: Option<u64> where draft20,
@@ -181,10 +188,9 @@ impl<'a> Message<'a> for Publish<'a> {
             0x20 => subscriber_priority: Option<u8> where draft20,
             0x21 => filter: Option<Filter> where draft20,
             0x22 => group_order: Option<GroupOrder> where draft20,
-            // Draft-23 adds two (section 9.8). Both are read and dropped: neither changes the refusal the request is headed
-            // for.
+            // Draft-23 adds two (section 9.8). The fill is dropped.
             0x23 => _fill: Option<Fill> where has_fill(version),
-            0x36 => _subscribe_tracks_id: Option<u64> where has_fill(version),
+            0x36 => listing: Option<u64> where has_fill(version),
         );
         let properties = Properties::decode(r, version)?;
         // Last, so a malformed field closes the session before a token refusal.
@@ -202,6 +208,7 @@ impl<'a> Message<'a> for Publish<'a> {
             subscriber_priority,
             group_order,
             filter,
+            listing: listing.map(RequestId),
         })
     }
 }

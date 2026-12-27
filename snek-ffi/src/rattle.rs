@@ -154,7 +154,9 @@ struct Writer<'a> {
 /// What a `Borrow` or a `Near` has inside.
 const PACKED: &str = "cross-Packed";
 /// What a `Nearby` has inside.
-const NEARBY: [&str; 2] = ["cross-Single", "object-Shared"];
+const NEARBY: [&str; 2] = [SINGLE, "object-Shared"];
+/// What a `Passed` has inside.
+const SINGLE: &str = "cross-Single";
 
 struct Callback {
     signature: String,
@@ -173,13 +175,16 @@ struct Pass {
     ready: Option<String>,
     /// How it lends, if it can.
     lender: Lender,
+    /// The runtime's types with an invariant that its use has.
+    generics: &'static [&'static str],
 }
 
 #[derive(Clone, PartialEq, Eq)]
 enum Lender {
     No,
-    /// A C getter lends a field under one lock. Its refusal uses the signature’s empty result.
-    Field {
+    /// What C gave as this lends by itself, with no use that begins before the call. `fail` is what a refusal gives.
+    Near {
+        from: String,
         fail: String,
     },
     /// `ffi_runtime`'s `Nearby`, whose closure gets a `&T`, or a `Reading`, whose closure gets a `&[T]`.
@@ -206,6 +211,7 @@ impl Pass {
             end: None,
             ready: None,
             lender: Lender::No,
+            generics: &[],
         }
     }
 }
@@ -452,15 +458,6 @@ impl Writer<'_> {
                 && self.abi.api.objects[*i].form != Form::String
             {
                 self.generics.insert(PACKED);
-            }
-        }
-        for (_, ty) in &sig.params {
-            // It begins a use of what a `Near` leads to, unless each use has to have that alone.
-            if let Ty::Ref(i) = ty
-                && self.abi.api.objects[*i].sync
-                && !self.abi.api.objects[*i].form.is_sliced()
-            {
-                self.generics.extend(NEARBY);
             }
         }
         let ret = match &sig.ret {
@@ -803,7 +800,7 @@ fn invariants(name: &str, generics: &BTreeSet<&str>, has_kept: bool) -> String {
     }
     let mut text = format!(
         "{INVARIANTS}from Rattle.{name}.crate.given use {}\nfrom Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden\n\
-         from Rattle.history.contracts use Ledger-read-Hidden, Seen-read-Hidden\n",
+         from Rattle.history.contracts use Ledger-read-Hidden\n",
         goals.join(", ")
     );
     // A `Single` speaks of a length.
@@ -820,13 +817,13 @@ fn invariants(name: &str, generics: &BTreeSet<&str>, has_kept: bool) -> String {
     for it in generics {
         let _ = write!(
             text,
-            "\npub ffi_runtime-{it}-is_parametric {{𝓁}} :\n  ⦃the-Seen-read : Seen-read-Hidden {{𝓁}}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {{𝓁}}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {{𝓁}}⦄ → ffi_runtime-{it}-is_parametric-goal {{𝓁}}\n\
+            "\npub ffi_runtime-{it}-is_parametric {{𝓁}} :\n  ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {{𝓁}}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {{𝓁}}⦄ → ffi_runtime-{it}-is_parametric-goal {{𝓁}}\n\
              ffi_runtime-{it}-is_parametric = grind{}\n",
             with(it)
         );
     }
     if has_kept {
-        text += "\npub ffi_runtime-retained-State-is_parametric {𝓁} :\n  ⦃the-Seen-read : Seen-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {𝓁}⦄ → ffi_runtime-retained-State-is_parametric-goal {𝓁}\nffi_runtime-retained-State-is_parametric = grind length-map\n";
+        text += "\npub ffi_runtime-retained-State-is_parametric {𝓁} :\n  ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {𝓁}⦄ → ffi_runtime-retained-State-is_parametric-goal {𝓁}\nffi_runtime-retained-State-is_parametric = grind length-map\n";
     }
     text
 }

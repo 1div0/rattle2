@@ -81,6 +81,11 @@ impl Endpoint {
         Some(Info::told(self.it()?.session.told(stream.id())?))
     }
 
+    /// The same of a track that this side follows.
+    pub fn track_info(&self, track: Track) -> Option<Info> {
+        Some(Info::told(self.it()?.session.told_of(track.id())?))
+    }
+
     // ---- Frames with times
 
     /// As `write`, with the time of the frame. A group starts at its key, and that is the time of its first frame. `None` also if
@@ -172,7 +177,7 @@ impl Endpoint {
     pub fn subscribe_headers(
         &mut self, path: &str, identity: Option<&Identity>, name: &str, start: Start, end: Option<u64>, priority: i8, track: Headers,
     ) -> Option<Stream> {
-        self.ask(path, identity, name, start, end, priority, track.0, true)
+        self.request(path, identity, name, start, end, priority, track.0, true)
     }
 
     pub fn open_headers_reader(&mut self, track: Headers, start: Option<u64>) -> Option<HeadersReader> {

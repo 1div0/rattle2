@@ -17,13 +17,7 @@ mod test;
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
 /// Our own files and folders that print a program, and run the interpreter.
-pub const PRINTING: [&str; 5] = [
-    "print.sh",
-    "interpret.sh",
-    "steps.py",
-    "mirtext",
-    "interpret",
-];
+pub const PRINTING: [&str; 2] = ["mirtext", "interpret"];
 
 /// The folder that has them in the repository of `snek`. A program's `sources.sha256` names them so in every repository.
 const HOME: &str = "rattle";
@@ -83,7 +77,6 @@ fn bootstrap_files() -> impl Iterator<Item = Bundled> {
         !name.starts_with("rattle/")
             || name.starts_with("rattle/snek")
             || name.starts_with("rattle/sha256/")
-            || *name == "rattle/sandbox.sh"
     })
 }
 
@@ -91,9 +84,6 @@ fn bootstrap_files() -> impl Iterator<Item = Bundled> {
 pub fn bootstrap(to: &Path) -> Result<()> {
     for (file, bytes) in bootstrap_files() {
         put(&to.join(file), bytes)?;
-    }
-    for script in ["rattle/sandbox.sh", "rattle/snek.sh"] {
-        crate::store::set_mode(&to.join(script), 0o755)?;
     }
     Ok(())
 }

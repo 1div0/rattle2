@@ -61,9 +61,50 @@ fn talk(ends: &mut [End; 2], now: &mut u64, until: u64) {
     }
 }
 
+fn resumed(identity: &Identity, reject: bool) -> [End; 2] {
+    let setup = crate::early::setup();
+    [false, true].map(|server| {
+        let (from, says) = start(START, server, &setup);
+        let tls = if server {
+            let mut tls = rattle_native::tls::Session::server(identity, &says);
+            if reject {
+                tls.reject_early_data();
+            }
+            tls
+        } else {
+            rattle_native::tls::Session::client(identity, &says)
+        };
+        let session = crate::session::register(tls, server, false);
+        let tokens = provider::add_tokens(|_, _| None);
+        let conn = Connection::new(from, &setup.config, session, source(), tokens);
+        End::new(conn.unwrap_or_else(|_| panic!("valid settings")), server)
+    })
+}
+
+fn resumes() {
+    let identity = Identity::resumable();
+    let mut first = resumed(&identity, false);
+    assert!(matches!(first[0].conn.open(true, None, 0), Ok(None)));
+    let mut now = START;
+    talk(&mut first, &mut now, START + 1000 * MILLI);
+    assert!(first.iter().all(|end| end.conn.is_confirmed()));
+    drop(first);
+    for reject in [false, true] {
+        let mut pair = resumed(&identity, reject);
+        let mut now = crate::early::flight(&mut pair, reject);
+        talk(&mut pair, &mut now, START + 1000 * MILLI);
+        assert!(pair.iter().all(|end| end.conn.is_confirmed()));
+        assert_eq!(pair[1].reads.len(), 1);
+        assert_eq!(pair[1].reads[0].1, b"early stream");
+    }
+}
+
 /// One test, as it counts all entries of the table.
 #[test]
 fn a_real_tls_works() {
+    crate::early::tickets();
+    resumes();
+    assert_eq!(provider::entries(), 0);
     let mut now = START;
     let mut pair = ends(true);
     talk(&mut pair, &mut now, START + 1000 * MILLI);

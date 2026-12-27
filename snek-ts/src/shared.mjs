@@ -30,7 +30,7 @@ export function decode(bytes) {
 }
 
 // Byte ranges of a memory with `base` bytes that are not the host's, a `buffer`, and `grow(bytes)` for at least that many more.
-// Offsets are relative to the base. Reacquire .bytes after growing the memory.
+// Offsets are relative to the base. Reacquire .bytes after growing the memory, including after a bulk byte conversion.
 export function regions(memory, base = 0) {
 	const ranges = new WeakMap();
 	const temporary = new Set();
@@ -51,8 +51,15 @@ export function regions(memory, base = 0) {
 			at,
 			length,
 			get bytes() {
-				if (!ranges.has(token)) throw new TypeError("expired region");
-				return new Uint8Array(memory.buffer, at, length);
+				const range = ranges.get(token);
+				if (!range) throw new TypeError("expired region");
+				// The caller can shadow .buffer on the view. Keep the identity private.
+				const buffer = memory.buffer;
+				if (range.buffer !== buffer) {
+					range.view = new Uint8Array(buffer, at, length);
+					range.buffer = buffer;
+				}
+				return range.view;
 			},
 		});
 		ranges.set(token, { at, end, length });
@@ -97,6 +104,7 @@ export function regions(memory, base = 0) {
 			if (!range) throw new TypeError("expected a region from this instance");
 			return range;
 		},
+		highWater() { return Math.max(reserved, scratch, explicitEnd); },
 		api: { region: (offset, length) => region(offset, length), reserve, copy, end },
 	};
 }
@@ -138,7 +146,7 @@ export function bind(bindings, own) {
 				if (typeof text !== "string") throw new TypeError("expected a string");
 				return own.copyIn(index, new TextEncoder().encode(text));
 			};
-			case "decode": return (value) => decode(own.copyBytes(checked(value)));
+			case "decode": return (value) => decode(own.copyOut(checked(value)));
 			default: throw new TypeError("unknown binding " + op);
 		}
 	}

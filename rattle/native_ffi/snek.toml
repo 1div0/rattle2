@@ -15,10 +15,8 @@ image = "rattle/native_ffi/image.sh"
 sources = [
   "Cargo.toml",
   "flake.lock",
-  "nix/rattle-root.nix",
   "flake.nix",
   "native",
-  "rattle/native_cargo.sh",
   "rust-toolchain.toml",
 ]
 axioms = "native_ffi.verdict.axioms"

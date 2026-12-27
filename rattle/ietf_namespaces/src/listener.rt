@@ -1,0 +1,82 @@
+//! What one peer is told of our namespaces: the answer to its SUBSCRIBE_NAMESPACE.
+
+use crate::names::{NAMES_MAX, Names};
+use crate::talk::Answering;
+use moq_coding::{Path, SessionError};
+use moq_ietf::{Namespace, NamespaceDone};
+use session_parts::pipe::Pipe;
+use std::collections::BTreeSet;
+
+/// It keeps what the peer was told, and no message for one that doesn't read. A namespace that comes and goes meanwhile is
+/// never told of.
+pub struct Listener {
+    says: Answering,
+    prefix: Path,
+    told: BTreeSet<Path>,
+    ghost few: { length told ≤ types.names-NAMES_MAX },
+}
+
+/// One of `told` that isn't there any more.
+fn gone(told: &BTreeSet<Path>, names: &Names) -> Option<Path>
+    ensures { result ≡ None → specs.AreAll told.now names.now.paths }
+{
+    'told: for path in told.iter() {
+        if !names.paths.contains(path) {
+            return Some(path.clone());
+        }
+    }
+    None
+}
+
+impl Listener {
+    pub fn new(says: Answering, prefix: Path) -> Listener {
+        Listener { says, prefix, told: BTreeSet::new() }
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.says.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.says.pipe_mut()
+    }
+
+    /// Its answer, and nothing more of it.
+    pub fn into_says(self) -> Answering {
+        let Listener { says, prefix: _, told: _ } = self;
+        says
+    }
+
+    /// Says what changed, for as long as there is room. If there still is some afterwards, then the peer has it all.
+    pub fn pump(&mut self, names: &Names) -> Result<(), SessionError>
+        ensures { result ≡ Ok tt → specs.HasRoom self.new.says → specs.Settled self.new names.now }
+    {
+        // What ended goes first, so a peer never has more than we do.
+        'gone: while let Some(path) = gone(&self.told, names) {
+            if !self.says.has_room() {
+                return Ok(());
+            }
+            let Some(suffix) = path.strip_prefix(&self.prefix) else { return Err(SessionError::Internal) };
+            if !self.told.remove(&path) {
+                return Err(SessionError::Internal);
+            }
+            if !self.says.say(&NamespaceDone { suffix }) {
+                return Err(SessionError::Internal);
+            }
+        }
+        'new: for path in names.within(&self.prefix) {
+            if self.told.contains(path) {
+                continue;
+            }
+            if !self.says.has_room() {
+                return Ok(());
+            }
+            let Some(suffix) = path.strip_prefix(&self.prefix) else { return Err(SessionError::Internal) };
+            if self.told.len() >= NAMES_MAX || !self.says.say(&Namespace { suffix, params: None }) {
+                return Err(SessionError::Internal);
+            }
+            self.told.insert(path.clone());
+        }
+        Ok(())
+    }
+}
