@@ -316,6 +316,7 @@ paths = [
   "rattle/snek_schedule/**",
   "rattle/snek_standing/**",
   "rattle/spike/**",
+  "rattle/wire_simd/mir/**",
   "record/**",
   "rust-toolchain.toml",
   "snek-ffi/*/Cargo.toml",
