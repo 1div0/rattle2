@@ -11,10 +11,10 @@ fn translate(statement: &str) -> Result<(), String> {
     let mir = format!(
         "fn f(_0: usize, _1: non_null, _2: u32) -> usize {{
              term t0 = A::Pair term t1 = [u8; 4] term t2 = A::Choice term t3 = usize
-             term t4 = simd [u8; 16] term t5 = simd [u8; 64] term t6 = simd [u64; 4]
+             term t4 = simd [u8; 16] term t5 = simd [u8; 64] term t6 = simd [u64; 4] term t7 = [u64; 2]
              let _3: bool let _4: t0 let _5: f32 let _6: non_null let _7: unit let _8: raw_pointer let _9: t1 let _10: u8
              let _11: t2 let _12: maybe_nan_f32 let _13: u64 let _14: u128 let _15: i8
-             let _16: t4 let _17: t5 let _18: t6
+             let _16: t4 let _17: t5 let _18: t6 let _19: isize let _20: raw_pointer let _21: usize
              {statement} return _0
          }}
          fn g(_0: usize) -> usize {{ return _0 }}
@@ -241,6 +241,41 @@ fn memory_of_two_types() {
 }
 
 #[test]
+fn pointer_facts_do_not_stand_in_for_missing_addresses() {
+    refuse(&[
+        (
+            "with_storage _6: t0 {
+                _8 = intrinsic select<raw_pointer>(0:bool, _6, 8:raw_pointer)
+                _20 = 0:raw_pointer
+                _3 = eq raw_pointer _8, _20
+            }",
+            "a comparison of pointers to two types",
+        ),
+        (
+            "_8 = 8:raw_pointer
+             _20 = address_of *(_8: u64)
+             _19 = truncating_cast usize -> isize _0
+             _19 = sub.strict isize _19, 4:isize
+             _8 = intrinsic offset(_20, _19)
+             _3 = eq raw_pointer _8, 0:raw_pointer",
+            "offset from a dangling pointer",
+        ),
+        (
+            "with_storage _6: t7 {
+                with_storage _1: t7 {
+                    _21 = intrinsic addr(8:raw_pointer)
+                    _0 = add.strict usize _0, _21
+                    _0 = add.strict usize _0, 4:usize
+                    _7 = bulk copy_bytes(_1, _6, _0)
+                    _0 = 0:usize
+                }
+            }",
+            "an address as a number of bytes",
+        ),
+    ]);
+}
+
+#[test]
 fn pointer_arithmetic_and_object_copy_refuse_partial_values() {
     refuse(&[
         (
@@ -253,6 +288,17 @@ fn pointer_arithmetic_and_object_copy_refuse_partial_values() {
         ),
         (
             "with_storage _6: t0 { _8 = address_of *(_6: t0).0.1 _8 = intrinsic offset(_8, 1:isize) }",
+            "no translation for a part of a value in memory",
+        ),
+        // Even if 3*n + 2 can be aligned at runtime, the constant part must be a whole number of u32s.
+        (
+            "with_storage _6: t0 {
+                _8 = address_of *(_6: t0).0.1
+                _19 = truncating_cast usize -> isize _0
+                _19 = mul.strict isize _19, 3:isize
+                _19 = add.strict isize _19, 2:isize
+                _20 = intrinsic offset(_8, _19)
+            }",
             "no translation for a part of a value in memory",
         ),
     ]);
@@ -291,7 +337,7 @@ fn text_that_no_compiler_would_print() {
         ("_2 = _0", "u32"),
         ("_2 = 4294967296:u32", "doesn't fit"),
         ("_9 = _10", "[u8; 4]"),
-        ("_19 = _0", "there is no local _19"),
+        ("_22 = _0", "there is no local _22"),
         ("_2 = extract _4.0.7", "no field"),
         ("_2 = load *(_1: u32)[_0]", "isn't an array"),
         ("_0 = call h(_0)", "the function h isn't in the input"),

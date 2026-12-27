@@ -14,13 +14,6 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
-use core::sync::atomic::{AtomicBool, Ordering};
-
-static EXPAND_TRACKED_INPUTS: AtomicBool = AtomicBool::new(true);
-
-pub fn set_expand_tracked_inputs(expand: bool) {
-    EXPAND_TRACKED_INPUTS.store(expand, Ordering::Relaxed);
-}
 
 #[cfg(test)]
 mod test;
@@ -694,8 +687,7 @@ impl Plan {
     fn push(&mut self, mut step: Step) -> StepId {
         // Rattle rechecks the sources recorded in contracts, theorems and typings. Those
         // producers already include the sources inherited from their own dependencies.
-        if EXPAND_TRACKED_INPUTS.load(Ordering::Relaxed)
-            && matches!(
+        if matches!(
                 step.kind,
                 Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
             )

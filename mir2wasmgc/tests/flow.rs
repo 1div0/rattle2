@@ -2,7 +2,9 @@
 
 use rattle_ir::parse::parse;
 use rattle_ir::syntax::{Operand, Statement, operands};
-use rattle_typed::flow::flow;
+
+#[path = "../src/flow.rs"]
+mod flow;
 
 /// A witness can be the table that an address leads to, and that address is read like any other.
 #[test]
@@ -41,12 +43,18 @@ fn an_address_of_a_table_is_read() {
             .collect();
         assert_eq!(locals, read, "{statement}");
         // Each is of the variable that its parameter starts in.
-        let flow = flow(function, body).expect("a flow");
+        let flow = flow::flow(function, body).expect("a flow");
         for it in own {
             let Operand::Copy(local) = *it else { continue };
             assert_eq!(flow.read(it), Ok(flow.parameters[local]), "{statement}");
         }
-        assert!(matches!(body[1], Statement::Return(_)));
+        let Statement::Return(result) = &body[1] else {
+            panic!("expected a return");
+        };
+        let output = flow.write(&body[0]).expect("assignment to _9");
+        assert_eq!(flow.read(result), Ok(output));
+        assert!(flow.is_set_once(output));
+        assert!(!flow.is_plain(9));
     }
 }
 

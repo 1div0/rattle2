@@ -4,8 +4,6 @@ deps = ["snek_standing"]
 [foreign]
 image = "rattle/snek_runner/image.sh"
 sources = [
-  "flake.lock",
-  "flake.nix",
   "rattle/snek_runner/process.c",
 ]
 axioms = "snek_runner.verdict.axioms"

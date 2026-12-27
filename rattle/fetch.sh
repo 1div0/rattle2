@@ -7,5 +7,7 @@ cd /rattle/antt
 exec 9>~/fetch.lock
 flock 9
 rustup toolchain install
-rustup target add x86_64-unknown-linux-musl
+if [ "$(uname -m)" = x86_64 ]; then
+	rustup target add x86_64-unknown-linux-musl
+fi
 cargo fetch --locked

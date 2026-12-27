@@ -16,7 +16,9 @@ pub(crate) fn list(program: Option<String>) -> Result<ExitCode> {
 
 pub(crate) fn toolchain() -> Result<ExitCode> {
     let manifest = Repo::find()?.manifest()?;
-    toolchain::fetch(&Repo::pins(manifest.root(), &caches()?)?)?;
+    let pins = Repo::pins(manifest.root(), &caches()?)?;
+    toolchain::fetch(&pins)?;
+    runner::install(&pins)?;
     Ok(ExitCode::SUCCESS)
 }
 

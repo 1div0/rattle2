@@ -65,6 +65,7 @@ pub(crate) fn main(mut args: impl Iterator<Item = String>) -> Result<u8> {
         image.as_deref(),
         None,
     )?;
+    eprint!("{}", done.text);
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
     writeln!(stdout, "status {}", done.status)?;
     if let Some(kept) = done.kept {

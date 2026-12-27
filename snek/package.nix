@@ -40,7 +40,6 @@ in
         (lib.fileset.maybeMissing ../mir2rs-rt)
         ../rattle-ir
         ../rattle-lower
-        ../rattle-typed
         ../rattle/corpus/join
         ../rattle/cpython
         ../rattle/cpython_glue
@@ -51,12 +50,18 @@ in
         ../rattle/ffi_runtime
         ../rattle/history
         ../rattle/interpret
-        ../rattle/interpret.sh
         ../rattle/lines
         ../rattle/mirtext
-        ../rattle/print.sh
         ../rattle/record
-        ../rattle/steps.py
+        ../rattle/sha256
+        ../rattle/snek_key
+        ../rattle/snek_ledger
+        ../rattle/snek_plan
+        ../rattle/snek_builds
+        ../rattle/snek_schedule
+        ../rattle/snek_standing
+        ../rattle/snek_runner
+
         ../snek
         ../snek-ffi
         ../snek.toml
@@ -76,7 +81,7 @@ in
     ];
     # Where nixpkgs has `zstd-sys` look.
     buildInputs = [ zstd ];
-    # The user's own come first, but for the sandbox, whose version is ours.
+    # Prefer the user's own tools.
     postInstall = ''
       wrapProgram "$out/bin/snek" \
         --suffix PATH : ${
