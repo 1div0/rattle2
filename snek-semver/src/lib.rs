@@ -521,7 +521,7 @@ impl<'a> Comparator<'a> {
                         false,
                     );
                 }
-            } else if old_map[name].is_public == false && f.is_public {
+            } else if !old_map[name].is_public && f.is_public {
                 self.gate(
                     path,
                     false,
