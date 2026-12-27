@@ -100,6 +100,23 @@ fn check(names: &[&str]) {
     package(sources, folder.path()).unwrap();
     if names.len() > 1 {
         compile_consumer(folder.path());
+        let description: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.path().join("index.json")).unwrap()).unwrap();
+        let memories = description["memories"].as_array().unwrap();
+        let mut found = false;
+        for memory in memories {
+            let element = &description["types"][memory["of"].as_u64().unwrap() as usize];
+            let bulk = memory["pointer"] == 2 && element == &json!({"integer": [8, false]});
+            found |= bulk;
+            for name in ["load_bytes", "store_bytes"] {
+                assert_eq!(
+                    memory[name].is_string(),
+                    bulk,
+                    "{name} for {element}: {memory}"
+                );
+            }
+        }
+        assert!(found, "missing GC byte array");
     }
     let given = json!({"folder":folder.path(),"crates":crates});
     for (engine, seen) in Engine::ALL
@@ -298,6 +315,37 @@ fn lent_stride_widths() {
         std::fs::write(folder.path().join(name), text).unwrap();
     }
     let given = json!({"widths":folder.path()});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
+
+#[test]
+fn scalar_float_nan_round_trips_in_javascript() {
+    let mut interface = String::new();
+    let mut mir = String::new();
+    let mut exports = Vec::new();
+    for (name, surface, ty) in [
+        ("single", "f32", "f32"),
+        ("double", "f64", "f64"),
+        ("maybe_single", "MaybeNan<f32>", "maybe_nan_f32"),
+        ("maybe_double", "MaybeNan<f64>", "maybe_nan_f64"),
+    ] {
+        let path = format!("nan::{name}");
+        interface.push_str(&format!(
+            "public_fn {path} {{\nparameter value \"{surface}\"\nresult \"{surface}\"\n}}\n"
+        ));
+        mir.push_str(&format!("fn {path}(_0: {ty}) -> {ty} {{ return _0 }}\n"));
+        exports.push(path);
+    }
+    let source = Source {
+        name: "nan".into(),
+        package: rattle_fixtures::package("nan", &interface, &mir).unwrap(),
+        exports,
+    };
+    let folder = tempfile::tempdir().unwrap();
+    package(vec![source], folder.path()).unwrap();
+    let given = json!({"folder":folder.path(), "nan": true});
     for seen in everywhere("web.mjs", &given.to_string()) {
         assert_eq!(seen, true);
     }

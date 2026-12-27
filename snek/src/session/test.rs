@@ -143,7 +143,9 @@ fn an_edit_runs_what_it_can_change() {
         .insert(file("comment"), file("a/src/inner.rt"));
     assert_eq!(
         ran(&mut world, &comment),
-        list("a.interface a.bodies a.contracts a.theorem")
+        list(
+            "a.interface a.bodies a.contracts a.theorem a.typing b.contracts b.theorem b.typing c.theorem c.mir"
+        )
     );
 }
 

@@ -53,7 +53,7 @@ pub fn generate(description: &Description) -> Result<(String, Bindings), String>
             _ if !declared[i] => Type::Undeclared,
             Is::Unit => Type::Unit,
             Is::Boolean => Type::Bool,
-            Is::Single | Is::Double => Type::Number,
+            Is::Single | Is::Double | Is::MaybeSingle | Is::MaybeDouble => Type::Number,
             Is::Integer(bits, signed) => Type::Integer(*bits, *signed),
             Is::Character => return Err("no web binding for char".into()),
             Is::Reference(memory) => Type::Reference(description.memories[*memory].of),
