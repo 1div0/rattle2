@@ -63,9 +63,11 @@ mv "$work/listings.rt" "$work/bundle/stdlib/"
 
 expected_machine=0
 case "$(uname -m)" in
-	x86_64) expected_machine=62 ;;
-	aarch64) expected_machine=183 ;;
-	*) echo "error: unsupported helper host architecture $(uname -m)" >&2; exit 1 ;;
+x86_64) expected_machine=62 ;;
+aarch64) expected_machine=183 ;;
+*)
+	echo "error: unsupported helper host architecture $(uname -m)" >&2; exit 1
+	;;
 esac
 compiler_magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/rattle" | tr -d ' \n')
 compiler_machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/rattle" | tr -d ' \n')
@@ -104,7 +106,7 @@ if [ "$compiler_magic" = 7f454c46 ] && [ "$compiler_machine" = "$expected_machin
 	for helper in join hosted_mir mirtext interpret lines; do
 		case "$helper" in
 		join) files=(rattle/corpus/join/src/main.rt rattle/steps.py) ;;
-		hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt \
+		hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt
 			rattle/mirtext/src/json.rt rattle/mirtext/src/names.rt rattle/mirtext/src/print.rt rattle/steps.py) ;;
 		*)
 			mapfile -t files < <(find "rattle/$helper/src" -type f -print)
