@@ -553,14 +553,13 @@ function byteCopies(api, description) {
 	refuses(() => temporary.bytes, "expired region");
 }
 
-// A one-field u8 newtype has the same WasmGC shape as u8, but its generated
-// binding still exposes handles. Bulk metadata must not change that API.
+// Bulk metadata on a non-byte list must not change its handle-based API.
 async function byteNewtype(wasm, json, description, instantiate) {
 	const altered = JSON.parse(json);
 	const vector = altered.bindings.types.Vec_String.make[1];
 	const memory = altered.types[vector].vec.memory;
 	const bytes = altered.memories.find((it) => it.load_bytes);
-	 altered.memories[memory].load_bytes = bytes.load_bytes;
+	altered.memories[memory].load_bytes = bytes.load_bytes;
 	const api = await instantiate(wasm, JSON.stringify(altered));
 	const text = api.types.String.make("démo");
 	const list = api.types.Vec_String.make([text]);
