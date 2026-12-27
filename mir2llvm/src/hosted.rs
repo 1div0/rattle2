@@ -35,14 +35,9 @@ pub fn translate_units(
     if !matches!(options.target, Target::LinuxX64 | Target::LinuxArm64) {
         return Err(format!("no hosted runtime for {}", options.target.name()));
     }
-    options.check()?;
-    crate::units::emit_program(
-        Types::new(program),
-        &Request::default(),
-        options,
-        count,
-        Some(main),
-    )
+    let request = Request::default();
+    let options = crate::check(&request, options)?;
+    crate::units::emit_program(Types::new(program), &request, &options, count, Some(main))
 }
 
 // The scalar operands of the pinned library's raw Linux calls. The trailing path sizes belong to Rattle's contracts.

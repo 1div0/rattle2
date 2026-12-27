@@ -108,7 +108,7 @@ x86_64)
 	;;
 aarch64)
 	loader=ld-linux-aarch64.so.1
-	if [ -e /usr/lib64/$loader ]; then libdir=lib64; else libdir=lib; fi
+	libdir=lib
 	;;
 *) fail "unsupported architecture $(uname -m)" ;;
 esac

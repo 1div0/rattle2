@@ -44,6 +44,15 @@ fn carryless_multiply_uses_llvm_feature_names() {
             text.contains(&format!("\"target-features\"=\"{llvm}\"")),
             "{text}"
         );
+        let units =
+            hosted::translate_units(&mir, "test::main", &options, NonZeroUsize::new(2).unwrap())
+                .unwrap();
+        let joined: String = units.iter().map(|it| it.text.as_str()).collect();
+        assert!(joined.contains(&format!("@llvm.{intrinsic}(")), "{joined}");
+        assert!(
+            joined.contains(&format!("\"target-features\"=\"{llvm}\"")),
+            "{joined}"
+        );
     }
 }
 
