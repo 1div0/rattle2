@@ -160,7 +160,7 @@ fn library_ffi(
     // A borrowed object represented by a hidden or container form needs its owning crate's
     // private-field metadata. Such a crate may be a transitive dependency and therefore absent
     // from `library.toml`.
-    let mut unlisted = BTreeMap::new();
+    let mut unlisted = BTreeSet::new();
     for object in &api.objects {
         if object.lifetimes == 0 || matches!(&object.form, Form::Struct(_) | Form::Enum(_)) {
             continue;
@@ -170,7 +170,7 @@ fn library_ffi(
         };
         let crate_name = path.split("::").next().unwrap_or_default();
         if !listed.contains(crate_name) {
-            unlisted.insert(crate_name.to_string(), path.clone());
+            unlisted.insert((crate_name.to_string(), path.clone()));
         }
     }
     for (crate_name, type_path) in unlisted {

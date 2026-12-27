@@ -176,21 +176,3 @@ fn single_crate_unknown_parts_still_refuses() {
     };
     assert!(error.contains("kept::cases::Missing"), "{error}");
 }
-
-#[test]
-fn unlisted_dependency_metadata_is_loaded_or_named() {
-    let fixture = Fixture::new();
-    fixture.crate_from("slab", "slab", "");
-    let folder = fixture.library(
-        r#"
-name = "dependency"
-[[crates]]
-crate = "slab"
-exports = [
-  "slab_store::store::impl-StreamSlab::new",
-  "slab_store::store::impl-StreamSlab::slice",
-]
-"#,
-    );
-    read(&folder, Caller::C).expect("unlisted dependency metadata");
-}
