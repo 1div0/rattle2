@@ -2,8 +2,9 @@
 
 mod run;
 
-use mir2wasmgc::{Options, Source};
+use mir2wasmgc::Source;
 use rattle_ir::parse::parse;
+use run::OPTIMIZED;
 
 /// Puts a statement in a function with a few locals, and translates it.
 fn translate(statement: &str) -> Result<(), String> {
@@ -21,7 +22,7 @@ fn translate(statement: &str) -> Result<(), String> {
          type A::Choice {{ variant() variant(u32) }}
          thread_local A::KEPT: usize {{ }}"
     );
-    mir2wasmgc::translate(&parse(&mir)?, &["f"], Options::default()).map(|_| ())
+    mir2wasmgc::translate(&parse(&mir)?, &["f"], OPTIMIZED).map(|_| ())
 }
 
 #[track_caller]
@@ -197,7 +198,7 @@ fn transmute_with_different_layouts() {
         );
         let program = parse(&mir).expect("MIR");
         let (from, to) = (from.replace("t0", "E1"), to.replace("t1", "E2"));
-        let Err(error) = mir2wasmgc::translate(&program, &["f"], Options::default()) else {
+        let Err(error) = mir2wasmgc::translate(&program, &["f"], OPTIMIZED) else {
             accepted.push((from, to));
             continue;
         };
@@ -311,8 +312,7 @@ fn a_function_that_calls_itself_with_ever_larger_types() {
         fn g<t0>(_0: usize) -> usize { term t1 = A::One<t0> let _1: usize _1 = call g<t1>(_0) return _1 }
         type A::One<t0> { variant(t0) }";
     let program = parse(mir).expect("MIR");
-    let error =
-        mir2wasmgc::translate(&program, &["f"], Options::default()).expect_err("it has no end");
+    let error = mir2wasmgc::translate(&program, &["f"], OPTIMIZED).expect_err("it has no end");
     let message = "no translation for g, which needs a copy for each of endless types";
     assert!(error.contains(message), "{error}");
 }
@@ -322,7 +322,7 @@ fn a_function_that_calls_itself_with_ever_larger_types() {
 fn a_hash_map() {
     let mut own = Source::read(&run::source("moq_model")).expect("its proof");
     own.exports = vec!["moq_model::hashed".into()];
-    let error = mir2wasmgc::generate(&own, Options::default()).expect_err("a `HashMap`");
+    let error = mir2wasmgc::generate(&own, OPTIMIZED).expect_err("a `HashMap`");
     assert!(error.contains("std::collections::hash_table"), "{error}");
     assert!(error.contains("a pointer leads to two types"), "{error}");
 }
@@ -346,7 +346,7 @@ fn export(mir: &str, interface: &str) -> Result<(), String> {
         package: rattle_fixtures::package("c", interface, mir)?,
         exports: vec!["c::f".into()],
     };
-    mir2wasmgc::generate(&own, Options::default()).map(|_| ())
+    mir2wasmgc::generate(&own, OPTIMIZED).map(|_| ())
 }
 
 /// `instead.mir` has functions in place of some of Rattle's, and was written for just those.
