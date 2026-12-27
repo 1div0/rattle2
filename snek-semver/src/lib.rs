@@ -503,13 +503,30 @@ impl<'a> Comparator<'a> {
                 _ => {}
             }
         }
+        let all_public = old.fields.iter().all(|f| f.is_public);
         for (name, f) in &new_map {
-            if !old_map.contains_key(name) && f.is_public {
+            if !old_map.contains_key(name) {
+                if all_public {
+                    self.gate(
+                        path,
+                        false,
+                        Finding::new(&p, format!("field {name} added")),
+                        true,
+                    );
+                } else if f.is_public {
+                    self.gate(
+                        path,
+                        false,
+                        Finding::new(&p, format!("public field {name} added")),
+                        false,
+                    );
+                }
+            } else if old_map[name].is_public == false && f.is_public {
                 self.gate(
                     path,
                     false,
                     Finding::new(&p, format!("public field {name} added")),
-                    true,
+                    false,
                 );
             }
         }
@@ -582,14 +599,24 @@ impl<'a> Comparator<'a> {
         ) else {
             return;
         };
-        let names = self
+        let old_names = self
+            .old
+            .interface
+            .types
+            .get(path)
+            .and_then(|shape| shape.variants.as_ref());
+        let new_names = self
             .new
             .interface
             .types
             .get(path)
             .and_then(|shape| shape.variants.as_ref());
-        let changed = if let Some(names) = names.filter(|names| !names.is_empty()) {
-            let values = |definition: &rattle_ir::syntax::Definition| {
+        let changed = if let (Some(old_names), Some(new_names)) = (
+            old_names.filter(|x| !x.is_empty()),
+            new_names.filter(|x| !x.is_empty()),
+        ) {
+            let values = |definition: &rattle_ir::syntax::Definition,
+                          names: &[rattle_ir::interface::Variant]| {
                 names
                     .iter()
                     .enumerate()
@@ -606,7 +633,14 @@ impl<'a> Comparator<'a> {
                     })
                     .collect::<BTreeMap<_, _>>()
             };
-            values(a) != values(b)
+            let old_values = values(a, old_names);
+            let new_values = values(b, new_names);
+            old_values
+                .iter()
+                .any(|(name, value)| new_values.get(name) != Some(value))
+                || new_values
+                    .iter()
+                    .any(|(name, value)| old_values.get(name) != Some(value))
         } else {
             a.repr.discriminants != b.repr.discriminants
         };
@@ -708,33 +742,42 @@ impl<'a> Comparator<'a> {
             .chain(self.new.interface.targets.keys())
             .collect();
         for name in names {
-            let old: BTreeSet<_> = self
+            let old = self
                 .old
                 .interface
                 .targets
                 .get(name)
-                .filter(|x| !x.is_empty())
-                .map(|x| x.iter().cloned().collect())
-                .unwrap_or_else(|| ["<all>".to_owned()].into());
-            let new: BTreeSet<_> = self
+                .filter(|x| !x.is_empty());
+            let new = self
                 .new
                 .interface
                 .targets
                 .get(name)
-                .filter(|x| !x.is_empty())
-                .map(|x| x.iter().cloned().collect())
-                .unwrap_or_else(|| ["<all>".to_owned()].into());
-            for target in old.difference(&new) {
-                self.report.breaks.push(Finding::new(
-                    format!("target {name}/{target}"),
-                    "target removed",
-                ));
-            }
-            for target in new.difference(&old) {
-                self.report.additions.push(Finding::new(
-                    format!("target {name}/{target}"),
-                    "target added",
-                ));
+                .filter(|x| !x.is_empty());
+            match (old, new) {
+                (Some(old), Some(new)) => {
+                    for target in old.iter().filter(|x| !new.contains(x)) {
+                        self.report.breaks.push(Finding::new(
+                            format!("target {name}/{target}"),
+                            "target removed",
+                        ));
+                    }
+                    for target in new.iter().filter(|x| !old.contains(x)) {
+                        self.report.additions.push(Finding::new(
+                            format!("target {name}/{target}"),
+                            "target added",
+                        ));
+                    }
+                }
+                (Some(_), None) => self.report.additions.push(Finding::new(
+                    format!("target {name}"),
+                    "target restriction lifted",
+                )),
+                (None, Some(_)) => self.report.breaks.push(Finding::new(
+                    format!("target {name}"),
+                    "target restriction added",
+                )),
+                (None, None) => {}
             }
         }
     }
@@ -763,10 +806,9 @@ pub fn diff_with_export_lists(
             .additions
             .push(Finding::new(format!("export {path}"), "export added"));
     }
-    for path in new_refused
-        .iter()
-        .filter(|path| !old_refused.contains(path) && new_set.contains(path))
-    {
+    for path in new_refused.iter().filter(|path| {
+        !old_refused.contains(path) && old_set.contains(path) && new_set.contains(path)
+    }) {
         report.breaks.push(Finding::new(
             format!("ffi export {path}"),
             "export was refused",
@@ -869,8 +911,7 @@ fn clauses(path: &str, old: &[String], new: &[String], mut emit: impl FnMut(Find
             .iter()
             .filter(|x| x.trim_end_matches('*') == keyword && !x.ends_with('*'))
             .count();
-        if (a_star > 0 && b_plain > 0 && b_star == 0) || (a_plain > 0 && b_star > 0 && a_star == 0)
-        {
+        if (a_star > b_star && b_plain > a_plain) || (a_plain > b_plain && b_star > a_star) {
             emit(
                 Finding::new(path, format!("clause {keyword} changed starred form")),
                 true,
@@ -1051,10 +1092,10 @@ mod tests {
         let r = diff_with_export_lists(
             &p,
             &p,
-            &["old".into()],
-            &["new".into()],
+            &["old".into(), "refused".into()],
+            &["new".into(), "refused".into()],
             &[],
-            &["new".into()],
+            &["refused".into()],
         );
         assert!(r.breaks.iter().any(|x| x.reason.contains("removed")));
         assert!(r.breaks.iter().any(|x| x.reason.contains("refused")));
