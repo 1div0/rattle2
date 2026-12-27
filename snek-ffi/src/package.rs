@@ -91,7 +91,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             });
             found.ok_or(format!("it doesn't export {path}, which is to be left out"))?;
         }
-        let (mut api, mut sources) = collect(&source)?;
+        let (mut api, mut sources) = collect(&source, caller)?;
         let all = manifest(folder)?;
         for path in all.parts.keys() {
             if !sources.types.values().any(|it| it == path) {
