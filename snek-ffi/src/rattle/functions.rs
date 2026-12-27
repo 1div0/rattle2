@@ -32,7 +32,7 @@ pub(super) fn inside(out: &mut String, passes: &[Pass], at: usize) -> Result<Vec
     inner[at] = match &passes[at].lender {
         Lender::No => return Err("it borrows from what can't lend".into()),
         Lender::Shared
-        | Lender::Field { .. }
+        | Lender::Near { .. }
         | Lender::Owned {
             is_exclusive: false,
         } => "it".into(),
@@ -78,7 +78,7 @@ pub(super) fn lend_for(
     // What the closure gets has the name of the use, whose place it takes.
     let without = match (&passes[at].lender, is_mut) {
         (
-            Lender::Shared | Lender::Whole { .. } | Lender::Field { .. } | Lender::Kept { .. },
+            Lender::Shared | Lender::Whole { .. } | Lender::Near { .. } | Lender::Kept { .. },
             true,
         ) => {
             return Err("a `&` lends no `&mut`".into());
@@ -91,11 +91,11 @@ pub(super) fn lend_for(
             );
             None
         }
-        (Lender::Field { fail }, _) => {
+        (Lender::Near { from, fail }, _) => {
             let how = if is_text { "lend_text" } else { "lend" };
             let _ = writeln!(
                 out,
-                "    let lent = match c_self.lent.{how}(move |it| {body}) {{\n        {fail}\n        Ok(it) => it,\n    }};"
+                "    let lent = match {from}.lent.{how}(move |it| {body}) {{\n        {fail}\n        Ok(it) => it,\n    }};"
             );
             None
         }
@@ -305,6 +305,7 @@ impl Writer<'_> {
                 continue;
             }
             let pass = self.argument(function, *arg, ty, &fail, &mut checks, &mut panics)?;
+            self.generics.extend(pass.generics);
             passes.push(pass);
         }
         for it in passes.iter().filter_map(|it| it.ready.as_ref()) {
@@ -540,22 +541,31 @@ impl Writer<'_> {
                 Type::Object(_) => {
                     // A use that lends nothing ends with its call, and takes no lock unless something else has the value.
                     let lends = function.slots().any(|it| it.1 == Some(arg));
-                    if lends && !is_option && matches!(function.access, Access::Get(..)) {
+                    if lends && !is_option && self.is_alone(function, arg) {
                         panics.push(format!("(¬ (IsThere {c}.old.lent))"));
                         let _ = writeln!(checks, "    if {c}.lent.is_none() {{ missing() }}");
                         return Ok(Pass {
-                            lender: Lender::Field { fail: fail.into() },
+                            lender: Lender::Near {
+                                from: c,
+                                fail: fail.into(),
+                            },
                             ..Pass::plain("it")
                         });
                     }
-                    let how = if lends { "begin" } else { "pass" };
+                    let (how, generics): (_, &[_]) = match lends {
+                        true => ("begin", &NEARBY),
+                        false => ("pass", &[SINGLE]),
+                    };
                     begin(
                         &format!("{c}.lent.{how}()"),
                         &format!("{c}.lent.is_none()"),
                         &format!("(¬ (IsThere {c}.old.lent))"),
                         true,
                     );
-                    self.used(&name, is_option)
+                    Ok(Pass {
+                        generics,
+                        ..self.used(&name, is_option)?
+                    })
                 }
                 Type::Slice(i) => {
                     let is_some = match api.objects[*i].form {
@@ -574,6 +584,19 @@ impl Writer<'_> {
             },
             _ => Err("it has an argument that no C function takes".into()),
         }
+    }
+
+    /// Whether a call that lends of this argument begins no use of another, and gives nothing that keeps this one's. Then all that can
+    /// fail is the lending itself, which has nothing to give back.
+    fn is_alone(&self, function: &Function, arg: Arg) -> bool {
+        let is_plain = |ty: &Type| match ty {
+            Type::Ref(Mutability::Not, it) => it.is_plain(),
+            ty => ty.is_plain(),
+        };
+        let mut params = function.params.iter().enumerate();
+        self.borrowing(&function.ok).is_none()
+            && (arg == Arg::Receiver || function.receiver.is_none())
+            && params.all(|(n, it)| arg == Arg::Param(n) || is_plain(&it.ty))
     }
 
     /// The object of a value that borrows, or of a borrow of one.

@@ -339,8 +339,8 @@ impl<T: Sync + 'static> Near<T> {
 }
 
 impl<T: Sync + 'static> Near<T> {
-    /// Lends a part of the value in one use, whose lock is taken once. `part` may only do what reading a field does, as it runs
-    /// meanwhile.
+    /// Lends a part of the value in one use, which takes no lock while one stands for the lane's. `part` runs in that use, as what a
+    /// call does between `begin` and `end` would.
     #[inline]
     #[partial]
     pub fn lend<V: Sync + 'static, F: FnOnce(&T) -> &[V] + Unconditional + Drop>(&mut self, part: F) -> Result<Borrow<V>, Status>

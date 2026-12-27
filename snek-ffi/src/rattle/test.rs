@@ -168,16 +168,40 @@ fn a_handle_alone() {
 #[test]
 fn a_handle_that_calls_share() {
     let get = || vec![method("get", Receiver::Ref, &[], COUNT)];
-    let all = ["cross-Packed", "cross-Single", "object-Shared"];
     has(
         proofs(vec![object(Form::Hidden, true, get())], vec![]),
-        &all,
+        &["cross-Packed", "cross-Single"],
     );
     // Each call has the value alone.
     has(
         proofs(vec![object(Form::Hidden, false, get())], vec![]),
         &["cross-Packed"],
     );
+}
+
+/// What a method lends of its handle alone needs no use that begins before it. With another handle in the call, it does.
+#[test]
+fn a_method_that_lends() {
+    let text = |params: &[Type]| {
+        let bytes = Function {
+            loans: vec![Some(Arg::Receiver)],
+            ..method("bytes", Receiver::Ref, params, borrow(Type::Slice(1)))
+        };
+        let own = object(Form::Hidden, true, vec![bytes]);
+        let files = glue(vec![own, bytes_of()], vec![]).expect("the C functions");
+        let find = |name: &str| files.iter().find(|it| it.0 == name).map(|it| it.1.clone());
+        let source = find("c_c/src/of_own.rt").expect("its functions");
+        (source, find("c_c/proofs/Invariants.antt"))
+    };
+    for params in [vec![], vec![COUNT]] {
+        let (source, proofs) = text(&params);
+        assert!(source.contains("c_self.lent.lend(move |it|"), "{source}");
+        assert!(!source.contains("begin()"), "{source}");
+        has(proofs, &["cross-Packed"]);
+    }
+    let (source, proofs) = text(&[borrow(Type::Object(0))]);
+    assert!(source.contains("c_self.lent.begin()"), "{source}");
+    has(proofs, &["cross-Packed", "cross-Single", "object-Shared"]);
 }
 
 #[test]
@@ -212,7 +236,7 @@ fn keeps(ok: Type) -> [Function; 1] {
     }]
 }
 
-fn bytes() -> Object {
+fn bytes_of() -> Object {
     Object {
         path: vec!["c".into(), "Bytes".into()],
         ..object(Form::List(Type::Int(Int::U8)), true, vec![])
@@ -229,7 +253,7 @@ fn a_value_that_borrows() {
     ];
     let own = || borrowing(true, vec![]);
     has(
-        proofs(vec![own(), bytes()], keeps(Type::Object(0)).into()),
+        proofs(vec![own(), bytes_of()], keeps(Type::Object(0)).into()),
         &all,
     );
     // It ends before the use of what lent it, whatever the call does with it.
@@ -260,7 +284,7 @@ fn a_value_that_borrows() {
 #[test]
 fn values_that_borrow_and_are_refused() {
     let why = |own: Object, functions: Vec<Function>| {
-        glue(vec![own, bytes()], functions).expect_err("it has none")
+        glue(vec![own, bytes_of()], functions).expect_err("it has none")
     };
     let takes = |ty: Type| vec![function(&["c", "run"], &[ty], COUNT)];
     let optional = Type::Option(Box::new(Type::Object(0)));
@@ -285,7 +309,7 @@ fn values_that_borrow_and_are_refused() {
         name: "p1".into(),
         ty: changed,
     });
-    let error = glue(vec![own(), bytes()], vec![gives]).expect_err("it has none");
+    let error = glue(vec![own(), bytes_of()], vec![gives]).expect_err("it has none");
     assert!(error.contains("gives another that does"), "{error}");
     let own = Object {
         lifetimes: 2,

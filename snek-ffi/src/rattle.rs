@@ -131,7 +131,9 @@ struct Writer<'a> {
 /// What a `Borrow` or a `Near` has inside.
 const PACKED: &str = "cross-Packed";
 /// What a `Nearby` has inside.
-const NEARBY: [&str; 2] = ["cross-Single", "object-Shared"];
+const NEARBY: [&str; 2] = [SINGLE, "object-Shared"];
+/// What a `Passed` has inside.
+const SINGLE: &str = "cross-Single";
 
 struct Callback {
     signature: String,
@@ -150,13 +152,16 @@ struct Pass {
     ready: Option<String>,
     /// How it lends, if it can.
     lender: Lender,
+    /// The runtime's types with an invariant that its use has.
+    generics: &'static [&'static str],
 }
 
 #[derive(Clone, PartialEq, Eq)]
 enum Lender {
     No,
-    /// A C getter lends a field under one lock. Its refusal uses the signature’s empty result.
-    Field {
+    /// What C gave as this lends by itself, with no use that begins before the call. `fail` is what a refusal gives.
+    Near {
+        from: String,
         fail: String,
     },
     /// `ffi_runtime`'s `Nearby`, whose closure gets a `&T`, or a `Reading`, whose closure gets a `&[T]`.
@@ -183,6 +188,7 @@ impl Pass {
             end: None,
             ready: None,
             lender: Lender::No,
+            generics: &[],
         }
     }
 }
@@ -399,15 +405,6 @@ impl Writer<'_> {
                 && self.abi.api.objects[*i].form != Form::String
             {
                 self.generics.insert(PACKED);
-            }
-        }
-        for (_, ty) in &sig.params {
-            // It begins a use of what a `Near` leads to, unless each use has to have that alone.
-            if let Ty::Ref(i) = ty
-                && self.abi.api.objects[*i].sync
-                && !self.abi.api.objects[*i].form.is_sliced()
-            {
-                self.generics.extend(NEARBY);
             }
         }
         let ret = match &sig.ret {
