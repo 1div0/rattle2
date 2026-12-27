@@ -133,6 +133,9 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             return Err(Lost::VersionMismatch);
         }
         let Some(it) = retry(&asked, &plain.header, plain.bytes, plain.header_len, &self.session) else { return Ok(()) };
+        if self.names.remembered.is_some() {
+            self.core.resend_early(now, &mut self.parts.packets, &mut self.parts.streams, &self.parts.frequency);
+        }
         self.names.ids.retry = Some(it.src_cid);
         self.names.ids.source = it.src_cid;
         self.names.token = it.token;
@@ -259,7 +262,7 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             if accepted && !grants.covers(&saved) {
                 return Err(TransportError::new(Code::PROTOCOL_VIOLATION, "reduced 0-RTT limits"));
             }
-            let datagram = self.max_datagram();
+            let datagram = if accepted { self.max_datagram() } else { None };
             if !self.parts.streams.replace_ticket(grants.streams, datagram, &mut self.parts.packets.data.pending) {
                 return Err(TransportError::new(Code::FLOW_CONTROL_ERROR, "early writes exceed fresh limits"));
             }

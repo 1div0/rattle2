@@ -279,12 +279,36 @@ fn reduced_limits() {
     }
 }
 
+// A rejected ticket does not make fresh, lower parameters fatal when no
+// application bytes were written under the old grant.
+fn rejected_reduced_limits() {
+    for datagram in [true, false] {
+        let mut fresh = setup();
+        if datagram {
+            fresh.config.datagram_receive_buffer = None;
+        } else {
+            fresh.config.limits.stream_receive_window = Some(11);
+        }
+        let [mut client, mut server] = ends(true, &fresh);
+        let mut now = START;
+        for packet in client.alone(&mut now, START + 2 * LATENCY) {
+            server.receive(now, &packet);
+        }
+        for packet in server.alone(&mut now, START + 4 * LATENCY) {
+            client.receive(now, &packet);
+        }
+        assert!(client.conn.is_confirmed());
+        assert!(server.conn.is_confirmed());
+    }
+}
+
 // The non-Miri TLS test calls this too, so the provider table is checked
 // for leaks only when no other test has an entry.
 #[cfg_attr(any(miri, not(target_pointer_width = "64")), test)]
 pub fn tickets() {
     full_queue();
     reduced_limits();
+    rejected_reduced_limits();
     for reject in [false, true] {
         flight(&mut ends(reject, &setup()), reject);
     }

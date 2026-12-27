@@ -143,10 +143,21 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
     {
         self.ring.discard_zero_rtt();
         if !accepted {
-            let context = self.context(now);
-            self.route.path.resend_in_flight(SpaceId::Data, 0, &mut packets.data.pending, streams);
-            discard(&mut self.route.path, context, SpaceId::Data, frequency);
+            self.resend_early(now, packets, streams, frequency);
         }
+    }
+
+    /// Both Retry (RFC 9000, 17.2.3) and rejection lose the early flight.
+    /// Retry keeps the ticket key, so new transmissions must use new numbers.
+    pub fn resend_early<T: Streams>(&mut self, now: Instant, packets: &mut PacketSpaces, streams: &mut T, frequency: &AckFrequencyState)
+        ensures lasts { specs.Continues self.old self.new }
+        ensures rest { self.new ≡ record self.old { route = record self.old.route { path = self.new.route.path } } }
+        ensures numbers { space_specs.SameNumbers self.old.route.path.spaces self.new.route.path.spaces }
+        ensures drained { sent_specs.sent self.new.route.path.tracked Space.Data ≡ [] }
+    {
+        let context = self.context(now);
+        self.route.path.resend_in_flight(SpaceId::Data, 0, &mut packets.data.pending, streams);
+        discard(&mut self.route.path, context, SpaceId::Data, frequency);
     }
 
     /// The handshake is confirmed, so its keys are of no more use. Says whether that is new.
