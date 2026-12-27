@@ -58,7 +58,7 @@ Nanoseconds a call, which for the filterbanks is a frame of a channel:
 
 ## On the web
 
-[`just aac-web`](../../parity/aac/web.py) weighs and times what each backend makes. Bytes are after gzip, and nanoseconds in Node, [as the spike measured them](https://github.com/kixel-ai/rattle2/commit/bbcd7c6a12b7c1066acd64890be48066fbf4cc34) while [`mir2js`](../../docs/mir2js.md#straight-to-typescript) was still there:
+[`just aac-web`](../../parity/aac/web.py) compares scalar and `simd128` WebAssembly from `mir2rs` in Node and Bun. The [2026-12-25 spike](https://github.com/kixel-ai/rattle2/commit/bbcd7c6a12b7c1066acd64890be48066fbf4cc34) also measured [`mir2js`](../../docs/mir2js.md#straight-to-typescript) and pure WasmGC. The table preserves its gzipped bytes and nanoseconds per call in Node.
 
 | | [`mir2rs`](../../mir2rs), `simd128` | Scalar | `mir2js` | [`mir2wasmgc`](../../mir2wasmgc) |
 |---|---|---|---|---|

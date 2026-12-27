@@ -1,10 +1,12 @@
 # Straight to LLVM
 
-<!-- proven -->
+<!-- proven: mir2llvm_wide -->
 | Claim | How we know |
 |---|---|
 | [`mir2llvm`](#straight-to-llvm) writes LLVM's IR without `rustc`, and its objects compute what the MIR says | **Tested**, [in detail](#straight-to-llvm) |
-| That IR, before LLVM optimizes it, means what the MIR does, for each function of nine crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [in detail](#each-function-against-its-mir) |
+| [`mir2llvm_wide`](../rattle/mir2llvm_wide) proves 128-bit integer division and conversion MIR | **Proven** by Rattle, about its MIR |
+| That IR, before LLVM optimizes it, means what the MIR does, for each function of ten crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [in detail](#each-function-against-its-mir) |
+| `mir2llvm` calls Rust by the shims that Rattle's compiler writes for `extern "Rust"`, and makes a large program as several modules at once | **Tested**, [as below](#a-program-that-calls-rust), on x86-64 and ARM64 Linux and ARM64 macOS |
 | With `--debug`, debuggers and crash reports show the lines of the `.rt` source in it, and the names of parameters | **Tested**, [in detail](#lines-for-a-debugger). No proof covers a line |
 <!-- /proven -->
 
@@ -27,11 +29,37 @@
 | They work on an iPhone and on ARM64 Windows | **Not tested.** They are only compiled, and `clang` has the same data layout for each |
 | An atomic on a raw pointer changes its address by bytes | **Tested**, on [48 answers](../mir2llvm/tests/pointers.txt) of Rattle's interpreter for [MIR that we wrote](../mir2llvm/tests/pointers.mir), as no source gives such MIR. `mir2llvm-tv` has no rule for it |
 | It refuses what it has no rule for | **Tested**, by [name](../mir2llvm/tests/translate.rs). That includes what `boundary` takes from Rust: its stand-ins, and four exports that call a closure |
+| It calls Rust as `rustc` compiled it, and several modules compute what one does | **Tested**, [as below](#a-program-that-calls-rust) |
 | `mirtext`, `rattle-ir`, `rattle-lower`, `opt`, `llc` and `clang` | Trusted |
 
 **`noalias` on two equal pointers** goes unseen in every translated crate, as no recorded call passes one address twice. Only [a function that we wrote for it](../mir2llvm/tests/small.mir) has two such pointers.
 
 **`snek c --simd-report` lists each vector operation that goes lane by lane**, by its function and statement in the MIR, with the reason, and with the line for a crate that has a `lines.sha256`. For another processor, take `cargo run -p mir2llvm --example emit -- rattle/CRATE --simd-report --cpu haswell`, or `--features +ssse3`.
+
+## A program that calls Rust
+
+Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [the hosted Linux runtime](../mir2llvm/tests/hosted/README.md).
+
+**Calls of Rust.** `rattle shims` writes a function of Rust for each one declared, as `rattle_shim_…` with C's calling convention. Our packages of MIR have no such function, so [`rattle/hosted`](../rattle/hosted/src/main.rt) writes the whole program with the list of its shims, and [`rattle_ir::pkg::hosted`](../rattle-ir/src/pkg/hosted.rs) reads that. It isn't a package: each reader refuses the other's file, and no `mir/` has one. `mir2llvm` then calls the shims directly.
+
+- **What crosses:** `bool`, `char`, numbers of up to 64 bits, addresses, references, a type of Rust's own as the address of its `Box`, and `&str`, `&[T]` and `&mut [T]` as an address and a length. Any other type is refused by name, and so are a result with a length for Windows, and a shim that doesn't fit its function's MIR.
+- **A panic in a shim ends the process.** Nothing unwinds into our code.
+
+**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way, and `units::objects` runs `opt` and `llc` on some at a time. A name that another module uses is `hidden`, so no other library sees it. Each module also has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline. `translate` still writes one, and the same text as before.
+
+| | One module | 4 modules | 64 modules | 64 without copies |
+|---|---|---|---|---|
+| `moq_wire`, to objects | 10.4 s | 5.5 s | 1.6 s | 0.5 s |
+| `moq_track`, to objects | 5.4 s | 3.6 s | 1.2 s | 0.4 s |
+| `moq_wire`, its program | 1 | 1.06 | 1.06 | 3.79 |
+| `moq_track`, its program | 1 | 1.05 | 1.11 | 4.58 |
+| `varint`, its program | 1 | 1.20 | 1.19 | 2.02 |
+| `h264_transform`, its program | 1 | 1.00 | 1.00 | 10.15 |
+| `wire_simd`, its program | 1 | 1.12 | 1.01 | 12.68 |
+
+The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the processor's time of [each program](../mir2llvm/bench) relative to one module, as the least of 7 runs, on a busy ARM64 Linux host. In 64 modules the text of `moq_wire` is 40 MB in place of 10. No process took more than 242 MiB for it, and `objects` starts no more at once than its `jobs`.
+
+**How we test it.** [A program of ours](../rattle/hosted/example/src/main.rt) passes each kind of value both ways, drops handles in structs and enums, and has generics, a `dyn`, statics, function pointers, a thread local and a `HashMap`. `rustc` compiles the same source as Rust, and both have to print the same lines for six seeds and leave no handle. That runs as one module and as 1, 4 and 64, at `-O3`, and at `-O0` with AddressSanitizer and a test of each fact, natively on ARM64 and x86-64 Linux and ARM64 macOS. `rustc`'s own IR of the shims has to have the same signatures. The recorded calls of `moq_wire` run through 64 modules too. Only x86-64 Linux can write the MIR of that program again, with `just hosted`, and `just hosted --check` says whether it is what the tests have. `just ci` doesn't run that.
 
 ## Each function against its MIR
 
@@ -48,7 +76,7 @@
 | It sees a mistake | **Tested** on [21 small modules](../mir2llvm-tv/tests/controls.rs) with one thing wrong each: `<=` for `<`, an element past the end, another field, a swapped lane, `nsw` where it wraps, `exact` where there is a rest, a `!range` without the last tag, `noalias` on equal pointers, a loop that starts or steps wrong, a lost store, a lost `align 1`, a tag that is aligned to less than its size, a `memcpy` between places that may overlap, a table without its padding, a call of another function for a copy, `noalias` on what a `memcmp` reads, C's `memcmp` of what may be no bytes, a `memcpy` of a place to itself, and a rounding that the thread chooses. The solvers have to give numbers for which it goes wrong |
 | Its own terms and layouts are right | **Tested**, on [random terms](../mir2llvm-tv/tests/terms.rs) by both solvers, and on [random types](../mir2llvm-tv/tests/layouts.rs) beside `rattle-ir`'s layouts, which share no code with these |
 
-**It validates all 19,908 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire` and three [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
+**It validates all 19,967 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and three [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
 
 - **Nine exports of `boundary` have no LLVM**, as `mir2llvm` refuses them: they take a closure from C or use one of Rust's stand-ins.
 - **141 functions and statics are never reached.** Nothing that was validated calls or names them where MIR lets it get to, mostly in a branch that a generic's arguments rule out. So nothing is said of what is in them.
@@ -63,7 +91,9 @@ In the dev shell, `nix develop .#tv --command cargo run -p mir2llvm-tv -- --repo
 
 **What stays trusted:** [`mirtext`](../rattle/mirtext), how `rattle-ir` reads its packages and resolves generics and tables, our reading of Rattle's rules for [layouts](../mir2llvm-tv/src/layout.rs) and [MIR](../mir2llvm-tv/src/source.rs) and of LLVM's [for its instructions](../mir2llvm-tv/src/target.rs), Z3 and Bitwuzla, and the checker itself. It assumes that an `alloca` is apart from all memory that MIR has, that a float's operator gives the same bits on both sides, also for a NaN, and that the runtime allocates, waits and writes as `mir2llvm` declares it. LLVM's own verifier checks types.
 
-**What is still only tested** is everything after that text: `opt`, `llc`, the [runtime](../mir2llvm/src/runtime.c), [what C calls](../rattle/c_abi/README.md#a-library-that-c-calls) by [`crossing.rs`](../mir2llvm/src/crossing.rs), other targets than x86-64 Linux, and the options `--debug`, `--checked` and `--asan`.
+The validation above covers x86-64 Linux. A [separate test](../mir2llvm-tv/tests/bits.rs) checks the SHA-256, carryless product, bit deposit, bit extract and funnel shift functions of [`bits.mir`](../mir2llvm/tests/bits.mir) on x86-64 Linux and ARM64 Linux. It checks scalar x86-64 IR and IR with explicit target features for each architecture.
+
+**What is still only tested** includes all other targets, the options `--debug`, `--checked` and `--asan`, and everything after that text, including `opt`, `llc`, the [runtime](../mir2llvm/src/runtime.c) and [what C calls](../rattle/c_abi/README.md#a-library-that-c-calls) by [`crossing.rs`](../mir2llvm/src/crossing.rs).
 
 ## How fast it builds
 
@@ -219,7 +249,7 @@ Bytes of `c_abi`'s libraries at `-O3`, and the processor's time over 5 runs on A
 - **The runtime:** threads that sleep and are woken, one or all, a timeout, an aligned block that grows and shrinks, a function with a large stack, and output. Every block is counted.
 - **The random functions** that go to C and back, 800 of them, and the recorded calls of `c_abi` through the shared and the static library.
 - **What the interpreter recorded** for `spike`, `varint`, `boundary`, `moq_wire` and `moq_track`, by those of their functions that take bytes and give a number. The replays of [the other three hosts](#straight-to-llvm) call every export, and `h264_transform` and `wire_simd` run only there.
-- **Numbers of 128 bits.** LLVM calls a function for a division and for a float of one, which most systems leave to each compiler, so [134 lines of C](../mir2llvm/src/wide.c) come with a library that has one. They come too with one for x86-64 that rounds a half to even, as LLVM may call `roundeven` there and not each system has it. 25 rows of Python's answers check them, and 20 million random divisions once gave what the compiler's own do. A float to such a number is refused by name.
+- **Numbers of 128 bits.** The 64-bit Rattle MIR of [rattle/mir2llvm_wide](../rattle/mir2llvm_wide) proves panic freedom, totality and, for nonzero divisors, Euclidean division of unsigned integers and signed division truncated toward zero with the remainder signed like the dividend. The signed quotient wraps for the minimum value divided by −1. LLVM emission, ABI wrappers, integer-to-float conversions and rounding are tested. The platform programs check the division identities on 20 million random pairs and compare floating-point bits with reference values. A float to such a number is refused by name.
 - **Lines:** each system's own backtrace through a library, and a session of GDB, [as below](#lines-for-a-debugger).
 
 **Limits:**

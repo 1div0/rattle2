@@ -16,7 +16,7 @@
 | **SATD, transform and quantization give what [the matrices](../rattle/h264_transform/specs/Lib.antt) say,** with vectors and without, and four at once, so all are equal. `satd16x16` is the sum over its 16 blocks | **Proven** |
 | **A run of varints** has as many values as fit, each as `kuic_varint` [specifies it](../rattle/kuic_base/README.md#quic-base), and stops only at the end of either slice, with vectors and without | **Proven** ([`ReadsAll`](../rattle/wire_simd/specs/Lib.antt)). The values after the run can be anything |
 | **A mask** changes each byte by the right one of the key, with vectors and without | **Proven** (`masked`) |
-| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON in QEMU, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
+| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON natively on ARM64 Linux and ARM64 macOS, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
 | It does what the original does | **Tested** against `kodecs-h264`'s source on 200,000 random blocks and 20,000 macroblocks, and against other varint and mask code on 50,000 runs and 2,000 lengths, [with fewer in debug and on 32 bits](testing.md#which-tests-run-on-32-bits). The RFCs' examples pass too |
 
 **Rattle's proof says nothing about the instructions.** They are ours, and only tested.
@@ -92,7 +92,7 @@ With `avx2 = true` in the `[rs]` of [a crate's `snek.toml`](proving.md#a-crates-
 | Claim | How we know |
 |---|---|
 | Both copies give what Rattle's interpreter gives, bit for bit | **Tested** on the recorded inputs of all six crates that opt in, with both copies in one build, in debug, release and AddressSanitizer. The tests switch by `allow_avx2`, which only their Cargo feature `sets` exports |
-| A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs in QEMU, as `qemu64` and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
+| A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs with `qemu-x86_64` (`qemu64`) and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
 | The second copy has the instructions, and the first has none of them | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `rbsp` and `loudness` |
 
 Instructions on a Ryzen 9 9950X, by `just rs-bench`:

@@ -773,6 +773,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mir2llvm_wide"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
+
+[[package]]
 name = "mir2rs"
 version = "0.0.0"
 dependencies = [
@@ -797,6 +805,7 @@ dependencies = [
  "rattle-typed",
  "serde",
  "serde_json",
+ "sha2",
  "snek-ffi",
  "tempfile",
  "toml",

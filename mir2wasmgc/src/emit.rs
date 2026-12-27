@@ -55,8 +55,6 @@ pub struct Emitter<'t, 'p> {
     pub gc: memory::Types,
     /// The fields whose addresses the program takes, by the struct, the variant and the number there.
     pub taken: HashSet<(ShapeId, usize, usize)>,
-    /// Whether the slices that a host gives are in linear memory.
-    pub is_hybrid: bool,
     /// A JavaScript caller can write the whole linear memory.
     pub host_memory: bool,
     /// Whether to leave out what `drops` finds.
@@ -92,14 +90,13 @@ pub struct Emitter<'t, 'p> {
 }
 
 impl<'t, 'p> Emitter<'t, 'p> {
-    pub fn new(types: &'t mut Types<'p>, is_hybrid: bool, is_optimized: bool) -> Self {
+    pub fn new(types: &'t mut Types<'p>, is_optimized: bool) -> Self {
         Emitter {
             types,
             shapes: Shapes::default(),
             vars: Vars::default(),
             gc: memory::Types::default(),
             taken: HashSet::new(),
-            is_hybrid,
             host_memory: false,
             is_optimized,
             frees: HashMap::new(),
@@ -416,9 +413,6 @@ impl<'t, 'p> Emitter<'t, 'p> {
 
     /// Whether a type has a slice of numbers, which can be in either memory.
     fn may_be_lent(&mut self, ty: Id) -> bool {
-        if !self.is_hybrid {
-            return false;
-        }
         let mut open = vec![ty];
         while let Some(it) = open.pop() {
             match self.types.get(it).clone() {
@@ -488,8 +482,8 @@ impl<'t, 'p> Emitter<'t, 'p> {
     /// Which pointers of a type are those of slices of numbers.
     pub fn lent(&mut self, ty: Id) -> Result<Vec<bool>> {
         let form = self.form(ty)?;
-        if !self.is_hybrid || form.pointers == 0 {
-            return Ok(vec![false; form.pointers]);
+        if form.pointers == 0 {
+            return Ok(Vec::new());
         }
         Ok(match self.types.get(ty).clone() {
             Type::Named(path, _)
@@ -941,6 +935,25 @@ impl<'t, 'p> Emitter<'t, 'p> {
         Ok(made)
     }
 
+    fn has_static_values(values: &[Vec<Val>]) -> bool {
+        values.iter().any(|it| Self::has_static_parts(it))
+    }
+
+    fn has_static_parts(parts: &[Val]) -> bool {
+        parts
+            .iter()
+            .flat_map(|it| &it.code)
+            .any(Self::has_static_expr)
+    }
+
+    fn has_static_expr(expr: &Expr) -> bool {
+        match expr {
+            Expr::Static(_) => true,
+            Expr::Elements(_, values, _) => Self::has_static_values(values),
+            _ => false,
+        }
+    }
+
     fn place_static(&mut self, path: &str, var: Var) -> Result<Vec<Expr>> {
         let (item, own) = self.static_type(path)?;
         let environment = self.terms(&item.terms);
@@ -1179,6 +1192,15 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         for ((it, rep), &part) in
                             value.parts.iter_mut().zip(&reps).zip(&member.parts)
                         {
+                            if form.is_enum
+                                && (info.parts[part].pointers.len() > 1
+                                    || info.parts[part].arrays.len() > 1)
+                                && it.code.iter().any(Self::has_static_expr)
+                            {
+                                return Err(
+                                    "no translation for a static in a shared enum pointer".into()
+                                );
+                            }
                             let whole = self.rep(&info.parts[part], &vars)?;
                             it.code = memory::widen(std::mem::take(&mut it.code), rep, &whole)?;
                         }
@@ -1217,6 +1239,18 @@ impl<'t, 'p> Emitter<'t, 'p> {
                 ..value
             });
         }
+        let unknown = vars.iter().try_fold(false, |unknown, &var| {
+            Ok::<bool, String>(unknown || self.lead(var)? == Lead::Unknown)
+        })?;
+        // A constant can be recast before its destination has shared its pointer
+        // target. Preserve its symbolic static until that target is known, so an
+        // array pointer gets both its block and index operands.
+        if unknown && Self::has_static_parts(&value.parts) {
+            return Ok(Value {
+                vars: vars.to_vec(),
+                ..value
+            });
+        }
         let codes = self.codes(&value, vars)?;
         let parts = value.parts.into_iter().zip(codes);
         Ok(Value {
@@ -1249,6 +1283,9 @@ impl<'t, 'p> Emitter<'t, 'p> {
                     self.static_code(&path, vars[part.pointers[0]])?
                 }
                 [Expr::Elements(element, values, times)] => {
+                    let (_, _, first) = part.arrays[0];
+                    let count = self.shapes.info(*element).pointers;
+                    let vars = &vars[first..first + count];
                     let block = self.elements(*element, values, *times, vars)?;
                     vec![block]
                 }
@@ -1307,11 +1344,11 @@ impl<'t, 'p> Emitter<'t, 'p> {
                         let path = path.clone();
                         self.static_code(&path, vars[part.pointers[0]])?
                     }
-                    [Expr::Elements(inner, values, times)] => {
+                    [Expr::Elements(inner, inner_values, inner_times)] => {
                         let (_, _, first) = part.arrays[0];
                         let count = self.shapes.info(*inner).pointers;
                         let vars = vars[first..first + count].to_vec();
-                        vec![self.elements(*inner, values, *times, &vars)?]
+                        vec![self.elements(*inner, inner_values, *inner_times, &vars)?]
                     }
                     code => code.to_vec(),
                 });

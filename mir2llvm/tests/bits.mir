@@ -1,0 +1,55 @@
+fn rounds(_0: raw_pointer, _1: raw_pointer) -> unit {
+    term t0 = simd [u32; 8]
+    term t1 = simd [u32; 4]
+    let _2: t0 let _3: t1 let _4: unit
+    _4 = intrinsic prefetch(_1)
+    _2 = load *(_0: t0)
+    _3 = load *(_1: t1)
+    _2 = vector sha256_rounds _2, _3
+    store *(_0: t0) = _2
+    return _4
+}
+fn schedule(_0: raw_pointer, _1: raw_pointer) -> unit {
+    term t0 = simd [u32; 16]
+    term t1 = simd [u32; 4]
+    let _2: t0 let _3: t1
+    _2 = load *(_0: t0)
+    _3 = vector sha256_schedule _2
+    store *(_1: t1) = _3
+    return 0:unit
+}
+fn deposit(_0: u32, _1: u32) -> u32 {
+    let _2: u32
+    _2 = bit_deposit u32 _0, _1
+    return _2
+}
+fn extract_bits(_0: u32, _1: u32) -> u32 {
+    let _2: u32
+    _2 = bit_extract u32 _0, _1
+    return _2
+}
+fn product(_0: u32, _1: u32) -> u32 {
+    let _2: u32
+    _2 = carryless_mul u32 _0, _1
+    return _2
+}
+type Pair { variant(u64, u64) }
+fn wide(_0: u64, _1: u64, _2: raw_pointer) -> u64 {
+    term t0 = Pair
+    let _3: t0 let _4: u64 let _5: u64
+    _3 = intrinsic widening_carryless_mul<t0>(_0, _1)
+    _4 = extract _3.0.0
+    _5 = extract _3.0.1
+    store *(_2: u64) = _5
+    return _4
+}
+fn left(_0: u32, _1: u32, _2: u8) -> u32 {
+    let _3: u32
+    _3 = intrinsic funnel_shl(_0, _1, _2)
+    return _3
+}
+fn right(_0: u32, _1: u32, _2: u8) -> u32 {
+    let _3: u32
+    _3 = intrinsic funnel_shr(_0, _1, _2)
+    return _3
+}

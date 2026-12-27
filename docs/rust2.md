@@ -78,23 +78,22 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 ## Beside moq's own TypeScript
 
-`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), at the commit that `moq_auth` ports: about 11,400 to the 19 of our `auth` functions that it has too, and about 1,200 to two of `mux`. It needs the network, so `just ci` doesn't run it. This is **tested** only. The errors there are texts without codes, so we compare whether it refuses, not why. It has no parser for Annex B or AV1 units to compare with.
+`just ffi-js` gives the same calls to [`moq/js`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) and its separately pinned [`moq/js` net sources](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js). The run covers 6,234 auth and 587 mux inputs. The [web report](../docs/mir2wasmgc.md#sizes-and-times) also covers wire codecs, QMux, route and track scripts and application fixtures. It needs the network, so `just ci` doesn't run it. This is **tested** only. We check the wrapper’s exact refusal code and message against the Rust vectors. JS has different errors, so the common check is acceptance or refusal. It has no parser for Annex B or AV1 units to compare with. The paired wire corpus covers every message kind that has a `moq/js` codec, while Rust-only and decode-only operations remain explicitly labeled.
 
-[A rule](../parity/js/compare.ts) explains each difference, and anything else fails. We copy none of them:
+[A rule](../parity/js/compare.ts) explains each difference, and anything else fails. The caller-facing `Claims.validate`, `Scope.validate` and `Grant.validate` paths account for 747 recorded inputs in this corpus. We copy none of the known differences:
 
 | | `moq/js` | Calls |
 |---|---|---|
-| `GrantSchema` | Doesn't look at the clock, so it takes an expired grant | 92 |
+| `GrantSchema` | Doesn't look at the clock, so it takes an expired grant | 34 |
 | `GrantSchema`, `ScopeSchema`, `Claims` | Count a list of over 1,024 prefixes as it is written. Ours counts a token's and a scope's in `Fields.read`, and a grant's without what it says twice | 3 |
 | `Scope.allows`, `ScopeSchema`, `GrantSchema`, `writtenAccess` | Read the pattern `foo/**` as `foo`, as a parsed key's scope has it. Ours take prefixes alone, as Rust does, and `Fields.read` or `read_pattern` gives those of a document. Unread, a pattern is refused, and `allows` nothing | 15 |
-| `Timestamp.as` | Refuses a time or a timescale past 2^53 | 242 |
+| `Timestamp.as` | Refuses a time or a timescale past 2^53 | 136 |
 | | Gives fractions of a tick, where ours is the nearest tick | the rest |
-| `decodeDataSegment` | Refuses a time past 2^53 | 38 |
-| | Refuses a `trun` that has the first sample's flags only ahead of its table | 44 |
-| | Refuses up to 7 bytes behind the last box | 13 |
-| | Refuses samples that don't follow each other from the start of the `mdat` | 13 |
-| | Gives an empty list for a fragment without samples, where ours is an error | 17 |
-| | Says 0 where a sample ahead of another has no duration, where ours is an error | 12 |
-| | Takes a fragment without a `tfdt` as one at 0, or one without a `tfhd` | 6 and 1 |
-| | Gives a negative time | 2 |
+| `decodeDataSegment` | Refuses a time past 2^53 | 4 |
+| | Refuses a `trun` that has the first sample's flags only ahead of its table | 10 |
+| | Refuses samples that don't follow each other from the start of the `mdat` | 4 |
+| | Gives an empty list for a fragment without samples, where ours is an error | 13 |
+| | Says 0 where a sample ahead of another has no duration, where ours is an error | 9 |
+| | Takes a fragment without a `tfdt` as one at 0, or one without a `tfhd` | 2 and 1 |
+| | Gives a negative time | 1 |
 | | Rounds to microseconds, where ours keeps the track's timescale | the rest |

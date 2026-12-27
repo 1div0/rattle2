@@ -28,17 +28,15 @@ The [shared generator](../snek-ffi/src/typescript.rs) writes the declarations an
 
 | | How we know |
 |---|---|
-| The MIR does what its contracts say | **Proven** by Rattle |
-| Each [package](../mir2wasmgc/src/package.rs) gives the interpreter's recorded answers after `wasm-opt -O3` (Binaryen 133, pinned by `flake.lock`) | **Tested** in Node, Bun and headless Chromium, [separately and together](../mir2wasmgc/tests/web.rs). `moq_wire`, `moq_auth`, `moq_route`, `moq_mux_core`, `slab`, `moq_track` and `qmux` have single calls and scripts. `moq_json` and `moq_msf` have scripts only, so individual exports lack direct coverage there |
+| The 64-bit MIR does what its contracts say | **Proven** by Rattle |
+| Each [package](../mir2wasmgc/src/package.rs) gives the interpreter's recorded answers after `wasm-opt -O3` (Binaryen 133, pinned by `flake.lock`) | **Tested** in Node, Bun and headless Chromium, [separately and together](../mir2wasmgc/tests/web.rs). `moq_wire`, `moq_auth`, `moq_route`, `moq_mux_core`, `slab`, `moq_track` and `qmux` have single calls and scripts. `moq_json` and `moq_msf` additionally pair caller fixtures and replay 96 and 140 application-case exports in the web harness |
 | The [binding](../mir2wasmgc/web.mjs) checks borrows, moves, and UTF-8 | **Tested** in the same engines, including [refusals and cross-crate calls](../mir2wasmgc/tests/web.mjs). Rattle's proof ends at MIR. The translator, glue, optimizer and engines are only tested |
-| Hybrid and pure modules with and without redundant destructors agree with the interpreter | **Tested** on the [recordings](../mir2wasmgc/tests/crates.rs) of `varint`, `comb`, `collections`, `moq_auth`, `moq_wire` and `moq_mux_core`. Random [operator and memory tests](../mir2wasmgc/tests/programs.rs) compare with `mir2rs` |
+| Optimized modules agree with the interpreter | **Tested** on the [recordings](../mir2wasmgc/tests/crates.rs) of `varint`, `comb`, `collections`, `moq_auth`, `moq_wire` and `moq_mux_core`. The [destructor test](../mir2wasmgc/tests/drops.rs) replays `owners` and `swapped` with and without drop elision. Random [operator and memory tests](../mir2wasmgc/tests/programs.rs) compare with `mir2rs` |
 | It refuses what it can't translate | **Tested**, [each construct by its name](../mir2wasmgc/tests/refuse.rs) |
 | `mirtext` and the engine | Trusted |
 
-**Trust boundary for this web report.** Rattle proves only the pinned MIR contracts. The translator, WasmGC backend, generated wrapper, runtime, Node, Bun, Chromium, `moq/js` differential runner, whole-script traces and benchmark timings are tested. They are not part of Rattle's proof.
-
 - **`moq_mux_core` showed a mistake** that the other crates didn't: a struct whose one field is an enum without fields always got the first variant. It is fixed, and [a test](../mir2wasmgc/tests/run/memory.mir) has it. Signed 128-bit arithmetic now covers all four time and edit exports.
-- **Two memories:** all that a program allocates is the garbage collector's, so there is no allocator to ship and nothing to free by hand. Only a slice of numbers that a host lends for a call is in a linear memory, where [`Lender`](../mir2wasmgc/glue.mjs) copies it, or where a host has reserved room and wrote it in place. A `pure` module takes an array of the garbage collector's there, and has no linear memory.
+- **Every module uses two memories.** The garbage collector owns everything the program allocates, so there is no allocator to ship and nothing to free by hand. A host lends a slice of numbers for a call through linear memory. [`Lender`](../mir2wasmgc/glue.mjs) copies it there, or the host reserves room and writes it in place.
 - **A slice is on one of the two.** A function that has one from the host and one of its own in the same place, as `moq_wire` does with `ietf`'s, gets a copy of the host's, and copies a `&mut` one back.
 - **Lengths:** Rattle proves an index less than a length of 64 bits, and WebAssembly's arrays count in 32. So a longer allocation than 2^31 - 1 fails, as Rattle lets one, and a longer slice from a host traps.
 - **A NaN loses the bits that say which it is,** once a program looks at them.
@@ -60,32 +58,51 @@ The [shared generator](../snek-ffi/src/typescript.rs) writes the declarations an
 | `moq_json` | 15,788 |
 | `moq_msf` | 33,041 |
 
-`just gc-bench` checks the recorded cases against Rattle's interpreter before timing every fifth case of each function. Both timing tables use the fastest of seven samples for each operation. Each cell in the first table sums the function times in milliseconds for one run on ARM64 Linux with Binaryen 133. The order is Node (V8), Bun (JavaScriptCore), Chromium (V8).
+`just gc-bench` checks the recorded cases against Rattle's interpreter before timing every fifth case of each function. Its table uses the fastest of seven samples for each operation. The paired table below reports the median and range of seven samples from the latest x86-64 Linux run. Each cell in the first table sums the function times in milliseconds for one run on ARM64 Linux with Binaryen 133. The order is Node (V8), Bun (JavaScriptCore), Chromium (V8).
 
 | crate | WasmGC V1 `-O3` | `snek rs` wasm32 `-O3` | Ready to replace `moq/js`? |
 |---|---:|---:|---|
-| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. Only four lite message kinds have direct comparisons. |
-| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. The caller-facing replacement review remains open. |
-| `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Route scripts use the Rust network model as their reference. |
-| `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Direct timings cover fragment decoding only. |
-| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`. |
-| `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Track traces use the Rust network model as their reference. |
-| `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. The direct comparison covers scalar varints only. |
-| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The separate `parity/json` application test lacks a WasmGC bridge. |
-| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. The separate `parity/msf` application test lacks a WasmGC bridge. |
+| `moq_wire` | 3.800 / 3.892 / 3.482 | 0.914 / 0.841 / 0.805 | No. Its codec entry points cover 55 message kinds, while caller-facing read/write vectors cover four Lite kinds. Endpoint-only and wide-number exclusions are recorded. |
+| `moq_auth` | 1.327 / 1.470 / 1.168 | 0.694 / 0.638 / 0.628 | No. Grant validation checks expiry, JS checks list limits earlier and accepts legacy patterns. Flat grants cannot express bitrate caps or hidden exclusions. JS also owns the wire schemas and signing. |
+| `moq_route` | 80.129 / 80.854 / 68.258 | 11.123 / 10.605 / 10.579 | No. Prefix sets cover changed paths and grants. JS has no equivalent of the whole relay router. |
+| `moq_mux_core` | 0.062 / 0.070 / 0.055 | 0.027 / 0.027 / 0.025 | No. Timestamp range, rounding and fragment refusals differ. JS lacks the Annex B and AV1 unit parsers. |
+| `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`; its web exports are covered by the web package tests. |
+| `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Subscription and datagram scripts agree. Late-group delivery differs, and the other five scripts depend on Rust cache and routing rules. |
+| `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. Varints agree. JS has no matching sans-I/O endpoint oracle. |
+| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The core takes document blocks. The adapter builds them from JS values and walks results with `next_member` and `next_element`. |
+| `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. Init resolution and track selection have typed inputs. JS also parses catalog JSON, handles extensions and inspects codec initialization data. |
 
-`just ffi-js` compares the generated package with [the pinned `moq/js` sources](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js) in all three engines. It checks 6,248 auth and mux inputs against the documented agreement and difference rules, 21,852 wire reads (132 outside the JS numeric range), 427 wire writes (another 133 excluded for width) and 515 QMux integers. It also compares 19,097,102 bytes of intermediate state and replies across 1,292 recorded and seeded-random route and track scripts. The recorded traces must also match the interpreter's hashes.
+The [paired harness](../parity/js/compare.ts) runs the same bundle in Node, Bun and headless Chromium. `just ffi-js` uses the [auth](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), [network](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js) and [application](https://github.com/moq-dev/moq/tree/b4a2b70402c241f63eccb6137e95ab20c5137caa/js) pins. Rattle proves the MIR contracts only. These comparisons and measurements test the web backend, runtime, adapters and engines.
 
-These paired measurements use the same accepted inputs on both sides, in nanoseconds per call, again in Node / Bun / Chromium order. They include wrapper work such as encoding the path, copying the fragment input and building the datagram. The five other cores lack a direct pairing in this harness.
+- **Auth and mux** cover 6,821 vectors. All 394 combined scope checks agree, including 367 refusals. Another 179 checks compare expiry, not-before and cadence rounding to the JS adapter’s integer arithmetic. Of 74 upstream grants, the JS schema refuses 50, 19 convert through the wrapper and five need richer access fields. Lease scheduling has no JS counterpart.
+- **Wire** compares four Lite kinds through `read` and `write`. Of 21,852 reads, 132 exceed JS widths. It compares 427 writes and excludes 133 more for width. [Codec entry points](../parity/js/wire.ts) cover 55 Lite and IETF kinds and 15 announcement streams. Of 404 codec cases, 382 are comparable, including 23 decode-only cases and 12 projected encodings. Another 20 are Rust-only and two exceed JS precision. QMux checks 515 integers.
+- **Route and track** match the Rust model on 19,097,102 trace bytes across 1,292 scripts. On seven recorded route changes JS prefix operations agree on five results and two refusals. The JS track runner agrees on all 96 subscription and 96 datagram scripts after omitting the Rust cache byte count. Of 96 late scripts in receive mode, 79 match exactly, 12 differ on frames drained from dropped groups and five have [specific differences](../parity/js/cores.ts) in delivery, termination or write results. The runner exposes completion and expiry through the [same test hooks](../parity/js/track-hooks.ts) as `just track-js`.
+- **JSON** compares frame choices, payload values and decoded results on the JS-number half of the generated scripts. It runs 500 snapshot scripts through the first oversized snapshot (139 reach one, after which JS resynchronizes differently), 461 window scripts and 39 stream scripts. The textual parser probes and wider Rust numbers remain in `just json-js`.
+- **MSF** compares 448 init reads and writes, 19 typed refusals and 73 track lists. It projects the init fields from the application catalogs and recorded init cases. The list comparison uses unambiguous names and common containers without codec-specific setup or fractional sizes. `just msf-js` reports full-catalog differences. The web harness separately checks 96 JSON and 140 MSF script hashes against the interpreter.
 
-| operation | WasmGC package | `moq/js` |
+The following x86-64 Linux run reports the median [minimum–maximum] of seven alternating samples in microseconds per operation or whole script. Only matching inputs are timed. Times include conversion through the binding, including copies, and JS task scheduling for track scripts. The Lite and IETF codec rows skip materializing message values in JS on the Wasm side. This run predates the JSON iterator fix and includes block conversion and copying member bytes. MSF compares structured init operations with JS catalog decoding or encoding, including serialization.
+
+| Operation or script, µs | WasmGC package, Node / Bun / Chromium | `moq/js`, Node / Bun / Chromium |
 |---|---:|---:|
-| Auth path validation | 69,236.3 / 1,398.1 / 64,854.4 | 526.9 / 213.0 / 1,036.0 |
-| Mux fragment decoding | 82,135.9 / 7,802.9 / 68,786.4 | 2,652.0 / 3,910.7 / 2,864.1 |
-| Lite07 datagram encoding | 130,821.4 / 188,000.7 / 108,942.3 | 1,101.1 / 607.4 / 1,457.1 |
-| QMux varint construction and access | 1,370.2 / 1,010.6 / 1,014.6 | 14.4 / 14.8 / 13.1 |
-
-Rattle proves contracts on its MIR only. The WasmGC backend, optimizer, wrappers, runtime, parity checks, JS and Wasm engines and benchmark-only dispatch changes are tested. This ARM64 run used fetched MIR and ran no prover.
+| Auth root validation | 4.66 [4.55–6.93] / 2.00 [1.78–2.72] / 6.13 [4.77–9.38] | 0.38 [0.37–0.71] / 0.33 [0.31–0.62] / 1.07 [0.80–3.16] |
+| Auth grant conversion and validation | 191.1 [161.5–365.3] / 260.7 [153.8–320.2] / 140.1 [118.2–379.1] | 6.05 [4.65–10.2] / 6.96 [4.44–8.64] / 5.07 [4.83–6.92] |
+| Auth scope authorization | 93.2 [86.2–141.5] / 186.3 [182.1–202.6] / 146.3 [136.1–237.8] | 10.1 [9.34–11.9] / 33.3 [28.6–35.4] / 13.3 [12.9–45.1] |
+| Mux timestamp conversion | 2.66 [2.04–3.04] / 2.77 [2.33–3.81] / 2.23 [1.99–2.43] | 0.040 [0.036–0.044] / 0.061 [0.058–0.062] / 0.053 [0.047–0.060] |
+| Mux fragment decoding | 11.6 [8.12–15.5] / 13.0 [10.5–25.4] / 11.7 [10.2–21.7] | 2.03 [1.85–2.67] / 5.16 [4.80–7.60] / 3.09 [2.82–4.08] |
+| Lite07 datagram encoding | 121.5 [97.7–776.9] / 470.2 [238.7–509.2] / 156.5 [123.5–407.7] | 1.00 [0.79–1.05] / 5.13 [2.36–6.64] / 4.11 [2.86–22.8] |
+| Lite codec round trip | 10.5 [8.37–12.4] / 13.8 [11.2–15.0] / 12.3 [7.18–12.9] | 19.0 [15.4–47.6] / 52.2 [41.3–58.8] / 53.3 [40.2–127.1] |
+| IETF codec round trip | 9.45 [7.71–10.8] / 13.7 [11.1–16.4] / 12.2 [11.1–23.2] | 12.4 [9.81–17.6] / 39.6 [27.2–110.3] / 51.7 [41.4–54.3] |
+| QMux varint construction and access | 1.45 [1.38–1.56] / 3.43 [2.92–17.8] / 2.44 [2.06–7.84] | 0.011 [0.009–0.013] / 0.040 [0.039–0.14] / 0.014 [0.013–0.15] |
+| Affected paths per route change | 45.6 [31.1–61.3] / 214.9 [68.0–407.8] / 112.9 [59.3–234.6] | 7.92 [7.52–9.90] / 43.3 [35.7–234.7] / 17.1 [9.94–22.3] |
+| Track subscription script | 87.9 [74.1–170.5] / 141.3 [126.8–287.7] / 176.0 [130.0–271.9] | 240.0 [167.7–743.7] / 485.1 [340.3–639.5] / 510.3 [274.5–1,391.4] |
+| Track datagram script | 175.2 [168.1–210.7] / 431.0 [404.1–553.1] / 368.9 [283.9–428.2] | 162.6 [150.3–177.2] / 264.6 [175.9–401.9] / 520.8 [369.6–998.1] |
+| Track late-group script | 274.1 [254.5–297.3] / 587.1 [556.6–711.4] / 479.7 [347.5–1,108.9] | 1,471.4 [1,254.3–1,634.2] / 2,405.4 [1,695.7–3,684.4] / 4,108.5 [2,625.5–4,405.8] |
+| JSON snapshot script | 460.3 [398.9–719.4] / 1,012.2 [841.1–1,150.4] / 640.2 [464.8–848.6] | 23.5 [21.3–30.1] / 45.6 [41.8–104.1] / 30.7 [24.8–55.8] |
+| JSON window script | 594.2 [452.3–747.3] / 988.2 [852.3–1,307.7] / 890.2 [489.0–1,720.3] | 27.0 [20.8–53.7] / 37.9 [33.2–92.1] / 47.5 [29.1–68.0] |
+| JSON stream script | 99.1 [77.3–199.0] / 113.5 [97.5–121.8] / 91.4 [84.2–266.5] | 3.50 [2.42–3.90] / 4.79 [3.53–9.08] / 7.18 [5.13–8.65] |
+| MSF init resolution | 28.3 [24.4–61.3] / 71.1 [64.5–97.5] / 62.1 [42.3–104.7] | 5.22 [4.61–9.80] / 15.4 [11.1–25.1] / 10.6 [9.26–16.5] |
+| MSF init deduplication | 8.86 [8.47–12.4] / 29.0 [20.1–58.2] / 13.3 [10.3–22.7] | 3.23 [3.11–3.41] / 7.42 [5.82–30.8] / 7.42 [6.62–13.8] |
+| MSF track selection | 39.8 [32.0–58.3] / 72.2 [66.5–81.2] / 70.3 [59.6–140.5] | 0.37 [0.30–0.54] / 0.58 [0.50–0.76] / 2.12 [0.42–3.18] |
 
 At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and all exports take 278,342, each including 415 bytes of benchmark glue. The following package sizes count the Wasm alone and the sum of the three separately compressed runtime files, including Wasm, before application bundling.
 
@@ -98,7 +115,7 @@ At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and a
 
 The benchmark restricts message dispatch to Setup, Announce, Subscribe, Group, Datagram, Tracks and Goaway. It exercises all seven kinds and checks that Probe traps. Production exports are unchanged. Even the restricted read/write Wasm exceeds 40 kB, so [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](../quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
 
-`just gc-bench` compares it with `mir2rs` and with the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables here are what led to the pick, on an ARM server that others share. [This commit](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) measured them, and [this one](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47) `moq_auth` and `moq_wire` again, while `mir2js` was still there to compare with. The gzipped bytes are with the JavaScript to load each, of the exports that all kinds have. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
+`just gc-bench` compares hybrid WasmGC with `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
 
 | | `mir2js` | `mir2rs`, `-Oz` / `-O3` | V0 | V1 | V0, `-Oz` / `-O3` | V1, `-Oz` / `-O3` | pure V1, `-O3` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -127,7 +144,7 @@ Bytes from a `Uint8Array` into a module, in ns:
 | Pure, through a linear memory | 70 / 58 / 58 | 192 / 208 / 164 | 2,434 / 2,579 / 2,106 | 41,645 / 45,832 / 35,122 |
 | Pure, a call for each byte | 226 / 811 / 84 | 4,759 / 15,994 / 1,892 | 89,891 / 285,912 / 35,122 | 1.5 / 5.3 / 0.6 ms |
 
-- **The linear memory earns its place.** JavaScript has no way to copy a whole array into the garbage collector's, so pure modules pay up to 65 times as much for the copy.
+- **The linear memory earns its place.** JavaScript has no way to copy a whole array into the garbage collector's, so pure modules paid up to 65 times as much for the copy.
 - **JavaScriptCore doesn't fall behind V8** where the garbage collector is used. An `array.copy` of 64 kB takes 0.71 µs there and 1.3 in V8, a read behind a `ref.cast` 1.5 and 1.3 times one without, and maps the same in both.
 - **What was planned and isn't built, so these numbers aren't of it:**
   - An enum was to be a WebAssembly struct with a subtype for each variant, and `Option<Box<T>>` a reference that may be null. Here each is a tag and slots that the variants share, in locals wherever MIR has the value in one, and in the slots of whatever struct holds it. That allocates nothing for an enum, but a large one, such as `moq_wire`'s messages, is many slots to copy. We didn't measure the other way.
