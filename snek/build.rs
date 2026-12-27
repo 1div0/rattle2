@@ -83,7 +83,8 @@ fn add(root: &Path, path: &str, table: &mut String) -> io::Result<()> {
         }
         names.sort();
         // Python's own and the results of a translation, which no step of a proof reads.
-        names.retain(|it| it != "__pycache__" && !(it == "mir" && path.starts_with("rattle/snek_")));
+        names
+            .retain(|it| it != "__pycache__" && !(it == "mir" && path.starts_with("rattle/snek_")));
         for name in names {
             add(root, &format!("{path}/{name}"), table)?;
         }

@@ -9,6 +9,18 @@ import kotlinx.coroutines.runBlocking
 import org.kixel.rattle.moq_track.Bindings as B
 
 fun main() = runBlocking {
+    B.Vec_Range_new(1).use { ranges ->
+        fun reject(view: Vec_RangeRef, index: Long) {
+            check(runCatching { B.Vec_Range_get(view, index) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        reject(ranges.asRef(), 0)
+        val item = SnekRange(Start.Start_Oldest, 9, 0, Order.Order_Ascending)
+        B.Vec_Range_push(ranges, item)
+        val view = ranges.asRef()
+        reject(view, -1)
+        reject(view, view.size)
+        check(B.Vec_Range_get(view, 0) == item)
+    }
     B.Engine_new(B.Config_new(4096)).use { engine ->
         val pump = engine.readers
         val track = checkNotNull(B.Engine_open_track(engine, null, 1, true))
