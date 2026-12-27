@@ -8,7 +8,7 @@ use snek_plan::draft::Draft;
 use snek_plan::steps::{ACCESS, ALL_OF_LIBRARY, ALLOC, CORE, GLOBAL, HEAP, OS, STD, in_library, option};
 
 /// Where a step has the result of linking the foreign code.
-pub const IMAGE: [u8; 6] = *b"/image";
+pub const IMAGE: [u8; 5] = *b"image";
 
 /// All of these words, in this order.
 pub fn say_all(draft: &mut Draft, words: &[&[u8]]) {

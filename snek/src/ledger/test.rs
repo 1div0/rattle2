@@ -64,7 +64,7 @@ fn malformed_claims_name_their_ledger_rejection() {
     let kept = aim.clone();
     let kept_id = kept.needs[0];
     let mut kept_step = whole.step(kept_id).unwrap().clone();
-    kept_step.kept = Some("/proofs/cache".to_owned());
+    kept_step.kept = Some("proofs/cache".to_owned());
     let kept_plan = whole.replaced(kept_id, kept_step);
     let kept_session = world.run(&kept_plan, Policy::Reuse, 3, &mut Random(1));
     assert!(matches!(
@@ -93,7 +93,7 @@ fn malformed_claims_name_their_ledger_rejection() {
     let other_session = world.run(&other_plan, Policy::Reuse, 3, &mut Random(1));
     assert!(matches!(
         super::settle(&other_session, aim),
-        Err(LedgerRejection::NotAProof { command, .. }) if command == "/stdlib/rattle trial"
+        Err(LedgerRejection::NotAProof { command, .. }) if command == "stdlib/rattle trial"
     ));
 
     let mut stranger = aim.clone();
@@ -133,13 +133,13 @@ fn malformed_claims_name_their_ledger_rejection() {
 
     let mut missing = aim.clone();
     if let Claim::Proven { mir } = &mut missing.claim {
-        *mir = Some((theorem, "/proofs/missing.mir".to_owned()));
+        *mir = Some((theorem, "proofs/missing.mir".to_owned()));
     } else {
         panic!("program proof claim");
     }
     assert!(matches!(
         super::settle(&session, &missing),
-        Err(LedgerRejection::MissingOutput { output, .. }) if output == "/proofs/missing.mir"
+        Err(LedgerRejection::MissingOutput { output, .. }) if output == "proofs/missing.mir"
     ));
 }
 
@@ -255,11 +255,11 @@ fn declared_foreign_code_is_conditional_and_any_edit_of_it_stale() {
             "c.image",
             "native/udp.c",
         ),
-        (axioms, "c.axioms", "/crates/c/list.axioms"),
+        (axioms, "c.axioms", "crates/c/list.axioms"),
         (
             declared(|it| it.axioms.1 = None),
             "c.axioms",
-            "/crates/c/list.axioms",
+            "crates/c/list.axioms",
         ),
         (declared(|it| it.stack += 1), "c.executable", "the command"),
     ] {
@@ -474,7 +474,7 @@ fn no_step_of_a_proof_starts_from_what_an_earlier_run_left() {
         let whole = plan(crates, mode);
         for id in &whole.aims().last().unwrap().needs {
             let mut step = whole.step(*id).unwrap().clone();
-            step.kept = Some("/proofs/cache".to_owned());
+            step.kept = Some("proofs/cache".to_owned());
             let other = whole.replaced(*id, step);
             let mut world = World::default();
             let session = world.run(&other, Policy::Reuse, 3, &mut Random(1));
@@ -567,7 +567,7 @@ fn an_edit_makes_it_stale_and_says_what_changed() {
         };
         assert_eq!(
             (stale.was(), stale.changed()),
-            (expected, &["/crates/b/proofs/lib/f.antt".to_owned()][..])
+            (expected, &["crates/b/proofs/lib/f.antt".to_owned()][..])
         );
         assert!(stale.step().starts_with("b"));
     }

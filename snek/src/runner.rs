@@ -10,7 +10,6 @@
 use crate::bundle;
 use crate::chains::Crates;
 use crate::drive::{self, Printed};
-use crate::image;
 use crate::repo::{Pins, Repo};
 use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust};
@@ -290,13 +289,16 @@ impl Asks {
 }
 
 /// A process of the runner, which only has to be told what to do.
-struct Started(Child);
+struct Started {
+    child: Child,
+    _group: crate::sandbox::process::Group,
+}
 
 impl Drop for Started {
     fn drop(&mut self) {
         // One that is over already stays so.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -332,8 +334,21 @@ impl Program {
             return Ok(None);
         };
         let mut host = Message::default();
-        let places = sandbox.places().iter();
-        places.for_each(|it| host.text(it.as_encoded_bytes()));
+        let (executable, places) = sandbox.places().split_last().context("missing worker")?;
+        places
+            .iter()
+            .for_each(|it| host.text(it.as_encoded_bytes()));
+        if only_look {
+            host.text(executable.as_encoded_bytes());
+        } else {
+            // Pin this exact executable for the whole proof. A concurrent
+            // build can replace or unlink it between worker invocations.
+            let worker = store.scratch().join("worker");
+            #[cfg(all(target_os = "linux", not(test)))]
+            let executable = "/proc/self/exe";
+            std::fs::copy(executable, &worker)?;
+            host.path(&worker);
+        }
         host.flag(only_look);
         host.number(hints.len() / 32);
         host.0.extend_from_slice(&hints);
@@ -362,24 +377,30 @@ impl Program {
         let mut request = Message::default();
         request.text("confirm");
         request.digest(toolchain.compiler);
-        write(child.0.stdin.as_mut().context("no stdin")?, &request)?;
-        let (tag, mut answer) = receive(child.0.stdout.as_mut().context("no stdout")?)?;
+        write(child.child.stdin.as_mut().context("no stdin")?, &request)?;
+        let (tag, mut answer) = receive(child.child.stdout.as_mut().context("no stdout")?)?;
         ensure!(
-            tag == TOOLCHAIN && answer.digest()? == toolchain.sandbox && child.0.wait()?.success(),
+            tag == TOOLCHAIN
+                && answer.digest()? == toolchain.sandbox
+                && child.child.wait()?.success(),
             "the runner could not confirm the toolchain"
         );
         Ok(())
     }
 
     fn start(&self) -> Result<Started> {
-        let child = Command::new(&self.path)
+        let mut command = Command::new(&self.path);
+        command
             .current_dir(&self.root)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn();
-        let mut child =
-            Started(child.with_context(|| format!("can't start {}", self.path.display()))?);
-        write(child.0.stdin.as_mut().context("no stdin")?, &self.host)?;
+            .stdout(Stdio::piped());
+        let (child, group) = crate::sandbox::process::spawn(&mut command)
+            .with_context(|| format!("can't start {}", self.path.display()))?;
+        let mut child = Started {
+            child,
+            _group: group,
+        };
+        write(child.child.stdin.as_mut().context("no stdin")?, &self.host)?;
         Ok(child)
     }
 
@@ -619,8 +640,8 @@ impl Runner<'_> {
         let mut child = self.program.take()?;
         // An error drops the child, which may wait for an answer. What it failed for itself, it has printed by then.
         let (mut told, verdicts) =
-            self.talk(&mut child.0, session, toolchain, &request, &mut record)?;
-        let status = child.0.wait()?;
+            self.talk(&mut child.child, session, toolchain, &request, &mut record)?;
+        let status = child.child.wait()?;
         // A wrong plan ends it with 2, and `refuse_wrong` says which claim that is about.
         ensure!(
             status.success() || verdicts.0.contains(&Verdict::Wrong),
@@ -803,16 +824,6 @@ impl Runner<'_> {
         toolchain: &Toolchain,
     ) -> Result<Option<NamedTempFile>> {
         ensure!(digests.len() == step.inputs.len(), "it reads other files");
-        if step.kind == Kind::Image {
-            let inputs = step.inputs.keys().cloned().zip(digests.iter().copied());
-            image::bring(
-                &step.crate_name,
-                &inputs.collect(),
-                self.crates.repo,
-                self.store,
-            )?;
-            return Ok(None);
-        }
         for it in digests {
             self.store.file(*it)?;
         }

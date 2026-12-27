@@ -2,7 +2,7 @@
 
 ## Goal
 
-Promote `aarch64-linux` (`azure-arm`) to a full peer proving host alongside `x86_64-linux` across `snek`, `snek.toml`, `flake.nix`, `quest.toml`, and `.github/workflows/release.yml`: `just toolchain`, `just check`, `just prove`, `just mir --upload`, `just lines`, and `just ci` all prove natively on `aarch64-linux` (with zero `bwrap` or Nix `rattle-root` via [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md) and automatic hosted crate binary execution) and produce identical committed `rpkg.sha256` / `sources.sha256` hashes to `x86_64-linux`.
+Promote `aarch64-linux` (`azure-arm`) to a full peer proving host alongside `x86_64-linux` across `snek`, `snek.toml`, `flake.nix`, `quest.toml`, and `.github/workflows/release.yml`: `just toolchain`, `just check`, `just prove`, `just mir --upload`, `just lines`, and `just ci` all prove natively on `aarch64-linux` (with zero `bwrap` or Nix `rattle-root` via the staged runner and automatic hosted `mir2llvm` crate binary execution) and produce identical committed `rpkg.sha256` / `sources.sha256` hashes to `x86_64-linux`.
 
 Non-goals: executing native x86-64 ELFs (`native_relay`, `native_ffi`, `asm fn`) on ARM64 (those stay gated to `x86_64-linux`), cutting the `snek-v0.2.0` GitHub Release tag (owned by [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md)), or macOS proving (owned by [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md)).
 
@@ -26,9 +26,6 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
   - **Proven:** 64-bit MIR of every proved crate (verified by AnTT on both `azure-arm` and `azure-x64`).
   - **Tested only:** run full `just ci` on BOTH `azure-arm` and `azure-x64` (confirming `[tests.prove]` actually proves on `azure-arm`), verify `snek prove --check` and `just mir --upload` agree byte-for-byte on committed `mir/sources.sha256` / `mir/rpkg.sha256` across both hosts, and test `snek/tests/standalone.sh` on `aarch64-linux` with no `bwrap` and no Nix `rattle-root`.
 
-## Required
-
-- [Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
 ## Related
 
 - [Rename `kixel-ai/rattle2` to `kixel-ai/snek` before `release-snek-v0-2-0`](/quest/m19/rename-rattle2-to-snek.md) - runs right after this lands so `snek-v0.2.0` ships under `kixel-ai/snek`

@@ -15,53 +15,6 @@ fn joined(axiom: Option<&str>) -> Mode {
     }
 }
 
-/// Runs the step that compares a verdict's axioms with the committed ones, on these files.
-fn compares(committed: Option<&str>, listed: &str) -> Result<(), String> {
-    let plan = plan(&[library("a"), program("b")], &Mode::Linked(foreign()));
-    let step = step(&plan, "b.axioms");
-    let folder = tempfile::tempdir().unwrap();
-    let (ours, theirs) = (folder.path().join("ours"), folder.path().join("theirs"));
-    if let Some(it) = committed {
-        std::fs::write(&ours, it).unwrap();
-    }
-    std::fs::write(&theirs, listed).unwrap();
-    let (program, words) = step.command.split_first().unwrap();
-    let (script, _paths) = words.split_at(words.len() - 2);
-    let mut command = std::process::Command::new(program);
-    let output = command.args(script).args([ours, theirs]).output().unwrap();
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(String::from_utf8(output.stderr).unwrap())
-}
-
-#[test]
-fn only_the_committed_axioms_pass() {
-    let listed = "head\n\naxiom a::f\n    pub fn f();\n";
-    let committed = "head\n\naxiom a::f\n    // Why: it does.\n    pub fn f();\n";
-    // One that has nothing but a reason has no axiom.
-    let reason = "    // Why: it does.\n";
-    for (ours, theirs) in [
-        (committed, listed),
-        (listed, listed),
-        ("", ""),
-        (reason, ""),
-    ] {
-        assert_eq!(compares(Some(ours), theirs), Ok(()));
-    }
-    for (ours, theirs) in [
-        (Some(committed), "head\n"),
-        (Some("head\n"), listed),
-        (None, listed),
-        (None, ""),
-    ] {
-        let said = compares(ours, theirs).unwrap_err();
-        assert!(said.contains("rests on other axioms"), "{said}");
-    }
-    // It says what is new, so that someone can commit that.
-    assert!(compares(None, listed).unwrap_err().contains("> axiom a::f"));
-}
-
 #[test]
 fn hosted_runner_uses_the_unified_builder() {
     let mut runner = program("snek_runner");
@@ -87,26 +40,24 @@ fn hosted_runner_uses_the_unified_builder() {
         hosted
             .1
             .inputs
-            .contains_key("/proofs/snek_runner.hosted.json")
+            .contains_key("proofs/snek_runner.hosted.json")
     );
     let package = plan
         .steps()
-        .find(|(_, step)| step.outputs == ["/proofs/snek_runner.hosted.json"])
+        .find(|(_, step)| step.outputs == ["proofs/snek_runner.hosted.json"])
         .expect("hosted runner package");
-    assert_eq!(package.1.command.first().map(String::as_str), Some("bash"));
     assert!(
         package
             .1
             .command
-            .iter()
-            .any(|it| it.contains("mirtext package \"$@\" >\"$package\""))
+            .starts_with(&words(["hosted-mirtext", "package"]))
     );
     assert!(
         package
             .1
             .command
             .windows(2)
-            .any(|it| { it[0] == "/proofs/snek_runner.mir" && it[1] == "snek_runner" })
+            .any(|it| { it[0] == "proofs/snek_runner.mir" && it[1] == "snek_runner" })
     );
     assert!(!plan.steps().any(|(_, step)| step.kind == Kind::Image));
     assert!(matches!(
@@ -159,8 +110,8 @@ fn a_verdict_takes_only_the_axioms_that_it_was_given() {
             .collect();
         // Whatever takes the image shows it in its key.
         for step in steps {
-            let is_named = step.command.iter().any(|it| it == "/image");
-            assert_eq!(is_named, step.inputs.contains_key("/image"));
+            let is_named = step.command.iter().any(|it| it == "image");
+            assert_eq!(is_named, step.inputs.contains_key("image"));
             assert_eq!(
                 is_named,
                 step.command.iter().any(|it| it == "--foreign-stack")
@@ -191,7 +142,7 @@ fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     // Someone committed each that it took, and what they are is from that verdict.
     let compared = step(&plan, "b.axioms");
     assert_eq!(
-        compared.inputs["/crates/b/list.axioms"],
+        compared.inputs["crates/b/list.axioms"],
         From::File(foreign().axioms.1.unwrap())
     );
     let Some(Claim::Conditional {
@@ -265,8 +216,7 @@ fn each_file_that_a_command_names_is_there() {
                 .command
                 .iter()
                 .flat_map(|it| it.split(['=', ',', ' ', '>', '<']));
-            for path in named.filter(|it| it.starts_with("/proofs/") || it.starts_with("/crates/"))
-            {
+            for path in named.filter(|it| it.starts_with("proofs/") || it.starts_with("crates/")) {
                 let is_there =
                     step.inputs.contains_key(path) || step.outputs.iter().any(|it| it == path);
                 assert!(
@@ -290,19 +240,16 @@ fn a_proof_sees_only_what_it_should() {
     };
     // What only a proof reads must not rebuild what others wait for.
     for name in ["a.interface", "a.bodies", "a.contracts"] {
-        assert!(!sees(name, "/crates/a/proofs"), "{name}");
+        assert!(!sees(name, "crates/a/proofs"), "{name}");
     }
-    assert!(!sees("a.interface", "/crates/a/specs") && sees("a.contracts", "/crates/a/specs"));
-    assert!(sees("a.theorem", "/crates/a/proofs") && sees("b.theorem", "/crates/b/specs"));
-    // A crate sees the contracts of those below, never their source.
-    assert!(
-        !plan.steps().any(|it| it.1.crate_name == "b"
-            && it.1.inputs.keys().any(|it| it.starts_with("/crates/a/")))
-    );
+    assert!(!sees("a.interface", "crates/a/specs") && sees("a.contracts", "crates/a/specs"));
+    assert!(sees("a.theorem", "crates/a/proofs") && sees("b.theorem", "crates/b/specs"));
+    // Proofs recheck the sources of contracts they read. Compilation still needs only interfaces.
+    assert!(sees("b.theorem", "crates/a/src") && !sees("b.bodies", "crates/a/src"));
     let verdict = step(&plan, "b.mir");
     for input in ["a.typing", "b.theorem", "a.rtb", "b.rtb"] {
         assert!(
-            verdict.inputs.contains_key(&format!("/proofs/{input}")),
+            verdict.inputs.contains_key(&format!("proofs/{input}")),
             "{input}"
         );
     }
@@ -318,7 +265,7 @@ fn printing_sees_the_types_of_the_crates_below() {
     let (_, step) = plan.steps().find(|it| it.1.kind == Kind::Print).unwrap();
     for name in ["a", "b"] {
         assert!(
-            step.inputs.contains_key(&format!("/proofs/{name}.rti")),
+            step.inputs.contains_key(&format!("proofs/{name}.rti")),
             "{name}"
         );
     }
@@ -346,13 +293,13 @@ fn hosted_executable_depends_on_the_mir_package() {
         .unwrap();
     let package = plan
         .steps()
-        .find(|(_, it)| it.outputs == ["/proofs/b.hosted.json"])
+        .find(|(_, it)| it.outputs == ["proofs/b.hosted.json"])
         .unwrap();
     assert_eq!(
-        build.inputs.get("/proofs/b.hosted.json"),
+        build.inputs.get("proofs/b.hosted.json"),
         Some(&From::Step(package.0))
     );
-    assert_eq!(build.outputs, ["/proofs/b"]);
+    assert_eq!(build.outputs, ["proofs/b"]);
 }
 
 #[test]
@@ -367,7 +314,7 @@ fn hosted_unproved_uses_the_unproved_output_name() {
         .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
         .map(|(_, it)| it)
         .unwrap();
-    assert_eq!(build.outputs, ["/proofs/b-unproved"]);
+    assert_eq!(build.outputs, ["proofs/b-unproved"]);
     assert_eq!(plan.exports()[0].name, "b-unproved");
 }
 
@@ -386,24 +333,17 @@ fn hosted_helpers_are_copied_with_their_attested_bytes() {
         .unwrap();
     let helper = plan
         .steps()
-        .find(|(_, it)| it.outputs == ["/proofs/mirtext"])
+        .find(|(_, it)| it.outputs == ["proofs/mirtext"])
         .map(|(_, it)| it)
         .unwrap();
-    assert_eq!(
-        helper.command,
-        words(["cp", "/proofs/.mirtext", "/proofs/mirtext"])
-    );
-    assert_eq!(helper.inputs["/proofs/.mirtext"], From::File(binary));
+    assert_eq!(helper.command, words(["copy-helper", "proofs/.mirtext"]));
+    assert_eq!(helper.inputs["proofs/.mirtext"], From::File(binary));
     let rebuilt = plan
         .steps()
-        .find(|(_, it)| it.outputs == ["/proofs/interpret"])
+        .find(|(_, it)| it.outputs == ["proofs/interpret"])
         .map(|(_, it)| it)
         .unwrap();
-    assert!(
-        rebuilt
-            .command
-            .starts_with(&words(["bash", "-euo", "pipefail", "-c"]))
-    );
+    assert!(rebuilt.command.starts_with(&words(["missing-helper"])));
     assert!(
         rebuilt
             .command
@@ -425,7 +365,7 @@ fn an_attested_hosted_helper_package_uses_the_unified_builder() {
         .unwrap();
     let helper = plan
         .steps()
-        .find(|(_, it)| it.outputs == ["/proofs/mirtext"])
+        .find(|(_, it)| it.outputs == ["proofs/mirtext"])
         .map(|(_, it)| it)
         .unwrap();
     assert_eq!(
@@ -438,7 +378,7 @@ fn an_attested_hosted_helper_package_uses_the_unified_builder() {
         ])
     );
     assert_eq!(
-        helper.inputs["/proofs/mirtext.hosted.json"],
+        helper.inputs["proofs/mirtext.hosted.json"],
         From::File(package)
     );
 }
@@ -462,21 +402,23 @@ fn stale_hosted_helpers_are_packaged_before_the_unified_builder() {
         .unwrap();
     let package = plan
         .steps()
-        .find(|(_, it)| it.outputs == ["/proofs/interpret.hosted.json"])
+        .find(|(_, it)| it.outputs == ["proofs/interpret.hosted.json"])
         .expect("stale helper package");
     assert!(
         package
             .1
             .command
-            .iter()
-            .any(|it| it.contains("from hosted import compiler"))
+            .starts_with(&words(["hosted-helper", "interpret"]))
     );
+    assert!(package.1.inputs.contains_key("ours/interpret/src/main.rt"));
+    assert!(package.1.inputs.contains_key("proofs/hosted_mir"));
+    assert!(package.1.inputs.contains_key("proofs/join"));
     let build = plan
         .steps()
-        .find(|(_, it)| it.outputs == ["/proofs/interpret"])
+        .find(|(_, it)| it.outputs == ["proofs/interpret"])
         .expect("stale helper hosted build");
     assert_eq!(
-        build.1.inputs.get("/proofs/interpret.hosted.json"),
+        build.1.inputs.get("proofs/interpret.hosted.json"),
         Some(&From::Step(package.0))
     );
 }
@@ -511,17 +453,12 @@ fn the_interpreter_sees_only_what_a_function_reaches() {
     assert!(steps.iter().map(|it| it.0).eq(ran.iter().map(|it| it.0)));
     let each = [("f_cases", "cases"), ("g_cases", "more")];
     for ((id, step), (name, cases)) in steps.into_iter().zip(each) {
-        let slice = format!("/proofs/b.{name}.slice");
+        let slice = format!("proofs/b.{name}.slice");
         let sees: Vec<_> = step.inputs.keys().map(String::as_str).collect();
-        let expected = [
-            "/ours/interpret.sh",
-            &slice,
-            "/proofs/cases.txt",
-            "/proofs/interpret",
-        ];
+        let expected = [&slice, "proofs/cases.txt", "proofs/interpret"];
         assert_eq!(sees, expected);
         assert_eq!(step.inputs[&slice], From::Step(print));
-        assert_eq!(step.inputs["/proofs/cases.txt"], From::File(file(cases)));
+        assert_eq!(step.inputs["proofs/cases.txt"], From::File(file(cases)));
         assert!(plan.aims().last().unwrap().needs.contains(&id));
     }
 }
@@ -535,13 +472,13 @@ fn only_a_program_sees_its_own_files() {
     let seen = |crates: &[Crate], mode: &Mode| {
         let plan = plan(crates, mode);
         let inputs = plan.steps().flat_map(|it| it.1.inputs.keys().cloned());
-        let own = more.each_ref().map(|it| format!("/crates/a/{it}"));
+        let own = more.each_ref().map(|it| format!("crates/a/{it}"));
         inputs.filter(|it| own.contains(it)).count()
     };
     assert_eq!(seen(&[both.clone(), program("b")], &PROVE), 0);
     assert_eq!(seen(&[both.clone()], &Mode::Tests), 0);
-    // The interface, the bodies and the theorem.
-    assert_eq!(seen(&[both], &PROVE), 6);
+    // The interface, bodies, theorem and the verdict that rechecks its sources.
+    assert_eq!(seen(&[both], &PROVE), 8);
 }
 
 #[test]
@@ -558,15 +495,15 @@ fn a_file_keeps_the_folders_in_its_name() {
     let has = |name: &str, word: &str| step(&plan, name).command.iter().any(|it| it == word);
     assert!(has(
         "a.contracts",
-        "specs/It.antt=/crates/a/specs/specs/It.antt"
+        "specs/It.antt=crates/a/specs/specs/It.antt"
     ));
     assert!(has(
         "a.contracts",
-        "Lemmas/lemmas/It.antt=/crates/a/lemmas/lemmas/It.antt"
+        "Lemmas/lemmas/It.antt=crates/a/lemmas/lemmas/It.antt"
     ));
     assert!(has(
         "a.theorem",
-        "proofs/It.antt=/crates/a/proofs/proofs/It.antt"
+        "proofs/It.antt=crates/a/proofs/proofs/It.antt"
     ));
 }
 
@@ -627,7 +564,7 @@ fn only_o3_optimizes_and_never_the_mir() {
         };
         let plan = plan(&[library("a"), program("b")], &mode);
         for (_, it) in plan.steps() {
-            let is_program = it.outputs == ["/proofs/b"];
+            let is_program = it.outputs == ["proofs/b"];
             let is_fast =
                 ["-O3", "--whole-program"].map(|word| it.command.iter().any(|it| it == word));
             assert_eq!(is_fast, [wanted && is_program; 2], "{}", it.name());
@@ -637,7 +574,7 @@ fn only_o3_optimizes_and_never_the_mir() {
         assert!(
             needs
                 .iter()
-                .any(|it| plan.step(*it).unwrap().outputs == ["/proofs/b"])
+                .any(|it| plan.step(*it).unwrap().outputs == ["proofs/b"])
         );
     }
 }
@@ -778,7 +715,7 @@ fn only_a_count_outlives_its_run() {
         let inputs: Vec<_> = step.inputs.keys().map(String::as_str).collect();
         assert_eq!(
             inputs,
-            ["/cases/0.txt", "/cases/1.txt", "/programs/0", "/programs/1"]
+            ["cases/0.txt", "cases/1.txt", "programs/0", "programs/1"]
         );
     }
 }
@@ -888,7 +825,7 @@ fn only_the_program_proves_with_its_program_deps() {
                 .peekable();
             assert!(paths.peek().is_some(), "{root} {mode:?} {kind:?}");
             assert_eq!(
-                paths.any(|path| path.starts_with("/proofs/record.")),
+                paths.any(|path| path.starts_with("proofs/record.")),
                 has_record,
                 "{root} {mode:?} {kind:?}"
             );

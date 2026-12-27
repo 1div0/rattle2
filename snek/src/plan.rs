@@ -5,7 +5,7 @@
 
 use crate::Digest;
 use crate::answers::{self, Wanted};
-use crate::bench::{self, Programs};
+use crate::bench::Programs;
 use crate::manifest::{self, LIBRARY};
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -18,18 +18,23 @@ use core::fmt;
 #[cfg(test)]
 mod test;
 
-/// Rattle's command line, in the sandbox of each step.
-pub(crate) const RATTLE: &str = "/stdlib/rattle";
+/// Identities of the operations whose outputs are published. Keep the labels in the binary for the standalone key test.
+pub const PRINT: &str = concat!("SNEK_PRINT_DIGEST=", env!("SNEK_PRINT_DIGEST"));
+pub const INTERPRET: &str = concat!("SNEK_INTERPRET_DIGEST=", env!("SNEK_INTERPRET_DIGEST"));
+const LINES: &str = env!("SNEK_LINES_DIGEST");
+
+/// The pinned compiler in each step.
+pub(crate) const RATTLE: &str = "stdlib/rattle";
 /// The threads that Rattle's Bazel rules give a proof.
 const THREADS: &str = "12";
 /// What a step that measures programs writes.
-pub const MEASURED: &str = "/proofs/measured";
+pub const MEASURED: &str = "proofs/measured";
 /// Marker for a host-side build through `mir2llvm`, followed by the hosted entry path.
 pub const HOSTED_BUILD: &str = "__snek_hosted_llvm_build";
 /// Invalidates hosted executable steps when their lowering or emitter changes.
 const HOSTED_BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 /// Where a step has the result of linking the foreign code.
-const IMAGE: &str = "/image";
+const IMAGE: &str = "image";
 /// How many bytes of stack that code can count on. A TLS handshake needs more than Rattle's own 100 KiB.
 const FOREIGN_STACK: &str = "1048576";
 
@@ -435,8 +440,6 @@ pub struct Tools {
     pub hosted_tooling: BTreeMap<String, Digest>,
     /// Architecture-neutral hosted MIR packages shipped in the hosted bundle.
     pub hosted_packages: BTreeMap<String, Digest>,
-    /// All hosted packer sources, separate from printing inputs so they do not stale every MIR manifest.
-    pub hosted_files: BTreeMap<String, Digest>,
 }
 
 /// What to print of a proven program.
@@ -536,7 +539,7 @@ impl Planned {
     }
 
     fn file(&self, extension: &str) -> String {
-        format!("/proofs/{}.{extension}", self.stem)
+        format!("proofs/{}.{extension}", self.stem)
     }
 }
 
@@ -560,7 +563,7 @@ fn library() -> Vec<&'static str> {
 }
 
 fn in_library(name: &str, extension: &str) -> String {
-    format!("/stdlib/crates/{name}.{extension}")
+    format!("stdlib/crates/{name}.{extension}")
 }
 
 fn words<const N: usize>(list: [&str; N]) -> Vec<String> {
@@ -636,16 +639,16 @@ impl Draft {
     fn logic(&mut self, name: &str, libraries: &[String]) -> &mut Self {
         self.add(vec![
             "--checked-logic".to_owned(),
-            format!("/stdlib/checked_{name}"),
+            format!("stdlib/checked_{name}"),
         ]);
         self.add(vec![
             "--logic-hashes".to_owned(),
-            format!("/stdlib/{name}.hashes"),
+            format!("stdlib/{name}.hashes"),
         ]);
         let libraries = libraries.iter();
         self.add(each(
             "--logic",
-            libraries.map(|it| format!("{it}=/stdlib/logic/{it}/src")),
+            libraries.map(|it| format!("{it}=stdlib/logic/{it}/src")),
         ))
     }
 
@@ -709,7 +712,37 @@ impl Plan {
         plan
     }
 
-    fn push(&mut self, step: Step) -> StepId {
+    fn push(&mut self, mut step: Step) -> StepId {
+        // Rattle rechecks the sources recorded in contracts, theorems and typings. Those
+        // producers already include the sources inherited from their own dependencies.
+        if matches!(
+            step.kind,
+            Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
+        ) {
+            let parents: BTreeSet<_> = step
+                .inputs
+                .values()
+                .filter_map(|from| match from {
+                    From::Step(id) => self
+                        .step(*id)
+                        .filter(|it| {
+                            matches!(it.kind, Kind::Contracts | Kind::Theorem | Kind::Typing)
+                        })
+                        .map(|_| *id),
+                    _ => None,
+                })
+                .collect();
+            for parent in parents.into_iter().filter_map(|id| self.step(id)) {
+                for (path, from) in &parent.inputs {
+                    if matches!(from, From::File(_))
+                        || path.ends_with(".rti")
+                        || path.ends_with(".rtc")
+                    {
+                        step.inputs.insert(path.clone(), *from);
+                    }
+                }
+            }
+        }
         if let Some(id) = self.index.get(&step) {
             return *id;
         }
@@ -1127,7 +1160,7 @@ impl Plan {
         stack: &str,
         axioms: &[String],
     ) -> (StepId, String) {
-        let executable = format!("/proofs/{}", own.stem);
+        let executable = format!("proofs/{}", own.stem);
         let list = format!("{executable}.axioms");
         let mut options = words(["-O3", "--image", IMAGE, "--foreign-stack", stack]);
         options.extend(each("--axiom", axioms.iter().cloned()));
@@ -1173,36 +1206,26 @@ impl Plan {
 
         let expansion_step = self.expansion(last, own, below);
         let expansion = own.file("expansion");
-        let package = format!("/proofs/{}.hosted.json", own.stem);
+        let package = format!("proofs/{}.hosted.json", own.stem);
         let entry = format!("{}::main", own.name);
         let mirtext = self.tool("mirtext", tools);
         let root = root_of(last, Role::Program);
-        let package_command = "package=$1; shift; /proofs/mirtext package \"$@\" >\"$package\"";
-        let mut command = words([
-            "bash",
-            "-euo",
-            "pipefail",
-            "-c",
-            package_command,
-            "hosted-package",
-        ]);
-        command.push(package.clone());
+        let mut command = words(["hosted-mirtext", "package"]);
         command.extend([path.clone(), own.name.clone(), root]);
         command.extend([expansion.clone(), own.file("rti")]);
         let mut inputs = BTreeMap::from([
             (path.clone(), From::Step(mir)),
-            ("/proofs/mirtext".to_owned(), From::Step(mirtext)),
+            ("proofs/mirtext".to_owned(), From::Step(mirtext)),
             (expansion.clone(), From::Step(expansion_step)),
         ]);
         if let Some(interface) = own.interface {
             inputs.insert(own.file("rti"), From::Step(interface));
         }
-        inputs.extend(last.below("src").into_iter().map(|(file, digest)| {
-            (
-                format!("/crates/{}/{file}", last.name()),
-                From::File(digest),
-            )
-        }));
+        inputs.extend(
+            last.below("src").into_iter().map(|(file, digest)| {
+                (format!("crates/{}/{file}", last.name()), From::File(digest))
+            }),
+        );
         for it in crates.iter().filter(|it| it.folder != last.folder) {
             let Some(planned) = below.iter().find(|planned| planned.name == it.name()) else {
                 continue;
@@ -1211,7 +1234,7 @@ impl Plan {
             let interface = planned.file("rti");
             command.extend([planned.name.clone(), root, interface.clone()]);
             inputs.extend(it.below("src").into_iter().map(|(file, digest)| {
-                (format!("/crates/{}/{file}", it.name()), From::File(digest))
+                (format!("crates/{}/{file}", it.name()), From::File(digest))
             }));
             if let Some(step) = planned.interface {
                 inputs.insert(interface, From::Step(step));
@@ -1232,7 +1255,7 @@ impl Plan {
             kept: None,
         });
 
-        let executable = format!("/proofs/{}", own.stem);
+        let executable = format!("proofs/{}", own.stem);
         let hosted = self.push(Step {
             kind: Kind::Build,
             crate_name: own.stem.clone(),
@@ -1292,12 +1315,7 @@ impl Plan {
         let (joined, list) = self.join(own, below, logic, From::Step(image), &stack, &declaring);
 
         let committed = format!("{}/{}", at(last), foreign.axioms.0);
-        let script = concat!(
-            "if ! changes=$({ test -f \"$1\" && sed '/^    \\/\\/ Why: /d' \"$1\"; } | diff - \"$2\"); then ",
-            "printf 'error: the verdict rests on other axioms than this file has. Read each that is new, say why it holds, ",
-            "and test it\\n --> %s:1:1\\n%s\\n' \"$1\" \"$changes\" >&2; exit 1; fi"
-        );
-        let mut command = words(["bash", "-euo", "pipefail", "-c", script, "axioms"]);
+        let mut command = words(["axioms"]);
         command.extend([committed.clone(), list.clone()]);
         let compared = self.push(Step {
             kind: Kind::Axioms,
@@ -1346,7 +1364,7 @@ impl Plan {
     /// Compiles all crates into one object, whose last may be a library with exports, and proves nothing.
     fn object(&mut self, crates: &[Crate], last: &Crate) -> (Vec<Planned>, StepId, String) {
         let planned = self.compiled(crates, last);
-        let object = format!("/proofs/{}.o", last.name());
+        let object = format!("proofs/{}.o", last.name());
         let mut command = words([RATTLE, "object", "--output", &object]);
         command.extend(words(["--crate-name", last.name()]));
         command.extend(words(["--library-crates", &library().join(",")]));
@@ -1383,16 +1401,8 @@ impl Plan {
         let planned = self.compiled(crates, last);
         let join = self.join_tool(tools);
         let mirtext = self.tool("mirtext", tools);
-        let printed = format!("/proofs/{}.entry.json", last.name());
-        let roots = if self.hosted {
-            " os::thread_local::destroy_all"
-        } else {
-            ""
-        };
-        let script = format!(
-            "/proofs/join /tmp/whole \"$1\" \"${{@:3}}\" && /proofs/mirtext program /tmp/whole \"$2\"{roots} >{printed}"
-        );
-        let mut command = words(["bash", "-euo", "pipefail", "-c", &script, "entry"]);
+        let printed = format!("proofs/{}.entry.json", last.name());
+        let mut command = words([if self.hosted { "hosted-entry" } else { "entry" }]);
         command.extend(words([last.name(), path]));
         command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
         let mut draft = Draft {
@@ -1402,8 +1412,8 @@ impl Plan {
             inputs: BTreeMap::new(),
         };
         draft
-            .reads(Some(join), "/proofs/join".to_owned())
-            .reads(Some(mirtext), "/proofs/mirtext".to_owned());
+            .reads(Some(join), "proofs/join".to_owned())
+            .reads(Some(mirtext), "proofs/mirtext".to_owned());
         for it in &planned {
             draft
                 .add(vec![it.file("rtb")])
@@ -1411,7 +1421,7 @@ impl Plan {
         }
         let step = self.push(draft.done(vec![printed.clone()]));
         if self.hosted {
-            let executable = format!("/proofs/{output_stem}");
+            let executable = format!("proofs/{output_stem}");
             let command = words([
                 HOSTED_BUILD,
                 path,
@@ -1441,22 +1451,18 @@ impl Plan {
         let lines = self.tool("lines", tools);
         let mirtext = self.tool("mirtext", tools);
         let [marked, places] =
-            ["marked.json", "lines"].map(|it| format!("/proofs/{}.{it}", last.name()));
-        let script = format!(
-            "/proofs/lines /tmp/marked {places} \"$@\" && mapfile -t functions </functions \
-             && /proofs/mirtext program /tmp/marked \"${{functions[@]}}\" >{marked}"
-        );
+            ["marked.json", "lines"].map(|it| format!("proofs/{}.{it}", last.name()));
         let mut draft = Draft {
             kind: Kind::Marks,
             crate_name: last.name().to_owned(),
-            command: words(["bash", "-euo", "pipefail", "-c", &script, "marks"]),
-            inputs: [("/functions".to_owned(), From::File(functions))].into(),
+            command: words(["marks", LINES]),
+            inputs: [("functions".to_owned(), From::File(functions))].into(),
         };
         draft
-            .reads(Some(lines), "/proofs/lines".to_owned())
-            .reads(Some(mirtext), "/proofs/mirtext".to_owned());
+            .reads(Some(lines), "proofs/lines".to_owned())
+            .reads(Some(mirtext), "proofs/mirtext".to_owned());
         for name in library() {
-            let root = format!("/rattle/rattle/library/{name}/src/lib.rt");
+            let root = format!("rattle/rattle/library/{name}/src/lib.rt");
             draft.add(words([name, &root]));
         }
         for it in crates {
@@ -1478,23 +1484,23 @@ impl Plan {
     /// Counts the instructions of one program, for each of its entries, with this Valgrind.
     pub fn count(&mut self, it: &Programs, valgrind: &str) -> StepId {
         let entries = it.cases.len().to_string();
-        let command = ["bash", "-c", bench::COUNT, "count", valgrind, &entries];
+        let command = ["count", valgrind, &entries];
         self.measure(it, Kind::Count, words(command))
     }
 
     /// Times these programs in turns, for each of their entries.
     pub fn time(&mut self, it: &Programs) -> StepId {
         let (programs, entries) = (it.programs.len().to_string(), it.cases.len().to_string());
-        let mut command = words(["python3", "-Ic", bench::TIME, &programs, &entries]);
+        let mut command = words(["time", &programs, &entries]);
         command.extend(it.lacks.iter().map(usize::to_string));
         self.measure(it, Kind::Time, command)
     }
 
     fn measure(&mut self, it: &Programs, kind: Kind, command: Vec<String>) -> StepId {
         let programs = it.programs.iter().enumerate();
-        let programs = programs.map(|(index, it)| (format!("/programs/{index}"), From::File(*it)));
+        let programs = programs.map(|(index, it)| (format!("programs/{index}"), From::File(*it)));
         let cases = it.cases.iter().enumerate();
-        let cases = cases.map(|(entry, it)| (format!("/cases/{entry}.txt"), From::File(*it)));
+        let cases = cases.map(|(entry, it)| (format!("cases/{entry}.txt"), From::File(*it)));
         self.push(Step {
             kind,
             crate_name: it.crate_name.clone(),
@@ -1523,7 +1529,7 @@ impl Plan {
         last: &Crate,
     ) -> (Vec<StepId>, Vec<(String, StepId, String)>) {
         let (planned, compiled, object) = self.object(crates, last);
-        let imports = "/proofs/imports.o".to_owned();
+        let imports = "proofs/imports.o".to_owned();
         let command = words([RATTLE, "imports", "--output", &imports]);
         let named = words(["--crate-name", last.name(), &object]);
         let listed = self.push(Step {
@@ -1556,7 +1562,7 @@ impl Plan {
     fn link(&mut self, crates: &[Crate], last: &Crate, image: Digest) {
         let (_, compiled, object) = self.object(crates, last);
         let stem = format!("{}-unproved", last.name());
-        let output = format!("/proofs/{stem}");
+        let output = format!("proofs/{stem}");
         let mut command = words([RATTLE, "link", "--output", &output, "--unproved"]);
         command.extend(words(["--crate-name", last.name(), "--image", IMAGE]));
         command.extend(words(["--foreign-stack", FOREIGN_STACK, &object]));
@@ -1601,7 +1607,7 @@ impl Plan {
             Mode::Prove { executable } => *executable,
             _ => None,
         };
-        let executable = format!("/proofs/{}", own.stem);
+        let executable = format!("proofs/{}", own.stem);
         // On non-x86-64 hosts printing must not start Rattle's native executable. The MIR package
         // and interpreter cases already exercise the translated functions. An explicit executable
         // request remains a build request and is handled by the hosted runner at the outer layer.
@@ -1682,8 +1688,7 @@ impl Plan {
         let libraries = folders
             .split_last()
             .map_or(String::new(), |it| it.1.join(" "));
-        let script = format!("bash /ours/print.sh \"$@\" >{printed}");
-        let mut command = words(["bash", "-euo", "pipefail", "-c", &script, "print"]);
+        let mut command = words([if self.hosted { "hosted-print" } else { "print" }, PRINT]);
         command.push(folders.last().map_or(String::new(), ToString::to_string));
         command.push(libraries);
         command
@@ -1696,19 +1701,14 @@ impl Plan {
             inputs: BTreeMap::new(),
         };
         for (it, folder) in crates.iter().zip(&folders) {
-            draft.sees(&format!("/ours/{folder}"), it.below("src"));
+            draft.sees(&format!("ours/{folder}"), it.below("src"));
         }
-        let script = |path: &str| {
-            let found = tools.printing.get_key_value(path);
-            found.map(|(path, digest)| (path.clone(), From::File(*digest)))
-        };
-        draft.inputs.extend(script("/ours/print.sh"));
         draft
             .reads(Some(mir), path)
             .reads(compiled, executable)
             .reads(own.interface, own.file("rti"))
             .reads(Some(expanded), expansion)
-            .reads(Some(mirtext), "/proofs/mirtext".to_owned());
+            .reads(Some(mirtext), "proofs/mirtext".to_owned());
         // `mirtext` says what the public types of those are too.
         for it in below {
             draft.reads(it.interface, it.file("rti"));
@@ -1723,22 +1723,19 @@ impl Plan {
             let output = own.file(&name);
             // One that makes its own calls has none.
             let own_cases = printing.cases.get(function);
-            let cases = own_cases.map_or("", |_| " /proofs/cases.txt");
-            let run = format!("bash /ours/interpret.sh \"$@\"{cases} >{output}");
             let mut draft = Draft {
                 kind: Kind::Answers,
                 crate_name: format!("{}.{}", own.stem, answers::short(function)),
-                command: words(["bash", "-euo", "pipefail", "-c", &run, "interpret"]),
+                command: words(["answers", INTERPRET]),
                 inputs: BTreeMap::new(),
             };
             draft.command.extend([slice.clone(), function.clone()]);
-            draft.inputs.extend(script("/ours/interpret.sh"));
             // Only its own, so that a new one for another function leaves its answers as they were.
-            let own_cases = own_cases.map(|it| ("/proofs/cases.txt".to_owned(), From::File(*it)));
+            let own_cases = own_cases.map(|it| ("proofs/cases.txt".to_owned(), From::File(*it)));
             draft.inputs.extend(own_cases);
             draft
                 .reads(Some(print), slice)
-                .reads(Some(interpret), "/proofs/interpret".to_owned());
+                .reads(Some(interpret), "proofs/interpret".to_owned());
             ran.push((self.push(draft.done(vec![output.clone()])), output));
         }
         let needs = proof
@@ -1762,12 +1759,12 @@ impl Plan {
         if self.hosted
             && let Some(binary) = tools.hosted_helpers.get(name)
         {
-            let output = format!("/proofs/{name}");
+            let output = format!("proofs/{name}");
             let step = Step {
                 kind: Kind::Build,
                 crate_name: name.to_owned(),
-                command: words(["cp", &format!("/proofs/.{name}"), &output]),
-                inputs: [(format!("/proofs/.{name}"), From::File(*binary))].into(),
+                command: words(["copy-helper", &format!("proofs/.{name}")]),
+                inputs: [(format!("proofs/.{name}"), From::File(*binary))].into(),
                 outputs: vec![output],
                 has_checkout: false,
                 kept: None,
@@ -1777,13 +1774,13 @@ impl Plan {
         if self.hosted
             && let Some(package) = tools.hosted_packages.get(name)
         {
-            let output = format!("/proofs/{name}");
+            let output = format!("proofs/{name}");
             let entry = format!("{name}::main");
             let step = Step {
                 kind: Kind::Build,
                 crate_name: name.to_owned(),
                 command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
-                inputs: [(format!("/proofs/{name}.hosted.json"), From::File(*package))].into(),
+                inputs: [(format!("proofs/{name}.hosted.json"), From::File(*package))].into(),
                 outputs: vec![output],
                 has_checkout: false,
                 kept: None,
@@ -1793,51 +1790,20 @@ impl Plan {
         if self.hosted
             && let Some(source) = tools.stale_helpers.get(name)
         {
-            let output = format!("/proofs/{name}");
+            let output = format!("proofs/{name}");
             if let (Some(hosted_mir), Some(join)) = (
                 tools.hosted_tooling.get("hosted_mir"),
                 tools.hosted_tooling.get("join"),
             ) {
-                let package_path = format!("/proofs/{name}.hosted.json");
+                let package_path = format!("proofs/{name}.hosted.json");
                 let entry = format!("{name}::main");
-                let mut inputs: BTreeMap<_, From> = tools
-                    .printing
-                    .iter()
-                    .map(|(path, digest)| (path.clone(), From::File(*digest)))
-                    .collect();
-                if name == "lines" {
-                    inputs.extend(
-                        tools
-                            .marking
-                            .iter()
-                            .map(|(path, digest)| (path.clone(), From::File(*digest))),
-                    );
-                }
-                inputs.insert("/proofs/hosted_mir".to_owned(), From::File(*hosted_mir));
-                inputs.insert("/proofs/join".to_owned(), From::File(*join));
-                inputs.extend(
-                    tools
-                        .hosted_files
-                        .iter()
-                        .map(|(path, digest)| (path.clone(), From::File(*digest))),
-                );
-                inputs.extend(
-                    tools
-                        .joining
-                        .iter()
-                        .map(|(path, digest)| (path.clone(), From::File(*digest))),
-                );
-                inputs.extend(
-                    tools
-                        .marking
-                        .iter()
-                        .map(|(path, digest)| (path.clone(), From::File(*digest))),
-                );
-                let package_script = "cd /rattle/rattle && python3 -I -c 'import sys; sys.path.insert(0, \"/ours\"); from pathlib import Path; from hosted import compiler; compiler.main(Path(\"/tmp/compiler-export\"), Path(\"/proofs\"), Path(\"/proofs/join\"), Path(\"/proofs/hosted_mir\"))'";
+                let mut inputs = Self::tool_inputs(name, tools);
+                inputs.insert("proofs/hosted_mir".to_owned(), From::File(*hosted_mir));
+                inputs.insert("proofs/join".to_owned(), From::File(*join));
                 let package_step = self.push(Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
-                    command: words(["bash", "-euo", "pipefail", "-c", package_script]),
+                    command: words(["hosted-helper", name, LINES]),
                     inputs,
                     outputs: vec![package_path.clone()],
                     has_checkout: true,
@@ -1857,11 +1823,10 @@ impl Plan {
             let message = format!(
                 "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); rebuild it from the current sources with the hosted mir2llvm packer, or install a matching helper bundle"
             );
-            let script = format!("echo '{}' >&2; exit 1", message.replace('\'', "'\\''"));
             let step = Step {
                 kind: Kind::Build,
                 crate_name: name.to_owned(),
-                command: words(["bash", "-euo", "pipefail", "-c", &script]),
+                command: words(["missing-helper", &message]),
                 inputs: BTreeMap::new(),
                 outputs: vec![output],
                 has_checkout: false,
@@ -1869,21 +1834,21 @@ impl Plan {
             };
             return self.push(step);
         }
-        let (script, folder, files) = if name == "lines" {
-            (
-                "cd /rattle/rattle && exec python3 -I /ours/lines/make.py".to_owned(),
-                "/ours/lines/".to_owned(),
-                tools.marking.iter(),
-            )
+        self.tool_from(name, Self::tool_inputs(name, tools))
+    }
+
+    fn tool_inputs(name: &str, tools: &Tools) -> BTreeMap<String, From> {
+        let folder = format!("ours/{name}/");
+        let files = if name == "lines" {
+            &tools.marking
         } else {
-            (
-                format!("cd /rattle/rattle && exec python3 -I /ours/steps.py {name}"),
-                format!("/ours/{name}/"),
-                tools.printing.iter(),
-            )
+            &tools.printing
         };
-        let files = files.filter(|it| it.0 == "/ours/steps.py" || it.0.starts_with(&folder));
-        self.tool_from(name, &script, files)
+        files
+            .iter()
+            .filter(|it| it.0.starts_with(&folder))
+            .map(|(path, digest)| (path.clone(), From::File(*digest)))
+            .collect()
     }
 
     /// Converts Rattle's binary MIR verdict into the JSON package consumed by mir2llvm.
@@ -1896,26 +1861,26 @@ impl Plan {
         tools: &Tools,
     ) -> (StepId, String) {
         let mirtext = self.tool("mirtext", tools);
-        let output = format!("/proofs/{crate_name}.hosted.json");
-        let command = format!(
-            "/proofs/mirtext program \"$1\" \"$2\" os::thread_local::destroy_all >{}",
-            output
-        );
+        let output = format!("proofs/{crate_name}.hosted.json");
         let step = Step {
             kind: Kind::Build,
             crate_name: crate_name.to_owned(),
-            command: words(["bash", "-euo", "pipefail", "-c", &command, "hosted-package"]),
+            command: words([
+                "hosted-mirtext",
+                "program",
+                path,
+                entry,
+                "os::thread_local::destroy_all",
+            ]),
             inputs: [
                 (path.to_owned(), From::Step(mir)),
-                ("/proofs/mirtext".to_owned(), From::Step(mirtext)),
+                ("proofs/mirtext".to_owned(), From::Step(mirtext)),
             ]
             .into(),
             outputs: vec![output.clone()],
             has_checkout: false,
             kept: None,
         };
-        let mut step = step;
-        step.command.extend([path.to_owned(), entry.to_owned()]);
         (self.push(step), output)
     }
 
@@ -1926,9 +1891,9 @@ impl Plan {
                 return self.push(Step {
                     kind: Kind::Build,
                     crate_name: "join".to_owned(),
-                    command: words(["cp", "/proofs/.join", "/proofs/join"]),
-                    inputs: [("/proofs/.join".to_owned(), From::File(*join))].into(),
-                    outputs: vec!["/proofs/join".to_owned()],
+                    command: words(["copy-helper", "proofs/.join"]),
+                    inputs: [("proofs/.join".to_owned(), From::File(*join))].into(),
+                    outputs: vec!["proofs/join".to_owned()],
                     has_checkout: false,
                     kept: None,
                 });
@@ -1937,38 +1902,36 @@ impl Plan {
                 kind: Kind::Build,
                 crate_name: "join".to_owned(),
                 command: words([
-                    "bash",
-                    "-euo",
-                    "pipefail",
-                    "-c",
-                    "echo 'hosted mir2llvm requires an attested native join helper in the stdlib bundle' >&2; exit 1",
+                    "missing-helper",
+                    "hosted mir2llvm requires an attested native join helper in the stdlib bundle",
                 ]),
                 inputs: BTreeMap::new(),
-                outputs: vec!["/proofs/join".to_owned()],
+                outputs: vec!["proofs/join".to_owned()],
                 has_checkout: false,
                 kept: None,
             });
         }
-        // `steps.py corpus` makes Rattle's generator of random programs too, which nothing here needs.
-        let script = "cd /rattle/rattle && exec python3 -Ic 'import sys; sys.path.insert(0, \"/ours\"); import steps; \
-            steps.make_on_compiler(\"join\", \"/ours/corpus/join/src/main.rt\")'";
-        self.tool_from("join", script, tools.joining.iter())
+        self.tool_from(
+            "join",
+            tools
+                .joining
+                .iter()
+                .map(|(path, digest)| (path.clone(), From::File(*digest)))
+                .collect(),
+        )
     }
 
-    fn tool_from<'a>(
-        &mut self,
-        name: &str,
-        script: &str,
-        files: impl Iterator<Item = (&'a String, &'a Digest)>,
-    ) -> StepId {
+    fn tool_from(&mut self, name: &str, inputs: BTreeMap<String, From>) -> StepId {
         self.push(Step {
             kind: Kind::Build,
             crate_name: name.to_owned(),
-            command: words(["bash", "-euc", script]),
-            inputs: files
-                .map(|(path, digest)| (path.clone(), From::File(*digest)))
-                .collect(),
-            outputs: vec![format!("/proofs/{name}")],
+            command: if name == "lines" {
+                words(["tool", name, LINES])
+            } else {
+                words(["tool", name])
+            },
+            inputs,
+            outputs: vec![format!("proofs/{name}")],
             has_checkout: true,
             kept: None,
         })
@@ -2013,7 +1976,7 @@ impl Plan {
         let mut runner = self.plan(&harness, Role::Program, &below, logic, false);
         self.prove(&harness, &mut runner, &below, logic);
         proof.extend(runner.proof());
-        let executable = format!("/proofs/{}", runner.stem);
+        let executable = format!("proofs/{}", runner.stem);
         let compiled = if self.hosted {
             let package = format!("{executable}.mir");
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
@@ -2033,22 +1996,15 @@ impl Plan {
             self.verdict(&runner, &below, logic, &executable, Vec::new(), None)
         };
 
-        // The second program is for tests with `io` clauses, which we don't support. An empty one fails them.
-        let report = format!("/proofs/{stem}.report");
-        let script = format!(
-            "touch /tmp/none; bash /tests/run_tests.sh {executable} /tmp/none {list} | tee {report}"
-        );
-        let command = words(["bash", "-euo", "pipefail", "-c", &script]);
+        // The plain harness returns 52 for unsupported tests with `io` clauses.
+        let report = format!("proofs/{stem}.report");
+        let command = words(["test", &executable, &list]);
         let mut draft = Draft {
             kind: Kind::Test,
             crate_name: last.name().to_owned(),
             command,
             inputs: BTreeMap::new(),
         };
-        let script = tools.harness.get("run_tests.sh");
-        draft
-            .inputs
-            .extend(script.map(|it| ("/tests/run_tests.sh".to_owned(), From::File(*it))));
         draft
             .reads(Some(compiled), executable)
             .reads(Some(listed), list);
@@ -2153,7 +2109,7 @@ impl Plan {
     /// Compiles a program with no proof.
     fn build(&mut self, crates: &[Crate], last: &Crate) {
         let stem = format!("{}-unproved", last.name());
-        let output = format!("/proofs/{stem}");
+        let output = format!("proofs/{stem}");
         let library = LIBRARY.map(|it| it.0).join(",");
         let mut command = words([RATTLE, "build", "--output", &output, "--unproved", "-O3"]);
         command.extend(words([
@@ -2211,7 +2167,7 @@ fn proof_of(below: &[Planned], own: &Planned) -> Vec<StepId> {
 }
 
 fn at(it: &Crate) -> String {
-    format!("/crates/{}", it.name())
+    format!("crates/{}", it.name())
 }
 
 fn root_of(it: &Crate, role: Role) -> String {
@@ -2248,8 +2204,6 @@ fn common_words(draft: &mut Draft, below: &[Planned], logic: &Logic) {
         draft.reads(it.contracts, contracts.clone());
         draft.reads(it.contracts, format!("{contracts}.below"));
     }
-    // Rattle needn't track what it reads, since the key of a step has all of it.
-    draft.add(words(["--untracked"]));
 }
 
 fn antt(it: &Crate, folder: &str) -> Vec<String> {

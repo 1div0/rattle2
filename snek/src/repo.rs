@@ -496,12 +496,7 @@ impl Tree {
             .to_str()
             .context("the checkout's folder isn't UTF-8")?;
         git(&["archive", "--output", to, &commit])?;
-        output(
-            Command::new("tar")
-                .arg("-xf")
-                .arg(&archive)
-                .current_dir(folder.path()),
-        )?;
+        tar::Archive::new(File::open(archive)?).unpack(folder.path())?;
         ensure!(
             folder.path().join("snek.toml").exists(),
             "{commit} is from before each crate had a snek.toml"
@@ -563,6 +558,10 @@ impl Sources<'_> {
             .cloned()
             .collect();
         let mut text = format!("{}  snek.toml\n", settings(manifest, &declared, folder));
+        for marker in [snek::plan::PRINT, snek::plan::INTERPRET] {
+            let (name, digest) = marker.split_once('=').context("missing build digest")?;
+            text.push_str(&format!("{digest}  {name}\n"));
+        }
         for line in self.lines(manifest, &chain, folder)? {
             text.push_str(&line);
         }
@@ -832,7 +831,6 @@ pub fn harness(pins: &Pins, store: &Store) -> Result<BTreeMap<String, Digest>> {
     let files = [
         ("src/main.rt", "harness/plain.rt"),
         ("src/protocol.rt", "harness/protocol.rt"),
-        ("run_tests.sh", "run_tests.sh"),
     ];
     let read = |(name, file): (&str, &str)| {
         let path = pins.checkout.join("rattle/bazel").join(file);
@@ -849,11 +847,10 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         let mut files = BTreeMap::new();
         for (path, bytes) in names.iter().flat_map(|it| bundle::ours(it)) {
             let inside = path.strip_prefix("rattle").context("it is in rattle/")?;
-            files.insert(format!("/ours{inside}"), store.add_bytes(bytes)?);
+            files.insert(format!("ours{inside}"), store.add_bytes(bytes)?);
         }
         anyhow::Ok(files)
     };
-    let hosted_files = ours(&bundle::HOSTED)?;
     let mut hosted_helpers = BTreeMap::new();
     let mut stale_helpers = BTreeMap::new();
     let mut hosted_tooling = BTreeMap::new();
@@ -930,13 +927,12 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     Ok(Tools {
         harness: harness(pins, store)?,
         printing: ours(&bundle::PRINTING)?,
-        joining: ours(&["steps.py", "corpus/join"])?,
-        marking: ours(&["steps.py", "lines"])?,
+        joining: ours(&["corpus/join"])?,
+        marking: ours(&["lines/src"])?,
         hosted_helpers,
         stale_helpers,
         hosted_tooling,
         hosted_packages,
-        hosted_files,
     })
 }
 

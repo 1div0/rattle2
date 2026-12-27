@@ -4,7 +4,7 @@
 
 Build native `aarch64-apple-darwin` executables for full `compiler/cli/rattle` (209 crates via `mir2llvm` + `libantt_static.a` with Mach-O `LC_UUID`), `mirtext`, `interpret`, and `lines` on `mini`, produce and upload the pre-compiled `aarch64-darwin` `stdlib-<sha>.tar.zst` bundle (including prebuilt `mirtext`, `interpret`, and `lines`) to `https://mir.moq.dev`, pin it in [`snek.toml`](/snek.toml), update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes, and enable native `snek prove` / `check` / `mir --upload` / `just ci` on Apple Silicon Macs with zero Nix, zero `bwrap`, and zero local LLVM tools needed for proving — verified by self-hosting and byte-for-byte MIR parity against Linux.
 
-Non-goals: `x86_64-darwin` proving, Windows proving, macOS `sandbox-exec` Seatbelt isolation (replaced by staged per-step temp directories + cleared env per [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md)), or cutting the `snek-v0.3.0` GitHub Release tag (owned by [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)).
+Non-goals: `x86_64-darwin` proving, Windows proving, macOS `sandbox-exec` Seatbelt isolation (replaced by staged per-step temp directories + cleared env per the bwrap-free staged runner), or cutting the `snek-v0.3.0` GitHub Release tag (owned by [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md)).
 
 ## Plan
 
@@ -33,7 +33,6 @@ Implementation steps:
 
 - [Add Darwin (macOS) hosted runtime support to `mir2llvm`](/quest/m19/mir2llvm-darwin-hosted-runtime.md)
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
-- [Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
 
 ## Waiting
 

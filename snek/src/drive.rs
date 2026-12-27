@@ -4,9 +4,10 @@
 use crate::hosted_llvm;
 #[cfg(feature = "llvm")]
 use crate::hosted_llvm::Builder;
-use crate::image;
 use crate::repo::{Repo, place};
-use crate::sandbox::{Done, Sandbox};
+#[cfg(feature = "llvm")]
+use crate::sandbox::Done;
+use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust, copy};
 #[cfg(feature = "llvm")]
 use anyhow::{Context, ensure};
@@ -67,6 +68,7 @@ struct ExecutionContext<'a> {
     folders: &'a BTreeMap<String, String>,
     #[cfg(feature = "llvm")]
     hosted: Option<&'a Builder>,
+    #[cfg(feature = "llvm")]
     policy: Policy,
 }
 
@@ -88,7 +90,7 @@ pub fn run(
     };
     let (asker, asked) = mpsc::channel::<(StepId, Digest)>();
     let asked = Mutex::new(asked);
-    let policy = session.policy();
+
     let context = ExecutionContext {
         repo,
         store,
@@ -96,7 +98,8 @@ pub fn run(
         folders,
         #[cfg(feature = "llvm")]
         hosted,
-        policy,
+        #[cfg(feature = "llvm")]
+        policy: session.policy(),
     };
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
@@ -287,32 +290,12 @@ fn try_execute(
             bail!("hosted mir2llvm build requested, but snek was built without the `llvm` feature")
         }
     } else {
-        match step.kind {
-            Kind::Image => {
-                let ([script], [output]) = (&step.command[..], &step.outputs[..]) else {
-                    bail!("it takes one script and makes one image");
-                };
-                let (image, text) = image::link(
-                    &step.crate_name,
-                    script,
-                    &resolved.inputs,
-                    context.repo,
-                    context.store,
-                )?;
-                Done {
-                    status: 0,
-                    outputs: [(output.clone(), image)].into(),
-                    text,
-                    kept: None,
-                }
-            }
-            _ => context.sandbox.run(
-                step,
-                resolved,
-                context.store,
-                before.as_ref().map(|it| it.path()),
-            )?,
-        }
+        context.sandbox.run(
+            step,
+            resolved,
+            context.store,
+            before.as_ref().map(|it| it.path()),
+        )?
     };
     if let (Some(path), Some(kept)) = (kept_at, done.kept) {
         pack(&path, &mut kept.reopen()?)?;

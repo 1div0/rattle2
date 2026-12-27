@@ -437,7 +437,7 @@ fn name_of(session: &Session<'_>, id: StepId) -> String {
 
 /// The options that a step of a proof can have. A trial is the command of a proof with one more, so what a step is called
 /// doesn't tell. One that the plan starts to use has to be here first, and in `rattle/snek_ledger/src/command.rt`.
-const OPTIONS: [&str; 20] = [
+const OPTIONS: [&str; 19] = [
     "--output",
     "--checked-logic",
     "--logic-hashes",
@@ -454,7 +454,6 @@ const OPTIONS: [&str; 20] = [
     "--crate-name",
     "--library-crates",
     "--tests",
-    "--untracked",
     "--mir",
     "-O3",
     "--whole-program",

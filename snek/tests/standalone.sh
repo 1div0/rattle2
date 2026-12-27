@@ -79,11 +79,9 @@ if [ "$(uname -sm)" != "Linux x86_64" ]; then
 	echo "snek works in another repository, and proves nothing on this host"
 	exit
 fi
-if ! command -v nix >/dev/null && [ -z "${SNEK_RATTLE_ROOT:-}" ]; then
-	echo "snek works in another repository, and nothing was proven, as this host has no Nix"
-	exit
-fi
 
+# shellcheck source=snek/tests/without-nix.sh
+source "$ours/snek/tests/without-nix.sh"
 run toolchain
 run prove --check slab_c
 says 'rattle/slab_c: proven'
@@ -170,42 +168,41 @@ run rs emit doubled --out "$work/rust"
 grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
 [ "$(git ls-files -co --exclude-standard | grep -cv '^rattle/doubled/')" = 2 ] || fail "it wrote more than the crate's own files"
 
-# A program that only starts this one has no scripts in it.
-if [ "$(head -c 4 "$snek" | tail -c 3)" != ELF ] || ! grep -qF '# Runs the command, and prints how it ended' "$snek"; then
-	echo "snek proves a crate in another repository. It is a wrapper, so what is bundled in it wasn't edited"
-	exit
-fi
-# planted OUT TEXT: this executable with another comment in a script that is bundled, which no run has seen before.
+# Edit the executable behind the wrapper too. A missing marker must fail the test.
+run rs translator-digest
+binary=$(sed -n 2p "$work/log")
 planted() {
-	python3 -I - "$snek" "$1" "$2" <<'PYTHON'
-import os, random, string, sys
-program, out, text = sys.argv[1:]
+	python3 -I - "$binary" "$1" "$2" <<'PYTHON'
+import os, re, secrets, sys
+program, out, marker = sys.argv[1:]
 old = open(program, "rb").read()
-text = text.encode()
-assert old.count(text) >= 1, "the script isn't in it"
-other = b"# " + "".join(random.choices(string.ascii_lowercase, k=len(text) - 2)).encode()
+pattern = re.escape(marker.encode()) + b"[0-9a-f]{64}"
+replacement = marker.encode() + secrets.token_hex(32).encode()
+new, count = re.subn(pattern, replacement, old)
+if not count:
+    sys.exit(f"missing {marker} in {program}")
 with open(out, "wb") as file:
-    file.write(old.replace(text, other))
+    file.write(new)
 os.chmod(out, 0o755)
 PYTHON
 }
 run status doubled --target mir
 says 'rattle/doubled mir: proven'
 # Every step runs in it, so none is proven any more.
-planted "$work/step" '# Runs the command, and prints how it ended'
+planted "$work/step" 'SNEK_SANDBOX_DIGEST='
 if [ -z "${SNEK_RUNNER:-}" ]; then
 	if "$work/step" status doubled --target mir >"$work/log" 2>&1; then fail "a runner for another sandbox"; fi
 	says 'snek toolchain'
 fi
 # Check the stale proof without building and caching a runner for a one-off sandbox.
-SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another step.sh"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another sandbox"
 says 'rattle/doubled mir: stale'
 # Only what prints sees this one, and the proof stays.
-planted "$work/print" '# Runs in the sandbox. The folders are in rattle/'
-"$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another print.sh"
+planted "$work/print" 'SNEK_PRINT_DIGEST='
+"$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
 says 'rattle/doubled mir: proven'
-"$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another print.sh"
-[ "$(jq -c .ran "$work/log")" = '["doubled.print"]' ] || fail "another print.sh ran other steps than that"
-jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another print.sh"
+"$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
+[ "$(jq -c .ran "$work/log")" = '["doubled.print"]' ] || fail "another printer ran other steps than that"
+jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"
