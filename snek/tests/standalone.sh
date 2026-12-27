@@ -191,9 +191,9 @@ planted "$work/step" '# Runs the command, and prints how it ended'
 if [ -z "${SNEK_RUNNER:-}" ]; then
 	if "$work/step" status doubled --target mir >"$work/log" 2>&1; then fail "a runner for another sandbox"; fi
 	says 'snek toolchain'
-	"$work/step" toolchain >"$work/log" 2>&1 || fail "setup for another sandbox"
 fi
-"$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another step.sh"
+# Check the stale proof without building and caching a runner for a one-off sandbox.
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another step.sh"
 says 'rattle/doubled mir: stale'
 # Only what prints sees this one, and the proof stays.
 planted "$work/print" '# Runs in the sandbox. The folders are in rattle/'
