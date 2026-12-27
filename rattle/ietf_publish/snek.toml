@@ -1,0 +1,10 @@
+deps = [
+  "ietf_namespaces",
+  "ietf_tracks",
+  "kixel_route",
+  "moq_coding",
+  "moq_ietf",
+  "session_parts",
+  "track_ledger",
+  "track_engine",
+]

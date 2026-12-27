@@ -6,9 +6,26 @@ use ietf_requests::{Ids, REQUESTS_END};
 use session_checks::pair::{End, Event as Happened, Pair, write};
 use session_checks::script::{self, Script, Talk, fold, groups, limits};
 
-/// The only session-specific event is GOAWAY. Its payload stays on the endpoint until `heed` reads it.
-impl End<()> for Endpoint {
-    fn happened(&mut self) -> Happened<()> {
+/// What only this session says. The endpoint has the rest until `heed` reads it.
+#[derive(Clone, Copy, Drop)]
+pub enum Told {
+    GoAway,
+    Accepted,
+    Offered(Stream),
+    Skipped(Stream),
+    Announced,
+}
+
+fn fold_text(hash: u64, text: &str) -> u64 {
+    let mut hash = fold(hash, 7);
+    'bytes: for byte in text.as_bytes() {
+        hash = fold(hash, *byte as u64);
+    }
+    hash
+}
+
+impl End<Told> for Endpoint {
+    fn happened(&mut self) -> Happened<Told> {
         match self.next() {
             Event::Open { stream, is_bidi, priority: _ } => Happened::Open { stream, is_bidi },
             Event::Write(it) => Happened::Write(it),
@@ -20,7 +37,11 @@ impl End<()> for Endpoint {
             Event::Unsubscribed(it) => Happened::Unsubscribed(it),
             Event::Refused(it, code) => Happened::Refused(it, code),
             Event::Close(code) => Happened::Close(code),
-            Event::GoAway => Happened::Heard(()),
+            Event::GoAway => Happened::Heard(Told::GoAway),
+            Event::Accepted(_) => Happened::Heard(Told::Accepted),
+            Event::Offered(it) => Happened::Heard(Told::Offered(it)),
+            Event::Skipped(it) => Happened::Heard(Told::Skipped(it)),
+            Event::Announced => Happened::Heard(Told::Announced),
             Event::Busy => Happened::Busy,
             Event::Idle => Happened::Idle,
         }
@@ -110,13 +131,39 @@ impl End<()> for Endpoint {
         Endpoint::chunk(self, reader)
     }
 
-    fn heed(&mut self, _it: (), _now: u64, hash: u64) -> u64 {
-        let Some((uri, timeout)) = self.goaway() else { return hash };
-        let mut hash = fold(hash, 7);
-        for byte in uri.as_bytes() {
-            hash = fold(hash, *byte as u64);
+    /// It takes each track that it is offered, while it has room for one more, and reads all news.
+    fn heed(&mut self, it: Told, _now: u64, hash: u64) -> u64 {
+        match it {
+            Told::GoAway => {
+                let Some((uri, timeout)) = self.goaway() else { return hash };
+                fold(fold_text(hash, uri), timeout)
+            }
+            Told::Accepted => fold(hash, 8),
+            Told::Offered(stream) => {
+                let Some((broadcast, name)) = self.offered(stream) else { return 0 };
+                let hash = fold_text(fold_text(hash, broadcast), name);
+                let is_taken = match self.open_track() {
+                    Some(track) => self.take(stream, None, 0, track),
+                    None => false,
+                };
+                if !is_taken {
+                    Endpoint::unsubscribe(self, stream);
+                }
+                fold(hash, is_taken as u64)
+            }
+            Told::Skipped(stream) => {
+                let Some((broadcast, name)) = self.skipped(stream) else { return 0 };
+                fold_text(fold_text(hash, &broadcast), &name)
+            }
+            Told::Announced => {
+                let mut hash = hash;
+                'news: for _ in 0..1000 {
+                    let Some((name, is_active)) = self.announced() else { break };
+                    hash = fold(fold_text(hash, &name), is_active as u64);
+                }
+                hash
+            }
         }
-        fold(hash, timeout)
     }
 }
 
@@ -170,6 +217,30 @@ pub fn peer_cases(bytes: &[u8]) -> u64 {
     }
     let Some(sink) = end.open_track() else { return 0 };
     end.subscribe("b", "w", Start::Oldest, None, 0, sink);
+    let Some(reader) = end.open_reader(sink, Some(0)) else { return 0 };
+    match script::peer(&mut end, &mut script, reader) {
+        Ok(hash) => hash.max(100),
+        Err(why) => why,
+    }
+}
+
+/// The same for an endpoint that lists the peer's tracks and namespaces, and has both to offer. The peer may list and offer too.
+pub fn names_cases(bytes: &[u8]) -> u64 {
+    let mut script = Script { rest: bytes };
+    let limits = Limits { streams: 48, groups: 4 };
+    let mut end = Endpoint::with_limits(1 << 16, 64, 64, script.byte() % 2 == 1, limits);
+    let Some(source) = end.open_track() else { return 0 };
+    if !end.publish("a", "v", source) || end.publish("a", "v", source) {
+        return 0;
+    }
+    if let Some(group) = end.begin(source, 0) {
+        write(&mut end, group, 0, 0, 70, 0);
+    }
+    if !end.announce("a/x") || end.announce("a/x") {
+        return 0;
+    }
+    let (Some(_), Some(_), Some(_)) = (end.list_tracks(""), end.subscribe_namespaces("b"), end.publish_namespace("a/y")) else { return 0 };
+    let Some(sink) = end.open_track() else { return 0 };
     let Some(reader) = end.open_reader(sink, Some(0)) else { return 0 };
     match script::peer(&mut end, &mut script, reader) {
         Ok(hash) => hash.max(100),

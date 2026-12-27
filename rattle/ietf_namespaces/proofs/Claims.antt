@@ -1,0 +1,308 @@
+-- The goals of the claims: each namespace is in one of the three maps at most, and there is room in each.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Claims ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool, equals_itself, tied
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.ietf_namespaces.crate.proofs.Counts use inserted, one, removed
+use Rattle.ietf_namespaces.crate.needs as needs
+from Rattle.ietf_namespaces.specs use at, has_at, is_active, is_same
+from Rattle.ietf_namespaces.types use claims-Claims as Claims, names-NAMES_MAX
+from Rattle.kixel_net.types use path-Path as Path
+from Rattle.origin_index.specs use path_cmp
+from Rattle.origin_index.specs.Lemmas use changed, path-total
+from Rattle.origin_route.specs.Lemmas.Sets use same-lookup
+from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, get_elem?, is_some, lookup
+from RattleGenerated.Prelude use None, Option, Some, length, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A map with one path changed.
+abbrev Turns : {V : Type 0} (path : Path) (value : Option V) (old new : BTreeMap Path V) → Type 0
+Turns path value old new = (other : Path) → at new other ≡ cond (is_same other path) value (at old other)
+
+-- No path is in both.
+abbrev Apart : {V W : Type 0} → BTreeMap Path V → BTreeMap Path W → Type 0
+Apart one other = (path : Path) → has_at one path ≡ true → has_at other path ≡ false
+
+itself : (path : Path) → is_same path path ≡ true
+itself path = grind only (equals_itself path-total path)
+
+mod _ {V : Type 0} where
+  takes : (path : Path) (old new : BTreeMap Path V) → Alters path_cmp old new (path_cmp path) None None → Turns path None old new
+  takes path old new alters = changed path-total path None None old new (λ _. refl) alters
+
+  puts : (path : Path) (value : V) (old new : BTreeMap Path V)
+      → Alters path_cmp old new (path_cmp path) (Some (path, value)) (Some value) → Turns path (Some value) old new
+  puts path value old new alters = changed path-total path (Some (path, value)) (Some value) old new (λ _. refl) alters
+
+  alike : (map : BTreeMap Path V) (one other : Path) → is_same one other ≡ true → at map one ≡ at map other
+  alike map one other same = same-lookup path-total one other map (tied (path_cmp one other) same)
+
+  elsewhere : (path other : Path) (value : Option V) (old new : BTreeMap Path V) → Turns path value old new
+      → is_same other path ≡ false → has_at new other ≡ has_at old other
+  elsewhere path other value old new turns apart = ap is_some (turns other ∙ ap (λ on. cond on value (at old other)) apart)
+
+  here : (path other : Path) (value : Option V) (old new : BTreeMap Path V) → Turns path value old new
+      → is_same other path ≡ true → has_at new other ≡ is_some value
+  here path other value old new turns same = ap is_some (turns other ∙ ap (λ on. cond on value (at old other)) same)
+
+  -- To take what isn't there changes nothing.
+  idle : (query : Path → Ordering) (list : BTreeMap Path V) → lookup query list ≡ None → altered query None None list ≡ list
+  idle query [] _ = refl
+  idle query (first ∷ rest) none = by (query first.0) refl (idle query rest)
+    where
+      by : (it : Ordering) → query first.0 ≡ it → (lookup query rest ≡ None → altered query None None rest ≡ rest)
+          → altered query None None (first ∷ rest) ≡ first ∷ rest
+      by Less is _ = grind only is
+      by Equal is _ = absurd (grind only (is, none))
+      by Greater is more = let deep : lookup query rest ≡ None = grind only (is, none) in grind only (is, more deep)
+
+  no-first : (list : BTreeMap Path V) → get_elem? list 0 ≡ None → list ≡ []
+  no-first [] _ = refl
+  no-first (first ∷ rest) never = absurd (grind only never)
+
+mod _ {V W : Type 0} (path : Path) (one : BTreeMap Path V) (other : BTreeMap Path W) (apart : Apart one other) where
+  take-left : (now : BTreeMap Path V) → Turns path None one now → Apart now other
+  take-left now turns at has = by_bool (is_same at path)
+      (λ same. absurd (grind only (here path at None one now turns same, has)))
+      (λ else. apart at (sym (elsewhere path at None one now turns else) ∙ has))
+
+  take-right : (now : BTreeMap Path W) → Turns path None other now → Apart one now
+  take-right now turns at has = by_bool (is_same at path)
+      (λ same. here path at None other now turns same)
+      (λ else. elsewhere path at None other now turns else ∙ apart at has)
+
+  put-left : (value : V) (now : BTreeMap Path V) → has_at other path ≡ false → Turns path (Some value) one now → Apart now other
+  put-left value now free turns at has = by_bool (is_same at path)
+      (λ same. ap is_some (alike other at path same) ∙ free)
+      (λ else. apart at (sym (elsewhere path at (Some value) one now turns else) ∙ has))
+
+  put-right : (value : W) (now : BTreeMap Path W) → has_at one path ≡ false → Turns path (Some value) other now → Apart one now
+  put-right value now free turns at has = by_bool (is_same at path)
+      (λ same. absurd (grind only (ap is_some (alike one at path same), free, has)))
+      (λ else. elsewhere path at (Some value) other now turns else ∙ apart at has)
+
+-- What the invariant says, with each two of the maps by themselves.
+abbrev Over : (known news : BTreeMap Path ℕ) (ended : BTreeMap Path Unit) → Type 0
+Over known news ended = (path : Path) → has_at ended path ≡ true → is_active known news path ≡ false
+
+mod _ (known news : BTreeMap Path ℕ) (ended : BTreeMap Path Unit) where
+  first : Over known news ended → Apart ended known
+  first over path has = grind only (over path has)
+
+  second : Over known news ended → Apart ended news
+  second over path has = grind only (over path has)
+
+  both : Apart ended known → Apart ended news → Over known news ended
+  both one two path has = grind only (one path has, two path has)
+
+abbrev Right : (known news : BTreeMap Path ℕ) (ended : BTreeMap Path Unit) → Type 0
+Right known news ended = (length known + length news ≤ names-NAMES_MAX) × (length known + length ended ≤ names-NAMES_MAX)
+    × Apart known news × Over known news ended
+
+moved : {known known' news news' : BTreeMap Path ℕ} {ended ended' : BTreeMap Path Unit} → known ≡ known' → news ≡ news' → ended ≡ ended'
+    → Right known' news' ended' → Right known news ended
+moved one two three = subst (λ (it : Claims). Right it.known it.news it.ended)
+    (λ i. record { known = sym one i; news = sym two i; ended = sym three i; })
+
+actives : {known known' news news' : BTreeMap Path ℕ} {new : Claims} {ended : BTreeMap Path Unit} (path : Path) (it : Bool)
+    → new ≡ record { known = known; news = news; ended = ended } → known ≡ known' → news ≡ news'
+    → is_active known' news' path ≡ it → is_active new.known new.news path ≡ it
+actives path it end one two is = ap (λ (it : Claims). is_active it.known it.news path) end
+    ∙ (λ i. is_active (one i) (two i) path) ∙ is
+
+-- ---- `take`
+
+pub claims-impl-Claims-take-invariant_of-self {𝓁} : needs.claims-impl-Claims-take-invariant_of-self-goal {𝓁}
+claims-impl-Claims-take-invariant_of-self known =
+    let old = known.args.self.old in
+    let path = known.args.path.now in
+    let before = known.ranges.self-invariant in
+    let new = known.borrow-remove.new in
+    let alters = known.remove.ensures.removes.1 in
+    let turns = takes path old.known new alters in
+    record {
+      few = omega (removed alters, before.few);
+      told = omega (removed alters, before.told);
+      once = take-left path old.known old.news before.once new turns;
+      over = both new old.news old.ended
+        (take-right path old.ended old.known (first old.known old.news old.ended before.over) new turns)
+        (second old.known old.news old.ended before.over);
+    }
+
+pub claims-impl-Claims-take-returns-in-Some-clause-room {𝓁} : needs.claims-impl-Claims-take-returns-in-Some-clause-room-goal {𝓁}
+claims-impl-Claims-take-returns-in-Some-clause-room known _ =
+    grind only (known.end-self, removed known.remove.ensures.removes.1, known.remove.ensures.removes.0, known.in-Some.is, known.ranges.self-invariant.few)
+
+pub claims-impl-Claims-take-returns-in-Some-clause-seat {𝓁} : needs.claims-impl-Claims-take-returns-in-Some-clause-seat-goal {𝓁}
+claims-impl-Claims-take-returns-in-Some-clause-seat known _ =
+    grind only (known.end-self, removed known.remove.ensures.removes.1, known.remove.ensures.removes.0, known.in-Some.is, known.ranges.self-invariant.told)
+
+pub claims-impl-Claims-take-invariant_of-self-in-Some {𝓁} : needs.claims-impl-Claims-take-invariant_of-self-in-Some-goal {𝓁}
+claims-impl-Claims-take-invariant_of-self-in-Some known =
+    let old = known.args.self.old in
+    let path = known.args.path.now in
+    let before = known.ranges.self-invariant in
+    let new = known.borrow-remove.new in
+    let news = known.borrow-remove-2.new in
+    let one = known.remove.ensures.removes.1 in
+    let two = known.remove-2.ensures.removes.1 in
+    let turns = takes path old.known new one in
+    let more = takes path old.news news two in
+    record {
+      few = omega (removed one, removed two, before.few);
+      told = omega (removed one, before.told);
+      once = take-right path new old.news (take-left path old.known old.news before.once new turns) news more;
+      over = both new news old.ended
+        (take-right path old.ended old.known (first old.known old.news old.ended before.over) new turns)
+        (take-right path old.ended old.news (second old.known old.news old.ended before.over) news more);
+    }
+
+pub claims-impl-Claims-take-returns-in-Some-2-clause-room {𝓁} : needs.claims-impl-Claims-take-returns-in-Some-2-clause-room-goal {𝓁}
+claims-impl-Claims-take-returns-in-Some-2-clause-room known _ =
+    grind only (known.end-self, removed known.remove.ensures.removes.1, removed known.remove-2.ensures.removes.1, known.remove-2.ensures.removes.0,
+      known.in-Some-remove.is, known.ranges.self-invariant.few)
+
+pub claims-impl-Claims-take-invariant_of-self-2 {𝓁} : needs.claims-impl-Claims-take-invariant_of-self-2-goal {𝓁}
+claims-impl-Claims-take-invariant_of-self-2 known =
+    let old = known.args.self.old in
+    let path = known.args.path.now in
+    let before = known.ranges.self-invariant in
+    let new = known.borrow-remove.new in
+    let news = known.borrow-remove-2.new in
+    let ended = known.borrow-remove-3.new in
+    let one = known.remove.ensures.removes.1 in
+    let two = known.remove-2.ensures.removes.1 in
+    let three = known.remove-3.ensures.removes.1 in
+    let turns = takes path old.known new one in
+    let more = takes path old.news news two in
+    let last = takes path old.ended ended three in
+    record {
+      few = omega (removed one, removed two, before.few);
+      told = omega (removed one, removed three, before.told);
+      once = take-right path new old.news (take-left path old.known old.news before.once new turns) news more;
+      over = both new news ended
+        (take-left path old.ended new (take-right path old.ended old.known (first old.known old.news old.ended before.over) new turns) ended last)
+        (take-left path old.ended news (take-right path old.ended old.news (second old.known old.news old.ended before.over) news more) ended last);
+    }
+
+pub claims-impl-Claims-take-returns-clause-seat {𝓁} : needs.claims-impl-Claims-take-returns-clause-seat-goal {𝓁}
+claims-impl-Claims-take-returns-clause-seat known told =
+    let one = removed known.remove.ensures.removes.1 in
+    let three = removed known.remove-3.ensures.removes.1 in
+    elim known.match-remove-3.branch [
+      | inl way ↦ grind only (known.end-self, one, three, known.remove-3.ensures.removes.0, way.in-Some-remove-2.is, known.ranges.self-invariant.told)
+      | inr way ↦ absurd (grind only (told, way.value-is))
+    ]
+
+pub claims-impl-Claims-take-returns-clause-kept {𝓁} : needs.claims-impl-Claims-take-returns-clause-kept-goal {𝓁}
+claims-impl-Claims-take-returns-clause-kept known _ =
+    let old = known.args.self.old in
+    let query = path_cmp known.args.path.now in
+    (ap (λ (it : Claims). it.known) known.end-self
+        ∙ known.remove.ensures.removes.1.1 ∙ idle query old.known (sym known.remove.ensures.removes.0 ∙ known.in-None.is),
+     ap (λ (it : Claims). it.news) known.end-self
+        ∙ known.remove-2.ensures.removes.1.1 ∙ idle query old.news (sym known.remove-2.ensures.removes.0 ∙ known.in-None-remove.is))
+
+-- ---- `put`
+
+pub claims-impl-Claims-put-invariant_of-self {𝓁} : needs.claims-impl-Claims-put-invariant_of-self-goal {𝓁}
+claims-impl-Claims-put-invariant_of-self known =
+    let old = known.args.self.old in
+    let path = known.args.path in
+    let before = known.ranges.self-invariant in
+    let free = known.requires.free in
+    let one = first old.known old.news old.ended before.over in
+    let two = second old.known old.news old.ended before.over in
+    let right : Right known.match-it.self-known known.match-it.self-news known.match-it.self-ended = elim known.match-it.branch [
+      | inl way ↦
+          let new = way.borrow-insert.new in
+          let turns = puts path way.in-Known.field-0 old.known new way.insert.ensures.value.1 in
+          let more = inserted way.insert.ensures.value.1 in
+          moved way.self-known-is way.self-news-is way.self-ended-is 
+            (grind only (more, known.requires.room, way.in-Known.is),
+             grind only (more, known.requires.seat, way.in-Known.is),
+             put-left path old.known old.news before.once way.in-Known.field-0 new free.1 turns,
+             both new old.news old.ended (put-right path old.ended old.known one way.in-Known.field-0 new free.2 turns) two)
+      | inr (inl way) ↦
+          let new = way.borrow-insert-in-News.new in
+          let turns = puts path way.in-News.field-0 old.news new way.insert-in-News.ensures.value.1 in
+          let more = inserted way.insert-in-News.ensures.value.1 in
+          moved way.self-known-is way.self-news-is way.self-ended-is 
+            (grind only (more, known.requires.room, way.in-News.is),
+             before.told,
+             put-right path old.known old.news before.once way.in-News.field-0 new free.0 turns,
+             both old.known new old.ended one (put-right path old.ended old.news two way.in-News.field-0 new free.2 turns))
+      | inr (inr (inl way)) ↦
+          let new = way.borrow-insert-in-Ended.new in
+          let turns = puts path _ old.ended new way.insert-in-Ended.ensures.value.1 in
+          let more = inserted way.insert-in-Ended.ensures.value.1 in
+          moved way.self-known-is way.self-news-is way.self-ended-is 
+            (before.few,
+             grind only (more, known.requires.seat, way.in-Ended.is),
+             before.once,
+             both old.known old.news new (put-left path old.ended old.known one _ new free.0 turns)
+              (put-left path old.ended old.news two _ new free.1 turns))
+      | inr (inr (inr way)) ↦ moved way.self-known-is way.self-news-is way.self-ended-is (before.few, before.told, before.once, before.over)
+      ] in
+    record { few = right.0; told = right.1; once = right.2; over = right.3 }
+
+pub claims-impl-Claims-put-returns-clause-active {𝓁} : needs.claims-impl-Claims-put-returns-clause-active-goal {𝓁}
+claims-impl-Claims-put-returns-clause-active known =
+    let old = known.args.self.old in
+    let path = known.args.path in
+    let free = known.requires.free in
+    elim known.match-it.branch [
+      | inl way ↦
+          let there = here path path (Some way.in-Known.field-0) old.known way.borrow-insert.new
+                (puts path way.in-Known.field-0 old.known way.borrow-insert.new way.insert.ensures.value.1) (itself path) in
+          actives path _ known.end-self way.self-known-is way.self-news-is (grind only (there, way.in-Known.is))
+      | inr (inl way) ↦
+          let there = here path path (Some way.in-News.field-0) old.news way.borrow-insert-in-News.new
+                (puts path way.in-News.field-0 old.news way.borrow-insert-in-News.new way.insert-in-News.ensures.value.1) (itself path) in
+          actives path _ known.end-self way.self-known-is way.self-news-is (grind only (there, free.0, way.in-News.is))
+      | inr (inr (inl way)) ↦
+          actives path _ known.end-self way.self-known-is way.self-news-is (grind only (free.0, free.1, way.in-Ended.is))
+      | inr (inr (inr way)) ↦
+          actives path _ known.end-self way.self-known-is way.self-news-is (grind only (free.0, free.1, way.in-Neither.is))
+    ]
+
+-- ---- A stream's own
+
+pub claims-impl-Claims-claim-invariant_of-holds {𝓁} : needs.claims-impl-Claims-claim-invariant_of-holds-goal {𝓁}
+claims-impl-Claims-claim-invariant_of-holds known = grind (inserted known.insert.ensures.value.1)
+
+pub claims-impl-Claims-release-invariant_of-holds {𝓁} : needs.claims-impl-Claims-release-invariant_of-holds-goal {𝓁}
+claims-impl-Claims-release-invariant_of-holds known = grind (removed known.remove-is_held.ensures.removes.1)
+
+-- ---- `next`
+
+pub claims-impl-Claims-next-invariant_of-self-2 {𝓁} : needs.claims-impl-Claims-next-invariant_of-self-2-goal {𝓁}
+claims-impl-Claims-next-invariant_of-self-2 known =
+    let old = known.args.self.old in
+    let path = known.clone-path-2.result in
+    let before = known.ranges.self-invariant in
+    let new = known.borrow-insert.new in
+    let news = known.borrow-remove-2.new in
+    let count = known.in_ok-count.field-0 in
+    let text : known.clone.result.text ≡ path.text = grind only known.clone.ensures.value in
+    let same : known.clone.result ≡ path = λ i. record { text = text i } in
+    let one = subst
+          (λ (it : Path). Alters path_cmp old.known new (path_cmp it) (Some (it, count)) (Some count)) same known.insert.ensures.value.1 in
+    let two = known.remove-count.ensures.removes.1 in
+    let less = takes path old.news news two in
+    let more = puts path count old.known new one in
+    let none : old.ended ≡ [] = no-first old.ended (grind only (known.first_key_value.ensures.value, known.in-None.is)) in
+    let sum : length new + length news ≤ names-NAMES_MAX =
+          grind only (inserted one, removed two, known.remove-count.ensures.removes.0, known.in_ok-count.is, before.few) in
+    record {
+      few = sum;
+      told = grind only (none, inserted one, removed two, known.remove-count.ensures.removes.0, known.in_ok-count.is, before.few);
+      once = put-left path old.known news (take-right path old.known old.news before.once news less) count new
+          known.remove-count.ensures.gone more;
+      over = λ at has. absurd (grind only (none, has));
+    }

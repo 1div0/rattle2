@@ -25,6 +25,9 @@ pub struct SubscribeTracks {
     pub group_order: Option<GroupOrder>,
     /// INCLUDE_PROPERTIES (draft-22): whether each PUBLISH carries Track Properties.
     pub properties_wanted: bool,
+    /// Whether it asks for less than all of each track, or not for each track, by any filter. We apply none, so it has to be
+    /// refused rather than served whole. Never encoded; we send no filters.
+    pub is_filtered: bool,
     /// The `AUTHORIZATION TOKEN` (0x03) this request presents.
     pub authorization_token: Option<RequestToken>,
 }
@@ -66,19 +69,25 @@ impl<'a> Message<'a> for SubscribeTracks {
             0x10 => forward: Option<bool> where !version.paused(),
             0x11 => paused: Option<bool> where version.paused(),
             0x20 => _subscriber_priority: Option<u8> where defaults,
-            0x21 => _filter: Option<Filter> where defaults,
+            0x21 => filter: Option<Filter> where defaults,
             0x22 => group_order: Option<GroupOrder> where defaults,
             // Each PUBLISH starts paused, where a fill opens nothing, even once resumed (draft-22 section 3.4.1), so
             // FILL_PARAMETERS is read and dropped.
             0x23 => _fill: Option<Fill> where Filter::is_draft20(version),
-            0x25 => _subgroup_filter: Vec<Opaque> where has_range_filters(version),
-            0x26 => _object_id_filter: Vec<Opaque> where has_range_filters(version),
-            0x27 => _priority_filter: Vec<Opaque> where has_range_filters(version),
-            0x28 => _object_property_filter: Vec<Opaque> where has_range_filters(version),
-            0x29 => _track_property_filter: Vec<Opaque> where has_range_filters(version),
+            0x25 => subgroup_filter: Vec<Opaque> where has_range_filters(version),
+            0x26 => object_id_filter: Vec<Opaque> where has_range_filters(version),
+            0x27 => priority_filter: Vec<Opaque> where has_range_filters(version),
+            0x28 => object_property_filter: Vec<Opaque> where has_range_filters(version),
+            0x29 => track_property_filter: Vec<Opaque> where has_range_filters(version),
             0x32 => _new_group: Option<u64> where defaults,
             0x35 => include_properties: Option<bool> where Filter::is_draft20(version),
         );
+        let is_filtered = !matches!(filter, None | Some(Filter::Unfiltered))
+            || !subgroup_filter.is_empty()
+            || !object_id_filter.is_empty()
+            || !priority_filter.is_empty()
+            || !object_property_filter.is_empty()
+            || !track_property_filter.is_empty();
         // Last, so a malformed field closes the session before a token refusal.
         let authorization_token = single(authorization_token)?;
 
@@ -88,6 +97,7 @@ impl<'a> Message<'a> for SubscribeTracks {
             forward: Version::forward_state(forward, paused).unwrap_or(true),
             group_order,
             properties_wanted: include_properties.unwrap_or(true),
+            is_filtered,
             authorization_token,
         })
     }

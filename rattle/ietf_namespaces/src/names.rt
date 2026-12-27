@@ -1,0 +1,63 @@
+//! The namespaces that this side publishes.
+
+ghost { use Rattle.kixel_route.specs as route };
+
+use kixel_route::prefix::within_set;
+use moq_coding::Path;
+use moq_ietf::namespace::is_reserved;
+use ietf_tracks::wire::VERSION;
+use std::collections::BTreeSet;
+
+/// How many namespaces either side of a session publishes at once.
+pub const NAMES_MAX: usize = 256;
+
+/// Each once.
+#[derive(Drop)]
+pub struct Names {
+    pub(crate) paths: BTreeSet<Path>,
+    ghost few: { length paths ≤ types.names-NAMES_MAX },
+}
+
+impl Names {
+    pub fn new() -> Names
+        ensures { result.paths ≡ [] }
+    {
+        Names { paths: BTreeSet::new() }
+    }
+
+    /// Publishes it. False if it is reserved, it is there already, or there are too many.
+    pub fn add(&mut self, path: Path) -> bool
+        ensures added {
+            result ≡ true → (specs.knows self.old.paths path ≡ false)
+                × ((other : _) → specs.knows self.new.paths other ≡ (specs.is_same other path || specs.knows self.old.paths other))
+        }
+        ensures kept { result ≡ false → self.new ≡ self.old }
+    {
+        if self.paths.len() >= NAMES_MAX || is_reserved(&path, VERSION) || self.paths.contains(&path) {
+            return false;
+        }
+        self.paths.insert(path);
+        true
+    }
+
+    /// Publishes it no more. False if it wasn't there.
+    pub fn remove(&mut self, path: &Path) -> bool
+        ensures {
+            (result ≡ specs.knows self.old.paths path.now)
+                × ((other : _) → specs.knows self.new.paths other ≡ (not (specs.is_same other path.now) && specs.knows self.old.paths other))
+        }
+    {
+        self.paths.remove(path)
+    }
+
+    /// Those at or below this prefix.
+    pub fn within(&self, prefix: &Path) -> Vec<&Path>
+        ensures { route.names result ≡ route.scan_within prefix.now.text self.now.paths }
+        ensures each { specs.AllIn (route.names result) self.now.paths }
+    {
+        if self.paths.is_empty() {
+            return Vec::new();
+        }
+        within_set(&self.paths, prefix)
+    }
+}

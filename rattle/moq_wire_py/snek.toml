@@ -4636,7 +4636,7 @@ docs = "clone($self, /)\n--\n\nAnother that is equal.\n\nCopies all of it, with 
 
 [[c.python.classes]]
 name = "moq_wire.Publish"
-docs = "PUBLISH.\n\nIt owns its value."
+docs = "PUBLISH. Its SUBSCRIBE_TRACKS_ID (draft-23) is read and dropped, and never written.\n\nIt owns its value."
 
 [[c.python.classes.methods]]
 name = "from_fields"
@@ -5252,7 +5252,7 @@ docs = "clone($self, /)\n--\n\nAnother that is equal.\n\nCopies all of it, with 
 
 [[c.python.classes]]
 name = "moq_wire.SubscribeTracks"
-docs = "SUBSCRIBE_TRACKS.\n\nIt owns its value."
+docs = "SUBSCRIBE_TRACKS. A filter that it had is dropped, and nothing here says so.\n\nIt owns its value."
 
 [[c.python.classes.methods]]
 name = "from_fields"
