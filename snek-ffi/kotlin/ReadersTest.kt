@@ -16,6 +16,12 @@ fun main() = runBlocking {
         val cancelled = reader()
         val early = reader()
         val live = reader()
+        check(cancelled != early)
+        B.Engine_ask(engine, early, SnekRange(Start.Start_Oldest, 9, 0, Order.Order_Ascending))
+        val event = B.Engine_pop_event(engine) as Event.Event_Asked
+        check(event.track !== track && event.track == track)
+        check(hashMapOf(track to early)[event.track] == early)
+        check(event == Event.Event_Asked(track))
         val abort = async(start = CoroutineStart.UNDISPATCHED) { pump.nextCopy(cancelled) }
         check(!abort.isCompleted)
         val wait = pump.request(early)

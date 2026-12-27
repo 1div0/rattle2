@@ -17,7 +17,11 @@ fun main() {
         // after has entered native code. Closing the count must neither wait for the gate
         // nor release the storage being used by the blocked call.
         val start = CountDownLatch(1)
-        val closers = List(8) { worker { start.await(); count.close() } }
+        val closers = List(8) { worker {
+            start.await()
+            count.close()
+            check(runCatching { count.asRef() }.exceptionOrNull() is IllegalStateException)
+        } }
         val visits = List(8) { worker {
             start.await()
             val refused = runCatching { G.waits_Count_after(ref, lender) }.exceptionOrNull()

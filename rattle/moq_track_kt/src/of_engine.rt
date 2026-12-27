@@ -905,4 +905,3 @@ pub unsafe fn moq_track_Engine_write_timed(c_self: Option<&moq_track_Engine>, c_
     a2.end();
     lower_moq_track_option_Taken(given)
 }
-

@@ -61,10 +61,11 @@ private val cleanupQueue = ReferenceQueue<Handle>()
 private val live = ConcurrentHashMap.newKeySet<Cleanup>()
 private class Cleanup(handle: Handle, private val lifetime: Lifetime): PhantomReference<Handle>(handle, cleanupQueue) {
     fun clean() {
-        if (live.remove(this)) {
-            clear()
-            lifetime.run()
-        }
+        live.remove(this)
+        clear()
+        // `run` is idempotent. Always execute it after removing the reference so
+        // a close race cannot strand the native lifetime between those operations.
+        lifetime.run()
     }
 }
 

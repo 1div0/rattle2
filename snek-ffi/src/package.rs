@@ -98,7 +98,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             });
             found.ok_or(format!("it doesn't export {path}, which is to be left out"))?;
         }
-        let (mut api, mut sources) = collect(&source)?;
+        let (mut api, mut sources) = collect(&source, caller)?;
         let all = manifest(folder)?;
         for path in all.parts.keys() {
             // C gets none of them.
@@ -115,6 +115,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             let methods = api
                 .records
                 .iter_mut()
+                .filter(|it| it.opaque.is_none())
                 .map(|it| &mut it.methods)
                 .chain(api.enums.iter_mut().map(|it| &mut it.methods))
                 .chain(api.objects.iter_mut().map(|it| &mut it.methods));

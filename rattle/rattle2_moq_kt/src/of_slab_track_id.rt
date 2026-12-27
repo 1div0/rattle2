@@ -21,3 +21,11 @@ pub unsafe fn rattle2_moq_slab_TrackId_eq(c_self: slab::cache::TrackId, c_other:
     given
 }
 
+pub unsafe fn rattle2_moq_slab_TrackId_hash(c_self: slab::cache::TrackId) -> u64
+    requires { ⊤ }
+{
+    let own = c_self;
+    let given = std::hash::hash_one(&own);
+    given
+}
+

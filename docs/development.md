@@ -18,6 +18,9 @@ just wait                       # prove rattle/wait, and run it
 just hls                        # prove rattle/hls, and run it
 just ffi-measure                # measure what TypeScript and Python cost: the .wasm's size, calls, copies and times
 just ffi-bench                  # time the same calls from Rust
+just snek-ffi-kotlin            # test direct JNI on HotSpot
+just snek-ffi-kotlin-android    # run the same tests on the API 36 emulator with KVM
+just snek-ffi-kotlin-measure    # time the rust2 workloads and Kotlin on HotSpot, or pass android for ART
 just snek-ffi-python            # test the Python that `snek ffi` writes, or name some crates and tests
 just snek-ffi-python-measure    # time the same calls through that and through rust2's Python, and count copies
 just ffi-js                     # compare the same calls with moq's own TypeScript, and list how that differs (needs the network)

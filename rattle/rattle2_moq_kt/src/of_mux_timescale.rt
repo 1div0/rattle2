@@ -35,3 +35,11 @@ pub unsafe fn rattle2_moq_mux_Timescale_eq(c_self: moq_mux_core::time::Timescale
     given
 }
 
+pub unsafe fn rattle2_moq_mux_Timescale_hash(c_self: moq_mux_core::time::Timescale) -> u64
+    requires { ⊤ }
+{
+    let own = c_self;
+    let given = std::hash::hash_one(&own);
+    given
+}
+

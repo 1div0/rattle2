@@ -20,12 +20,18 @@ use std::rc::Rc;
 type Result<T> = std::result::Result<T, String>;
 
 /// What safe Rust can call of a proven crate, or of a library of several.
-pub fn collect(source: &mir2rs::Library) -> Result<(Api, Sources)> {
+pub fn collect(source: &mir2rs::Library, caller: crate::Caller) -> Result<(Api, Sources)> {
     let mut made = source.api()?;
     for it in &mut made.types {
         // Rust's type may have more, as `mir2rs` derives them where it can.
         let shape = source.interface.types.get(&it.path);
         let has = |name: &str| shape.is_some_and(|it| it.implements.iter().any(|own| own == name));
+        // JNI can call Rattle's own derives even when mir2rs cannot inspect the
+        // private type of a field. Only request hashes that actually exist there.
+        if caller == crate::Caller::Kotlin && it.is_copy && matches!(&*it.kind, Kind::Opaque(_)) {
+            it.is_eq = has("PartialEq") && has("Eq");
+            it.is_hash = it.is_eq && has("Hash");
+        }
         if let Kind::Value(value) = Rc::make_mut(&mut it.kind) {
             value.traits.clone &= has("Clone");
             value.traits.debug &= has("Debug");

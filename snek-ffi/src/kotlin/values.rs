@@ -123,9 +123,20 @@ impl Kotlin<'_> {
         let record = &self.0.api.records[i];
         if record.opaque.is_some() {
             let size = self.layout(&t)?.size;
+            let eq = record.methods.iter().find(|it| it.access == Access::Eq);
+            let hash = record.methods.iter().find(|it| it.access == Access::Hash);
+            let identity = match (eq, hash) {
+                (Some(eq), Some(hash)) => format!(
+                    "    override fun equals(other: Any?): Boolean = other is {name} && Bindings.{}(this, other)\n    override fun hashCode(): Int = Bindings.{}(this).toInt()\n",
+                    method(eq),
+                    method(hash),
+                ),
+                (None, None) => String::new(),
+                _ => return Err(format!("opaque {name} needs both eq and hash")),
+            };
             let _ = writeln!(
                 out,
-                "class {name} private constructor(private val bytes: ByteArray) {{\n    companion object {{ @JvmSynthetic internal fun read(b: ByteBuffer, at: Int) = {name}(ByteArray({size}) {{ b.get(at + it) }}) }}\n    @JvmSynthetic internal fun write(b: ByteBuffer, at: Int) {{ bytes.forEachIndexed {{ i, v -> b.put(at + i, v) }} }}\n}}"
+                "class {name} private constructor(private val bytes: ByteArray) {{\n    companion object {{ @JvmSynthetic internal fun read(b: ByteBuffer, at: Int) = {name}(ByteArray({size}) {{ b.get(at + it) }}) }}\n{identity}    @JvmSynthetic internal fun write(b: ByteBuffer, at: Int) {{ bytes.forEachIndexed {{ i, v -> b.put(at + i, v) }} }}\n}}"
             );
         } else {
             let _ = writeln!(out, "data class {name}({})", self.fields(&record.fields)?);
