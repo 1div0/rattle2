@@ -267,8 +267,14 @@ class Repo:
                 if tested := re.search(r"\*\*tested\b", verdict, flags=re.IGNORECASE):
                     prefix = verdict[:tested.start()]
                     proven_start = prefix.find("**Proven")
-                    boundaries = list(re.finditer(r"[.!?;,]|\b(?:and|but|while)\b", prefix, flags=re.IGNORECASE))
-                    boundary = boundaries[-1].start() if boundaries and boundaries[-1].start() >= proven_start else -1
+                    after = prefix[proven_start:]
+                    sentences = list(re.finditer(r"[.!?](?=\s)", after))
+                    if sentences:
+                        boundary = proven_start + sentences[-1].start() + 1
+                    elif clause := re.search(r",|;|\b(?:and|but|while)\b", after, flags=re.IGNORECASE):
+                        boundary = proven_start + clause.start()
+                    else:
+                        boundary = -1
                     verdict = prefix[:boundary] if boundary >= proven_start else prefix
                 claim = cells[1] + " " + verdict
                 about = [it for it in crates if f"`{it}`" in claim] or ([own] if own else [])
