@@ -124,7 +124,7 @@ pub(crate) fn host_target() -> Result<Target> {
     let target = Target::host().context("this host has no supported mir2llvm target")?;
     ensure!(
         matches!(target, Target::LinuxArm64),
-        "hosted mir2llvm execution is only available on Linux ARM64 until the Darwin runtime lands, not {}",
+        "hosted mir2llvm execution is only available on Linux ARM64 with this Linux compiler bundle, not {}",
         target.name()
     );
     Ok(target)

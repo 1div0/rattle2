@@ -33,7 +33,7 @@ const MOST_STATIC: u64 = 1 << 26;
 pub struct Emitter<'t> {
     pub unit: &'t LoweredUnit<'t>,
     pub types: &'t TypeTable,
-    /// Enables the Linux process and OS intrinsic ABI.
+    /// Enables the hosted process and OS intrinsic ABI.
     pub is_hosted: bool,
     pub options: &'t Options,
     /// The declarations of the functions of C's that the program calls.
