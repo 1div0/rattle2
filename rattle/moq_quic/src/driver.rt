@@ -29,7 +29,6 @@ use qmux_half::End as Ended;
 use qmux_order::Wake;
 use qmux_streams::{ReadFail, Written};
 use session_edge::Stream;
-use std::collections::BTreeSet;
 use std::fmt::Write;
 
 /// How long both sides have to agree on a version, in milliseconds. `moq-net` waits as long.
@@ -111,8 +110,6 @@ pub struct Driver {
     patience: Option<u64>,
     /// With which code and reason the connection has to be closed.
     closing: Option<(u32, Vec<u8>)>,
-    /// A clean session close waits for written stream bytes to drain.
-    draining: Option<u32>,
 }
 
 /// The connection sends higher ones first. So does the session, first by priority, then by order.
@@ -163,7 +160,6 @@ impl Driver {
             now,
             patience: None,
             closing: None,
-            draining: None,
         }
     }
 
@@ -251,27 +247,9 @@ impl Driver {
     // ---- What is next
 
     /// Does the next thing.
-    fn drain<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop, N: Session<H, S, O> + Drop, R: Random + Drop, T: Tokens + Drop, F: Controllers<C> + Drop>(
-        &mut self, conn: &mut Connection<C, H, S, O, N, R, T, F>, session: &mut Endpoint, code: u32,
-    ) -> Step {
-        let (streams, pending) = conn.streams_mut();
-        match streams.poll_quiesce(VarInt::from_u32(code), &BTreeSet::new(), pending) {
-            Ok(true) => {
-                self.draining = None;
-                conn.close(self.now, VarInt::from_u32(code), Vec::new());
-                self.end(session, End::Closed(code), code)
-            }
-            Ok(false) => Step::Busy,
-            Err(_) => self.end(session, End::Lost, code),
-        }
-    }
-
     pub fn next<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop, N: Session<H, S, O> + Drop, R: Random + Drop, T: Tokens + Drop, F: Controllers<C> + Drop>(
         &mut self, conn: &mut Connection<C, H, S, O, N, R, T, F>, session: &mut Endpoint,
     ) -> Step {
-        if let Some(code) = self.draining {
-            return self.drain(conn, session, code);
-        }
         if let Some((code, reason)) = self.closing.take() {
             if self.phase == Phase::Over {
                 return Step::Busy;
@@ -417,13 +395,7 @@ impl Driver {
             }
             Event::Read(stream) => self.links.wants_read(stream, true),
             Event::Datagrams => self.sends = self.phase == Phase::Running,
-            Event::Close(code) => {
-                if code == SessionError::Cancel.to_code() {
-                    self.draining = Some(code);
-                } else {
-                    self.abort(code);
-                }
-            }
+            Event::Close(code) => self.abort(code),
             Event::Busy | Event::Idle => {}
             event => return Step::Tell(event),
         }
@@ -462,7 +434,7 @@ impl Driver {
                 self.open(is_bidi, streams, pending, session);
                 return true;
             }
-            if self.accepts[kind(is_bidi)] {
+            if self.accepts[kind(is_bidi)] || self.held[kind(is_bidi)].is_some() {
                 self.accept(is_bidi, streams, session);
                 return true;
             }
@@ -573,6 +545,8 @@ impl Driver {
         if is_bidi {
             // One that the peer stopped already has none.
             let _ = streams.set_priority(id, priority);
+        } else {
+            streams.set_read_priority(id, priority);
         }
         self.join(stream, id, streams, session);
     }

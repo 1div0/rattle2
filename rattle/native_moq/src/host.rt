@@ -287,7 +287,14 @@ impl Host {
                 Did::Busy
             }
             // The provider failed, so nothing can be said to the peer any more.
-            Err(()) => self.forget(id),
+            Err(()) => {
+                if peer.driver.is_over() {
+                    self.forget(id)
+                } else {
+                    self.wake(id);
+                    Did::Busy
+                }
+            },
         }
     }
 
