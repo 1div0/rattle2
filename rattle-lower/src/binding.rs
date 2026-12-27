@@ -11,6 +11,8 @@ type Result<T> = std::result::Result<T, String>;
 /// The names in C of what a crate exports, and of what it only declares, each by its path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Binding {
+    /// These exports use the JVM's native calling convention.
+    pub jni: bool,
     /// The functions that C can call.
     pub exports: BTreeMap<String, String>,
     /// The functions of an `unsafe extern "Rattle"`, each with the C function that is one. The program that was proven has a body for

@@ -15,6 +15,23 @@ snek-ffi-libraries *names:
 snek-ffi-python *names:
     quest gate snek-ffi/python/test.sh {{ names }}
 
+# Replay generated JNI bindings on HotSpot, including the Java caller, close races and coroutines.
+[group('ffi')]
+snek-ffi-kotlin *names:
+    quest gate cargo build -q -p snek -p snek-ffi --bin snek --example replay
+    SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" SNEK_FFI_REPLAY="${CARGO_TARGET_DIR:-target}/debug/examples/replay" nix develop .#kotlin --command quest gate snek-ffi/kotlin/test.sh {{ names }}
+
+# The Android system image and KVM are only needed for this recipe.
+[group('ffi')]
+snek-ffi-kotlin-android:
+    just snek-ffi-kotlin android
+
+# Compare the ten calls in the rust2 table on HotSpot or, with android, in the ART emulator.
+[group('bench')]
+snek-ffi-kotlin-measure runtime="hotspot":
+    quest gate cargo build -q -p snek
+    SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" nix develop .#kotlin --command quest gate snek-ffi/kotlin/measure.sh {{ quote(runtime) }}
+
 # Test what `snek ffi` writes for Node, Bun, Deno and React Native, or only one part: replay, misuse, consumer.
 [group('ffi')]
 snek-ffi-javascript *parts:
