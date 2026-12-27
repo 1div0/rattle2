@@ -215,7 +215,9 @@ fn a_method_that_lends() {
         .expect("its functions")
         .1
         .clone();
-    assert!(source.contains("c::Own::count(own.get())"), "{source}");
+    let cloned = "let given = c::Own::count(own.get()).clone();";
+    assert!(source.contains(cloned), "{source}");
+    assert!(source.find(cloned) < source.find("own.end();"), "{source}");
     assert!(!source.contains("count(it)"), "{source}");
 }
 

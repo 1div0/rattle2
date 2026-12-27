@@ -841,6 +841,10 @@ impl Writer<'_> {
             }
             let values: Vec<String> = passes.iter().map(|it| it.value.clone()).collect();
             let value = self.value(function, owner, &values)?;
+            let value = match &function.ok {
+                Type::Ref(_, it) if it.is_plain() => format!("{value}.clone()"),
+                _ => value,
+            };
             let _ = writeln!(out, "    let given = {value};");
             ends(&mut out, passes, None);
             out += &self.give(function, sig, "given")?;
