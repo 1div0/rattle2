@@ -35,11 +35,10 @@ Implementation steps (after the maintainer completes the GitHub repo rename belo
 
 ## Waiting
 
-- Maintainer (action): once [`/quest/m9/snek-drop-bwrap-sandbox.md`](/quest/m9/snek-drop-bwrap-sandbox.md) and [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md) land (with no conflicting `/quest-yolo` workers mid-flight), rename the GitHub repository via `gh repo rename snek -R kixel-ai/rattle2` (or GitHub Settings) and confirm host remotes/checkouts are ready.
+- Maintainer (action): once the bwrap-free staged runner and [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md) land (with no conflicting `/quest-yolo` workers mid-flight), rename the GitHub repository via `gh repo rename snek -R kixel-ai/rattle2` (or GitHub Settings) and confirm host remotes/checkouts are ready.
 
 ## Required
 
-- [Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` in favor of staged per-step temp directories](/quest/m9/snek-drop-bwrap-sandbox.md)
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
 
 ## Related

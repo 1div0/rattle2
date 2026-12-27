@@ -42,7 +42,7 @@ class Crate:
 
 
 class Plan:
-    """The steps, and where each file in /proofs/ comes from."""
+    """The steps, and where each file in proofs/ comes from."""
 
     def __init__(self, crates, linux):
         self.crates, self.linux, self.steps, self.wrote = crates, linux, [], {}
@@ -50,8 +50,22 @@ class Plan:
     def step(self, one, kind, words, reads, outputs, files=()):
         inputs = {path: number(self.wrote[path]) for path in reads}
         inputs = {path: b"\1" + it for path, it in inputs.items()}
-        inputs |= {f"/crates/{one.name}/{path}": b"\0" + digest for path, digest, _ in files}
-        command = ["/stdlib/rattle", kind, "--output", outputs[0], *words]
+        inputs |= {f"crates/{one.name}/{path}": b"\0" + digest for path, digest, _ in files}
+        # Rattle reopens source files that a contracts, theorem or typing
+        # producer recorded. Keep the generator's inputs in lockstep with
+        # `snek_plan::covers::expanded`, including the tracked `.rti`/`.rtc`
+        # interfaces inherited through a producer step.
+        if kind in {"contracts", "theorem", "typing", "verdict"}:
+            for path, source in list(inputs.items()):
+                if not source.startswith(b"\1"):
+                    continue
+                parent = self.steps[int.from_bytes(source[1:], "little")]
+                if parent[1][1] not in {"contracts", "theorem", "typing"}:
+                    continue
+                for inherited, origin in parent[2].items():
+                    if origin.startswith(b"\0") or inherited.endswith((".rti", ".rtc")):
+                        inputs.setdefault(inherited, origin)
+        command = ["stdlib/rattle", kind, "--output", outputs[0], *words]
         self.steps.append([int(one.name[1:]), command, inputs, outputs, False])
         self.wrote |= {path: len(self.steps) - 1 for path in outputs}
 
@@ -61,32 +75,32 @@ class Plan:
 
         def named(option, folder, name):
             called = [(name(it[0]), it[0]) for it in files(folder) if it[0].endswith(".antt")]
-            return each(option, [f"{to}=/crates/{one.name}/{path}" for to, path in called])
+            return each(option, [f"{to}=crates/{one.name}/{path}" for to, path in called])
 
         def logic(name, libraries):
-            words = ["--checked-logic", f"/stdlib/checked_{name}", "--logic-hashes", f"/stdlib/{name}.hashes"]
-            return words + each("--logic", [f"{it}=/stdlib/logic/{it}/src" for it in libraries])
+            words = ["--checked-logic", f"stdlib/checked_{name}", "--logic-hashes", f"stdlib/{name}.hashes"]
+            return words + each("--logic", [f"{it}=stdlib/logic/{it}/src" for it in libraries])
 
         def of_library(end):
-            return [f"/stdlib/crates/{it}{end}" for it in LIBRARY]
+            return [f"stdlib/crates/{it}{end}" for it in LIBRARY]
 
         def below(end):
-            return [f"/proofs/{it}{end}" for it in one.below]
+            return [f"proofs/{it}{end}" for it in one.below]
 
         def told(option, end):
-            return each(option, [f"/stdlib/crates/{it}{end}" for it in ("core", "std")] + below(end))
+            return each(option, [f"stdlib/crates/{it}{end}" for it in ("core", "std")] + below(end))
 
         def out(*ends):
-            return [f"/proofs/{one.name}{it}" for it in ends]
+            return [f"proofs/{one.name}{it}" for it in ends]
 
         named_so = ["--crate-name", one.name]
         proof = ["--threads", "12", *named_so]
         source = told("--interface", ".rti") + told("--codegen-interface", ".rtc")
         types = below(".rti") + below(".rtc")
-        root = [f"/crates/{one.name}/src/{'main' if as_program else 'lib'}.rt"]
+        root = [f"crates/{one.name}/src/{'main' if as_program else 'lib'}.rt"]
         src = files("src/")
         contracts = each("--contracts", of_library(".contracts") + below(".contracts"))
-        common = logic("logic", self.crates) + source + contracts + ["--untracked"]
+        common = logic("logic", self.crates) + source + contracts
         stated = below(".contracts") + below(".contracts.below")
 
         def specs(option):
@@ -149,7 +163,7 @@ def spoil(plan, chain, needs):
     elif kind == 7:
         step[4] = True
     elif kind == 8:
-        step[1].insert(random.randrange(2, len(step[1]) + 1), random.choice(["--tests", "--trial", "--untracked", "x"]))
+        step[1].insert(random.randrange(2, len(step[1]) + 1), random.choice(["--tests", "--trial", "x"]))
     elif kind == 9:
         step[1][random.randrange(3, len(step[1]))] = "x"
     elif kind == 10 and step[2]:
@@ -183,7 +197,7 @@ def case():
     if some(0.75):
         spoil(plan, seen, needs)
     if some(0.1):
-        claim = random.choice([b"\0", b"\2", b"\6", b"\1" + number(0) + text("/proofs/c0.rti")])
+        claim = random.choice([b"\0", b"\2", b"\6", b"\1" + number(0) + text("proofs/c0.rti")])
     events = b""
     for id, step in enumerate(plan.steps):
         files = b"".join(text(it) + random.randbytes(32) for it in step[3])

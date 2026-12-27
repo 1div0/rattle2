@@ -91,28 +91,3 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         twice = included_twice _ _;
         shortens = included_trans _ _ _;
       }
-
-  pub life-impl-Idle-outlasts-by_hand : goals.life-impl-Idle-outlasts
-  life-impl-Idle-outlasts-by_hand G B x uses _ _ =
-      let K = known_by G B.callees goals.life-impl-Idle-outlasts-uses uses in
-      let has = use_among G B.callees goals.life-impl-Idle-outlasts-uses uses in
-      implementing src.life-impl-Idle-outlasts [] (goal_contract contracts.life-impl-Idle-outlasts-contract none B x) K refl refl
-        λ (a, _) τ t lasts _. do
-          let instance builtins = G.runtime.builtins
-          let κ = a.ghost.0 0
-          let idle = without_parameters types.life-Idle-head (λ _. idle_definition) (has contracts.life-Idle-ownership refl)
-          let ended = without_parameters types.life-Ended-head (λ _. ended_definition) (has contracts.life-Ended-ownership refl)
-          let i = left_of a.models
-          let q = first_value a.values
-          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
-          have [ "pre" ] [ "idle", "dead" ] (
-              first _
-              ⨾ mono (ref_out κ types.life-Idle-name i q)
-                  (first _ ⨾ owned_out ended _ _ _ ⨾ along (λ atom. mean (fdead (lasting atom))) facts.1.0))
-          let live = ⊑_trans lasts (meet_left κ _)
-          update [ "idle", "alive" ] [ "included", "alive" ] (
-              look_at idle (concrete_of types.life-Idle-name) τ i (pointer_of q) (included κ (lasting (number_of i))) live
-                (idle_shares i (pointer_of q) τ.lifetime κ))
-          update [ "included", "alive" ] [ "alive" ] (on_borrows emp (extend (lasting (number_of i)) τ live))
-          σ ← obtain "alive" itself
-          refute [ "dead", "alive" ] (mono itself (first _) ⨾ alive_or_dead σ.0 σ.1)

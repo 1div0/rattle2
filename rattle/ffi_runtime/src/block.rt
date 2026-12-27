@@ -10,6 +10,7 @@ use crate::life::{Ended, Idle, Piece};
 use std::boxed::Box;
 use std::cell::UnsafeCell;
 use std::marker::{Owns, PhantomData};
+use std::mem::forget_linear;
 use std::ptr::NonNull;
 use std::slot::{Slot, empty_array};
 
@@ -31,6 +32,18 @@ unsafe impl<X> Owns for Spot<X> {
 
 unsafe impl<X: Send> Send for Spot<X> {}
 unsafe impl<X: Sync> Sync for Spot<X> {}
+
+/// What is between the two places of one.
+pub struct Seam<A, B>(*mut Both<A, B>);
+
+unsafe impl<A, B> Owns for Seam<A, B> {
+    ghost Value = { specs.block.Seam };
+    ghost decode = { λ _. specs.block.seam_of };
+    ghost definition = { specs.block.seam_definition Self-mir A-name B-name };
+}
+
+unsafe impl<A, B> Send for Seam<A, B> {}
+unsafe impl<A, B> Sync for Seam<A, B> {}
 
 /// The right to free a block, once both of its places are back.
 pub struct Hull<A, B>(*mut Both<A, B>);
@@ -72,6 +85,13 @@ impl<A, B> Clone for Shelf<A, B> {
 }
 
 impl<X> Spot<X> {
+    /// Nobody uses the place any more, nor frees its block.
+    #[inline]
+    #[total]
+    pub fn lose(self) {
+        unsafe { forget_linear(self) }
+    }
+
     #[inline]
     #[total]
     pub fn as_mut(&mut self) -> &mut X
@@ -79,6 +99,17 @@ impl<X> Spot<X> {
         ensures then { self.new ≡ record self.old { value = result.new } }
     {
         unsafe { &mut *self.0 }
+    }
+
+    /// Nobody gets the place back.
+    #[inline]
+    #[total]
+    fn leak(self) -> &'static X
+        where X: 'static
+        ensures { result.now ≡ self.value }
+    {
+        let Spot(place) = self;
+        unsafe { &*place }
     }
 }
 
@@ -138,6 +169,54 @@ impl<A, B> Shelf<A, B> {
         let Idle(_) = idle;
         let block = self.0.as_ptr() as *mut Both<A, B>;
         (Spot(unsafe { &raw mut (*block).head }), Hull(block))
+    }
+}
+
+/// A block that nobody frees any more. Its first part is lent for as long as the process lasts.
+#[inline]
+#[total]
+pub(crate) fn rooted<A: 'static, B>(both: Box<Both<A, B>>) -> (&'static A, Spot<B>)
+    ensures head { result.0.now ≡ both.head }
+    ensures room { result.1.value ≡ both.room }
+{
+    let (hull, head, room) = Hull::open(both);
+    unsafe { forget_linear(hull) };
+    (head.leak(), room)
+}
+
+impl<A, B> Spot<Both<A, B>> {
+    /// Its two places, each on its own, and what joins them again.
+    #[inline]
+    #[total]
+    pub fn split(self) -> (Seam<A, B>, Spot<A>, Spot<B>)
+        ensures whole { result.0.whole ≡ self.at }
+        ensures head { (result.1.value ≡ self.value.head) × (result.1.at ≡ result.0.head) }
+        ensures room { (result.2.value ≡ self.value.room) × (result.2.at ≡ result.0.room) }
+    {
+        let Spot(place) = self;
+        (Seam(place), Spot(unsafe { &raw mut (*place).head }), Spot(unsafe { &raw mut (*place).room }))
+    }
+}
+
+impl<A, B> Seam<A, B> {
+    /// Nobody joins them again.
+    #[inline]
+    #[total]
+    pub fn lose(self) {
+        unsafe { forget_linear(self) }
+    }
+
+    #[inline]
+    #[total]
+    pub fn join(self, head: Spot<A>, room: Spot<B>) -> Spot<Both<A, B>>
+        requires { (head.at ≡ self.head) × (room.at ≡ self.room) }
+        ensures at { result.at ≡ self.whole }
+        ensures value { result.value ≡ record { head = head.value; room = room.value } }
+    {
+        let Spot(_) = head;
+        let Spot(_) = room;
+        let Seam(place) = self;
+        Spot(place)
     }
 }
 

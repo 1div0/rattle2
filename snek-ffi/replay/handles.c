@@ -261,6 +261,25 @@ static void *sums(void *data) {
 	reading--;
 	return NULL;
 }
+// The same for what a call lends, which a later one copies. A push ends it between the two, or before the first.
+static void *copies_lent(void *data) {
+	uint64_t last = 0;
+	for (int n = 0; n < READS; n++) {
+		snek_status status = 0;
+		const lent_Bytes_ref bytes = lent_Page_bytes(lent_Page_as_ref(data), &status);
+		CHECK(status == 0 || status == SNEK_STATUS_EXCLUSIVE);
+		if (status != 0) continue;
+		lent_Page *copy = lent_Page_new(bytes, &status);
+		CHECK(status == 0 || status == SNEK_STATUS_EXCLUSIVE || status == SNEK_STATUS_OUTLIVED);
+		if (status != 0) continue;
+		const uint64_t sum = lent_sum_after(lent_Page_as_ref(copy), idle, NULL, &status);
+		CHECK(status == 0 && sum == bytes.len && sum >= last);
+		last = sum;
+		lent_Page_free(copy);
+	}
+	reading--;
+	return NULL;
+}
 static void goes(void *data) {
 	atomic_store((atomic_bool *)data, true);
 }
@@ -274,12 +293,12 @@ static void *frees_within(void *data) {
 	lent_Page_free(it->page);
 	return NULL;
 }
-static void calls(void) {
+static void calls(void *(*reads_it)(void *)) {
 	lent_Page *many = lent_Page_new(BYTES(lent, "\1"), &status);
 	CHECK(status == 0);
 	pthread_t all[4];
 	reading = 4;
-	for (int n = 0; n < 4; n++) CHECK(pthread_create(&all[n], NULL, sums, many) == 0);
+	for (int n = 0; n < 4; n++) CHECK(pthread_create(&all[n], NULL, reads_it, many) == 0);
 	uint64_t pushed = 1;
 	while (reading > 0) {
 		status = 0;
@@ -292,10 +311,12 @@ static void calls(void) {
 	status = 0;
 	CHECK(lent_sum_after(lent_Page_as_ref(many), idle, NULL, &status) == pushed && status == 0);
 	lent_Page_free(many);
-
-	// The call and the free end it at once, so either may be the last.
-	for (int n = 0; n < 500; n++) {
+}
+// The call and the free end it at once, so either may be the last. Every other call is the second one, which takes the lane.
+static void ends(void) {
+	for (int n = 0; n < 1000; n++) {
 		struct ending it = {.page = lent_Page_new(BYTES(lent, "\1\2"), &status), .in = false};
+		if (n % 2 == 1) CHECK(lent_sum_after(lent_Page_as_ref(it.page), idle, NULL, &status) == 3 && status == 0);
 		pthread_t thread;
 		CHECK(pthread_create(&thread, NULL, frees_within, &it) == 0);
 		CHECK(lent_sum_after(lent_Page_as_ref(it.page), goes, &it.in, &status) == 3 && status == 0);
@@ -803,6 +824,8 @@ int main(void) {
 	at = "races", races();
 	at = "keeps", keeps();
 	at = "outlives", outlives();
-	at = "calls", calls();
+	at = "calls", calls(sums);
+	at = "lent calls", calls(copies_lent);
+	at = "ends", ends();
 	return 0;
 }

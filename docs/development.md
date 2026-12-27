@@ -5,7 +5,7 @@
 Less than we expected. Proving `sum` and compiling our Rattle tools both worked on the first try, and MIR maps to Rust almost line by line. What it cost:
 
 - **The toolchain.** Anthropic publishes no compiler, and building it took 2 hours and 10 minutes on 24 cores. [Others got the same file](https://github.com/anthropics/rattle/issues/13), byte for byte. Each user then has to prove the standard library too. We did both once, and `just toolchain` downloads the result.
-- **The sandbox.** This took the most fixing. Rattle's build expects an ordinary Linux, and Ubuntu's AppArmor lets only its own `bwrap` make a sandbox.
+- **The sandbox.** `snek` runs the pinned trusted compiler directly in a fresh Rust-staged directory with read-only inputs and a cleared environment. This catches accidental relative dependencies and prevents store mutation. It is not an OS mount namespace. `rattle/sandbox.sh` keeps `bwrap` for untrusted corpora and FHS builds.
 - **Generics.** Even `bytes.len()` is a call to a generic function, so the translator has to make an instance for each type, and work out which `impl` it uses.
 - **The boundary.** Most of what a proof takes for granted isn't in the MIR, so `mirtext` takes it from what the compiler resolved, and only what that leaves out, such as a parameter's name, from the source.
 
@@ -91,4 +91,4 @@ just bootstrap                  # build the compiler from source instead, which 
 just on azure-x64 bootstrap     # run one on a copy on another host, where its results stay
 ```
 
-Rattle is [pinned](../snek.toml) to one commit, and only ever runs in a sandbox that can't see your home directory: [`snek`'s](../snek/src/sandbox.rs) for each step of a proof, and [our scripts'](../rattle/sandbox.sh) for the rest. It stays in `~/.cache/rattle2`.
+Rattle is [pinned](../snek.toml) to one commit. For trusted proof steps, [`snek`](../snek/src/sandbox.rs) uses a fresh relative staging directory, read-only declared inputs and a cleared environment. It does not provide an OS mount namespace, so deliberate absolute host reads remain outside this boundary. [Our scripts](../rattle/sandbox.sh) use networkless `bwrap` for untrusted corpora. The compiler and standard library builds use a separate Nix root and can download dependencies. The shared pinned files stay in `~/.cache/rattle2`.

@@ -57,7 +57,7 @@ fn carryless_multiply_uses_llvm_feature_names() {
 }
 
 #[test]
-fn only_linux_processes_can_drop_thread_locals() {
+fn only_hosted_processes_can_drop_thread_locals() {
     let mir = format!(
         "{} thread_local os::thread_local::REGISTERED: usize {{ }}",
         program("let _0: non_null _0 = thread_local_pointer os::thread_local::REGISTERED")
@@ -74,11 +74,44 @@ fn only_linux_processes_can_drop_thread_locals() {
             .contains("thread local with a drop")
     );
     for target in Target::ALL {
-        let result = translate(&mir, target);
-        if matches!(target, Target::LinuxX64 | Target::LinuxArm64) {
-            assert!(result.unwrap().contains(".destroy_all()"));
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let program = parse(&mir).unwrap();
+        let single = hosted::translate(&program, "test::main", &options);
+        let units = hosted::translate_units(
+            &program,
+            "test::main",
+            &options,
+            NonZeroUsize::new(4).unwrap(),
+        );
+        if matches!(
+            target,
+            Target::LinuxX64 | Target::LinuxArm64 | Target::MacArm64
+        ) {
+            assert!(single.unwrap().text.contains(".destroy_all()"));
+            let units = units.unwrap();
+            assert_eq!(units.len(), 4);
+            assert!(units[0].text.contains(".destroy_all()"));
+            assert_eq!(
+                units
+                    .iter()
+                    .filter(|it| it.text.contains("define i32 @mir2llvm_main"))
+                    .count(),
+                1
+            );
+            for unit in units {
+                assert!(unit.text.contains(target.triple()));
+                assert!(unit.text.contains("declare i64 @mir2llvm_sys_openat"));
+            }
         } else {
-            assert!(result.unwrap_err().contains(target.name()));
+            for error in [single.unwrap_err(), units.unwrap_err()] {
+                assert!(
+                    error.contains(target.name()) && error.contains(target.triple()),
+                    "{error}"
+                );
+            }
         }
     }
 }

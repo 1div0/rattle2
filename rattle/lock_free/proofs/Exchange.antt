@@ -28,7 +28,6 @@ from Rattle.core.specs.Lemmas.Written use fact_among, with_clause
 from Rattle.core.specs.Threads.Atomic use Access, on_latest, one_step_row, owned_under, swaps
 from Rattle.core.specs.Threads.AtomicWord use IsJustA, MarksAnAtomic, is_pointer, only_field, only_updates
 use Rattle.core.mir as core_mir
-from Rattle.history.contracts {𝓁} use Seen-read-Hidden
 use Rattle.core.types {𝓁} as core_types
 use Rattle.lock_free.contracts {𝓁} as contracts
 use Rattle.lock_free.crate.goals {𝓁} as goals
@@ -162,7 +161,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     exact [ "value", "rest", "block" ] (
         mono itself (mono itself (on_right _)) ⨾ give (omega, (omega (word_facts S.declarations.target), omega only (size_fits is_place.has_layout))))
 
-  pub exchange-impl-Exchange-Block-swap-by_hand : ⦃hidden : Seen-read-Hidden⦄ → goals.exchange-impl-Exchange-Block-swap
+  pub exchange-impl-Exchange-Block-swap-by_hand : goals.exchange-impl-Exchange-Block-swap
   exchange-impl-Exchange-Block-swap-by_hand G B x uses met _ =
       let all = goals.exchange-impl-Exchange-Block-swap-uses in
       let K = known_by G B.callees all uses in
@@ -302,7 +301,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 ⨾ with_clause λ π. (source.decode π theirs.0, refl,
                     ap (λ key. (source.decode π (pair (number 0) (pair key nil))).key) theirs.1)))
 
-  pub exchange-impl-Exchange-Block-new-by_hand : ⦃hidden : Seen-read-Hidden⦄ → goals.exchange-impl-Exchange-Block-new
+  pub exchange-impl-Exchange-Block-new-by_hand : goals.exchange-impl-Exchange-Block-new
   exchange-impl-Exchange-Block-new-by_hand G B x uses met _ =
       let all = goals.exchange-impl-Exchange-Block-new-uses in
       let K = known_by G B.callees all uses in
@@ -362,7 +361,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 ⨾ with_clause λ _. refl))
 
   pub exchange-impl-Exchange-Block-into_inner-by_hand :
-      ⦃hidden : Seen-read-Hidden⦄ → goals.exchange-impl-Exchange-Block-into_inner
+      goals.exchange-impl-Exchange-Block-into_inner
   exchange-impl-Exchange-Block-into_inner-by_hand G B x uses met _ =
       let all = goals.exchange-impl-Exchange-Block-into_inner-uses in
       let K = known_by G B.callees all uses in

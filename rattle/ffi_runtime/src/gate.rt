@@ -5,14 +5,16 @@
 //! None of this knows the value's type, so all values share one kind of node.
 
 ghost { from Rattle.ffi_runtime.specs.Owners use IsNobody };
-ghost { from Rattle.ffi_runtime.specs.Nodes use Fills, IsAlone, IsGate, IsHold, IsLink, IsRest, Leads, Lends, Refuses, Starts, Takes, Whose, now, names, rest_names };
+ghost { from Rattle.ffi_runtime.specs.Nodes use Fills, IsAlone, IsArmed, IsGate, IsHold, IsLink, IsRest, Leads, Lends, Refuses, Starts, Takes, Whose, now, names, rest_names };
 
 use crate::life::{Idle, Life, Piece, Vacant};
 use crate::loan::PartMut;
+use crate::object::{Says, relink};
 use crate::owners::{Begun, Owners};
 use history::{Ledger, Seen};
 use std::algebra::Half;
 use std::cell::Seen as Of;
+use std::mem::forget_linear;
 
 /// Why a use is refused, before any code that it was for runs.
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
@@ -98,6 +100,28 @@ pub enum Fill {
     Full(Gate, Idle, Idle),
     /// The turn has to say that the value is lent for this lifetime. The piece is the first owner's.
     Goes(Rest, Turn, Idle, Piece),
+}
+
+/// What a gate is given for the next value while none is here. So whoever moves that in needs no step of the gate, whose lock
+/// it would have to take.
+pub(crate) struct Armed {
+    /// It says that the value is lent for the lifetime that follows.
+    pub(crate) link: Half,
+    pub(crate) fresh: Of<Idle>,
+    /// The first owner's piece of the block's lifetime.
+    pub(crate) piece: Piece,
+    pub(crate) seen: Seen,
+    pub(crate) gate: Of<Gate>,
+    ghost fits: { IsArmed link fresh piece seen (names gate.1) },
+}
+
+impl Armed {
+    /// No value will come.
+    #[inline]
+    #[total]
+    pub(crate) fn lose(self) {
+        unsafe { forget_linear(self) }
+    }
 }
 
 /// For a caller that has seen nothing of a node, so no use has to come after another.
@@ -355,7 +379,7 @@ impl Gate {
     #[total]
     pub fn empty(self, turn: Turn) -> Gate
         requires { (atom : _) × (was : _) × Whose (names self) turn atom (specs.gate.taken was) 0 }
-        ensures { Leads self specs.gate.empties result }
+        ensures { Leads self specs.gate.empties result × (result.block ≡ self.block) }
     {
         let Gate { epoch, phase, mut own, link, mut log, block } = self;
         log.append();
@@ -384,6 +408,28 @@ impl Gate {
             Begun::Goes(block, piece) => {
                 log.append();
                 Fill::Goes(Rest { epoch, name, own, link, log, block }, turn, fresh, piece)
+            }
+        }
+    }
+
+    /// Gets ready for the next value and its block, which nobody has yet. Only whoever gets this may lend them, and no borrow stands
+    /// from before. So nobody can tell this from a gate where nothing is.
+    #[inline]
+    #[total]
+    pub(crate) fn arm(self, link: Half) -> (Gate, Armed)
+        requires { ((now self).phase ≡ specs.gate.moved) × IsNobody self.block × (link.name ≡ (names self).link) }
+        ensures { (names result.0 ≡ names self) × (names result.1.gate.1 ≡ names self) }
+    {
+        match self.fill(Idle::new(), Idle::new()) {
+            Fill::Full(_gate, _fresh, _block) => unreachable!(),
+            Fill::Goes(rest, turn, fresh, piece) => {
+                let Turn { mine, link: lends, view: _ } = turn;
+                let its_life = Of::of(&fresh);
+                let (lends, link) = relink(lends, link, Says::Lent(its_life.clone(), false));
+                let mut gate = rest.lend(Turn { mine, link: lends, view: None }, fresh);
+                let seen = gate.witness();
+                let of = Of::of(&gate);
+                (gate, Armed { link, fresh: its_life, piece, seen, gate: of })
             }
         }
     }

@@ -8,7 +8,7 @@ from Rattle.snek_ledger.types use
     command-AN_EXPORT_OUTPUT as AN_EXPORT_OUTPUT, command-AN_INTERFACE as AN_INTERFACE,
     command-AN_LIBRARY_CRATES as AN_LIBRARY_CRATES, command-AN_LOGIC as AN_LOGIC, command-AN_LOGIC_HASHES as AN_LOGIC_HASHES,
     command-AN_MIR as AN_MIR, command-AN_O3 as AN_O3, command-AN_OUTPUT as AN_OUTPUT, command-AN_SPEC as AN_SPEC,
-    command-AN_TESTS as AN_TESTS, command-AN_THREADS as AN_THREADS, command-AN_UNTRACKED as AN_UNTRACKED, command-AN_WHOLE_PROGRAM as AN_WHOLE_PROGRAM,
+    command-AN_TESTS as AN_TESTS, command-AN_THREADS as AN_THREADS, command-AN_WHOLE_PROGRAM as AN_WHOLE_PROGRAM,
     command-BODIES as BODIES, command-CONTRACTS as CONTRACTS, command-INTERFACE as INTERFACE, command-RATTLE as RATTLE,
     command-THEOREM as THEOREM, command-TYPING as TYPING, command-VERDICT as VERDICT
 use Rattle.snek_ledger.types as ledger
@@ -147,8 +147,7 @@ abbrev pub common : List Text → Logic → List Planned → Draft → Draft
 common below logics made it =
     let a = logic CRATES_LOGIC CRATES_HASHES logics.crates it in
     let b = sources below made a in
-    let c = contracts_below below DOT_BELOW made b in
-    say AN_UNTRACKED c
+    contracts_below below DOT_BELOW made b
 
 -- Reads this part of these files.
 abbrev pub see : Crate → Bool → Part → List types.crates-File → Draft → Draft

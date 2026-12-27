@@ -10,7 +10,15 @@
 // What the shell exits with for this script.
 #define RUN(script) snek_runner_wait(SPAWN("sh\0-c\0" script "\0", -1, 2, -1))
 
-int main(void) {
+int main(int argc, char **argv) {
+	if (argc == 2 && strcmp(argv[1], "__step") == 0) {
+		char text[16] = {0};
+		ssize_t size = read(STDIN_FILENO, text, sizeof(text) - 1);
+		return size == 8 && strcmp(text, "exit 7\n") == 0 && text[7] == '\0' ? 7 : 1;
+	}
+	if (argc == 2 && strcmp(argv[1], "__group") == 0) {
+		return getpgrp() == getpgid(getppid()) ? 0 : 1;
+	}
 	// Without a last NUL, a word would go on past the end.
 	CHECK(snek_runner_spawn(NULL, 0, -1, -1, -1) == -EINVAL);
 	CHECK(snek_runner_spawn((const uint8_t *)"true", 4, -1, -1, -1) == -EINVAL);
@@ -27,6 +35,12 @@ int main(void) {
 	// An empty word stays one.
 	CHECK(snek_runner_wait(SPAWN("sh\0-c\0[ $# = 2 ] && [ -z \"$1\" ]\0sh\0\0b\0", -1, 2, -1)) == 0);
 	CHECK(RUN("[ -z \"$(cat)\" ]") == 0);
+	// The worker receives words after __step on stdin, keeping host paths out
+	// of argv while preserving the command's status.
+	CHECK(snek_runner_wait(SPAWN("/proc/self/exe\0__step\0exit 7\n\0", -1, 2, -1)) == 7);
+	// A child stays in the runner's group, so the parent can interrupt the
+	// worker and all of its descendants together.
+	CHECK(snek_runner_wait(SPAWN("/proc/self/exe\0__group\0", -1, 2, -1)) == 0);
 
 	// As Rattle's start leaves them.
 	signal(SIGPIPE, SIG_IGN);
