@@ -27,7 +27,6 @@ Non-goals: modifying `snek` CLI/sandbox/cache/manifest rules or cutting `snek.to
 ## Required
 
 - [/quest/m19/mir2llvm-hosted-runtime](/quest/m19/mir2llvm-hosted-runtime.md)
-- [/quest/m19/mir2llvm-parallel-cgus-and-rust-shims](/quest/m19/mir2llvm-parallel-cgus-and-rust-shims.md)
 
 ## Waiting
 

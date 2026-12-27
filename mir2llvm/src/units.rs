@@ -1,0 +1,314 @@
+//! One program as several modules of LLVM, its codegen units, so that as many processes can make objects of them at once.
+//!
+//! Each function, table and static is in one unit. Another that uses it has a declaration, for which it is no longer `internal` but
+//! `hidden`: the linker finds it, and no other library does. The names are the numbers that the program gives its items, so an
+//! image can have only one program of ours.
+//!
+//! LLVM doesn't see into another unit, so each also has a copy of the small functions of others that it calls, and of those that
+//! they call. It may inline a copy, and makes no code of it otherwise. A larger function is never inlined into another unit, so
+//! [`crate::translate`] still gives faster code.
+
+use crate::emit::{Emitter, Symbol, lowered};
+use crate::tools::{self, run_within, save};
+use crate::{Module, Options, Request};
+use rattle_ir::marks;
+use rattle_ir::syntax::Inline;
+use rattle_ir::types::{Id, Result, Types};
+use rattle_lower::mono::{FuncKind, Item, MonoProgram, MonoSignature, VTableId};
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+/// The most statements of a function that other units have a copy of. Five programs of `mir2llvm/bench` in 64 units at -O3 on ARM64
+/// Linux took 2.0 to 12.7 times as long as in one without any copies, 1.0 to 1.2 times with these, and 1.2 to 3.8 with half as many
+/// statements. Twice as many made none but one more than 4% faster, for a tenth to twice as much text.
+const SMALL: usize = 64;
+
+/// How many statements an item has, or arms.
+fn statements(program: &MonoProgram, it: Item) -> usize {
+    match it {
+        Item::Function(id) => {
+            let own = &program[id];
+            let mut count = 0;
+            if let (FuncKind::Body, Ok(body)) = (&own.kind, &own.source.body) {
+                marks::walk(body, &mut |_| count += 1);
+            }
+            count
+        }
+        Item::Dispatch(id) => program[id].arms.as_ref().map_or(0, Vec::len),
+        Item::Static(_) | Item::ThreadLocal(_) => 0,
+    }
+}
+
+/// Whether a unit that uses this gets a copy.
+fn is_small(program: &MonoProgram, it: Item) -> bool {
+    let may_inline = match it {
+        Item::Function(id) => {
+            let hint = program[id].source.hint;
+            !hint.is_cold && hint.inline != Some(Inline::Never)
+        }
+        Item::Dispatch(_) => true,
+        // A copy would be another place.
+        Item::Static(_) | Item::ThreadLocal(_) => false,
+    };
+    may_inline && statements(program, it) <= SMALL
+}
+
+/// Splits the items by weight, so that each unit takes LLVM about as long. The order is that of their paths, which puts a crate's
+/// modules together, and a generic function's copies too. It is the same each time.
+fn split(program: &MonoProgram, count: NonZeroUsize) -> Vec<Vec<Item>> {
+    let mut items: Vec<(&str, Item, usize)> = Vec::new();
+    for &it in &program.items {
+        let path = match it {
+            Item::Function(id) => program[id].path,
+            Item::Dispatch(id) => program[id].dispatch.trait_name.as_str(),
+            Item::Static(id) => program[id].path,
+            Item::ThreadLocal(id) => program[id].path,
+        };
+        items.push((path, it, statements(program, it) + 1));
+    }
+    items.sort_unstable();
+    let count = count.get();
+    let total: usize = items.iter().map(|it| it.2).sum();
+    let mut units = vec![Vec::new(); count];
+    let mut before = 0;
+    for (_, it, weight) in items {
+        // It is less than `count`, as `before` is less than `total`.
+        units[(before as u128 * count as u128 / total as u128) as usize].push(it);
+        before += weight;
+    }
+    units
+}
+
+/// The items of a unit, and what they use.
+struct Unit {
+    /// The module without them.
+    module: Module,
+    texts: Vec<(Symbol, String)>,
+    /// The functions of other units that this has a copy of, and the text of those.
+    copied: BTreeSet<Symbol>,
+    copies: String,
+    /// All that the texts and the copies name.
+    uses: BTreeSet<Symbol>,
+}
+
+/// Writes this many modules. The first has the functions that C calls. A unit can be empty.
+pub fn emit(
+    types: Types,
+    request: &Request,
+    options: &Options,
+    count: NonZeroUsize,
+) -> Result<Vec<Module>> {
+    let own = &lowered(types, request)?;
+    let mut emitter = Emitter::new(own, request, options);
+    let mut exports = emitter.exports(request)?;
+    let mut units = Vec::new();
+    for items in split(&own.program, count) {
+        let mut texts = Vec::new();
+        for &it in &items {
+            texts.push((Symbol::Item(it), emitter.write(it)?));
+        }
+        let scalarized = std::mem::take(&mut emitter.scalarized);
+        let (copied, copies) = emitter.copies(&items)?;
+        // Only the unit whose function it is reports it.
+        emitter.scalarized = scalarized;
+        units.push(Unit {
+            module: emitter.module([&std::mem::take(&mut exports), "", ""]),
+            texts,
+            copied,
+            copies,
+            uses: emitter.uses.take(),
+        });
+    }
+    emitter.check_whole()?;
+
+    // Each table goes with the first unit that uses it.
+    let mut homes: BTreeMap<VTableId, usize> = BTreeMap::new();
+    let mut shared = BTreeSet::new();
+    for (index, unit) in units.iter_mut().enumerate() {
+        for (own, _) in &unit.texts {
+            unit.uses.remove(own);
+        }
+        for &it in &unit.uses {
+            let is_own = match it {
+                Symbol::Item(_) => false,
+                Symbol::Table(id) => *homes.entry(id).or_insert(index) == index,
+            };
+            if !is_own {
+                shared.insert(it);
+            }
+        }
+    }
+    let mut modules = Vec::new();
+    for (index, unit) in units.into_iter().enumerate() {
+        let mut module = unit.module;
+        for (it, text) in unit.texts {
+            module.text += &match shared.contains(&it) {
+                true => linked(&text, "hidden")?,
+                false => text,
+            };
+        }
+        module.text += &unit.copies;
+        module.text += "\n";
+        for &it in unit.uses.difference(&unit.copied) {
+            module.text += &match it {
+                Symbol::Item(it) => emitter.declaration(it)?,
+                // LLVM may read another unit's too.
+                Symbol::Table(id) => emitter.table_text(
+                    id,
+                    match (homes.get(&id) == Some(&index), shared.contains(&it)) {
+                        (true, false) => "internal",
+                        (true, true) => "hidden",
+                        (false, _) => COPY,
+                    },
+                )?,
+            };
+        }
+        modules.push(module);
+    }
+    Ok(modules)
+}
+
+/// How a unit has what another unit defines, for LLVM to read and never to write out.
+const COPY: &str = "available_externally hidden";
+
+/// A definition with this linkage in place of `internal`.
+fn linked(text: &str, linkage: &str) -> Result<String> {
+    // Before it there is only a comment, on a line of its own.
+    let start = ["\ndefine internal ", " = internal "];
+    let found = start
+        .iter()
+        .find_map(|it| text.split_once(it).zip(Some(it)));
+    let ((before, rest), word) = found.ok_or("a definition that isn't `internal`")?;
+    let word = word.replace("internal", linkage);
+    Ok(format!("{before}{word}{rest}"))
+}
+
+impl Emitter<'_> {
+    /// Copies of the small functions that the code so far uses and that aren't in this unit, and of those that they use.
+    fn copies(&mut self, own: &[Item]) -> Result<(BTreeSet<Symbol>, String)> {
+        let own: BTreeSet<Symbol> = own.iter().copied().map(Symbol::Item).collect();
+        let (mut copied, mut text) = (BTreeSet::new(), String::new());
+        loop {
+            let uses = self.uses.borrow();
+            let next: Vec<Item> = uses
+                .iter()
+                .filter(|it| !own.contains(it) && !copied.contains(*it))
+                .filter_map(|it| match it {
+                    Symbol::Item(it) if is_small(&self.unit.program, *it) => Some(*it),
+                    _ => None,
+                })
+                .collect();
+            drop(uses);
+            if next.is_empty() {
+                return Ok((copied, text));
+            }
+            for it in next {
+                copied.insert(Symbol::Item(it));
+                text += &linked(&self.write(it)?, COPY)?;
+            }
+        }
+    }
+
+    /// What stands for an item in a unit that only uses it.
+    fn declaration(&mut self, it: Item) -> Result<String> {
+        let program = &self.unit.program;
+        Ok(match it {
+            Item::Function(id) => {
+                let own = program[id].signature.as_ref().map_err(Clone::clone)?;
+                let MonoSignature { parameters, result } = own;
+                self.declared(&self.internal(id), &[], parameters, *result)?
+            }
+            Item::Dispatch(id) => {
+                let (parameters, result) = self.dispatched(id);
+                let name = format!("dyn{}", id.index());
+                self.declared(&name, &["ptr"], parameters, result)?
+            }
+            Item::Static(id) => {
+                let layout = self.layout(program[id].ty.clone()?)?;
+                format!(
+                    "{} = external hidden global [{} x i8], align {}\n",
+                    self.static_name(id),
+                    layout.size,
+                    layout.align
+                )
+            }
+            Item::ThreadLocal(id) => {
+                let layout = self.layout(program[id].ty.clone()?)?;
+                format!(
+                    "{} = external hidden thread_local global [{} x i8], align {}\n",
+                    self.thread_local_name(id),
+                    layout.size,
+                    layout.align
+                )
+            }
+        })
+    }
+
+    fn declared(
+        &mut self,
+        name: &str,
+        first: &[&str],
+        parameters: &[Id],
+        result: Id,
+    ) -> Result<String> {
+        let own = self.signature(parameters, result)?;
+        let types: Vec<&str> = first
+            .iter()
+            .copied()
+            .chain(own.parameters.iter().map(String::as_str))
+            .collect();
+        let (result, types) = (own.result, types.join(", "));
+        Ok(format!(
+            "declare hidden fastcc {result} @{name}({types}) #0\n"
+        ))
+    }
+}
+
+/// Makes an object of each module, this many at a time, in this folder. LLVM's programs have to be the pinned ones, and each may
+/// take no longer than the limit.
+pub fn objects(
+    modules: &[Module],
+    folder: &Path,
+    level: u32,
+    options: &Options,
+    jobs: NonZeroUsize,
+    limit: Duration,
+) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(folder).map_err(|it| format!("{}: {it}", folder.display()))?;
+    let passes = tools::pipeline(level, options);
+    let object = |index: usize| -> Result<PathBuf> {
+        let mut input = save(folder.join(format!("unit{index}.ll")), &modules[index].text)?;
+        let output = input.with_extension("o");
+        if !passes.is_empty() {
+            let better = input.with_extension("bc");
+            run_within(&mut tools::passes(&passes, &input, &better), limit)?;
+            input = better;
+        }
+        run_within(&mut tools::llc(&input, level, &output), limit)?;
+        Ok(output)
+    };
+    let (next, has_failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let done = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.get().min(modules.len()) {
+            scope.spawn(|| {
+                while !has_failed.load(Ordering::Relaxed) {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= modules.len() {
+                        return;
+                    }
+                    let made = object(index);
+                    has_failed.fetch_or(made.is_err(), Ordering::Relaxed);
+                    let mut done = done.lock().unwrap_or_else(|it| it.into_inner());
+                    done.insert(index, made);
+                }
+            });
+        }
+    });
+    let done = done.into_inner().unwrap_or_else(|it| it.into_inner());
+    done.into_values().collect()
+}
