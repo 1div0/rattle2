@@ -139,8 +139,7 @@ long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_
       error = EISDIR;
     }
   }
-  errno = error;
-  return result(-1);
+  return -linux_errno(error);
 }
 
 long mir2llvm_sys_renameat2(unsigned old_dir, const char *old_path, unsigned new_dir, const char *new_path,
@@ -194,8 +193,11 @@ static long read_directory(int fd, unsigned char *buffer, unsigned size) {
     // Linux linux_dirent64 has a 19-byte header and pads the whole record to 8 bytes.
     uint16_t length = (19 + entry->d_namlen + 1 + 7) & ~7;
     if (length > size - used) return used ? (long)used : -EINVAL;
-    long next = telldir(s->dir);
-    if (next == -1) return used ? (long)used : result(-1);
+    // Darwin can return cookie zero *after* an entry. Reserve offset zero for rewind.
+    long cookie = telldir(s->dir);
+    if (cookie == -1) return used ? (long)used : result(-1);
+    if (cookie == LONG_MAX) return used ? (long)used : -linux_errno(EOVERFLOW);
+    long next = cookie + 1;
     unsigned char *record = buffer + used;
     memcpy(record, &entry->d_ino, 8);
     memcpy(record + 8, &next, 8);
@@ -239,7 +241,7 @@ long mir2llvm_sys_lseek(unsigned fd, size_t offset, unsigned origin) {
     position = result(lseek(fd, (off_t)offset, host_origin));
   } else if (origin == SEEK_SET && offset <= LONG_MAX) {
     if (!offset) rewinddir(s->dir);
-    else seekdir(s->dir, offset);
+    else seekdir(s->dir, offset - 1);
     s->pending = NULL;
     position = offset;
   } else {
@@ -253,38 +255,45 @@ long mir2llvm_sys_fdatasync(unsigned fd) { return result(fsync(fd)); }
 long mir2llvm_sys_fsync(unsigned fd) { return result(fsync(fd)); }
 long mir2llvm_sys_ftruncate(unsigned fd, size_t size) { return result(ftruncate(fd, size)); }
 long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t) { return result(mkdir(path, mode)); }
+
+// Linux x86-64 MAX_RW_COUNT is INT_MAX rounded down to a 4 KiB page.
+// Darwin rejects a larger-than-INT_MAX request instead of making a short transfer.
+static const size_t max_rw = 0x7ffff000;
+static size_t io_size(size_t size) { return size < max_rw ? size : max_rw; }
+
 long mir2llvm_sys_pread64(unsigned fd, void *buffer, size_t size, size_t offset) {
-  if (size > 0x7ffff000u) size = 0x7ffff000u;
-  return result(pread(fd, buffer, size, offset));
+  return result(pread(fd, buffer, io_size(size), offset));
 }
 long mir2llvm_sys_pwrite64(unsigned fd, const void *buffer, size_t size, size_t offset) {
-  if (size > 0x7ffff000u) size = 0x7ffff000u;
-  return result(pwrite(fd, buffer, size, offset));
+  return result(pwrite(fd, buffer, io_size(size), offset));
 }
 long mir2llvm_sys_read(unsigned fd, void *buffer, size_t size) {
-  if (size > 0x7ffff000u) size = 0x7ffff000u;
-  return result(read(fd, buffer, size));
+  return result(read(fd, buffer, io_size(size)));
 }
 long mir2llvm_sys_write(unsigned fd, const void *buffer, size_t size) {
-  if (size > 0x7ffff000u) size = 0x7ffff000u;
-  return result(write(fd, buffer, size));
+  return result(write(fd, buffer, io_size(size)));
 }
 
+// Always issue one call. A second read could block on an open pipe and a second
+// write could interleave with another writer. For oversized requests transfer a
+// prefix of whole vectors, or part of the first nonempty vector if even it exceeds the limit.
 static long vector_io(bool writing, unsigned fd, const struct iovec *vectors, size_t count) {
   if (count > IOV_MAX) return -EINVAL;
-  size_t total = 0;
-  for (size_t index = 0; index < count && total < 0x7ffff000u; ++index) {
-    size_t size = vectors[index].iov_len;
-    size_t limit = 0x7ffff000u - total;
-    if (size > limit) size = limit;
-    if (!size) continue;
-    long result_count = writing ? mir2llvm_sys_write(fd, vectors[index].iov_base, size)
-                                : mir2llvm_sys_read(fd, vectors[index].iov_base, size);
-    if (result_count < 0) return total ? (long)total : result_count;
-    total += (size_t)result_count;
-    if ((size_t)result_count != size) break;
+  // Darwin disallows zero vectors. Linux still checks the descriptor.
+  if (!count) return fcntl(fd, F_GETFD) == -1 ? result(-1) : 0;
+  size_t left = max_rw;
+  for (size_t index = 0; index < count; ++index) {
+    if (vectors[index].iov_len > left) {
+      if (left == max_rw) {
+        void *buffer = vectors[index].iov_base;
+        return writing ? mir2llvm_sys_write(fd, buffer, left) : mir2llvm_sys_read(fd, buffer, left);
+      }
+      count = index;
+      break;
+    }
+    left -= vectors[index].iov_len;
   }
-  return (long)total;
+  return result(writing ? writev(fd, vectors, count) : readv(fd, vectors, count));
 }
 long mir2llvm_sys_readv(unsigned fd, void *buffers, size_t count) {
   return vector_io(false, fd, buffers, count);
@@ -292,7 +301,7 @@ long mir2llvm_sys_readv(unsigned fd, void *buffers, size_t count) {
 long mir2llvm_sys_writev(unsigned fd, const void *buffers, size_t count) {
   return vector_io(true, fd, buffers, count);
 }
-long mir2llvm_sys_report(const void *message, size_t size) { return result(write(STDERR_FILENO, message, size)); }
+long mir2llvm_sys_report(const void *message, size_t size) { return mir2llvm_sys_write(STDERR_FILENO, message, size); }
 
 long mir2llvm_sys_clock_gettime(unsigned clock, void *time) {
   clockid_t host;
@@ -586,9 +595,8 @@ static void *run(void *opaque) {
 
 static bool set_stack(pthread_attr_t *attr, size_t bytes) {
 #ifdef __APPLE__
-  // macOS's default secondary-thread stack is only 512 KiB. Hosted Rattle
-  // workers use recursive compiler code, so make the implicit stack as safe as
-  // an explicitly requested worker stack.
+  // Use the macOS main thread's 8 MiB stack budget for recursive compiler work.
+  // Apple's Threading Programming Guide lists only 512 KiB for secondary threads.
   if (!bytes) bytes = 8 * 1024 * 1024;
 #else
   if (!bytes) return true;

@@ -41,7 +41,7 @@ void mir2llvm_run(void *entry, void *argument) {
 #endif
   } else {
 #ifdef __APPLE__
-    assert(stack >= (8u * 1024 * 1024 + (size_t)page - 1) / (size_t)page * (size_t)page);
+    assert(stack >= 8 * 1024 * 1024);
 #endif
   }
 }
@@ -123,6 +123,35 @@ static void io_checks(void) {
   struct iovec input[] = {{.iov_base = bytes, .iov_len = 4}, {.iov_base = bytes + 4, .iov_len = 4}};
   memset(bytes, 0, sizeof bytes);
   assert(mir2llvm_sys_readv(fd, input, 2) == 8 && !memcmp(bytes, "aXYdefgh", 8));
+  int pipe_fds[2];
+  assert(!pipe(pipe_fds));
+  assert(write(pipe_fds[1], "pipe", 4) == 4);
+  char pipe_first[4] = {0}, pipe_second[4] = {0};
+  struct iovec pipe_input[] = {{.iov_base = pipe_first, .iov_len = 4},
+                               {.iov_base = pipe_second, .iov_len = 4}};
+  assert(mir2llvm_sys_readv(pipe_fds[0], pipe_input, 2) == 4);
+  assert(!memcmp(pipe_first, "pipe", 4) && pipe_second[0] == 0);
+  assert(!mir2llvm_sys_close(pipe_fds[0]) && !mir2llvm_sys_close(pipe_fds[1]));
+#ifdef __APPLE__
+  assert(mir2llvm_sys_lseek(fd, 0, 3) == 0);
+  assert(mir2llvm_sys_lseek(fd, 0, 4) == 8);
+  assert(mir2llvm_sys_readv(fd, NULL, 0) == 0);
+  assert(mir2llvm_sys_writev(-1, NULL, 0) == -EBADF);
+  assert(mir2llvm_sys_readv(fd, NULL, IOV_MAX + 1) == -EINVAL);
+  // Exercise Darwin's transfer limit with a virtual mapping and an eight-byte file.
+  size_t size = (size_t)INT_MAX + 1;
+  char *large = mir2llvm_map_pages(size);
+  assert(large);
+  assert(mir2llvm_sys_pread64(fd, large, size, 0) == 8 && !memcmp(large, "aXYdefgh", 8));
+  struct iovec wide[] = {{.iov_base = bytes, .iov_len = 0}, {.iov_base = large, .iov_len = size}};
+  assert(!mir2llvm_sys_lseek(fd, 0, SEEK_SET));
+  assert(mir2llvm_sys_readv(fd, wide, 2) == 8);
+  assert(!mir2llvm_sys_lseek(fd, 0, SEEK_SET));
+  wide[0].iov_len = 4;
+  memset(bytes, 0, sizeof bytes);
+  assert(mir2llvm_sys_readv(fd, wide, 2) == 4 && !memcmp(bytes, "aXYd", 4));
+  mir2llvm_unmap_pages(large, size);
+#endif
   assert(mir2llvm_sys_ftruncate(fd, 5) == 0);
   assert(!mir2llvm_sys_close(fd));
   assert(!mir2llvm_sys_unlinkat(CWD, "io", 0, 3));
@@ -130,6 +159,7 @@ static void io_checks(void) {
 
 static void directory_checks(void) {
   assert(!mir2llvm_sys_mkdir("many", 0700, 5));
+  assert(mir2llvm_sys_unlinkat(CWD, "many", 0, 5) == -21);
   int dir = (int)mir2llvm_sys_openat(CWD, "many", 0200000, 0, 5);
   assert(dir >= 0);
   char name[8];
@@ -141,6 +171,14 @@ static void directory_checks(void) {
   // A 24-byte record fits once. The trailing byte forces a lookahead on the next record.
   unsigned char bytes[27] = {0}, *record = bytes + 1;
   assert(mir2llvm_sys_getdents64(dir, record, 1) == -EINVAL);
+  assert(mir2llvm_sys_getdents64(dir, record, 25) == 24);
+  long resume = word(record + 8);
+  assert(resume != 0 && mir2llvm_sys_getdents64(dir, record, 25) == 24);
+  char second[5];
+  memcpy(second, record + 19, sizeof second);
+  assert(mir2llvm_sys_lseek(dir, resume, SEEK_SET) == resume);
+  assert(mir2llvm_sys_getdents64(dir, record, 25) == 24 && !strcmp((char *)record + 19, second));
+  assert(!mir2llvm_sys_lseek(dir, 0, SEEK_SET));
   bool seen[128] = {false};
   unsigned entries = 0;
   for (;;) {
