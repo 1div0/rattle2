@@ -60,17 +60,21 @@ pub(super) fn panic_matches(errors: &[u8], wanted: &str) -> bool {
         .enumerate()
         .filter(|(_, s)| *s == b"panicked")
     {
-        let tail = &errors[i..];
+        let Some(tail) = errors.get(i..) else {
+            continue;
+        };
         let message = tail.strip_prefix(b"panicked: ").or_else(|| {
             let location = tail.strip_prefix(b"panicked at ")?;
             let end = location.iter().position(|b| *b == b'\n')?;
-            location[..end]
+            location
+                .get(..end)?
                 .ends_with(b":")
-                .then(|| &location[end.saturating_add(1)..])
+                .then(|| location.get(end.saturating_add(1)..))
+                .flatten()
         });
         if let Some(message) = message {
             first.get_or_insert(message);
-            if i == 0 || errors[i.saturating_sub(1)] == b'\n' {
+            if i == 0 || errors.get(i.saturating_sub(1)) == Some(&b'\n') {
                 last_line = Some(message);
             }
         }
