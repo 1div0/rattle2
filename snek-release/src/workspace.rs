@@ -1,4 +1,4 @@
-//! The workspace as `cargo metadata` reports it, and its optional `[workspace.metadata.release]`.
+//! The workspace as `cargo metadata` reports it, and its optional `snek.toml [release]`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -380,7 +380,11 @@ impl Workspace {
                 == Some(true);
         }
         let root = canonicalize(root)?;
-        let path = root.join("snek.toml");
+        let path = root
+            .ancestors()
+            .map(|folder| folder.join("snek.toml"))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| root.join("snek.toml"));
         let config = if path.is_file() {
             let table: toml::Table = std::fs::read_to_string(&path)
                 .with_context(|| format!("reading {}", path.display()))?
@@ -408,7 +412,7 @@ impl Workspace {
     ) -> Result<Self> {
         if meta.as_ref().and_then(|m| m.get("release")).is_some() {
             bail!(
-                "[workspace.metadata.release] in Cargo.toml is refused. Put release configuration in the root snek.toml [release]"
+                "snek.toml [release] in Cargo.toml is refused. Put release configuration in the root snek.toml [release]"
             );
         }
         let workspace = Workspace {
@@ -465,20 +469,20 @@ impl Workspace {
                 if let Some(other) = seen.insert(member, group) {
                     ensure!(
                         other != group,
-                        "[workspace.metadata.release] group {group} lists {member} twice"
+                        "snek.toml [release] group {group} lists {member} twice"
                     );
                     bail!(
-                        "[workspace.metadata.release] {member} is in both group {other} and group {group}"
+                        "snek.toml [release] {member} is in both group {other} and group {group}"
                     );
                 }
                 let Some(krate) = self.get(member) else {
                     bail!(
-                        "[workspace.metadata.release] group {group} names {member}, which is not a workspace member"
+                        "snek.toml [release] group {group} names {member}, which is not a workspace member"
                     );
                 };
                 ensure!(
                     krate.publish,
-                    "[workspace.metadata.release] group {group} names {member}, which is not published"
+                    "snek.toml [release] group {group} names {member}, which is not published"
                 );
                 lines.insert((krate.version.major, krate.version.minor));
             }
@@ -488,7 +492,7 @@ impl Workspace {
                     .map(|m| format!("{m} {}", self.get(m).unwrap().version))
                     .collect();
                 bail!(
-                    "[workspace.metadata.release] group {group} must share one MAJOR.MINOR, but has {}",
+                    "snek.toml [release] group {group} must share one MAJOR.MINOR, but has {}",
                     versions.join(", ")
                 );
             }
@@ -501,26 +505,26 @@ impl Workspace {
             let Some(krate) = self.get(name) else {
                 ensure!(
                     group.is_some(),
-                    "[workspace.metadata.release] policy names {name}, which is neither a group nor a workspace member"
+                    "snek.toml [release] policy names {name}, which is neither a group nor a workspace member"
                 );
                 continue;
             };
             if let Some(members) = group {
                 ensure!(
                     members.contains(name),
-                    "[workspace.metadata.release] policy names {name}, both a group and a crate outside it"
+                    "snek.toml [release] policy names {name}, both a group and a crate outside it"
                 );
             }
             ensure!(
                 krate.publish,
-                "[workspace.metadata.release] policy names {name}, which is not published"
+                "snek.toml [release] policy names {name}, which is not published"
             );
             if let Some(group) = self.group_of(name)
                 && let Some(theirs) = config.policy.get(group)
             {
                 ensure!(
                     theirs == ceiling,
-                    "[workspace.metadata.release] policy gives {name} {ceiling} but its group {group} {theirs}"
+                    "snek.toml [release] policy gives {name} {ceiling} but its group {group} {theirs}"
                 );
             }
         }
@@ -729,9 +733,7 @@ mod tests {
             refused(serde_json::json!({"post-bump": []})).contains("post-bump must name a program")
         );
         assert!(refused(serde_json::json!({"check": "just api-diff"})).contains("invalid type"));
-        assert!(
-            refused(serde_json::json!(["groups"])).contains("invalid type")
-        );
+        assert!(refused(serde_json::json!(["groups"])).contains("invalid type"));
         assert!(
             refused(serde_json::json!({"policy": {"nope": "fix"}})).contains("neither a group nor")
         );

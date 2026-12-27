@@ -100,7 +100,7 @@ fn apply_plan(
     update_lock(workspace, &bumps)?;
     if edited && let Some(hook) = &workspace.config.post_bump {
         run(command(workspace, &hook[0])?.args(&hook[1..]))
-            .context("[workspace.metadata.release] post-bump failed")?;
+            .context("snek.toml [release] post-bump failed")?;
     }
     package(workspace, index, &bumps, &release, published)?;
     Ok(true)

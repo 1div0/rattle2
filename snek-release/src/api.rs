@@ -91,10 +91,11 @@ pub fn check(
         target: workspace.target_dir.clone(),
         locked: true,
     };
+    let baseline_target = tempfile::tempdir().context("creating a baseline rustdoc target")?;
     let base_side = rustdoc::Side {
         root: &workspace.root,
         manifest: baselines.root().join("Cargo.toml"),
-        target: cache.join("baseline-target"),
+        target: baseline_target.path().to_path_buf(),
         locked: false,
     };
 

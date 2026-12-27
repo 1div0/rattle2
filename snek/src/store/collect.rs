@@ -16,6 +16,18 @@ use std::time::{Duration, SystemTime};
 /// The end of the names that an older snek gave the MIR, which this one has no use for.
 const OLD_MIR: &str = ".mir";
 
+fn tree_size(path: &Path) -> Result<u64> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() {
+        return Ok(meta.len());
+    }
+    let mut size: u64 = 0;
+    for entry in fs::read_dir(path)? {
+        size = size.saturating_add(tree_size(&entry?.path())?);
+    }
+    Ok(size)
+}
+
 #[cfg(test)]
 mod test;
 
@@ -91,9 +103,10 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             for entry in fs::read_dir(&folder)? {
                 let entry = entry?;
                 let meta = entry.metadata()?;
+                let size = tree_size(&entry.path())?;
                 if is_old(meta.modified()?, limits, now) || limits.size == 0 {
                     copies = copies.saturating_add(1);
-                    freed = freed.saturating_add(meta.len());
+                    freed = freed.saturating_add(size);
                     if !is_dry {
                         if meta.is_dir() {
                             fs::remove_dir_all(entry.path())?;
@@ -102,7 +115,7 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
                         }
                     }
                 } else {
-                    kept = kept.saturating_add(meta.len());
+                    kept = kept.saturating_add(size);
                 }
             }
         }
@@ -197,6 +210,7 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         }
     }
     // Release planning keeps rustdoc JSON and downloaded crate archives outside the step store.
+    let mut release_files = Vec::new();
     for folder in [
         root.join("release/rustdoc"),
         root.join("release/crates"),
@@ -208,14 +222,23 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             let meta = entry.metadata()?;
-            if is_old(meta.modified()?, limits, now) {
-                discard(&meta);
-                if !is_dry {
-                    if meta.is_dir() {
-                        fs::remove_dir_all(entry.path())?;
-                    } else {
-                        fs::remove_file(entry.path())?;
-                    }
+            release_files.push((entry.path(), meta.modified()?, tree_size(&entry.path())?));
+        }
+    }
+    release_files.sort_by_key(|(_, at, _)| *at);
+    let mut release_left: u64 = release_files.iter().map(|(_, _, size)| *size).sum();
+    let mut release_count = 0_usize;
+    let mut release_freed = 0_u64;
+    for (path, at, size) in release_files {
+        if is_old(at, limits, now) || release_left > limits.size {
+            release_left = release_left.saturating_sub(size);
+            release_count = release_count.saturating_add(1);
+            release_freed = release_freed.saturating_add(size);
+            if !is_dry {
+                if path.is_dir() {
+                    fs::remove_dir_all(path)?;
+                } else {
+                    fs::remove_file(path)?;
                 }
             }
         }
@@ -236,6 +259,10 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             }
         }
     }
+    drop(discard);
+    collected.copies = collected.copies.saturating_add(release_count);
+    collected.freed = collected.freed.saturating_add(release_freed);
+    collected.left = collected.left.saturating_add(release_left);
     if is_dry {
         return Ok(collected);
     }
