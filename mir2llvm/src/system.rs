@@ -154,6 +154,29 @@ pub fn linker(options: &Options) -> Command {
     }
 }
 
+/// Writes what stands in for a DLL to this folder, and gives the file for the linker. Each line of `names` is one that it has, with
+/// ` DATA` after a variable's.
+pub fn import_library(
+    target: Target,
+    file: &str,
+    names: &str,
+    work: &Path,
+    limit: Duration,
+) -> Result<PathBuf> {
+    let text = format!("LIBRARY \"{file}\"\nEXPORTS\n{names}\n");
+    let list = save(work.join(file).with_extension("def"), &text)?;
+    let output = work.join(file).with_extension("lib");
+    let machine = if target.is_arm() {
+        "arm64"
+    } else {
+        "i386:x86-64"
+    };
+    let mut tool = Command::new("llvm-dlltool");
+    tool.args(["-m", machine, "-d"]).arg(&list);
+    run_within(tool.arg("-l").arg(&output), limit)?;
+    Ok(output)
+}
+
 /// Writes what stands in for the libraries of a system to this folder, and gives the files for its linker.
 pub fn stand_ins(
     target: Target,
@@ -180,18 +203,7 @@ pub fn stand_ins(
                 save(work.join(stem).with_extension("tbd"), &text)?
             }
             _ if target.is_windows() => {
-                let text = format!("LIBRARY \"{file}\"\nEXPORTS\n{}\n", names.join("\n"));
-                let list = save(work.join(stem).with_extension("def"), &text)?;
-                let output = work.join(stem).with_extension("lib");
-                let machine = if target.is_arm() {
-                    "arm64"
-                } else {
-                    "i386:x86-64"
-                };
-                let mut tool = Command::new("llvm-dlltool");
-                tool.args(["-m", machine, "-d"]).arg(&list);
-                run_within(tool.arg("-l").arg(&output), limit)?;
-                output
+                import_library(target, file, &names.join("\n"), work, limit)?
             }
             _ => {
                 let all = names

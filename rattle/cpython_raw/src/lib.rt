@@ -210,6 +210,10 @@ unsafe extern "Rattle" {
     #[never_panics]
     pub safe fn mir2llvm_py_type(object: &Object) -> &Object;
 
+    /// `PyType_GetFlags`, whose `unsigned long` has 32 bits on Windows and 64 elsewhere, so `mir2llvm` widens it.
+    #[never_panics]
+    pub safe fn mir2llvm_py_type_flags(class: &Object) -> u64;
+
     /// Whether this is the interpreter that the process began with.
     #[never_panics]
     pub safe fn mir2llvm_py_is_main(python: Python<'_>) -> bool;
@@ -313,9 +317,6 @@ unsafe extern "Rattle" {
 
     #[never_panics]
     pub safe fn PyErr_Occurred(python: Python<'_>) -> Option<&Object>;
-
-    #[never_panics]
-    pub safe fn PyType_GetFlags(class: &Object) -> u64;
 
     #[never_panics]
     pub safe fn PyType_GetName(python: Python<'_>, class: &Object) -> Result<Owned, Raised>;
