@@ -4,6 +4,7 @@
 //! message didn't fit or can't be written, and then nothing was.
 
 use crate::wire::VERSION;
+use moq_ietf::error::retry_of;
 use moq_ietf::message::encode;
 use moq_ietf::object::END_OF_GROUP;
 use moq_ietf::{
@@ -19,6 +20,11 @@ use session_tracks::group_out::Framing;
 /// The room that any answer fits in: a number, a length, and at most 4 numbers of 9 bytes with what names them, or 2 and a
 /// reason of ours.
 pub const ANSWER_MAX: usize = 128;
+
+/// A REQUEST_ERROR with this code.
+pub fn refusal(error_code: u64) -> RequestError<'static> {
+    RequestError { error_code, reason_phrase: "", retry_interval: retry_of(error_code) }
+}
 
 /// Writes a message with its number. False if it can't be, and then nothing was.
 pub fn say<'a, M: Message<'a>>(pen: &mut Pen, msg: &M) -> bool
@@ -288,7 +294,7 @@ impl Response {
     pub fn reject(self, error_code: u64) -> Pipe {
         let mut it = self;
         if it.is_silent() && it.pipe().is_open() {
-            it.refuse(&RequestError { error_code, reason_phrase: "", retry_interval: 0 });
+            it.refuse(&refusal(error_code));
         }
         it.into_pipe()
     }

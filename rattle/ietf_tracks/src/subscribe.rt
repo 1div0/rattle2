@@ -172,6 +172,14 @@ impl Subscription {
         false
     }
 
+    /// What the publisher calls the track, also while it is still paused.
+    pub fn called(&self) -> Option<u64> {
+        match self.resume {
+            Resume::Owed(alias) | Resume::Asked(alias) => Some(alias),
+            Resume::No => self.alias,
+        }
+    }
+
     /// Whether a changed wish is waiting for a REQUEST_UPDATE.
     pub fn needs_update(&self) -> bool {
         let is_new = match self.resume {

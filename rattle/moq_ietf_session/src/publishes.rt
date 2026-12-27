@@ -1,7 +1,7 @@
 //! SUBSCRIBE_TRACKS and PUBLISH, in both directions.
 
-use crate::hear::{Heard, after, malformed, unsupported, wrong};
-use crate::names::{kept, read_id, unknown};
+use crate::hear::{DUPLICATE_TRACK_ALIAS, Heard, after, malformed, unsupported, wrong};
+use crate::names::{kept, read_id, refused, unknown};
 use crate::session::Session;
 use crate::stream::{News, Role};
 use ietf_namespaces::listing::{Broken, Heard as Said, UNEXPECTED_MESSAGE};
@@ -14,7 +14,7 @@ use ietf_tracks::subscribe::Wish;
 use ietf_tracks::wire::VERSION;
 use moq_coding::coding::{DecodeError, Decoder};
 use moq_coding::{Path, SessionError, StreamError};
-use moq_ietf::error::{DUPLICATE_SUBSCRIPTION, EXCESSIVE_LOAD, Kind as Asks};
+use moq_ietf::error::{INVALID_FILTER, Kind as Asks};
 use moq_ietf::message::decode;
 use moq_ietf::namespace::is_reserved;
 use moq_ietf::{Message, Publish, PublishDone, RequestId, SubscribeTracks, SubscribeUpdate};
@@ -36,6 +36,7 @@ impl Session {
             forward: false,
             group_order: None,
             properties_wanted: true,
+            is_filtered: false,
             authorization_token: None,
         };
         let asks = kept(Asking::new(&msg))?;
@@ -58,19 +59,16 @@ impl Session {
         }
         let Some(request) = self.peer_requests.get(&id.serial()).copied() else { return false };
         let Some(stream) = self.streams.get_mut(id) else { return false };
-        let (role, seat, is_taken) = match stream.role.take() {
+        let (role, is_taken) = match stream.role.take() {
             Role::Offered(it) => match it.take(request, track, wish) {
-                (Ok(it), seat) => (Role::Subscription(it), Some(seat), true),
-                (Err(pipe), seat) => (Role::Over(Some(pipe)), Some(seat), false),
+                Ok(it) => (Role::Subscription(it), true),
+                Err(pipe) => (Role::Over(Some(pipe)), false),
             },
-            role => (role, None, false),
+            role => (role, false),
         };
         stream.role.put(role);
-        if let Some(seat) = seat {
-            stream.news = None;
-            self.desk.leave(seat);
-        }
         if is_taken {
+            stream.news = None;
             self.subscriptions.insert(request, id);
         }
         self.streams.touch(id);
@@ -103,6 +101,10 @@ impl Session {
         self.claim_peer(request, id)?;
         if is_reserved(&msg.prefix, VERSION) {
             return self.turn_down(id, unknown(Asks::Subscribe));
+        }
+        if msg.is_filtered {
+            // It would get what it excluded.
+            return self.turn_down(id, INVALID_FILTER);
         }
         let Some(says) = self.agree(id, start.saturating_add(count)) else { return Ok(Heard::Enough) };
         self.turn_into(engine, id, Role::Lister(Lister::new(says, msg.prefix, request, !msg.forward)));
@@ -182,7 +184,7 @@ impl Session {
 
     // ---- What the peer offers
 
-    pub(crate) fn hear_publish(&mut self, id: Id, start: usize) -> Result<Heard, SessionError> {
+    pub(crate) fn hear_publish(&mut self, engine: &mut Engine, id: Id, start: usize) -> Result<Heard, SessionError> {
         let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
         let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
         let read: Result<Publish<'_>, DecodeError> = decode(&mut r, VERSION);
@@ -191,67 +193,48 @@ impl Session {
             Ok(it) => it,
             Err(error) => return wrong(error),
         };
-        let request = msg.request_id.0;
-        let code = match refusal(&msg) {
-            Some(code) => Some(code),
-            None if !self.is_wanted(&msg.track_namespace) => Some(uninterested()),
-            None if self.is_there(&msg.track_namespace, msg.track_name) => Some(DUPLICATE_SUBSCRIPTION),
-            None => None,
-        };
         let (broadcast, name, alias) = (msg.track_namespace.clone(), String::from(msg.track_name), msg.track_alias);
+        let (request, code) = (msg.request_id.0, refusal(&msg));
         self.claim_peer(request, id)?;
+        if is_reserved(&broadcast, VERSION) {
+            return self.turn_down(id, unknown(Asks::Publish));
+        }
+        if let Some(other) = self.holder(alias, id) {
+            // Two requests may be about one track, but we have that one already.
+            return if self.is_of(other, &broadcast, &name) { self.turn_down(id, uninterested()) } else { Err(DUPLICATE_TRACK_ALIAS) };
+        }
+        let Some(listing) = self.covers(&broadcast) else { return self.turn_down(id, uninterested()) };
         if let Some(code) = code {
+            // Nothing else says that the list lacks this one.
+            self.cut(listing, StreamError::NotSupported);
+            self.finish_request(engine, listing, refused(code));
             return self.turn_down(id, code);
         }
-        let Some(seat) = self.desk.sit() else { return self.turn_down(id, EXCESSIVE_LOAD) };
-        let Some(stream) = self.streams.get_mut(id) else {
-            self.desk.leave(seat);
-            return Ok(Heard::Enough);
-        };
+        let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
         stream.inbox.skip(start.saturating_add(count));
         match stream.role.take() {
             Role::Asked(response) => {
-                stream.role.put(Role::Offered(Offered::new(response, broadcast, name, alias, seat)));
+                stream.role.put(Role::Offered(Offered::new(response, broadcast, name, alias)));
                 stream.news = Some(News::Offered);
             }
-            role => {
-                stream.role.put(role);
-                self.desk.leave(seat);
-            }
+            role => stream.role.put(role),
         }
         self.streams.touch(id);
         Ok(Heard::More)
     }
 
-    /// Whether we asked for the tracks of this namespace.
-    fn is_wanted(&self, namespace: &Path) -> bool {
+    /// The request by which we asked for the tracks of this namespace.
+    fn covers(&self, namespace: &Path) -> Option<Id> {
         'streams: for slot in 0..self.streams.slots() {
             let Some(id) = self.streams.at(slot) else { continue };
             let Some(stream) = self.streams.get(id) else { continue };
             if let Role::TrackListing(it) = &stream.role {
                 if namespace.has_prefix(it.prefix()) {
-                    return true;
+                    return Some(id);
                 }
             }
         }
-        false
-    }
-
-    /// Whether we have this track already, or were offered it.
-    fn is_there(&self, namespace: &Path, name: &str) -> bool {
-        'streams: for slot in 0..self.streams.slots() {
-            let Some(id) = self.streams.at(slot) else { continue };
-            let Some(stream) = self.streams.get(id) else { continue };
-            let is_it = match &stream.role {
-                Role::Offered(it) => it.broadcast == *namespace && it.name.as_str() == name,
-                Role::Subscription(it) => it.outcome.is_none() && it.broadcast == *namespace && it.name.as_str() == name,
-                _ => false,
-            };
-            if is_it {
-                return true;
-            }
-        }
-        false
+        None
     }
 
     /// Refuses a track. The caller says that the stream is over.
@@ -259,9 +242,7 @@ impl Session {
         let Some(stream) = self.streams.get_mut(id) else { return };
         match stream.role.take() {
             Role::Offered(it) => {
-                let (pipe, seat) = it.decline();
-                stream.role.put(Role::Over(Some(pipe)));
-                self.desk.leave(seat);
+                stream.role.put(Role::Over(Some(it.decline())));
             }
             role => stream.role.put(role),
         }

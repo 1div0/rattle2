@@ -1,5 +1,7 @@
 //! Requests about namespaces, in both directions, and what all requests have in common that stay for as long as somebody likes.
 
+ghost { use Rattle.ietf_namespaces.specs as names };
+
 use crate::hear::{Heard, after, malformed, wrong};
 use crate::session::{CONTROL, Session};
 use crate::stream::{News, Role, Stream};
@@ -27,7 +29,7 @@ pub(crate) fn unknown(kind: Asks) -> u64 {
 }
 
 /// How a request ends that was refused with this code.
-fn refused(code: u64) -> Outcome {
+pub(crate) fn refused(code: u64) -> Outcome {
     Outcome::Refused(u32::try_from(code).unwrap_or(u32::MAX))
 }
 
@@ -85,7 +87,7 @@ impl Session {
     /// A namespace of the peer's that came or went since the application heard of it, and which of the two. `None` if there is
     /// no other. After that, `next` says when there is.
     pub fn announced(&mut self) -> Option<(Path, bool)>
-        ensures all { result ≡ None → self.new.claims.news ≡ [] }
+        ensures all { result ≡ None → names.IsRead self.new.claims }
     {
         let it = self.claims.next();
         if it.is_none() {

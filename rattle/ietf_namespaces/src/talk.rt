@@ -1,7 +1,7 @@
 //! What the streams of a request say that stays: one request and its answer, and then only one side speaks.
 
-use ietf_tracks::talk::say;
-use moq_ietf::{Message, RequestError, RequestOk};
+use ietf_tracks::talk::{refusal, say};
+use moq_ietf::{Message, RequestOk};
 use session_parts::pipe::{OUT_MAX, Pen, Pipe};
 
 /// The room that any message fits in which follows an answer: 4096 bytes of a namespace and a track's name, a length of at most
@@ -94,7 +94,7 @@ impl Answering {
         let mut pen = pen;
         if pen.pipe().is_open() {
             // Without room, the end alone says it.
-            let _ = say(&mut pen, &RequestError { error_code, reason_phrase: "", retry_interval: 0 });
+            let _ = say(&mut pen, &refusal(error_code));
             pen.finish();
         }
         pen.into_pipe()

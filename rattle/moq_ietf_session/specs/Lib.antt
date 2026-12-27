@@ -1,5 +1,6 @@
 pub from Rattle.core.specs.Unsafe.Slot use IsFull
 from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.ietf_namespaces.specs use IsRead
 from Rattle.moq_ietf_session.types use session-Session, session-Next, Do, Done, Close, Idle
 from Rattle.std.specs.btree use entries
 from RattleGenerated.Prelude use None, length, ◌≡◌, ◌≢◌
@@ -15,7 +16,7 @@ count it = length (entries it.subscriptions)
 
 -- The application knows each namespace that the peer publishes, or was told that it doesn't.
 abbrev pub IsTold : session-Session → Type 0
-IsTold it = it.is_closed ≡ false → it.is_hinted ≡ false → it.claims.news ≡ []
+IsTold it = it.is_closed ≡ false → it.is_hinted ≡ false → IsRead it.claims
 
 -- A step of a session that is over. It ends a subscription, of which there is one less then, or the connection, and has
 -- nothing to do only after that. So the connection ends after as many calls as there are subscriptions, and one.

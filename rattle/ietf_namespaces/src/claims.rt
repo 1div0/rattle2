@@ -12,11 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Claims {
     /// The application knows that these are active.
     known: BTreeMap<Path, u64>,
-    /// It doesn't know of these, or, where nothing claims it any more, of the end.
+    /// These are too, but it doesn't know yet.
     news: BTreeMap<Path, u64>,
+    /// These ended, and it doesn't know yet. They don't count as the peer's, which can't tell what the application read.
+    ended: BTreeMap<Path, ()>,
     ghost few: { length known + length news ≤ types.names-NAMES_MAX },
+    ghost told: { length known + length ended ≤ types.names-NAMES_MAX },
     ghost once: { (path : _) → specs.has_at known path ≡ true → specs.has_at news path ≡ false },
-    ghost active: { (path : _) → specs.at known path ≢ Some 0 },
+    ghost over: { (path : _) → specs.has_at ended path ≡ true → specs.is_active known news path ≡ false },
 }
 
 /// The claims of one stream, to each namespace once. They are linear, so whoever ends the stream has to release them.
@@ -54,74 +57,98 @@ pub enum Claimed {
 
 impl Claims {
     pub fn new() -> Claims
-        ensures { (result.known ≡ []) × (result.news ≡ []) }
+        ensures { (result.known ≡ []) × (result.news ≡ []) × (result.ended ≡ []) }
     {
-        Claims { known: BTreeMap::new(), news: BTreeMap::new() }
+        Claims { known: BTreeMap::new(), news: BTreeMap::new(), ended: BTreeMap::new() }
     }
 
     /// Forgets a namespace, and gives what it was.
     fn take(&mut self, path: &Path) -> Taken
-        ensures was { specs.Was self.old self.new path.now result }
-        ensures free { (specs.has_at self.new.known path.now ≡ false) × (specs.has_at self.new.news path.now ≡ false) }
-        ensures room { result ≢ types.Neither → length self.new.known + length self.new.news < types.names-NAMES_MAX }
+        ensures free { specs.IsFree self.new path.now }
+        ensures active { specs.was_active result ≡ specs.is_active self.old.known self.old.news path.now }
+        ensures room {
+            specs.was_active result ≡ true → length self.new.known + length self.new.news < types.names-NAMES_MAX
+        }
+        ensures seat {
+            specs.was_told result ≡ true → length self.new.known + length self.new.ended < types.names-NAMES_MAX
+        }
+        ensures kept {
+            specs.was_active result ≡ false → (self.new.known ≡ self.old.known) × (self.new.news ≡ self.old.news)
+        }
     {
         if let Some(count) = self.known.remove(path) {
             return Taken::Known(count);
         }
-        match self.news.remove(path) {
-            Some(count) => Taken::News(count),
+        if let Some(count) = self.news.remove(path) {
+            return Taken::News(count);
+        }
+        match self.ended.remove(path) {
+            Some(()) => Taken::Ended,
             None => Taken::Neither,
         }
     }
 
     /// Keeps one that isn't there.
-    fn put(&mut self, path: Path, count: u64, is_known: bool)
-        requires free { (specs.has_at self.old.known path ≡ false) × (specs.has_at self.old.news path ≡ false) }
-        requires room { length self.old.known + length self.old.news < types.names-NAMES_MAX }
-        requires active { is_known ≡ true → 0 < count }
-        ensures active { specs.is_active self.new path ≡ ltb 0 count }
+    fn put(&mut self, path: Path, it: Taken)
+        requires free { specs.IsFree self.old path }
+        requires room { specs.was_active it ≡ true → length self.old.known + length self.old.news < types.names-NAMES_MAX }
+        requires seat { specs.was_told it ≡ true → length self.old.known + length self.old.ended < types.names-NAMES_MAX }
+        ensures active { specs.is_active self.new.known self.new.news path ≡ specs.was_active it }
     {
-        if is_known {
-            self.known.insert(path, count);
-        } else {
-            self.news.insert(path, count);
+        match it {
+            Taken::Known(count) => {
+                self.known.insert(path, count);
+            }
+            Taken::News(count) => {
+                self.news.insert(path, count);
+            }
+            Taken::Ended => {
+                self.ended.insert(path, ());
+            }
+            Taken::Neither => {}
         }
+    }
+
+    fn is_active(&self, path: &Path) -> bool
+        ensures { result ≡ specs.is_active self.now.known self.now.news path.now }
+    {
+        self.known.contains_key(path) || self.news.contains_key(path)
     }
 
     /// One more claim. False if there are too many namespaces.
     fn add(&mut self, path: &Path) -> bool
-        ensures active { result ≡ true → specs.is_active self.new path.now ≡ true }
+        ensures active { result ≡ true → specs.is_active self.new.known self.new.news path.now ≡ true }
         ensures full { result ≡ false → self.new ≡ self.old }
     {
-        match self.take(path) {
-            Taken::Known(count) => self.put(path.clone(), count.saturating_add(1), true),
-            // The application never hears of the end that was.
-            Taken::News(0) => self.put(path.clone(), 1, true),
-            Taken::News(count) => self.put(path.clone(), count.saturating_add(1), false),
-            Taken::Neither => {
-                if self.known.len() + self.news.len() >= NAMES_MAX {
-                    return false;
-                }
-                self.put(path.clone(), 1, false);
-            }
+        if self.known.len() + self.news.len() >= NAMES_MAX && !self.is_active(path) {
+            return false;
         }
+        let now = match self.take(path) {
+            Taken::Known(count) => Taken::Known(count.saturating_add(1)),
+            Taken::News(count) => Taken::News(count.saturating_add(1)),
+            // The application never hears of the end that was.
+            Taken::Ended => Taken::Known(1),
+            Taken::Neither => Taken::News(1),
+        };
+        self.put(path.clone(), now);
         true
     }
 
     /// One claim less.
     fn lose(&mut self, path: &Path) {
-        match self.take(path) {
-            Taken::Known(count) if count > 1 => self.put(path.clone(), count - 1, true),
-            Taken::Known(_) | Taken::News(0) => self.put(path.clone(), 0, false),
-            Taken::News(count) if count > 1 => self.put(path.clone(), count - 1, false),
+        let now = match self.take(path) {
+            Taken::Known(count) if count > 1 => Taken::Known(count - 1),
+            Taken::News(count) if count > 1 => Taken::News(count - 1),
+            Taken::Known(_) | Taken::Ended => Taken::Ended,
             // The application never hears that there was any.
-            Taken::News(_) | Taken::Neither => {}
-        }
+            Taken::News(_) | Taken::Neither => Taken::Neither,
+        };
+        self.put(path.clone(), now);
     }
 
     /// A stream says that a namespace is active.
     pub fn claim(&mut self, holds: &mut Holds, path: &Path) -> Claimed
-        ensures active { result ≡ types.New → specs.is_active self.new path.now ≡ true }
+        ensures active { result ≡ types.New → specs.is_active self.new.known self.new.news path.now ≡ true }
         ensures same { result ≢ types.New → (self.new ≡ self.old) × (holds.new ≡ holds.old) }
     {
         if holds.paths.contains(path) {
@@ -153,25 +180,32 @@ impl Claims {
     }
 
     pub fn has_news(&self) -> bool
-        ensures { result ≡ not (eqb (length self.now.news) 0) }
+        ensures { result ≡ false → specs.IsRead self.now }
     {
-        !self.news.is_empty()
+        !self.news.is_empty() || !self.ended.is_empty()
     }
 
     /// A namespace that became active or ended since the application heard of it, and which of the two. `None` if it knows all.
+    /// Those that ended come first, which leaves room for the others.
     pub fn next(&mut self) -> Option<(Path, bool)>
         ensures news {
-            (it : _) → result ≡ Some it → (specs.is_active self.old it.0 ≡ it.1) × (specs.is_told self.old it.0 ≡ not it.1)
+            (it : _) → result ≡ Some it
+                → (specs.is_active self.old.known self.old.news it.0 ≡ it.1) × (specs.is_told self.old it.0 ≡ not it.1)
         }
-        ensures empty { result ≡ None → self.new.news ≡ [] }
-        ensures all { result ≡ None → (path : _) → specs.is_told self.new path ≡ specs.is_active self.new path }
+        ensures empty { result ≡ None → specs.IsRead self.new }
+        ensures all {
+            result ≡ None → (path : _) → specs.is_told self.new path ≡ specs.is_active self.new.known self.new.news path
+        }
     {
-        let path = self.news.first_key_value()?.0.clone();
-        let Taken::News(count) = self.take(&path) else { return None };
-        if count > 0 {
-            self.put(path.clone(), count, true);
+        if let Some((path, _)) = self.ended.first_key_value() {
+            let path = path.clone();
+            self.ended.remove(&path)?;
+            return Some((path, false));
         }
-        Some((path, count > 0))
+        let path = self.news.first_key_value()?.0.clone();
+        let count = self.news.remove(&path)?;
+        self.known.insert(path.clone(), count);
+        Some((path, true))
     }
 }
 
@@ -180,5 +214,6 @@ impl Claims {
 enum Taken {
     Known(u64),
     News(u64),
+    Ended,
     Neither,
 }

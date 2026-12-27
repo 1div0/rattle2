@@ -446,7 +446,6 @@ impl Session {
                 self.streams.touch(at);
             }
             Owed::Holds(holds) => self.claims.end(holds),
-            Owed::Seat(seat) => self.desk.leave(seat),
             Owed::Both(holds, seat) => {
                 self.claims.end(holds);
                 self.desk.leave(seat);
@@ -502,6 +501,33 @@ impl Session {
         match &mut self.streams.get_mut(id)?.role {
             Role::Publication(it) => Some(it),
             _ => None,
+        }
+    }
+
+    /// The stream, but for `id`, whose track the peer calls so: one that we subscribe to, or one that it offers.
+    pub(crate) fn holder(&self, alias: u64, id: Id) -> Option<Id> {
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(at) = self.streams.at(slot) else { continue };
+            let Some(stream) = self.streams.get(at) else { continue };
+            let called = match &stream.role {
+                Role::Offered(it) => Some(it.alias),
+                Role::Subscription(it) if it.outcome.is_none() => it.called(),
+                _ => None,
+            };
+            if called == Some(alias) && at != id {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    /// Whether a stream is about this track of the peer's.
+    pub(crate) fn is_of(&self, id: Id, broadcast: &Path, name: &str) -> bool {
+        let Some(stream) = self.streams.get(id) else { return false };
+        match &stream.role {
+            Role::Offered(it) => it.broadcast == *broadcast && it.name.as_str() == name,
+            Role::Subscription(it) => it.broadcast == *broadcast && it.name.as_str() == name,
+            _ => false,
         }
     }
 

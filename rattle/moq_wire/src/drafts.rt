@@ -989,6 +989,7 @@ pub fn write_draft(draft: Draft, message: DraftMessage) -> Result<Vec<u8>, Encod
                 forward: it.forward,
                 group_order: it.group_order,
                 properties_wanted: it.properties_wanted,
+                is_filtered: false,
                 authorization_token: request_token(&it.authorization_token),
             };
             message::encode(&it, &mut w, version)?

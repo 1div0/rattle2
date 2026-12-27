@@ -6,7 +6,7 @@ from Rattle.moq_ietf_session.crate.given use
     session-impl-Session-advance-given, session-impl-Session-close-given, session-impl-Session-end-given,
     session-impl-Session-evicted-given, session-impl-Session-is_asking-given,
     session-impl-Session-is_quiet-given, names-impl-Session-tell_listeners-given,
-    publishes-impl-Session-is_there-given, publishes-impl-Session-is_wanted-given, publishes-impl-Session-tell_listers-given,
+    session-impl-Session-holder-given, publishes-impl-Session-covers-given, publishes-impl-Session-tell_listers-given,
     track_ledger-table-Table-is_parametric-goal
 from Rattle.moq_ietf_session.specs use Keeps
 from native.List use length-map
@@ -49,17 +49,17 @@ session-impl-Session-advance = record { reached = λ _. 0 ≤ 0; }
 abbrev pub session-impl-Session-is_asking {𝓁} : session-impl-Session-is_asking-given {𝓁, _}
 session-impl-Session-is_asking = record { subscriptions = λ _. 0 ≤ 0; }
 
+abbrev pub session-impl-Session-holder {𝓁} : session-impl-Session-holder-given {𝓁, _}
+session-impl-Session-holder = record { streams = λ _. 0 ≤ 0; }
+
 abbrev pub session-impl-Session-is_quiet {𝓁} : session-impl-Session-is_quiet-given {𝓁, _}
 session-impl-Session-is_quiet = record { streams = λ _. 0 ≤ 0; }
 
 abbrev pub names-impl-Session-tell_listeners {𝓁} : names-impl-Session-tell_listeners-given {𝓁, _}
 names-impl-Session-tell_listeners = record { streams = λ _. 0 ≤ 0; }
 
-abbrev pub publishes-impl-Session-is_there {𝓁} : publishes-impl-Session-is_there-given {𝓁, _}
-publishes-impl-Session-is_there = record { streams = λ _. 0 ≤ 0; }
-
-abbrev pub publishes-impl-Session-is_wanted {𝓁} : publishes-impl-Session-is_wanted-given {𝓁, _}
-publishes-impl-Session-is_wanted = record { streams = λ _. 0 ≤ 0; }
+abbrev pub publishes-impl-Session-covers {𝓁} : publishes-impl-Session-covers-given {𝓁, _}
+publishes-impl-Session-covers = record { streams = λ _. 0 ≤ 0; }
 
 abbrev pub publishes-impl-Session-tell_listers {𝓁} : publishes-impl-Session-tell_listers-given {𝓁, _}
 publishes-impl-Session-tell_listers = record { streams = λ _. 0 ≤ 0; }

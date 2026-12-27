@@ -11,16 +11,19 @@ const UNEXPECTED: &str = "0x303";
 const NOT_SUPPORTED: u8 = 0x3;
 const EXCESSIVE_LOAD: u8 = 0x9;
 const DOES_NOT_EXIST: u8 = 0x10;
-const DUPLICATE: u8 = 0x19;
 const UNINTERESTED: u8 = 0x20;
 const UNSUPPORTED_EXTENSION: u8 = 0x33;
+const INVALID_FILTER: u8 = 0x36;
 
 /// REQUEST_OK, and what a subscriber answers to a PUBLISH.
 const AGREED: [u8; 3] = [7, 1, 0];
 
-/// REQUEST_ERROR.
+/// REQUEST_ERROR. The peer may try again after a second if there was no room, and else never.
 fn refused(code: u8) -> Vec<u8> {
-    vec![5, 3, code, 0, 0]
+    match code {
+        EXCESSIVE_LOAD => vec![5, 4, code, 0x83, 0xe8, 0],
+        _ => vec![5, 3, code, 0, 0],
+    }
 }
 
 fn message(kind: u8, body: &[u8]) -> Vec<u8> {
@@ -132,7 +135,7 @@ fn namespaces_come_and_go() {
     assert_eq!(count(&pair, 1, "announced"), 2);
     assert_eq!(
         heard(&mut pair.ends[1]),
-        news(&[("a", true), ("a/b", false)])
+        news(&[("a/b", false), ("a", true)])
     );
 
     // What comes back before the peer looked wasn't gone.
@@ -264,6 +267,39 @@ fn a_peer_has_few_namespaces() {
     assert!(it.closed().is_some());
 }
 
+/// The bound is on those that are there, whatever the application read of them.
+#[test]
+fn all_namespaces_can_be_replaced() {
+    let mut pair = Pair::new(endpoint(false), endpoint(true));
+    let name = |round: u32, at: u32| format!("a/{round}/{at}");
+    pair.ends[1].subscribe_namespaces("a").unwrap();
+    for at in 0..256 {
+        assert!(pair.ends[0].announce(&name(0, at)));
+    }
+    pair.settle();
+    assert_eq!(heard(&mut pair.ends[1]).len(), 256);
+    for round in 1..4 {
+        for at in 0..256 {
+            assert!(pair.ends[0].unannounce(&name(round - 1, at)));
+            assert!(pair.ends[0].announce(&name(round, at)));
+        }
+        pair.settle();
+    }
+    let all = heard(&mut pair.ends[1]);
+    assert!(
+        all[..256]
+            .iter()
+            .all(|(it, on)| it.starts_with("a/0/") && !on)
+    );
+    assert!(
+        all[256..]
+            .iter()
+            .all(|(it, on)| it.starts_with("a/3/") && *on)
+    );
+    assert_eq!(all.len(), 512);
+    assert_eq!(count(&pair, 0, "close") + count(&pair, 1, "close"), 0);
+}
+
 /// Requests that stay leave half of the streams to others.
 #[test]
 fn a_peer_has_few_requests_that_stay() {
@@ -309,6 +345,19 @@ fn requests_about_namespaces_have_answers() {
         ),
         (publish_namespace(1, &["a"]), Err("0x4")),
         (subscribe_namespace(1, &["a"]), Err("0x4")),
+        // We apply no filter, so only a list without one gets what it asked for.
+        (
+            subscribe_tracks(0, &["a"], &[1, 0x21, 0]),
+            Ok(AGREED.to_vec()),
+        ),
+        (
+            subscribe_tracks(0, &["a"], &[1, 0x21, 2, 10, 0]),
+            Ok(refused(INVALID_FILTER)),
+        ),
+        (
+            subscribe_tracks(0, &["a"], &[1, 0x25, 1, 0]),
+            Ok(refused(INVALID_FILTER)),
+        ),
         (subscribe_tracks(1, &["a"], &[0]), Err("0x4")),
         // An update of a namespace changes nothing here, and one of a listing ends it.
         (
@@ -615,11 +664,8 @@ fn an_offer_is_checked() {
             offer(&[1, 0x11, 1, 0xc0, 0x40, 0, 1]),
             Ok(refused(UNSUPPORTED_EXTENSION)),
         ),
-        // It has that already.
-        (
-            publish(1, &["a"], "mine", 7, PAUSED),
-            Ok(refused(DUPLICATE)),
-        ),
+        // Another of a track that it asked for is the application's to decide.
+        (publish(1, &["a"], "mine", 7, PAUSED), Ok(vec![])),
         (publish(2, &["a"], "v", 7, PAUSED), Err("0x4")),
     ];
     for (bytes, answer) in cases {
@@ -637,6 +683,15 @@ fn an_offer_is_checked() {
                 assert_eq!(it.closed(), None, "{bytes:?}");
                 let is_offered = it.has(&format!("offered {}", stream.serial()));
                 assert_eq!(is_offered, said.is_empty(), "{bytes:?}");
+                // The list lacks a track that nothing else tells of.
+                let lost = [NOT_SUPPORTED, UNSUPPORTED_EXTENSION];
+                let lost = lost.into_iter().find(|it| refused(*it) == said);
+                let ends = it.log.iter().find(|it| it.starts_with("refused 1 "));
+                assert_eq!(
+                    ends.cloned(),
+                    lost.map(|it| format!("refused 1 {it:#x}")),
+                    "{bytes:?}"
+                );
             }
             Err(code) => assert_eq!(it.closed(), Some(code), "{bytes:?}"),
         }
@@ -676,6 +731,104 @@ fn a_taken_track_is_resumed() {
     it.send(&common::stream(7, 5, b"last"));
     assert_eq!(it.groups(), [(4, true), (5, true)]);
     assert!(it.has(&format!("complete {name}")), "{:?}", it.log);
+}
+
+/// The peer has one name for one track, from its offer on. A group that came before the answer to our update would go to another.
+#[test]
+fn an_alias_is_of_one_track() {
+    // Before it is taken, and after.
+    for is_taken in [false, true] {
+        let (mut it, stream) = offered();
+        if is_taken {
+            assert!(it.end.take(stream, None, 0, it.track));
+            it.turn();
+        }
+        // The same track by another request.
+        let (again, _) = it.open(true, &publish(3, &["a"], "v", 7, PAUSED));
+        assert_eq!(it.said[&again.serial()], refused(UNINTERESTED));
+        assert_eq!(it.closed(), None);
+        it.open(true, &publish(5, &["a"], "w", 7, PAUSED));
+        assert_eq!(it.closed(), Some("0x5"));
+
+        let (mut it, stream) = offered();
+        if is_taken {
+            assert!(it.end.take(stream, None, 0, it.track));
+        }
+        let sink = it.end.open_track().unwrap();
+        let asked = it
+            .end
+            .subscribe("a", "w", Start::Oldest, None, 0, sink)
+            .unwrap();
+        it.turn();
+        it.tell(asked, &accepts(7));
+        assert_eq!(it.closed(), Some("0x5"));
+    }
+    // Nor does an offer get the name of a subscription.
+    let (mut it, asked) = Alone::subscriber();
+    it.tell(asked, &accepts(7));
+    it.end.list_tracks("a").unwrap();
+    it.turn();
+    it.open(true, &publish(1, &["a"], "w", 7, PAUSED));
+    assert_eq!(it.closed(), Some("0x5"));
+}
+
+/// A publisher that starts again under the same name is offered again, whatever became of the first.
+#[test]
+fn a_replaced_track_is_offered() {
+    for is_taken in [false, true] {
+        let mut pair = Pair::new(endpoint(false), endpoint(true));
+        let old = pair.ends[0].open_track().unwrap();
+        let new = pair.ends[0].open_track().unwrap();
+        assert!(pair.ends[0].publish("a", "v", old));
+        put(&mut pair.ends[0], old, 0, b"old");
+        pair.ends[1].list_tracks("a").unwrap();
+        pair.settle();
+        let first = offers(&pair, 1);
+        if is_taken {
+            let sink = pair.ends[1].open_track().unwrap();
+            assert!(pair.ends[1].take(first[0], None, 0, sink));
+        }
+        pair.ends[0].finish_track(old);
+        pair.ends[0].unpublish(old);
+        assert!(pair.ends[0].publish("a", "v", new));
+        pair.settle();
+        let all = offers(&pair, 1);
+        let last = *all.last().unwrap();
+        assert!(last != first[0]);
+        let sink = pair.ends[1].open_track().unwrap();
+        assert!(pair.ends[1].take(last, None, 0, sink));
+        pair.settle();
+        put(&mut pair.ends[0], new, 0, b"new");
+        pair.ends[0].finish_track(new);
+        pair.settle();
+        assert!(pair.is_complete(last), "{:#?}", log(&pair));
+    }
+}
+
+/// An endpoint with as few streams as it works with is offered as many tracks as the peer has streams for.
+#[test]
+fn few_streams_lose_no_offer() {
+    let limits = Limits {
+        streams: 12,
+        groups: 1,
+    };
+    let few = |is_client| Endpoint::with_limits(1 << 16, 64, 64, is_client, limits);
+    let mut pair = Pair::new(few(false), few(true));
+    for name in ["1", "2", "3"] {
+        let source = pair.ends[0].open_track().unwrap();
+        assert!(pair.ends[0].publish("a", name, source));
+    }
+    let listing = pair.ends[1].list_tracks("a").unwrap();
+    pair.settle();
+    let mut names = Vec::new();
+    for it in offers(&pair, 1) {
+        names.push(pair.ends[1].offered(it).unwrap().1.to_string());
+    }
+    while let Some((_, it)) = pair.ends[1].skipped(listing) {
+        names.push(it);
+        pair.settle();
+    }
+    assert_eq!(names, ["1", "2", "3"], "{:#?}", log(&pair));
 }
 
 /// Whatever comes instead of the groups, the application hears of it once.

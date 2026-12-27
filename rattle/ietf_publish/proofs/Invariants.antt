@@ -1,17 +1,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌≤◌
+from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.ietf_publish.crate.given use
     offers-impl-Offers-after-given, offers-impl-Offers-find-given, offers-impl-Offers-remove-given
-from Rattle.ietf_publish.specs use has_after
-from Rattle.ietf_publish.types use offers-OFFERS_MAX
-from RattleGenerated.Prelude use length, ◌-◌, ◌≡◌
+from Rattle.ietf_publish.specs use has_after, has_between, within
+from Rattle.ietf_publish.types use offers-OFFERS_MAX, offers-Offer as Offer
+from RattleGenerated.Prelude use List, None, Option, Some, length, true, ◌-◌, ◌≡◌
+from RattleOwnership.References use RefValue
+
+-- The next track is the first of those that were looked at. So one that is before it, or any if there is none, is still to come.
+abbrev pub Best : (prefix : List ℕ) (serial : ℕ) (list rest : List Offer) → Option (RefValue Offer) → Type 0
+Best prefix serial list rest None =
+    (has_after prefix serial list ≡ has_after prefix serial rest)
+        × ((end : ℕ) → has_between prefix serial end list ≡ has_between prefix serial end rest)
+Best prefix serial list rest (Some it) =
+    (serial ≤ it.now.serial) × (within prefix it.now.broadcast.text ≡ true)
+        × ((end : ℕ) → end ≤ it.now.serial → has_between prefix serial end list ≡ has_between prefix serial end rest)
 
 abbrev pub offers-impl-Offers-after {𝓁} : offers-impl-Offers-after-given {𝓁, _}
 offers-impl-Offers-after = record {
-  offers = λ now.
-      has_after now.prefix.now.text now.serial now.self.now.list ≡ has_after now.prefix.now.text now.serial now.offers-iterator;
+  offers = λ now. Best now.prefix.now.text now.serial now.self.now.list now.offers-iterator now.next;
 }
 
 abbrev pub offers-impl-Offers-find {𝓁} : offers-impl-Offers-find-given {𝓁, _}

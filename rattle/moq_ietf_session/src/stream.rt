@@ -80,7 +80,6 @@ pub enum Owed {
     Ticket(Id, Ticket),
     /// The namespaces that it published, and its place.
     Holds(Holds),
-    Seat(Seat),
     Both(Holds, Seat),
 }
 
@@ -91,7 +90,6 @@ impl Owed {
             Owed::Nothing => {}
             Owed::Ticket(_, ticket) => ticket.void(),
             Owed::Holds(holds) => holds.void(),
-            Owed::Seat(seat) => seat.void(),
             Owed::Both(holds, seat) => {
                 holds.void();
                 seat.void();
@@ -228,10 +226,7 @@ impl Role {
             Role::TrackListing(it) => (Some(it.into_pipe()), Owed::Nothing),
             Role::Lister(it) => (Some(it.into_says().into_pipe()), Owed::Nothing),
             Role::Proposal(it) => (Some(it.into_pipe()), Owed::Nothing),
-            Role::Offered(it) => {
-                let (pipe, seat) = it.into_parts();
-                (Some(pipe), Owed::Seat(seat))
-            }
+            Role::Offered(it) => (Some(it.into_pipe()), Owed::Nothing),
         };
         parts
     }

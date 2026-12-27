@@ -14,7 +14,7 @@ The same path in the IETF's `moq-transport`, draft 23, the newest that `moq-net`
 - [`moq_ietf_session`](.) gives each stream its role, in the same [`session_streams`](../session_streams). [`ietf_setup`](../ietf_setup/src/setup.rt) advertises MAX_REQUEST_UPDATES and checks PATH and AUTHORITY. [`ietf_requests`](../ietf_requests/src/request.rt) allocates local request IDs.
 - [`ietf_namespaces`](../ietf_namespaces/README.md#namespaces-of-moq-transport) has the namespaces of either side, and [`ietf_publish`](../ietf_publish/README.md#tracks-that-a-publisher-offers) the lists of tracks and what a PUBLISH offers.
 
-A group can overtake the SUBSCRIBE_OK that names its track. Its stream then waits, with nothing read after the header, so its bytes stay with the transport. At most 16 do, so that strays never take most of the 64 streams that groups may have. They wait for a second, as in `moq-net`, and only while a SUBSCRIBE has no answer. One more is stopped.
+A group can overtake the SUBSCRIBE_OK that names its track. Its stream then waits, with nothing read after the header, so its bytes stay with the transport. At most 16 do, so that strays never take most of the 64 streams that groups may have. They wait for a second, as in `moq-net`, and only while a SUBSCRIBE, or the update that resumes an offered track, has no answer. One more is stopped.
 
 | Claim | How we know |
 |---|---|
@@ -23,7 +23,7 @@ A group can overtake the SUBSCRIBE_OK that names its track. Its stream then wait
 | At most 16 streams wait for an alias | **Proven** ([`Aliases`](../ietf_tracks/src/alias.rt)). That each goes on, or is stopped in time, is **tested** |
 | `due` is later than now | **Proven** ([`due`](src/session.rt)). That the session then does the right thing is **tested** |
 | Once the peer broke the protocol, each `next` ends a subscription of ours or closes the connection, and does nothing else, so the connection closes after at most one more call than there are subscriptions | **Proven** ([`IsLast`](specs/Lib.antt)) |
-| When a subscription's groups wait for a stream, it has said SUBSCRIBE_OK and answered each update that it read | **Proven** ([`pump`](../ietf_tracks/src/publish.rt)) |
+| When a subscription's groups wait for a stream, it has said SUBSCRIBE_OK, or heard REQUEST_OK to its PUBLISH, and answered each update that it read | **Proven** ([`pump`](../ietf_tracks/src/publish.rt)) |
 | A message is only written where the protocol allows it: SUBSCRIBE before its updates, and each update after the answer to the one before. One OK or error for a SUBSCRIBE, no group before the OK, one answer for each update, and PUBLISH_DONE last. No object within another or after the group's end, and nothing after the end of a stream | **Proven** ([`talk`](../ietf_tracks/src/talk.rt)) |
 | PUBLISH_DONE goes only when no stream of its subscription is open, and says how many there were | **Proven** ([`Response`](../ietf_tracks/src/talk.rt)), if each stream's `Ticket` goes back to the subscription that gave it. It is linear, so none is forgotten. That it is the right one is **tested** |
 | A send half is finished or reset once, or the connection closes, and the driver is told of that once | **Proven**, as in `lite` |
@@ -35,7 +35,7 @@ A group can overtake the SUBSCRIBE_OK that names its track. Its stream then wait
 
 SUBSCRIBE and REQUEST_UPDATE draw from the same local allocator. Its parity, strict increase on successful advance and upper bound are **proven** for Rattle's 64-bit MIR. [Interpreter cases](src/cases.rt) exercise the last legal ID of each parity and exhaustion.
 
-The [receiver](src/hear.rt) checks the peer's parity and range. QUIC can deliver a higher ID on one stream before a lower one on another. Each update must increase its own stream's ID. The table holds only the current ID per stream, rejects collisions with other current IDs and releases the entry when the stream retires. Its limit is the peer's share of bidirectional streams. These checks, cleanup and request queue progress are **tested**. [Their contracts are separate work](https://github.com/kixel-ai/rattle2/issues/534).
+The [receiver](src/hear.rt) checks the peer's parity and range. QUIC can deliver a higher ID on one stream before a lower one on another. Each update must increase its own stream's ID. The table holds only the current ID per stream, rejects collisions with other current IDs and releases the entry when the stream retires. Its limit is twice the peer's share of bidirectional streams, as the peer also updates tracks on the streams that we opened for a PUBLISH. These checks, cleanup and request queue progress are **tested**. [Their contracts are separate work](https://github.com/kixel-ai/rattle2/issues/534).
 
 On the SETUP stream, the first valid GOAWAY raises `Event::GoAway` once. [`Endpoint::goaway()`](src/edge.rt) returns the URI and timeout in milliseconds. An empty URI means the same destination and zero means no deadline. Existing subscriptions can finish, but new local ones are refused. A GOAWAY on a subscription stream applies only to that request and is skipped. The driver neither sends GOAWAY nor enforces a timeout. This behavior and the SETUP error codes are **tested**.
 
@@ -52,10 +52,11 @@ On the SETUP stream, the first valid GOAWAY raises `Event::GoAway` once. [`Endpo
 
 What each part promises is on the pages of [`ietf_namespaces`](../ietf_namespaces/README.md#namespaces-of-moq-transport) and [`ietf_publish`](../ietf_publish/README.md#tracks-that-a-publisher-offers). The rest is **tested**:
 
-- **What a peer can hold.** Its PUBLISH_NAMESPACE requests and the offers that nobody took hold at most half of its bidirectional streams. One more is refused with EXCESSIVE_LOAD. Its lists of namespaces and tracks, and the offers that were taken, count only against its whole share.
+- **What a peer can hold.** Its PUBLISH_NAMESPACE requests hold at most half of its bidirectional streams. One more is refused with EXCESSIVE_LOAD, and may be tried again after a second. Its lists, and its offers whether they were taken or not, count only against its whole share, of at most 64 streams.
 - **What we open.** A PUBLISH goes out only while more than half of our own bidirectional share is left and the peer sent no GOAWAY. For any other track, the peer hears PUBLISH_SKIPPED and can subscribe by name.
 - **Offers are paused.** We ask for paused tracks and resume one by a REQUEST_UPDATE when it is taken. What is published before the peer hears that isn't sent. A list that asks for tracks at once gets each from the object after the one that its PUBLISH names.
-- **What we refuse.** A reserved or missing namespace, a track that we didn't ask for or have already, one with a mandatory property that we don't know, and one that would send at once. A REQUEST_UPDATE of a list is refused, which ends it, and one of an offered track gives the track up.
+- **What we refuse.** A reserved namespace, a list with filters, a track that we didn't ask for, and one that has the alias of a request for the same track. A track with a mandatory property that we don't know, or that would send at once, also ends the list that asked for it. If the alias is another track's, the session closes.
+- **Replaced tracks.** A second offer of a name is the application's to take or not, as a publisher that starts again under one name offers a new track. `moq-net` refuses one while it has the first, so its list can lack the new track. A REQUEST_UPDATE of a list is refused, which ends it, and one of an offered track gives the track up.
 - **Rest.** `is_quiet` leaves out requests that stay open by design: namespaces and lists.
 
 ## Tests

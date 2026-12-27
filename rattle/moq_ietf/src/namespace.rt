@@ -85,6 +85,14 @@ pub fn encode_namespace(w: &mut Encoder, namespace: &Path) -> Result<(), EncodeE
     write_fields(w, &fields(namespace)?.0)
 }
 
+/// Whether [`encode_track`] takes a full track name.
+pub fn is_sendable(namespace: &Path, name: &str) -> bool {
+    match fields(namespace) {
+        Ok((_, size)) => size.saturating_add(name.len()) <= MAX_BYTES,
+        Err(_) => false,
+    }
+}
+
 /// Writes a full track name.
 pub fn encode_track(w: &mut Encoder, namespace: &Path, name: &str) -> Result<(), EncodeError>
     ensures grew { coding.Grew w }

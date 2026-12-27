@@ -28,7 +28,7 @@ use track_engine::engine::Engine;
 use track_ledger::table::Id;
 
 /// The name of one track was given to another. The draft's code for that.
-const DUPLICATE_TRACK_ALIAS: SessionError = SessionError::Unknown(0x5);
+pub(crate) const DUPLICATE_TRACK_ALIAS: SessionError = SessionError::Unknown(0x5);
 
 /// What a message did.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -528,7 +528,7 @@ impl Session {
     fn hear_request(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
         match kind {
             Subscribe::ID => {}
-            Publish::ID => return self.hear_publish(id, start),
+            Publish::ID => return self.hear_publish(engine, id, start),
             PublishNamespace::ID => return self.hear_publish_namespace(engine, id, start),
             SubscribeNamespace::ID => return self.hear_subscribe_namespace(engine, id, start),
             SubscribeTracks::ID => return self.hear_subscribe_tracks(engine, id, start),
@@ -734,22 +734,19 @@ impl Session {
 
     /// The peer serves a track that we subscribed to under this name. That was its largest object.
     fn accept_track(&mut self, engine: &mut Engine, id: Id, alias: u64, largest: Option<Location>) -> Result<(), SessionError> {
-        if let Some(other) = self.aliases.name(alias, id) {
-            let names = match self.subscription(other) {
-                Some(it) => Some((it.broadcast.clone(), it.name.clone())),
-                None => None,
-            };
-            let is_same = match (names, self.subscription(id)) {
-                (Some((broadcast, name)), Some(it)) => it.broadcast == broadcast && it.name.as_str() == name.as_str(),
-                _ => false,
-            };
-            if !is_same {
+        let names = match self.subscription(id) {
+            Some(it) => (it.broadcast.clone(), it.name.clone()),
+            None => return Ok(()),
+        };
+        if let Some(other) = self.holder(alias, id) {
+            if !self.is_of(other, &names.0, &names.1) {
                 return Err(DUPLICATE_TRACK_ALIAS);
             }
             // Nobody could tell whose a group is.
             self.conclude(engine, id, unsupported());
             return Ok(());
         }
+        self.aliases.name(alias, id);
         if let Some(it) = self.subscription(id) {
             it.accept(engine, alias, largest);
         }

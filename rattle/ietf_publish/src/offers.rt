@@ -3,14 +3,12 @@
 use ietf_tracks::wire::VERSION;
 use kixel_route::prefix::within;
 use moq_coding::Path;
-use moq_ietf::namespace::is_reserved;
+use moq_ietf::namespace::{is_reserved, is_sendable};
 use track_ledger::table::Id;
 
 /// How many tracks a session offers.
 pub const OFFERS_MAX: usize = 256;
 
-/// The most bytes of a track's full name on the wire.
-const NAME_MAX: usize = 4096;
 
 /// A track that the peer can subscribe to.
 #[derive(Drop)]
@@ -41,8 +39,11 @@ impl Offers {
     pub fn add(&mut self, broadcast: Path, name: &str, track: Id) -> bool
         ensures { result ≡ false → self.new ≡ self.old }
     {
-        let is_long = broadcast.len().saturating_add(name.len()) > NAME_MAX;
-        if is_long || is_reserved(&broadcast, VERSION) || self.list.len() >= OFFERS_MAX || self.find(&broadcast, name).is_some() {
+        if !is_sendable(&broadcast, name)
+            || is_reserved(&broadcast, VERSION)
+            || self.list.len() >= OFFERS_MAX
+            || self.find(&broadcast, name).is_some()
+        {
             return false;
         }
         let serial = self.next;
@@ -74,16 +75,28 @@ impl Offers {
         None
     }
 
-    /// The first at or below this prefix whose serial isn't before that.
+    /// The next at or below this prefix whose serial isn't before that.
     pub fn after(&self, prefix: &Path, serial: u64) -> Option<&Offer>
         ensures none { result ≡ None → specs.has_after prefix.now.text serial self.now.list ≡ false }
-        ensures some { (it : _) → result ≡ Some it → (serial ≤ it.now.serial) × (specs.within prefix.now.text it.now.broadcast.text ≡ true) }
+        ensures some {
+            (it : _) → result ≡ Some it
+                → (serial ≤ it.now.serial) × (specs.within prefix.now.text it.now.broadcast.text ≡ true)
+                    × (specs.has_between prefix.now.text serial it.now.serial self.now.list ≡ false)
+        }
     {
+        let mut next: Option<&Offer> = None;
         'offers: for offer in self.list.iter() {
-            if offer.serial >= serial && within(&offer.broadcast, prefix) {
-                return Some(offer);
+            if offer.serial < serial || !within(&offer.broadcast, prefix) {
+                continue;
+            }
+            let is_later = match next {
+                Some(it) => it.serial <= offer.serial,
+                None => false,
+            };
+            if !is_later {
+                next = Some(offer);
             }
         }
-        None
+        next
     }
 }

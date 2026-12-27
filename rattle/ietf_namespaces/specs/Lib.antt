@@ -5,7 +5,7 @@ pub mod Members
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.core.specs.Traits.Cmp use is_eq
 from Rattle.ietf_namespaces.types use
-    Known, Neither, News, claims-Claims as Claims, claims-Taken as Taken, listener-Listener as Listener, names-Names as Names, talk-Answering as Answering, talk-MESSAGE_MAX
+    Ended, Known, Neither, News, claims-Claims as Claims, claims-Taken as Taken, listener-Listener as Listener, names-Names as Names, talk-Answering as Answering, talk-MESSAGE_MAX
 from Rattle.kixel_net.types use path-Path as Path
 from Rattle.kixel_route.specs use scan_within
 from Rattle.origin_index.specs use path_cmp
@@ -46,30 +46,36 @@ Settled it names = AreAll (scan_within it.prefix.text names.paths) it.told × Ar
 
 -- ---- What the application is told
 
-abbrev pub at : BTreeMap Path ℕ → Path → Option ℕ
+abbrev pub at : {V : Type 0} → BTreeMap Path V → Path → Option V
 at map path = lookup (path_cmp path) map
 
-abbrev pub has_at : BTreeMap Path ℕ → Path → Bool
+abbrev pub has_at : {V : Type 0} → BTreeMap Path V → Path → Bool
 has_at map path = has (path_cmp path) map
 
-abbrev pub is_claimed : Option ℕ → Bool
-is_claimed None = false
-is_claimed (Some count) = ltb 0 count
-
-abbrev pub is_ended : Option ℕ → Bool
-is_ended None = false
-is_ended (Some count) = eqb count 0
-
 -- Whether anything claims it now.
-abbrev pub is_active : Claims → Path → Bool
-is_active it path = is_claimed (at it.known path) || is_claimed (at it.news path)
+abbrev pub is_active : (known news : BTreeMap Path ℕ) → Path → Bool
+is_active known news path = has_at known path || has_at news path
 
 -- Whether the application was told so, and of no end since.
 abbrev pub is_told : Claims → Path → Bool
-is_told it path = has_at it.known path || is_ended (at it.news path)
+is_told it path = has_at it.known path || has_at it.ended path
 
--- What was found of a namespace, which is there no more.
-abbrev pub Was : (old new : Claims) → Path → Taken → Type 0
-Was old _ path (Known count) = at old.known path ≡ Some count
-Was old _ path (News count) = (at old.known path ≡ None) × (at old.news path ≡ Some count)
-Was old new _ Neither = new ≡ old
+-- The application knows all.
+abbrev pub IsRead : Claims → Type 0
+IsRead it = (it.news ≡ []) × (it.ended ≡ [])
+
+abbrev pub IsFree : Claims → Path → Type 0
+IsFree it path = (has_at it.known path ≡ false) × (has_at it.news path ≡ false) × (has_at it.ended path ≡ false)
+
+-- The same two of what was found of a namespace.
+abbrev pub was_active : Taken → Bool
+was_active (Known _) = true
+was_active (News _) = true
+was_active Ended = false
+was_active Neither = false
+
+abbrev pub was_told : Taken → Bool
+was_told (Known _) = true
+was_told (News _) = false
+was_told Ended = true
+was_told Neither = false
