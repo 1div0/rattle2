@@ -187,6 +187,10 @@ class Catalog(unittest.TestCase):
             self.page("| `a` ends | **Proven** by Rattle, what `low` gives, and when, is only **tested** |"),
             "rattle/deep/low", "no `**Proven**` row",
         )
+        self.refuses(
+            self.page("| `a` ends | **Proven.** What `low` gives is only **tested** |"),
+            "rattle/deep/low", "no `**Proven**` row",
+        )
 
     def test_transitive_axioms_are_required_by_dependents(self):
         said, _, _ = self.run_on(

@@ -268,7 +268,7 @@ class Repo:
                     prefix = verdict[:tested.start()]
                     proven_start = prefix.find("**Proven")
                     after = prefix[proven_start:]
-                    sentences = list(re.finditer(r"[.!?](?=\s)", after))
+                    sentences = list(re.finditer(r"[.!?](?=\**\s)", after))
                     if sentences:
                         boundary = proven_start + sentences[-1].start() + 1
                     elif clause := re.search(r",|;|\b(?:and|but|while)\b", after, flags=re.IGNORECASE):
