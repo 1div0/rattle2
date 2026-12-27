@@ -1,7 +1,7 @@
 //! Adapt the WasmGC description to the caller's types. Memory layout stays here.
 
 use crate::describe::{Description, Is, Variant};
-use snek_ffi::typescript::{self as ts, Bindings, Type};
+use snek_ts::{self as ts, Bindings, Type};
 
 fn variant(v: &Variant) -> ts::Variant<'_> {
     ts::Variant {

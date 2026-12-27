@@ -78,6 +78,7 @@ in
         ../rattle/steps.py
         ../snek
         ../snek-ffi
+        ../snek-ts
         ../snek.toml
       ];
     };

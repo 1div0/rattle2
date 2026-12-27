@@ -240,7 +240,7 @@ fn lent_stride_widths() {
     let folder = tempfile::tempdir().unwrap();
     for (name, text) in [
         ("index.mjs", include_str!("../web.mjs")),
-        ("shared.mjs", snek_ffi::typescript::SHARED),
+        ("shared.mjs", snek_ts::SHARED),
     ] {
         std::fs::write(folder.path().join(name), text).unwrap();
     }

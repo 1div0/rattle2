@@ -18,7 +18,7 @@ use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use snek_ffi::typescript::public_name;
+use snek_ts::public_name;
 use std::collections::HashMap;
 use wasm_encoder::ValType;
 
