@@ -231,6 +231,8 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "mir2llvm/src/**",
+  # Which a test of `rattle-ir` reads.
+  "mir2llvm/tests/shims/example.json",
   "mir2rs/**",
   "mir2wasmgc/src/**",
   "mir2wasmgc/*.mjs",

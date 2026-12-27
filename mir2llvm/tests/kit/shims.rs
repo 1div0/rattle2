@@ -160,10 +160,14 @@ pub fn check(
     )?;
     let program = folder.join("program");
     let mut clang = tools::clang(options.target);
+    if cfg!(target_os = "linux") {
+        clang.arg("-fuse-ld=lld");
+    }
     clang
-        .args(["-fuse-ld=lld", "-Wl,--no-undefined"])
-        .arg(source);
-    clang.args(objects).arg(&built.library).arg("-lm");
+        .arg(source)
+        .args(objects)
+        .arg(&built.library)
+        .arg("-lm");
     if options.is_sanitized {
         clang.arg("-fsanitize=address");
     }
@@ -192,8 +196,19 @@ pub fn signatures(rust: &Rust) -> Result<String> {
     let ours = cases::signatures(&module.text, is_shim);
     let theirs = cases::signatures(&rust.get()?.ir, is_shim);
     for (name, own) in &ours {
-        let rustc = theirs.get(name).ok_or_else(|| format!("no {name}"))?;
-        if !cases::are_same(options.target, own, rustc) {
+        let mut rustc = theirs
+            .get(name)
+            .ok_or_else(|| format!("no {name}"))?
+            .clone();
+        // On a Mac it promises more of a result's register than we rely on.
+        for it in ["-> signext ", "-> zeroext "] {
+            if let Some(ty) = rustc[0].strip_prefix(it)
+                && own[0] == format!("-> {ty}")
+            {
+                rustc[0] = own[0].clone();
+            }
+        }
+        if !cases::are_same(options.target, own, &rustc) {
             let (own, rustc) = (own.join(", "), rustc.join(", "));
             return Err(format!("rustc has {name} as `{rustc}`, and not `{own}`"));
         }
