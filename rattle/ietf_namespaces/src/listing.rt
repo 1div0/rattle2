@@ -7,6 +7,7 @@ use ietf_tracks::wire::VERSION;
 use moq_coding::coding::{DecodeError, Decoder};
 use moq_coding::{Path, SessionError};
 use moq_ietf::message::decode;
+use moq_ietf::error::EXCESSIVE_LOAD;
 use moq_ietf::{Message, Namespace, NamespaceDone, RequestError, RequestOk};
 use session_parts::pipe::Pipe;
 
@@ -102,7 +103,7 @@ impl Listing {
             // One that it said already may only be about its route.
             return match claims.claim(&mut self.holds, &path) {
                 Claimed::New | Claimed::Again => Ok(Heard::More),
-                Claimed::Full => Err(Broken::Session(SessionError::TooManyRequests)),
+                Claimed::Full => Ok(Heard::Refused(EXCESSIVE_LOAD)),
             };
         }
         if kind == NamespaceDone::ID {
