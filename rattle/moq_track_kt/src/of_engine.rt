@@ -110,23 +110,21 @@ pub unsafe fn moq_track_Engine_bytes(c_self: &mut moq_track_Engine_ref, c_reader
     panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
 {
     if c_self.lent.is_none() { missing() }
-    let own = match c_self.lent.begin() {
+    let mut is_some = false;
+    let some = &mut is_some;
+    let lent = match c_self.lent.lend(move |it| match moq_track::edge::Engine::bytes(it, c_reader) {
+        None => &[],
+        Some(it) => {
+            *some = true;
+            it
+        }
+    }) {
         Err(why) => {
             refused(c_status, why);
             return moq_track_Bytes_ref { lent: Borrow::none() };
         }
         Ok(it) => it,
     };
-    let mut is_some = false;
-    let some = &mut is_some;
-    let (own, lent) = own.lend(move |it| match moq_track::edge::Engine::bytes(it, c_reader) {
-        None => &[],
-        Some(it) => {
-            *some = true;
-            it
-        }
-    });
-    own.end();
     if !is_some { return moq_track_Bytes_ref { lent: Borrow::none() }; }
     moq_track_Bytes_ref { lent: lent }
 }
