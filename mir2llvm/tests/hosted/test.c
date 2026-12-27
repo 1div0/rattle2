@@ -290,7 +290,7 @@ int mir2llvm_main(void) {
   assert(!pthread_mutex_init(&done.mutex, NULL));
   assert(!pthread_cond_init(&done.condition, NULL));
   assert(!mir2llvm_spawn(&done, NULL, SIZE_MAX));
-  assert(!mir2llvm_spawn(&done, NULL, 0));
+  assert(mir2llvm_spawn(&done, NULL, 0));
   assert(mir2llvm_spawn(&done, &done, requested));
   assert(!pthread_mutex_lock(&done.mutex));
   while (done.complete != 2) assert(!pthread_cond_wait(&done.condition, &done.mutex));

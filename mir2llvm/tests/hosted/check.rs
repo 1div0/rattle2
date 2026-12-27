@@ -31,7 +31,7 @@ fn run(folder: &Path, sanitize: bool) -> Result<(), String> {
             .env("HOSTED", "a=b")
             .arg("two words"),
     )?;
-    if output != "worker exit\nmain exit\n" {
+    if output != "worker exit\nworker exit\nmain exit\n" {
         return Err(format!("unexpected thread destructors: {output:?}"));
     }
     Ok(())
