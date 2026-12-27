@@ -815,7 +815,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "snek-ffi",
+ "snek-ts",
  "tempfile",
  "toml",
  "wasm-encoder",
@@ -1662,7 +1662,16 @@ dependencies = [
  "rattle-lower",
  "serde",
  "serde_json",
+ "snek-ts",
  "toml",
+]
+
+[[package]]
+name = "snek-ts"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
