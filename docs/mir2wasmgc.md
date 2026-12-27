@@ -35,6 +35,8 @@ The [shared generator](../snek-ffi/src/typescript.rs) writes the declarations an
 | It refuses what it can't translate | **Tested**, [each construct by its name](../mir2wasmgc/tests/refuse.rs) |
 | `mirtext` and the engine | Trusted |
 
+- **MIR pointers have no type.** The [pointer analysis](../mir2wasmgc/src/vars.rs) infers the type from loads and stores. It rejects a pointer if its uses require incompatible types.
+- **Each WasmGC array has one element type.** A `BTreeMap` node therefore stores keys and values in separate arrays. The translator [replaces twelve MIR functions](../mir2wasmgc/src/instead.mir) to handle typed storage. Tests check these replacements. Rattle's proof covers the original functions.
 - **`moq_mux_core` showed a mistake** that the other crates didn't: a struct whose one field is an enum without fields always got the first variant. It is fixed, and [a test](../mir2wasmgc/tests/run/memory.mir) has it. Signed 128-bit arithmetic now covers all four time and edit exports.
 - **Every module uses two memories.** The garbage collector owns everything the program allocates, so there is no allocator to ship and nothing to free by hand. A host lends a slice of numbers for a call through linear memory. [`Lender`](../mir2wasmgc/glue.mjs) copies it there, or the host reserves room and writes it in place.
 - **A slice is on one of the two.** A function that has one from the host and one of its own in the same place, as `moq_wire` does with `ietf`'s, gets a copy of the host's, and copies a `&mut` one back.

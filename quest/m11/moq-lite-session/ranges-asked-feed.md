@@ -20,10 +20,6 @@ Wire `session_feed` and `moq_session` so `Endpoint::{follow, unfollow, ask, trac
   - Use a single tagged `cases.txt` fixture for `moq_session` (matching `main`'s fixture cleanup) and do not run manual mutant-planting loops (`AGENTS.md`).
 - **Benchmarks:** Waive the epic's zero-instruction-regression gate for this quest — accept a small (~1–5%) instruction delta on single-frame groups while staying well below `moq-net`, and do not spend iteration cycles micro-optimizing proven MIR.
 
-## Required
-
-- [ranges-asked-core.md](/quest/m11/moq-lite-session/ranges-asked-core.md) - engine settlement and `session_wants` range planning land first
-
 ## Hosts
 
 - linux - Rattle only runs on x86-64 Linux

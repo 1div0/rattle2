@@ -17,7 +17,6 @@ members = [
   "rattle-ir",
   "rattle-ir/fixtures",
   "rattle-lower",
-  "rattle-typed",
   "record",
   "record/marks",
   "slab",
@@ -62,7 +61,6 @@ mir2wasmgc = { path = "mir2wasmgc" }
 rattle-fixtures = { path = "rattle-ir/fixtures" }
 rattle-ir = { path = "rattle-ir" }
 rattle-lower = { path = "rattle-lower" }
-rattle-typed = { path = "rattle-typed" }
 record = { path = "record" }
 rcgen = { version = "0.14", default-features = false }
 rind-rcgen = { version = "0.14.5", default-features = false }
@@ -98,6 +96,10 @@ opt-level = 3
 [profile.dev.package.ruzstd]
 opt-level = 3
 
+# Model tests search every schedule with `klaw`, so optimize it in dev builds.
+[profile.dev.package.klaw]
+opt-level = 3
+
 # The build of each generated crate translates its MIR, for each target of `snek test`, and `snek test` does it for the keys of its
 # passes. The tests of `mir2wasmgc` translate the largest crates. All that takes ten times as long without optimizations.
 [profile.dev.package.mir2llvm]
@@ -116,9 +118,6 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.rattle-lower]
-opt-level = 3
-
-[profile.dev.package.rattle-typed]
 opt-level = 3
 
 # Each `just check` and `just status` plans every crate with it.

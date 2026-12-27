@@ -2,7 +2,7 @@
 
 const CASES: &str = include_str!("../../../rattle/moq_session/mir/cases.txt");
 
-record::agree! { CASES, moq_session: announce_cases pair_cases peer_cases feed_cases frame_cases life_cases list_cases serve_cases time_cases }
+record::agree! { CASES, moq_session: announce_cases pair_cases peer_cases feed_cases frame_cases life_cases list_cases serve_cases time_cases wants_cases }
 
 /// Fewer with debug checks, where all of them come close to the CPU time that `snek test` lets a test binary have.
 const COUNT: u32 = if cfg!(debug_assertions) { 1000 } else { 5000 };
@@ -102,6 +102,17 @@ fn any_feed_comes_to_rest() {
     scripts(15, COUNT, 400, |script| {
         let hash = moq_session::feed_cases(script);
         // Less says which `return` of `feeding.rt` it was.
+        assert!(hash >= 100, "{hash} from {script:?}");
+    });
+}
+
+/// Random ranges that are asked for and change while groups come and answers do. Less than 100 says which rule of
+/// `rattle/wants_checks/src/model.rt` was broken.
+#[test]
+#[cfg_attr(miri, ignore = "the recorded cases are enough")]
+fn what_is_asked_for_is_what_the_peer_has() {
+    scripts(16, COUNT, 200, |script| {
+        let hash = moq_session::wants_cases(script);
         assert!(hash >= 100, "{hash} from {script:?}");
     });
 }

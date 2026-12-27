@@ -6,7 +6,7 @@
 | [`snek_ledger`](#the-ledger-in-rattle) calls a crate `proven` only if a process finished on exactly the inputs of each step that this needs, and none was a trial. Or two texts that it names have the same SHA-256 | **Proven** by Rattle, about its MIR, for any history of runs, [in detail](#the-ledger-in-rattle) |
 <!-- /proven -->
 
-[`snek_ledger`](.) is the part of `snek` that says `proven`, in Rattle, and [`snek_key`](../snek_key) makes the keys under which results are kept. **The Rust `snek` decides by default,** and [`snek_runner`](../snek_runner/README.md#the-runner-in-rattle), a program with all six, where `SNEK_RUNNER` names it.
+[`snek_ledger`](.) is the part of `snek` that says `proven`, in Rattle, and [`snek_key`](../snek_key) makes the keys under which results are kept. [`snek_runner`](../snek_runner/README.md#the-runner-in-rattle) decides with all six by default on x86-64 Linux.
 
 **Six crates are all of that kernel:** `snek_key`, `snek_ledger`, [`snek_plan`](../snek_plan/README.md#the-plan-in-rattle), [`snek_schedule`](../snek_schedule/README.md#the-schedule-in-rattle), [`snek_builds`](../snek_builds), which has the commands of the steps that prove nothing, and [`snek_standing`](../snek_standing/README.md#the-standing-in-rattle), which uses the other five. What reads each `snek.toml`, makes the plan and shows open goals stays in Rust, and needn't be trusted for `proven` or `conditional`: a wrong plan shows nothing. So a new key in `snek.toml` changes no proof.
 

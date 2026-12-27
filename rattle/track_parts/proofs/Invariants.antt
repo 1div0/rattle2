@@ -2,10 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.track_parts.crate.given use
+    holes-impl-Holes-give_up-given,
     group-impl-Group-close-given, group-impl-Group-drop_head-given, group-impl-Group-keep-given, group-impl-Group-shed-given, group-move_all-given, owed-due-given,
     owed-settle_all-given, tail-cancel-given, timeline-impl-Timeline-close_gaps-given,
-    timeline-impl-Timeline-expire-given, timeline-impl-Timeline-finish-given, timeline-impl-Timeline-fold_old-given, timeline-impl-Timeline-seek-given,
-    timeline-impl-Timeline-trim-given, timeline-impl-Timeline-wake_late-given
+    timeline-impl-Timeline-expire-given, timeline-impl-Timeline-finish-given, timeline-impl-Timeline-fold_old-given, timeline-impl-Timeline-reopen-given,
+    timeline-impl-Timeline-seek-given, timeline-impl-Timeline-trim-given, timeline-impl-Timeline-is_awaited-given, timeline-impl-Timeline-wake_late-given
 from Rattle.track_parts.crate.proofs.Owing use OutTo
 from Rattle.track_parts.specs use AllAfter, Framed, GapsBelow, KeysBelow, KeysFrom, KeysOutside, Past, SameWait, Weighed, size, wakers, whole
 from Rattle.track_parts.crate.proofs.Spans use QuietTo
@@ -16,6 +17,12 @@ abbrev pub owed-settle_all {𝓁} : (generics : _) → owed-settle_all-given {�
 owed-settle_all generics = record {
   owed = λ now. now.woken.old ++ wakers now.owed.old ≡ now.args.woken.old ++ wakers now.args.owed.old;
   owed-measure = λ now. length now.owed;
+}
+
+abbrev pub holes-impl-Holes-give_up {𝓁} : holes-impl-Holes-give_up-given {𝓁, _}
+holes-impl-Holes-give_up = record {
+  runs = λ _. 0 ≤ 0;
+  runs-measure = λ now. now.to + 1 - now.at;
 }
 
 abbrev pub tail-cancel {𝓁} : tail-cancel-given {𝓁, _}
@@ -131,6 +138,21 @@ timeline-impl-Timeline-fold_old = record {
   gaps-measure = λ now. length now.self.gaps;
 }
 
+-- The same with the new ones among them.
+abbrev pub timeline-impl-Timeline-reopen {𝓁} : timeline-impl-Timeline-reopen-given {𝓁, _}
+timeline-impl-Timeline-reopen = record {
+  gaps = λ now. record {
+    groups : now.self.old.groups ≡ now.args.self.old.groups;
+    tail : now.self.old.tail ≡ now.args.self.old.tail;
+    first : now.self.old.first ≡ now.args.self.old.first;
+    behind : GapsBelow now.self.old.tail.next now.self.old.gaps;
+    apart : KeysOutside now.self.old.gaps now.self.old.groups;
+    kept_behind : GapsBelow now.self.old.tail.next now.kept;
+    kept_apart : KeysOutside now.kept now.self.old.groups;
+  };
+  gaps-measure = λ now. (length now.holes - now.at) + length now.self.gaps;
+}
+
 -- The gaps up to here are quiet, now and until then.
 abbrev pub timeline-impl-Timeline-expire {𝓁} : timeline-impl-Timeline-expire-given {𝓁, _}
 timeline-impl-Timeline-expire = record {
@@ -163,6 +185,12 @@ abbrev pub timeline-impl-Timeline-seek {𝓁} : timeline-impl-Timeline-seek-give
 timeline-impl-Timeline-seek = record {
   seek = λ now. now.high ≤ length now.self.now.gaps;
   seek-measure = λ now. now.high - now.low;
+}
+
+abbrev pub timeline-impl-Timeline-is_awaited {𝓁} : timeline-impl-Timeline-is_awaited-given {𝓁, _}
+timeline-impl-Timeline-is_awaited = record {
+  gaps = λ _. 0 ≤ 0;
+  gaps-measure = λ now. length now.self.gaps - now.at;
 }
 
 abbrev pub timeline-impl-Timeline-wake_late {𝓁} : timeline-impl-Timeline-wake_late-given {𝓁, _}

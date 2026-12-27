@@ -12,6 +12,7 @@ use ffi_runtime::gate::unseen;
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
+use ffi_runtime::retained;
 
 pub unsafe fn boundary_Journal_free(c_self: Option<boundary_Journal>)
     requires { ⊤ }
@@ -113,6 +114,35 @@ pub unsafe fn boundary_Journal_push(c_self: Option<&boundary_Journal>, c_byte: u
     let given = boundary::owned::Journal::push(own.get_mut(), c_byte);
     call::put_back(own);
     given
+}
+
+pub unsafe fn boundary_Journal_reader(c_self: Option<&boundary_Journal>, c_status: Option<&mut i32>) -> Option<boundary_Reader>
+    requires { ⊤ }
+{
+    let own = match c_self { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    let mut rest = None;
+    let some = &mut rest;
+    let (own, lent) = own.lend(move |it| {
+        let (rest, items) = split_boundary_Reader(boundary::owned::Journal::reader(it));
+        *some = Some(rest);
+        items
+    });
+    let made = retained::parts(lent, rest);
+    own.end();
+    let made = match made {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    Some(boundary_Reader { handle: call::handle(retained::Kept::new(made)) })
 }
 
 pub unsafe fn boundary_Journal_take(c_self: Option<&boundary_Journal>, c_status: Option<&mut i32>) -> Option<boundary_Journal>
