@@ -18,6 +18,7 @@ use std::fmt::Write;
 mod functions;
 pub mod names;
 pub mod python;
+mod retained;
 #[cfg(test)]
 mod test;
 mod types;
@@ -145,7 +146,7 @@ struct Writer<'a> {
     values: BTreeMap<String, String>,
     /// The runtime's types with an invariant that some function here has at a type of its own, of which Rattle asks a proof then.
     generics: BTreeSet<&'static str>,
-    /// Whether Python glue keeps a retained borrow in a `Kept` value.
+    /// Whether a handle has a value that borrows, in the runtime's `Kept`.
     has_kept: bool,
 }
 
@@ -182,11 +183,15 @@ enum Lender {
     },
     /// `ffi_runtime`'s `Nearby`, whose closure gets a `&T`, or a `Reading`, whose closure gets a `&[T]`.
     Shared,
+    /// A `Nearby` of a handle that the result keeps a borrow of. The call gets this part of it.
+    Whole {
+        part: &'static str,
+    },
     /// An `Owned`, whose closure gets a `&mut T`, or a `&mut Exclusive<T>`.
     Owned {
         is_exclusive: bool,
     },
-    /// `cpython_glue`'s `Keeping`, whose closure gets the rest of the value and its items. What the call gets is made of the two.
+    /// A `Sharing` of a value that borrows, whose closure gets the rest of the value and its items. What the call gets is made of the two.
     Kept {
         value: String,
     },
@@ -243,14 +248,26 @@ impl Writer<'_> {
             true => own("calls") + &own("types"),
             false => own("types"),
         };
+        // Only a library with a value that borrows names it.
+        let kept = match self.has_kept {
+            true => "use ffi_runtime::retained::Kept;\n",
+            false => "",
+        };
         let mut modules: BTreeMap<String, String> = self
             .modules
             .into_iter()
-            .map(|(it, text)| (it, format!("{HEAD}\n{GHOSTS}\n{uses}{USES}\n{text}")))
+            .map(|(it, text)| {
+                let retained = match text.contains("retained::") {
+                    true => "use ffi_runtime::retained;\n",
+                    false => "",
+                };
+                let text = format!("{HEAD}\n{GHOSTS}\n{uses}{USES}{retained}\n{text}");
+                (it, text)
+            })
             .collect();
         let types = format!(
             "{HEAD}\nuse ffi_runtime::call::Text;\nuse ffi_runtime::cross::{{Borrow, Loan, Near}};\nuse ffi_runtime::exclusive::Exclusive;\n\
-             use ffi_runtime::handle::Handle;\nuse std::mem::MaybeUninit;\n\n{}",
+             use ffi_runtime::handle::Handle;\n{kept}use std::mem::MaybeUninit;\n\n{}",
             self.types
         );
         let crates = self.abi.api.crates.join(", ");
@@ -649,6 +666,12 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
         let (name, held) = (self.abi.object(i), self.held(i)?);
         let object = &self.abi.api.objects[i];
         let borrow = join(&name, "ref");
+        if object.lifetimes > 0 {
+            self.has_kept = true;
+            let retained::Retained { rest, parts, .. } = self.retained(i, &name)?;
+            self.types += &rest;
+            self.types += &parts;
+        }
         let _ = write!(
             self.types,
             "pub struct {name} {{\n    pub(crate) handle: Handle<{held}>,\n}}\n\n"
@@ -705,7 +728,6 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
                     if !object.sync {
                         return Err(format!("{name} is a list of what isn't `Sync`"));
                     }
-                    self.generics.extend(NEARBY);
                     format!(
                         "    let Some(c_self) = c_self else {{ missing() }};\n    let lent = match call::{lend} {{\n        \
                          Err(why) => {{\n            refused(c_status, why);\n            return {borrow} {{ lent: {none} }};\n        }}\n        \
@@ -776,7 +798,7 @@ fn invariants(name: &str, generics: &BTreeSet<&str>, has_kept: bool) -> String {
         .map(|it| format!("ffi_runtime-{it}-is_parametric-goal"))
         .collect();
     if has_kept {
-        goals.push("cpython_glue-kept-State-is_parametric-goal".into());
+        goals.push("ffi_runtime-retained-State-is_parametric-goal".into());
     }
     let mut text = format!(
         "{INVARIANTS}from Rattle.{name}.crate.given use {}\nfrom Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden\n\
@@ -803,7 +825,7 @@ fn invariants(name: &str, generics: &BTreeSet<&str>, has_kept: bool) -> String {
         );
     }
     if has_kept {
-        text += "\npub cpython_glue-kept-State-is_parametric {𝓁} :\n  ⦃the-Seen-read : Seen-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {𝓁}⦄ → cpython_glue-kept-State-is_parametric-goal {𝓁}\ncpython_glue-kept-State-is_parametric = grind length-map\n";
+        text += "\npub ffi_runtime-retained-State-is_parametric {𝓁} :\n  ⦃the-Seen-read : Seen-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-Ledger-read : Ledger-read-Hidden {𝓁}⦄ → ffi_runtime-retained-State-is_parametric-goal {𝓁}\nffi_runtime-retained-State-is_parametric = grind length-map\n";
     }
     text
 }

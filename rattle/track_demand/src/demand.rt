@@ -114,6 +114,12 @@ impl Demand {
         self.moved
     }
 
+    /// The next `take` has the sum in any case, as it is for another publisher.
+    #[total]
+    pub fn renew(&mut self) {
+        self.moved = true;
+    }
+
     /// What the publisher has to send, if that may be something else than the last time.
     #[total]
     pub fn take(&mut self) -> Option<Vec<Range>> {
@@ -151,6 +157,26 @@ impl Demand {
             Some((width, _)) => if *width == u64::MAX { None } else { Some(*width) },
             None => Some(0),
         }
+    }
+
+    /// For how many ticks some range without an end waits for a late group, and the first key after all ranges with one. Who
+    /// reads one of those waits for a group before that however late it is.
+    #[total]
+    pub fn patience(&self) -> (u64, u64) {
+        let (mut widest, mut until) = (0, 0);
+        'ranges: for (key, _) in self.counts.iter() {
+            let end = match key.span {
+                Span::Oldest { end } => end,
+                Span::Time { start: _, end } => end,
+                Span::Live { min: _, end, max: _ } => end,
+            };
+            if end == u64::MAX {
+                widest = width_of(*key).max(widest);
+            } else {
+                until = end.saturating_add(1).max(until);
+            }
+        }
+        (widest, until)
     }
 }
 

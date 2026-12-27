@@ -26,7 +26,8 @@
 | The objects of `spike`, `boundary`, `varint`, `h264_transform`, `wire_simd`, `moq_wire` and `moq_track` compute what the MIR says | **Tested.** Every export gives what Rattle's interpreter recorded, at `-O0` and `-O3`, with no facts, with each kind alone and with all, on x86-64 Linux, ARM64 Linux and ARM64 macOS. |
 | They stay inside their memory and leak none, and each fact holds | **Tested** on the same calls, with AddressSanitizer, which also looks for leaks, and in a build that checks each fact where it is used. The [runtime](../mir2llvm/src/runtime.c), 309 lines of C for allocation, `abort`, a wait on an address, output and [a call by address](../rattle/c_abi/README.md#a-library-that-c-calls), also runs with UndefinedBehaviorSanitizer |
 | They work on x86-64 macOS under Rosetta, the iOS simulator, Android on both processors and x86-64 Windows | **Tested**, on [fewer calls](#every-platform) |
-| They work on an iPhone and on ARM64 Windows | **Not tested.** They are only compiled, and `clang` has the same data layout for each |
+| They work on an iPhone | **Tested** on iOS 27.2.1 on a physical iPhone 12, with the runtime, random C ABI, `c_abi`, `wide`, `moq_wire`, `moq_track` and backtrace suites |
+| They work on ARM64 Windows | **Not tested.** They are only compiled, and `clang` has the same data layout for each |
 | An atomic on a raw pointer changes its address by bytes | **Tested**, on [48 answers](../mir2llvm/tests/pointers.txt) of Rattle's interpreter for [MIR that we wrote](../mir2llvm/tests/pointers.mir), as no source gives such MIR. `mir2llvm-tv` has no rule for it |
 | It refuses what it has no rule for | **Tested**, by [name](../mir2llvm/tests/translate.rs). That includes what `boundary` takes from Rust: its stand-ins, and four exports that call a closure |
 | It calls Rust as `rustc` compiled it, and several modules compute what one does | **Tested**, [as below](#a-program-that-calls-rust) |
@@ -234,7 +235,7 @@ Each kind is a switch, and all are off by default. The reasons are beside the ru
 | `mac-arm64` | 17,312 | 1,688 | 204–209 ms | macOS |
 | `mac-x64` | 4,712 | 1,760 | 206–208 ms | macOS on ARM64, under Rosetta 2 |
 | `ios-simulator-arm64` | 17,312 | 1,688 | 209–220 ms | Xcode's simulator |
-| `ios-arm64` | 33,392 | 1,688 | 208–212 ms | **nothing** |
+| `ios-arm64` | 33,392 | 1,688 | 208–212 ms | iOS 27.2.1 on a physical iPhone 12 (`just platforms ios-arm64@device`) |
 | `android-x64` | 3,152 | 1,900 | 264–271 ms | Android's loader and C library, on x86-64 Linux |
 | `android-arm64` | 3,184 | 1,940 | 264–271 ms | those on ARM64 Linux, and Android 16 in its emulator |
 | `windows-x64` | 3,072 | 2,302 | 276–281 ms | Windows |
@@ -244,13 +245,17 @@ Bytes of `c_abi`'s libraries at `-O3`, and the processor's time over 5 runs on A
 
 **What a packager gets:** parts that keep to pages of 16 KiB on Android, as Google Play wants them, `@rpath/libNAME.dylib` as the install name on Apple with room for a longer one, a `soname` on Linux and Android, and a DLL that needs no C runtime of Visual Studio's. `just ci` reads all of that from the file for each target, with what the library needs and exports.
 
-**`just platforms` makes C programs for each target, and runs those that this host can**, by the same lists. `just platforms windows-x64@HOST:/d/src` sends them to another host. `just android` starts an Android with pages of 16 KiB in the SDK's emulator, and is the one recipe that needs something of that SDK, 5.6 GB. Its shell in the flake accepts the licence. All of them pass wherever the table says that something ran:
+**`just platforms` makes C programs for each target, and runs those that this host can**, by the same lists. `just platforms ios-arm64@device` signs a temporary runner and uses `xcrun devicectl` to run it on the paired physical iPhone. `just platforms windows-x64@HOST:/d/src` sends them to another host. `just android` starts an Android with pages of 16 KiB in the SDK's emulator, and is the one recipe that needs something of that SDK, 5.6 GB. Its shell in the flake accepts the licence. All of them pass wherever the table says that something ran:
 
 - **The runtime:** threads that sleep and are woken, one or all, a timeout, an aligned block that grows and shrinks, a function with a large stack, and output. Every block is counted.
-- **The random functions** that go to C and back, 800 of them, and the recorded calls of `c_abi` through the shared and the static library.
+- **The random functions** that go to C and back, one import and one export for each of 400 signatures, and the recorded calls of `c_abi` through the shared and the static library.
 - **What the interpreter recorded** for `spike`, `varint`, `boundary`, `moq_wire` and `moq_track`, by those of their functions that take bytes and give a number. The replays of [the other three hosts](#straight-to-llvm) call every export, and `h264_transform` and `wire_simd` run only there.
 - **Numbers of 128 bits.** The 64-bit Rattle MIR of [rattle/mir2llvm_wide](../rattle/mir2llvm_wide) proves panic freedom, totality and, for nonzero divisors, Euclidean division of unsigned integers and signed division truncated toward zero with the remainder signed like the dividend. The signed quotient wraps for the minimum value divided by −1. LLVM emission, ABI wrappers, integer-to-float conversions and rounding are tested. The platform programs check the division identities on 20 million random pairs and compare floating-point bits with reference values. A float to such a number is refused by name.
 - **Lines:** each system's own backtrace through a library, and a session of GDB, [as below](#lines-for-a-debugger).
+
+**`just platforms ios-arm64@device`** needs Xcode, an Apple Development identity, a wildcard development profile for `ai.kixel.mir2llvm.test-*` and one paired iPhone connected by USB with Developer Mode on. It signs a temporary app, runs it with `xcrun devicectl` and uninstalls it.
+
+On iOS 27.2.1 the iPhone passed all 24 programs. The runner checked for 16 KiB pages and ran both the normal runtime and the forced old-iOS semaphore fallback. At `-O0` and `-O3` it tested 400 random C ABI signatures across 800 functions, `c_abi` and `wide` through shared and static libraries, the recorded calls of `spike`, `varint`, `boundary`, `moq_wire` and `moq_track`, and stack backtraces. Rattle's proofs cover only the 64-bit MIR. The translator and generated code are tested.
 
 **Limits:**
 
@@ -309,7 +314,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 |---|---|
 | The line of each call to C is one that has that call in the source, also where LLVM put the function into another | **Tested** for all ten targets at `-O0` and `-O3`, by `llvm-symbolizer` in `just ci`. It gets only the library, and has to find the rest |
 | Every other instruction has a line of its own function, or none | **Tested** there too. In `spike` each statement also has its line at `-O0` |
-| A system's own `backtrace`, called from C below ours, goes through the library to `main`, and its addresses have the right lines | **Tested** by `just platforms` on x86-64 and ARM64 Linux, both of Android, x86-64 Windows, ARM64 macOS and the iOS simulator |
+| A system's own `backtrace`, called from C below ours, goes through the library to `main`, and its addresses have the right lines | **Tested** by `just platforms` on x86-64 and ARM64 Linux, both of Android, x86-64 Windows, ARM64 macOS, the iOS simulator and a physical iOS ARM64 device |
 | Parameters have the names of the source | **Tested** for all ten targets, from the file |
 | A debugger goes from line to line, and shows the right values | **Tested** with GDB on x86-64 Linux alone. LLDB reads the macOS library, but can't run it where macOS's Developer Mode is off, and no debugger of Windows' has seen a `.pdb` |
 
@@ -324,5 +329,6 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 - **A rule for closures**, and for what a module of Rust stands in for. It refuses both.
 - **[Debug information](#lines-for-a-debugger) of local variables**, of enums and of what a pointer leads to.
-- **Runs on an iPhone and on ARM64 Windows.** It is [only compiled](#every-platform) for them.
+- **An iOS hardware run separate from the default `just ci` gate.** The dedicated `just platforms ios-arm64@device` run on mini's physical iPhone 12 with iOS 27.2.1 covers the runtime and its old-iOS fallback, 400 random C ABI signatures across 800 functions, `c_abi` and `wide` replay, `moq_wire` and `moq_track` replay, and backtraces.
+- **Runs on ARM64 Windows.** It is [only compiled](#every-platform) until ARM64 Windows hardware is available.
 - **Less C.** Only tests cover the runtime and the helpers for 128-bit numbers and `roundeven`. The goal is Rattle there too.

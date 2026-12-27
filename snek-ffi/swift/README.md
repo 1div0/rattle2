@@ -26,6 +26,10 @@ if pushed, let chunk = try cache.asRef().chunk(group, 0) {
 - `asRef()` and returned borrows retain the handle. Each use checks that it still
   lends the same value. A failed check throws `BindingError.status`. A result
   from the crate itself has cases `.ok` and `.err`.
+- A value that borrows another, such as the [`Reader`](../../rattle/kept/src/cases.rt)
+  of a `Page`, is an owned handle that retains its lender's. Until it goes, calls
+  that would change or move the lender throw. The lender may go out of scope
+  first. The last of them to go frees it. A clone retains the same lender.
 - `BytesRef` borrows Swift's span or the library's storage. `withSpan` and
   `withMutableSpan` hold foreign storage for the closure. A hold allocates a small
   block. The bytes stay in place. Call `clone()` to copy into an owned handle.
@@ -39,6 +43,9 @@ separate client with AddressSanitizer. On macOS only Swift is instrumented
 because Apple Swift and LLVM ship different sanitizer runtimes. [The lifetime test](handles.swift)
 also runs with ThreadSanitizer on Swift. It drops the Swift owner while another
 thread holds the bytes. ARC defers the C free until the reference goes away.
+[The test of values that borrow](kept.swift) runs with both sanitizers too. It
+drops the lender while four threads read through their own readers, and shares
+one reader and one clonable borrower among four.
 
 ## Call costs
 

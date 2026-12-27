@@ -214,6 +214,19 @@ impl<U: 'static> Reading<U> {
         }
     }
 
+    /// The same use goes on, and leads to a part of it alone.
+    #[inline]
+    #[partial]
+    pub fn narrow<V: Sync + 'static, F: FnOnce(&[U]) -> &[V] + Unconditional>(self, part: F) -> Reading<V>
+        ensures source { specs.cross.using result ≡ specs.cross.using self }
+        ensures part { F-FnOnce.post part (record { now = specs.cross.read_by self }) (record { now = specs.cross.read_by result }) }
+    {
+        match self {
+            Reading::View(items) => Reading::View(part(items)),
+            Reading::Lent(held) => Reading::Lent(held.narrow(part)),
+        }
+    }
+
     #[inline]
     #[partial]
     pub fn end(self) {

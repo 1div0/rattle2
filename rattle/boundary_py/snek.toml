@@ -550,7 +550,7 @@ docs = "push($self, /, byte)\n--\n\nPassing its values copies and allocates noth
 name = "reader"
 passes = "alone"
 path = "boundary_py::of_journal::f72_reader"
-docs = "reader($self, /)\n--\n\nAllocates a handle for what it gives.\nWhat it returns keeps `self` borrowed, and alive, until it is freed."
+docs = "reader($self, /)\n--\n\nAllocates a handle for what it gives.\nWhat it returns keeps `self` borrowed until it is freed, so nothing changes or moves `self` before."
 
 [[c.python.classes.methods]]
 name = "take"
@@ -822,7 +822,7 @@ docs = "get_written_stamp($self, /)\n--\n\nOf a `Written`, or none if it is anot
 name = "clone"
 passes = "alone"
 path = "boundary_py::of_slip::f102_clone"
-docs = "clone($self, /)\n--\n\nAnother that is equal.\n\nCopies all of it, with an allocation for each part that has memory.\nAllocates a handle for what it gives."
+docs = "clone($self, /)\n--\n\nAnother that is equal.\n\nCopies all of it but what it borrows, which the clone keeps borrowed too.\nAllocates a handle for what it gives."
 
 [[c.python.classes]]
 name = "boundary.Slip"
@@ -839,7 +839,7 @@ is_static = true
 name = "new_written"
 passes = "fast"
 path = "boundary_py::of_slip::f99_new_written"
-docs = "new_written(to, stamp)\n--\n\nA new `Slip::Written`.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `to` borrowed, and alive, until it is freed."
+docs = "new_written(to, stamp)\n--\n\nA new `Slip::Written`.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `to` borrowed until it is freed, so nothing changes or moves `to` before."
 is_static = true
 
 [[c.python.classes.methods]]
@@ -1815,7 +1815,7 @@ docs = "put(bag, thing)\n--\n\nPuts a copy into the bag, and gives how many thin
 name = "slip"
 passes = "fast"
 path = "boundary_py::functions::f225_slip"
-docs = "slip(bytes)\n--\n\nThe first byte is the day, and the others are where it goes. Without those it is blank.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `bytes` borrowed, and alive, until it is freed."
+docs = "slip(bytes)\n--\n\nThe first byte is the day, and the others are where it goes. Without those it is blank.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `bytes` borrowed until it is freed, so nothing changes or moves `bytes` before."
 
 [[c.python.functions]]
 name = "slip_number"
