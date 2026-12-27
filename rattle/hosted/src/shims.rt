@@ -1,0 +1,71 @@
+//! What the compiler wrote of each `extern "Rust"` function, for whoever links the program.
+//!
+//! In MIR such a function only passes its arguments on to an adapter, which has none and is `missing` in the program. The linker
+//! makes that from a constant beside the function, the crossing. It has the shim's own name, whose hash is of the shim's text, so
+//! a shim of another signature never links.
+
+use crate::json::{list, string};
+use crate::names::Names;
+use crate::print;
+use base::ItemId;
+use codegen::Unit;
+use foreign::{Crossing, Role};
+use mir::{Constant, Declaration};
+use std::collections::HashSet;
+
+/// Those that the program of these functions has, in the order of the crates.
+pub fn reached(units: &[Unit], wanted: &[String]) -> Result<String, String> {
+    let mut has: HashSet<u64> = HashSet::new();
+    for name in wanted {
+        let own = print::slice(units, name)?;
+        for it in own.functions() {
+            has.insert(it.id().to_bits());
+        }
+    }
+
+    let (names, mut shims) = (Names::new(units)?, Vec::new());
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::Static(own) = it.item().get()
+                && let Some(crossing) = crossing(it.id(), &own.initial)
+                && has.contains(&crossing.function().to_bits())
+                && matches!(crossing.role(), Role::ShimImport)
+            {
+                shims.push(shim(&names, &crossing)?);
+            }
+        }
+    }
+    Ok(list(&shims))
+}
+
+/// Reads a constant, if it is one that the compiler wrote for a function at the border.
+fn crossing(id: ItemId, initial: &Constant<'_>) -> Option<Crossing> {
+    let Constant::Aggregate(_, 0, fields) = initial else {
+        return None;
+    };
+    let bytes = fields.as_bytes()?;
+    if !Crossing::is_in(id, bytes) {
+        return None;
+    }
+    Crossing::from_bytes(bytes)
+}
+
+/// A slice crosses as its address and its length, and any other value as one of C's.
+fn shim(names: &Names, crossing: &Crossing) -> Result<String, String> {
+    let name = names.get(crossing.function());
+    let Some(symbol) = crossing.symbol() else {
+        return Err(format!("the compiler gave {name} no shim"));
+    };
+    let mut slices = Vec::new();
+    for index in 0..crossing.header().get().parameters.len() {
+        slices.push(format!("{}", crossing.is_slice(index)));
+    }
+    let adapter = names.get(object::foreign_id(foreign::adapter_name(crossing.name().as_str()).as_str()));
+    Ok(format!(
+        "{{\"adapter\":{},\"function\":{},\"slices\":{},\"symbol\":{}}}",
+        string(&adapter),
+        string(&name),
+        list(&slices),
+        string(symbol.as_str()),
+    ))
+}

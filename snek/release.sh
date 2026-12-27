@@ -2,7 +2,7 @@
 # release.sh PLATFORM VERSION OUT
 #
 # Builds `snek` on this host for x86_64-linux, aarch64-linux, aarch64-darwin or x86_64-windows, and writes the archive
-# OUT/snek-PLATFORM.tar.gz with just the executable in it. Those for Linux need no library of the host.
+# OUT/snek-PLATFORM.tar.gz with the executable and its license texts in it. Those for Linux need no library of the host.
 set -euo pipefail
 
 platform=$1 version=$2
@@ -20,5 +20,5 @@ x86_64-windows) target=x86_64-pc-windows-msvc program=snek.exe ;;
 esac
 
 SNEK_VERSION=$version cargo build --release --locked -p snek --target "$target"
-tar -czf "$out/snek-$platform.tar.gz" -C "${CARGO_TARGET_DIR:-target}/$target/release" "$program"
+tar -czf "$out/snek-$platform.tar.gz" -C "${CARGO_TARGET_DIR:-target}/$target/release" "$program" -C "$PWD" COPYRIGHT LICENSE-APACHE LICENSE-MIT
 echo "wrote $out/snek-$platform.tar.gz"

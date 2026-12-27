@@ -214,6 +214,9 @@ pub enum Binary {
     Shr(Mode),
     RotateLeft,
     RotateRight,
+    BitDeposit,
+    BitExtract,
+    CarrylessMul,
     Eq,
     Ne,
     Lt,
@@ -245,6 +248,7 @@ pub enum Intrinsic {
     OverflowingSub,
     OverflowingMul,
     WideningMul,
+    WideningCarrylessMul,
     FunnelShl,
     FunnelShr,
     Select,
@@ -259,6 +263,10 @@ pub enum Intrinsic {
     WithAddr,
     ExposeProvenance,
     WithExposedProvenance,
+    MapPages,
+    UnmapPages,
+    RemapPages,
+    Spawn,
     AtomicLoad(Order),
     AtomicStore(Order),
     Swap(Order),
@@ -323,6 +331,10 @@ pub enum Vector {
     Shuffle(Operand, Operand, Vec<usize>),
     /// The lane of the first vector at each index in the second, or 0 past its end.
     Swizzle(Operand, Operand),
+    /// Four SHA-256 rounds over eight state words and four schedule words.
+    Sha256Rounds(Operand, Operand),
+    /// Four SHA-256 schedule words from sixteen existing words.
+    Sha256Schedule(Operand),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +447,15 @@ pub struct ThreadLocal {
     pub ty: Ty,
 }
 
+/// The function of Rust that an `extern "Rust"` function calls, which `rattle shims` writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shim {
+    /// Its name for a linker, with a hash of its own text.
+    pub symbol: String,
+    /// Which parameters are slices or strings, each of which it takes as an address and a length.
+    pub slices: Vec<bool>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub functions: BTreeMap<String, Function>,
@@ -442,6 +463,9 @@ pub struct Program {
     pub impls: BTreeMap<String, Impl>,
     pub statics: BTreeMap<String, Static>,
     pub thread_locals: BTreeMap<String, ThreadLocal>,
+    /// What each `extern "Rust"` function calls, by the function's path. Its body is a call of what has no MIR, so whoever doesn't look
+    /// here refuses it. Only a [hosted program](crate::pkg::hosted) has any.
+    pub shims: BTreeMap<String, Shim>,
 }
 
 /// The operands that a statement reads itself, and not those of the statements inside of it.
@@ -510,6 +534,8 @@ pub fn in_vector<'a>(vector: &'a Vector, read: &mut Vec<&'a Operand>) {
         Vector::Fold(_, a, b) | Vector::Shuffle(a, b, _) | Vector::Swizzle(a, b) => {
             read.extend([a, b]);
         }
+        Vector::Sha256Rounds(state, words) => read.extend([state, words]),
+        Vector::Sha256Schedule(words) => read.push(words),
     }
 }
 

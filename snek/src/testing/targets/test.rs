@@ -9,6 +9,7 @@ fn host(arch: &'static str, os: &'static str) -> Host {
         arch,
         os,
         triple: format!("{arch}-of-{os}"),
+        has_aarch32: false,
     }
 }
 
@@ -244,41 +245,71 @@ fn all_but_miri_and_the_interpreter_run_unasked() {
         "no-avx2",
         "no-fma",
         "simd128",
-        "neon",
         "asan",
         "tsan",
         "wasm32",
         "web",
-        "armv7",
         "armv7-gnu",
     ];
     assert_eq!(names(&chosen), expected);
-    assert!(chosen.skipped.is_empty() && !chosen.is_interpreted);
+    let skipped: Vec<_> = chosen.skipped.iter().map(|it| it.0).collect();
+    assert_eq!(skipped, ["neon", "armv7"]);
+    assert!(!chosen.is_interpreted);
 }
 
 #[test]
 fn a_host_names_what_it_cannot_run() {
-    let mac = host("aarch64", "macos");
-    let chosen = choose(&mac, &[]).unwrap();
-    let skipped: Vec<_> = chosen.skipped.iter().map(|it| it.0).collect();
-    assert_eq!(skipped, ["avx2", "no-avx2", "no-fma", "neon", "armv7"]);
-    assert!(names(&chosen).contains(&"armv7-gnu"));
-    // Asked for, it's an error, unless a part of it can run.
-    for word in ["avx2", "neon", "armv7"] {
-        let error = choose(&mac, &asked(&["asan", word])).unwrap_err();
+    for arm in [host("aarch64", "macos"), host("aarch64", "linux")] {
+        let chosen = choose(&arm, &[]).unwrap();
+        let skipped: Vec<_> = chosen.skipped.iter().map(|it| it.0).collect();
+        assert_eq!(skipped, ["avx2", "no-avx2", "no-fma", "armv7"]);
+        assert!(names(&chosen).contains(&"armv7-gnu"));
+        for word in skipped {
+            let error = choose(&arm, &asked(&["asan", word])).unwrap_err();
+            assert!(
+                error.to_string().contains(&format!("can't run {word}")),
+                "{error}"
+            );
+        }
+        // A group still runs its native targets.
+        let chosen = choose(&arm, &asked(&["host"])).unwrap();
+        assert_eq!(
+            names(&chosen),
+            ["debug", "release", "scalar", "simd128", "neon"]
+        );
+        let neon = named(&arm, "neon").unwrap();
+        assert_eq!(neon.emulator, None);
+        assert_eq!(neon.triple, None);
+        assert_eq!(known(&arm, "armv7").unwrap().name, "armv7");
+    }
+
+    let pi = Host {
+        has_aarch32: true,
+        ..host("aarch64", "linux")
+    };
+    let chosen = choose(&pi, &asked(&["neon", "armv7"])).unwrap();
+    assert_eq!(names(&chosen), ["neon", "armv7", "armv7-gnu"]);
+    assert!(chosen.targets.iter().all(|it| it.emulator.is_none()));
+    let armv7 = named(&pi, "armv7").unwrap();
+    assert_eq!(
+        armv7.triple.as_deref(),
+        Some("armv7-unknown-linux-musleabihf")
+    );
+    assert!(!armv7.is_only_built);
+    assert_eq!(armv7.refuses, None);
+
+    let x86 = host("x86_64", "linux");
+    for word in ["neon", "armv7"] {
+        let error = choose(&x86, &asked(&[word])).unwrap_err();
         assert!(
             error.to_string().contains(&format!("can't run {word}")),
             "{error}"
         );
     }
-    // It can still build for it.
-    assert_eq!(known(&mac, "armv7").unwrap().name, "armv7");
-    let chosen = choose(&mac, &asked(&["host"])).unwrap();
-    assert_eq!(names(&chosen), ["debug", "release", "scalar", "simd128"]);
-    assert_eq!(chosen.skipped.len(), 4);
-    // On ARM64 Linux the programs for NEON run by themselves.
-    let arm = choose(&host("aarch64", "linux"), &asked(&["neon"])).unwrap();
-    assert_eq!(arm.targets[0].emulator, None);
+    let gnu = choose(&x86, &asked(&["armv7-gnu"])).unwrap();
+    assert_eq!(names(&gnu), ["armv7-gnu"]);
+    assert!(gnu.targets[0].is_only_built);
+    assert_eq!(gnu.targets[0].refuses, Some("spike"));
 }
 
 #[test]

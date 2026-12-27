@@ -315,6 +315,7 @@ pub struct Global {
 
 #[derive(Debug, Default)]
 pub struct Module {
+    pub is_arm: bool,
     pub functions: Vec<Function>,
     pub names: HashMap<String, usize>,
     pub globals: HashMap<String, Global>,
@@ -1061,20 +1062,30 @@ pub fn own_align(ty: &Ty) -> Result<u64> {
 }
 
 /// The lines before the functions and after them that say nothing of one.
-const TARGET: [&str; 2] = [
+const X64: [&str; 2] = [
     r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
     r#"target triple = "x86_64-unknown-linux-gnu""#,
 ];
 
+const ARM64: [&str; 2] = [
+    r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32""#,
+    r#"target triple = "aarch64-unknown-linux-gnu""#,
+];
+
 pub fn parse(text: &str) -> Result<Module> {
-    let mut module = Module::default();
+    let is_arm = text.lines().any(|line| line == ARM64[1]);
+    let target = if is_arm { ARM64 } else { X64 };
+    let mut module = Module {
+        is_arm,
+        ..Module::default()
+    };
     let mut path = None;
     let mut lines = text.lines().enumerate();
     while let Some((number, line)) = lines.next() {
         let place = |error: String| format!("line {}: {error}: {line}", number + 1);
         if let Some(it) = line.strip_prefix("; ") {
             path = Some(it.to_string());
-        } else if line.is_empty() || TARGET.contains(&line) || DECLARATIONS.contains(&line) {
+        } else if line.is_empty() || target.contains(&line) || DECLARATIONS.contains(&line) {
         } else if line.starts_with("define ") {
             let mut function = header(line).map_err(place)?;
             function.0.path = path.take();
@@ -1092,10 +1103,17 @@ pub fn parse(text: &str) -> Result<Module> {
             }
         } else if line == "!0 = !{}" || line == "!1 = !{i8 0, i8 2}" {
         } else if let Some(it) = line.strip_prefix("attributes #0 = { nounwind") {
-            let cpu = it.strip_prefix(" \"target-cpu\"=\"");
-            let cpu = cpu.and_then(|it| it.strip_suffix("\" }"));
-            let is_known = it == " }" || cpu.is_some_and(|it| !it.contains('"'));
-            if !is_known {
+            let mut attributes = it;
+            for name in ["target-cpu", "target-features"] {
+                let prefix = format!(" \"{name}\"=\"");
+                if let Some(rest) = attributes.strip_prefix(&prefix) {
+                    let Some((_, rest)) = rest.split_once('"') else {
+                        return Err(place("no rule for the attributes".into()));
+                    };
+                    attributes = rest;
+                }
+            }
+            if attributes != " }" {
                 return Err(place("no rule for the attributes".into()));
             }
         } else {

@@ -17,6 +17,7 @@ use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use rattle_typed::vars::Var;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use wasm_encoder::ValType;
 
@@ -131,6 +132,17 @@ fn public_name(name: String) -> String {
     name.replace("slab_store::store::", "slab::store::")
         .replace("kuic_varint::coding::", "kuic_base::coding::")
         .replace("kuic_varint::varint::", "kuic_base::varint::")
+}
+
+/// The stable ABI contract for a described web module.
+pub fn contract(description: &Description) -> Result<u64> {
+    let json = serde_json::to_vec(description).map_err(|error| error.to_string())?;
+    let digest = Sha256::digest(json);
+    let mut value = 0u64;
+    for &byte in &digest[..8] {
+        value = (value << 8) | u64::from(byte);
+    }
+    Ok(value)
 }
 
 pub fn borrowed(surface: &Surface) -> bool {
@@ -458,7 +470,7 @@ impl<'i> Describer<'i> {
                 && let Some((_, _, inner)) = emitter.cell(vars[0])
             {
                 let mut var = vars[0];
-                if emitter.is_hybrid && !emitter.is_linear(var) {
+                if !emitter.is_linear(var) {
                     // The shell copies it from there.
                     var = emitter.fresh()?;
                     emitter.leads_to(var, element, &inner)?;
