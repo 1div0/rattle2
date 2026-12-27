@@ -8,8 +8,29 @@ fn relative_paths_reject_absolute_and_parent_escape() {
     assert!(relative("proofs/a/../b").is_err());
 }
 
+// A concurrent fork can inherit a writable descriptor while we stage a
+// script, making the immediately following exec fail with ETXTBSY on Linux.
+// Run these steps in a process where no other tests are spawning children.
 #[cfg(unix)]
 #[test]
+fn staged_executables() -> Result<()> {
+    const OWNER: &str = "SNEK_TEST_STAGED_EXECUTABLES";
+    if std::env::var_os(OWNER).is_some() {
+        staging_hides_siblings_and_freezes_inputs()?;
+        hosted_steps_use_staged_tools_and_scratch_outputs()?;
+        #[cfg(target_os = "linux")]
+        expected_panics_require_the_backend_signal_and_message()?;
+        return Ok(());
+    }
+    let status = Command::new(std::env::current_exe()?)
+        .args(["--exact", "sandbox::test::staged_executables"])
+        .env(OWNER, "1")
+        .status()?;
+    ensure!(status.success(), "staged executable tests failed: {status}");
+    Ok(())
+}
+
+#[cfg(unix)]
 fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let root = tempfile::tempdir()?;
@@ -249,7 +270,6 @@ fn only_the_committed_axioms_pass() -> Result<()> {
 }
 
 #[cfg(unix)]
-#[test]
 fn hosted_steps_use_staged_tools_and_scratch_outputs() -> Result<()> {
     let root = tempfile::tempdir()?;
     let sealed = Sealed {
@@ -322,7 +342,6 @@ fn hosted_steps_use_staged_tools_and_scratch_outputs() -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
 fn expected_panics_require_the_backend_signal_and_message() -> Result<()> {
     let root = tempfile::tempdir()?;
     let sealed = Sealed {
