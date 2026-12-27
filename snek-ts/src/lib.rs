@@ -1,6 +1,11 @@
 //! Generate declarations and the dispatch table together. A backend supplies the
 //! types in its handles and implements the operations at the leaves of the table.
 
+#![cfg_attr(
+    not(test),
+    deny(clippy::expect_used, clippy::panic, clippy::unwrap_used)
+)]
+
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,7 +50,7 @@ pub struct Variant<'a> {
 }
 
 /// What both bindings import beside their own part, as `shared.mjs`.
-pub const SHARED: &str = include_str!("typescript/shared.mjs");
+pub const SHARED: &str = include_str!("shared.mjs");
 
 /// The end of the declarations of every package, by which a program loads the API whatever it is made of.
 pub const LOAD: &str = "
