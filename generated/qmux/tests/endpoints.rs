@@ -597,9 +597,15 @@ fn check(world: World) -> Result<Stats, Error<Trace<World>>> {
         .map(|report| report.stats)
 }
 
-fn live(checker: Checker<World>) -> Result<Stats, Error<Trace<World>>> {
+fn live(
+    checker: Checker<World>,
+    goals: Vec<(&'static str, Box<dyn Fn(&World) -> bool>)>,
+) -> Result<Stats, Error<Trace<World>>> {
+    let mut checker = checker.fingerprint();
+    for (name, goal) in goals {
+        checker = checker.cover(name, goal);
+    }
     checker
-        .fingerprint()
         .live(&[
             Property::leads_to(
                 "a blocked writer gets credit",
@@ -633,10 +639,9 @@ const CROSSING: Bounds = Bounds {
 
 fn come_to_rest(bounds: Bounds) {
     let world = World::new(bounds, Bug::None);
-    let stats = check(world.clone()).unwrap_or_else(|error| panic!("{error}"));
-    let lively = live(klaw::checker(world)).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(lively.distinct, stats.distinct);
-    println!("{bounds:?}: {stats:?}");
+    let lively = live(klaw::checker(world), vec![]).unwrap_or_else(|error| panic!("{error}"));
+    assert!(lively.quiet > 0, "nothing came to its end");
+    println!("{bounds:?}: {lively:?}");
 }
 
 #[test]
@@ -666,30 +671,46 @@ fn crossing_closes_come_to_rest() {
 /// The rules are about something: each of these happens.
 #[test]
 fn the_races_are_reached() {
-    let reaches = |bounds, goal: fn(&World) -> bool| {
-        let found = klaw::checker(World::new(bounds, Bug::None)).find(goal);
-        assert!(found.expect("no bound").is_some());
-    };
-    reaches(TIGHT, World::is_blocked);
-    // It gets the rest of the stream after it was told of the close.
-    reaches(TIGHT, |it| {
-        let server = &it.sides[SERVER];
-        server.cause.is_some() && server.task == Task::Read && server.received.len() < 3
-    });
-    // Both closed before they heard of it.
-    reaches(CROSSING, |it| {
-        it.sides
-            .iter()
-            .all(|it| matches!(it.cause, Some(Told::Here(_))))
-    });
-    // The transport is full as the endpoint closes.
-    reaches(CROSSING, |it| {
-        it.sides[SERVER].cause.is_some() && !it.sides[SERVER].is_ended && it.ways[SERVER].len() == 1
-    });
-    // A writer that waits for credit hears of a close instead.
-    reaches(CROSSING, |it| {
-        it.is_blocked() && it.sides[CLIENT].cause.is_some()
-    });
+    live(
+        klaw::checker(World::new(TIGHT, Bug::None)),
+        vec![
+            ("a blocked writer", Box::new(World::is_blocked)),
+            (
+                "the rest of the stream after a close",
+                Box::new(|it: &World| {
+                    let server = &it.sides[SERVER];
+                    server.cause.is_some() && server.task == Task::Read && server.received.len() < 3
+                }),
+            ),
+        ],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    live(
+        klaw::checker(World::new(CROSSING, Bug::None)),
+        vec![
+            (
+                "both closed before hearing of it",
+                Box::new(|it: &World| {
+                    it.sides
+                        .iter()
+                        .all(|it| matches!(it.cause, Some(Told::Here(_))))
+                }),
+            ),
+            (
+                "the transport is full as the endpoint closes",
+                Box::new(|it: &World| {
+                    it.sides[SERVER].cause.is_some()
+                        && !it.sides[SERVER].is_ended
+                        && it.ways[SERVER].len() == 1
+                }),
+            ),
+            (
+                "a blocked writer hears of a close",
+                Box::new(|it: &World| it.is_blocked() && it.sides[CLIENT].cause.is_some()),
+            ),
+        ],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
 }
 
 /// What each event makes of a world.

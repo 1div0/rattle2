@@ -1241,8 +1241,8 @@ impl Fair for World {
 
 /// What a run may reach along the way or only once nothing more can happen.
 pub enum Goal {
-    State(Box<dyn Fn(&World) -> bool>),
-    Quiet(Box<dyn Fn(&World) -> bool>),
+    State(Box<dyn Fn(&World) -> bool + Sync>),
+    Quiet(Box<dyn Fn(&World) -> bool + Sync>),
 }
 
 pub fn live(scene: Scene) -> Result<Stats, Error<Trace<World>>> {
@@ -1255,7 +1255,9 @@ fn comes_to(scene: Scene, goals: Vec<Goal>) -> Result<Stats, Error<Trace<World>>
     const NAMES: [&str; 5] = ["1", "2", "3", "4", "5"];
     assert!(goals.len() <= NAMES.len());
     // Some scenes visit hundreds of thousands of worlds, each with both input histories.
-    let mut checker = klaw::checker(World::new(scene)).fingerprint();
+    let mut checker = klaw::checker(World::new(scene))
+        .fingerprint()
+        .threads(std::num::NonZeroUsize::new(4).unwrap());
     for (name, goal) in NAMES.into_iter().zip(goals) {
         checker = match goal {
             Goal::State(test) => checker.cover(name, test),

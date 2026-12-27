@@ -274,7 +274,13 @@ fn check(world: World) -> Result<Stats, Error<Trace<World>>> {
         .map(|report| report.stats)
 }
 
-fn live(checker: Checker<World>) -> Result<Stats, Error<Trace<World>>> {
+fn live(
+    mut checker: Checker<World>,
+    goals: Vec<(&'static str, Box<dyn Fn(&World) -> bool>)>,
+) -> Result<Stats, Error<Trace<World>>> {
+    for (name, goal) in goals {
+        checker = checker.cover(name, goal);
+    }
     checker
         .fingerprint()
         .live(&[
@@ -295,11 +301,10 @@ fn every_schedule_delivers() {
     for closes in [true, false] {
         for (producers, pushes, consumers) in [(1, 2, 1), (1, 2, 2), (2, 1, 1), (2, 1, 2)] {
             let world = World::new(producers, pushes, consumers, closes, Bug::None);
-            let stats = check(world.clone()).unwrap_or_else(|error| panic!("{error}"));
-            assert!(stats.quiet > 0, "nothing came to its end");
-            let lively = live(klaw::checker(world)).unwrap_or_else(|error| panic!("{error}"));
-            assert_eq!(lively.distinct, stats.distinct);
-            println!("{producers}x{pushes} to {consumers}, closes: {closes}: {stats:?}");
+            let lively =
+                live(klaw::checker(world), vec![]).unwrap_or_else(|error| panic!("{error}"));
+            assert!(lively.quiet > 0, "nothing came to its end");
+            println!("{producers}x{pushes} to {consumers}, closes: {closes}: {lively:?}");
         }
     }
 }
@@ -324,9 +329,6 @@ fn the_races_are_reached() {
             _ => false,
         })
     };
-    let found = klaw::checker(world.clone()).find(is_stale);
-    assert!(found.expect("no bound").is_some(), "no stale wait");
-
     let is_early = |it: &World| {
         it.threads.iter().enumerate().any(|(at, thread)| match thread {
             Thread::Wake(_, woken, _) => woken.iter().any(
@@ -335,11 +337,14 @@ fn the_races_are_reached() {
             _ => false,
         })
     };
-    let found = klaw::checker(world).find(is_early);
-    assert!(
-        found.expect("no bound").is_some(),
-        "no wake before the park"
-    );
+    live(
+        klaw::checker(world),
+        vec![
+            ("a stale wait", Box::new(is_stale)),
+            ("a wake before the park", Box::new(is_early)),
+        ],
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[track_caller]
@@ -371,6 +376,9 @@ fn lost_wakes_are_found() {
 fn livelocks_are_found() {
     for bug in [Bug::BusyPoll, Bug::WakeOthers] {
         let world = World::new(1, 1, 2, false, bug);
-        assert_rule(live(klaw::checker(world)), "the threads come to rest");
+        assert_rule(
+            live(klaw::checker(world), vec![]),
+            "the threads come to rest",
+        );
     }
 }
