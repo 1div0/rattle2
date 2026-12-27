@@ -1626,13 +1626,18 @@ fn json_error(error: &str) {
     }
 }
 
+/// The scale harness is a separate invocation. It must never produce a usable proof receipt.
+fn scale() -> bool {
+    std::env::args_os().nth(1).is_some_and(|it| it == "__scale")
+}
+
 fn main() -> ExitCode {
     if std::env::args_os()
         .nth(1)
         .as_deref()
         .is_some_and(|it| it == "__step")
     {
-        return match sandbox::worker::main(std::env::args()) {
+        return match sandbox::worker::main() {
             Ok(code) => ExitCode::from(code),
             Err(error) => {
                 eprintln!("error: snek worker: {error:#}");
@@ -1640,7 +1645,20 @@ fn main() -> ExitCode {
             }
         };
     }
-    let cli = Cli::try_parse().unwrap_or_else(|error| {
+    let cli = if scale() {
+        if std::env::var_os("SNEK_RUNNER").as_deref() != Some("rust".as_ref())
+            || !matches!(std::env::args().nth(2).as_deref(), Some("prove" | "status"))
+            || std::env::args_os().len() != 3
+        {
+            eprintln!("invalid scale harness invocation");
+            return ExitCode::from(2);
+        }
+        eprintln!("scale simulation only, no proof");
+        Cli::try_parse_from(std::env::args_os().skip(1))
+    } else {
+        Cli::try_parse()
+    }
+    .unwrap_or_else(|error| {
         if error.use_stderr() {
             json_error(&error.to_string());
         }

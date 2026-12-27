@@ -496,12 +496,7 @@ impl Tree {
             .to_str()
             .context("the checkout's folder isn't UTF-8")?;
         git(&["archive", "--output", to, &commit])?;
-        output(
-            Command::new("tar")
-                .arg("-xf")
-                .arg(&archive)
-                .current_dir(folder.path()),
-        )?;
+        tar::Archive::new(File::open(archive)?).unpack(folder.path())?;
         ensure!(
             folder.path().join("snek.toml").exists(),
             "{commit} is from before each crate had a snek.toml"

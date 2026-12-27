@@ -159,7 +159,7 @@ pub struct Measured {
     pub total: u64,
 }
 
-/// Reads what the scripts print: the program, the entry, the passes, their cost, that of no pass, and the total of one. If
+/// Reads what the measurement step prints: the program, the entry, the passes, their cost, that of no pass, and the total of one. If
 /// they were timed, what the clock says of the passes and of none is last.
 pub fn measured(text: &str) -> Result<Vec<Measured>, Error> {
     let read = |line: &str| {

@@ -51,10 +51,15 @@ struct Sealed {
     checkout: PathBuf,
     commit: String,
     work_root: PathBuf,
+    code: &'static str,
 }
 impl Sealed {
     fn digest(&self) -> Digest {
-        Digest::of_parts([LAYOUT.as_bytes(), self.commit.as_bytes(), CODE.as_bytes()])
+        Digest::of_parts([
+            LAYOUT.as_bytes(),
+            self.commit.as_bytes(),
+            self.code.as_bytes(),
+        ])
     }
 }
 
@@ -68,34 +73,28 @@ impl Sandbox {
             checkout: pins.checkout.clone(),
             commit: pins.commit.clone(),
             work_root,
+            code: if crate::scale() {
+                "scale stub (no proof)"
+            } else {
+                CODE
+            },
         };
         for folder in [&sealed.stdlib, &sealed.checkout] {
             ensure!(folder.is_dir(), "missing {}", folder.display());
             freeze(folder)?;
         }
+        let worker = std::env::current_exe()?;
+        // Unit tests run inside libtest, which has no __step entry point.
+        #[cfg(test)]
         let worker = std::env::var_os("SNEK_WORKER")
             .map(PathBuf::from)
-            .unwrap_or(std::env::current_exe()?);
-        let worker = if worker
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("snek-"))
-        {
-            worker
-                .parent()
-                .and_then(|dir| {
-                    let candidate = dir.parent()?.join("snek");
-                    candidate.is_file().then_some(candidate)
-                })
-                .unwrap_or(worker)
-        } else {
-            worker
-        };
+            .unwrap_or(worker);
         let places = vec![
             pins.stdlib.clone().into(),
             pins.stdlib_hash.clone().into(),
             pins.checkout.clone().into(),
             pins.commit.clone().into(),
-            CODE.into(),
+            sealed.code.into(),
             worker.into(),
         ];
         Ok(Self {
@@ -120,10 +119,16 @@ impl Sandbox {
         store: &Store,
         kept: Option<&Path>,
     ) -> Result<Done> {
-        if std::env::var_os("SNEK_SCALE_STUB").is_some() {
+        if crate::scale() {
             let mut outputs = Outputs::new();
             for name in &step.outputs {
-                let bytes = format!("scale-stub:{}:{}\n", step.name(), name).into_bytes();
+                let bytes = format!("scale-stub:{}:{}\n", step.name(), name)
+                    .as_bytes()
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .take(16384)
+                    .collect::<Vec<_>>();
                 let digest = Digest::of(&bytes);
                 let mut file = store.temporary()?;
                 file.write_all(&bytes)?;
@@ -235,8 +240,8 @@ fn sweep_stale(root: &Path) -> Result<()> {
         let Ok(pid) = pid.parse::<i32>() else {
             continue;
         };
-        // SAFETY: signal zero checks existence without delivering a signal.
         if pid > 0
+            // SAFETY: signal zero checks existence without delivering a signal.
             && unsafe { libc::kill(pid, 0) } != 0
             && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         {
@@ -266,7 +271,7 @@ impl Sealed {
         &self,
         files: Vec<(&str, PathBuf)>,
         image: Option<&str>,
-        _has_checkout: bool,
+        has_checkout: bool,
     ) -> Result<Work<'_>> {
         let dir = tempfile::Builder::new()
             .prefix(&format!("work.{}.", std::process::id()))
@@ -287,10 +292,6 @@ impl Sealed {
                 !path.starts_with("tmp") && !path.starts_with("kept") && !path.starts_with("home"),
                 "input in scratch space"
             );
-            // Declared files from the pinned Rattle checkout are already visible through its read-only symlink.
-            if image.is_some() && path.starts_with("rattle/rattle/") {
-                continue;
-            }
             let to = work.path(&path);
             fs::create_dir_all(to.parent().context("missing parent")?)?;
             let mut file = File::create_new(&to)
@@ -311,7 +312,7 @@ impl Sealed {
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
-            if _has_checkout || image.is_some() {
+            if has_checkout {
                 std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
             }
         }

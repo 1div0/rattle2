@@ -286,7 +286,10 @@ impl Asks {
 }
 
 /// A process of the runner, which only has to be told what to do.
-struct Started { child: Child, _group: crate::sandbox::process::Group }
+struct Started {
+    child: Child,
+    _group: crate::sandbox::process::Group,
+}
 
 impl Drop for Started {
     fn drop(&mut self) {
@@ -355,7 +358,9 @@ impl Program {
         write(child.child.stdin.as_mut().context("no stdin")?, &request)?;
         let (tag, mut answer) = receive(child.child.stdout.as_mut().context("no stdout")?)?;
         ensure!(
-            tag == TOOLCHAIN && answer.digest()? == toolchain.sandbox && child.child.wait()?.success(),
+            tag == TOOLCHAIN
+                && answer.digest()? == toolchain.sandbox
+                && child.child.wait()?.success(),
             "the runner could not confirm the toolchain"
         );
         Ok(())
@@ -369,7 +374,10 @@ impl Program {
             .stdout(Stdio::piped());
         let (child, group) = crate::sandbox::process::spawn(&mut command)
             .with_context(|| format!("can't start {}", self.path.display()))?;
-        let mut child = Started { child, _group: group };
+        let mut child = Started {
+            child,
+            _group: group,
+        };
         write(child.child.stdin.as_mut().context("no stdin")?, &self.host)?;
         Ok(child)
     }

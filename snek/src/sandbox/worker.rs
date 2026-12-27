@@ -1,12 +1,25 @@
 use super::*;
 use anyhow::{Context, Result, ensure};
 use std::io::Write;
+#[cfg(unix)]
+use std::os::fd::FromRawFd;
 use std::path::PathBuf;
 
-/// Private worker used by the native Rattle runner. Its arguments are internal and never enter a plan key.
-pub(crate) fn main(mut args: impl Iterator<Item = String>) -> Result<u8> {
-    let _ = args.next();
-    let _ = args.next();
+/// The native runner is a process group leader. process.c passes the step
+/// over stdin so only the worker's fixed name appears in the argument list.
+pub(crate) fn main() -> Result<u8> {
+    use std::io::Read;
+    #[cfg(target_os = "linux")]
+    // SAFETY: getpgrp has no arguments or preconditions. If our parent
+    // already died, the inherited group still identifies it.
+    process::follow(unsafe { libc::getpgrp() } as u32)?;
+    let mut request = String::new();
+    std::io::stdin().read_to_string(&mut request)?;
+    let mut args = request
+        .strip_suffix('\0')
+        .context("truncated step")?
+        .split('\0')
+        .map(String::from);
     let stdlib = PathBuf::from(args.next().context("missing stdlib")?);
     let checkout = PathBuf::from(args.next().context("missing checkout")?);
     let commit = args.next().context("missing commit")?;
@@ -19,7 +32,6 @@ pub(crate) fn main(mut args: impl Iterator<Item = String>) -> Result<u8> {
         "" | "-" => None,
         it => Some(it.to_owned()),
     };
-    let kept_name = kept.clone();
     let before = match args.next().context("missing trial cache")?.as_str() {
         "" | "-" => None,
         it => Some(PathBuf::from(it)),
@@ -40,15 +52,33 @@ pub(crate) fn main(mut args: impl Iterator<Item = String>) -> Result<u8> {
         "missing step command separator"
     );
     let command = args.collect::<Vec<_>>();
-    let work_root = std::env::temp_dir().join("rattle2").join("snek-worker");
-    fs::create_dir_all(&work_root)?;
-    sweep_stale(&work_root)?;
+    let work_root = stdlib
+        .ancestors()
+        .nth(2)
+        .context("missing toolchain cache")?
+        .join("snek");
     let sealed = Sealed {
         stdlib,
         checkout,
         commit,
         work_root,
+        code: CODE,
     };
+    #[cfg(unix)]
+    let cores = if command.first().is_some_and(|op| op == "answers") {
+        // SAFETY: duplicate the pipe supplied by process.c, take ownership
+        // only of the new descriptor and never lend it to subprocesses.
+        let fd = unsafe { libc::fcntl(5, libc::F_DUPFD_CLOEXEC, 0) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        // SAFETY: fcntl returned a new owned file descriptor above.
+        Some(unsafe { File::from_raw_fd(fd) })
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let cores = None;
     let work = sealed.stage(
         files
             .iter()
@@ -63,28 +93,27 @@ pub(crate) fn main(mut args: impl Iterator<Item = String>) -> Result<u8> {
         kept.as_deref(),
         before.as_deref(),
         image.as_deref(),
-        None,
+        cores.as_ref(),
     )?;
     eprint!("{}", done.text);
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
     writeln!(stdout, "status {}", done.status)?;
-    if let Some(kept) = done.kept {
-        let bytes = std::fs::read(kept.path())?;
-        let name = kept_name.as_deref().context("kept name missing")?;
-        writeln!(stdout, "{} {}", bytes.len(), name)?;
-        stdout.write_all(&bytes)?;
-        let _ = std::fs::remove_file(kept.path());
+    if let Some(archive) = done.kept {
+        let name = kept.as_deref().context("kept name missing")?;
+        send(&mut stdout, archive.reopen()?, name)?;
     }
     if done.status == 0 {
         for name in &outputs {
-            let mut file = work.output(name)?;
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut file, &mut bytes)?;
-            writeln!(stdout, "{} {}", bytes.len(), name)?;
-            stdout.write_all(&bytes)?;
+            send(&mut stdout, work.output(name)?, name)?;
         }
     }
     writeln!(stdout, "end")?;
     stdout.flush()?;
     Ok(0)
+}
+
+fn send(out: &mut impl Write, mut file: File, name: &str) -> Result<()> {
+    writeln!(out, "{} {name}", file.metadata()?.len())?;
+    io::copy(&mut file, out)?;
+    Ok(())
 }

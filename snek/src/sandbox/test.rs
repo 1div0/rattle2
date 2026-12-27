@@ -10,13 +10,135 @@ fn relative_paths_reject_absolute_and_parent_escape() {
 
 #[cfg(unix)]
 #[test]
-fn process_group_cleanup_kills_descendant() {
-    use std::process::Command;
-    let mut command = Command::new("sh");
-    command.args(["-c", "sleep 60 & wait"]);
-    let (mut child, group) = process::spawn(&mut command).expect("spawn");
-    let pid = child.id();
-    drop(group);
-    let _ = child.wait();
-    assert!(unsafe { libc::kill(i32::try_from(pid).unwrap(), 0) } != 0);
+fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir()?;
+    let sealed = Sealed {
+        stdlib: root.path().join("stdlib"),
+        checkout: root.path().join("checkout"),
+        commit: "commit".to_owned(),
+        work_root: root.path().to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    fs::create_dir(&sealed.checkout)?;
+    let compiler = sealed.stdlib.join("rattle");
+    fs::write(&compiler, b"#!/bin/sh\n[ \"$HOME:$TMPDIR:$RATTLE_COMMIT\" = home:tmp:commit ] || exit 1\ntest -e crates/example/src/sibling.rt || { echo sibling.rt >&2; exit 7; }\n")?;
+    mode(&compiler, 0o755)?;
+    fs::write(sealed.checkout.join("library"), "private")?;
+    freeze(&sealed.stdlib)?;
+    freeze(&sealed.checkout)?;
+
+    let source = root.path().join("main.rt");
+    fs::write(&source, "input")?;
+    fs::write(root.path().join("sibling.rt"), "undeclared\n")?;
+    let input = "crates/example/src/main.rt";
+    let work = sealed.stage(vec![(input, source.clone())], None, true)?;
+    let result = work.run(&["stdlib/rattle".into()], &[], None, None, None, None)?;
+    assert_eq!(result.status, 7, "{}", result.text);
+    assert!(result.outputs.is_empty());
+    assert!(result.text.contains("sibling.rt"));
+    assert_ne!(
+        fs::metadata(&source)?.ino(),
+        fs::metadata(work.path(input))?.ino()
+    );
+    for (path, bits, original) in [
+        (input, 0o444, source),
+        ("stdlib/rattle", 0o555, compiler),
+        ("rattle/library", 0o444, sealed.checkout.join("library")),
+    ] {
+        let path = work.path(path);
+        let before = fs::read(&original)?;
+        assert_eq!(fs::metadata(&path)?.mode() & 0o777, bits);
+        let parent = path.parent().unwrap();
+        assert_eq!(fs::metadata(parent)?.mode() & 0o777, 0o555);
+        // Root can bypass the mode bits.
+        if !root_user() {
+            assert_eq!(
+                fs::write(&path, "changed").unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            assert!(File::create(parent.join("extra")).is_err());
+        }
+        assert_eq!(fs::read(&original)?, before);
+    }
+    for name in ["stdlib", "rattle"] {
+        assert!(work.path(name).is_symlink());
+    }
+    let path = work.dir.path().to_owned();
+    sweep_stale(root.path())?;
+    assert!(path.exists());
+    drop(work);
+    assert!(!path.exists());
+    thaw(root.path())?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn root_user() -> bool {
+    // SAFETY: geteuid takes no arguments.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read};
+    const OWNER: &str = "SNEK_TEST_GROUP_OWNER";
+    if let Some(path) = std::env::var_os(OWNER) {
+        let root = PathBuf::from(path);
+        let sealed = Sealed {
+            stdlib: root.clone(),
+            checkout: root.clone(),
+            commit: String::new(),
+            work_root: root,
+            code: CODE,
+        };
+        let work = sealed.stage(Vec::new(), None, false)?;
+        // Only the grandchild writes the readiness line. Its inherited stdout
+        // stays open until it is killed, even after the group leader exits.
+        let mut cmd = work.command("/bin/sh");
+        cmd.args(["-c", "(echo ready; read -r x < tmp/hold) & wait"]);
+        let fifo = std::ffi::CString::new(work.path("tmp/hold").as_os_str().as_encoded_bytes())?;
+        // SAFETY: the path is NUL-terminated and valid for the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (mut child, _group) = process::spawn(&mut cmd)?;
+        child.wait()?;
+        bail!("the step was not interrupted");
+    }
+    let root = tempfile::tempdir()?;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.args([
+        "interrupt_kills_descendants_and_next_start_sweeps_work",
+        "--nocapture",
+    ])
+    .env(OWNER, root.path())
+    .stdout(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.ends_with("ready\n") {
+        line.clear();
+        ensure!(out.read_line(&mut line)? > 0, "owner failed to start");
+    }
+    let pid = i32::try_from(child.id())?;
+    // SAFETY: signal only the test process just started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    assert_eq!(child.wait()?.code(), Some(128 + libc::SIGTERM));
+    assert_eq!(out.read_to_end(&mut Vec::new())?, 0);
+    assert_eq!(fs::read_dir(root.path())?.count(), 1);
+    sweep_stale(root.path())?;
+    assert_eq!(fs::read_dir(root.path())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn expected_panics_match_only_the_reported_message() {
+    let log = b"panicked: earlier\npanicked at src/lib.rt:4:6:\nlast panicked: later\n";
+    assert!(run::panic_matches(log, "6c617374"));
+    assert!(!run::panic_matches(log, "6561726c696572"));
+    assert!(!run::panic_matches(log, "737263"));
+    assert!(run::panic_matches(b"prefix panicked: \xff\x00", "ff00"));
+    assert!(!run::panic_matches(b"panicked: \x0f\xf0", "ff"));
+    assert!(!run::panic_matches(b"unrelated signal", ""));
 }

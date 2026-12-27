@@ -9,8 +9,6 @@
   binaryen,
   curl,
   git,
-  gnutar,
-  python3,
   version,
 }:
 let
@@ -30,9 +28,6 @@ in
       fileset = lib.fileset.unions [
         (lib.fileset.fileFilter (it: it.hasExt "rs" || it.name == "Cargo.toml") ../.)
         ../Cargo.lock
-        ../flake.lock
-        ../flake.nix
-        ../nix/shells/default.nix
         ../mir2llvm
         ../mir2rs
         ../mir2wasmgc
@@ -88,8 +83,6 @@ in
           lib.makeBinPath [
             curl
             git
-            gnutar
-            python3
             binaryen
           ]
         }

@@ -688,10 +688,9 @@ impl Plan {
         // Rattle rechecks the sources recorded in contracts, theorems and typings. Those
         // producers already include the sources inherited from their own dependencies.
         if matches!(
-                step.kind,
-                Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
-            )
-        {
+            step.kind,
+            Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
+        ) {
             let parents: BTreeSet<_> = step
                 .inputs
                 .values()
@@ -1594,7 +1593,7 @@ impl Plan {
         let executable = format!("proofs/{}", runner.stem);
         let compiled = self.verdict(&runner, &below, logic, &executable, Vec::new(), None);
 
-        // The second program is for tests with `io` clauses, which we don't support. An empty one fails them.
+        // The plain harness returns 52 for unsupported tests with `io` clauses.
         let report = format!("proofs/{stem}.report");
         let command = words(["test", &executable, &list]);
         let mut draft = Draft {

@@ -4,7 +4,7 @@ use super::*;
 fn proof_inputs_are_staged_below_private_foreign_directory() {
     assert_eq!(
         place("runner", "proofs/imports.o").unwrap(),
-        std::path::PathBuf::from(".tmp/proofs/runner.foreign/imports.o")
+        std::path::PathBuf::from("tests/image/.tmp/proofs/runner.foreign/imports.o")
     );
     assert_eq!(
         place("runner", "crates/a/src/lib.rt").unwrap(),

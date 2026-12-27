@@ -338,7 +338,6 @@ if [ -z "${SNEK_RUNNER:-}" ]; then
 	chmod u+w "$private_lib/rattle"
 	XDG_CACHE_HOME=$work/changed again
 	says "$checked"
-	chmod u+w "$private_lib"
 	size=$(stat -c %s "$private_lib/rattle")
 	for at in 0 "$((size / 2))" "$((size - 1))"; do
 		chmod u+w "$private_lib/rattle"
@@ -353,6 +352,7 @@ with open(sys.argv[1], "r+b") as f:
 		silent "$checked"
 		says "the compiler isn't the pinned one"
 	done
+	chmod u+w "$private_lib"
 fi
 again --recheck
 silent "$checked"

@@ -10,7 +10,8 @@ pub fn place(program: &str, path: &str) -> Result<PathBuf> {
     relative(program)?;
     relative(path)?;
     Ok(match path.strip_prefix("proofs/") {
-        Some(name) => PathBuf::from(format!(".tmp/proofs/{program}.foreign")).join(relative(name)?),
+        Some(name) => PathBuf::from(format!("tests/image/.tmp/proofs/{program}.foreign"))
+            .join(relative(name)?),
         None => PathBuf::from("tests/image").join(relative(path)?),
     })
 }
@@ -24,18 +25,27 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     let mut cmd = work.command("/bin/sh");
     cmd.args([script, "tmp/image"])
         .env("CARGO_NET_OFFLINE", "true");
-    for name in [
-        "PATH",
-        "LIBURING_INCLUDE",
-        "LIBURING_LIB",
-        "RUSTUP_HOME",
-        "CARGO_HOME",
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            cmd.env(name, value);
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    if program == "native_ffi" {
+        // Cargo vendor reads the local registry before the script switches
+        // CARGO_HOME to its private, vendored configuration.
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .or_else(|| std::env::home_dir().map(|home| home.join(".cargo").into_os_string()));
+        if let Some(value) = cargo_home {
+            cmd.env("CARGO_HOME", value);
+        }
+        for name in ["LIBURING_INCLUDE", "LIBURING_LIB", "RUSTUP_HOME"] {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
         }
     }
-    let code = finish(process::output(&mut cmd)?, text)?;
+    let output = process::output(&mut cmd)?;
+    let mut messages = String::new();
+    let code = finish(output, &mut messages)?;
+    text.push_str(&messages.replace(work.path("").to_string_lossy().trim_end_matches('/'), "."));
     if code == 0 {
         let file = work
             .path("tmp/image")

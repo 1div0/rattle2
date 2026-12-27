@@ -49,6 +49,48 @@ pub(super) fn axioms(work: &Work<'_>, args: &[String], text: &mut String) -> Res
     }
     Ok(1)
 }
+/// The pinned harness accepts the last panic at a line boundary, otherwise
+/// the first embedded panic. Compare whole bytes, including non-UTF-8 stderr.
+pub(super) fn panic_matches(errors: &[u8], wanted: &str) -> bool {
+    let errors = errors.strip_suffix(b"\n").unwrap_or(errors);
+    let mut first = None;
+    let mut last_line = None;
+    for (i, _) in errors
+        .windows(8)
+        .enumerate()
+        .filter(|(_, s)| *s == b"panicked")
+    {
+        let tail = &errors[i..];
+        let message = tail.strip_prefix(b"panicked: ").or_else(|| {
+            let location = tail.strip_prefix(b"panicked at ")?;
+            let end = location.iter().position(|b| *b == b'\n')?;
+            location[..end]
+                .ends_with(b":")
+                .then(|| &location[end.saturating_add(1)..])
+        });
+        if let Some(message) = message {
+            first.get_or_insert(message);
+            if i == 0 || errors[i.saturating_sub(1)] == b'\n' {
+                last_line = Some(message);
+            }
+        }
+    }
+    let Some(message) = last_line.or(first) else {
+        return false;
+    };
+    if wanted.is_empty() {
+        return true;
+    }
+    let Ok(bytes) = (0..wanted.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(wanted.get(i..i.saturating_add(2)).unwrap_or(""), 16))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    message.windows(bytes.len()).any(|part| part == bytes)
+}
+
 pub(super) fn tests(
     work: &Work<'_>,
     args: &[String],
@@ -59,9 +101,9 @@ pub(super) fn tests(
         bail!("invalid test command")
     };
     let tests = fs::read_to_string(work.path(list))?;
-    let (mut passed, mut failed) = (0, 0);
+    let (mut passed, mut failed) = (0u64, 0u64);
     let mut report_text = String::new();
-    if tests.is_empty() {
+    if tests.trim().is_empty() {
         text.push_str("there are no tests\n");
         return Ok(1);
     }
@@ -74,31 +116,22 @@ pub(super) fn tests(
             report_text.push_str(&format!("ignored {name}\n"));
             continue;
         }
-        let result = process::output(work.executable(exe)?.arg(id))?;
+        let result = process::test_output(work.executable(exe)?.arg(id))?;
         let status = code(&result);
         text.push_str(&String::from_utf8_lossy(&result.stderr));
         let ok = match (expected, status) {
             ("", 50) => true,
             ("panics", 132) => {
                 let wanted = words.next().unwrap_or_default();
-                let errors = String::from_utf8_lossy(&result.stderr);
-                let msg = errors
-                    .rsplit_once("panicked")
-                    .map(|(_, it)| it.split_once(':').map_or("", |x| x.1))
-                    .unwrap_or_default();
-                msg.trim_start()
-                    .bytes()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-                    .contains(wanted)
+                panic_matches(&result.stderr, wanted)
             }
             _ => false,
         };
         if ok {
-            passed += 1;
+            passed = passed.checked_add(1).context("too many passed tests")?;
             report_text.push_str(&format!("ok      {name}\n"));
         } else {
-            failed += 1;
+            failed = failed.checked_add(1).context("too many failed tests")?;
             report_text.push_str(&format!("FAILED  {name}: status {status}\n"));
         }
     }

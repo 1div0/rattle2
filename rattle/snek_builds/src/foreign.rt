@@ -162,12 +162,6 @@ fn committed_of(it: &Crate, foreign: &Foreign) -> Vec<u8>
     joined(&IN_CRATES, &it.name, &SLASH, &foreign.axioms)
 }
 
-pub const BASH: [u8; 4] = *b"bash";
-pub const STRICT: [u8; 4] = *b"-euo";
-pub const PIPEFAIL: [u8; 8] = *b"pipefail";
-pub const A_SCRIPT: [u8; 2] = *b"-c";
-/// Fails too if the committed list is no file: a pipe keeps the status of what reads it, which `<(..)` would lose.
-pub const COMPARE: [u8; 260] = *b"if ! changes=$({ test -f \"$1\" && sed '/^    \\/\\/ Why: /d' \"$1\"; } | diff - \"$2\"); then printf 'error: the verdict rests on other axioms than this file has. Read each that is new, say why it holds, and test it\\n --> %s:1:1\\n%s\\n' \"$1\" \"$changes\" >&2; exit 1; fi";
 pub const AXIOMS: [u8; 6] = *b"axioms";
 
 /// Compares the axioms of a verdict, which this step listed there, with the committed ones.
@@ -176,11 +170,6 @@ pub fn axioms(it: &Crate, foreign: &Foreign, joined: usize, list: &[u8]) -> Draf
 {
     let committed = committed_of(it, foreign);
     let mut draft = Draft::new();
-    draft.say(&BASH);
-    draft.say(&STRICT);
-    draft.say(&PIPEFAIL);
-    draft.say(&A_SCRIPT);
-    draft.say(&COMPARE);
     draft.say(&AXIOMS);
     draft.say(&committed);
     draft.say(list);

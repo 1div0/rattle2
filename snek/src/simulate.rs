@@ -69,7 +69,7 @@ pub fn foreign() -> Foreign {
 pub fn tools() -> Tools {
     let named = |list: &[&str]| list.iter().map(|it| ((*it).to_owned(), file(it))).collect();
     Tools {
-        harness: named(&["src/main.rt", "src/protocol.rt", "run_tests.sh"]),
+        harness: named(&["src/main.rt", "src/protocol.rt"]),
         printing: named(&[
             "ours/print.sh",
             "ours/interpret.sh",

@@ -65,12 +65,16 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
         use std::os::unix::process::CommandExt;
         watch()?;
         cmd.process_group(0);
-        #[cfg(target_os = "linux")]
         {
+            #[cfg(target_os = "linux")]
             let parent = std::process::id();
             // SAFETY: follow uses no locks or allocation after fork.
             unsafe {
-                cmd.pre_exec(move || follow(parent));
+                cmd.pre_exec(move || {
+                    #[cfg(target_os = "linux")]
+                    follow(parent)?;
+                    crate::unix::leave_no_cores()
+                });
             }
         }
     }
@@ -84,6 +88,15 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
 }
 
 pub fn output(cmd: &mut Command) -> Result<Output> {
+    capture(cmd, None)
+}
+
+/// Preserve the pinned harness's per-test deadline (bazel/run_tests.sh).
+pub fn test_output(cmd: &mut Command) -> Result<Output> {
+    capture(cmd, Some(std::time::Duration::from_secs(60)))
+}
+
+fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Output> {
     let (mut child, group) = spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let mut out = child.stdout.take().context("no stdout")?;
     let mut err = child.stderr.take().context("no stderr")?;
@@ -92,7 +105,18 @@ pub fn output(cmd: &mut Command) -> Result<Output> {
     let status = thread::scope(|scope| {
         let a = scope.spawn(|| out.read_to_end(&mut stdout));
         let b = scope.spawn(|| err.read_to_end(&mut stderr));
-        let result = child.wait();
+        let result = if let Some(limit) = limit {
+            let (send, receive) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let _ = send.send(child.wait());
+            });
+            match receive.recv_timeout(limit) {
+                Ok(status) => status,
+                Err(error) => Err(io::Error::new(io::ErrorKind::TimedOut, error)),
+            }
+        } else {
+            child.wait()
+        };
         drop(group);
         a.join().map_err(|_| anyhow::anyhow!("reading stdout"))??;
         b.join().map_err(|_| anyhow::anyhow!("reading stderr"))??;

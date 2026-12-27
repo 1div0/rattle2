@@ -51,7 +51,6 @@
         in
         {
           packages = {
-            # `snek` for any repository, which on x86-64 Linux comes with the /usr that Rattle runs on.
             snek = pkgs.callPackage ./snek/package.nix {
               version = self.shortRev or self.dirtyShortRev or "unknown";
             };

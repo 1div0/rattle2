@@ -1,8 +1,7 @@
 """scale.py [--crates N] SNEK...
 
 Times `snek status` with nothing changed, for each of these binaries, on a checkout with N small crates that it makes up, 500
-without an option. A stand-in for `bwrap` writes what each step would, so the cache is as large as if they were proven, and Rattle
-never runs. Nothing here says that anything is proven. It needs the toolchain, and a host where `snek` takes `bwrap` from PATH."""
+without an option. The internal Rust simulation writes synthetic data under distinct cache keys. It never proves anything."""
 
 import argparse
 import hashlib
@@ -16,9 +15,6 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-# Answers as `step.sh` does, with bytes that no other step writes.
-# The Rust runner has an explicit internal scale stub selected by this variable.
-
 
 
 def make(root, count):
@@ -48,20 +44,18 @@ def main():
     with tempfile.TemporaryDirectory(dir=REPO / ".tmp") as root:
         root = Path(root)
         make(root / "checkout", asked.crates)
-        for folder in ["cache", "bin"]:
-            (root / folder).mkdir()
+        (root / "cache").mkdir()
         shared = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         (root / "cache/rattle2").symlink_to(shared / "rattle2")
         environment = os.environ | {
             "XDG_CACHE_HOME": str(root / "cache"),
             "CARGO_MANIFEST_DIR": str(root / "checkout"),
-            "PATH": os.environ["PATH"],
-            "SNEK_SCALE_STUB": "1",
+            "SNEK_RUNNER": "rust",
         }
 
         def run(snek, *words):
             start = time.monotonic()
-            done = subprocess.run([snek.resolve(), *words], env=environment, capture_output=True, text=True)
+            done = subprocess.run([snek.resolve(), "__scale", *words], env=environment, capture_output=True, text=True)
             if done.returncode != 0:
                 raise SystemExit(f"{snek} {' '.join(words)} failed: {done.stdout[-2000:]}{done.stderr[-2000:]}")
             return time.monotonic() - start, done.stdout

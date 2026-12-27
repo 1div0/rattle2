@@ -11,8 +11,8 @@
 # last two add a folder of ours. That home directory is one for all our checkouts, and builds of Rattle run what is in
 # it, so third-party code gets --empty-home.
 #
-# It is for what our scripts run. `snek` starts its own steps, which see less, as snek/src/sandbox.rs has it, and says where
-# the /usr of both is, but for that of --build.
+# It is for scripts that run untrusted corpus programs and FHS builds. Trusted
+# proof steps use snek's Rust-staged runner instead.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)

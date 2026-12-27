@@ -235,8 +235,8 @@ fn only_a_program_sees_its_own_files() {
     };
     assert_eq!(seen(&[both.clone(), program("b")], &PROVE), 0);
     assert_eq!(seen(&[both.clone()], &Mode::Tests), 0);
-    // The interface, the bodies and the theorem.
-    assert_eq!(seen(&[both], &PROVE), 6);
+    // The interface, bodies, theorem and the verdict that rechecks its sources.
+    assert_eq!(seen(&[both], &PROVE), 8);
 }
 
 #[test]
