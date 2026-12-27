@@ -102,6 +102,10 @@ pub enum Is {
     Integer(u32, bool),
     Single,
     Double,
+    #[serde(rename = "maybe_single")]
+    MaybeSingle,
+    #[serde(rename = "maybe_double")]
+    MaybeDouble,
     Text(List),
     String(List),
     Slice(List),
@@ -415,16 +419,18 @@ impl<'i> Describer<'i> {
         Ok(match surface {
             Surface::Unit => Is::Unit,
             Surface::Scalar(name) if name == "char" => Is::Character,
-            Surface::Scalar(_) | Surface::Float(_) | Surface::MaybeNan(_) => {
-                match (Leaf::of(&own), &own) {
-                    (Some(Leaf::Bool), _) => Is::Boolean,
-                    (Some(Leaf::Int(int)), _) => Is::Integer(int.bits(), int.is_signed()),
-                    (Some(Leaf::Float(Format::F32)), _) => Is::Single,
-                    (Some(Leaf::Float(Format::F64)), _) => Is::Double,
-                    (_, Type::Int(int)) => Is::Integer(int.bits(), int.is_signed()),
-                    _ => return Err(differs(surface)),
-                }
-            }
+            Surface::Scalar(_) | Surface::Float(_) => match (Leaf::of(&own), &own) {
+                (Some(Leaf::Bool), _) => Is::Boolean,
+                (Some(Leaf::Int(int)), _) => Is::Integer(int.bits(), int.is_signed()),
+                (Some(Leaf::Float(Format::F32)), _) => Is::Single,
+                (Some(Leaf::Float(Format::F64)), _) => Is::Double,
+                (_, Type::Int(int)) => Is::Integer(int.bits(), int.is_signed()),
+                _ => return Err(differs(surface)),
+            },
+            Surface::MaybeNan(format) => match format {
+                Format::F32 => Is::MaybeSingle,
+                Format::F64 => Is::MaybeDouble,
+            },
             Surface::Str { .. } | Surface::String => {
                 let byte = Surface::Scalar("u8".into());
                 let id = id_of(emitter.types, &byte)?;
