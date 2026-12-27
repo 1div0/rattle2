@@ -1029,10 +1029,12 @@ impl Host {
                     .get(&self.repo.root.join(&aim.folder))
                     .is_some_and(|it| it.files.contains_key("src/main.rt"));
                 // A program that others use as a library is another crate there.
-                let is_library = matches!(
-                    aim.claim,
-                    Claim::Proven { mir: None } | Claim::Conditional { axioms: None, .. }
-                );
+                let is_library = matches!(aim.claim, Claim::Proven { mir: None })
+                    || (matches!(aim.claim, Claim::Conditional { axioms: None, .. })
+                        && !aim.needs.iter().any(|step| {
+                            plan.step(*step)
+                                .is_some_and(|step| step.kind == Kind::Verdict)
+                        }));
                 if !(is_program && is_library) {
                     let rank = self.is_usual(&plan, aim);
                     let best = recorded
