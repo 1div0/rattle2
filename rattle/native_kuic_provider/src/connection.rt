@@ -158,6 +158,10 @@ impl Random for Entropy {
     }
 }
 
+/// Validation tokens for NEW_TOKEN, all sealed when the connection starts, as only the endpoint has the keeper.
+///
+/// So each is for the IP address that the peer had then, and is as old as the connection: its lifetime counts from there and not from when it's
+/// sent. A peer that moved to another address gets none, and has to show the new one by a Retry the next time.
 #[derive(Drop)]
 pub struct Tickets {
     ip: IpAddr,
@@ -165,6 +169,7 @@ pub struct Tickets {
 }
 
 impl Tokens for Tickets {
+    /// The sealed token of this index, or none if the peer isn't at its first address any more.
     fn issue(&mut self, remote: SocketAddr, index: usize) -> Option<Vec<u8>> {
         if self.ip != remote.ip() { return None; }
         self.sealed.get(index).cloned()
@@ -179,6 +184,7 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// Seals `begun.start.tokens` [`Tickets`] with the keeper, which it only borrows for that. `wall` is the time that they are issued at.
     pub fn new(identity: &Identity, keeper: &Keeper, begun: Begun, config: &Config, wall: u64) -> Option<Connection> {
         let start = begun.start;
         let params = parameters(config, &begun.says).ok()?;
