@@ -8,6 +8,7 @@ use mir2llvm::{Options, Target, hosted, tools};
 use rattle_ir::pkg;
 use snek::Digest;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -90,15 +91,37 @@ impl Builder {
     }
 
     /// Compiles a hosted package and returns its executable. A matching cache entry uses no LLVM.
-    pub(crate) fn build(&self, package: &[u8], entry: &str) -> Result<PathBuf> {
-        let key = Digest::of_parts([b"snek hosted mir2llvm v1", package, entry.as_bytes()]);
+    pub(crate) fn build(
+        &self,
+        package: &[u8],
+        entry: &str,
+        level: u32,
+        force: bool,
+    ) -> Result<PathBuf> {
+        let key = Digest::of_parts([
+            b"snek hosted mir2llvm v2",
+            package,
+            entry.as_bytes(),
+            self.target.triple().as_bytes(),
+            LLVM_MAJOR.to_string().as_bytes(),
+            level.to_string().as_bytes(),
+            mir2llvm::RUNTIME.as_bytes(),
+            hosted::RUNTIME.as_bytes(),
+        ]);
         let folder = self.cache.join(key.to_string());
         let executable = folder.join("program");
-        if executable.is_file() {
+        if !force && executable.is_file() {
             return Ok(executable);
         }
         check_tools()?;
-        fs::create_dir_all(&folder)?;
+        fs::create_dir_all(&self.cache)?;
+        let temporary = self
+            .cache
+            .join(format!(".{}.{}.tmp", key, std::process::id()));
+        if temporary.exists() {
+            fs::remove_dir_all(&temporary)?;
+        }
+        fs::create_dir_all(&temporary)?;
         // `snek`'s verdict step emits the ordinary `mirtext program` JSON. Helper rebuild
         // packages may use `rattle/hosted` JSON because they cross an `extern "Rust"` boundary.
         // Accept both formats while keeping the format-specific readers strict.
@@ -110,40 +133,40 @@ impl Builder {
             facts: mir2llvm::Facts::ALL,
             ..Options::default()
         };
-        let module =
-            hosted::translate(&program, entry, &options).map_err(|it| anyhow::anyhow!(it))?;
-        let ll = tools::save(folder.join("program.ll"), &module.text)
+        let mut modules =
+            vec![hosted::translate(&program, entry, &options).map_err(|it| anyhow::anyhow!(it))?];
+        if modules.iter().any(|it| it.needs_wide) {
+            modules.push(mir2llvm::wide(&options).map_err(|it| anyhow::anyhow!(it))?);
+        }
+        let count = NonZeroUsize::new(1).expect("one is nonzero");
+        let objects = mir2llvm::units::objects(&modules, &temporary, level, &options, count, LIMIT)
             .map_err(|it| anyhow::anyhow!(it))?;
-        let bc = folder.join("program.bc");
-        tools::run_within(&mut tools::passes("default<O3>", &ll, &bc), LIMIT)
-            .map_err(|it| anyhow::anyhow!(it))?;
-        let object = folder.join("program.o");
-        tools::run_within(&mut tools::llc(&bc, 3, &object), LIMIT)
-            .map_err(|it| anyhow::anyhow!(it))?;
-        let hosted_c = tools::save(folder.join("hosted.c"), hosted::RUNTIME)
-            .map_err(|it| anyhow::anyhow!(it))?;
-        let hosted_o = folder.join("hosted.o");
-        tools::run_within(
-            &mut tools::compile(&hosted_c, self.target, false, &hosted_o),
-            LIMIT,
-        )
-        .map_err(|it| anyhow::anyhow!(it))?;
-        let runtime_c = tools::save(folder.join("runtime.c"), mir2llvm::RUNTIME)
-            .map_err(|it| anyhow::anyhow!(it))?;
-        let runtime_o = folder.join("runtime.o");
-        tools::run_within(
-            &mut tools::compile(&runtime_c, self.target, false, &runtime_o),
-            LIMIT,
-        )
-        .map_err(|it| anyhow::anyhow!(it))?;
+        let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
+            let source_path = tools::save(temporary.join(format!("{name}.c")), source)
+                .map_err(|it| anyhow::anyhow!(it))?;
+            let object = temporary.join(format!("{name}.o"));
+            let mut clang = tools::clang(self.target);
+            clang.args([
+                "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", "-fPIC", "-pthread",
+            ]);
+            clang.arg(&source_path).arg("-o").arg(&object);
+            tools::run_within(&mut clang, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
+            Ok(object)
+        };
+        let hosted_o = compile_c("hosted", hosted::RUNTIME)?;
+        let runtime_o = compile_c("runtime", mir2llvm::RUNTIME)?;
         let mut link = tools::clang(self.target);
         link.args(["-pthread", "-lm"])
-            .arg(&object)
+            .args(&objects)
             .arg(&runtime_o)
             .arg(&hosted_o)
             .arg("-o")
-            .arg(&executable);
+            .arg(temporary.join("program"));
         tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
+        if folder.exists() {
+            fs::remove_dir_all(&folder)?;
+        }
+        fs::rename(&temporary, &folder)?;
         Ok(executable)
     }
 }

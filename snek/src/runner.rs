@@ -22,7 +22,7 @@ use snek::manifest;
 use snek::plan::{Aim, Claim, Crate, From, Kind, Mode, Plan, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Session, Toolchain};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -267,9 +267,6 @@ impl Asks {
 
 /// Where the runner's program is, if `SNEK_RUNNER` names it. Without it, `snek` decides by itself, as on every other kind of host.
 fn find() -> Result<Option<PathBuf>> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Ok(None);
-    }
     let Some(it) = std::env::var_os("SNEK_RUNNER").filter(|it| !it.is_empty()) else {
         return Ok(None);
     };
@@ -279,6 +276,26 @@ fn find() -> Result<Option<PathBuf>> {
         "SNEK_RUNNER names {}, which isn't there. `snek prove snek_runner` writes it to .tmp/proofs/snek_runner",
         path.display()
     );
+    if cfg!(unix) {
+        let bytes = fs::read(&path)?;
+        let machine = bytes
+            .get(18..20)
+            .map(|it| u16::from_le_bytes([it[0], it[1]]));
+        let expected = if cfg!(target_arch = "x86_64") {
+            62
+        } else if cfg!(target_arch = "aarch64") {
+            183
+        } else {
+            0
+        };
+        ensure!(
+            machine == Some(expected),
+            "SNEK_RUNNER {} targets ELF machine {}, but this host needs {}; build snek_runner for this host",
+            path.display(),
+            machine.map_or_else(|| "unknown".to_owned(), |it| it.to_string()),
+            expected
+        );
+    }
     Ok(Some(path))
 }
 

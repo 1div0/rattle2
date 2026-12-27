@@ -105,6 +105,8 @@ pub struct Report {
     /// The geometric mean over all entries of what native costs, divided by what LLVM costs.
     #[serde(skip_serializing_if = "Option::is_none")]
     native_to_llvm: Option<f64>,
+    /// The executable backend used for the primary measurements.
+    backend: &'static str,
     #[serde(skip)]
     hosted: bool,
 }
@@ -189,6 +191,11 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
     };
     let mut report = report(unit, base, &programs, &measured)?;
     report.hosted = host.uses_hosted();
+    report.backend = if host.uses_hosted() {
+        "mir2llvm"
+    } else {
+        "rattle-native"
+    };
     Ok(report)
 }
 
@@ -235,7 +242,11 @@ struct Built {
 
 /// Compiles each program with our `main`, and gives the MIR of what that runs too.
 fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
-    let (mut known, mut plan, mut names) = (BTreeMap::new(), Plan::new(), BTreeMap::new());
+    let (mut known, mut plan, mut names) = (
+        BTreeMap::new(),
+        Plan::new().for_hosted(host.uses_hosted()),
+        BTreeMap::new(),
+    );
     for (folder, entries) in wanted {
         let mut crates = host.read(&host.chain(folder)?, &mut known)?;
         names.extend(
@@ -272,7 +283,12 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
     let made = go(host, &plan, drive::JOBS, &names)?;
     let find = |folder: &str, kind: Kind| {
         let is_it = |it: &(StepId, &snek::plan::Step)| {
-            it.1.kind == kind && it.1.crate_name == name_of(folder)
+            it.1.kind == kind
+                && it.1.crate_name == name_of(folder)
+                && (!host.uses_hosted()
+                    || kind != Kind::Build
+                    || it.1.command.first().map(String::as_str)
+                        == Some(snek::plan::HOSTED_BUILD))
         };
         let step = plan.steps().find(is_it)?.0;
         made.get(&step)?.values().next().copied()
@@ -315,7 +331,7 @@ fn at_base(tree: &Tree, store: &Store, programs: &mut [Program]) -> Result<()> {
         let program = fs::read(host.store.file(built.native)?)?;
         it.other = Some(Other {
             program: store.add_bytes(&program)?,
-            is_native: true,
+            is_native: !host.uses_hosted(),
             has: entries.iter().map(Option::is_some).collect(),
         });
     }
@@ -412,9 +428,9 @@ fn measure(
     programs: &[Program],
     valgrind: Option<&str>,
 ) -> Result<Vec<Vec<Measured>>> {
-    let (mut plan, mut asked) = (Plan::new(), Vec::new());
+    let (mut plan, mut asked) = (Plan::new().for_hosted(host.uses_hosted()), Vec::new());
     for it in programs {
-        let own = [(it.native, true)];
+        let own = [(it.native, !host.uses_hosted())];
         let other = it.other.iter().map(|it| (it.program, it.is_native));
         let of = |programs| Programs {
             crate_name: name_of(&it.folder).to_owned(),
@@ -522,6 +538,7 @@ fn report(
         native_to_llvm: native_to_llvm.transpose()?,
         snek_rs_rustc: (!llvm.is_empty()).then_some(Table { entries: llvm }),
         hosted: false,
+        backend: "rattle-native",
     })
 }
 

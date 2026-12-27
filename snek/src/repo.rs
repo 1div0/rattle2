@@ -845,8 +845,8 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         anyhow::Ok(files)
     };
     let mut hosted_helpers = BTreeMap::new();
-    let mut hosted_packages = BTreeMap::new();
     let mut stale_helpers = BTreeMap::new();
+    let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
     let manifest = pins.stdlib.join("helpers.sha256");
     let mut attested = BTreeMap::new();
     if let Ok(text) = fs::read_to_string(&manifest) {
@@ -866,23 +866,22 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
             }
         }
     }
-    for name in ["mirtext", "interpret", "lines"] {
-        let actual = helper_source_hash(&pins.checkout, name)?;
-        let binary = pins.stdlib.join(name);
-        let package = pins.stdlib.join(format!("{name}.hosted.json"));
-        if package.is_file() {
-            hosted_packages.insert(name.to_owned(), store.add_bytes(&fs::read(package)?)?);
-        }
-        // A binary without a manifest entry, or without an attestation at all, is never trusted on
-        // a hosted host. It can still be rebuilt from a matching hosted package.
-        if attested
-            .get(name)
-            .is_some_and(|expected| *expected == actual)
-            && binary.is_file()
-        {
-            hosted_helpers.insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
-        } else {
-            stale_helpers.insert(name.to_owned(), actual);
+    if hosted {
+        for name in ["mirtext", "interpret", "lines"] {
+            let actual = helper_source_hash(name)?;
+            let binary = pins.stdlib.join(name);
+            // A binary without a manifest entry, or without an attestation at all, is never
+            // trusted on a hosted host. A package is not a source attestation, so stale helpers
+            // are refused until a fresh package is produced by the toolchain build.
+            if attested
+                .get(name)
+                .is_some_and(|expected| *expected == actual)
+                && binary.is_file()
+            {
+                hosted_helpers.insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
+            } else {
+                stale_helpers.insert(name.to_owned(), actual);
+            }
         }
     }
     Ok(Tools {
@@ -891,31 +890,31 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         joining: ours(&["steps.py", "corpus/join"])?,
         marking: ours(&["steps.py", "lines"])?,
         hosted_helpers,
-        hosted_packages,
         stale_helpers,
     })
 }
 
 /// Hashes helper source files by path and bytes, in sorted order.
-fn helper_source_hash(checkout: &Path, name: &str) -> Result<Digest> {
-    let root = checkout.join("rattle");
+fn helper_source_hash(name: &str) -> Result<Digest> {
     let mut files = Vec::new();
-    walk(&root, &format!("{name}/src"), &mut |path, whole| {
-        let path = path.trim_start_matches('/');
-        files.push((format!("rattle/{path}"), fs::read(whole)?));
-        Ok(())
-    })?;
+    for (path, bytes) in bundle::ours(&format!("{name}/src")) {
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
     if let Some(script) = match name {
         "interpret" => Some("interpret.sh"),
         "lines" => Some("lines/make.py"),
         _ => None,
     } {
-        let path = checkout.join("rattle").join(script);
-        files.push((format!("rattle/{script}"), fs::read(path)?));
+        let Some((path, bytes)) = bundle::ours(script).into_iter().next() else {
+            bail!("snek has no bundled rattle/{script}")
+        };
+        files.push((path.to_owned(), bytes.to_vec()));
     }
     // All three builds are driven by this script, so a change there invalidates the binary too.
-    let steps = checkout.join("rattle/steps.py");
-    files.push(("rattle/steps.py".to_owned(), fs::read(steps)?));
+    let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
+        bail!("snek has no bundled rattle/steps.py")
+    };
+    files.push((path.to_owned(), bytes.to_vec()));
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let listing = files
         .iter()

@@ -75,6 +75,7 @@ pub fn run(
     };
     let (asker, asked) = mpsc::channel::<(StepId, Digest)>();
     let asked = Mutex::new(asked);
+    let policy = session.policy();
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
         let asker = asker;
@@ -113,6 +114,7 @@ pub fn run(
                             folders,
                             #[cfg(feature = "llvm")]
                             hosted,
+                            policy,
                         ),
                         None => (
                             Ended::Broken("no such step".to_owned()),
@@ -151,6 +153,7 @@ fn execute(
     sandbox: &Sandbox,
     folders: &BTreeMap<String, String>,
     #[cfg(feature = "llvm")] hosted: Option<&Builder>,
+    policy: Policy,
 ) -> (Ended, String, u8) {
     let start = Instant::now();
     let done = try_execute(
@@ -162,6 +165,7 @@ fn execute(
         folders,
         #[cfg(feature = "llvm")]
         hosted,
+        policy,
     );
     let (word, ended, text, status) = match done {
         Ok((status, outputs, text)) if status == 0 => {
@@ -224,6 +228,7 @@ fn try_execute(
     sandbox: &Sandbox,
     folders: &BTreeMap<String, String>,
     #[cfg(feature = "llvm")] hosted: Option<&Builder>,
+    policy: Policy,
 ) -> Result<(u8, Outputs, String)> {
     let kept_at = trial_cache(step, resolved.toolchain, repo, folders);
     let before = match &kept_at {
@@ -236,10 +241,11 @@ fn try_execute(
             let [_, entry, rest @ ..] = step.command.as_slice() else {
                 bail!("a hosted build needs exactly one entry path")
             };
-            ensure!(
-                rest.is_empty() || rest == ["-O3", "--whole-program"],
-                "a hosted build has an unknown option"
-            );
+            let level = match rest {
+                [] => 2,
+                [o3, whole] if o3 == "-O3" && whole == "--whole-program" => 3,
+                _ => bail!("a hosted build has an unknown option"),
+            };
             let hosted = hosted.context(
                 "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
             )?;
@@ -253,7 +259,7 @@ fn try_execute(
                 .next()
                 .context("a hosted build has no MIR package input")?;
             let package = fs::read(store.file(*package)?)?;
-            let executable = hosted.build(&package, entry)?;
+            let executable = hosted.build(&package, entry, level, policy == Policy::Afresh)?;
             let bytes = fs::read(executable)?;
             let digest = store.add_bytes(&bytes)?;
             let output = step

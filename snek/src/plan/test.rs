@@ -259,14 +259,14 @@ fn hosted_executable_depends_on_the_mir_package() {
         .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
         .map(|(_, it)| it)
         .unwrap();
+    let package = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["/proofs/b.hosted.json"])
+        .map(|(id, it)| (id, it))
+        .unwrap();
     assert_eq!(
-        build.inputs.get("/proofs/b.mir"),
-        Some(&From::Step(
-            plan.steps()
-                .find(|(_, it)| it.outputs == ["/proofs/b.mir"])
-                .map(|(id, _)| id)
-                .unwrap(),
-        ))
+        build.inputs.get("/proofs/b.hosted.json"),
+        Some(&From::Step(package.0))
     );
     assert_eq!(build.outputs, ["/proofs/b"]);
 }
@@ -278,10 +278,6 @@ fn hosted_helpers_are_copied_with_their_attested_bytes() {
     let mut tools = tools();
     let binary = file("mirtext binary");
     tools.hosted_helpers.insert("mirtext".to_owned(), binary);
-    let package = file("interpret package");
-    tools
-        .hosted_packages
-        .insert("interpret".to_owned(), package);
     tools
         .stale_helpers
         .insert("interpret".to_owned(), file("stale source"));
@@ -303,11 +299,18 @@ fn hosted_helpers_are_copied_with_their_attested_bytes() {
         .find(|(_, it)| it.outputs == ["/proofs/interpret"])
         .map(|(_, it)| it)
         .unwrap();
-    assert_eq!(rebuilt.command, words([HOSTED_BUILD, "interpret::main"]));
-    assert_eq!(
-        rebuilt.inputs["/proofs/interpret.hosted.json"],
-        From::File(package)
+    assert!(
+        rebuilt
+            .command
+            .starts_with(&words(["bash", "-euo", "pipefail", "-c"]))
     );
+    assert!(
+        rebuilt
+            .command
+            .iter()
+            .any(|it| it.contains("source hash mismatch"))
+    );
+    assert!(rebuilt.inputs.is_empty());
 }
 
 #[test]

@@ -437,6 +437,7 @@ impl Host {
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
         );
+        ensure_host_compiler_arch(&pins.stdlib.join("rattle"))?;
         let (manifest, externals) = external::resolve(manifest, &caches.join("snek"), &[])?;
         let store = Store::open(&caches.join("snek"), SystemTime::now())?;
         #[cfg(feature = "llvm")]
@@ -645,7 +646,7 @@ impl Host {
         } else {
             self.crates().chains(chosen, Folders::Each)?
         };
-        let (mut plan, mut wanted) = (Plan::new(), Vec::new());
+        let (mut plan, mut wanted) = (Plan::new().for_hosted(self.uses_hosted()), Vec::new());
         let (mut folders, reader) = (BTreeMap::new(), Reader::Look(&self.seen));
         let mut known = self.crates().read_all(&chains, reader)?;
         let mut asks = Asks::default();
@@ -788,7 +789,11 @@ impl Host {
         policy: Policy,
         answers: Answers,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
-        let (mut known, mut plan, mut folders) = (BTreeMap::new(), Plan::new(), BTreeMap::new());
+        let (mut known, mut plan, mut folders) = (
+            BTreeMap::new(),
+            Plan::new().for_hosted(self.uses_hosted()),
+            BTreeMap::new(),
+        );
         let (mut sources, mut befores) = (self.repo.sources()?, Vec::new());
         let mut asks = Asks::default();
         for chain in chains {
@@ -1265,6 +1270,35 @@ const fn can_host() -> bool {
             target_os = "linux",
             target_arch = "aarch64"
         ))
+}
+
+/// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
+fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Ok(());
+    }
+    let bytes = fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
+    ensure!(
+        bytes.get(0..4) == Some(b"\x7fELF"),
+        "the pinned Rattle compiler {} is not an executable for this host; install a matching hosted compiler bundle",
+        path.display()
+    );
+    let machine = bytes
+        .get(18..20)
+        .map(|it| u16::from_le_bytes([it[0], it[1]]));
+    let expected = if cfg!(target_arch = "aarch64") {
+        183
+    } else {
+        0
+    };
+    ensure!(
+        machine == Some(expected),
+        "the pinned Rattle compiler {} targets ELF machine {}, but this host needs {}; install a matching compiler bundle",
+        path.display(),
+        machine.map_or_else(|| "unknown".to_owned(), |it| it.to_string()),
+        expected
+    );
+    Ok(())
 }
 
 /// The folder of this user's caches, which all checkouts share.

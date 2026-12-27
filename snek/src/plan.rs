@@ -419,8 +419,6 @@ pub struct Tools {
     pub marking: BTreeMap<String, Digest>,
     /// Prebuilt helper binaries whose recorded source hash matches the pinned source.
     pub hosted_helpers: BTreeMap<String, Digest>,
-    /// Hosted MIR packages that can rebuild a helper through the common builder.
-    pub hosted_packages: BTreeMap<String, Digest>,
     /// Helper binaries present in the bundle whose source hash is stale.
     pub stale_helpers: BTreeMap<String, Digest>,
 }
@@ -651,10 +649,13 @@ impl Draft {
 impl Plan {
     /// A plan with no steps.
     pub fn new() -> Self {
-        Plan {
-            hosted: !cfg!(all(target_os = "linux", target_arch = "x86_64")),
-            ..Plan::default()
-        }
+        Plan::default()
+    }
+
+    /// Selects the executable backend chosen by the host, rather than by the target being compiled.
+    pub fn for_hosted(mut self, hosted: bool) -> Self {
+        self.hosted = hosted;
+        self
     }
 
     /// All steps, each after those that it needs.
@@ -1416,11 +1417,12 @@ impl Plan {
                 .flatten()
                 .map(ToOwned::to_owned)
                 .collect();
+                let package = self.hosted_package(mir, &path, &entry, &own.stem, tools);
                 let step = Step {
                     kind: Kind::Build,
                     crate_name: own.stem.clone(),
                     command,
-                    inputs: [(path.clone(), From::Step(mir))].into(),
+                    inputs: [(package.1.clone(), From::Step(package.0))].into(),
                     outputs: vec![executable.clone()],
                     has_checkout: false,
                     kept: None,
@@ -1437,12 +1439,17 @@ impl Plan {
             self.export(own.stem.clone(), compiled, executable.clone());
             compiled
         });
-        // The hosted lowering and C runtime are tested, not part of Rattle's MIR proof.
-        proof.extend(compiled.filter(|_| level.is_some()));
         let claim = Claim::Proven {
             mir: Some((mir, path.clone())),
         };
+        proof.extend(compiled.filter(|_| !self.hosted));
         self.aim(&last.folder, claim, proof.clone());
+        if self.hosted
+            && let Some(compiled) = compiled.filter(|_| level.is_some())
+        {
+            // Hosted lowering and the C runtime are tested artifacts, never part of Rattle's MIR proof.
+            self.aim(&last.folder, Claim::Unproved, vec![compiled]);
+        }
         let Some(printing) = printing else {
             return;
         };
@@ -1567,27 +1574,14 @@ impl Plan {
             && let Some(source) = tools.stale_helpers.get(name)
         {
             let output = format!("/proofs/{name}");
-            if let Some(package) = tools.hosted_packages.get(name) {
-                let entry = format!("{name}::main");
-                let step = Step {
-                    kind: Kind::Build,
-                    crate_name: name.to_owned(),
-                    command: words([HOSTED_BUILD, &entry]),
-                    inputs: [(format!("/proofs/{name}.hosted.json"), From::File(*package))].into(),
-                    outputs: vec![output],
-                    has_checkout: false,
-                    kept: None,
-                };
-                return self.push(step);
-            }
             let message = format!(
-                "the prebuilt {name} helper is missing or has a source hash mismatch (current source hash {source}); rebuild it with the hosted mir2llvm builder (LLVM 23 clang/opt/llc), or install that toolchain"
+                "the prebuilt {name} helper has a source hash mismatch (current source hash {source}); rebuild the helper bundle with the hosted mir2llvm builder (LLVM 23 clang/opt/llc)"
             );
             let script = format!("echo '{}' >&2; exit 1", message.replace('\'', "'\\''"));
             let step = Step {
                 kind: Kind::Build,
                 crate_name: name.to_owned(),
-                command: words(["bash", "-euo", "-c", &script]),
+                command: words(["bash", "-euo", "pipefail", "-c", &script]),
                 inputs: BTreeMap::new(),
                 outputs: vec![output],
                 has_checkout: false,
@@ -1610,6 +1604,33 @@ impl Plan {
         };
         let files = files.filter(|it| it.0 == "/ours/steps.py" || it.0.starts_with(&folder));
         self.tool_from(name, &script, files)
+    }
+
+    /// Converts Rattle's binary MIR verdict into the JSON package consumed by mir2llvm.
+    fn hosted_package(
+        &mut self,
+        mir: StepId,
+        path: &str,
+        entry: &str,
+        crate_name: &str,
+        tools: &Tools,
+    ) -> (StepId, String) {
+        let mirtext = self.tool("mirtext", tools);
+        let output = format!("/proofs/{crate_name}.hosted.json");
+        let step = Step {
+            kind: Kind::Build,
+            crate_name: crate_name.to_owned(),
+            command: words(["/proofs/mirtext", "program", path, entry]),
+            inputs: [
+                (path.to_owned(), From::Step(mir)),
+                ("/proofs/mirtext".to_owned(), From::Step(mirtext)),
+            ]
+            .into(),
+            outputs: vec![output.clone()],
+            has_checkout: false,
+            kept: None,
+        };
+        (self.push(step), output)
     }
 
     /// Compiles rattle/corpus/join, which no proof covers either.
@@ -1683,11 +1704,12 @@ impl Plan {
             let package = format!("{executable}.mir");
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
             let entry = format!("{}::main", runner.name);
+            let package = self.hosted_package(mir, &package, &entry, &runner.stem, tools);
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
                 command: words([HOSTED_BUILD, &entry]),
-                inputs: [(package, From::Step(mir))].into(),
+                inputs: [(package.1, From::Step(package.0))].into(),
                 outputs: vec![executable.clone()],
                 has_checkout: false,
                 kept: None,

@@ -502,11 +502,6 @@ fn rests_on_proofs(session: &Session<'_>, aim: &Aim) -> Result<(), LedgerRejecti
     };
     let is_conditional = matches!(aim.claim, Claim::Conditional { .. });
     for step in &steps {
-        // A hosted executable is a tested artifact derived from the MIR package. It is part of
-        // the run's needs, but its LLVM lowering and C runtime add no proof claim.
-        if step.command.first().map(String::as_str) == Some(crate::plan::HOSTED_BUILD) {
-            continue;
-        }
         if let Some(path) = &step.kept {
             return Err(LedgerRejection::Kept {
                 step: step.name(),
