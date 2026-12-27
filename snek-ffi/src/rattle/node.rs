@@ -8,7 +8,8 @@
 //!
 //! What crosses how is in [`native`](crate::native), which React Native's module has too.
 
-use super::functions::ends;
+use super::functions::{Around, ends};
+use super::retained::Retained;
 use super::*;
 use crate::native::{Entry, FREE, Is, Native, ident as name_of, is_boxed, ours, parameters};
 use mir2llvm::node::Addon;
@@ -46,6 +47,9 @@ struct Glue<'a> {
     drops: String,
     frees: String,
     types: String,
+    /// What an external has of each value that borrows, beside its items: the types, and their names.
+    rests: String,
+    rest_names: Vec<String>,
     /// The path of each function, by its name in JavaScript.
     functions: BTreeMap<String, String>,
 }
@@ -68,6 +72,8 @@ pub fn files(
         drops: String::new(),
         frees: String::new(),
         types: String::new(),
+        rests: String::new(),
+        rest_names: Vec::new(),
         functions: BTreeMap::new(),
     };
     let mut refused = Vec::new();
@@ -283,6 +289,11 @@ impl Glue<'_> {
         if let Type::Ref(m, it) = ty {
             return self.lent(&key, &entry.name, *m, it);
         }
+        if let Type::Object(i) = ty
+            && api.objects[*i].lifetimes > 0
+        {
+            return self.kept(*i, &key, entry);
+        }
         let own = self.writer.own(ty)?;
         let plain = ["take", "give"];
         match ty {
@@ -462,6 +473,84 @@ impl Glue<'_> {
         Ok(())
     }
 
+    /// A value that keeps a borrow: its items, and a type for the rest of it. An external has it with no handle around it, as its own
+    /// state says who uses it.
+    fn kept(&mut self, i: usize, key: &str, entry: &Entry) -> Result<()> {
+        let Retained { item, rest, parts } = self.writer.retained(i, key)?;
+        let (held, name) = (format!("{item}, {key}_rest"), &entry.name);
+        self.rests += &rest;
+        self.rest_names.push(format!("{key}_rest"));
+        let _ = writeln!(self.values, "    {key}(Kept<{held}>),");
+        let _ = writeln!(self.drops, "        Value::{key}(it) => drop(it),");
+        let _ = writeln!(
+            self.frees,
+            "        Some(Value::{key}(it)) => it.dispose(),"
+        );
+        let _ = write!(
+            self.types,
+            "{parts}\
+             pub fn own_{key}<'s>(env: &Env<'s>, js: &'s Js, at: &str) -> Result<&'s Kept<{held}>, Raised> {{\n    \
+             match value(env, js) {{\n        Some(Value::{key}(it)) => Ok(it),\n        \
+             _ => Err(unexpected(env, at, \"a {name}\", js)),\n    }}\n}}\n\n\
+             pub fn shared_{key}<'s>(env: &Env<'s>, js: &'s Js, at: &str) -> Result<Sharing<'s, {held}>, Raised> {{\n    \
+             checked(env, at, own_{key}(env, js, at)?.share())\n}}\n\n\
+             pub fn taken_{key}<'s>(env: &Env<'s>, js: &'s Js, at: &str) -> Result<Keeping<'s, {held}>, Raised> {{\n    \
+             checked(env, at, own_{key}(env, js, at)?.take())\n}}\n\n\
+             pub fn give_{key}<'s>(env: &Env<'s>, parts: Parts<{held}>) -> Result<&'s Js, Raised> {{\n    \
+             made(env, Value::{key}(Kept::new(parts)))\n}}\n\n"
+        );
+        let object = &self.native.api.objects[i];
+        let variants: Vec<(String, Option<usize>, &[Field])> = match &object.form {
+            Form::Struct(all) => vec![(String::new(), None, all)],
+            Form::Enum(all) => (all.iter().enumerate())
+                .map(|(n, it)| (format!("::{}", ident(&it.name)), Some(n), &it.fields[..]))
+                .collect(),
+            // Its fields are its crate's.
+            _ => return Ok(()),
+        };
+        // The borrow gets a handle of its own, which speaks of the lender and not of this value.
+        let mut arms = String::new();
+        for (variant, tag, fields) in variants {
+            let parts = of_fields(fields);
+            let pattern: Vec<String> = (parts.iter().enumerate())
+                .filter(|(_, it)| it.of.is_plain())
+                .map(|(n, it)| format!("{}: f{n}", it.field))
+                .collect();
+            let pattern = match (pattern.is_empty(), tag) {
+                (true, Some(_)) => String::new(),
+                _ => format!(" {{ {} }}", pattern.join(", ")),
+            };
+            if parts.is_empty()
+                && let Some(tag) = tag
+            {
+                let _ = writeln!(arms, "        {key}_rest{variant} => give_u32(env, {tag}),");
+                continue;
+            }
+            let lent = parts.iter().position(|it| !it.of.is_plain());
+            let lent = lent.map_or(String::new(), |n| format!("            let f{n} = lent;\n"));
+            let _ = writeln!(
+                arms,
+                "        {key}_rest{variant}{pattern} => {{\n{lent}{}        }}",
+                self.gives(tag, &parts, &" ".repeat(12))?
+            );
+        }
+        let _ = write!(
+            self.types,
+            "pub fn close_{key}<'s>(env: &mut Env<'s>, rest: {key}_rest, lent: Borrow<{item}>) -> Result<&'s Js, Raised> {{\n    \
+             match rest {{\n{arms}    }}\n}}\n\n"
+        );
+        let split = entry.handle.as_ref().and_then(|it| it.split.clone());
+        let split = split.ok_or("it has no such function")?;
+        let text = format!(
+            "pub fn {split}<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {{\n    \
+             let own = shared_{key}(env, js, \"the handle\")?;\n    let rest = own.rest();\n    \
+             let (own, lent) = own.lend(move |_rest, items| items);\n    own.end();\n    \
+             checked(env, \"the handle\", own_{key}(env, js, \"the handle\")?.dispose())?;\n    \
+             close_{key}(env, rest, lent)\n}}\n"
+        );
+        self.add_own(&split, &text)
+    }
+
     /// A borrow that a function gives.
     fn lent(&mut self, key: &str, name: &str, m: Mutability, of: &Type) -> Result<()> {
         let Type::Slice(i) = of else {
@@ -537,10 +626,26 @@ impl Glue<'_> {
     }
 
     /// The use of an argument that isn't plain: what begins it, and how the call goes on with it.
-    fn begin(&self, name: &str, ty: &Type, o: &str, at: &str) -> Result<(String, Pass)> {
+    fn begin(
+        &self,
+        function: &Function,
+        arg: Arg,
+        name: &str,
+        ty: &Type,
+        [o, at]: [&str; 2],
+    ) -> Result<(String, Pass)> {
+        let is_kept = function.keeps() == Some(arg);
+        let whole;
         let (of, access) = match ty {
             Type::Object(_) => (ty, None),
-            Type::Ref(m, it) => (&**it, Some(*m)),
+            Type::Ref(m, it) => match **it {
+                // The handle that the slice is all of.
+                Type::Slice(i) if is_kept => {
+                    whole = Type::Object(i);
+                    (&whole, Some(*m))
+                }
+                _ => (&**it, Some(*m)),
+            },
             _ => return Err("it has an argument that JavaScript has no form for".into()),
         };
         let Type::Object(i) = of else {
@@ -550,6 +655,30 @@ impl Glue<'_> {
         let key = self.key(of)?;
         let taken = format!("taken_{key}(env, {o}, {at})");
         let undo = Some(format!("{name}.undo();"));
+        if object.lifetimes > 0 {
+            let join = format!("let k{name} = join_{key}({name}.rest(), {name}.items());");
+            let lends = function.slots().any(|it| it.1 == Some(arg));
+            let shared = format!("shared_{key}(env, {o}, {at})");
+            // One that only reads shares it, and any other has it alone. What lends or changes it makes the value itself.
+            let (begin, word, undo, ready, end) = match access {
+                Some(Mutability::Not) => (shared, "&", "end", (!lends).then_some(join), "end"),
+                Some(Mutability::Mut) => (taken, "&mut ", "put_back", None, "put_back"),
+                None => (taken, "", "put_back", Some(join), "finish"),
+            };
+            let pass = Pass {
+                undo: Some(format!("{name}.{undo}();")),
+                ready,
+                end: Some(format!("{name}.{end}();")),
+                lender: match access {
+                    Some(Mutability::Not) => Lender::Kept {
+                        value: format!("&join_{key}(rest, it)"),
+                    },
+                    _ => Lender::No,
+                },
+                ..Pass::plain(format!("{word}k{name}"))
+            };
+            return Ok((begin, pass));
+        }
         Ok(match access {
             None => {
                 let inner = if object.sync { "" } else { ".into_inner()" };
@@ -574,11 +703,21 @@ impl Glue<'_> {
             }
             Some(_) => {
                 let end = Some(format!("{name}.end();"));
+                let part = match (ty, &object.form) {
+                    (Type::Ref(_, it), form) if matches!(**it, Type::Slice(_)) => match form {
+                        Form::String => ".as_str()",
+                        _ => ".as_slice()",
+                    },
+                    _ => "",
+                };
                 let pass = Pass {
                     undo: end.clone(),
                     end,
-                    lender: Lender::Shared,
-                    ..Pass::plain(format!("{name}.get()"))
+                    lender: match is_kept {
+                        true => Lender::Whole { part },
+                        false => Lender::Shared,
+                    },
+                    ..Pass::plain(format!("{name}.get(){part}"))
                 };
                 (format!("shared_{key}(env, {o}, {at})"), pass)
             }
@@ -602,6 +741,8 @@ impl Glue<'_> {
         let mut lines = String::new();
         let mut passes: Vec<Option<Pass>> = args.iter().map(|_| None).collect();
         let slices: Vec<(Arg, &str)> = (args.iter())
+            // What the result keeps a borrow of is a handle.
+            .filter(|(arg, _)| function.keeps() != Some(*arg))
             .filter_map(|(arg, ty)| match ty {
                 Type::Ref(_, it) => match **it {
                     Type::Slice(i) if self.native.api.objects[i].form == Form::String => {
@@ -650,7 +791,7 @@ impl Glue<'_> {
                 continue;
             }
             let (name, o, _) = place(*arg);
-            let (begin, own) = self.begin(&name, ty, &o, &at(*arg))?;
+            let (begin, own) = self.begin(function, *arg, &name, ty, [&o, &at(*arg)])?;
             let _ = match begun.is_empty() {
                 true => writeln!(lines, "    let {name} = {begin}?;"),
                 false => {
@@ -672,7 +813,36 @@ impl Glue<'_> {
         for it in passes.iter().filter_map(|it| it.ready.as_ref()) {
             let _ = writeln!(lines, "    {it}");
         }
-        match self.writer.lending(function, owner, &args, &passes)? {
+        let result = self.key(&crate::native::result(function))?;
+        // What the borrow that a call keeps or changes is of.
+        let lender = function.keeps().or_else(|| {
+            let changes =
+                |ty: &Type| matches!(ty, Type::Ref(Mutability::Mut, it) if self.native.keeps(it));
+            args.iter().find(|it| changes(&it.1)).map(|it| it.0)
+        });
+        let around = Around {
+            class: &|i| Ok(self.key(&Type::Object(i))?.to_string()),
+            fail: &format!(
+                "return Err(napi_values::error::refused(env, {}, why));",
+                at(lender.unwrap_or(Arg::Static))
+            ),
+            give: &|class, parts| format!("    give_{class}(env, {parts})\n"),
+            end: &|_| String::new(),
+        };
+        let keeping = (self.writer).keeping(&around, function, owner, &args, &passes)?;
+        let changing = (self.writer).changing(&around, function, owner, &args, &passes)?;
+        let is_kept = keeping.is_some() || changing.is_some();
+        if let Some(body) = keeping {
+            lines += &body;
+        } else if let Some(body) = changing {
+            let _ = writeln!(lines, "{body}    give_{result}(env, given)");
+        }
+        let lending = match is_kept {
+            true => None,
+            false => self.writer.lending(function, owner, &args, &passes)?,
+        };
+        match lending {
+            _ if is_kept => {}
             Some(it) if it.is_one => return Err("it lends one value".into()),
             Some(it) => {
                 lines += &it.lines;
@@ -697,8 +867,7 @@ impl Glue<'_> {
                 let call = self.writer.value(function, owner, &values)?;
                 let _ = writeln!(lines, "    let given = {call};");
                 ends(&mut lines, &passes, None);
-                let gives = self.key(&crate::native::result(function))?;
-                let _ = writeln!(lines, "    give_{gives}(env, given)");
+                let _ = writeln!(lines, "    give_{result}(env, given)");
             }
         }
         let own = format!("f{n}_{}", snake(function.name()));
@@ -725,6 +894,15 @@ impl Glue<'_> {
         );
         self.add_own(FREE, &free)?;
         let crates = self.native.api.crates.join(", ");
+        // Only a library with a value that borrows names it.
+        let (kept, uses, reach) = match self.rest_names.is_empty() {
+            true => ("", "", "Value".to_string()),
+            false => (
+                "use ffi_runtime::retained::Kept;\n",
+                "use ffi_runtime::retained::{Keeping, Kept, Parts, Sharing};\n",
+                format!("{{Value, {}}}", self.rest_names.join(", ")),
+            ),
+        };
         let raw_text = format!(
             "{HEAD}
 //! What an external of {library} has, and the two functions that reach it. `mir2llvm` writes them over Node-API.
@@ -735,14 +913,14 @@ use ffi_runtime::call::Text;
 use ffi_runtime::cross::{{Borrow, Loan}};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::handle::Handle;
-use napi_raw::{{Env, Js, Raised}};
+{kept}use napi_raw::{{Env, Js, Raised}};
 use napi_values::lent::Lent;
 
-pub enum Value {{
+{}pub enum Value {{
 {}}}
 
 {DECLARED}",
-            self.values
+            self.rests, self.values
         );
         let types = format!(
             "{HEAD}
@@ -753,12 +931,12 @@ use ffi_runtime::cross::{{Borrow, Loan, Nearby}};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::Status;
 use ffi_runtime::handle::Handle;
-use napi_values::error::{{checked, unexpected, unfit}};
+{uses}use napi_values::error::{{checked, unexpected, unfit}};
 use napi_values::lent::Lent;
 use napi_values::number::*;
 use napi_values::parts::{{check, count, put, room, tag}};
 use napi_values::raw::{{self, Env, Js, Raised}};
-use {raw}::Value;
+use {raw}::{reach};
 
 {}
 /// Node-API calls it once JavaScript has lost an external, or if there is none.
@@ -829,13 +1007,21 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
         );
         let modules = &mut self.writer.modules;
         for (it, text) in modules.iter_mut() {
+            let retained = match text.contains("retained::") {
+                true => "use ffi_runtime::retained;\n",
+                false => "",
+            };
             let more = match it.as_str() {
                 "values" => format!(
-                    "use ffi_runtime::gate::Status;\nuse napi_values::error::{{checked, refused, unexpected, unfit}};\nuse {raw}::Value;\n"
+                    "use ffi_runtime::gate::Status;\nuse napi_values::error::{{checked, refused, unexpected, unfit}};\n{}use {raw}::Value;\n",
+                    match text.contains("room(") {
+                        true => "use napi_values::parts::{put, room};\n",
+                        false => "",
+                    }
                 ),
                 _ => String::new(),
             };
-            *text = format!("{HEAD}\n{USES}{more}\n{text}");
+            *text = format!("{HEAD}\n{USES}{retained}{more}\n{text}");
         }
         modules.insert("types".into(), types);
         modules.insert("models".into(), models(&raw));
@@ -857,6 +1043,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
             (format!("{name}/proofs/Lib.antt"), TACTIC.into()),
         ];
         // Rattle has no such goal of a type that no function uses, and refuses a file that names one.
+        // Nor has it one of `Kept` where that is in no handle, as here.
         if !self.writer.generics.is_empty() {
             let text = invariants(&name, &self.writer.generics, false);
             files.push((format!("{name}/proofs/Invariants.antt"), text));

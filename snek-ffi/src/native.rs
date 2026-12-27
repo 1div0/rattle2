@@ -8,6 +8,9 @@
 //!   of that and its fields. An `Option` is its value or `null`, and in an array of one if that value may be `null` itself.
 //!
 //! Text and lists of bytes cross as a `Uint8Array`, and other lists as an array.
+//!
+//! A value that borrows another is a handle too, whose raw value the native code keeps a use of the lender with. It is made only by the
+//! crate's functions, so it has no `make`, and [`split`](Handle::split) gives its fields with the borrow as a handle of its own.
 
 use crate::abi::Abi;
 use crate::collect::Sources;
@@ -126,7 +129,8 @@ pub enum Use {
     Move,
     Shared,
     Unique,
-    /// Bytes or text of JavaScript's, for as long as the call.
+    /// Bytes or text of JavaScript's, for as long as the call. What the result keeps a borrow of is never one, as JavaScript may change
+    /// or detach them then: that takes a handle of Rattle's bytes or text, which `snek js` has a region for too.
     Region,
 }
 
@@ -233,20 +237,31 @@ impl<'a> Native<'a> {
     }
 
     fn call(&mut self, owner: Option<&Type>, function: &Function) -> Result<Call> {
-        if function.holds {
-            return Err("what it gives keeps a borrow of an argument".into());
-        }
         let source = self.sources.functions.get(&function.path);
         let export = public_name(source.ok_or("no source has it")?);
-        let call = match export.rsplit_once("::impl-") {
-            Some((_, it)) => it.to_string(),
-            None => export.rsplit("::").next().unwrap_or(&export).to_string(),
+        let call = match (export.rsplit_once("::impl-"), owner) {
+            // Rattle names the lifetimes of an `impl` too, and JavaScript has its type without any.
+            (Some((_, it)), Some(owner)) if self.keeps(owner) => {
+                let (of, name) = it.rsplit_once("::").ok_or("a method has a type")?;
+                format!("{}::{name}", of.split('-').next().unwrap_or(of))
+            }
+            (Some((_, it)), _) => it.to_string(),
+            (None, _) => export.rsplit("::").next().unwrap_or(&export).to_string(),
         };
         let mut parameters = Vec::new();
-        for (_, ty) in self::parameters(self.api, owner, function) {
-            parameters.push(self.parameter(&ty)?);
+        let mut changed = 0;
+        for (arg, ty) in self::parameters(self.api, owner, function) {
+            let is_kept = function.keeps() == Some(arg);
+            parameters.push(self.parameter(&ty, is_kept)?);
+            changed += usize::from(matches!(&ty, Type::Ref(Mutability::Mut, it) if self.keeps(it)));
         }
         let result = result(function);
+        if changed > 1 {
+            return Err("it changes two values that borrow".into());
+        }
+        if changed > 0 && (function.holds || function.slots().any(|it| it.1.is_some())) {
+            return Err("it changes a value that borrows, and gives another borrow".into());
+        }
         if let Type::Result(ok, _) = &result
             && has_borrow(ok)
         {
@@ -261,7 +276,13 @@ impl<'a> Native<'a> {
         })
     }
 
-    fn parameter(&mut self, ty: &Type) -> Result<Parameter> {
+    /// Whether a value of this type borrows another for as long as it lives.
+    pub fn keeps(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Object(i) if self.api.objects[*i].lifetimes > 0)
+    }
+
+    /// `is_kept` says that the result keeps a borrow of it.
+    fn parameter(&mut self, ty: &Type, is_kept: bool) -> Result<Parameter> {
         let (of, access) = match ty {
             Type::Closure(_) => return Err("it takes a callback".into()),
             Type::Ref(_, it) if matches!(**it, Type::Closure(_)) => {
@@ -271,6 +292,7 @@ impl<'a> Native<'a> {
                 (Type::Slice(_), Mutability::Mut) => {
                     return Err("it changes a list of JavaScript's in place".into());
                 }
+                (Type::Slice(i), _) if is_kept => (Type::Object(*i), Use::Shared),
                 (Type::Slice(i), _) => {
                     let form = &self.api.objects[*i].form;
                     if !form.is_bytes() && *form != Form::String {
@@ -323,6 +345,14 @@ impl<'a> Native<'a> {
         self.types[number].is = is;
         self.types[number].handle = handle;
         Ok(number)
+    }
+
+    /// The same of a part of another type.
+    fn part(&mut self, ty: &Type) -> Result<usize> {
+        match self.keeps(ty) {
+            true => Err("it has a value that borrows inside another value".into()),
+            false => self.number(ty),
+        }
     }
 
     /// The number of a type that something here has.
@@ -383,7 +413,7 @@ impl<'a> Native<'a> {
             let is_number = it.name.bytes().all(|it| it.is_ascii_digit());
             members.push(Member {
                 name: (!is_number).then(|| it.name.clone()),
-                of: self.number(&it.ty)?,
+                of: self.part(&it.ty)?,
             });
         }
         Ok(Shape {
@@ -408,6 +438,12 @@ impl<'a> Native<'a> {
                         Mutability::Not => format!("read_{name}"),
                     }),
                     write: (write && *m == Mutability::Mut).then(|| format!("write_{name}")),
+                },
+                // Nothing of JavaScript's may lend what it keeps, so only a function makes one.
+                Type::Object(i) if api.objects[*i].lifetimes > 0 => Handle {
+                    make: None,
+                    split: Some(format!("split_{name}")),
+                    write: None,
                 },
                 _ => Handle {
                     make: Some(format!("make_{name}")),
@@ -436,11 +472,11 @@ impl<'a> Native<'a> {
             Type::F64 => (Is::Double, None),
             Type::Option(it) => {
                 let boxed = is_boxed(&self.plainly(it));
-                (Is::Option(self.number(it)?, boxed), None)
+                (Is::Option(self.part(it)?, boxed), None)
             }
             Type::Result(ok, err) => {
                 let mut shape = |name: &str, it: &Type| -> Result<Shape> {
-                    let of = self.number(it)?;
+                    let of = self.part(it)?;
                     let name = name.to_string();
                     let members = vec![Member { name: None, of }];
                     Ok(Shape { name, members })
@@ -448,7 +484,7 @@ impl<'a> Native<'a> {
                 (Is::Enum(vec![shape("Ok", ok)?, shape("Err", err)?]), None)
             }
             Type::Tuple(all) => {
-                let of = all.iter().map(|it| self.number(it));
+                let of = all.iter().map(|it| self.part(it));
                 let members = of.map(|of| {
                     Ok(Member {
                         name: None,
@@ -481,14 +517,18 @@ impl<'a> Native<'a> {
                 }
             }
             Type::Object(i) => {
-                if api.objects[*i].lifetimes > 0 {
-                    return Err("it keeps a borrow".into());
+                let object = &api.objects[*i];
+                if object.lifetimes > 1 {
+                    return Err("it keeps borrows of more than one lifetime".into());
+                }
+                if object.lifetimes > 0 && !object.sync {
+                    return Err("it keeps a borrow, and isn't `Sync`".into());
                 }
                 match &api.objects[*i].form {
                     Form::Hidden => (Is::Hidden, Some(Handle::default())),
                     Form::Struct(all) => (Is::Struct(self.shape("", all)?), named(api, false)),
                     Form::Enum(all) => (self.shapes(all)?, named(api, false)),
-                    Form::List(it) => (Is::Vec(self.number(it)?), named(api, false)),
+                    Form::List(it) => (Is::Vec(self.part(it)?), named(api, false)),
                     Form::String => (Is::String, named(api, false)),
                     Form::Tuple(_) | Form::Array(..) => return Err("it has an array".into()),
                 }
@@ -544,6 +584,7 @@ impl<'a> Native<'a> {
         let declared = self.declared();
         for (it, is_declared) in self.types.iter().zip(declared) {
             let is_lent = matches!(it.ty, Type::Ref(..));
+            let can_make = !self.keeps(&it.ty);
             types.push(match &it.is {
                 _ if !is_declared => ts::Type::Undeclared,
                 Is::Unit => ts::Type::Unit,
@@ -551,8 +592,8 @@ impl<'a> Native<'a> {
                 Is::Single | Is::Double => ts::Type::Number,
                 Is::Integer(bits, signed) => ts::Type::Integer(*bits, *signed),
                 Is::Hidden => ts::Type::Hidden,
-                Is::Struct(it) => ts::Type::Struct(variant(it), true),
-                Is::Enum(all) => ts::Type::Enum(all.iter().map(variant).collect(), true),
+                Is::Struct(it) => ts::Type::Struct(variant(it), can_make),
+                Is::Enum(all) => ts::Type::Enum(all.iter().map(variant).collect(), can_make),
                 Is::Option(of, _) => ts::Type::Enum(some(*of), !has_borrow(&it.ty)),
                 Is::Vec(element) | Is::Slice(element) => ts::Type::List {
                     element: *element,
@@ -614,6 +655,8 @@ impl<'a> Native<'a> {
             /// Whether there is nothing to free, and nothing borrowed.
             is_plain: bool,
             is_copy: bool,
+            /// Whether its handle keeps a borrow of what lent it, until the value is freed or moves.
+            is_kept: bool,
         }
         #[derive(Serialize)]
         struct Table<'a> {
@@ -630,6 +673,7 @@ impl<'a> Native<'a> {
             // One that lends its parts is in a handle, and no call copies what that has.
             is_copy: !matches!(it.ty, Type::Object(_))
                 && (self.api.path(&it.ty)).is_some_and(|path| self.sources.copies.contains(path)),
+            is_kept: self.keeps(&it.ty),
         });
         let table = Table {
             names: self.types.iter().map(|it| &*it.name).collect(),

@@ -32,7 +32,7 @@ snek-ffi-kotlin-measure runtime="hotspot":
     quest gate cargo build -q -p snek
     SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" nix develop .#kotlin --command quest gate snek-ffi/kotlin/measure.sh {{ quote(runtime) }}
 
-# Test what `snek ffi` writes for Node, Bun, Deno and React Native, or only one part: replay, misuse, consumer.
+# Test what `snek ffi` writes for Node, Bun, Deno and React Native, or only one part: replay, misuse, kept, consumer.
 [group('ffi')]
 snek-ffi-javascript *parts:
     quest gate snek-ffi/javascript/test.sh {{ parts }}

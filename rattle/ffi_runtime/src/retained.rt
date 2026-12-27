@@ -135,6 +135,35 @@ impl<U: Send + Sync + Drop + 'static, R: Send + Clone + Drop> Kept<U, R> {
             }
         }
     }
+
+    /// The value goes now, unless a call uses it. Unlike [`Kept::take`], this begins no use of what lent it, so it isn't refused once
+    /// the lender is gone, and then the last such use to end frees what the lender left.
+    pub fn dispose(&self) -> Result<(), Status> {
+        let taken = self.state.with(|state|
+            ensures key { state.new.name ≡ state.old.name }
+            ensures gone { (it : _) → result ≡ Ok it → (state.old.users ≡ 0) × (state.old.phase ≡ Some (types.retained-Phase.Here it)) × (state.new.phase ≡ Some types.retained-Phase.Moved) }
+            ensures busy { 0 < state.old.users → result ≡ Err Status.Borrowed }
+            ensures refused { (e : _) → result ≡ Err e → state.new.phase ≡ state.old.phase }
+        {
+            if state.users != 0 {
+                return Err(Status::Borrowed);
+            }
+            let (after, taken) = match state.phase.take() {
+                Phase::Here(parts) => (Phase::Moved, Ok(parts)),
+                Phase::Used => (Phase::Used, Err(Status::Exclusive)),
+                Phase::Moved => (Phase::Moved, Err(Status::Moved)),
+            };
+            state.phase.put(after);
+            taken
+        });
+        match taken {
+            Err(status) => Err(status),
+            Ok(parts) => {
+                parts.end();
+                Ok(())
+            }
+        }
+    }
 }
 
 impl<U: Send + Sync + Drop + 'static, R: Send + Clone + Drop> Drop for Kept<U, R> {
