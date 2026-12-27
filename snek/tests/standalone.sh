@@ -75,28 +75,8 @@ if [ "$(uname -sm)" != "Linux x86_64" ]; then
 	exit
 fi
 
-# Exercise the actual proof commands without bwrap or Nix.
-unset SNEK_RATTLE_ROOT
-if command -v bwrap >/dev/null || command -v nix >/dev/null; then
-    PATH=$(python3 -I - "$work" <<'PYTHON'
-import os, pathlib, sys
-paths = []
-for index, folder in enumerate(os.get_exec_path()):
-    source = pathlib.Path(folder).absolute()
-    if any((source / name).exists() for name in ("bwrap", "nix")):
-        target = pathlib.Path(sys.argv[1]) / f"bin{index}"
-        target.mkdir()
-        for entry in source.iterdir():
-            if entry.name not in ("bwrap", "nix"):
-                (target / entry.name).symlink_to(entry)
-        source = target
-    paths.append(str(source))
-print(os.pathsep.join(paths))
-PYTHON
-	)
-	export PATH
-fi
-if command -v bwrap >/dev/null || command -v nix >/dev/null; then fail "unexpected proof dependency on PATH"; fi
+# shellcheck source=snek/tests/without-nix.sh
+source "$ours/snek/tests/without-nix.sh"
 run toolchain
 run prove --check slab_c
 says 'rattle/slab_c: proven'
