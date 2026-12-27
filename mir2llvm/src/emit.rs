@@ -26,14 +26,14 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 /// What a thread of Rattle's drops as it ends. A thread of C's wouldn't.
-const DROPPED_AT_EXIT: &str = "os::thread_local::REGISTERED";
+pub(crate) const DROPPED_AT_EXIT: &str = "os::thread_local::REGISTERED";
 /// The most bytes that a static may have, as each is written out.
 const MOST_STATIC: u64 = 1 << 26;
 
 pub struct Emitter<'t> {
     pub unit: &'t LoweredUnit<'t>,
     pub types: &'t TypeTable,
-    /// Enables the Linux process and OS intrinsic ABI.
+    /// Enables the hosted process and OS intrinsic ABI.
     pub is_hosted: bool,
     pub options: &'t Options,
     /// The declarations of the functions of C's that the program calls.
@@ -127,9 +127,8 @@ pub fn emit(
         written += &emitter.write(it)?;
     }
     emitter.check_whole()?;
-    let drops = unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok();
     if let Some(path) = main {
-        written += &emitter.hosted_entry(path, drops)?;
+        written += &emitter.hosted_entry(path)?;
     }
     let mut tables = String::new();
     for (id, _) in unit.program.tables() {
@@ -237,6 +236,9 @@ impl<'t> Emitter<'t> {
         );
         text.extend(items);
         text += DECLARATIONS;
+        if self.is_hosted {
+            crate::hosted::declarations(&mut text);
+        }
         text.extend(std::mem::take(&mut self.imported));
         text += &self.attributes();
         self.debug = self.options.has_debug.then(|| Debug::new(self.options));

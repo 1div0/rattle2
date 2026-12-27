@@ -136,7 +136,11 @@ fn check() -> Result<()> {
     if ["lines", "c", "gate"].iter().any(|it| has(&parts, it)) {
         jobs.extend(traces(root));
     }
-    if cfg!(target_os = "linux") && (has(&parts, "gate") || has(&parts, "hosted")) {
+    if matches!(
+        tools::host(),
+        Target::LinuxX64 | Target::LinuxArm64 | Target::MacArm64
+    ) && (has(&parts, "gate") || has(&parts, "hosted"))
+    {
         jobs.push(Job {
             name: "hosted".into(),
             run: Box::new(hosted::check),
