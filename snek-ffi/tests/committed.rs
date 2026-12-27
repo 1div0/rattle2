@@ -79,6 +79,7 @@ fn shapes_that_one_caller_does_not_get() {
             match caller {
                 Caller::C => snek_ffi::crossing(&library, &names),
                 Caller::Python => python::crossing(&library, &names),
+                Caller::JavaScript => native::crossing(&library, &names),
             }
         };
         assert!(write(None).is_ok(), "{:?}", write(None).err());
@@ -113,7 +114,7 @@ fn shapes_that_go_refuses() {
 /// Each shape that JavaScript has no binding for is refused by its function, whether the package is for Node or for React Native.
 #[test]
 fn shapes_that_javascript_refuses() {
-    let library = boundary(Caller::C, None).unwrap_or_else(|error| panic!("{error}"));
+    let library = boundary(Caller::JavaScript, None).unwrap_or_else(|error| panic!("{error}"));
     let error = native::node(&library).expect_err("a refusal");
     let own = native::react::files(&library).expect_err("a refusal");
     assert_eq!(error, own);
@@ -136,7 +137,7 @@ fn shapes_that_javascript_refuses() {
 /// Both packages have one API, and the module of JSI has a name of its library's wherever two could clash.
 #[test]
 fn react_native_has_the_api_of_node() {
-    let library = snek_ffi::read(Path::new("../rattle/slab"), Caller::C)
+    let library = snek_ffi::read(Path::new("../rattle/slab"), Caller::JavaScript)
         .unwrap_or_else(|error| panic!("{error}"));
     let node = native::node(&library).expect("a package");
     let react = native::react::files(&library).expect("a package");
@@ -201,7 +202,7 @@ fn glue() {
     ];
     let all = (c.map(|it| (it, "c", Caller::C)).into_iter())
         .chain(python.map(|it| (it, "python", Caller::Python)))
-        .chain(["rattle/moq_wire", "rattle/slab"].map(|it| (it, "node", Caller::C)));
+        .chain(["rattle/moq_wire", "rattle/slab"].map(|it| (it, "node", Caller::JavaScript)));
     for (given, language, caller) in all {
         let library = snek_ffi::read(&Path::new("..").join(given), caller)
             .unwrap_or_else(|error| panic!("{error}"));

@@ -40,7 +40,7 @@ pub fn collect(source: &mir2rs::Library, caller: crate::Caller) -> Result<(Api, 
     Ok((api, sources))
 }
 
-/// Python keeps these values inside Rattle. Only the C family passes their bytes by value.
+/// Python and JavaScript keep these values inside Rattle. Only the C family passes their bytes by value.
 pub(crate) fn check_opaque(api: &Api) -> Result<()> {
     for record in &api.records {
         if let Some(room) = record.opaque

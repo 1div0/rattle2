@@ -25,7 +25,7 @@ type Result<T> = std::result::Result<T, String>;
 
 /// The crates of Rattle with the functions of a Node-API addon, for the folder of all crates.
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
-    let abi = Abi::new(&library.api, &library.name)?;
+    let abi = Abi::for_names(&library.api, &library.name)?;
     let native = Native::new(&library.api, &library.sources)?;
     crate::rattle::node::files(&abi, &native, &library.sources, names, library.may_panic)
 }

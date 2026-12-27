@@ -92,7 +92,7 @@ slab::Bytes copy = chunk.clone();
 **What it refuses, by name**, and the whole crate with it:
 
 - a type that isn't `Send`
-- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python calls Rattle directly, so it can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
+- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python, Node and React Native call Rattle directly, so they can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
 - a result that borrows from more than one value, from one that the call takes, or from a plain one
 - a result that borrows what borrows itself or isn't `Sync`, and a `&mut` in a result of anything but bytes
 - a type that keeps a borrow, inside another type, optional, or of what it got as a `&mut`. Its fields may have one slice that it borrows
