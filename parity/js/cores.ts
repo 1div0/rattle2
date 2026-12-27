@@ -134,14 +134,14 @@ function withoutKind({ kind, ...body }, expected) {
 	return body;
 }
 
-// Five seeded late scripts also disagree on group delivery, end-of-track or
-// write success. Pin the exact edits in trace words at the first six bytes of
+// Some late scripts also disagree on expiry, end-of-track or write success.
+// Pin the exact edits in trace words at the first six bytes of
 // each seed, so another difference even in the same script fails the check.
 const lateEdits: Record<string, [number, string, string][]> = {
-	"2366688134f8": [[102, "", "1,2,2,3"], [150, "", "3,2"]],
+	// The JS pin predates moq#14229. When group 1 returns at its key, JS waits and finishes group 0 instead of expiring it.
+	"800000000100": [[26, "4,0", "6,0,3,0"]],
 	"9964b9294df7": [[148, "6,0", "7,0"]],
-	"a549a9f09e34": [[156, "22,1", "22,0"]],
-	"55192be28c07": [[36, "", "2,0"], [74, "", "2,14"], [78, "", "2,0"], [156, "22,1", "22,0"], [166, "22,1", "22,0"], [170, "2,1,2,2", ""], [178, "2,1,2,2", ""]],
+	"b116b930afd1": [[136, "6,0", "7,0"], [162, "6,0", "7,0"], [174, "6,0", "7,0"]],
 	"a6884227c527": [[118, "22,1", "22,0"], [148, "2,1", ""]],
 };
 

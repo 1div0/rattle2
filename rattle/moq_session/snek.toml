@@ -26,6 +26,7 @@ deps = [
   "session_lists",
   "session_datagrams",
   "track_datagrams",
+  "wants_checks",
 ]
 
 # The Rust that `snek rs` makes of its MIR, for bootstrapping.
@@ -119,6 +120,8 @@ exports = [
   "moq_session::announcing::announce_cases",
   "moq_session::cases::pair_cases",
   "moq_session::cases::peer_cases",
+  "moq_session::cases::wants_cases",
+  "moq_session::cases::wants_scene",
   "moq_session::feeding::feed_cases",
   "moq_session::frames::impl-Endpoint::close_headers",
   "moq_session::frames::impl-Endpoint::close_headers_reader",
@@ -164,6 +167,7 @@ interpreted = [
   "moq_session::announcing::announce_cases",
   "moq_session::cases::pair_cases",
   "moq_session::cases::peer_cases",
+  "moq_session::cases::wants_cases",
   "moq_session::feeding::feed_cases",
   "moq_session::framing::frame_cases",
   "moq_session::life::life_cases",

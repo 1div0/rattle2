@@ -16,6 +16,7 @@ pub mod heads;
 pub mod moves;
 pub mod quiet;
 pub mod script;
+pub mod settling;
 pub mod wanted;
 mod words;
 
@@ -27,6 +28,7 @@ pub use heads::heads_cases;
 pub use moves::moves_cases;
 pub use quiet::quiet_cases;
 pub use script::cache_cases;
+pub use settling::{settled_cases, settled_scene};
 pub use wanted::wanted_cases;
 
 /// Prints `mir/calls.txt`.
@@ -40,5 +42,5 @@ fn recorded() {
 fn main() -> u8 {
     recorded();
     let bytes = &[80, 72, 91, 45, 12, 200, 36, 71, 28, 7, 100, 14, 254, 246, 9, 16, 83, 3, 33];
-    if engine_cases(bytes) == 0 { 1 } else { 0 }
+    if engine_cases(bytes) == 0 || settled_cases(bytes) < settling::WRONG { 1 } else { 0 }
 }

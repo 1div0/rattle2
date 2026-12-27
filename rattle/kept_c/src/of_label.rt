@@ -1,0 +1,184 @@
+// Written by `snek ffi`. Do not edit.
+
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
+
+use crate::types::*;
+use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::cross::{Borrow, Loan, Near};
+use ffi_runtime::exclusive::Exclusive;
+use ffi_runtime::gate::unseen;
+use std::mem::MaybeUninit;
+use std::slice::from_ref;
+use std::slot::Slot;
+use ffi_runtime::retained;
+
+pub unsafe fn kept_Label_free(c_self: Option<kept_Label>)
+    requires { ⊤ }
+{
+    let Some(c_self) = c_self else { return };
+    let kept_Label { handle } = c_self;
+    ffi_free::free(handle);
+}
+
+pub unsafe fn kept_Label_which(c_self: &mut kept_Label_ref, c_status: Option<&mut i32>) -> kept_Label_Kind
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
+{
+    if c_self.lent.is_none() { missing() }
+    let hown = match c_self.lent.pass() {
+        Err(why) => {
+            refused(c_status, why);
+            return kept_Label_Kind::Blank;
+        }
+        Ok(it) => it,
+    };
+    let own = match hown.get().share() {
+        Err(why) => {
+            hown.end();
+            refused(c_status, why);
+            return kept_Label_Kind::Blank;
+        }
+        Ok(it) => it,
+    };
+    let kown = join_kept_Label(own.rest(), own.items());
+    let given = match &kown { kept::Label::Blank => kept_Label_Kind::Blank, kept::Label::Written { .. } => kept_Label_Kind::Written, };
+    own.end(); hown.end();
+    given
+}
+
+pub unsafe fn kept_Label_new_blank() -> Option<kept_Label>
+    requires { ⊤ }
+{
+    let (rest, items) = split_kept_Label(kept::Label::Blank);
+    Some(kept_Label { handle: call::handle(retained::Kept::new(retained::viewed(items, rest))) })
+}
+
+pub unsafe fn kept_Label_new_written(c_text: Option<&kept_Bytes>, c_number: u32, c_status: Option<&mut i32>) -> Option<kept_Label>
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (c_text ≡ None) }
+{
+    let a0 = match c_text { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    let mut rest = None;
+    let some = &mut rest;
+    let (a0, lent) = a0.lend(move |it| {
+        let (rest, items) = split_kept_Label(kept::Label::Written { text: it.as_slice(), number: c_number });
+        *some = Some(rest);
+        items
+    });
+    let made = retained::parts(lent, rest);
+    a0.end();
+    let made = match made {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    Some(kept_Label { handle: call::handle(retained::Kept::new(made)) })
+}
+
+pub unsafe fn kept_Label_get_written_text(c_self: &mut kept_Label_ref, c_status: Option<&mut i32>) -> kept_Bytes_ref
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
+{
+    if c_self.lent.is_none() { missing() }
+    let hown = match c_self.lent.pass() {
+        Err(why) => {
+            refused(c_status, why);
+            return kept_Bytes_ref { lent: Borrow::none() };
+        }
+        Ok(it) => it,
+    };
+    let own = match hown.get().share() {
+        Err(why) => {
+            hown.end();
+            refused(c_status, why);
+            return kept_Bytes_ref { lent: Borrow::none() };
+        }
+        Ok(it) => it,
+    };
+    let mut is_some = false;
+    let some = &mut is_some;
+    let (own, lent) = own.lend(move |rest, it| match match &join_kept_Label(rest, it) { kept::Label::Written { text: it, .. } => Some(*it), _ => None } {
+        None => &[],
+        Some(it) => {
+            *some = true;
+            it
+        }
+    });
+    own.end(); hown.end();
+    if !is_some { return kept_Bytes_ref { lent: Borrow::none() }; }
+    kept_Bytes_ref { lent: lent }
+}
+
+pub unsafe fn kept_Label_get_written_number(c_self: &mut kept_Label_ref, c_status: Option<&mut i32>) -> kept_option_u32
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
+{
+    if c_self.lent.is_none() { missing() }
+    let hown = match c_self.lent.pass() {
+        Err(why) => {
+            refused(c_status, why);
+            return kept_option_u32::None;
+        }
+        Ok(it) => it,
+    };
+    let own = match hown.get().share() {
+        Err(why) => {
+            hown.end();
+            refused(c_status, why);
+            return kept_option_u32::None;
+        }
+        Ok(it) => it,
+    };
+    let kown = join_kept_Label(own.rest(), own.items());
+    let given = match &kown { kept::Label::Written { number: it, .. } => Some(it.clone()), _ => None };
+    own.end(); hown.end();
+    lower_kept_option_u32(given)
+}
+
+pub unsafe fn kept_Label_clone(c_self: &mut kept_Label_ref, c_status: Option<&mut i32>) -> Option<kept_Label>
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
+{
+    if c_self.lent.is_none() { missing() }
+    let hown = match c_self.lent.pass() {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    let own = match hown.get().share() {
+        Err(why) => {
+            hown.end();
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    let mut rest = None;
+    let some = &mut rest;
+    let (own, lent) = own.lend(move |rest, it| {
+        let (rest, items) = split_kept_Label(join_kept_Label(rest, it).clone());
+        *some = Some(rest);
+        items
+    });
+    let made = own.retain(lent, rest);
+    own.end(); hown.end();
+    let made = match made {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    Some(kept_Label { handle: call::handle(retained::Kept::new(made)) })
+}

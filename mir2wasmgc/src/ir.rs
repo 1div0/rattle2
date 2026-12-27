@@ -1,5 +1,6 @@
 //! What a function is before it is bytes: trees of WebAssembly's own instructions, whose types are numbers of [`crate::memory::Types`].
 
+use crate::facts::FactKey;
 use crate::shape::ShapeId;
 use rattle_ir::types::Result;
 use std::collections::{HashMap, HashSet};
@@ -30,17 +31,17 @@ pub enum Expr {
     Elements(ShapeId, Vec<Vec<Val>>, u64),
 }
 
-/// One part of a value: what `Facts` calls it, or nothing, and its code, which the first walk through a function has none of.
+/// One part of a value, with its identity for analysis and its code on the second walk.
 #[derive(Clone, Debug, Default)]
 pub struct Val {
-    pub name: String,
+    pub key: FactKey,
     pub code: Vec<Expr>,
 }
 
 impl Val {
     pub fn code(code: Vec<Expr>) -> Val {
         Val {
-            name: String::new(),
+            key: FactKey::Unknown,
             code,
         }
     }

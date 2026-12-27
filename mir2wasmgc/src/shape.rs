@@ -7,7 +7,6 @@
 use rattle_ir::layout::Width;
 use rattle_ir::syntax::{Format, Int};
 use rattle_ir::types::{Id, Result, Type, Types};
-use rattle_typed::vars;
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_encoder::{StorageType, ValType};
@@ -158,24 +157,13 @@ impl std::hash::Hash for Unit {
     }
 }
 
-impl vars::Unit for Unit {
-    /// One that counts is an array and an index, and another one to a struct just that struct.
-    const COUNTS_TELL: bool = true;
-
-    fn slots(&self) -> u64 {
-        1
-    }
-
-    fn starts(&self, other: &Unit) -> bool {
-        self == other
-    }
-
-    fn shown(&self) -> String {
+impl Unit {
+    pub fn shown(&self) -> &str {
         match self {
-            Unit::Reference => "a pointer".into(),
-            Unit::Cell { name, .. } => name.to_string(),
-            Unit::Collected => "the garbage collector's heap".into(),
-            Unit::Linear => "linear memory".into(),
+            Unit::Reference => "a pointer",
+            Unit::Cell { name, .. } => name,
+            Unit::Collected => "the garbage collector's heap",
+            Unit::Linear => "linear memory",
         }
     }
 }

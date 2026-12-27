@@ -405,9 +405,20 @@ impl Fair for World {
     }
 }
 
-fn live(scene: Scene) -> Result<Stats, Error<Trace<World>>> {
-    klaw::checker(World::new(scene))
-        .fingerprint()
+enum Goal {
+    State(&'static str, Box<dyn Fn(&World) -> bool>),
+    Quiet(&'static str, Box<dyn Fn(&World) -> bool>),
+}
+
+fn live(scene: Scene, goals: Vec<Goal>) -> Result<Stats, Error<Trace<World>>> {
+    let mut checker = klaw::checker(World::new(scene)).fingerprint();
+    for goal in goals {
+        checker = match goal {
+            Goal::State(name, test) => checker.cover(name, test),
+            Goal::Quiet(name, test) => checker.cover_quiet(name, test),
+        };
+    }
+    checker
         .live(&[Property::eventually(
             "the subscription ends and both endpoints come to rest",
             |it: &World| it.outcome.is_some() && it.is_at_rest(),
@@ -418,15 +429,34 @@ fn live(scene: Scene) -> Result<Stats, Error<Trace<World>>> {
 /// Every order keeps the rules and comes to rest, and some end in each of these ways without a loss. `quiet` lets it end in
 /// no other.
 fn holds(scene: Scene, outcomes: &[Ended]) {
-    let stats = live(scene).unwrap_or_else(|error| panic!("{scene:?}: {error}"));
-    println!("{scene:?}: {stats:?}");
-    for outcome in outcomes {
-        let end = klaw::checker(World::new(scene))
-            .fingerprint()
-            .find_quiet(|it| it.outcome == Some(*outcome) && !it.has_lost_group)
-            .expect("no bound");
-        assert!(end.is_some(), "{scene:?}: {outcome:?}");
+    const NAMES: [&str; 5] = [
+        "outcome 1",
+        "outcome 2",
+        "outcome 3",
+        "outcome 4",
+        "outcome 5",
+    ];
+    assert!(
+        outcomes.len() <= NAMES.len(),
+        "too many outcomes: {outcomes:?}"
+    );
+    let mut goals: Vec<Goal> = outcomes
+        .iter()
+        .zip(NAMES)
+        .map(|(outcome, name)| {
+            let outcome = Some(*outcome);
+            Goal::Quiet(
+                name,
+                Box::new(move |it| it.outcome == outcome && !it.has_lost_group),
+            )
+        })
+        .collect();
+    if scene == SCENE {
+        goals.push(Goal::State("a group is early", Box::new(World::is_early)));
     }
+    let stats = live(scene, goals)
+        .unwrap_or_else(|error| panic!("{scene:?}, outcomes {outcomes:?}: {error}"));
+    println!("{scene:?}: {stats:?}");
 }
 
 #[test]
@@ -453,21 +483,15 @@ fn time_stops_nobody() {
     holds(scene, &[Ended::Complete]);
 }
 
-/// A group comes before the answer that names its track.
-#[test]
-fn a_group_waits_for_its_name() {
-    let early = klaw::checker(World::new(SCENE))
-        .find(World::is_early)
-        .expect("no bound");
-    assert!(early.is_some(), "no group was early");
-}
-
 #[test]
 fn a_lost_answer_is_found() {
-    let error = live(Scene {
-        bug: Bug::LostAnswer,
-        ..SCENE
-    })
+    let error = live(
+        Scene {
+            bug: Bug::LostAnswer,
+            ..SCENE
+        },
+        vec![],
+    )
     .expect_err("the bug passes");
     // It takes a PUBLISH_DONE for no answer, or waits for one.
     let rules = [Some(NOTHING_SAID), Some("the connection was closed")];
@@ -477,10 +501,13 @@ fn a_lost_answer_is_found() {
 /// A reset may overtake the header, and then the subscriber can't tell what it lost. Only time ends that.
 #[test]
 fn an_early_reset_is_found() {
-    let error = live(Scene {
-        bug: Bug::EarlyReset,
-        ..SCENE
-    })
+    let error = live(
+        Scene {
+            bug: Bug::EarlyReset,
+            ..SCENE
+        },
+        vec![],
+    )
     .expect_err("the bug passes");
     assert_eq!(error.rule(), Some(NOTHING_SAID), "{error}");
 }

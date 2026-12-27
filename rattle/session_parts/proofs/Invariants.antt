@@ -2,10 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.session_parts.crate.given use
-    share-impl-Turns-has-given, share-impl-Turns-leave-given, share-impl-Turns-next-given, share-impl-Turns-wait-given,
+    cover-impl-Cover-first_of-given, share-impl-Turns-has-given, share-impl-Turns-leave-given, share-impl-Turns-next-given, share-impl-Turns-wait-given,
     timers-impl-Timers-advance-given, timers-impl-Timers-clear-given, timers-impl-Timers-due-given
-from Rattle.session_parts.specs use Earliest, Later
+from Rattle.session_parts.specs use Earliest, HasAll, Later
 from RattleGenerated.Prelude use length, ◌+◌, ◌≡◌, ◌≤◌
+
+abbrev pub cover-impl-Cover-first_of {𝓁} : cover-impl-Cover-first_of-given {𝓁, _}
+cover-impl-Cover-first_of = record {
+  runs = λ now. (now.first ≤ now.args.end) × HasAll now.args.self.now now.first now.args.end;
+  runs-measure = λ now. now.first;
+}
 
 abbrev pub share-impl-Turns-has {𝓁} : share-impl-Turns-has-given {𝓁, _}
 share-impl-Turns-has = record { waits = λ _. 0 ≤ 0; }

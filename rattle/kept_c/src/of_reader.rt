@@ -1,0 +1,123 @@
+// Written by `snek ffi`. Do not edit.
+
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
+
+use crate::types::*;
+use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::cross::{Borrow, Loan, Near};
+use ffi_runtime::exclusive::Exclusive;
+use ffi_runtime::gate::unseen;
+use std::mem::MaybeUninit;
+use std::slice::from_ref;
+use std::slot::Slot;
+use ffi_runtime::retained;
+
+pub unsafe fn kept_Reader_free(c_self: Option<kept_Reader>)
+    requires { ⊤ }
+{
+    let Some(c_self) = c_self else { return };
+    let kept_Reader { handle } = c_self;
+    ffi_free::free(handle);
+}
+
+pub unsafe fn kept_Reader_next(c_self: Option<&kept_Reader>, c_status: Option<&mut i32>) -> kept_option_u8
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (c_self ≡ None) }
+{
+    let hown = match c_self { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return kept_option_u8::None;
+        }
+        Ok(it) => it,
+    } };
+    let own = match hown.get().take() {
+        Err(why) => {
+            hown.end();
+            refused(c_status, why);
+            return kept_option_u8::None;
+        }
+        Ok(it) => it,
+    };
+    let mut given = None;
+    let some = &mut given;
+    let changed = own.change(move |rest, items, after| {
+        let mut it = join_kept_Reader(rest, items);
+        *some = Some(kept::Reader::next(&mut it));
+        let (rest, items) = split_kept_Reader(it);
+        *after = Some(rest);
+        items
+    });
+    let changed = match changed {
+        Err(why) => Err(why),
+        Ok(it) => {
+            it.put_back();
+            match given { None => Err(ffi_runtime::gate::Status::Moved), Some(it) => Ok(it) }
+        }
+    };
+    hown.end();
+    let given = match changed {
+        Err(why) => {
+            refused(c_status, why);
+            return kept_option_u8::None;
+        }
+        Ok(it) => it,
+    };
+    lower_kept_option_u8(given)
+}
+
+pub unsafe fn kept_Reader_over(c_bytes: Option<&kept_Bytes>, c_status: Option<&mut i32>) -> Option<kept_Reader>
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (c_bytes ≡ None) }
+{
+    let a0 = match c_bytes { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    let mut rest = None;
+    let some = &mut rest;
+    let (a0, lent) = a0.lend(move |it| {
+        let (rest, items) = split_kept_Reader(kept::Reader::over(it.as_slice()));
+        *some = Some(rest);
+        items
+    });
+    let made = retained::parts(lent, rest);
+    a0.end();
+    let made = match made {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    Some(kept_Reader { handle: call::handle(retained::Kept::new(made)) })
+}
+
+pub unsafe fn kept_Reader_rest(c_self: &mut kept_Reader_ref, c_status: Option<&mut i32>) -> kept_Bytes_ref
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
+{
+    if c_self.lent.is_none() { missing() }
+    let hown = match c_self.lent.pass() {
+        Err(why) => {
+            refused(c_status, why);
+            return kept_Bytes_ref { lent: Borrow::none() };
+        }
+        Ok(it) => it,
+    };
+    let own = match hown.get().share() {
+        Err(why) => {
+            hown.end();
+            refused(c_status, why);
+            return kept_Bytes_ref { lent: Borrow::none() };
+        }
+        Ok(it) => it,
+    };
+    let (own, lent) = own.lend(move |rest, it| kept::Reader::rest(&join_kept_Reader(rest, it)));
+    own.end(); hown.end();
+    kept_Bytes_ref { lent: lent }
+}

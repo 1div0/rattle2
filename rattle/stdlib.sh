@@ -1,40 +1,65 @@
 #!/usr/bin/env bash
-# stdlib.sh OUTPUT
+# stdlib.sh OUTPUT [COMPILER SHA256]
 #
 # Builds the bundle that `snek toolchain` downloads, from the pinned source: the compiler, the logic, and the standard
 # library with its proofs. Two builds give the same bytes. OUTPUT is a .tar.zst file, which this replaces.
 set -euo pipefail
 
+[ $# = 1 ] || [ $# = 3 ] || {
+	echo "usage: $0 OUTPUT [COMPILER SHA256]" >&2; exit 2
+}
 output=$(realpath "$1")
+if [ $# = 3 ]; then
+	compiler=$(realpath "$2")
+	[[ $3 =~ ^[a-f0-9]{64}$ ]] || {
+		echo "error: expected a SHA-256" >&2; exit 2
+	}
+fi
 cd "$(dirname "$0")/.."
 pins=$(rattle/snek.sh pins)
 eval "$pins"
 
+if [ $# = 1 ]; then
+	compiler=$RATTLE_CACHE/src/rattle/build/rattle
+else
+	RATTLE_SHA256=$3
+fi
+
 work=$(mktemp -d "$RATTLE_CACHE/work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-# Rattle's code writes to a copy.
-cp -r "$RATTLE_CACHE/src" "$work/build"
-rm -rf "$work/build/rattle/build"
-mkdir -p "$work/build/rattle/build" "$work/bundle/stdlib"
-cp "$RATTLE_CACHE/src/rattle/build/rattle" "$work/bundle/stdlib/rattle"
+mkdir -p "$work/bundle/stdlib"
+cp "$compiler" "$work/bundle/stdlib/rattle"
 sha256sum --check <<<"$RATTLE_SHA256  $work/bundle/stdlib/rattle"
 
-# `mirtext` needs a source of the compiler that only AnTT can print, and building that takes as long as the proofs. Only
-# the downloads need the network.
-{
+# Only antt can print listings.rt. On ARM the bootstrap's x86 musl toolchain can't run,
+# so build native antt inside the same isolated --build sandbox.
+listings() {
+	cp -r "$RATTLE_CACHE/src" "$work/build"
+	rm -rf "$work/build/rattle/build"
+	mkdir "$work/build/rattle/build"
 	rattle/sandbox.sh --build "$work/build" /ours/fetch.sh
-	# shellcheck disable=SC2016 # The inner Bash expands it.
-	rattle/sandbox.sh --offline --build "$work/build" bash -euo pipefail -c '
-		source bootstrap/steps.sh
-		build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
-		generate_sources'
-} &
+	if [ "$(uname -m)" = aarch64 ]; then
+		rattle/sandbox.sh --offline --build "$work/build" bash -euo pipefail -c '
+			env -C ../antt cargo build --release --offline --locked --package antt \
+				--target-dir /rattle/rattle/build/cargo \
+				--config profile.release.lto=false --config profile.release.codegen-units=16 >&2
+			cat compiler/backend/abi/tables/listings/line.rt
+			build/cargo/release/antt nf --whole --no-cache compiler/backend/abi/tables/assembly/src/Print.antt text | tr -d "\""' >"$work/listings.rt"
+	else
+		rattle/sandbox.sh --offline --build "$work/build" bash -euo pipefail -c '
+			source bootstrap/steps.sh
+			build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
+			generate_sources'
+		rattle/sandbox.sh --offline --build "$work/build" cat build/compiler/backend/abi/tables/listings/src/lib.rt >"$work/listings.rt"
+	fi
+}
+listings &
 antt=$!
-rattle/sandbox.sh --offline --bind "$work/bundle/stdlib" /stdlib python3 -I /ours/steps.py stdlib
+status=0
+rattle/sandbox.sh --offline --empty-home --bind "$work/bundle/stdlib" /stdlib python3 -I /ours/steps.py stdlib || status=$?
 wait "$antt"
-
-# The generated listings are needed by the helper builds and must be present before they start.
-cp "$work/build/compiler/backend/abi/tables/listings/src/lib.rt" "$work/bundle/stdlib/listings.rt"
+[ "$status" = 0 ] || exit "$status"
+mv "$work/listings.rt" "$work/bundle/stdlib/"
 
 # Hosted targets use these helpers directly. Build them once into the bundle, then attest the
 # exact source trees below so ordinary hosted printing needs no LLVM tools.
@@ -62,7 +87,7 @@ done
 
 # Every step starts without AnTT's cache, so nobody needs one. A file in both logics is stored once.
 # shellcheck disable=SC2016 # The inner Bash expands it.
-rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle" /bundle bash -euo pipefail -c '
+rattle/sandbox.sh --offline --empty-home --bind "$work/bundle" /bundle bash -euo pipefail -c '
 	cd /bundle
 	rm -rf stdlib/crates/*.cache
 	(cd stdlib/checked_logic && find . -type f -print0) | while IFS= read -r -d "" file; do

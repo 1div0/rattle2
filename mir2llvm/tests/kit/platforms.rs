@@ -1,7 +1,7 @@
 //! Programs in C for each target that call what `mir2llvm` writes, and where they run.
 //!
 //! They take a system's names from the same lists as a library does, so any host makes them all. A folder with a target's programs goes
-//! to whichever system can run them: this one, an iOS simulator, Android's own C library on this host's Linux, an emulated Android, or another host.
+//! to whichever system can run them: this one, an iPhone or simulator, Android's own C library on this host's Linux, an emulated Android, or another host.
 
 use super::replay::{SUBJECTS, Subject};
 use super::tools::{self, LIMIT, run};
@@ -229,7 +229,17 @@ impl Programs {
         } else {
             linker.arg("-o").arg(&output);
         }
-        if target.is_apple() {
+        if target == Target::IosArm64 {
+            // iOS can't spawn programs. Load each one beside the libraries it tests.
+            linker.args([
+                "-dylib",
+                "-exported_symbol",
+                "_main",
+                "-rpath",
+                "@loader_path",
+            ]);
+            linker.args(["-install_name", &format!("@rpath/{name}.dylib")]);
+        } else if target.is_apple() {
             linker.args(["-rpath", "@executable_path"]);
         } else {
             let start = include_str!("../programs/start.c");
@@ -443,6 +453,14 @@ impl Programs {
                 command.arg(script).arg(&self.run);
                 command
             }
+            Place::Device => {
+                let mut command = Command::new("python3");
+                command.arg(root.join("mir2llvm/tests/programs/ios.py"));
+                command.arg(&self.run).arg(self.target.triple());
+                // Use Xcode's tools and iPhone SDK outside Nix.
+                command.env_remove("DEVELOPER_DIR").env_remove("SDKROOT");
+                command
+            }
             Place::There {
                 host,
                 folder,
@@ -519,6 +537,12 @@ impl Programs {
     /// Where a target's programs run: on the host with this name, or on this one if it can. `None` if it can't.
     pub fn place(&self, host: Option<&str>) -> Result<Option<Place>> {
         let target = self.target;
+        if host == Some("device") {
+            return match target == Target::IosArm64 && cfg!(target_os = "macos") {
+                true => Ok(Some(Place::Device)),
+                false => Err("only ios-arm64 on a Mac can run @device".into()),
+            };
+        }
         if host == Some("emulator") {
             return match target.is_android() && std::env::var_os("ANDROID_HOME").is_some() {
                 true => Ok(Some(Place::Emulator)),
@@ -618,6 +642,8 @@ pub enum Place {
     Here(Vec<String>),
     /// On an Android of its own, which this host emulates.
     Emulator,
+    /// On a paired iPhone over USB, only when explicitly requested.
+    Device,
     /// On another, in a folder below this one.
     There {
         host: String,

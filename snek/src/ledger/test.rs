@@ -639,7 +639,7 @@ fn an_unknown_target_is_refused() {
         assert!(
             refused
                 .to_string()
-                .contains("there are mir, x86_64-linux and trial")
+                .contains("there are mir, x86_64-linux, mir2llvm-hosted and trial")
         );
     }
 }

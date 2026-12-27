@@ -229,3 +229,14 @@ pub fn peer_cases(bytes: &[u8]) -> u64 {
         Err(_) => 0,
     }
 }
+
+/// One subscription's ranges as readers come, change and go, beside a model of its peer. `mir2rs` exports no function of another
+/// crate.
+pub fn wants_cases(bytes: &[u8]) -> u64 {
+    wants_checks::wants_cases(bytes)
+}
+
+/// One of the scenes that it starts with. 0 if all is right.
+pub fn wants_scene(number: u64) -> u64 {
+    wants_checks::wants_scene(number)
+}

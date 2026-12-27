@@ -42,6 +42,14 @@ if [ "$(cat "$moq/.git/patched" 2>/dev/null)" != "$patched" ]; then
 		pub(super) mod probe;
 	RUST
 	# What follows is for `rattle/moq_track`.
+	# track-edge-verified.md: backport moq#14229's Verified starts until the net pin moves.
+	# All timed tracks in these scripts use timestamps as keys.
+	sed -i '/^pub(super) enum Origin {/,/^}/s/^\tBound,$/&\n\tVerified,/' "$net/model/group.rs"
+	sed -Ei '
+		s/^(\t+)late: (true|false),$/&\n\1proven: Some(key),/
+		s/^\tlate: bool,$/&\n\tproven: Option<u64>,/
+		s/^\t\t\ttrue => group::Origin::Unverified,$/\t\t\ttrue if self.proven == Some(start) => group::Origin::Verified,\n&/
+	' "$net/model/track/spans.rs"
 	# A smaller head, so that a script needn't write megabytes.
 	sed -i 's/^pub(super) const WARM: u64 = 1024 \* 1024;/pub(super) const WARM: u64 = 2048;/' "$net/model/group.rs"
 	# A clock that a script moves, and what the cache has counted.
