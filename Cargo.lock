@@ -760,6 +760,8 @@ dependencies = [
  "rattle-lower",
  "serde",
  "serde_json",
+ "sha2",
+ "snek-ts",
  "tempfile",
  "toml",
 ]

@@ -3,6 +3,9 @@
 #[allow(dead_code, reason = "`check.rs` uses the rest")]
 mod kit;
 
+#[path = "web/translate.rs"]
+mod web;
+
 #[path = "hosted/translate.rs"]
 mod hosted;
 

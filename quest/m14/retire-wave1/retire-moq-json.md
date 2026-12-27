@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once `moq-dev/moq` owns `moq_json` (plus `moq_json_doc`, `moq_json_patch`, `moq_json_window`) as native Rattle for `rs/moq-json` (re-filed after `moq-dev/moq#14293` closed `NOT_PLANNED`; `js/json` decoupled behind [`mir2llvm-wasm32-spike.md`](/quest/m14/mir2llvm-wasm32-spike.md)), delete `rattle/moq_json*`, `generated/moq_json`, `json/`, `parity/json`, and `moq_json`'s drift pin from `rattle2`.
+Once `moq-dev/moq` owns `moq_json` (plus `moq_json_doc`, `moq_json_patch`, `moq_json_window`) as native Rattle for `rs/moq-json` (re-filed after `moq-dev/moq#14293` closed `NOT_PLANNED`; `js/json` decoupled behind [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md)), delete `rattle/moq_json*`, `generated/moq_json`, `json/`, `parity/json`, and `moq_json`'s drift pin from `rattle2`.
 
 ## Plan
 

@@ -336,7 +336,18 @@ impl Body<'_, '_> {
                 "call {ty} @llvm.x86.ssse3.pshuf.b.128({ty} {table}, {ty} {indices})"
             )));
         }
+        if size == 16 && count == 16 && options.target.is_wasm() && options.enabled("simd128") {
+            // It gives 0 for each index past the end.
+            return Ok(self.code.value(format_args!(
+                "call {ty} @llvm.wasm.swizzle({ty} {table}, {ty} {indices})"
+            )));
+        }
         let why = match (is_arm, size, count) {
+            _ if options.target.is_wasm() => {
+                format!(
+                    "`i8x16.swizzle` of `simd128` looks up 16 bytes in 16, and these are {count} in {size}"
+                )
+            }
             (true, ..) => {
                 format!("Arm looks up 8 or 16 bytes in 16, and these are {count} in {size}")
             }

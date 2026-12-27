@@ -1,0 +1,367 @@
+//! What a module for wasm32 has in its text, and what is refused for it by name. `tests/web.rs` runs the modules.
+
+use super::kit;
+use mir2llvm::web::{self, Source, check_text};
+use mir2llvm::{Binding, Facts, Options, Request, Target, hosted};
+use rattle_ir::parse::parse;
+use std::num::NonZeroUsize;
+
+fn options() -> Options {
+    Options {
+        target: Target::named("wasm32").expect("a target"),
+        ..Options::default()
+    }
+}
+
+/// A function with a few locals, for wasm32.
+fn translate(statement: &str) -> Result<String, String> {
+    let mir = format!(
+        "fn t::f(_0: usize, _1: non_null) -> usize {{ let _2: u32 let _3: bool let _4: f32 let _5: f64 let _6: u64 let _7: isize
+         let _8: u128 let _9: i32 let _10: unit {statement} return _0 }}"
+    );
+    of(&mir, &options())
+}
+
+fn of(mir: &str, options: &Options) -> Result<String, String> {
+    let request = Request {
+        exports: &["t::f".to_string()],
+        ..Request::default()
+    };
+    kit::translate(mir, &request, options)
+}
+
+#[track_caller]
+fn refuses(statement: &str, message: &str) {
+    let error = translate(statement).expect_err(statement);
+    assert!(error.contains(message), "{statement}: {error}");
+}
+
+#[test]
+fn a_word_and_a_pointer_have_32_bits() {
+    let text = translate("_0 = add.wrapping usize _0, 4294967295:usize _0 = size_of non_null")
+        .expect("words");
+    assert!(text.contains("target triple = \"wasm32-unknown-unknown\""));
+    assert!(text.contains("add i32 "), "{text}");
+    // As a static or a type has them, too.
+    let mir =
+        "fn t::f(_0: usize) -> usize { term t0 = A::P let _1: usize _1 = size_of t0 return _1 }
+               type A::P { variant(u8, non_null, usize, u64) }";
+    let text = of(mir, &options()).expect("a struct");
+    assert!(text.contains("24"), "{text}");
+}
+
+/// What Rattle proves of a strict operator, it proves for 64 bits. So each is tested, and LLVM gets no word of it.
+#[test]
+fn each_strict_operator_is_checked() {
+    for (statement, test) in [
+        (
+            "_0 = add.strict usize _0, _0",
+            "llvm.uadd.with.overflow.i32",
+        ),
+        (
+            "_0 = sub.strict usize _0, _0",
+            "llvm.usub.with.overflow.i32",
+        ),
+        (
+            "_0 = mul.strict usize _0, _0",
+            "llvm.umul.with.overflow.i32",
+        ),
+        (
+            "_7 = add.strict isize _7, _7",
+            "llvm.sadd.with.overflow.i32",
+        ),
+        ("_2 = add.strict u32 _2, _2", "llvm.uadd.with.overflow.i32"),
+        ("_6 = mul.strict u64 _6, _6", "llvm.umul.with.overflow.i64"),
+        ("_0 = div.strict usize _0, _0", "icmp ne i32 "),
+        ("_7 = rem.strict isize _7, _7", ", -2147483648"),
+        ("_0 = shl.strict usize _0, _2", "icmp ule i32 "),
+        ("_6 = shr.strict u64 _6, _2", ", 63"),
+        // An amount of more bits than the number has keeps them for the test.
+        ("_0 = shl.strict usize _0, _6", "icmp ule i64 "),
+        ("_0 = cast u64 -> usize _6", "icmp "),
+        ("_2 = truncating_cast f64 -> u32 _5", "fcmp oge double "),
+        ("_2 = intrinsic funnel_shl(_2, _2, _0)", ", 31"),
+    ] {
+        let text = translate(statement).expect(statement);
+        assert!(text.contains(test), "{statement}: {text}");
+        assert!(text.contains("label %trap\n"), "{statement}: {text}");
+        assert!(
+            text.contains("trap:\n  call void @llvm.trap()\n  unreachable\n"),
+            "{statement}: {text}"
+        );
+        let body = text.split("declare").next().expect("the functions");
+        for it in [
+            " nsw ",
+            " nuw ",
+            " nneg ",
+            " exact ",
+            "inbounds",
+            "llvm.assume",
+            " range(",
+            "!range",
+            "mir2llvm_holds",
+        ] {
+            assert!(!body.contains(it), "{statement} has {it}: {text}");
+        }
+    }
+    // A wrapping one has nothing to test.
+    let text = translate("_0 = add.wrapping usize _0, _0").expect("wraps");
+    assert!(!text.contains("label %trap"), "{text}");
+}
+
+/// Many callers would each have a copy of what always goes inline, which made `moq_route` larger by half.
+#[test]
+fn the_smallest_module_may_refuse_to_inline() {
+    let mir = "fn t::f(_0: u32) -> u32 { let _1: u32 _1 = call t::g(_0) return _1 }
+               fn t::g(_0: u32) -> u32 { hint inline_always return _0 }";
+    let mut options = options();
+    let fast = of(mir, &options).expect("the fastest");
+    assert!(fast.contains(" alwaysinline"), "{fast}");
+    options.is_small = true;
+    let small = of(mir, &options).expect("the smallest");
+    assert!(
+        small.contains(" inlinehint") && !small.contains(" alwaysinline"),
+        "{small}"
+    );
+    assert!(small.contains(" minsize optsize"), "{small}");
+}
+
+#[test]
+fn a_constant_has_to_fit() {
+    for (statement, constant) in [
+        (
+            "_0 = add.wrapping usize _0, 4294967296:usize",
+            "the constant 4294967296 doesn't fit in the 32 bits of wasm32's usize",
+        ),
+        (
+            "_0 = 18446744073709551615:usize",
+            "the constant 18446744073709551615 doesn't fit in the 32 bits of wasm32's usize",
+        ),
+        (
+            "_7 = 2147483648:isize",
+            "the constant 2147483648 doesn't fit in the 32 bits of wasm32's isize",
+        ),
+        // Rattle's premise of 64 bits also comes with a negative one that would fit.
+        (
+            "_7 = 18446744073709551615:isize",
+            "constant that 32 bits don't hold",
+        ),
+        (
+            "_7 = 18446744071562067967:isize",
+            "the constant -2147483649 doesn't fit in the 32 bits of wasm32's isize",
+        ),
+    ] {
+        // Either says so: the whole function needs 64 bits, or this constant does.
+        let error = translate(statement).expect_err(statement);
+        assert!(
+            error.contains(constant) || error.contains("constant that 32 bits don't hold"),
+            "{statement}: {error}"
+        );
+    }
+    for statement in [
+        "_0 = 4294967295:usize",
+        "_7 = 2147483647:isize",
+        "_6 = 18446744073709551615:u64",
+    ] {
+        translate(statement).expect(statement);
+    }
+    let of_static = |number: &str| {
+        let mir = format!(
+            "fn t::f() -> non_null {{ let _0: non_null _0 = static_pointer t::S return _0 }}
+             static t::S: usize {{ initial {number}:usize }}"
+        );
+        of(&mir, &options())
+    };
+    of_static("4294967295").expect("it fits");
+    let error = of_static("4294967296").expect_err("a static that doesn't fit");
+    assert!(
+        error.contains("4294967296 doesn't fit in the 32 bits"),
+        "{error}"
+    );
+}
+
+#[test]
+fn what_needs_64_bits_is_refused() {
+    refuses(
+        "_6 = intrinsic atomic_load.acquire_release<u64>(_1)",
+        "an atomic of 64 bits",
+    );
+    translate("_2 = intrinsic atomic_load.acquire_release<u32>(_1)").expect("one of 32 bits");
+    for name in ["to_le_bytes", "from_be_bytes", "to_ne_bytes"] {
+        for owner in ["usize", "isize"] {
+            let path = format!("core::num::bits::impl-{owner}::{name}");
+            let mir = format!(
+                "fn t::f(_0: u32) -> u32 {{ let _1: u32 _1 = call \"{path}\"(_0) return _1 }}
+                 fn \"{path}\"(_0: u32) -> u32 {{ return _0 }}"
+            );
+            let error = of(&mir, &options()).expect_err(&path);
+            assert!(
+                error.contains(&format!("`{owner}::{name}`, which has 8 bytes")),
+                "{error}"
+            );
+            of(&mir, &Options::default()).expect("64 bits have it");
+        }
+    }
+    let path = "std::fmt::pointers::show_address";
+    let mir = format!(
+        "fn t::f(_0: u32) -> u32 {{ let _1: u32 _1 = call \"{path}\"(_0) return _1 }}
+         fn \"{path}\"(_0: u32) -> u32 {{ return _0 }}"
+    );
+    let error = of(&mir, &options()).expect_err(path);
+    assert!(error.contains("`usize::BITS`"), "{error}");
+}
+
+/// MIR has just the number, so only the crate's text still says where it is from.
+#[test]
+fn the_text_of_a_crate_shows_the_width() {
+    let refused = |text: &str, message: &str| {
+        let error = check_text("a/src/lib.rt", text).expect_err(text);
+        assert!(error.contains(message), "{text}: {error}");
+        let program = parse("fn t::f(_0: u32) -> u32 { return _0 }").expect("MIR");
+        let interface = "public_fn t::f {\nparameter x \"u32\"\nresult \"u32\"\n}\n";
+        let mut package = rattle_fixtures::package("t", interface, "").expect("a package");
+        package.program = program;
+        let texts = [("a/src/lib.rt".to_string(), text.to_string())];
+        let same = Source::new(package, vec!["t::f".into()], &texts).expect_err(text);
+        assert_eq!(same, error);
+    };
+    refused(
+        "fn f() {}\nlet a = usize::BITS;",
+        "`usize::BITS`, which Rattle's `core` has as 64 for an `usize` and an `isize` on each target, in a/src/lib.rt:2",
+    );
+    refused("isize :: BITS", "`isize::BITS`");
+    refused("<usize>::BITS", "`<usize>::BITS`");
+    refused("NonZero::<usize>::BITS", "`<usize>::BITS`");
+    // Nobody knows what these are of.
+    refused("$T::BITS", "`T::BITS`");
+    refused("Word\n    ::BITS", "`Word::BITS`");
+    refused("pub asm fn add(a: u64) -> u64 {}", "an `asm fn`");
+    for text in [
+        "u64::BITS - 1",
+        "// usize::BITS is 64",
+        "const BITS: u32 = 8; BITS",
+        "Ipv6Addr::BITS",
+    ] {
+        check_text("a", text).expect(text);
+    }
+}
+
+/// One thread, and no system.
+#[test]
+fn what_the_web_lacks_is_refused_by_name() {
+    for (statement, message) in [
+        ("_10 = intrinsic wait(_1, _2)", "intrinsic wait"),
+        ("_10 = intrinsic wake(_1)", "intrinsic wake"),
+        ("_10 = intrinsic spin_loop()", "intrinsic spin_loop"),
+        ("_2 = intrinsic spawn(_1, _0)", "intrinsic spawn"),
+        ("_1 = intrinsic map_pages(65536:usize)", "MapPages"),
+        (
+            "_4 = mul_add.strict f32 _4, _4, _4",
+            "no translation for `mul_add` on wasm32",
+        ),
+        (
+            "_4 = rem.any_nan f32 _4, _4",
+            "the remainder of floats on wasm32",
+        ),
+        (
+            "_8 = truncating_cast f64 -> u128 _5",
+            "a cast from a float to 128 bits on wasm32",
+        ),
+    ] {
+        refuses(statement, message);
+    }
+}
+
+#[test]
+fn what_is_for_64_bits_alone_is_refused() {
+    let mir = "fn t::f(_0: u32) -> u32 { return _0 }";
+    let refused = |options: &Options, message: &str| {
+        let error = of(mir, options).expect_err(message);
+        assert!(error.contains(message), "{error}");
+    };
+    let with = |change: fn(&mut Options)| {
+        let mut it = options();
+        change(&mut it);
+        it
+    };
+    refused(&with(|it| it.facts = Facts::ALL), "wasm32 takes no a fact");
+    refused(&with(|it| it.is_checked = true), "`is_checked`");
+    refused(&with(|it| it.is_sanitized = true), "AddressSanitizer");
+    refused(&with(|it| it.has_debug = true), "debug information");
+    refused(&with(|it| it.features = "+atomics".into()), "threads");
+
+    let program = parse(mir).expect("MIR");
+    let exports = &["t::f".to_string()];
+    let binding = Binding::default();
+    let request = Request {
+        exports,
+        binding: Some(&binding),
+        ..Request::default()
+    };
+    let error = mir2llvm::translate(&program, &request, &options()).expect_err("a binding");
+    assert!(error.contains("a binding of C's"), "{error}");
+    let request = Request {
+        exports,
+        ..Request::default()
+    };
+    let count = NonZeroUsize::new(2).expect("two");
+    let error =
+        mir2llvm::translate_units(&program, &request, &options(), count).expect_err("units");
+    assert!(error.contains("wasm32 takes no units"), "{error}");
+    let main = parse("fn t::main() -> u8 { return 0:u8 }").expect("MIR");
+    let error = hosted::translate(&main, "t::main", &options()).expect_err("a process");
+    assert!(error.contains("wasm32"), "{error}");
+    assert!(Target::ALL.iter().all(|it| it.name() != "wasm32"));
+}
+
+/// Nothing says of these what a caller has to know, so they have no binding.
+#[test]
+fn what_javascript_could_break_is_refused() {
+    let refused = |signature: &str, mir: &str, message: &str| {
+        let interface = format!("public_fn t::f {{\n{signature}\n}}\n");
+        let package = rattle_fixtures::package("t", &interface, mir).expect("a package");
+        let source = Source::new(package, vec!["t::f".into()], &[]).expect("a source");
+        let error = web::translate(&source, &options()).expect_err(message);
+        assert!(error.contains(message), "{error}");
+    };
+    let same = "fn t::f(_0: u32) -> u32 { return _0 }";
+    let clause = "parameter x \"u32\"\nresult \"u32\"\nclause \"requires\"";
+    refused(clause, same, "can't export t::f");
+    let number = "parameter x \"&mut u32\"\nresult \"()\"";
+    let unit = "fn t::f(_0: non_null) -> unit { return 0:unit }";
+    refused(number, unit, "`&mut u32`");
+}
+
+/// The same of a crate that has one of each, and names what within the program has no translation.
+#[test]
+fn each_refusal_names_its_function() {
+    let folder = super::folder("boundary");
+    let own = kit::Crate::read(&folder).expect("its MIR");
+    for (export, message) in [
+        (
+            "aliases::asked",
+            "whose caller's code is a call through a `dyn`",
+        ),
+        ("crossing::halve", "no web binding for `&mut [Acked]`"),
+        ("owned::joined", "no web binding for `Option<&Journal>`"),
+        ("owned::longer", "no web binding for a returned reference"),
+        ("values::coded", "no web binding for `[u8; 4]`"),
+        (
+            "cases::deposit",
+            "in os::lock::word::give: no translation on wasm32 for `intrinsic wake`",
+        ),
+        (
+            "cases::operators",
+            "in boundary::numbers::u8s: no translation on wasm32 for what Rattle proves only with 64 bits",
+        ),
+        (
+            "owned::impl-Loan::new",
+            "in core::sync::atomic::plain::impl-Atomic-u64-2::fetch_add: no translation on wasm32",
+        ),
+    ] {
+        let exports = vec![format!("boundary::{export}")];
+        let source = Source::new(own.package.clone(), exports, &[]).expect("a source");
+        let error = web::translate(&source, &options()).expect_err(export);
+        assert!(error.contains(message), "{export}: {error}");
+    }
+}

@@ -44,6 +44,7 @@ pub mod tools;
 pub mod units;
 mod value;
 mod vector;
+pub mod web;
 
 use rattle_ir::interface::Interface;
 use rattle_ir::syntax::Program;
@@ -100,6 +101,8 @@ pub struct Options {
     /// Writes what debuggers and crash reports ask for, and the tables that go up the stack where a system needs them. The code is the
     /// same.
     pub has_debug: bool,
+    /// Has LLVM make each function small before it makes it fast.
+    pub is_small: bool,
     /// Lists in [`Module::scalarized`] each vector operation that goes lane by lane. The code is the same.
     pub has_simd_report: bool,
 }
@@ -198,11 +201,23 @@ pub fn translate_units(
     count: NonZeroUsize,
 ) -> Result<Vec<Module>, String> {
     let options = check(request, options)?;
+    if options.target.is_wasm() {
+        return Err("wasm32 takes no units: nothing links several modules of ours for it".into());
+    }
     units::emit(Types::new(program), request, &options, count)
 }
 
 fn check(request: &Request, options: &Options) -> Result<Options, String> {
     options.check()?;
+    if options.target.is_wasm() {
+        let imports = [
+            (request.binding.is_some(), "a binding of C's"),
+            (!request.foreign.is_empty(), "a function of C's"),
+        ];
+        if let Some((_, what)) = imports.iter().find(|it| it.0) {
+            return Err(format!("wasm32 takes no {what}"));
+        }
+    }
     let mut symbols = BTreeSet::new();
     for path in request.exports {
         if !symbols.insert(symbol(path)) {

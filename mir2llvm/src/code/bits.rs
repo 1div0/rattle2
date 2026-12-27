@@ -12,7 +12,7 @@ impl Code<'_> {
         mask: &str,
         deposit: bool,
     ) -> String {
-        if it.lanes.is_none() && !self.options.target.is_arm() && self.options.enabled("bmi2") {
+        if it.lanes.is_none() && self.options.target.is_x86() && self.options.enabled("bmi2") {
             let op = if deposit { "pdep" } else { "pext" };
             if it.bits() == 128 {
                 let low_source = self.resize(it, U64, source);
@@ -73,7 +73,7 @@ impl Code<'_> {
         let hardware = if self.options.target.is_arm() {
             self.options.enabled("aes")
         } else {
-            self.options.enabled("pclmul")
+            self.options.target.is_x86() && self.options.enabled("pclmul")
         };
         if it.lanes.is_none() && hardware {
             let unsigned = Scalar::integer(bits, false);
