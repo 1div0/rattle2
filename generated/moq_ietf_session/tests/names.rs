@@ -264,7 +264,8 @@ fn a_peer_has_few_namespaces() {
     it.tell(asked, &namespace(true, &["7"]));
     assert_eq!(it.closed(), None);
     it.tell(asked, &namespace(true, &["256"]));
-    assert!(it.closed().is_some());
+    // Capacity refuses this listing, while the session remains usable.
+    assert_eq!(it.closed(), None);
 }
 
 /// The bound is on those that are there, whatever the application read of them.
