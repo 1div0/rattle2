@@ -25,5 +25,5 @@ High-upside bets that leverage Rattle's unique guarantees (linearity, `specs/All
 - Decided 2026-12-23: ✅ plan these moonshots now, and defer pure-Rattle `moq_auth` JWT verify, hosting `moq.pro` verified cores in `rattle2` (later tracked directly in [moq-dev/moq.pro#7523](https://github.com/moq-dev/moq.pro/issues/7523)), and the `rind` `KeyedOnce` hybrid spike for now (keeping `rind` on Aeneas + Lean).
 ## Required
 
-- [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - graduate Slice #1 before resuming native-relay assembly (in-flight PR `#548` may finish)
+- [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - graduate Slice #1 before resuming native-relay assembly
 - [Retire moq_auth shadow port after moq graduation](/quest/m14/retire-moq-auth.md) - graduate Slice #2 before resuming native-relay assembly

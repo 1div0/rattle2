@@ -15,13 +15,13 @@ Non-goals: adding new QUIC protocol features, redesigning `native_kuic_provider`
 
 2. **Close 0-RTT edge bugs (`#475`)**
    - In [`rattle/kuic_endpoint/src/endpoint.rt:387-413`](/rattle/kuic_endpoint/src/endpoint.rt#L387-L413), handle coalesced `[0-RTT, Initial]` datagrams for unknown CIDs when `zero_rtt == true` by advancing to the coalesced `Initial` rather than dropping the whole datagram.
-   - In [`native/src/tls.rs:169-173,221-226`](/native/src/tls.rs#L169-L226), allow server `early_data_accepted()` to report after ClientHello even when neither SNI nor ALPN is present.
+   - In [`native/src/tls.rs:199-206,252-258`](/native/src/tls.rs#L199-L258), allow server `early_data_accepted()` to report after ClientHello even when neither SNI nor ALPN is present.
    - Revisit [`rattle/kuic_conn/src/shake.rt:269-271`](/rattle/kuic_conn/src/shake.rt#L269-L271) (`STREAM_LIMIT_ERROR`/`INTERNAL_ERROR` instead of blaming a legal server 0-RTT rejection with `FLOW_CONTROL_ERROR`), and explicitly document the `Endpoint::enable_zero_rtt()` / `Identity::resumable()` pairing requirement in [`rattle/kuic_conn/README.md`](/rattle/kuic_conn/README.md) line 60 (or have `Endpoint::join` invoke `reject_early_data()` when 0-RTT is disabled).
 
 3. **Fix native QUIC provider rejection sampling & key wiping (`#446`/`#441`)**
-   - In [`native/src/provider.rs:43-60`](/native/src/provider.rs#L43-L60), loop on unbiased-modulo rejection (matching [`generated/kuic_tls.rs:175-182`](/generated/kuic_tls.rs#L175-L182)) so rejection sampling never returns `false` and permanently latches `self.failed = true` in [`rattle/native_kuic_provider/src/connection.rt:138-145`](/rattle/native_kuic_provider/src/connection.rt#L138-L145).
+   - In [`native/src/provider.rs:43-60`](/native/src/provider.rs#L43-L60), loop on unbiased-modulo rejection (matching [`generated/kuic_tls.rs:175-182`](/generated/kuic_tls.rs#L175-L182)) so rejection sampling never returns `false` and permanently latches `self.failed = true` in [`rattle/native_kuic_provider/src/connection.rt:152-158`](/rattle/native_kuic_provider/src/connection.rt#L152-L158).
    - Call `wipe` on the 32-byte HKDF-derived reset key stack buffer in `Keeper::new` ([`native/src/provider.rs:82-88`](/native/src/provider.rs#L82-L88)) and wipe `bytes` on `seal_token` failure ([`provider.rs:127-138`](/native/src/provider.rs#L127-L138)).
-   - Seal `NEW_TOKEN`s on demand (or document the initial-IP/creation-time limit explicitly) at [`rattle/native_kuic_provider/src/connection.rt:168-175`](/rattle/native_kuic_provider/src/connection.rt#L168-L175).
+   - Seal `NEW_TOKEN`s on demand (or document the initial-IP/creation-time limit explicitly) at [`rattle/native_kuic_provider/src/connection.rt:186-189`](/rattle/native_kuic_provider/src/connection.rt#L186-L189).
 
 4. **Verification (proven vs tested)**
    - **Proven:** 64-bit Rattle MIR of `kuic_packets_in`, `kuic_conn`, `kuic_endpoint`, `kuic_connection`, and `native_kuic_provider` (`just mir --upload`), including the new `Frames.antt` 0-RTT frame allowlist proof.

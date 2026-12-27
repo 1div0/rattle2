@@ -2,9 +2,9 @@
 
 ## Goal
 
-Close the silent bypasses in [`docs/catalog.py`](/docs/catalog.py) so `--check` genuinely enforces `AGENTS.md`'s truth-in-proving rules across all axiom-taking and indexed crates, move the 46 KB generated proven-claims table out of root [`README.md`](/README.md) into `docs/catalog.md` so `README.md` stays concise (<10 KB), and fix the 4 verified stale/contradictory doc sections found in the audit.
+Close the silent bypasses in [`docs/catalog.py`](/docs/catalog.py) so `--check` genuinely enforces `AGENTS.md`'s truth-in-proving rules across all axiom-taking and indexed crates, move the 46 KB generated proven-claims table out of root [`README.md`](/README.md) into `docs/catalog.md` so `README.md` stays concise (<10 KB), and fix the 3 verified stale/contradictory doc sections found in the audit.
 
-Non-goals: rewriting individual crate READMEs beyond missing `<!-- proven -->` rows and the 4 verified contradictions, or changing Rattle's `.axioms` file format.
+Non-goals: rewriting individual crate READMEs beyond missing `<!-- proven -->` rows and the 3 verified contradictions, or changing Rattle's `.axioms` file format.
 
 ## Plan
 
@@ -21,11 +21,10 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
    - Update [`docs/catalog.py`](/docs/catalog.py) so `just docs` writes the full `<!-- catalog -->` table into `docs/catalog.md` while keeping the concise overview, quickstart, `<!-- index -->`, and a prominent link to `docs/catalog.md` in root [`README.md`](/README.md) (<10 KB).
    - Update [`AGENTS.md`](/AGENTS.md) and [`quest.toml`](/quest.toml) comments that say `just docs` writes the table into `README.md`.
 
-3. **Fix the 4 verified stale/contradictory doc sections**
+3. **Fix the 3 verified stale/contradictory doc sections**
    - [`docs/proving.md`](/docs/proving.md) lines 255–267: rewrite or remove `## Why we don't fork Rattle` (directly contradicts [`AGENTS.md`](/AGENTS.md) line 9 and [`quest/m19/README.md`](/quest/m19/README.md)) and update [`quest/README.md`](/quest/README.md) line 14's link to it.
    - [`docs/mir2llvm.md`](/docs/mir2llvm.md) line 334: fix *"Only tests cover the runtime and the helpers for 128-bit numbers and `roundeven`"* to match lines `7,253` (`rattle/mir2llvm_wide` is proven for integer div/rem and termination/panic-freedom, with float conversions and `roundeven` tested).
    - [`rattle/c_abi/README.md`](/rattle/c_abi/README.md) line 7: update *"but iPhones and ARM64 Windows"* to reflect physical iPhone 12 ARM64 verification (`#503`, [`docs/mir2llvm.md`](/docs/mir2llvm.md) lines 29, 258).
-   - [`rattle/native_ffi/README.md`](/rattle/native_ffi/README.md) line 79: update *"It has no Initial keys, no Retry, no key update and no session tickets"* to match lines `16,30` (`native_kuic_provider` added Initial keys, Retry, and key updates).
 
 4. **Verification (proven vs tested)**
    - **Proven:** nothing new (documentation and catalog checker only).
