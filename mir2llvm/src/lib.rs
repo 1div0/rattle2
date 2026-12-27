@@ -31,6 +31,7 @@ mod debug;
 mod emit;
 mod entering;
 mod form;
+pub mod hosted;
 mod intrinsic;
 pub mod library;
 mod once;
@@ -184,7 +185,7 @@ pub fn translate(
         features: options.llvm_features(),
         ..options.clone()
     };
-    emit::emit(Types::new(program), request, &options)
+    emit::emit(Types::new(program), request, &options, None)
 }
 
 /// The same as this many modules, which [`units::objects`] compiles at once. All of them have to be linked together, and with nothing

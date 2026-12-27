@@ -1,0 +1,78 @@
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use std::env;
+use std::fs::{self, File};
+use std::io::{IoSlice, IoSliceMut, Read, Seek, Write};
+use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+struct Counted;
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        println!("drop {}", DROPS.fetch_add(1, SeqCst));
+    }
+}
+
+thread_local! {
+    static LOCAL: Counted = Counted;
+}
+
+fn files() {
+    fs::create_dir("dir").unwrap();
+    assert!(fs::metadata("dir").unwrap().is_dir());
+    let mut file = File::options().create(true).read(true).write(true).open("dir/a").unwrap();
+    file.write_all(b"abcd").unwrap();
+    file.write_all_at(b"xy", 1).unwrap();
+    file.sync_data().unwrap();
+    let mut part = [0; 2];
+    file.read_exact_at(&mut part, 1).unwrap();
+    assert_eq!(&part, b"xy");
+    file.rewind().unwrap();
+    let mut bytes = [0; 4];
+    file.read_exact(&mut bytes).unwrap();
+    assert_eq!(&bytes, b"axyd");
+    assert_eq!(file.write_vectored(&[IoSlice::new(b"e"), IoSlice::new(b"f")]).unwrap(), 2);
+    file.rewind().unwrap();
+    let mut other = [0; 2];
+    assert_eq!(file.read_vectored(&mut [IoSliceMut::new(&mut bytes), IoSliceMut::new(&mut other)]).unwrap(), 6);
+    assert_eq!(&other, b"ef");
+    file.set_len(5).unwrap();
+    file.sync_all().unwrap();
+    let status = file.metadata().unwrap();
+    assert!(status.is_file());
+    assert_eq!(status.len(), 5);
+    assert!(status.modified().unwrap() > SystemTime::UNIX_EPOCH);
+    drop(file);
+    fs::rename("dir/a", "dir/b").unwrap();
+    assert!(fs::symlink_metadata("dir/b").unwrap().is_file());
+    let entry = fs::read_dir("dir").unwrap().next().unwrap().unwrap();
+    assert_eq!(entry.metadata().unwrap().len(), 5);
+    fs::remove_file("dir/b").unwrap();
+    assert!(File::open("dir/b").is_err());
+}
+
+fn main() {
+    assert_eq!(env::args().nth(1).unwrap(), "two words");
+    assert!(env::vars().any(|(k, v)| k == "HOSTED" && v == "a=b"));
+    files();
+    assert!(thread::available_parallelism().unwrap().get() > 0);
+    threaded();
+}
+
+// The interpreter models threads, time and printing, but lacks Linux file and affinity calls.
+fn threaded() {
+    let start = Instant::now();
+    LOCAL.with(|_| ());
+    let task = thread::Builder::new().stack_size(2_097_153).spawn(|| LOCAL.with(|_| 42)).unwrap();
+    assert_eq!(task.join().unwrap(), 42);
+    assert_eq!(DROPS.load(SeqCst), 1);
+    thread::sleep(Duration::from_millis(1));
+    assert!(start.elapsed() >= Duration::from_millis(1));
+    println!("hosted ok");
+}

@@ -328,7 +328,7 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 - **Values**: arithmetic, comparisons, casts, `load`, `store`, addresses, atomics, and [`Mutex`](rattle/boundary/src/main.rt) with or without a level.
 - **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Those that differ only in names [are written once](#size).
-- **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
+- **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. NEON runs natively on ARM64 Linux and macOS. armv7 runs natively on the AArch32-capable `pi` runner, while other hosts compile-check `armv7-gnu` and the 32-bit refusal. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
 - **Futexes**: Rattle's locks sleep by Linux's own on x86-64, ARM64 and 32-bit ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
 - **Hints**: `#[inline]`, `#[cold]` and `select_unpredictable`, as the Rattle source has them. A crate that Cargo builds [for size](#size) has `#[inline]` for `#[inline(always)]`.
 
@@ -492,16 +492,16 @@ A stand-in takes numbers, `bool`, `&[u8]`, `&mut [u8]`, `String`, and arrays, tu
 | AddressSanitizer, also for leaks | All | All | All | All | 26 |
 | Miri, also for leaks | [Some](#which-cases-miri-runs) | Some | Some | Some | |
 | wasm32 | Refused, as it is pinned to x86-64 | All, in wasmtime | All, in wasmtime | All, in wasmtime | 26, only compiled |
-| armv7, with debug checks | Refused, as above | All, in QEMU | All, in QEMU | All, in QEMU | |
+| armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
 | aarch64 Linux, by hand, in debug | | All | All | | |
 
-`just ci` runs all columns but the last, except for Miri, which needs a nightly Rust, and aarch64, which needs such a host (`just on azure-arm ci`). [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](rattle/boundary/mir/rpkg.sha256), and [each crate's build](generated/build.rs) translates the MIR with that hash, which other hosts [fetch](#mir-for-hosts-without-rattle).
+`just ci` runs all locally runnable columns but the last. Miri needs a nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](rattle/boundary/mir/rpkg.sha256), and [each crate's build](generated/build.rs) translates the MIR with that hash, which other hosts [fetch](#mir-for-hosts-without-rattle).
 
 `snek test` runs these targets. **It doesn't try again what passed before on the same host with the same Rust, tests, tools and flags.** So an edit of one crate tests that crate and those that use it, and one of `mir2rs` those whose Rust it changes. An edit of [the code that decides what passes](snek/src/tester/passes.rs) tests all again.
 
 - **What shows that a key lacks nothing**: for each pass, no list that rustc leaves of the files that it read may have one of ours that the key lacks, and the Rust that the build wrote has to be, byte for byte, what the key is of.
 - **What else fails**: a target that no `snek.toml` has, a crate of which no test ran, `spike` if it builds for 32 bits, and a target that you name and this host can't run. A crate that no `snek.toml` names is tested on every target but those for threads and vector registers, and only built for 32 bits.
-- **To run less**: `just test slab --target asan,armv7` tests one crate on two targets, and `RATTLE2_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
+- **To run less**: on `pi`, `just test slab --target asan,armv7` tests one crate on two targets, and `RATTLE2_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
 - **While you edit**: `just check-changed`, `just prove-changed`, `just clippy` and `just fmt-check` take only what isn't as on `origin/main`, and not what uses it. `just test-fast`, `just emit`, `just tv`, `just wasmgc-test`, `just snek-ffi-c`, `just snek-ffi-libraries` and `just ffi-test` take names. None of them stands in for `just ci`.
 - **`--target interp`** has Rattle's interpreter give again the answers that these tests compare with, as `snek prove --check` does in `just ci`.
 
@@ -509,7 +509,7 @@ A stand-in takes numbers, `bool`, `&[u8]`, `&mut [u8]`, `String`, and arrays, tu
 
 ### Which tests run on 32 bits
 
-On wasm32, in wasmtime, and on armv7, in QEMU, `just ci` **runs the tests of 11 crates**: `boundary`, `h264_transform`, `kongest`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `rbsp`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name.
+On wasm32, in wasmtime, and on armv7, natively on `pi` (`public-aarch32`), `just ci` **runs the tests of 11 crates**: `boundary`, `h264_transform`, `kongest`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `rbsp`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. On `pi`, `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name. Other hosts compile-check `armv7-gnu` and its 32-bit refusal. The only emulator is `qemu-x86_64`, used for the `no-avx2` and `no-fma` fallback targets on x86-64 Linux.
 
 **Debug, wasm32 and armv7 take few random inputs**, as `snek test` sets `SNEK_SMOKE` when it compiles these tests. They still take every recorded one. Release, AddressSanitizer and each set of vector registers have all random inputs, and the last two the debug checks too. So has `cargo test` by itself.
 
@@ -543,7 +543,7 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 
 `just ci` also passes on an ARM Mac. It names what it skips:
 
-- **armv7, and NEON on Linux**: QEMU runs Linux programs only on Linux. The debug tests use the Mac's own NEON, and the crates are still built for armv7.
+- **armv7** runs natively on `pi` (`public-aarch32`) through `.github/workflows/armv7.yml`; a Mac skips it and compile-checks `armv7-gnu`. **NEON** runs natively on ARM64 macOS (`mini`) and ARM64 Linux (`azure-arm`).
 - **AVX2**, as on any ARM host, and so also the emulated CPUs [that lack it](#avx2-and-fma-in-a-build-for-any-x86-64).
 - **Three contracts of [`native_udp`](rattle/native_udp/src/foreign.rt)**: the [C behind them](native/src/udp.c) needs Linux's `UDP_SEGMENT` and `UDP_GRO`.
 - **AddressSanitizer in [Go](#go)**, which has none there. Go's tests run without it. The Go of [a library of several crates](#a-library-of-several-crates) isn't tested there.
@@ -708,7 +708,7 @@ With no bounds checks to stop at, LLVM filters four samples at a time, in both t
 | **SATD, transform and quantization give what [the matrices](rattle/h264_transform/specs/Lib.antt) say,** with vectors and without, and four at once, so all are equal. `satd16x16` is the sum over its 16 blocks | **Proven** |
 | **A run of varints** has as many values as fit, each as `kuic_varint` [specifies it](#quic-base), and stops only at the end of either slice, with vectors and without | **Proven** ([`ReadsAll`](rattle/wire_simd/specs/Lib.antt)). The values after the run can be anything |
 | **A mask** changes each byte by the right one of the key, with vectors and without | **Proven** (`masked`) |
-| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON in QEMU, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
+| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON natively on ARM64 Linux and ARM64 macOS, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
 | It does what the original does | **Tested** against `kodecs-h264`'s source on 200,000 random blocks and 20,000 macroblocks, and against other varint and mask code on 50,000 runs and 2,000 lengths, [with fewer in debug and on 32 bits](#which-tests-run-on-32-bits). The RFCs' examples pass too |
 
 **Rattle's proof says nothing about the instructions.** They are ours, and only tested.
@@ -847,7 +847,7 @@ With `avx2 = true` in the `[rs]` of [a crate's `snek.toml`](#a-crates-snektoml),
 | Claim | How we know |
 |---|---|
 | Both copies give what Rattle's interpreter gives, bit for bit | **Tested** on the recorded inputs of all six crates that opt in, with both copies in one build, in debug, release and AddressSanitizer. The tests switch by `allow_avx2`, which only their Cargo feature `sets` exports |
-| A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs in QEMU, as `qemu64` and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
+| A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs with `qemu-x86_64` (`qemu64`) and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
 | The second copy has the instructions, and the first has none of them | **Tested** by [reading the assembly](mir2rs/tests/sets.rs) of `rbsp` and `loudness` |
 
 Instructions on a Ryzen 9 9950X, by `just rs-bench`:
@@ -4189,7 +4189,7 @@ Node and Bun have no WebCodecs, so a `slice` stands in for making a chunk, and a
 
 ### A program that calls Rust
 
-Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [an operating system](quest/m19/mir2llvm-hosted-runtime.md).
+Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [the hosted Linux runtime](mir2llvm/tests/hosted/README.md).
 
 **Calls of Rust.** `rattle shims` writes a function of Rust for each one declared, as `rattle_shim_…` with C's calling convention. Our packages of MIR have no such function, so [`rattle/hosted`](rattle/hosted/src/main.rt) writes the whole program with the list of its shims, and [`rattle_ir::pkg::hosted`](rattle-ir/src/pkg/hosted.rs) reads that. It isn't a package: each reader refuses the other's file, and no `mir/` has one. `mir2llvm` then calls the shims directly.
 

@@ -52,10 +52,26 @@ pub(super) fn host(environment: &Environment) -> Result<(Host, String)> {
     ensure!(said.status.success(), "rustc doesn't say its version");
     let said = String::from_utf8(said.stdout)?;
     let triple = said.lines().find_map(|it| it.strip_prefix("host: "));
+    let arch = std::env::consts::ARCH;
+    let os = std::env::consts::OS;
+    // On ARM64, Linux rejects a 32-bit personality when it can't execute AArch32 programs.
+    let has_aarch32 = match (arch, os) {
+        ("arm", "linux") => true,
+        ("aarch64", "linux") => {
+            process::command(environment, OsStr::new("linux32"), &BTreeMap::new())
+                .arg("true")
+                .output()
+                .context("can't probe AArch32 with linux32 true")?
+                .status
+                .success()
+        }
+        _ => false,
+    };
     let host = Host {
-        arch: std::env::consts::ARCH,
-        os: std::env::consts::OS,
+        arch,
+        os,
         triple: triple.context("rustc doesn't name its host")?.to_owned(),
+        has_aarch32,
     };
     Ok((host, said))
 }

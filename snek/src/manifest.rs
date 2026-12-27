@@ -39,7 +39,7 @@ pub enum Runner {
     Tsan,
     /// 32 bits, in wasmtime.
     Wasm32,
-    /// 32 bits, in QEMU.
+    /// 32 bits, on an AArch32-capable Linux host.
     Armv7,
     /// Each set of vector registers.
     Simd,

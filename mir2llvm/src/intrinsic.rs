@@ -233,6 +233,30 @@ impl Body<'_, '_> {
                 ));
                 return nothing;
             }
+            (Intrinsic::MapPages, [size], [U64]) if self.emitter.is_hosted => (
+                self.code.value(format_args!("call ptr @mir2llvm_map_pages(i64 {size})")),
+                pointer,
+            ),
+            (Intrinsic::UnmapPages, [start, size], [POINTER, U64]) if self.emitter.is_hosted => {
+                self.code.line(format_args!("call void @mir2llvm_unmap_pages(ptr {start}, i64 {size})"));
+                return nothing;
+            }
+            (Intrinsic::RemapPages, [start, size, new_size], [POINTER, U64, U64]) if self.emitter.is_hosted => (
+                self.code.value(format_args!("call ptr @mir2llvm_remap_pages(ptr {start}, i64 {size}, i64 {new_size})")),
+                pointer,
+            ),
+            (Intrinsic::Spawn, [entry, argument, stack_size], [POINTER, POINTER, U64]) if self.emitter.is_hosted => (
+                self.code.value(format_args!("call zeroext i1 @mir2llvm_spawn(ptr {entry}, ptr {argument}, i64 {stack_size})")),
+                self.emitter.types.known.bool,
+            ),
+            (Intrinsic::SystemCall(name), registers, scalars)
+                if self.emitter.is_hosted => {
+                (self.hosted_system_call(name, registers, scalars)?, isize)
+            }
+            (Intrinsic::Spawn, ..) => return Err("no translation for `intrinsic spawn`".into()),
+            (Intrinsic::MapPages, ..) => return Err("no translation for `intrinsic map_pages`".into()),
+            (Intrinsic::RemapPages, ..) => return Err("no translation for `intrinsic remap_pages`".into()),
+            (Intrinsic::UnmapPages, ..) => return Err("no translation for `intrinsic unmap_pages`".into()),
             (Intrinsic::SystemCall(name), [file, bytes, size], [own, POINTER, U64])
                 if name == "write" && is_integer(own) =>
             {

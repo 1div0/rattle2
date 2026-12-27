@@ -3,7 +3,9 @@ name = "record"
 version = "0.0.0"
 description = "Replays the single calls that Rattle's interpreter recorded, by the same source that it ran"
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
+repository.workspace = true
 
 [dependencies]
 marks = { path = "marks" }
