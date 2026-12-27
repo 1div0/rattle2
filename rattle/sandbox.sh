@@ -101,7 +101,7 @@ if [ ! -e "$libraries" ]; then
 			new=$(mktemp "$libraries.XXXXXX")
 			trap 'rm -f "$new"' EXIT
 			"$bwrap" --unshare-all --die-with-parent --clearenv --setenv PATH /usr/bin --ro-bind /nix/store /nix/store \
-				--ro-bind "$root/usr" /usr --symlink usr/lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp \
+				--ro-bind "$root/usr" /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp \
 				bash -c "ldconfig -C /tmp/cache -f /dev/null $loader_dir && cat /tmp/cache" >"$new" 6>&-
 			# It never replaces one, as another `bwrap` may be binding that. A checkout from before the lock may be first.
 			ln -T "$new" "$libraries" 2>/dev/null || [ -e "$libraries" ]

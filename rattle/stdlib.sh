@@ -31,23 +31,25 @@ mkdir -p "$work/bundle/stdlib"
 cp "$compiler" "$work/bundle/stdlib/rattle"
 sha256sum --check <<<"$RATTLE_SHA256  $work/bundle/stdlib/rattle"
 
-# Only antt can print listings.rt. On ARM the bootstrap's x86 musl toolchain can't run.
+# Only antt can print listings.rt. On ARM the bootstrap's x86 musl toolchain can't run,
+# so build native antt inside the same isolated --build sandbox.
 listings() {
+	cp -r "$RATTLE_CACHE/src" "$work/build"
+	rm -rf "$work/build/rattle/build"
+	mkdir "$work/build/rattle/build"
+	rattle/sandbox.sh --build "$work/build" /ours/fetch.sh
 	if [ "$(uname -m)" = aarch64 ]; then
-		cargo build --release --locked --manifest-path "$RATTLE_CACHE/src/antt/Cargo.toml" -p antt \
-			--target-dir "$work/target" --config profile.release.lto=false --config profile.release.codegen-units=16
-		rattle/sandbox.sh --offline --empty-home --ro-bind "$work/target/release/antt" /antt bash -euo pipefail -c '
-            cat compiler/backend/abi/tables/listings/line.rt
-            /antt nf --whole --no-cache compiler/backend/abi/tables/assembly/src/Print.antt text | tr -d "\""' >"$work/listings.rt"
-	else
-		cp -r "$RATTLE_CACHE/src" "$work/build"
-		rm -rf "$work/build/rattle/build"
-		mkdir "$work/build/rattle/build"
-		rattle/sandbox.sh --build "$work/build" /ours/fetch.sh
 		rattle/sandbox.sh --offline --build "$work/build" bash -euo pipefail -c '
-            source bootstrap/steps.sh
-            build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
-            generate_sources'
+			env -C ../antt cargo build --release --offline --locked --package antt \
+				--target-dir "$PWD/build/cargo" \
+				--config profile.release.lto=false --config profile.release.codegen-units=16 >&2
+			cat compiler/backend/abi/tables/listings/line.rt
+			build/cargo/release/antt nf --whole --no-cache compiler/backend/abi/tables/assembly/src/Print.antt text | tr -d "\""' >"$work/listings.rt"
+	else
+		rattle/sandbox.sh --offline --build "$work/build" bash -euo pipefail -c '
+			source bootstrap/steps.sh
+			build_antt --config profile.release.lto=false --config profile.release.codegen-units=16
+			generate_sources'
 		rattle/sandbox.sh --offline --build "$work/build" cat build/compiler/backend/abi/tables/listings/src/lib.rt >"$work/listings.rt"
 	fi
 }
