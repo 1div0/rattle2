@@ -870,7 +870,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
                 let expected: Digest = expected.parse().with_context(|| {
                     format!("{manifest:?} has no SHA-256 source hash for `{name}`")
                 })?;
-                if !["mirtext", "interpret", "lines"].contains(&name) {
+                if !["mirtext", "interpret", "lines", "join", "hosted_mir"].contains(&name) {
                     bail!("{manifest:?} names unsupported helper `{name}`")
                 }
                 if attested.insert(name.to_owned(), expected).is_some() {
@@ -896,7 +896,12 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         }
         for name in ["hosted_mir", "join"] {
             let path = pins.stdlib.join(name);
-            if path.is_file() {
+            let actual = helper_source_hash(name)?;
+            if path.is_file()
+                && attested
+                    .get(name)
+                    .is_some_and(|expected| *expected == actual)
+            {
                 ensure_helper_arch(name, &path)?;
                 hosted_tooling.insert(name.to_owned(), store.add_bytes(&fs::read(path)?)?);
             }
@@ -910,8 +915,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         hosted_helpers,
         stale_helpers,
         hosted_tooling,
-        hosted_packer: hosted_files.get("/ours/hosted/pack.py").copied(),
-        hosted_compiler: hosted_files.get("/ours/hosted/compiler.py").copied(),
+        hosted_files,
     })
 }
 
@@ -947,6 +951,42 @@ fn ensure_helper_arch(name: &str, path: &Path) -> Result<()> {
 /// Hashes helper source files by path and bytes, in sorted order.
 fn helper_source_hash(name: &str) -> Result<Digest> {
     let mut files = Vec::new();
+    let source = match name {
+        "join" => "corpus/join/src",
+        "hosted_mir" => "hosted/src",
+        _ => return helper_source_hash_program(name, &mut files),
+    };
+    for (path, bytes) in bundle::ours(source) {
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    if name == "hosted_mir" {
+        for path in [
+            "hosted/make.py",
+            "mirtext/src/json.rt",
+            "mirtext/src/names.rt",
+            "mirtext/src/print.rt",
+        ] {
+            let Some((path, bytes)) = bundle::ours(path).into_iter().next() else {
+                bail!("snek has no bundled rattle/{path}")
+            };
+            files.push((path.to_owned(), bytes.to_vec()));
+        }
+    }
+    if name == "join" {
+        let Some((path, bytes)) = bundle::ours("steps.py").into_iter().next() else {
+            bail!("snek has no bundled rattle/steps.py")
+        };
+        files.push((path.to_owned(), bytes.to_vec()));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
+}
+
+fn helper_source_hash_program(name: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<Digest> {
     for (path, bytes) in bundle::ours(&format!("{name}/src")) {
         files.push((path.to_owned(), bytes.to_vec()));
     }
@@ -977,6 +1017,54 @@ fn helper_source_hash(name: &str) -> Result<Digest> {
 fn helper_source_hash_at(checkout: &Path, name: &str) -> Result<Digest> {
     let root = checkout.join("rattle");
     let mut files = Vec::new();
+    let source = match name {
+        "join" => "corpus/join/src",
+        "hosted_mir" => "hosted/src",
+        _ => return helper_source_hash_program_at(checkout, name, &mut files),
+    };
+    walk(&root, source, &mut |path, whole| {
+        let path = path.trim_start_matches('/');
+        files.push((format!("rattle/{path}"), fs::read(whole)?));
+        Ok(())
+    })?;
+    if name == "hosted_mir" {
+        for path in [
+            "hosted/make.py",
+            "mirtext/src/json.rt",
+            "mirtext/src/names.rt",
+            "mirtext/src/print.rt",
+        ] {
+            let path = checkout.join("rattle").join(path);
+            let relative = path
+                .strip_prefix(&root)
+                .context("helper source is outside rattle")?;
+            files.push((
+                format!("rattle/{relative}").replace('\\', "/"),
+                fs::read(path)?,
+            ));
+        }
+    }
+    if name == "join" {
+        files.push((
+            "rattle/steps.py".to_owned(),
+            fs::read(root.join("steps.py"))?,
+        ));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
+}
+
+#[cfg(test)]
+fn helper_source_hash_program_at(
+    checkout: &Path,
+    name: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+) -> Result<Digest> {
+    let root = checkout.join("rattle");
     walk(&root, &format!("{name}/src"), &mut |path, whole| {
         let path = path.trim_start_matches('/');
         files.push((format!("rattle/{path}"), fs::read(whole)?));

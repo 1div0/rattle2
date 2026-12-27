@@ -428,10 +428,8 @@ pub struct Tools {
     pub stale_helpers: BTreeMap<String, Digest>,
     /// Native helper-package tools shipped in the hosted bundle.
     pub hosted_tooling: BTreeMap<String, Digest>,
-    /// The hosted helper packer, which is separate from the printing inputs so it does not stale every MIR manifest.
-    pub hosted_packer: Option<Digest>,
-    /// The compiler dependency packer used by the hosted helper fallback.
-    pub hosted_compiler: Option<Digest>,
+    /// All hosted packer sources, separate from printing inputs so they do not stale every MIR manifest.
+    pub hosted_files: BTreeMap<String, Digest>,
 }
 
 /// What to print of a proven program.
@@ -1231,8 +1229,12 @@ impl Plan {
         let join = self.join_tool(tools);
         let mirtext = self.tool("mirtext", tools);
         let printed = format!("/proofs/{}.entry.json", last.name());
+        let roots = self
+            .hosted
+            .then_some(" os::thread_local::destroy_all")
+            .unwrap_or("");
         let script = format!(
-            "/proofs/join /tmp/whole \"$1\" \"${{@:3}}\" && /proofs/mirtext program /tmp/whole \"$2\" >{printed}"
+            "/proofs/join /tmp/whole \"$1\" \"${{@:3}}\" && /proofs/mirtext program /tmp/whole \"$2\"{roots} >{printed}"
         );
         let mut command = words(["bash", "-euo", "pipefail", "-c", &script, "entry"]);
         command.extend(words([last.name(), path]));
@@ -1635,12 +1637,24 @@ impl Plan {
                 }
                 inputs.insert("/proofs/hosted_mir".to_owned(), From::File(*hosted_mir));
                 inputs.insert("/proofs/join".to_owned(), From::File(*join));
-                if let Some(packer) = tools.hosted_packer {
-                    inputs.insert("/ours/hosted/pack.py".to_owned(), From::File(packer));
-                }
-                if let Some(compiler) = tools.hosted_compiler {
-                    inputs.insert("/ours/hosted/compiler.py".to_owned(), From::File(compiler));
-                }
+                inputs.extend(
+                    tools
+                        .hosted_files
+                        .iter()
+                        .map(|(path, digest)| (path.clone(), From::File(*digest))),
+                );
+                inputs.extend(
+                    tools
+                        .joining
+                        .iter()
+                        .map(|(path, digest)| (path.clone(), From::File(*digest))),
+                );
+                inputs.extend(
+                    tools
+                        .marking
+                        .iter()
+                        .map(|(path, digest)| (path.clone(), From::File(*digest))),
+                );
                 let package_step = self.push(Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
@@ -1736,6 +1750,34 @@ impl Plan {
 
     /// Compiles rattle/corpus/join, which no proof covers either.
     fn join_tool(&mut self, tools: &Tools) -> StepId {
+        if self.hosted {
+            if let Some(join) = tools.hosted_tooling.get("join") {
+                return self.push(Step {
+                    kind: Kind::Build,
+                    crate_name: "join".to_owned(),
+                    command: words(["cp", "/proofs/.join", "/proofs/join"]),
+                    inputs: [("/proofs/.join".to_owned(), From::File(*join))].into(),
+                    outputs: vec!["/proofs/join".to_owned()],
+                    has_checkout: false,
+                    kept: None,
+                });
+            }
+            return self.push(Step {
+                kind: Kind::Build,
+                crate_name: "join".to_owned(),
+                command: words([
+                    "bash",
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    "echo 'hosted mir2llvm requires an attested native join helper in the stdlib bundle' >&2; exit 1",
+                ]),
+                inputs: BTreeMap::new(),
+                outputs: vec!["/proofs/join".to_owned()],
+                has_checkout: false,
+                kept: None,
+            });
+        }
         // `steps.py corpus` makes Rattle's generator of random programs too, which nothing here needs.
         let script = "cd /rattle/rattle && exec python3 -Ic 'import sys; sys.path.insert(0, \"/ours\"); import steps; \
             steps.make_on_compiler(\"join\", \"/ours/corpus/join/src/main.rt\")'";

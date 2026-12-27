@@ -72,15 +72,23 @@ rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /
 	python3 -I /ours/lines/make.py
 cp "$work/helpers/"{mirtext,interpret,lines} "$work/bundle/stdlib/"
 
+# Build the two hosted package tools once. They are also shipped with the bundle so
+# a hosted plan can package a changed helper without executing an x86-only compiler.
+rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
+	--bind "$work/helpers" /proofs bash -euo pipefail -c '
+		python3 -I /ours/hosted/make.py
+		python3 -I -c '\''import sys; sys.path.insert(0, "/ours"); import steps; steps.make_on_compiler("join", "/ours/corpus/join/src/main.rt")'\''
+	'
+
 # Keep hosted MIR packages beside the helpers. Exporting the pinned compiler graph first gives
 # the packer every compiler crate that mirtext, interpret and lines import. These packages are
 # regenerated from the current helper sources, so a later source edit never reuses an old package.
 mkdir -p "$work/helpers/export"
 rattle/sandbox.sh --offline --build "$work/build" --bind "$work/bundle/stdlib" /stdlib \
-    --bind "$work/helpers" /out --bind "$work/helpers/export" /export \
+	--bind "$work/helpers" /out --bind "$work/helpers" /tools --bind "$work/helpers/export" /export \
     bash -euo pipefail -c '
         /rattle/rattle/bootstrap/export-compiler-mir.sh /export /stdlib/rattle
-        HOSTED_EXPORT=/export python3 -I /ours/hosted/compiler.py
+		python3 -I /ours/hosted/compiler.py
     '
 cp "$work/helpers/"*.hosted.json "$work/bundle/stdlib/"
 cp "$work/helpers/"{hosted_mir,join} "$work/bundle/stdlib/"
@@ -93,7 +101,7 @@ case "$(uname -m)" in
 	aarch64) expected_machine=183 ;;
 	*) echo "error: unsupported helper host architecture $(uname -m)" >&2; exit 1 ;;
 esac
-for helper in mirtext interpret lines; do
+for helper in join hosted_mir mirtext interpret lines; do
 	magic=$(od -An -tx1 -N4 "$work/bundle/stdlib/$helper" | tr -d ' \n')
 	machine=$(od -An -tu2 -j18 -N2 "$work/bundle/stdlib/$helper" | tr -d ' \n')
 	[ "$magic" = 7f454c46 ] && [ "$machine" = "$expected_machine" ] || {
@@ -103,13 +111,20 @@ for helper in mirtext interpret lines; do
 done
 
 : >"$work/bundle/stdlib/helpers.sha256"
-for helper in mirtext interpret lines; do
-	mapfile -t files < <(find "rattle/$helper/src" -type f -print)
+for helper in join hosted_mir mirtext interpret lines; do
 	case "$helper" in
-	interpret) files+=(rattle/interpret.sh) ;;
-	lines) files+=(rattle/lines/make.py) ;;
+	join) files=(rattle/corpus/join/src/main.rt rattle/steps.py) ;;
+	hosted_mir) files=(rattle/hosted/make.py rattle/hosted/src/main.rt rattle/hosted/src/shims.rt \
+		rattle/mirtext/src/json.rt rattle/mirtext/src/names.rt rattle/mirtext/src/print.rt rattle/steps.py) ;;
+	*)
+		mapfile -t files < <(find "rattle/$helper/src" -type f -print)
+		case "$helper" in
+		interpret) files+=(rattle/interpret.sh) ;;
+		lines) files+=(rattle/lines/make.py) ;;
+		esac
+		files+=(rattle/steps.py)
+		;;
 	esac
-	files+=(rattle/steps.py)
 	hash=$(printf '%s\n' "${files[@]}" | sort | xargs sha256sum | sha256sum)
 	hash=${hash%% *}
 	printf '%s %s\n' "$hash" "$helper" >>"$work/bundle/stdlib/helpers.sha256"

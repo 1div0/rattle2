@@ -82,8 +82,7 @@ pub fn tools() -> Tools {
         hosted_helpers: BTreeMap::new(),
         stale_helpers: BTreeMap::new(),
         hosted_tooling: BTreeMap::new(),
-        hosted_packer: None,
-        hosted_compiler: None,
+        hosted_files: BTreeMap::new(),
     }
 }
 

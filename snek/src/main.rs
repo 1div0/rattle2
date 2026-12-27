@@ -1330,7 +1330,7 @@ const fn can_host() -> bool {
 }
 
 /// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
-fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
+pub(crate) fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Ok(());
     }
