@@ -714,7 +714,10 @@ fn an_offer_ends_the_list_that_it_answers() {
         let lists = ["a", "a/b"].map(|prefix| it.end.list_tracks(prefix).unwrap());
         it.turn();
         for list in lists {
-            it.tell(list, &[&AGREED[..], &skips(&["c"], "1"), &skips(&["c"], "2")].concat());
+            it.tell(
+                list,
+                &[&AGREED[..], &skips(&["c"], "1"), &skips(&["c"], "2")].concat(),
+            );
         }
         let (stream, _) = it.open(true, &publish(1, &["a", "b"], "v", 7, rest));
         assert_eq!(it.said[&stream.serial()], refused(NOT_SUPPORTED));
