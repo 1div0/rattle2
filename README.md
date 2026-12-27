@@ -4420,15 +4420,17 @@ Bytes of `c_abi`'s libraries at `-O3`, and the processor's time over 5 runs on A
 
 **What a packager gets:** parts that keep to pages of 16 KiB on Android, as Google Play wants them, `@rpath/libNAME.dylib` as the install name on Apple with room for a longer one, a `soname` on Linux and Android, and a DLL that needs no C runtime of Visual Studio's. `just ci` reads all of that from the file for each target, with what the library needs and exports.
 
-**`just platforms` makes C programs for each target, and runs those that this host can**, by the same lists. `just platforms ios-arm64@device` signs a temporary runner and uses `xcrun devicectl` to run it on the paired physical iPhone. `just platforms windows-x64@HOST:/d/src` sends them to another host. `just android` starts an Android with pages of 16 KiB in the SDK's emulator, and is the one recipe that needs something of that SDK, 5.6 GB. Its shell in the flake accepts the licence. All of them pass wherever the table says that something ran:
+**`just platforms` makes C programs for each target, and runs those that this host can**, by the same lists. `just platforms windows-x64@HOST:/d/src` sends them to another host. `just android` starts an Android with pages of 16 KiB in the SDK's emulator, and is the one recipe that needs something of that SDK, 5.6 GB. Its shell in the flake accepts the licence. All of them pass wherever the table says that something ran:
 
 - **The runtime:** threads that sleep and are woken, one or all, a timeout, an aligned block that grows and shrinks, a function with a large stack, and output. Every block is counted.
-- **The random functions** that go to C and back, 800 of them, and the recorded calls of `c_abi` through the shared and the static library.
+- **The random functions** that go to C and back, one import and one export for each of 400 signatures, and the recorded calls of `c_abi` through the shared and the static library.
 - **What the interpreter recorded** for `spike`, `varint`, `boundary`, `moq_wire` and `moq_track`, by those of their functions that take bytes and give a number. The replays of [the other three hosts](#straight-to-llvm) call every export, and `h264_transform` and `wire_simd` run only there.
 - **Numbers of 128 bits.** The 64-bit Rattle MIR of [rattle/mir2llvm_wide](rattle/mir2llvm_wide) proves panic freedom, totality and, for nonzero divisors, Euclidean division of unsigned integers and signed division truncated toward zero with the remainder signed like the dividend. The signed quotient wraps for the minimum value divided by −1. LLVM emission, ABI wrappers, integer-to-float conversions and rounding are tested. The platform programs check the division identities on 20 million random pairs and compare floating-point bits with reference values. A float to such a number is refused by name.
 - **Lines:** each system's own backtrace through a library, and a session of GDB, [as below](#lines-for-a-debugger).
 
-The iOS 27.2.1 hardware run covers the runtime and its old-iOS semaphore fallback, 800 random C ABI signatures at both optimization levels, `c_abi` and `wide` shared and static replay, `moq_wire` and `moq_track` replay, and the stack-backtrace checks. The runner also checks the device's 16 KiB page size. These are tests of the translator and generated code. Rattle proves only the 64-bit MIR that feeds the translator.
+**`just platforms ios-arm64@device`** needs Xcode, an Apple Development identity, a wildcard development profile for `ai.kixel.mir2llvm.test-*` and one paired iPhone connected by USB with Developer Mode on. It signs a temporary app, runs it with `xcrun devicectl` and uninstalls it.
+
+On iOS 27.2.1 the iPhone passed all 24 programs. The runner checked for 16 KiB pages and ran both the normal runtime and the forced old-iOS semaphore fallback. At `-O0` and `-O3` it tested 400 random C ABI signatures across 800 functions, `c_abi` and `wide` through shared and static libraries, the recorded calls of `spike`, `varint`, `boundary`, `moq_wire` and `moq_track`, and stack backtraces. Rattle's proofs cover only the 64-bit MIR. The translator and generated code are tested.
 
 **Limits:**
 
@@ -4633,7 +4635,7 @@ The earlier Rust runtime kept readers apart in a table. Lending still takes the 
 
 - **A rule for closures**, and for what a module of Rust stands in for. It refuses both.
 - **[Debug information](#lines-for-a-debugger) of local variables**, of enums and of what a pointer leads to.
-- **An iOS hardware run in the default `just ci` gate.** The dedicated `just platforms ios-arm64@device` run on mini's physical iPhone 12 with iOS 27.2.1 covers the runtime and its old-iOS fallback, 800 random C ABI signatures, `c_abi` and `wide` replay, `moq_wire` and `moq_track` replay, and backtraces.
+- **An iOS hardware run in the default `just ci` gate.** The dedicated `just platforms ios-arm64@device` run on mini's physical iPhone 12 with iOS 27.2.1 covers the runtime and its old-iOS fallback, 400 random C ABI signatures across 800 functions, `c_abi` and `wide` replay, `moq_wire` and `moq_track` replay, and backtraces.
 - **Runs on ARM64 Windows.** It is [only compiled](#every-platform) until ARM64 Windows hardware is available.
 - **Less C.** Only tests cover the runtime and the helpers for 128-bit numbers and `roundeven`. The goal is Rattle there too.
 

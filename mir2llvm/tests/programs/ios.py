@@ -31,12 +31,13 @@ def provision(app, device, bundle):
     for path in profiles.glob("*.mobileprovision"):
         profile = plistlib.loads(subprocess.check_output(["/usr/bin/security", "cms", "-D", "-i", path]))
         rights = profile["Entitlements"]
+        prefix, _, pattern = rights.get("application-identifier", "").partition(".")
         if (device in profile.get("ProvisionedDevices", []) and rights.get("get-task-allow")
-                and rights["application-identifier"].endswith(".*")):
+                and pattern.endswith("*") and bundle.startswith(pattern[:-1])):
             shutil.copyfile(path, app / "embedded.mobileprovision")
             entitlements = app.parent / "entitlements.plist"
             entitlements.write_bytes(plistlib.dumps({
-                "application-identifier": rights["application-identifier"][:-1] + bundle,
+                "application-identifier": f"{prefix}.{bundle}",
                 "com.apple.developer.team-identifier": rights["com.apple.developer.team-identifier"],
             }))
             return entitlements
