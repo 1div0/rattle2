@@ -5,20 +5,18 @@
 #[path = "build/translator.rs"]
 mod translator;
 
+use sha2::Digest as _;
 use std::fmt::Write;
 use std::path::Path;
 use std::{env, fs, io};
 
 /// Files and folders, by their paths in this repository.
-const BUNDLED: [&str; 21] = [
+const BUNDLED: [&str; 14] = [
     // A step of a proof sees these, or what they compile.
     "rattle/corpus/join",
     "rattle/interpret",
-    "rattle/interpret.sh",
-    "rattle/lines",
+    "rattle/lines/src",
     "rattle/mirtext",
-    "rattle/print.sh",
-    "rattle/steps.py",
     // Crates that those of any repository can use.
     "rattle/ffi_free",
     "rattle/ffi_parked",
@@ -29,11 +27,7 @@ const BUNDLED: [&str; 21] = [
     "rattle/cpython_values",
     "rattle/history",
     "rattle/record",
-    // The pins, and what Nix makes the sandbox's /usr of.
-    "flake.lock",
-    "flake.nix",
-    "nix/rattle-root.nix",
-    "nix/shells/default.nix",
+    // The pins.
     "snek.toml",
 ];
 
@@ -57,6 +51,18 @@ fn main() -> io::Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=build");
     println!("cargo::rustc-env=SNEK_TRANSLATOR_DIGEST={digest}");
+    for (name, paths) in [
+        ("SNEK_SANDBOX_DIGEST", &["snek/src/sandbox.rs", "snek/src/sandbox/process.rs", "snek/src/sandbox/tool.rs", "snek/src/sandbox/run.rs", "snek/src/image.rs", "snek/src/cores.rs"][..]),
+        ("SNEK_PRINT_DIGEST", &["snek/src/sandbox/print.rs"][..]),
+        ("SNEK_INTERPRET_DIGEST", &["snek/src/sandbox/interpret.rs"][..]),
+        ("SNEK_LINES_DIGEST", &["snek/src/lines.rs","snek/src/sandbox/marks.rs"][..]),
+    ] {
+        let digest = digest_files(root, paths)?;
+        for path in paths {
+            println!("cargo::rerun-if-changed={}", root.join(path).display());
+        }
+        println!("cargo::rustc-env={name}={digest}");
+    }
     Ok(())
 }
 
@@ -79,4 +85,17 @@ fn add(root: &Path, path: &str, table: &mut String) -> io::Result<()> {
     }
     writeln!(table, "    ({path:?}, include_bytes!({whole:?})),").expect("a String takes any text");
     Ok(())
+}
+
+fn digest_files(root: &Path, paths: &[&str]) -> io::Result<String> {
+    let mut hasher = sha2::Sha256::new();
+    for path in paths {
+        hasher.update(path.as_bytes());
+        hasher.update(fs::read(root.join(path))?);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|it| format!("{it:02x}"))
+        .collect())
 }

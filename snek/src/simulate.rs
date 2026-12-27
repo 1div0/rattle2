@@ -71,14 +71,14 @@ pub fn tools() -> Tools {
     Tools {
         harness: named(&["src/main.rt", "src/protocol.rt", "run_tests.sh"]),
         printing: named(&[
-            "/ours/print.sh",
-            "/ours/interpret.sh",
-            "/ours/steps.py",
-            "/ours/mirtext/src/main.rt",
-            "/ours/interpret/src/main.rt",
+            "ours/print.sh",
+            "ours/interpret.sh",
+            "ours/steps.py",
+            "ours/mirtext/src/main.rt",
+            "ours/interpret/src/main.rt",
         ]),
-        joining: named(&["/ours/steps.py", "/ours/corpus/join/main.rs"]),
-        marking: named(&["/ours/steps.py", "/ours/lines/make.py"]),
+        joining: named(&["ours/steps.py", "ours/corpus/join/main.rs"]),
+        marking: named(&["ours/steps.py", "ours/lines/make.py"]),
     }
 }
 

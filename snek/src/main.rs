@@ -304,11 +304,7 @@ enum Task {
     /// Get the pinned Rattle and its proven standard library to ~/.cache/rattle2, unless they are there
     ///
     /// That is 450 MB over public HTTPS. Only x86-64 Linux runs them.
-    Toolchain {
-        /// Print where Nix's store has the /usr that they run on instead, and have Nix build that if it isn't there
-        #[arg(long)]
-        root: bool,
-    },
+    Toolchain,
     /// Print the pins of Rattle for a shell to evaluate, or the commit of one, such as moq.wire
     Pins { name: Option<String> },
     /// Test the Rust of our crates, and those that use it, on this host, on others that it can be, and with sanitizers
@@ -877,7 +873,7 @@ impl Host {
             }
             // Use the very source that this run saw, even if the checkout changed meanwhile.
             report::attach_sources(&mut report, |file| {
-                let (name, path) = file.strip_prefix("/crates/")?.split_once('/')?;
+                let (name, path) = file.strip_prefix("crates/")?.split_once('/')?;
                 let krate = known.get(&self.repo.root.join(folders.get(name)?))?;
                 let source = self.store.file(*krate.files.get(path)?).ok()?;
                 fs::read_to_string(source).ok()
@@ -1507,7 +1503,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             cmd::inspect::wide(catalog, programs)
         }
         Task::List { program } => cmd::host::list(program),
-        Task::Toolchain { root } => cmd::host::toolchain(root),
+        Task::Toolchain => cmd::host::toolchain(),
         Task::Pins { name } => cmd::host::pins(name),
         #[cfg(all(unix, feature = "rs"))]
         Task::Test(words) => {

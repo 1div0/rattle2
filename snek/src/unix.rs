@@ -20,18 +20,6 @@ impl Signal {
     }
 }
 
-/// SAFETY: `geteuid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-pub fn geteuid() -> u32 {
-    // SAFETY: `geteuid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-    unsafe { libc::geteuid() as u32 }
-}
-
-/// SAFETY: `getegid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-pub fn getegid() -> u32 {
-    // SAFETY: `getegid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-    unsafe { libc::getegid() as u32 }
-}
-
 /// Disable core dumps for this process.
 pub fn leave_no_cores() -> io::Result<()> {
     let limit = libc::rlimit {

@@ -14,7 +14,7 @@ fn linked(script: &str) -> Result<String> {
     for (path, text) in [
         ("code.c", "code "),
         ("image.sh", script),
-        ("/proofs/imports.o", "imports"),
+        ("proofs/imports.o", "imports"),
     ] {
         inputs.insert(path.to_owned(), store.add_bytes(text.as_bytes())?);
     }

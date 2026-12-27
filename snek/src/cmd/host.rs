@@ -14,13 +14,9 @@ pub(crate) fn list(program: Option<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub(crate) fn toolchain(root: bool) -> Result<ExitCode> {
-    if root {
-        println!("{}", toolchain::root(&caches()?)?);
-    } else {
-        let manifest = Repo::find()?.manifest()?;
-        toolchain::fetch(&Repo::pins(manifest.root(), &caches()?)?)?;
-    }
+pub(crate) fn toolchain() -> Result<ExitCode> {
+    let manifest = Repo::find()?.manifest()?;
+    toolchain::fetch(&Repo::pins(manifest.root(), &caches()?)?)?;
     Ok(ExitCode::SUCCESS)
 }
 

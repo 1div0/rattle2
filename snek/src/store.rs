@@ -139,7 +139,7 @@ impl Store {
     /// Opens the cache in this folder for a run that starts now, and deletes what runs that were killed left.
     pub fn open(root: &Path, now: SystemTime) -> Result<Self> {
         let runs = root.join("runs");
-        for folder in ["objects", UNPACKED, "steps", "roots", "runs"] {
+        for folder in ["objects", UNPACKED, "steps", "runs"] {
             let folder = root.join(folder);
             fs::create_dir_all(&folder)
                 .with_context(|| format!("can't create {}", folder.display()))?;
@@ -470,20 +470,6 @@ impl Store {
         Ok(())
     }
 
-    /// Where Nix's store has the sandbox's root for a flake with this hash, if an earlier run asked.
-    pub fn root(&self, flake: Digest) -> Option<String> {
-        let mut file = File::open(self.root.join("roots").join(flake.to_string())).ok()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).ok()?;
-        let root = unsealed(&bytes).ok()?.to_owned();
-        self.stamp(&file);
-        Some(root)
-    }
-
-    /// Remembers that.
-    pub fn set_root(&self, flake: Digest, root: &str) -> Result<()> {
-        self.seal(&self.root.join("roots").join(flake.to_string()), root)
-    }
 }
 
 /// Writes what this object has, if that has its hash.

@@ -14,10 +14,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod test;
 
-/// Counts the instructions of a program's functions, in the sandbox.
-pub(crate) const COUNT: &str = include_str!("bench/count.sh");
-/// Times those of one or more programs, in turns.
-pub(crate) const TIME: &str = include_str!("bench/time.py");
 /// What `driver` adds to a crate, after the function for each entry.
 const REST: &str = include_str!("bench/driver.rt");
 /// The program around the Rust that `snek rs` makes of `ENTRY`.

@@ -10,7 +10,6 @@
 use crate::bundle;
 use crate::chains::Crates;
 use crate::drive::{self, Printed};
-use crate::image;
 use crate::repo::Repo;
 use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust};
@@ -682,16 +681,6 @@ impl Runner<'_> {
         toolchain: &Toolchain,
     ) -> Result<Option<NamedTempFile>> {
         ensure!(digests.len() == step.inputs.len(), "it reads other files");
-        if step.kind == Kind::Image {
-            let inputs = step.inputs.keys().cloned().zip(digests.iter().copied());
-            image::bring(
-                &step.crate_name,
-                &inputs.collect(),
-                self.crates.repo,
-                self.store,
-            )?;
-            return Ok(None);
-        }
         for it in digests {
             self.store.file(*it)?;
         }

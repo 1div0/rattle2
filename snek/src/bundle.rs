@@ -17,13 +17,7 @@ mod test;
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
 /// Our own files and folders that print a program, and run the interpreter.
-pub const PRINTING: [&str; 5] = [
-    "print.sh",
-    "interpret.sh",
-    "steps.py",
-    "mirtext",
-    "interpret",
-];
+pub const PRINTING: [&str; 2] = ["mirtext", "interpret"];
 
 /// The folder that has them in the repository of `snek`. A program's `sources.sha256` names them so in every repository.
 const HOME: &str = "rattle";

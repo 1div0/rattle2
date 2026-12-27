@@ -80,7 +80,7 @@ fn goals_show_their_own_source_line_when_available() {
         let mut reads = 0;
         let report = &mut result.failures[0].report;
         attach_sources(report, |file| {
-            assert_eq!(file, "/crates/sample/src/lib.rt");
+            assert_eq!(file, "crates/sample/src/lib.rt");
             reads += 1;
             available.then(|| "first\n    let x = a + b;   \n  values[i]\n".to_owned())
         });
@@ -213,7 +213,7 @@ fn an_advice_in_another_form_is_left_as_it_is() {
 
 #[test]
 fn a_failure_without_an_error_names_its_status_and_command() {
-    let command = ["/stdlib/rattle", "trial", "it's", ""].map(ToOwned::to_owned);
+    let command = ["stdlib/rattle", "trial", "it's", ""].map(ToOwned::to_owned);
     assert_eq!(
         ended("it.trial", 17, &command),
         "it.trial exited with status 17, from this command in the sandbox: /stdlib/rattle trial 'it'\\''s' ''"

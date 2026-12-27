@@ -85,7 +85,7 @@ pub fn object_of(it: &Crate) -> Vec<u8>
 }
 
 /// What lists the names that the foreign code has to have.
-pub const IMPORTS: [u8; 17] = *b"/proofs/imports.o";
+pub const IMPORTS: [u8; 16] = *b"proofs/imports.o";
 
 /// Lists those that this object lacks.
 pub fn imports(it: &Crate, compiled: usize) -> Draft
