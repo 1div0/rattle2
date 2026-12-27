@@ -206,13 +206,17 @@ impl<'a> HandshakePacket<'a> {
     }
 }
 
-/// A 1-RTT packet. Read it to its end and [`finish`](Self::finish) it, or [`give_up`](Self::give_up).
+/// An application packet. Read it to its end and [`finish`](Self::finish) it, or [`give_up`](Self::give_up).
 pub struct DataPacket<'a> {
     pub(crate) contents: Contents<'a>,
     ghost data_level: { space_of contents.about.header ≡ packet_types.SpaceId.Data },
 }
 
 impl<'a> DataPacket<'a> {
+    pub fn is_zero_rtt(&self) -> bool {
+        self.contents.about.header.is_zero_rtt()
+    }
+
     pub fn number(&self) -> u64
         ensures { result ≡ self.now.contents.about.number }
     {

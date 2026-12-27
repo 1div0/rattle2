@@ -253,6 +253,13 @@ impl Connection {
         start(from, config, brings)
     }
 
+    /// For an endpoint that has not opted in, before it delivers its first datagram.
+    pub fn disable_zero_rtt(&mut self) {
+        if let Some(it) = self.it_mut() {
+            it.disable_zero_rtt();
+        }
+    }
+
     fn it(&self) -> Option<&Conn> {
         if self.is_open { Some(self.slot.get()) } else { None }
     }

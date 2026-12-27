@@ -5,7 +5,6 @@ mod Read ⦃this_target : ThisTarget⦄ where
 use Rattle.kuic_packet.crate.needs as needs
 from Prim.Native.Nat use ◌+◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.kuic_packet.specs.Headers use read_token_end
 from native.List use length, length-append
 from std.Logic use inl, inr
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
@@ -19,13 +18,10 @@ decode-read_kind-returns known it is =
         let (_, _, three) = way.get_var-len.ensures.reads _ way.in_ok-len.is in
         grind (auto, length-append, one, two.0, three)
       | inr (inl way) ↦
-        let (_, _, one) = way.get_var-len-in_1.ensures.reads _ way.in_ok-len-2.is in
-        elim way.match-take-in_1.branch [
-          inl some_ ↦ grind (auto, length-append, one, (way.take-in_1.ensures.splits _ some_.in-Ok-take.is).0)
-          | inr none_ ↦ grind only (way.value-is, none_, is)
-        ]
+        let (_, _, one) = way.get_var-in_1.ensures.reads _ way.in_ok-get_var-2.is in
+        grind (auto, length-append, one)
       | inr (inr (inl way)) ↦
-        let (_, _, one) = way.get_var-in_2.ensures.reads _ way.in_ok-get_var-2.is in
+        let (_, _, one) = way.get_var-in_2.ensures.reads _ way.in_ok-get_var-3.is in
         grind (auto, length-append, one)
       | inr (inr (inr way)) ↦ grind
     ]
