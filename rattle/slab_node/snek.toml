@@ -17,6 +17,10 @@ opaque = ["napi_raw::Env", "napi_raw::Js"]
 end = "slab_node::types::end"
 
 [c.node.functions]
+"::free" = "slab_node::values::free"
+"::read_Bytes" = "slab_node::values::read_Bytes"
+"::read_Bytes_mut" = "slab_node::values::read_Bytes_mut"
+"::write_Bytes" = "slab_node::values::write_Bytes"
 "Cache::advance" = "slab_node::of_cache::f3_advance"
 "Cache::allocated" = "slab_node::of_cache::f4_allocated"
 "Cache::append" = "slab_node::of_cache::f5_append"
@@ -53,11 +57,7 @@ end = "slab_node::types::end"
 "StreamSlab::tail" = "slab_node::of_stream_slab::f33_tail"
 "StreamSlab::trim" = "slab_node::of_stream_slab::f34_trim"
 "cache_cases" = "slab_node::functions::f35_cache_cases"
-"free" = "slab_node::values::free"
-"read_Bytes" = "slab_node::values::read_Bytes"
-"read_Bytes_mut" = "slab_node::values::read_Bytes_mut"
 "store_cases" = "slab_node::functions::f36_store_cases"
-"write_Bytes" = "slab_node::values::write_Bytes"
 
 [c.exports]
 "slab_node::functions::f35_cache_cases" = "slab_node_functions_f35_cache_cases"

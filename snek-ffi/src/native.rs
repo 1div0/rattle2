@@ -39,6 +39,14 @@ pub fn node(library: &Library) -> Result<Files> {
 const NODE: &str = include_str!("native/node.mjs");
 pub const RUNTIME: &str = include_str!("native/native.mjs");
 
+/// What JavaScript calls to end what a handle has, as [`ours`].
+pub const FREE: &str = "free";
+
+/// What JavaScript calls one of the addon's own functions, which no function of a crate's can be called.
+pub fn ours(name: &str) -> String {
+    format!("::{name}")
+}
+
 /// What only a native package has: WebAssembly can't read memory that isn't its own.
 const LOAD: &str = "
 export interface NativeApi extends Api {
@@ -93,11 +101,22 @@ pub struct Member {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Handle {
     /// Makes one of the raw value that it would be without a handle.
+    #[serde(serialize_with = "called")]
     pub make: Option<String>,
     /// Gives that and leaves an empty handle, or copies what a borrow leads to.
+    #[serde(serialize_with = "called")]
     pub split: Option<String>,
     /// Copies bytes to the start of what a `&mut` borrow leads to.
+    #[serde(serialize_with = "called")]
     pub write: Option<String>,
+}
+
+/// The name that JavaScript calls it by, where Rattle's has none of that.
+fn called<S: serde::Serializer>(
+    name: &Option<String>,
+    to: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    name.as_deref().map(ours).serialize(to)
 }
 
 /// How a call uses what it gets.
@@ -608,7 +627,9 @@ impl<'a> Native<'a> {
             is: &it.is,
             handle: &it.handle,
             is_plain: it.ty.is_plain(),
-            is_copy: (self.api.path(&it.ty)).is_some_and(|path| self.sources.copies.contains(path)),
+            // One that lends its parts is in a handle, and no call copies what that has.
+            is_copy: !matches!(it.ty, Type::Object(_))
+                && (self.api.path(&it.ty)).is_some_and(|path| self.sources.copies.contains(path)),
         });
         let table = Table {
             names: self.types.iter().map(|it| &*it.name).collect(),

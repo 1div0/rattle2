@@ -10,7 +10,7 @@
 
 use super::functions::ends;
 use super::*;
-use crate::native::{Entry, Is, Native, ident as name_of, is_boxed, parameters};
+use crate::native::{Entry, FREE, Is, Native, ident as name_of, is_boxed, ours, parameters};
 use mir2llvm::node::Addon;
 
 /// The name of the crate with the functions of an addon.
@@ -22,9 +22,6 @@ pub fn crate_of(library: &str) -> String {
 pub fn raw_of(library: &str) -> String {
     format!("{library}_node_raw")
 }
-
-/// What JavaScript calls to end what a handle has.
-pub const FREE: &str = "free";
 
 const MODELS: &str = include_str!("node/models.rt");
 const IMPORTS: &str = include_str!("node/imports.axioms");
@@ -149,10 +146,18 @@ impl Glue<'_> {
     }
 
     /// Adds a function that JavaScript calls by this name.
-    fn add(&mut self, module: &str, name: &str, own: &str, text: &str) {
+    fn add(&mut self, module: &str, name: &str, own: &str, text: &str) -> Result<()> {
         self.writer.line(module, text);
         let path = format!("{}::{module}::{own}", crate_of(&self.writer.abi.prefix));
-        self.functions.insert(name.into(), path);
+        match self.functions.insert(name.into(), path) {
+            None => Ok(()),
+            Some(it) => Err(format!("{it} is called {name} too")),
+        }
+    }
+
+    /// Adds one of the addon's own, over a value.
+    fn add_own(&mut self, own: &str, text: &str) -> Result<()> {
+        self.add("values", &ours(own), own, text)
     }
 
     /// The lines that take each part of an array, from this place on.
@@ -445,7 +450,7 @@ impl Glue<'_> {
             let text = format!(
                 "pub fn {name}<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {{\n{body}}}\n"
             );
-            self.add("values", &name, &name, &text);
+            self.add_own(&name, &text)?;
         }
         Ok(())
     }
@@ -510,7 +515,7 @@ impl Glue<'_> {
         let text = format!(
             "pub fn {name}<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {{\n{split}}}\n"
         );
-        self.add("values", &name, &name, &text);
+        self.add_own(&name, &text)?;
         if m == Mutability::Mut {
             let name = format!("write_{base}");
             let text = format!(
@@ -519,7 +524,7 @@ impl Glue<'_> {
                  if fits {{\n        to[..from.len()].copy_from_slice(from);\n    }}\n    own.end();\n    \
                  if fits {{ give_unit(env, ()) }} else {{ Err(unfit(env, \"the bytes\", \"list that fits\")) }}\n}}\n"
             );
-            self.add("values", &name, &name, &text);
+            self.add_own(&name, &text)?;
         }
         Ok(())
     }
@@ -589,6 +594,25 @@ impl Glue<'_> {
         let at = |arg: Arg| format!("\"{called}() argument '{}'\"", place(arg).2);
         let mut lines = String::new();
         let mut passes: Vec<Option<Pass>> = args.iter().map(|_| None).collect();
+        let slices: Vec<(Arg, &str)> = (args.iter())
+            .filter_map(|(arg, ty)| match ty {
+                Type::Ref(_, it) => match **it {
+                    Type::Slice(i) if self.native.api.objects[i].form == Form::String => {
+                        Some((*arg, "text"))
+                    }
+                    Type::Slice(_) => Some((*arg, "bytes")),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        // What the next lines take for good is gone if a later argument is refused, so look at the text and the bytes before too.
+        let takes = |ty: &Type| !matches!(ty, Type::Ref(..) | Type::Object(_)) && !ty.is_plain();
+        if args.iter().any(|(_, ty)| takes(ty)) {
+            for (arg, how) in &slices {
+                let _ = writeln!(lines, "    {how}(env, {}, {})?;", place(*arg).1, at(*arg));
+            }
+        }
         // What may run code of JavaScript's comes first, while nothing is in use and no bytes are borrowed.
         for (pass, (arg, ty)) in passes.iter_mut().zip(&args) {
             let (it, word) = match ty {
@@ -606,15 +630,9 @@ impl Glue<'_> {
             );
             *pass = Some(Pass::plain(format!("{word}{name}")));
         }
-        for (pass, (arg, ty)) in passes.iter_mut().zip(&args) {
-            if let Type::Ref(_, it) = ty
-                && let Type::Slice(i) = **it
-            {
+        for (pass, (arg, _)) in passes.iter_mut().zip(&args) {
+            if let Some((_, how)) = slices.iter().find(|it| it.0 == *arg) {
                 let (name, o, _) = place(*arg);
-                let how = match self.native.api.objects[i].form {
-                    Form::String => "text",
-                    _ => "bytes",
-                };
                 let _ = writeln!(lines, "    let {name} = {how}(env, {o}, {})?;", at(*arg));
                 *pass = Some(Pass::plain(name));
             }
@@ -685,8 +703,7 @@ impl Glue<'_> {
             "/// `{called}`.\npub fn {own}<'s>(env: &mut Env<'s>{params}) -> Result<&'s Js, Raised> {{\n{lines}}}\n"
         );
         let module = self.writer.module(owner);
-        self.add(&module, called, &own, &text);
-        Ok(())
+        self.add(&module, called, &own, &text)
     }
 
     fn finish(mut self) -> Result<Files> {
@@ -699,7 +716,7 @@ impl Glue<'_> {
              Err(why) => Err(refused(env, \"the handle\", why)),\n    }}\n}}\n",
             self.frees
         );
-        self.add("values", FREE, FREE, &free);
+        self.add_own(FREE, &free)?;
         let crates = self.native.api.crates.join(", ");
         let raw_text = format!(
             "{HEAD}

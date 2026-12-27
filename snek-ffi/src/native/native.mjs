@@ -72,7 +72,7 @@ export function bindNative(native, { functions, types, bindings }) {
 	function free(of, raw) {
 		if (!owns[of]) return;
 		if (types[of].handle) {
-			native.free(raw);
+			native["::free"](raw);
 			return;
 		}
 		const { parts, members } = open(of, raw);
@@ -194,7 +194,7 @@ export function bindNative(native, { functions, types, bindings }) {
 
 	function duplicate(token) {
 		const { of, raw, keep } = get(token);
-		if (!types[of].is_copy) throw new TypeError("type is not Copy");
+		if (!types[of].is_copy) throw new TypeError("type is not Copy, or lends its parts");
 		return wrap(of, raw, keep);
 	}
 

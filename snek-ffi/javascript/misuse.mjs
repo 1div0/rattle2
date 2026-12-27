@@ -141,10 +141,10 @@ function native(raw) {
 	// Not also an object with a handle as its prototype: V8 crashes as it makes one of any external. The API gives nobody an external.
 	for (const it of [undefined, null, 1, 1n, "x", {}, [], () => {}, Symbol(), new Proxy({}, {})]) {
 		refuses(() => raw["Cache::used"](it), TypeError, "");
-		refuses(() => raw.free(it), TypeError, "");
+		refuses(() => raw["::free"](it), TypeError, "");
 	}
-	raw.free(cache);
-	raw.free(cache);
+	raw["::free"](cache);
+	raw["::free"](cache);
 	refuses(() => raw["Cache::used"](cache), TypeError, "moved handle");
 	const store = raw["StreamSlab::new"](16, 2);
 	refuses(() => raw["Cache::used"](store), TypeError, "");
@@ -163,9 +163,9 @@ function native(raw) {
 	for (const name of ["length", "byteLength", "byteOffset"]) Object.defineProperty(lies, name, { value: 1000 });
 	Object.defineProperty(lies, "buffer", { value: new ArrayBuffer(1) });
 	const lent = raw["StreamSlab::get"](store, append(lies));
-	ok(hex(raw.read_Bytes(lent)) === "0102", "bytes that lie");
-	raw.free(store);
-	refuses(() => raw.read_Bytes(lent), TypeError, "");
+	ok(hex(raw["::read_Bytes"](lent)) === "0102", "bytes that lie");
+	raw["::free"](store);
+	refuses(() => raw["::read_Bytes"](lent), TypeError, "");
 }
 
 // A borrow keeps what lent it, and what nothing has is dropped.
@@ -210,7 +210,7 @@ function garbage(raw, { functions, types }) {
 		return Object.defineProperty(made, "0", { get: () => raw["StreamSlab::new"](8, 1) });
 	};
 	const calls = functions.filter((it) => !it.export.endsWith("_cases"));
-	const others = Object.keys(raw).filter((it) => it === "free" || it.includes("_") && !it.includes("::") && !it.endsWith("_cases"));
+	const others = Object.keys(raw).filter((it) => it.startsWith("::"));
 	const seen = { refused: 0, went: 0 };
 	for (let i = 0; i < 40000; i++) {
 		const fn = one(calls);

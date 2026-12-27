@@ -73,7 +73,7 @@ async function threads(raw, elsewhere) {
 		() => api.slab.Cache.new(64, 4, 1n),
 		() => cache[Symbol.dispose](),
 		() => raw["Cache::used"](own),
-		() => raw.free(own),
+		() => raw["::free"](own),
 	];
 	for (const use of uses) {
 		try {
