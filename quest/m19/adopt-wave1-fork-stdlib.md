@@ -30,7 +30,7 @@ Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) f
 
 ## Related
 
-- [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - removes the 0.2 s SHA-256 hashing overhead on `snek_runner`
+- [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - checks the compiler with parallel SHA-256 readers in `snek_runner`
 
 ## Hosts
 

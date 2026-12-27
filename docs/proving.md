@@ -23,7 +23,7 @@ just bench --compare-rs            # count all of them beside the same programs 
 just rs-bench                      # count each port's Rust through LLVM, beside what it was ported from
 just rs-bench moq_wire --base main # beside another commit's port, and --wall takes CPU time
 just rs-inspect slab --bench 160   # where that Rust spends its instructions, by the line of Rattle
-just status                        # what is proven, tested, only tried or stale, without running anything
+just status                        # report crate status after toolchain setup, which may prove the runner
 just explain moq_wire              # why each step ran the last time, and which input had changed
 just prune --dry-run               # say what is old in the cache of proofs, or delete it without --dry-run
 just migrate path/to/rust path/to/new --off feature=lab --dep path/to/lib # each --dep is a crate of native Rattle that it uses
@@ -61,7 +61,7 @@ What is left are the sources that a run reads, and its notes for `just status`. 
 | `snek prove --check` after an edit of `thiserror`, whose proof takes 0.9 s of it | 7.2 s | 2.1 s |
 | `snek fetch` with nothing to get | 0.45 s | 0.08 s |
 
-**`just status` believes the times of a file.** It runs nothing, so it doesn't read again what a run wrote or read whole, if the file's device, inode, size, `mtime`, `ctime` and mode are as they were then. `~/.cache/snek/seen` has those of the objects in the cache, and `.tmp/snek/seen` those of the compiler and of a checkout's files. `just fetch` does the same with the MIR in `~/.cache/snek/mir`, whose bytes each use of it still checks.
+**`snek status` checks file stamps.** After [runner setup](../rattle/snek_runner/README.md), it runs no proof steps. It can reuse a previous hash if the file's device, inode, size, `mtime`, `ctime` and mode are as they were then. `~/.cache/snek/seen` has those of the objects in the cache, and `.tmp/snek/seen` those of the compiler and of a checkout's files. `just fetch` does the same with the MIR in `~/.cache/snek/mir`, whose bytes each use of it still checks.
 
 - **Ruled out, and tested**: any write to a file, a chmod, or another file in its place has it read again, also if its size and `mtime` stay the same.
 - **Trusted, by `status` alone**: that a file whose times didn't change has the bytes that it had. A disk that loses a bit shows only when a run reads that file, or in `rattle/snek.sh cache verify`, which reads all that the cache has. No proof goes by times: `just prove` and all that writes MIR check the hash.

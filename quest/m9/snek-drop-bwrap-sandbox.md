@@ -9,7 +9,7 @@ Non-goals: removing `bwrap` from [`rattle/sandbox.sh`](/rattle/sandbox.sh) for u
 ## Plan
 
 Decided 2026-12-26 (maintainer, `/quest-plan`):
-- ✅ Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` everywhere in favor of staged per-step read-only temp directories + cleared environment (`env_clear()`), retiring the former `bwrap` synthetic-`/proc` workaround while preserving `bwrap` inside `rattle/sandbox.sh` for untrusted third-party programs and `--build` FHS builds (rejected: keeping Linux `bwrap` in `snek` with synthetic `/proc`; adding macOS `sandbox-exec` Seatbelt profiles).
+- ✅ Drop `bwrap` sandboxing and Nix `rattle-root` from `snek` everywhere in favor of staged per-step read-only temp directories + cleared environment (`env_clear()`), retiring the `bwrap` synthetic-`/proc` workaround (`m9/snek-container-proc.md`) while preserving `bwrap` inside `rattle/sandbox.sh` for untrusted third-party programs and `--build` FHS builds (rejected: keeping Linux `bwrap` in `snek` with synthetic `/proc`; adding macOS `sandbox-exec` Seatbelt profiles).
 
 Implementation steps:
 
@@ -53,7 +53,7 @@ Implementation steps:
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md) - builds on this bwrap-free runner for zero-Nix ARM64 Linux proving
 - [Enable native `aarch64-darwin` proving on macOS via `mir2llvm`](/quest/m19/macos-arm64-proving.md) - reuses this pure-Rust staged-tempdir runner on macOS without `sandbox-exec`, Nix, or GNU `bash`
 - [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - unblocks `moq-dev/kodecs#679` and `moq-dev/moq#14480`
-- [Let the native runner decide by default](/quest/m12/snek-native-rattle.md) - [PR #470](https://github.com/kixel-ai/rattle2/pull/470) shares `snek_runner`'s `Sealed` digest
+- [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - shares `snek_runner`'s `Sealed` digest
 
 ## Hosts
 
