@@ -41,6 +41,22 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
                 cmd.env(name, value);
             }
         }
+        // mbx may expose its C compiler as a relative path. The step's
+        // current directory is private, so resolve tool paths before clearing
+        // the environment rather than leaking that private directory to Cargo.
+        for name in ["CC", "HOST_CC", "AR", "HOST_AR", "RANLIB", "HOST_RANLIB"] {
+            if let Some(value) = std::env::var_os(name) {
+                let path = PathBuf::from(&value);
+                cmd.env(
+                    name,
+                    if path.is_relative() {
+                        std::env::current_dir()?.join(path)
+                    } else {
+                        path
+                    },
+                );
+            }
+        }
     }
     let output = process::output(&mut cmd)?;
     let mut messages = String::new();
