@@ -235,8 +235,7 @@ impl Externals {
     }
 }
 
-/// Finds all crates of other repositories that the root's `[external]` brings, and gets their commits into `snek`'s cache if
-/// this host lacks them. Without an `[external]`, it does nothing.
+/// Fetch the external crates that local libraries and programs use, including transitive dependencies.
 pub fn resolve(
     manifest: Manifest,
     cache: &Path,
@@ -246,7 +245,15 @@ pub fn resolve(
     if manifest.is_resolved() {
         return Ok((manifest, all));
     }
-    let mut wanted: Vec<_> = manifest.root().external.clone().into_iter().collect();
+    // The runner bootstrap also has our root manifest, but none of the crates that use klaw.
+    let mut wanted = Vec::new();
+    for (_, entry) in manifest.entries() {
+        for dep in entry.deps.iter().chain(&entry.program_deps) {
+            if let Some(pin) = manifest.outside(dep) {
+                wanted.push((name_of(dep).to_owned(), pin.from.clone()));
+            }
+        }
+    }
     while let Some((name, from)) = wanted.pop() {
         from.check(&name)?;
         if let Some(before) = found.get(&name) {
@@ -266,6 +273,12 @@ pub fn resolve(
         let tree = all.trees.get(&from.rev).context("it was just opened")?;
         let failed = || format!("can't read [external.{name}] of {}", from.git);
         let (it, deps) = outside(tree, &from).with_context(failed)?;
+        // Check transitive pins against the root too, even when the local crates
+        // only use them indirectly. The root can also provide a shared record.
+        wanted.extend(it.deps.iter().filter_map(|dep| {
+            let pin = manifest.root().external.get(dep)?;
+            Some((dep.clone(), pin.clone()))
+        }));
         wanted.extend(deps);
         let place = tree.folder.join(&from.path);
         all.crates.insert(outside_folder(&name), (place, from));

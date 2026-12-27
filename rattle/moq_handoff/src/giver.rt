@@ -8,7 +8,7 @@ use kio::clock::Instant;
 pub const TOOK: u8 = 84;
 
 /// Where the relay that replaces this one is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Successor {
     Nobody,
     /// It asked for the sockets, was sent copies of `sent` of them, and is given up at `until`.
@@ -34,7 +34,7 @@ pub enum Act {
 }
 
 /// A relay's listening sockets, and who else has them.
-#[derive(Clone, Drop)]
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
 pub struct Giver<S> {
     sockets: Vec<S>,
     successor: Successor,
