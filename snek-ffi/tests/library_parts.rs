@@ -104,14 +104,14 @@ fn subset_exports_ignore_unused_parts() {
 name = "subset"
 [[crates]]
 crate = "kept"
-exports = ["kept::cases::sum"]
+exports = ["kept::cases::impl-Page::new", "kept::cases::impl-Page::push"]
 [[crates]]
 crate = "slab"
 exports = ["slab::cache::impl-Cache::new"]
 "#,
     );
     let library = read(&folder, Caller::C).expect("a subsetted library");
-    assert!(library.sources.parts.contains_key("kept::cases::Reader"));
+    assert!(library.sources.parts.is_empty());
 }
 
 #[test]
@@ -175,4 +175,22 @@ fn single_crate_unknown_parts_still_refuses() {
         panic!("unknown parts were accepted")
     };
     assert!(error.contains("kept::cases::Missing"), "{error}");
+}
+
+#[test]
+fn unlisted_dependency_metadata_is_loaded_or_named() {
+    let fixture = Fixture::new();
+    fixture.crate_from("slab", "slab", "");
+    let folder = fixture.library(
+        r#"
+name = "dependency"
+[[crates]]
+crate = "slab"
+exports = [
+  "slab_store::store::impl-StreamSlab::new",
+  "slab_store::store::impl-StreamSlab::slice",
+]
+"#,
+    );
+    read(&folder, Caller::C).expect("unlisted dependency metadata");
 }

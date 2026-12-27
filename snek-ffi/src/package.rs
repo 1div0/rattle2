@@ -165,13 +165,12 @@ fn library_ffi(
         if object.lifetimes == 0 || matches!(&object.form, Form::Struct(_) | Form::Enum(_)) {
             continue;
         }
-        let path = object.path.join("::");
-        if !sources.types.values().any(|it| it == &path) {
+        let Some(path) = sources.types.get(&object.path) else {
             continue;
-        }
+        };
         let crate_name = path.split("::").next().unwrap_or_default();
         if !listed.contains(crate_name) {
-            unlisted.insert(crate_name.to_string(), path);
+            unlisted.insert(crate_name.to_string(), path.clone());
         }
     }
     for (crate_name, type_path) in unlisted {
@@ -183,6 +182,12 @@ fn library_ffi(
         let metadata = crate_folder.join("snek.toml");
         let ffi = manifest(crate_folder)?;
         merge_parts(&mut all, &mut owners, &crate_name, &metadata, ffi.parts)?;
+        if !all.contains_key(&type_path) {
+            return Err(format!(
+                "borrowed private-field type `{type_path}` belongs to unlisted crate `{crate_name}`, but its `{}` has no matching `ffi.parts` declaration",
+                metadata.display()
+            ));
+        }
     }
 
     // A library may intentionally export only part of a crate. Keep declarations for exported
