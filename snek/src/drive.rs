@@ -1,10 +1,9 @@
 //! Runs a plan: starts what the session says, each step on a thread that waits for its sandbox.
 
-use crate::image;
 use crate::repo::{Repo, place};
-use crate::sandbox::{Done, Sandbox};
+use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust, copy};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use snek::Digest;
 use snek::plan::{Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
@@ -203,22 +202,7 @@ fn try_execute(
         Some(path) => unpacked(path, store)?,
         None => None,
     };
-    let done = match step.kind {
-        Kind::Image => {
-            let ([script], [output]) = (&step.command[..], &step.outputs[..]) else {
-                bail!("it takes one script and makes one image");
-            };
-            let (image, text) =
-                image::link(&step.crate_name, script, &resolved.inputs, repo, store)?;
-            Done {
-                status: 0,
-                outputs: [(output.clone(), image)].into(),
-                text,
-                kept: None,
-            }
-        }
-        _ => sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?,
-    };
+    let done = sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?;
     if let (Some(path), Some(kept)) = (kept_at, done.kept) {
         pack(&path, &mut kept.reopen()?)?;
     }

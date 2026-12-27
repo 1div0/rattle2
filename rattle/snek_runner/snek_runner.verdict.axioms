@@ -1,7 +1,7 @@
 this verdict is conditional: the program's MIR keeps `main`'s contract if these axioms hold
 
 axiom snek_runner::foreign::spawn, of the symbol `snek_runner_spawn`
-    // Why: it only reads the words, within their length, frees its copy of their addresses, and keeps no state. `posix_spawnp` returns an errno instead of ending this process. `process_test.c` tries it.
+    // Why: it only reads the words, within their length, frees its copy of their addresses, and keeps no state. For `__step`, words after the marker are copied to a memfd and become stdin while argv ends at the marker. `posix_spawnp` returns an errno instead of ending this process. `process_test.c` tries both branches.
     // Its type is `fn(core::slice::RefSlice<'0, u8>, i32, i32, i32) -> i32`.
     #[link_name = "snek_runner_spawn"]
     pub safe fn spawn(words: &[u8], output: i32, errors: i32, cores: i32) -> i32;

@@ -1,10 +1,10 @@
 -- The steps around a program's foreign code. Each function adds to a step what one in `src/foreign.rt` does.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
 from Rattle.snek_builds.types use
-    foreign-A_SCRIPT as A_SCRIPT, foreign-AXIOMS as AXIOMS, foreign-BASH as BASH, foreign-COMPARE as COMPARE, foreign-DOT_AXIOMS as DOT_AXIOMS,
+    foreign-AXIOMS as AXIOMS, foreign-DOT_AXIOMS as DOT_AXIOMS,
     foreign-DOT_O as DOT_O, foreign-DOT_RS as DOT_RS, foreign-Foreign as Foreign, foreign-IMPORTS as IMPORTS, foreign-Joining as Joining,
-    foreign-LIST_IMPORTS as LIST_IMPORTS, foreign-OBJECT as OBJECT, foreign-PIPEFAIL as PIPEFAIL, foreign-SHIMS as SHIMS,
-    foreign-STRICT as STRICT, foreign-Written as Written, words-IMAGE as IMAGE
+    foreign-LIST_IMPORTS as LIST_IMPORTS, foreign-OBJECT as OBJECT, foreign-SHIMS as SHIMS,
+    foreign-Written as Written, words-IMAGE as IMAGE
 from Rattle.snek_ledger.specs.Commands use Text
 from Rattle.snek_ledger.types use
     File, command-AN_AXIOM as AN_AXIOM, command-AN_CRATE_NAME as AN_CRATE_NAME, command-AN_FOREIGN_STACK as AN_FOREIGN_STACK,
@@ -113,7 +113,7 @@ read_if path (Some digest) it = read path (File digest) it
 abbrev pub axioms : Crate → Foreign → ℕ → Text → Draft
 axioms one foreign joined list =
     let committed = committed_of one foreign in
-    let a = say AXIOMS (say COMPARE (say A_SCRIPT (say PIPEFAIL (say STRICT (say BASH nothing))))) in
+    let a = say AXIOMS nothing in
     read list (ledger.Step joined) (read_if committed foreign.list (say list (say committed a)))
 
 -- The names of those that may declare foreign functions.

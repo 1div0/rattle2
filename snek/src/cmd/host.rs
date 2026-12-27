@@ -14,15 +14,11 @@ pub(crate) fn list(program: Option<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub(crate) fn toolchain(root: bool) -> Result<ExitCode> {
-    if root {
-        println!("{}", toolchain::root(&caches()?)?);
-    } else {
-        let manifest = Repo::find()?.manifest()?;
-        let pins = Repo::pins(manifest.root(), &caches()?)?;
-        toolchain::fetch(&pins)?;
-        runner::install(&pins)?;
-    }
+pub(crate) fn toolchain() -> Result<ExitCode> {
+    let manifest = Repo::find()?.manifest()?;
+    let pins = Repo::pins(manifest.root(), &caches()?)?;
+    toolchain::fetch(&pins)?;
+    runner::install(&pins)?;
     Ok(ExitCode::SUCCESS)
 }
 
