@@ -60,9 +60,14 @@ mod _ {T : Type 0} where
   abbrev pub IsSettled : Names → Inner T → Track T → Piece → Log → Type 0
   IsSettled of inner track piece seen = IsLaned of track (place_of inner.at) × (inner.link.name ≡ of.link) × (piece.name ≡ of.block) × Filled of seen
 
-  abbrev pub Settles : Names → Spot T → Result (Inner T × Track T × Piece × Log) (Spot T) → Type 0
+  -- What a value starts with that moved into an empty node.
+  abbrev pub Starts : Names → (at : Pointer) → (Inner T × Stays T × Piece × Log) → Type 0
+  Starts of at (inner, lent, piece, seen) =
+      (place_of inner.at ≡ at) × (lent.at ≡ at) × (inner.link.name ≡ of.link) × (piece.name ≡ of.block) × Filled of seen
+
+  abbrev pub Settles : {More : Type 0} → Names → Spot T → Result ((Inner T × Stays T × Piece × Log) × More) (Spot T) → Type 0
   Settles _ spot (Err again) = again ≡ spot
-  Settles of spot (Ok (inner, track, piece, seen)) = IsSettled of inner track piece seen × (place_of inner.at ≡ spot.at)
+  Settles of spot (Ok (it, _)) = Starts of spot.at it
 
   abbrev pub Reuses : Spot T → Result (Settled T) (Spot T) → Type 0
   Reuses spot (Err again) = again ≡ spot

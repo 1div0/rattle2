@@ -10,6 +10,7 @@ use crate::life::{Ended, Idle, Piece};
 use std::boxed::Box;
 use std::cell::UnsafeCell;
 use std::marker::{Owns, PhantomData};
+use std::mem::forget_linear;
 use std::ptr::NonNull;
 use std::slot::{Slot, empty_array};
 
@@ -72,6 +73,13 @@ impl<A, B> Clone for Shelf<A, B> {
 }
 
 impl<X> Spot<X> {
+    /// Nobody uses the place any more, nor frees its block.
+    #[inline]
+    #[total]
+    pub fn lose(self) {
+        unsafe { forget_linear(self) }
+    }
+
     #[inline]
     #[total]
     pub fn as_mut(&mut self) -> &mut X
@@ -79,6 +87,17 @@ impl<X> Spot<X> {
         ensures then { self.new ≡ record self.old { value = result.new } }
     {
         unsafe { &mut *self.0 }
+    }
+
+    /// Nobody gets the place back.
+    #[inline]
+    #[total]
+    fn leak(self) -> &'static X
+        where X: 'static
+        ensures { result.now ≡ self.value }
+    {
+        let Spot(place) = self;
+        unsafe { &*place }
     }
 }
 
@@ -139,6 +158,18 @@ impl<A, B> Shelf<A, B> {
         let block = self.0.as_ptr() as *mut Both<A, B>;
         (Spot(unsafe { &raw mut (*block).head }), Hull(block))
     }
+}
+
+/// A block that nobody frees any more. Its first part is lent for as long as the process lasts.
+#[inline]
+#[total]
+pub(crate) fn rooted<A: 'static, B>(both: Box<Both<A, B>>) -> (&'static A, Spot<B>)
+    ensures head { result.0.now ≡ both.head }
+    ensures room { result.1.value ≡ both.room }
+{
+    let (hull, head, room) = Hull::open(both);
+    unsafe { forget_linear(hull) };
+    (head.leak(), room)
 }
 
 impl<A, B> Hull<A, B> {

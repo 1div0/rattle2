@@ -130,7 +130,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           (spot_definition (concrete_of (types.block-Spot-name X)) X)
   spot_means defines X = with_a_parameter types.block-Spot-head.id spot_definition X defines
 
-  kept_means : Defines types.kept-Kept-head.id
+  pub kept_means : Defines types.kept-Kept-head.id
         (λ a. kept_definition (fixed_in a).self (parameter_in types.kept-Kept-head a 0))
       → (T : Name)
       → Means types.kept-Kept-head.id (arguments_of (types.kept-Kept-name T))

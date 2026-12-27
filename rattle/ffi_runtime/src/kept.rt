@@ -10,7 +10,7 @@ use crate::life::{Ended, Idle, Piece};
 use std::marker::Owns;
 
 /// It is linear: only `end` takes it apart, once its lifetime is over.
-pub struct Kept<T>(*mut T);
+pub struct Kept<T>(pub(crate) *mut T);
 
 unsafe impl<T> Owns for Kept<T> {
     ghost Value = { specs.kept.Stays T };

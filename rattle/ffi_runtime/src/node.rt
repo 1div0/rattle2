@@ -3,8 +3,9 @@
 
 ghost { from Rattle.ffi_runtime.specs.Nodes use Happened, Held, IsLocked, Names, Took, Whose, names, names_in };
 
+use crate::block::{Both, Spot, rooted};
 use crate::gate::{Gate, Hold, Status, Take, Turn};
-use crate::lend::Lend;
+use crate::lend::{Lend, Use};
 use crate::life::{Idle, Piece};
 use ffi_parked::{Parked, Two};
 use history::Seen;
@@ -12,7 +13,7 @@ use std::cell::HasKey;
 use std::marker::Model;
 use std::algebra::Half;
 use std::boxed::Box;
-use std::slot::{Slot, from_array};
+use std::slot::{Slot, empty_array, from_array};
 use std::sync::{KeyedMutex, Mutex};
 
 /// The slots are empty only while the thread that has the lock takes a step. Nothing is parked here once no use goes on, so whatever
@@ -50,12 +51,24 @@ pub(crate) fn full<T>(value: T) -> Slot<T>
     slot
 }
 
+#[inline]
+#[total]
+pub(crate) fn vacant<T>() -> Slot<T>
+    ensures { result ≡ None }
+{
+    let [slot] = empty_array();
+    slot
+}
+
+/// A place beside a node, for the use that stands for a lane's.
+pub(crate) type Stand = Spot<Slot<Use>>;
+
 /// A node that lends nothing, and what the object needs that takes it. The gate tells what the link's other half counts.
-#[derive(Drop)]
 pub(crate) struct Free {
     pub(crate) node: &'static Node,
     pub(crate) link: Half,
-    ghost fits: { link.name ≡ node.now.link },
+    pub(crate) stand: Stand,
+    ghost fits: { (link.name ≡ node.now.link) × (stand.value ≡ None) },
 }
 
 /// The nodes that lent a value before. A node's memory stays a node's, since borrows of that value may still name it.
@@ -122,10 +135,12 @@ impl Node {
     /// It lasts as long as the process.
     #[inline]
     #[total]
-    pub(crate) fn new(gate: Gate) -> &'static Node
-        ensures { result.now ≡ names gate }
+    pub(crate) fn new(gate: Gate) -> (&'static Node, Stand)
+        ensures node { result.0.now ≡ names gate }
+        ensures stand { result.1.value ≡ None }
     {
-        Box::leak(Box::new(Node { locked: KeyedMutex::new(Locked { gate: full(gate), parked: full(None) }) }))
+        let head = Node { locked: KeyedMutex::new(Locked { gate: full(gate), parked: full(None) }) };
+        rooted(Box::new(Both { head, room: vacant() }))
     }
 
     /// Takes one step, or more that others see as one.

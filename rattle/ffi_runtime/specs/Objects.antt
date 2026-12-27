@@ -54,10 +54,10 @@ mod _ (T : Type 0) where
   Content = object-Content T Spot Stays Stays ℕ ℕ Loans
 
   abbrev pub Track : Type 0
-  Track = object-Track T Addresses Lanes
+  Track = object-Track T Addresses Lanes Piece Names
 
   abbrev pub Object : Type 0
-  Object = object-Object T Spot Stays Stays Addresses Lanes ℕ ℕ Loans Names
+  Object = object-Object T Spot Stays Stays Addresses Lanes ℕ ℕ Piece Loans Names
 
   abbrev pub Shared : Type 0
   Shared = object-Shared T Stays Piece Names

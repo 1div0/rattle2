@@ -270,6 +270,33 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 mono itself (
                   to_clause λ π e. record { now = refl; then = ap (spot_of (x.X.decode π)) e })))
 
+  pub block-impl-Spot-X-leak-by_hand : goals.block-impl-Spot-X-leak
+  block-impl-Spot-X-leak-by_hand G B x uses met _ =
+      let all = goals.block-impl-Spot-X-leak-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      implementing src.block-impl-Spot-X-leak [ concrete_of x.X.name ]
+        (goal_contract private_contracts.block-impl-Spot-X-leak-contract none B x) K refl refl
+        λ (a, _) τ t lasts _. do
+          let instance builtins = G.runtime.builtins
+          let X = x.X.name
+          let m = left_of a.models
+          have [ "pre" ] [ "spot" ] (
+              first _ ⨾ first _
+              ⨾ owned_out (spot_means (has contracts.block-Spot-ownership refl) X) (concrete_of (types.block-Spot-name X)) m _)
+          z ← obtain "spot" itself
+          let p = z.0
+          have [ "spot" ] [ "_", "place" ] itself
+          is_place ← learn [ "place" ] (for_each λ w. first _ ⨾ points_place _ whole _ w)
+          rewriting 0 refl (sym z.1)
+          past_copies refl
+          assigning refl
+          update [ "place" ] [ "shared", "_" ] (lend_shared emp (right_of m) p [] X)
+          addressing refl is_place
+          returning refl
+          leaving [ "shared" ] refl (
+              choosing _ (right_of m) (ref_in [] X (right_of m) (ptr p) ⨾ with_clause λ _. refl))
+
   pub block-impl-Spot-T-as_slot-by_hand : goals.block-impl-Spot-T-as_slot
   block-impl-Spot-T-as_slot-by_hand G B x uses _ _ =
       let all = goals.block-impl-Spot-T-as_slot-uses in

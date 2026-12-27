@@ -1,7 +1,7 @@
 -- `lane.rt`, by hand. `Lanes` has the laws that its steps rest on.
 from RattleGenerated.Prelude use ThisTarget
 mod Lane {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌
 from Rattle.core.specs.Cells.Counting {𝓁} use fnumbered, halved_times
 use Rattle.core.contracts {𝓁} as core
 use Rattle.core.mir as core_mir
@@ -14,7 +14,7 @@ from Rattle.core.specs.Lemmas.Steps.Unlimited {𝓁} use implementing_plain
 from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use
     Means, as_tuple, known_start, known_struct, look_at, owned_in, owned_out, starred_fact, the_row, tuple_in, tuple_parts,
     with_a_parameter, without_parameters, without_starred
-from Rattle.core.specs.Lemmas.Threads.AtomicSharing {𝓁} use look_marked, marking
+from Rattle.core.specs.Lemmas.Threads.AtomicSharing {𝓁} use look_marked, marking, struct_value
 from Rattle.core.specs.Lemmas.Threads.AtomicTypes {𝓁} use a_u32, value_of_content
 from Rattle.core.specs.Lemmas.Threads.Counting {𝓁} use counted
 from Rattle.core.specs.Lemmas.Threads.LatestCalls {𝓁} use Found, exchanging, glancing, updating
@@ -23,37 +23,41 @@ from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among, ghost_of, 
 from Rattle.core.specs.Threads.Atomic use Access, Comparison, adds, loads, owned_under
 from Rattle.core.specs.Threads.AtomicWord use Kind, MarksAnAtomic, IsJustA, is_unsigned, only_field, only_updates
 use Rattle.core.types {𝓁} as core_types
+use Rattle.core.specs.slot_type
 use Rattle.ffi_runtime.contracts {𝓁} as contracts
 use Rattle.ffi_runtime.crate.goals {𝓁} as goals
-from Rattle.ffi_runtime.crate.proofs.Kept {𝓁} use lent_means
+from Rattle.ffi_runtime.crate.proofs.Kept {𝓁} use is_grounded, kept_means, lent_means, spot_means
 from Rattle.ffi_runtime.crate.proofs.Lanes {𝓁} use
-    begins, begins_to_stand, ends, ends_standing, gets_if, opens, rides, same_count, shuts, stood
+    begins, claims, ends, gets_if, opens, puts, rides, same_count, shuts, stood
 use Rattle.ffi_runtime.crate.proofs.Life {𝓁} as Life
 use Rattle.ffi_runtime.crate.src
 use Rattle.ffi_runtime.mir
-from Rattle.ffi_runtime.specs.Kept use Place, holding
+from Rattle.ffi_runtime.specs.Kept use Place, Stays, holding
+from Rattle.ffi_runtime.specs.Block use spot_definition, spot_of
 from Rattle.ffi_runtime.specs.Lane use
-    IsAddress, IsOpen, Lending, Shuts, address_definition, count_kind, in_lane, lane_definition, lane_holds, lends_all, life_in, nested, nobody,
-    standing_definition, stands, uses_stand
+    IsAddress, IsOpen, Lending, Rests, Shuts, Stood, address_definition, at_in, closed, count_kind, in_lane, is_empty, is_kept, is_lent,
+    lane_definition, lane_holds, lane_of, lends_all, life_in, nobody, out, own_life, piece_in, stand_in, uses_stand
 from Rattle.ffi_runtime.specs.Life use
-    a_piece, as_now, atom_in, counter_in, going_on, in_part, is_going_on, lasting, name_in, now_in, piece_definition,
+    a_piece, as_now, atom_in, counter_in, going_on, idle_definition, in_part, is_going_on, lasting, name_in, now_in, piece_definition,
     vacant_definition
 use Rattle.ffi_runtime.types {𝓁} as types
 from Rattle.std.specs.Lemmas.Threadless {𝓁} use in_std
+from Rattle.history.contracts {𝓁} use Ledger-read-Hidden
+from Rattle.std.contracts {𝓁} use sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
 from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
 from RattleAssertions.Shares use Share, whole
 from RattleContracts.Copy {𝓁} use start_reading
 from RattleContracts.Steps {𝓁, 𝓁} use leaving
 from RattleContracts.Steps use implementing
 from RattleStatements.Proofs.Calls {𝓁} use goal_contract
-from RattleOwnership.Marking {𝓁} use IsSync
+from RattleOwnership.Marking {𝓁} use IsSend, IsSync
 from RattleOwnership.Lifetime use Lifetime
 from RattleOwnership.Name {𝓁} use elastic
 from RattleOwnership.Formula {𝓁} use fown, ◌⋆◌
 from RattleOwnership.Formula.Binders use ftruth
 from RattleIntegers.Integer use pos
 from RattleTypes.Pin {𝓁} use never_pinned
-from RattleTypes.Builtin.Pointers {𝓁} use pointer_kept
+from RattleTypes.Builtin.Pointers {𝓁} use decoded_pointer, pointer_kept
 from RattleTypes.Builtin.Shared {𝓁} use borrow_peek, readable
 from RattleTypes.Rules.Borrows {𝓁} use fractured_included, fractured_twice
 from RattleTypes.Rules.Threadless {𝓁} use in_both
@@ -70,8 +74,17 @@ from RattleLanguage.Syntax use IntTy, Ty, u32
 from RattleLanguage.Types use Concrete, Declarations, instance_of, to_args
 from RattleLanguage.Value use Pointer, Value, aggregate, int, ptr, to_values
 from RattleOwnership.Builtin {𝓁} use Scalar
-from RattleOwnership.Formula {𝓁} use Formula, fpoints, fshared, ftrue
-from RattleOwnership.Meaning {𝓁} use defining, mean, own, shared
+from RattleOwnership.Formula {𝓁} use Formula, flender, fpoints, fshared, ftrue
+from RattleOwnership.Formula.Forms {𝓁} use flent_place
+from RattleOwnership.Ends use Ends
+from RattleDescriptions.Callable {𝓁} use call_at
+from RattleDescriptions.Linking.Goals {𝓁} use own_floor
+from RattleContracts.Forms.Facts use by_fact
+from RattleOwnership.Source {𝓁} use unsigned_source
+from Rattle.core.specs.Lemmas.Tokens {𝓁} use for_ever
+from Rattle.core.specs.Lemmas.Unsafe.Memory.Slots {𝓁} use are_slots
+from Rattle.core.specs.Lemmas.Threads.PlainSharing {𝓁} use atomic_owned, scalar_is_copy, scalars_copy
+from RattleOwnership.Meaning {𝓁} use defining, mean, own, place, shared
 from RattleOwnership.Model use Model, left_of, nil, number, number_of, pair, right_of
 from RattleOwnership.Name {𝓁} use Name, concrete_of, item
 from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
@@ -83,7 +96,8 @@ from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
 from RattleOwnership.Values use HasType, a_usize, field_pointer, first_value, int_type, other_values, pointer_of, raw_pointer_type, type_size, usize_type
 from RattleSep.Derived {𝓁} use acquire
 from RattleSep.Obtaining use learn
-from RattleSep.Places.Laws {𝓁} use points_join, points_split
+from RattleSep.Places.Laws {𝓁} use points_join, points_place, points_split
+from RattleSep.Statements.Scalars use as_non_null
 from RattleSep.Places.Typing use declared_variants
 from RattleSep.Script {𝓁} use both_twice
 from RattleSep.Statements.Copies {𝓁} use past_copies
@@ -113,14 +127,11 @@ from RattleTyping.Items {𝓁} use datatype_at
 from RattleTyping.Givens {𝓁} use use_among
 from RattleGenerated.Logic.Types.Markers {𝓁} use HasHead
 from native.Bool use eqb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub lane-Standing-threads-by_hand : goals.lane-Standing-threads
-lane-Standing-threads-by_hand _ _ _ = (hlevel by_shape, λ _. hlevel by_shape, hlevel by_shape)
 
 pub lane-Address-threads-by_hand : goals.lane-Address-threads
 lane-Address-threads-by_hand _ _ _ = (hlevel by_shape, λ _. hlevel by_shape, hlevel by_shape)
@@ -136,20 +147,27 @@ mod _ {relied_on : Rules} {K : Known relied_on} ⦃D : Declarations⦄ where
   in_counted_parts : (name atom counter uses : ℕ) → Threadless K (going_on name atom counter uses)
   in_counted_parts name atom counter uses = in_counted (in_part name atom counter) counter uses λ _. hlevel by_shape
 
-  in_uses : (T : Name) (m : Model) (uses : ℕ) → IsSync K T → Threadless K (uses_stand T m uses)
-  in_uses T m uses is_sync = in_some _ _ λ _.
-      in_both _ _ (in_counted_parts _ _ _ _) (hlevel (by_shape, is_sync, in_core, in_std))
+  mod _ (sends : IsSend K types.lend-Use-name) (syncs : IsSync K types.lend-Use-name)
+      (places : IsSend K (core_types.slot-Slot-name types.lend-Use-name)) where
+    in_uses : (T : Name) (m : Model) (uses : ℕ) → IsSync K T → Threadless K (uses_stand T m uses)
+    in_uses T m uses is_sync = in_some _ _ λ _.
+        in_both _ _ (in_counted_parts _ _ _ _) (hlevel (by_shape, sends, syncs, is_sync, in_core, in_std))
 
-  in_word : (T : Name) (m : Model) (w : ℕ) → IsSync K T → Threadless K (in_lane T m w)
-  in_word T m zero _ = in_nobody m
-  in_word T m (suc n) is_sync =
-      either_way (eqb n 1) (in_nobody m) (in_both _ _ (hlevel by_shape) (in_uses T m (n / 2) is_sync))
+    in_word : (T : Name) (m : Model) (w : ℕ) → IsSync K T → Threadless K (in_lane T m w)
+    in_word T m w is_sync =
+        either_way (eqb w 0 || eqb w closed)
+          (in_both _ _ (in_nobody m) (hlevel (by_shape, places, in_core)))
+          (either_way (eqb w 2 || eqb w out) (in_nobody m)
+            (in_both _ _ (hlevel by_shape) (in_uses T m ((w - 1) / 2) is_sync)))
 
 pub lane-Lane-threads-by_hand : goals.lane-Lane-threads
 lane-Lane-threads-by_hand D K a =
     let instance declarations = D in
     let T = (parameters_in contracts.lane-Lane-head a).type 0 in
-    let word = λ (is_sync : IsSync K T) (m : Model) (w : ℕ). in_word T m w is_sync in
+    let sends : IsSend K types.lend-Use-name = hlevel (by_shape, in_core, in_std) in
+    let syncs : IsSync K types.lend-Use-name = hlevel (by_shape, in_core, in_std) in
+    let places : IsSend K (core_types.slot-Slot-name types.lend-Use-name) = hlevel (by_shape, in_core, in_std) in
+    let word = λ (is_sync : IsSync K T) (m : Model) (w : ℕ). in_word sends syncs places T m w is_sync in
     (λ is_sync. hlevel (by_shape, word is_sync),
       λ is_sync κ m p. in_some _ _ λ _. in_shared_under (lane_holds T m) κ _ (hlevel by_shape) (word is_sync m),
       λ is_sync. hlevel (by_shape, word is_sync))
@@ -290,86 +308,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   with_bytes (inl has) _ = has
   with_bytes (inr empty) has_some = absurd (has_some empty)
 
-  -- ---- What stands
-
-  pub lane-impl-Standing-new-by_hand : goals.lane-impl-Standing-new
-  lane-impl-Standing-new-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Standing-new-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      implementing src.lane-impl-Standing-new [ concrete_of x.T.name ]
-        (goal_contract contracts.lane-impl-Standing-new-contract none B x) K refl refl
-        λ (a, _) τ t lasts _. do
-          let instance builtins = G.runtime.builtins
-          let T = x.T.name
-          let i = left_of a.models
-          let m = left_of (right_of a.models)
-          let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
-              (has contracts.life-Piece-ownership refl)
-          let lent_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name T))
-          let LentSelf = concrete_of (types.kept-Lent-name T)
-          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
-          have [ "pre" ] [ "piece", "lent" ] (
-              first _ ⨾ mono (owned_out piece_is _ _ _) (first _ ⨾ owned_out lent_is LentSelf m _))
-          k ← obtain "piece" itself
-          z ← obtain "lent" itself
-          have [ "lent" ] [ "is", "lent" ] itself
-          is ← obtain "is" itself
-          have [ "lent" ] [ "lent" ] (along (λ atom. shared T (lasting atom) (right_of (right_of m)) z.0.0) (sym facts.1.0))
-          let now = now_in i
-          update [ "piece", "lent" ] [ "all" ] (
-              begins_to_stand (atom_in now) (counter_in now) (name_in i) k T (right_of (right_of m)) z.0.0)
-          α ← obtain "all" itself
-          have [ "all" ] [ "stands", "lent" ] itself
-          let standing_is = without_parameters types.lane-Standing-head (λ _. standing_definition)
-              (has contracts.lane-Standing-ownership refl)
-          let Result =
-              ((contracts.lane-impl-Standing-new-contract.at_generics S.declarations x).callable.stated a.ghost).result
-          let one = pair (number α) (pair (number (name_in i)) (pair (as_now (atom_in now) (counter_in now)) (number k)))
-          let two = pair (number α) (right_of m)
-          let both = variant 0 [ one, two ]
-          rewriting 1 refl (sym z.1)
-          past_copies refl
-          assigning refl
-          assigning refl
-          assigning refl
-          past_copies refl
-          returning refl
-          leaving [ "stands", "lent" ] refl (
-              choosing _ both (
-                mono (owned_in standing_is _ one _)
-                    (add_emp ⨾ mono (give is) itself
-                      ⨾ choosing _ (z.0, refl) itself
-                      ⨾ owned_in lent_is LentSelf two _
-                      ⨾ alone)
-                ⨾ data_in (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both _ refl
-                ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _
-                ⨾ with_clause λ _. record { stands = refl; lends = refl }))
-
-  pub lane-impl-Standing-end-by_hand : goals.lane-impl-Standing-end
-  lane-impl-Standing-end-by_hand G B x uses _ _ =
-      let all = goals.lane-impl-Standing-end-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      implementing src.lane-impl-Standing-end [] (goal_contract contracts.lane-impl-Standing-end-contract none B x) K refl refl λ g _ _ _ _. do
-        let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
-            (has contracts.life-Piece-ownership refl)
-        let standing_is = without_parameters types.lane-Standing-head (λ _. standing_definition)
-            (has contracts.lane-Standing-ownership refl)
-        let m = left_of g.0.models
-        let now = left_of (right_of (right_of m))
-        let k = number_of (right_of (right_of (right_of m)))
-        have [ "pre" ] [ "stands" ] (first _ ⨾ first _ ⨾ owned_out standing_is _ _ _)
-        update [ "stands" ] [ "piece" ] (ends_standing (number_of (left_of m)) (life_in (right_of m)) now k)
-        past_copies refl
-        assigning refl
-        assigning refl
-        past_copies refl
-        returning refl
-        leaving [ "piece" ] refl (
-            choosing _ (pair (number (life_in (right_of m))) (pair (pair (number (atom_in now)) (number (counter_in now))) nil))
-              (choosing _ k itself ⨾ owned_in piece_is _ _ _ ⨾ with_clause λ _. refl))
-
   pub lane-impl-Address-T-of-by_hand : goals.lane-impl-Address-T-of
   lane-impl-Address-T-of-by_hand G B x uses met _ =
       let all = goals.lane-impl-Address-T-of-uses in
@@ -449,500 +387,1072 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       word)
 
   uses_defining : (T : Name) (m : Model) (uses : ℕ) → mean (uses_stand T m uses) ⊢ defining (uses_stand T m uses)
-  uses_defining T m uses = for_each λ z. mono (Life.life_in (life_in m) z.atom z.counter uses) itself ⨾ choosing _ z itself
+  uses_defining T m uses = for_each λ z. mono (Life.life_in (own_life m) z.atom z.counter uses) itself ⨾ choosing _ z itself
+
+  cond_defining : (b : Bool) {P Q : Formula} → mean P ⊢ defining P → mean Q ⊢ defining Q → mean (cond b P Q) ⊢ defining (cond b P Q)
+  cond_defining true p _ = p
+  cond_defining false _ q = q
 
   word_defining : (T : Name) (m : Model) (w : ℕ) → mean (in_lane T m w) ⊢ defining (in_lane T m w)
-  word_defining T m zero = itself
-  word_defining T m (suc n) =
-      (elim (eqb n 1)
-        as (λ b.
-          let it = cond b (nobody m) (ftruth (suc n < 4294967296) ⋆ uses_stand T m (n / 2)) in
-          mean it ⊢ defining it) [
-          | true ↦ itself
-          | false ↦ mono itself (uses_defining T m (n / 2))
-        ])
+  word_defining T m w =
+      cond_defining (eqb w 0 || eqb w closed) itself (
+        cond_defining (eqb w 2 || eqb w out) itself (mono itself (uses_defining T m ((w - 1) / 2))))
 
   lane_defining : (T : Name) (m : Model) (w : ℕ)
       → mean (owned_under (lane_holds T m) w) ⊢ defining (owned_under (lane_holds T m) w)
   lane_defining T m w = mono (word_defining T m w) itself
 
-  pub lane-impl-Lane-T-new-by_hand : goals.lane-impl-Lane-T-new
-  lane-impl-Lane-T-new-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Lane-T-new-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      implementing_plain src.lane-impl-Lane-T-new [ concrete_of x.T.name ]
-        contracts.lane-impl-Lane-T-new-contract none B x K refl refl
-        λ no_limit (a, _) τ t lasts suits. do
-          let instance unlimited = no_limit
-          let instance calm = entered B t suits
-          let instance builtins = G.runtime.builtins
-          let T = x.T.name
-          let Self = concrete_of (types.lane-Lane-name T)
-          let f = core.sync-atomic-plain-impl-Atomic-u32-new-contract
-          let name = number_of (left_of a.models)
-          let life = (ghost_of a).life
-          let lent_model = left_of (right_of a.models)
-          let m = pair (number name) (pair (number life) (left_of (right_of lent_model)))
-          let vacant_is = without_parameters types.life-Vacant-head (λ _. vacant_definition)
-              (has contracts.life-Vacant-ownership refl)
-          have [ "pre" ] [ "nobody" ] (first _ ⨾ first _ ⨾ owned_out vacant_is _ _ _)
-          past_copies refl
-          v ←
-              invoking τ t
-                (the_callee G B f (record {}) (has (calls_function f) refl) (tt, tt))
-                (scalars [ counts 0 ]) [] "word" refl ⊑_static (passed_on B t _ suits) (calls_down B 1)
-                (scalar_owned G (Ty.int u32) (counts 0) ⨾ alone ⨾ without_starred (asking_only B.wanted tt))
-          made ← obtain "word" (
-              starred_fact _ _ _ λ u. IsJustA (int_type u32) word_type × (only_field (only_field u) ≡ counts 0))
-          assigning refl
-          assigning refl
-          past_copies refl
-          returning refl
-          leaving [ "nobody" ] refl (
-              choosing _ m (
-                add_emp
-                ⨾ comm _ _
-                ⨾ along (λ v. mean (owned_under (lane_holds T m) (count_kind.content v))) (sym made.1)
-                ⨾ lane_defining T m (count_kind.content (only_field (only_field v)))
-                ⨾ give (its_layout K T refl refl made.0)
-                ⨾ owned_in (its_meaning (has contracts.lane-Lane-ownership refl) T) Self m (marking Self marker_type v)
-                ⨾ with_clause λ _. refl))
+  -- What an address says of the pointer that it was made of.
+  known_at : {of : Model} {p q : Pointer}
+      → of ≡ pointer_model p → HasBlock p → pointer_from of ≡ q → q ≡ p
+  known_at {p} is has same = sym same ∙ ap pointer_from is ∙ pointer_kept p has
 
-  pub lane-impl-Lane-T-look-by_hand : goals.lane-impl-Lane-T-look
-  lane-impl-Lane-T-look-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Lane-T-look-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      let fact = fact_among G B.callees all uses in
-      let f = core.sync-atomic-plain-impl-Atomic-u32-load-contract in
-      let rows = core.sync-atomic-plain-impl-Atomic-u32-load-rows in
-      implementing_plain src.lane-impl-Lane-T-look [ concrete_of x.T.name ]
-        contracts.lane-impl-Lane-T-look-contract none B x K refl refl
-        λ no_limit (a, _) τ t lasts suits. do
-          let instance unlimited = no_limit
-          let instance calm = entered B t suits
-          let instance builtins = G.runtime.builtins
-          let T = x.T.name
-          let Self = types.lane-Lane-name T
-          let κ = a.ghost.0 0
-          let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
-          let m = left_of a.models
-          let p = pointer_of (first_value a.values)
-          let q = field_pointer (concrete_of Self) 0 0 p
-          let its_look =
-              look_marked (is_unsigned u32 refl)
-                (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
-                (concrete_of Self) (lane_holds T) τ m p
-                (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
-          let access : Access = record { action = loads; lifetime = κ; address = q; order = 0; is_order = omega }
-          have [ "pre" ] [ "lane" ] (first _ ⨾ first _ ⨾ ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
-          update [ "lane", "alive" ] [ "lane", "alive" ] its_look
-          is_field ← obtain "lane" itself
-          past_copies refl
-          addressing refl is_field
-          assigning refl
-          seen ←
-              glancing τ t (is_unsigned u32 refl) access only_updates (in_lane T m) refl "lane"
-                (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
-                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
-          past_copies refl
-          returning refl
-          leaving [] refl (
-              choosing _ (scalar_model (counts seen)) (scalar_owned G (Ty.int u32) (counts seen) ⨾ with_plain λ _. tt))
+  -- The same for a pointer that only has the same model.
+  same_place : {of : Model} {p r : Pointer} → of ≡ pointer_model r → HasBlock p → pointer_from of ≡ p → r ≡ p
+  same_place {p} {r} is has same = decoded_pointer p r has (ap pointer_from (sym is) ∙ same)
 
-  pub lane-impl-Lane-T-open-by_hand : goals.lane-impl-Lane-T-open
-  lane-impl-Lane-T-open-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Lane-T-open-uses in
+  empty_model : {A : Type 0} (decode : Ends → Model → A) (ends : Ends) (of : Model)
+      → ◌≡◌ {A = Option A} (slot_type.decode decode ends of) none → (n : ℕ) × (of ≡ number n)
+  empty_model _ _ (number n) _ = (n, refl)
+  empty_model _ _ (pair _ _) is = absurd (cc only is)
+
+  abbrev Use : Name
+  Use = types.lend-Use-name
+
+  abbrev LifePiece : Type 0
+  LifePiece = contracts.life-Piece-Value
+
+  abbrev Room : Name
+  Room = core_types.slot-Slot-name Use
+
+  abbrev Stand : Name
+  Stand = types.lane-Address-name Use
+
+  pub lane-impl-Address-T-beside-by_hand : goals.lane-impl-Address-T-beside
+  lane-impl-Address-T-beside-by_hand G B x uses met _ =
+      let all = goals.lane-impl-Address-T-beside-uses in
       let K = known_by G B.callees all uses in
       let has = use_among G B.callees all uses in
-      let fact = fact_among G B.callees all uses in
-      let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
-      let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
-      implementing_plain src.lane-impl-Lane-T-open [ concrete_of x.T.name ]
-        contracts.lane-impl-Lane-T-open-contract none B x K refl refl
+      let slots = are_slots x.T.name (has core.slot-Slot-ownership refl) (K.has_types core_types.slot-Slot-head.id _ refl) refl in
+      implementing_plain src.lane-impl-Address-T-beside [ concrete_of x.T.name ]
+        contracts.lane-impl-Address-T-beside-contract none B x K refl refl
         λ no_limit (a, _) τ t lasts suits. do
           let instance unlimited = no_limit
           let instance calm = entered B t suits
           let instance builtins = G.runtime.builtins
           let T = x.T.name
-          let Self = types.lane-Lane-name T
-          let κ = a.ghost.0 0
-          let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
-          let m = left_of a.models
-          let p = pointer_of (first_value a.values)
-          let q = field_pointer (concrete_of Self) 0 0 p
+          let Place = core_types.slot-Slot-name T
+          let Spots = types.block-Spot-name Place
+          let of = left_of a.models
+          let size = type_size (concrete_of T)
+          let during = B.witnesses.during
+          let Self = types.lane-Address-name T
           let options = has (fields_use option_type) refl
-          let its_look =
-              look_marked (is_unsigned u32 refl)
-                (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
-                (concrete_of Self) (lane_holds T) τ m p
-                (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
-          let standing_is = without_parameters types.lane-Standing-head (λ _. standing_definition)
-              (has contracts.lane-Standing-ownership refl)
-          let s = left_of (right_of a.models)
-          let lent_model = left_of (right_of (right_of a.models))
-          let lent_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name T))
-          let address_is =
-              address_means (has contracts.lane-Address-ownership refl) (arguments_of (types.lane-Address-name T))
-          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
-          have [ "pre" ] [ "lane", "stands", "lent", "place" ] (
-              first _
-              ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
-                  (mono (owned_out standing_is _ s _)
-                    (mono (owned_out lent_is (concrete_of (types.kept-Lent-name T)) lent_model _)
-                      (first _ ⨾ owned_out address_is (concrete_of (types.lane-Address-name T)) _ _))))
-          y ← obtain "lent" itself
-          have [ "lent" ] [ "known", "lent" ] itself
-          is ← obtain "known" itself
-          z ← obtain "place" itself
-          known ← obtain "place" itself
-          let there : y.0.0 ≡ pointer_from (right_of (right_of m)) =
-              sym (pointer_kept y.0.0 (with_bytes {p = y.0.0} is.1 known.2)) ∙ ap pointer_from (sym is.0) ∙ facts.1.0.place.1
-          let value = right_of (right_of lent_model)
-          have [ "lent" ] [ "lent" ] (
-              along (shared T (lasting (name_in lent_model)) value) there
-              ⨾ along (λ atom. shared T (lasting atom) value (pointer_from (right_of (right_of m)))) (sym facts.1.0.stands.1))
-          let call : Comparison = record {
-            expected = 0;
-            new = 1;
-            lifetime = κ;
-            address = q;
-            success = 3;
-            failure = 0;
-            are_orders = (omega, omega);
-          }
-          let mine : Formula = stands s ⋆ fshared T (lasting (number_of (left_of s))) value (pointer_from (right_of (right_of m)))
-          update [ "lane", "alive" ] [ "lane", "alive" ] its_look
-          is_field ← obtain "lane" itself
-          assigning refl
-          past_copies refl
-          addressing refl is_field
-          assigning refl
-          assigning refl
-          have [ "stands", "lent" ] [ "mine" ] (same (mean mine))
-          _ ←
-              exchanging τ t (is_unsigned u32 refl) call (in_lane T m) mine ftrue (λ _. stands s)
-                (λ z. by do
-                  begin [ "word", "mine" ]
-                  have [ "word" ] [ "word" ] (along (λ n. mean (in_lane T m n)) (same_count z.0 0 z.1))
-                  update [ "word", "mine" ] [ "won" ] (opens T m s value facts.1.0.stands.0)
-                  finish [ "won" ] itself)
-                (λ _. entailed (first _)) "lane" "mine"
-                (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
-                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
-                λ _. do
-                  assigning refl
-                  switching refl
-                  assigning refl
-                  past_copies refl
-                  returning refl
-                  leaving [] refl (
-                      choosing _ (variant 0 []) (none_in G options types.lane-Standing-name ⨾ with_clause λ _ it e. absurd (cc only e)))
-          assigning refl
-          switching refl
-          assigning refl
-          assigning refl
-          assigning refl
-          past_copies refl
-          returning refl
-          leaving [ "mine" ] refl (
-              choosing _ (variant 1 [ s ]) (
-                owned_in standing_is _ s _
-                ⨾ some_in G options types.lane-Standing-name s _
-                ⨾ with_clause λ _ it e. sym (ap (λ o. o.life) (its_some e)) ∙ facts.1.0.stands.0))
-
-  pub lane-impl-Lane-T-enter-by_hand : goals.lane-impl-Lane-T-enter
-  lane-impl-Lane-T-enter-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Lane-T-enter-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      let fact = fact_among G B.callees all uses in
-      let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
-      let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
-      implementing_plain src.lane-impl-Lane-T-enter [ concrete_of x.T.name ]
-        contracts.lane-impl-Lane-T-enter-contract none B x K refl refl
-        λ no_limit (a, _) τ t lasts suits. do
-          let instance unlimited = no_limit
-          let instance calm = entered B t suits
-          let instance builtins = G.runtime.builtins
-          let T = x.T.name
-          let Self = types.lane-Lane-name T
-          let κ = a.ghost.0 0
-          let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
-          let m = left_of a.models
-          let p = pointer_of (first_value a.values)
-          let q = field_pointer (concrete_of Self) 0 0 p
-          let options = has (fields_use option_type) refl
-          let its_look =
-              look_marked (is_unsigned u32 refl)
-                (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
-                (concrete_of Self) (lane_holds T) τ m p
-                (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
-          let address_is =
-              address_means (has contracts.lane-Address-ownership refl) (arguments_of (types.lane-Address-name T))
-          let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
-              (has contracts.life-Piece-ownership refl)
-          let LentSelf = concrete_of (types.kept-Lent-name T)
-          let lent_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name T))
-          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
-          have [ "pre" ] [ "lane", "seen", "next", "place" ] (
-              first _
-              ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
-                  (mono itself
-                    (mono itself (first _ ⨾ owned_out address_is (concrete_of (types.lane-Address-name T)) _ _))))
-          typed_seen ← typing 1 refl
-          is_seen ← learn [ "seen" ] (scalar_out (Ty.int u32) _ _)
-          let seen = number_of (left_of (right_of a.models))
-          rewriting 1 refl (as_count typed_seen ∙ ap (λ u. counts (number_of u)) is_seen)
-          typed_next ← typing 2 refl
-          is_next ← learn [ "next" ] (scalar_out (Ty.int u32) _ _)
-          let next = number_of (left_of (right_of (right_of a.models)))
-          rewriting 2 refl (as_count typed_next ∙ ap (λ u. counts (number_of u)) is_next)
-          z ← obtain "place" itself
-          known ← obtain "place" itself
-          rewriting 3 refl (sym z.1)
-          let there : pointer_from (right_of (right_of m)) ≡ z.0.0 =
-              sym facts.1.0.place ∙ ap pointer_from known.0 ∙ pointer_kept z.0.0 known.1
-          let call : Comparison = record {
-            expected = seen;
-            new = next;
-            lifetime = κ;
-            address = q;
-            success = 3;
-            failure = 0;
-            are_orders = (omega, omega);
-          }
-          update [ "lane", "alive" ] [ "lane", "alive" ] its_look
-          is_field ← obtain "lane" itself
-          past_copies refl
-          addressing refl is_field
-          assigning refl
-          assigning refl
-          have [] [ "mine" ] itself
+          let spot_is = spot_means (has contracts.block-Spot-ownership refl) Place
+          let address_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Self)
           let Result =
-              ((contracts.lane-impl-Lane-T-enter-contract.at_generics S.declarations x).callable.stated a.ghost).result
-          let Pair = parameter_in core_types.option-Option-head (arguments_of Result) 0
+              ((contracts.lane-impl-Address-T-beside-contract.at_generics S.declarations x).callable.stated a.ghost).result
+          have [ "pre" ] [ "spot" ] (first _ ⨾ first _ ⨾ owned_out spot_is (concrete_of Spots) of _)
+          y ← obtain "spot" itself
+          let p = y.0
+          have [ "spot" ] [ "is", "place" ] itself
+          is ← obtain "is" itself
+          is_place ← learn [ "place" ] (for_each λ w. first _ ⨾ points_place _ whole _ w)
+          grounded ← learn [ "place" ] (is_grounded Place (right_of of) p)
+          rewriting 0 refl (sym y.1)
+          past_copies refl
+          assigning refl
+          typed_at ← typing_latest refl
+          past_copies refl
           _ ←
-              exchanging τ t (is_unsigned u32 refl) call (in_lane T m) ftrue (rides T m) (λ _. ftrue)
-                (λ z. entailed (
-                  first _
-                  ⨾ along (λ n. mean (in_lane T m n)) (same_count z.0 seen z.1)
-                  ⨾ begins T m seen facts.1.0.counts.0
-                  ⨾ mono (along (λ n. mean (in_lane T m n)) (sym facts.1.0.counts.1)) itself))
-                (λ _. entailed itself) "lane" "mine"
-                (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
-                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
-                λ _. do
-                  w ← obtain "mine" itself
-                  have [ "mine" ] [ "piece", "shared" ] itself
-                  let one = pair (number (life_in m)) (pair (as_now w.0 w.1) nil)
-                  let two = pair (number w.0) (pair (pointer_model z.0.0) w.2)
-                  let both = variant 0 [ one, two ]
-                  assigning refl
-                  switching refl
-                  assigning refl
-                  assigning refl
-                  assigning refl
-                  assigning refl
-                  assigning refl
-                  assigning refl
-                  past_copies refl
-                  returning refl
-                  leaving [ "piece", "shared" ] refl (
-                      choosing _ (variant 1 [ both ]) (
-                        mono (owned_in piece_is _ one _)
-                            (along (shared T (lasting w.0) w.2) there
-                              ⨾ add_emp
-                              ⨾ mono (give (refl, inl known.1)) itself
-                              ⨾ choosing _ (z.0, refl) itself
-                              ⨾ owned_in lent_is LentSelf two _
-                              ⨾ alone)
-                        ⨾ data_in (structure_in (as_tuple Pair 2) S.declarations (tuple_parts Pair).1) both _ refl
-                        ⨾ tuple_in Pair 2 (has (fields_use (as_tuple Pair 2)) refl) both _
-                        ⨾ some_in G options Pair both _
-                        ⨾ with_clause λ _ it e.
-                          (sym (ap (λ o. o.0.name) (its_some e)),
-                            sym (ap (λ o. o.1.atom) (its_some e)) ∙ ap (λ o. o.0.atom) (its_some e))))
+              invoking τ t
+                (declared_at B.wanted (
+                  called G core.mem-size_of-contract (record { T = x.T }) (at_height B during B.witnesses.level 0)
+                    (has (calls_function core.mem-size_of-contract) refl) tt
+                    (all_met_above G B.wanted.is_total
+                      (contracts.lane-impl-Address-T-beside-contract.at_generics S.declarations x).constraints
+                      (to_height B during 0 ⊑_refl) met)))
+                (scalars []) [] "size" refl lasts (passed_on B t _ suits) (may_call_at B during B.witnesses.level 1)
+                (without_starred (asking_only B.wanted tt))
+          typed ← typing_latest refl
+          n ← obtain "size" (starred_size G _ (λ n. n ≡ size) _ typed)
+          rewriting_latest refl n.1
           assigning refl
-          switching refl
-          assigning refl
-          past_copies refl
-          returning refl
-          leaving [] refl (choosing _ (variant 0 []) (none_in G options Pair ⨾ with_clause λ _ it e. absurd (cc only e)))
-
-  pub lane-impl-Lane-T-leave-by_hand : goals.lane-impl-Lane-T-leave
-  lane-impl-Lane-T-leave-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Lane-T-leave-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      let fact = fact_among G B.callees all uses in
-      let f = core.sync-atomic-plain-impl-Atomic-u32-2-fetch_add-contract in
-      let rows = core.sync-atomic-plain-impl-Atomic-u32-2-fetch_add-rows in
-      implementing_plain src.lane-impl-Lane-T-leave [ concrete_of x.T.name ]
-        contracts.lane-impl-Lane-T-leave-contract none B x K refl refl
-        λ no_limit (a, _) τ t lasts suits. do
-          let instance unlimited = no_limit
-          let instance calm = entered B t suits
-          let instance builtins = G.runtime.builtins
-          let T = x.T.name
-          let Self = types.lane-Lane-name T
-          let κ = a.ghost.0 0
-          let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
-          let m = left_of a.models
-          let p = pointer_of (first_value a.values)
-          let q = field_pointer (concrete_of Self) 0 0 p
-          let options = has (fields_use option_type) refl
-          let its_look =
-              look_marked (is_unsigned u32 refl)
-                (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
-                (concrete_of Self) (lane_holds T) τ m p
-                (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
-          let standing_is = without_parameters types.lane-Standing-head (λ _. standing_definition)
-              (has contracts.lane-Standing-ownership refl)
-          let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
-              (has contracts.life-Piece-ownership refl)
-          let i = left_of (right_of a.models)
-          let atom = atom_in (now_in i)
-          let counter = counter_in (now_in i)
-          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
-          have [ "pre" ] [ "lane", "piece" ] (
-              first _
-              ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
-                  (first _ ⨾ owned_out piece_is _ i _ ⨾ along (λ name. mean (a_piece name atom counter)) facts.1.0))
-          let access : Access = record {
-            action = adds 4294967294;
-            lifetime = κ;
-            address = q;
-            order = 3;
-            is_order = omega;
-          }
-          update [ "lane", "alive" ] [ "lane", "alive" ] its_look
-          is_field ← obtain "lane" itself
-          past_copies refl
-          addressing refl is_field
-          assigning refl
-          old ←
-              updating τ t (is_unsigned u32 refl) access only_updates (in_lane T m) (a_piece (life_in m) atom counter)
-                (λ old. gets_if T m (eqb old 4)) tt
-                (λ old W. entailed (mono (acquire W) itself ⨾ ends T m old atom counter)) "lane" "piece"
-                (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
-                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
-          past_copies refl
-          assigning refl
-          _ ← branching refl λ is_last. do
-            have [ "piece" ] [ "piece" ] (
-                along (λ n. mean (gets_if T m (eqb n 4))) (let four : old ≡ 4 = grind only is_last in four))
-            s ← obtain "piece" itself
-            have [ "piece" ] [ "same", "piece" ] itself
-            same ← obtain "same" itself
+          let back = own Spots of (holding (concrete_of Spots) p)
+          have [ "place" ] [ "spot" ] (
+              add_emp ⨾ mono (give is) itself ⨾ choosing _ (p, refl) itself ⨾ owned_in spot_is (concrete_of Spots) of _)
+          some_bytes ← branching refl λ _. do
             assigning refl
             assigning refl
             assigning refl
             past_copies refl
             returning refl
-            leaving [ "piece" ] refl (
-                choosing _ (variant 1 [ s ]) (
-                  owned_in standing_is _ s _
-                  ⨾ some_in G options types.lane-Standing-name s _
-                  ⨾ with_clause λ _ it e. sym (ap (λ o. o.life) (its_some e)) ∙ same))
+            let both = variant 0 [ of, variant 0 [] ]
+            leaving [ "spot" ] refl (
+                choosing _ both (
+                  add_emp
+                  ⨾ comm _ _
+                  ⨾ mono itself (none_in G options Self ⨾ alone)
+                  ⨾ data_in (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both _ refl
+                  ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _
+                  ⨾ with_clause λ _. record { same = refl; at = λ it e. absurd (cc only e) }))
+          let is_some : size ≡ 0 → ⊥ = grind only (some_bytes, n.2)
+          let has_block = with_bytes {p = p} grounded λ none. is_some (sym (slots is_place.has_layout).laid.size ∙ none)
+          assigning refl
+          assigning refl
+          assigning refl
+          assigning refl
           assigning refl
           past_copies refl
           returning refl
-          leaving [] refl (
-              choosing _ (variant 0 []) (none_in G options types.lane-Standing-name ⨾ with_clause λ _ it e. absurd (cc only e)))
+          let made = pointer_model p
+          let both = variant 0 [ of, variant 1 [ made ] ]
+          leaving [ "spot" ] refl (
+              choosing _ both (
+                add_emp
+                ⨾ comm _ _
+                ⨾ mono itself
+                    (give (refl, has_block, is_some)
+                      ⨾ choosing _ ((p, as_non_null {v = ptr p} is_place.not_null typed_at), refl) itself
+                      ⨾ owned_in address_is (concrete_of Self) made _
+                      ⨾ some_in G options Self made _
+                      ⨾ alone)
+                ⨾ data_in (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both _ refl
+                ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _
+                ⨾ with_clause λ _. record { same = refl; at = λ it e. sym (its_some e) ∙ ap pointer_from (sym is) }))
 
-  pub lane-impl-Lane-T-shut-by_hand : goals.lane-impl-Lane-T-shut
-  lane-impl-Lane-T-shut-by_hand G B x uses met _ =
-      let all = goals.lane-impl-Lane-T-shut-uses in
-      let K = known_by G B.callees all uses in
-      let has = use_among G B.callees all uses in
-      let fact = fact_among G B.callees all uses in
-      let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
-      let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
-      implementing_plain src.lane-impl-Lane-T-shut [ concrete_of x.T.name ]
-        contracts.lane-impl-Lane-T-shut-contract none B x K refl refl
-        λ no_limit (a, _) τ t lasts suits. do
-          let instance unlimited = no_limit
-          let instance calm = entered B t suits
-          let instance builtins = G.runtime.builtins
-          let T = x.T.name
-          let Self = types.lane-Lane-name T
-          let κ = a.ghost.0 0
-          let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
-          let m = left_of a.models
-          let p = pointer_of (first_value a.values)
-          let q = field_pointer (concrete_of Self) 0 0 p
-          let options = has (fields_use option_type) refl
-          let its_look =
-              look_marked (is_unsigned u32 refl)
-                (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
-                (concrete_of Self) (lane_holds T) τ m p
-                (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
-          let standing_is = without_parameters types.lane-Standing-head (λ _. standing_definition)
-              (has contracts.lane-Standing-ownership refl)
-          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
-          have [ "pre" ] [ "lane", "seen", "next" ] (first _ ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _) (mono itself (first _)))
-          typed_seen ← typing 1 refl
-          is_seen ← learn [ "seen" ] (scalar_out (Ty.int u32) _ _)
-          let seen = number_of (left_of (right_of a.models))
-          rewriting 1 refl (as_count typed_seen ∙ ap (λ u. counts (number_of u)) is_seen)
-          typed_next ← typing 2 refl
-          is_next ← learn [ "next" ] (scalar_out (Ty.int u32) _ _)
-          let next = number_of (left_of (right_of (right_of a.models)))
-          rewriting 2 refl (as_count typed_next ∙ ap (λ u. counts (number_of u)) is_next)
-          let call : Comparison = record {
-            expected = seen;
-            new = next;
-            lifetime = κ;
-            address = q;
-            success = 3;
-            failure = 0;
-            are_orders = (omega, omega);
-          }
-          update [ "lane", "alive" ] [ "lane", "alive" ] its_look
-          is_field ← obtain "lane" itself
-          past_copies refl
-          addressing refl is_field
-          assigning refl
-          assigning refl
-          have [] [ "mine" ] itself
-          _ ←
-              exchanging τ t (is_unsigned u32 refl) call (in_lane T m) ftrue (gets_if T m (eqb seen 1)) (λ _. ftrue)
-                (λ z. entailed (
-                  first _ ⨾ along (λ n. mean (in_lane T m n)) (same_count z.0 seen z.1) ⨾ shuts T m seen next facts.1.0))
-                (λ _. entailed itself) "lane" "mine"
-                (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
-                refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
-                λ _. do
-                  assigning refl
-                  switching refl
-                  assigning refl
-                  _ ← branching refl λ is_last. do
-                    have [ "mine" ] [ "mine" ] (
-                        along (λ n. mean (gets_if T m (eqb n 1))) (let one : seen ≡ 1 = grind only is_last in one))
-                    s ← obtain "mine" itself
-                    have [ "mine" ] [ "same", "mine" ] itself
-                    same ← obtain "same" itself
+  mod _
+    ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden⦄
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden⦄
+    ⦃the-Ledger-read : Ledger-read-Hidden⦄
+    where
+    pub lane-impl-Lane-T-look-by_hand : goals.lane-impl-Lane-T-look
+    lane-impl-Lane-T-look-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-look-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-plain-impl-Atomic-u32-load-contract in
+        let rows = core.sync-atomic-plain-impl-Atomic-u32-load-rows in
+        implementing_plain src.lane-impl-Lane-T-look [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-look-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let access : Access = record {
+              action = loads;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              order = 0;
+              is_order = omega;
+            }
+            have [ "pre" ] [ "lane" ] (first _ ⨾ first _ ⨾ ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            seen ←
+                glancing τ t (is_unsigned u32 refl) access only_updates (in_lane T m) refl "lane"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+            past_copies refl
+            returning refl
+            leaving [] refl (
+                choosing _ (scalar_model (counts seen)) (scalar_owned G (Ty.int u32) (counts seen) ⨾ with_plain λ _. tt))
+
+    pub lane-impl-Lane-T-claim-by_hand : goals.lane-impl-Lane-T-claim
+    lane-impl-Lane-T-claim-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-claim-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
+        let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
+        implementing_plain src.lane-impl-Lane-T-claim [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-claim-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let spot_is = spot_means (has contracts.block-Spot-ownership refl) Room
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "lane", "stand" ] (
+                first _ ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _) (first _ ⨾ owned_out stand_is (concrete_of Stand) _ _))
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            rewriting 1 refl (sym stand_z.1)
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0
+            let call : Comparison = record {
+              expected = 0;
+              new = out;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              success = 3;
+              failure = 0;
+              are_orders = (omega, omega);
+            }
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            assigning refl
+            have [] [ "mine" ] itself
+            _ ←
+                exchanging τ t (is_unsigned u32 refl) call (in_lane T m) ftrue (is_empty m) (λ _. ftrue)
+                  (λ z. entailed (first _ ⨾ along (λ n. mean (in_lane T m n)) (same_count z.0 0 z.1) ⨾ claims T m))
+                  (λ _. entailed itself) "lane" "mine"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+                  λ _. do
+                    n ← obtain "mine" itself
+                    let q = stand_z.0.0
+                    let made = pair (pointer_model q) (number n)
+                    assigning refl
+                    switching refl
+                    assigning refl
                     assigning refl
                     assigning refl
                     assigning refl
                     past_copies refl
                     returning refl
                     leaving [ "mine" ] refl (
-                        choosing _ (variant 1 [ s ]) (
-                          owned_in standing_is _ s _
-                          ⨾ some_in G options types.lane-Standing-name s _
-                          ⨾ with_clause λ _ it e. sym (ap (λ o. o.life) (its_some e)) ∙ same))
-                  assigning refl
-                  past_copies refl
-                  returning refl
-                  leaving [] refl (
-                      choosing _ (variant 0 []) (none_in G options types.lane-Standing-name ⨾ with_clause λ _ it e. absurd (cc only e)))
-          assigning refl
-          switching refl
-          assigning refl
-          past_copies refl
-          returning refl
-          leaving [] refl (
-              choosing _ (variant 0 []) (none_in G options types.lane-Standing-name ⨾ with_clause λ _ it e. absurd (cc only e)))
+                        choosing _ (variant 1 [ made ]) (
+                          along (λ r. place Room (number n) r) stand_there
+                          ⨾ add_emp
+                          ⨾ mono (give refl) itself
+                          ⨾ choosing _ (q, refl) itself
+                          ⨾ owned_in spot_is (concrete_of (types.block-Spot-name Room)) made _
+                          ⨾ some_in G options (types.block-Spot-name Room) made _
+                          ⨾ with_clause λ _ it e.
+                            (sym (ap (λ o. o.at) (its_some e)) ∙ pointer_kept q stand_known.1 ∙ sym stand_there,
+                              sym (ap (λ o. o.value) (its_some e)))))
+            assigning refl
+            switching refl
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [] refl (
+                choosing _ (variant 0 []) (none_in G options (types.block-Spot-name Room) ⨾ with_clause λ _ it e. absurd (cc only e)))
+
+    pub lane-impl-Lane-T-leave-by_hand : goals.lane-impl-Lane-T-leave
+    lane-impl-Lane-T-leave-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-leave-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-plain-impl-Atomic-u32-2-fetch_add-contract in
+        let rows = core.sync-atomic-plain-impl-Atomic-u32-2-fetch_add-rows in
+        implementing_plain src.lane-impl-Lane-T-leave [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-leave-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
+                (has contracts.life-Piece-ownership refl)
+            let idle_is = without_parameters types.life-Idle-head (λ _. idle_definition)
+                (has contracts.life-Idle-ownership refl)
+            let kept_is = kept_means (has contracts.kept-Kept-ownership refl) Use
+            let i = left_of (right_of a.models)
+            let atom = atom_in (now_in i)
+            let counter = counter_in (now_in i)
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "lane", "piece", "stand" ] (
+                first _
+                ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+                    (mono (owned_out piece_is _ i _ ⨾ along (λ name. mean (a_piece name atom counter)) facts.1.0.0)
+                      (first _ ⨾ owned_out stand_is (concrete_of Stand) _ _)))
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            rewriting 2 refl (sym stand_z.1)
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0.1
+            let q = stand_z.0.0
+            let access : Access = record {
+              action = adds out;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              order = 3;
+              is_order = omega;
+            }
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            old ←
+                updating τ t (is_unsigned u32 refl) access only_updates (in_lane T m) (a_piece (own_life m) atom counter)
+                  (λ old. gets_if T m (eqb old 4)) tt
+                  (λ old W. entailed (mono (acquire W) itself ⨾ ends T m old atom counter)) "lane" "piece"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+            past_copies refl
+            assigning refl
+            let Result =
+                ((contracts.lane-impl-Lane-T-leave-contract.at_generics S.declarations x).callable.stated a.ghost).result
+            let Pair = parameter_in core_types.option-Option-head (arguments_of Result) 0
+            _ ← branching refl λ is_last. do
+              have [ "piece" ] [ "mine" ] (
+                  along (λ n. mean (gets_if T m (eqb n 4))) (let four : old ≡ 4 = grind only is_last in four))
+              z ← obtain "mine" itself
+              have [ "mine" ] [ "atom", "same", "keeps" ] itself
+              same ← obtain "same" itself
+              let one = number z.0
+              let two = pair (number z.0) (pair (pointer_model q) z.1)
+              let both = variant 0 [ one, two ]
+              assigning refl
+              assigning refl
+              assigning refl
+              assigning refl
+              assigning refl
+              assigning refl
+              past_copies refl
+              returning refl
+              leaving [ "atom", "keeps" ] refl (
+                  choosing _ (variant 1 [ both ]) (
+                    mono (owned_in idle_is _ one _)
+                        (along (λ r. mean (flender 0 (lasting z.0) (flent_place Use whole z.1 r))) stand_there
+                          ⨾ add_emp
+                          ⨾ mono (give refl) itself
+                          ⨾ choosing _ (q, refl) itself
+                          ⨾ owned_in kept_is (concrete_of (types.kept-Kept-name Use)) two _
+                          ⨾ alone)
+                    ⨾ data_in (structure_in (as_tuple Pair 2) S.declarations (tuple_parts Pair).1) both _ refl
+                    ⨾ tuple_in Pair 2 (has (fields_use (as_tuple Pair 2)) refl) both _
+                    ⨾ some_in G options Pair both _
+                    ⨾ with_clause λ _ it e.
+                      subst (λ (o : ℕ × Stays contracts.lend-Use-Value). Stood (lane_of m) o.0 o.1) (its_some e)
+                        (refl, pointer_kept q stand_known.1 ∙ sym stand_there, same)))
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [] refl (
+                choosing _ (variant 0 []) (none_in G options Pair ⨾ with_clause λ _ it e. absurd (cc only e)))
+
+    pub lane-impl-Lane-T-shut-by_hand : goals.lane-impl-Lane-T-shut
+    lane-impl-Lane-T-shut-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-shut-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
+        let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
+        implementing_plain src.lane-impl-Lane-T-shut [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-shut-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let idle_is = without_parameters types.life-Idle-head (λ _. idle_definition)
+                (has contracts.life-Idle-ownership refl)
+            let kept_is = kept_means (has contracts.kept-Kept-ownership refl) Use
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "lane", "seen", "next", "stand" ] (
+                first _ ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _) (mono itself (mono itself (first _ ⨾ owned_out stand_is (concrete_of Stand) _ _))))
+            typed_seen ← typing 1 refl
+            is_seen ← learn [ "seen" ] (scalar_out (Ty.int u32) _ _)
+            let seen = number_of (left_of (right_of (a.models)))
+            rewriting 1 refl (as_count typed_seen ∙ ap (λ u. counts (number_of u)) is_seen)
+            typed_next ← typing 2 refl
+            is_next ← learn [ "next" ] (scalar_out (Ty.int u32) _ _)
+            let next = number_of (left_of (right_of (right_of (a.models))))
+            rewriting 2 refl (as_count typed_next ∙ ap (λ u. counts (number_of u)) is_next)
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            rewriting 3 refl (sym stand_z.1)
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0.place
+            let q = stand_z.0.0
+            let call : Comparison = record {
+              expected = seen;
+              new = next;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              success = 3;
+              failure = 0;
+              are_orders = (omega, omega);
+            }
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            assigning refl
+            have [] [ "mine" ] itself
+            let Result =
+                ((contracts.lane-impl-Lane-T-shut-contract.at_generics S.declarations x).callable.stated a.ghost).result
+            let Pair = parameter_in core_types.option-Option-head (arguments_of Result) 0
+            _ ←
+                exchanging τ t (is_unsigned u32 refl) call (in_lane T m) ftrue (gets_if T m (eqb seen 1)) (λ _. ftrue)
+                  (λ z. entailed (
+                    first _
+                    ⨾ along (λ n. mean (in_lane T m n)) (same_count z.0 seen z.1)
+                    ⨾ shuts T m seen next facts.1.0.counts))
+                  (λ _. entailed itself) "lane" "mine"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+                  λ _. do
+                    assigning refl
+                    switching refl
+                    assigning refl
+                    _ ← branching refl λ is_last. do
+                      have [ "mine" ] [ "mine" ] (
+                          along (λ n. mean (gets_if T m (eqb n 1))) (let one : seen ≡ 1 = grind only is_last in one))
+                      z ← obtain "mine" itself
+                      have [ "mine" ] [ "atom", "same", "keeps" ] itself
+                      same ← obtain "same" itself
+                      let one = number z.0
+                      let two = pair (number z.0) (pair (pointer_model q) z.1)
+                      let both = variant 0 [ one, two ]
+                      assigning refl
+                      assigning refl
+                      assigning refl
+                      assigning refl
+                      assigning refl
+                      assigning refl
+                      past_copies refl
+                      returning refl
+                      leaving [ "atom", "keeps" ] refl (
+                          choosing _ (variant 1 [ both ]) (
+                            mono (owned_in idle_is _ one _)
+                                (along (λ r. mean (flender 0 (lasting z.0) (flent_place Use whole z.1 r))) stand_there
+                                  ⨾ add_emp
+                                  ⨾ mono (give refl) itself
+                                  ⨾ choosing _ (q, refl) itself
+                                  ⨾ owned_in kept_is (concrete_of (types.kept-Kept-name Use)) two _
+                                  ⨾ alone)
+                            ⨾ data_in (structure_in (as_tuple Pair 2) S.declarations (tuple_parts Pair).1) both _ refl
+                            ⨾ tuple_in Pair 2 (has (fields_use (as_tuple Pair 2)) refl) both _
+                            ⨾ some_in G options Pair both _
+                            ⨾ with_clause λ _ it e.
+                              subst (λ (o : ℕ × Stays contracts.lend-Use-Value). Stood (lane_of m) o.0 o.1) (its_some e)
+                                (refl, pointer_kept q stand_known.1 ∙ sym stand_there, same)))
+                    assigning refl
+                    past_copies refl
+                    returning refl
+                    leaving [] refl (
+                        choosing _ (variant 0 []) (none_in G options Pair ⨾ with_clause λ _ it e. absurd (cc only e)))
+            assigning refl
+            switching refl
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [] refl (
+                choosing _ (variant 0 []) (none_in G options Pair ⨾ with_clause λ _ it e. absurd (cc only e)))
+
+    pub lane-impl-Lane-T-put-by_hand : goals.lane-impl-Lane-T-put
+    lane-impl-Lane-T-put-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-put-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
+        let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
+        implementing_plain src.lane-impl-Lane-T-put [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-put-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let spot_is = spot_means (has contracts.block-Spot-ownership refl) Room
+            let of = left_of (right_of (right_of (right_of a.models)))
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "lane", "seen", "next", "spot", "stand" ] (
+                first _
+                ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+                    (mono itself (mono itself (mono (owned_out spot_is (concrete_of (types.block-Spot-name Room)) of _)
+                      (first _ ⨾ owned_out stand_is (concrete_of Stand) _ _)))))
+            typed_seen ← typing 1 refl
+            is_seen ← learn [ "seen" ] (scalar_out (Ty.int u32) _ _)
+            let seen = number_of (left_of (right_of (a.models)))
+            rewriting 1 refl (as_count typed_seen ∙ ap (λ u. counts (number_of u)) is_seen)
+            typed_next ← typing 2 refl
+            is_next ← learn [ "next" ] (scalar_out (Ty.int u32) _ _)
+            let next = number_of (left_of (right_of (right_of (a.models))))
+            rewriting 2 refl (as_count typed_next ∙ ap (λ u. counts (number_of u)) is_next)
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            rewriting 4 refl (sym stand_z.1)
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0.place.2
+            y ← obtain "spot" itself
+            have [ "spot" ] [ "is", "place" ] itself
+            is ← obtain "is" itself
+            rewriting 3 refl (sym y.1)
+            let same = same_place is stand_known.1 (facts.1.0.place.0 ∙ stand_there)
+            let empty = empty_model (contracts.lend-Use-source S.declarations).decode facts.0 (right_of of) facts.1.0.place.1
+            have [ "place" ] [ "mine" ] (
+                along (λ r. place Room (right_of of) r) (same ∙ sym stand_there)
+                ⨾ along (λ w. place Room w (stand_in m)) empty.1
+                ⨾ choosing _ empty.0 itself)
+            let call : Comparison = record {
+              expected = seen;
+              new = next;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              success = 3;
+              failure = 0;
+              are_orders = (omega, omega);
+            }
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            assigning refl
+            _ ←
+                exchanging τ t (is_unsigned u32 refl) call (in_lane T m) (is_empty m) ftrue (λ _. is_empty m)
+                  (λ z. entailed (
+                    mono (along (λ n. mean (in_lane T m n)) (same_count z.0 seen z.1)) itself
+                    ⨾ puts T m seen next facts.1.0.counts
+                    ⨾ alone))
+                  (λ _. entailed itself) "lane" "mine"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+                  λ _. do
+                    assigning refl
+                    switching refl
+                    assigning refl
+                    assigning refl
+                    past_copies refl
+                    returning refl
+                    leaving [] refl (
+                        choosing _ (variant 0 []) (none_in G options (types.block-Spot-name Room) ⨾ with_clause λ _ it e. absurd (cc only e)))
+            assigning refl
+            switching refl
+            n ← obtain "mine" itself
+            let made = pair (left_of of) (number n)
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [ "mine" ] refl (
+                choosing _ (variant 1 [ made ]) (
+                  along (λ r. place Room (number n) r) (stand_there ∙ sym same)
+                  ⨾ add_emp
+                  ⨾ mono (give is) itself
+                  ⨾ choosing _ (y.0, refl) itself
+                  ⨾ owned_in spot_is (concrete_of (types.block-Spot-name Room)) made _
+                  ⨾ some_in G options (types.block-Spot-name Room) made _
+                  ⨾ with_clause λ π it e.
+                    let decode = (contracts.block-Spot-source S.declarations
+                      (core.slot-Slot-source S.declarations (contracts.lend-Use-source S.declarations))).decode in
+                    sym (its_some e)
+                    ∙ ap (λ w. decode (call_at B.wanted (own_floor B) π).ends (pair (left_of of) w)) (sym empty.1)))
+
+    pub lane-impl-Lane-T-enter-by_hand : goals.lane-impl-Lane-T-enter
+    lane-impl-Lane-T-enter-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-enter-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
+        let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
+        implementing_plain src.lane-impl-Lane-T-enter [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-enter-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let place_is =
+                address_means (has contracts.lane-Address-ownership refl) (arguments_of (types.lane-Address-name T))
+            let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
+                (has contracts.life-Piece-ownership refl)
+            let uses_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name Use))
+            let lent_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name T))
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "lane", "seen", "next", "stand", "place" ] (
+                first _
+                ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+                    (mono itself
+                      (mono itself
+                        (mono (owned_out stand_is (concrete_of Stand) _ _)
+                          (first _ ⨾ owned_out place_is (concrete_of (types.lane-Address-name T)) _ _)))))
+            typed_seen ← typing 1 refl
+            is_seen ← learn [ "seen" ] (scalar_out (Ty.int u32) _ _)
+            let seen = number_of (left_of (right_of (a.models)))
+            rewriting 1 refl (as_count typed_seen ∙ ap (λ u. counts (number_of u)) is_seen)
+            typed_next ← typing 2 refl
+            is_next ← learn [ "next" ] (scalar_out (Ty.int u32) _ _)
+            let next = number_of (left_of (right_of (right_of (a.models))))
+            rewriting 2 refl (as_count typed_next ∙ ap (λ u. counts (number_of u)) is_next)
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            rewriting 3 refl (sym stand_z.1)
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0.places.0
+            place_z ← obtain "place" itself
+            place_known ← obtain "place" itself
+            rewriting 4 refl (sym place_z.1)
+            let place_there : at_in m ≡ place_z.0.0 = known_at place_known.0 place_known.1 facts.1.0.places.1
+            let call : Comparison = record {
+              expected = seen;
+              new = next;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              success = 3;
+              failure = 0;
+              are_orders = (omega, omega);
+            }
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            assigning refl
+            have [] [ "mine" ] itself
+            let Result =
+                ((contracts.lane-impl-Lane-T-enter-contract.at_generics S.declarations x).callable.stated a.ghost).result
+            let Three = parameter_in core_types.option-Option-head (arguments_of Result) 0
+            _ ←
+                exchanging τ t (is_unsigned u32 refl) call (in_lane T m) ftrue (rides T m) (λ _. ftrue)
+                  (λ z. entailed (
+                    first _
+                    ⨾ along (λ n. mean (in_lane T m n)) (same_count z.0 seen z.1)
+                    ⨾ begins T m seen facts.1.0.counts.0
+                    ⨾ mono (along (λ n. mean (in_lane T m n)) (sym facts.1.0.counts.1)) itself))
+                  (λ _. entailed itself) "lane" "mine"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+                  λ _. do
+                    w ← obtain "mine" itself
+                    have [ "mine" ] [ "piece", "uses", "lent" ] itself
+                    let its_life = atom_in (now_in (piece_in w.read))
+                    let one = pair (number (own_life m)) (pair (as_now w.atom w.counter) nil)
+                    let two = pair (number w.atom) (pair (pointer_model stand_z.0.0) w.read)
+                    let three = pair (number its_life) (pair (pointer_model place_z.0.0) w.value)
+                    let all = variant 0 [ one, two, three ]
+                    assigning refl
+                    switching refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    past_copies refl
+                    returning refl
+                    leaving [ "piece", "uses", "lent" ] refl (
+                        choosing _ (variant 1 [ all ]) (
+                          mono (owned_in piece_is _ one _)
+                              (mono
+                                (along (shared Use (lasting w.atom) w.read) stand_there
+                                  ⨾ add_emp
+                                  ⨾ mono (give (refl, inl stand_known.1)) itself
+                                  ⨾ choosing _ (stand_z.0, refl) itself
+                                  ⨾ owned_in uses_is (concrete_of (types.kept-Lent-name Use)) two _)
+                                (along (shared T (lasting its_life) w.value) place_there
+                                  ⨾ add_emp
+                                  ⨾ mono (give (refl, inl place_known.1)) itself
+                                  ⨾ choosing _ (place_z.0, refl) itself
+                                  ⨾ owned_in lent_is (concrete_of (types.kept-Lent-name T)) three _
+                                  ⨾ alone))
+                          ⨾ data_in (structure_in (as_tuple Three 3) S.declarations (tuple_parts Three).1) all _ refl
+                          ⨾ tuple_in Three 3 (has (fields_use (as_tuple Three 3)) refl) all _
+                          ⨾ some_in G options Three all _
+                          ⨾ with_clause λ _ it e.
+                            subst
+                              (λ (o : LifePiece × Stays contracts.lend-Use-Value × Stays x.T.Value).
+                                (o.0.name ≡ own_life m) × (o.1.atom ≡ o.0.atom) × (o.2.atom ≡ o.1.value.piece.atom))
+                              (its_some e) (refl, refl, refl)))
+            assigning refl
+            switching refl
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [] refl (
+                choosing _ (variant 0 []) (none_in G options Three ⨾ with_clause λ _ it e. absurd (cc only e)))
+
+    pub lane-impl-Lane-T-open-by_hand : goals.lane-impl-Lane-T-open
+    lane-impl-Lane-T-open-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-open-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        let fact = fact_among G B.callees all uses in
+        let f = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-contract in
+        let rows = core.sync-atomic-updates-impl-Atomic-u32-2-compare_exchange-rows in
+        implementing_plain src.lane-impl-Lane-T-open [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-open-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let κ = a.ghost.0 0
+            let is_within = ⊑_trans lasts (meet_left κ B.witnesses.during)
+            let m = left_of a.models
+            let p = pointer_of (first_value a.values)
+            let its_look =
+                look_marked (is_unsigned u32 refl)
+                  (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned
+                  (concrete_of Self) (lane_holds T) τ m p
+                  (its_meaning (has contracts.lane-Lane-ownership refl) T) (lane_defining T m) is_within
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let place_is =
+                address_means (has contracts.lane-Address-ownership refl) (arguments_of (types.lane-Address-name T))
+            let idle_is = without_parameters types.life-Idle-head (λ _. idle_definition)
+                (has contracts.life-Idle-ownership refl)
+            let kept_is = kept_means (has contracts.kept-Kept-ownership refl) Use
+            let uses_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name Use))
+            let lent_is = lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name T))
+            let kept = left_of (right_of (right_of a.models))
+            let uses = left_of (right_of (right_of (right_of a.models)))
+            let lent = left_of (right_of (right_of (right_of (right_of a.models))))
+            let atom = number_of (left_of (right_of a.models))
+            let of = right_of (right_of kept)
+            let read = right_of (right_of uses)
+            let value = right_of (right_of lent)
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            let its_life = atom_in (now_in (piece_in read))
+            have [ "pre" ] [ "lane", "idle", "kept", "uses", "lent", "stand", "place" ] (
+                first _
+                ⨾ mono (ref_out ⦃B = G.runtime.builtins⦄ κ Self _ _)
+                    (mono (owned_out idle_is _ _ _)
+                      (mono (owned_out kept_is (concrete_of (types.kept-Kept-name Use)) kept _)
+                        (mono (owned_out uses_is (concrete_of (types.kept-Lent-name Use)) uses _)
+                          (mono (owned_out lent_is (concrete_of (types.kept-Lent-name T)) lent _)
+                            (mono (owned_out stand_is (concrete_of Stand) _ _)
+                              (first _ ⨾ owned_out place_is (concrete_of (types.lane-Address-name T)) _ _)))))))
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0.places.0
+            place_z ← obtain "place" itself
+            place_known ← obtain "place" itself
+            let place_there : at_in m ≡ place_z.0.0 = known_at place_known.0 place_known.1 facts.1.0.places.1
+            kept_y ← obtain "kept" itself
+            have [ "kept" ] [ "kept_at", "keeps" ] itself
+            kept_at ← obtain "kept_at" itself
+            rewriting 2 refl (sym kept_y.1)
+            uses_y ← obtain "uses" itself
+            have [ "uses" ] [ "uses_at", "uses" ] itself
+            uses_at ← obtain "uses_at" itself
+            lent_y ← obtain "lent" itself
+            have [ "lent" ] [ "lent_at", "lent" ] itself
+            lent_at ← obtain "lent_at" itself
+            let stood = facts.1.0.stands.0
+            let is_uses = facts.1.0.stands.1
+            let kept_there = same_place kept_at stand_known.1 (stood.1 ∙ stand_there)
+            let uses_there = same_place uses_at.0 stand_known.1 (ap (λ o. o.at) is_uses ∙ stood.1 ∙ stand_there)
+            let lent_there = same_place lent_at.0 place_known.1 (facts.1.0.value.0 ∙ place_there)
+            have [ "keeps" ] [ "keeps" ] (
+                along (λ r. mean (flender 0 (lasting (name_in kept)) (flent_place Use whole of r))) (kept_there ∙ sym stand_there)
+                ⨾ along (λ n. mean (flender 0 (lasting n) (flent_place Use whole of (stand_in m)))) (sym stood.0)
+                ⨾ add_emp
+                ⨾ mono (give stood.2) itself)
+            have [ "uses" ] [ "uses" ] (
+                along (shared Use (lasting (name_in uses)) read) (uses_there ∙ sym stand_there)
+                ⨾ along (λ n. shared Use (lasting n) read (stand_in m)) (ap (λ o. o.atom) is_uses ∙ sym stood.0))
+            have [ "lent" ] [ "lent" ] (
+                along (shared T (lasting (name_in lent)) value) (lent_there ∙ sym place_there)
+                ⨾ along (λ n. shared T (lasting n) value (at_in m)) facts.1.0.value.1)
+            let call : Comparison = record {
+              expected = out;
+              new = 1;
+              lifetime = κ;
+              address = field_pointer (concrete_of Self) 0 0 p;
+              success = 3;
+              failure = 0;
+              are_orders = (omega, omega);
+            }
+            let stands : Formula = is_going_on atom whole ⋆ is_kept m atom of
+            let mine : Formula = is_going_on atom whole ⋆ is_kept m atom of ⋆ is_lent T m atom read value
+            update [ "lane", "alive" ] [ "lane", "alive" ] its_look
+            is_field ← obtain "lane" itself
+            assigning refl
+            past_copies refl
+            addressing refl is_field
+            assigning refl
+            assigning refl
+            have [ "idle", "keeps", "uses", "lent" ] [ "mine" ] (same (mean mine))
+            let Result =
+                ((contracts.lane-impl-Lane-T-open-contract.at_generics S.declarations x).callable.stated a.ghost).result
+            let Pair = parameter_in core_types.option-Option-head (arguments_of Result) 0
+            _ ←
+                exchanging τ t (is_unsigned u32 refl) call (in_lane T m) mine ftrue (λ _. stands)
+                  (λ z. by do
+                    begin [ "word", "mine" ]
+                    have [ "word" ] [ "word" ] (along (λ n. mean (in_lane T m n)) (same_count z.0 out z.1))
+                    update [ "word", "mine" ] [ "won" ] (opens T m atom of read value)
+                    finish [ "won" ] itself)
+                  (λ _. entailed (mono itself (first _))) "lane" "mine"
+                  (the_row G B f rows (record {}) (has (calls_rows lower_rank f rows) refl) (tt, tt))
+                  refl refl is_within (passed_on B t _ suits) (calls_down B 1) itself
+                  λ _. do
+                    assigning refl
+                    switching refl
+                    assigning refl
+                    assigning refl
+                    assigning refl
+                    past_copies refl
+                    returning refl
+                    leaving [] refl (
+                        choosing _ (variant 0 []) (none_in G options Pair ⨾ with_clause λ _ it e. absurd (cc only e)))
+            assigning refl
+            switching refl
+            have [ "mine" ] [ "atom", "same", "keeps" ] itself
+            same ← obtain "same" itself
+            let one = left_of (right_of a.models)
+            let both = variant 0 [ one, kept ]
+            assigning refl
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [ "atom", "keeps" ] refl (
+                choosing _ (variant 1 [ both ]) (
+                  mono (owned_in idle_is _ one _)
+                      (along (λ r. mean (flender 0 (lasting atom) (flent_place Use whole of r))) (stand_there ∙ sym kept_there)
+                        ⨾ along (λ n. mean (flender 0 (lasting n) (flent_place Use whole of kept_y.0))) stood.0
+                        ⨾ add_emp
+                        ⨾ mono (give kept_at) itself
+                        ⨾ choosing _ (kept_y.0, refl) itself
+                        ⨾ owned_in kept_is (concrete_of (types.kept-Kept-name Use)) kept _
+                        ⨾ alone)
+                  ⨾ data_in (structure_in (as_tuple Pair 2) S.declarations (tuple_parts Pair).1) both _ refl
+                  ⨾ tuple_in Pair 2 (has (fields_use (as_tuple Pair 2)) refl) both _
+                  ⨾ some_in G options Pair both _
+                  ⨾ with_clause λ _ it e.
+                    subst (λ (o : ℕ × Stays contracts.lend-Use-Value). Stood (lane_of m) o.0 o.1) (its_some e) stood))
+    pub lane-impl-Lane-T-new-by_hand : goals.lane-impl-Lane-T-new
+    lane-impl-Lane-T-new-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-new-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        implementing_plain src.lane-impl-Lane-T-new [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-new-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let spot_is = spot_means (has contracts.block-Spot-ownership refl) Room
+            let Lane = concrete_of Self
+            let f = core.sync-atomic-plain-impl-Atomic-u32-new-contract
+            let of = left_of (right_of a.models)
+            let m = pair (number (number_of (left_of a.models))) (
+                pair (number (ghost_of a).life) (pair (left_of (right_of (left_of (right_of (right_of (right_of a.models)))))) (left_of of)))
+            let vacant_is = without_parameters types.life-Vacant-head (λ _. vacant_definition)
+                (has contracts.life-Vacant-ownership refl)
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "nobody", "spot", "stand" ] (
+                first _
+                ⨾ mono (owned_out vacant_is _ _ _)
+                    (mono (owned_out spot_is (concrete_of (types.block-Spot-name Room)) of _) (first _ ⨾ owned_out stand_is (concrete_of Stand) _ _)))
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            y ← obtain "spot" itself
+            have [ "spot" ] [ "is", "place" ] itself
+            is ← obtain "is" itself
+            let stand_there = known_at stand_known.0 stand_known.1 facts.1.0.1
+            let same = same_place is stand_known.1 stand_there
+            let empty = empty_model (contracts.lend-Use-source S.declarations).decode facts.0 (right_of of) facts.1.0.0
+            have [ "place" ] [ "empty" ] (
+                along (λ r. place Room (right_of of) r) (same ∙ sym stand_there)
+                ⨾ along (λ w. place Room w (stand_in m)) empty.1
+                ⨾ choosing _ empty.0 itself)
+            assigning refl
+            assigning refl
+            past_copies refl
+            v ←
+                invoking τ t
+                  (the_callee G B f (record {}) (has (calls_function f) refl) (tt, tt))
+                  (scalars [ counts 0 ]) [] "word" refl ⊑_static (passed_on B t _ suits) (calls_down B 1)
+                  (scalar_owned G (Ty.int u32) (counts 0) ⨾ alone ⨾ without_starred (asking_only B.wanted tt))
+            made ← obtain "word" (
+                starred_fact _ _ _ λ u. IsJustA (int_type u32) word_type × (only_field (only_field u) ≡ counts 0))
+            assigning refl
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [ "nobody", "empty" ] refl (
+                choosing _ m (
+                  add_emp
+                  ⨾ comm _ _
+                  ⨾ along (λ v. mean (owned_under (lane_holds T m) (count_kind.content v))) (sym made.1)
+                  ⨾ lane_defining T m (count_kind.content (only_field (only_field v)))
+                  ⨾ give (its_layout K T refl refl made.0)
+                  ⨾ owned_in (its_meaning (has contracts.lane-Lane-ownership refl) T) Lane m (marking Lane marker_type v)
+                  ⨾ with_clause λ _. refl))
+
+    pub lane-impl-Lane-T-end-by_hand : goals.lane-impl-Lane-T-end
+    lane-impl-Lane-T-end-by_hand G B x uses met _ =
+        let all = goals.lane-impl-Lane-T-end-uses in
+        let K = known_by G B.callees all uses in
+        let has = use_among G B.callees all uses in
+        implementing_plain src.lane-impl-Lane-T-end [ concrete_of x.T.name ]
+          contracts.lane-impl-Lane-T-end-contract none B x K refl refl
+          λ no_limit (a, _) τ t lasts suits. do
+            let instance unlimited = no_limit
+            let instance calm = entered B t suits
+            let instance builtins = G.runtime.builtins
+            let T = x.T.name
+            let Self = types.lane-Lane-name T
+            let options = has (fields_use option_type) refl
+            let stand_is = address_means (has contracts.lane-Address-ownership refl) (arguments_of Stand)
+            let spot_is = spot_means (has contracts.block-Spot-ownership refl) Room
+            let Lane = concrete_of Self
+            let m = left_of a.models
+            let into = core.sync-atomic-plain-impl-Atomic-T-into_inner-contract
+            facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+            have [ "pre" ] [ "lane", "stand" ] (
+                first _
+                ⨾ mono (owned_out (its_meaning (has contracts.lane-Lane-ownership refl) T) Lane _ _) (first _ ⨾ owned_out stand_is (concrete_of Stand) _ _))
+            stand_z ← obtain "stand" itself
+            stand_known ← obtain "stand" itself
+            rewriting 1 refl (sym stand_z.1)
+            let stand_there : stand_in m ≡ stand_z.0.0 = known_at stand_known.0 stand_known.1 facts.1.0
+            let q = stand_z.0.0
+            _ ← obtain "lane" itself
+            typed ← typing 0 refl
+            let (values, is, _) =
+                struct_value (known_struct {types = [ word_type, marker_type ]} K Lane refl) typed
+            let word = values.0
+            have [ "lane" ] [ "lane" ] (
+                first _ ⨾ along (λ v. mean (in_lane T m (count_kind.content (only_field (only_field (only_field v)))))) (sym is))
+            rewriting 0 refl (sym is)
+            past_copies refl
+            assigning refl
+            past_copies refl
+            seen ←
+                invoking τ t
+                  (the_callee G B into (record { T = unsigned_source u32 }) (has (calls_function into) refl)
+                    (tt, (record { satisfied = by_fact (scalar_is_copy G B (Ty.int u32) (has scalars_copy refl)) }, (for_ever, tt))))
+                  (passing_in [] [ nil ] [ word ]) [] "seen" refl ⊑_static
+                  (passed_on B t _ suits) (calls_down B 1)
+                  (atomic_owned (has core.sync-atomic-plain-Atomic-ownership refl) (Ty.int u32) nil word
+                    ⨾ alone
+                    ⨾ without_starred (asking_only B.wanted tt))
+            found ← obtain "seen" (starred_fact _ _ _ λ u. only_field (only_field word) ≡ u)
+            typed_seen ← typing_latest refl
+            let n_seen = number_of (scalar_model seen)
+            let is_seen = as_count typed_seen
+            have [ "lane" ] [ "lane" ] (along (λ v. mean (in_lane T m (count_kind.content v))) (found ∙ is_seen))
+            rewriting_latest refl is_seen
+            past_copies refl
+            assigning refl
+            assigning refl
+            assigning refl
+            _ ← branching refl λ is_first. do
+              have [ "lane" ] [ "_", "empty" ] (along (λ w. mean (in_lane T m w)) (let none : n_seen ≡ 0 = grind only is_first in none))
+              n ← obtain "empty" itself
+              let made = pair (pointer_model q) (number n)
+              assigning refl
+              assigning refl
+              past_copies refl
+              returning refl
+              leaving [ "empty" ] refl (
+                  choosing _ (variant 1 [ made ]) (
+                    along (λ r. place Room (number n) r) stand_there
+                    ⨾ add_emp
+                    ⨾ mono (give refl) itself
+                    ⨾ choosing _ (q, refl) itself
+                    ⨾ owned_in spot_is (concrete_of (types.block-Spot-name Room)) made _
+                    ⨾ some_in G options (types.block-Spot-name Room) made _
+                    ⨾ with_clause λ _ it e.
+                      (sym (ap (λ o. o.at) (its_some e)) ∙ pointer_kept q stand_known.1 ∙ sym stand_there,
+                        sym (ap (λ o. o.value) (its_some e)))))
+            assigning refl
+            _ ← branching refl λ is_second. do
+              have [ "lane" ] [ "_", "empty" ] (along (λ w. mean (in_lane T m w)) (let shut : n_seen ≡ closed = grind only is_second in shut))
+              n ← obtain "empty" itself
+              let made = pair (pointer_model q) (number n)
+              assigning refl
+              assigning refl
+              past_copies refl
+              returning refl
+              leaving [ "empty" ] refl (
+                  choosing _ (variant 1 [ made ]) (
+                    along (λ r. place Room (number n) r) stand_there
+                    ⨾ add_emp
+                    ⨾ mono (give refl) itself
+                    ⨾ choosing _ (q, refl) itself
+                    ⨾ owned_in spot_is (concrete_of (types.block-Spot-name Room)) made _
+                    ⨾ some_in G options (types.block-Spot-name Room) made _
+                    ⨾ with_clause λ _ it e.
+                      (sym (ap (λ o. o.at) (its_some e)) ∙ pointer_kept q stand_known.1 ∙ sym stand_there,
+                        sym (ap (λ o. o.value) (its_some e)))))
+            assigning refl
+            past_copies refl
+            returning refl
+            leaving [] refl (
+                choosing _ (variant 0 []) (none_in G options (types.block-Spot-name Room) ⨾ with_clause λ _ it e. absurd (cc only e)))
+
