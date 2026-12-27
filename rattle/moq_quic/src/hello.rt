@@ -1,0 +1,241 @@
+//! The SETUP that picks a version where the ALPN doesn't, on the first stream that a client opens in both directions.
+//!
+//! The peer's message stays in the transport, whose window bounds it, until all of it is there. So this keeps none of its bytes.
+
+use crate::version::{SPOKEN, supported};
+use kuic_fields::{Dir, StreamId};
+use kuic_resend::Retransmits;
+use kuic_stream_state::StreamsState;
+use kuic_varint::varint::VarInt;
+use moq_coding::coding::{Decoder, Encoder};
+use moq_coding::{StreamError, Version, lite};
+use moq_framing::handshake::{Client, Server};
+use qmux_streams::Written;
+
+/// The framing of the SETUP, whichever versions it is about.
+const FRAMING: Version = Version::Lite(lite::Version::Lite01);
+
+/// A message's type and size.
+const HEAD: u64 = 3;
+
+/// No parameters, by their count.
+const NO_PARAMETERS: [u8; 1] = [0];
+
+/// It comes before everything else.
+const FIRST: i64 = i64::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The client opens the stream, and the server waits for it.
+    Start,
+    Write,
+    Read,
+    /// The client reads until the server ended the stream, or the server would lose its answer.
+    Drain,
+    /// Both sides agree. The server reads no more of the stream once the client has its answer, but not before: the client may take
+    /// that for a refusal.
+    Linger,
+    Over,
+}
+
+/// What a step did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// Something. Ask again.
+    Busy,
+    /// Nothing, until the transport has news of the stream.
+    Wait,
+    /// Both sides speak [`SPOKEN`] from now on.
+    Agreed,
+    Failed(Fault),
+}
+
+/// Why both sides can't agree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// They have no version in common.
+    Version,
+    /// The peer's SETUP isn't one, or has bytes after it.
+    Malformed,
+    /// The peer gave the stream up.
+    Cut,
+    /// We couldn't write ours.
+    Internal,
+}
+
+#[derive(Drop)]
+pub struct Hello {
+    is_client: bool,
+    step: Step,
+    id: Option<StreamId>,
+    /// Our message, and how much of it the transport has.
+    out: Vec<u8>,
+    sent: usize,
+    /// How many of the peer's bytes to wait for.
+    want: u64,
+}
+
+/// What the peer's bytes say.
+enum Heard {
+    /// Nothing before so many are there.
+    More(u64),
+    /// The version that both speak, in a message of so many bytes.
+    Agreed(usize),
+    Failed(Fault),
+}
+
+impl Hello {
+    pub fn new(is_client: bool) -> Hello {
+        Hello { is_client, step: Step::Start, id: None, out: Vec::new(), sent: 0, want: HEAD }
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.step == Step::Over
+    }
+
+    /// Does one thing.
+    pub fn poll(&mut self, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        let Some(id) = self.id else { return self.start(streams, pending) };
+        match self.step {
+            Step::Start | Step::Over => Told::Wait,
+            Step::Write => self.write(id, streams, pending),
+            Step::Read => self.read(id, streams, pending),
+            Step::Drain => self.drain(id, streams, pending),
+            Step::Linger => self.linger(id, streams, pending),
+        }
+    }
+
+    fn start(&mut self, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        let id = if self.is_client { streams.open(Dir::Bi, None, FIRST, pending) } else { streams.accept(Dir::Bi) };
+        let Ok(Some(id)) = id else { return Told::Wait };
+        self.id = Some(id);
+        if !self.is_client {
+            self.step = Step::Read;
+            return Told::Busy;
+        }
+        let offer = Client { versions: supported().codes(), parameters: &NO_PARAMETERS };
+        let mut out = Encoder::new(Vec::new(), FRAMING.form());
+        if offer.encode(&mut out, FRAMING).is_err() {
+            return Told::Failed(Fault::Internal);
+        }
+        self.out = out.finish();
+        self.step = Step::Write;
+        Told::Busy
+    }
+
+    fn write(&mut self, id: StreamId, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        let rest = self.out.get(self.sent..).unwrap_or(&[]);
+        if !rest.is_empty() {
+            return match streams.write(id, rest, pending) {
+                Ok(Written::Bytes(count)) => {
+                    self.sent = self.sent.saturating_add(count);
+                    Told::Busy
+                }
+                Ok(Written::Blocked) => Told::Wait,
+                Err(_) => Told::Failed(Fault::Cut),
+            };
+        }
+        self.out = Vec::new();
+        self.sent = 0;
+        if self.is_client {
+            self.step = Step::Read;
+            return Told::Busy;
+        }
+        if streams.finish(id, pending).is_err() {
+            return Told::Failed(Fault::Cut);
+        }
+        self.step = Step::Linger;
+        Told::Agreed
+    }
+
+    /// What `bytes` say, which start with the peer's message.
+    fn hear(&self, bytes: &[u8]) -> Heard {
+        let mut r = Decoder::new(bytes, FRAMING.form());
+        let is_shared = if self.is_client {
+            match Server::decode(&mut r, FRAMING) {
+                Ok(it) => Ok(it.version == SPOKEN.code()),
+                Err(it) => Err(it),
+            }
+        } else {
+            match Client::decode(&mut r, FRAMING) {
+                Ok(it) => Ok(it.select(&supported()).is_ok()),
+                Err(it) => Err(it),
+            }
+        };
+        match is_shared {
+            Ok(true) => Heard::Agreed(bytes.len().saturating_sub(r.rest().len())),
+            Ok(false) => Heard::Failed(Fault::Version),
+            Err(moq_coding::coding::DecodeError::Short) => match bytes {
+                [_, high, low, ..] => Heard::More(HEAD + *high as u64 * 256 + *low as u64),
+                _ => Heard::More(HEAD),
+            },
+            Err(_) => Heard::Failed(Fault::Malformed),
+        }
+    }
+
+    fn read(&mut self, id: StreamId, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        let lease = match streams.lease(id, self.want, pending) {
+            Ok(Some(it)) => it,
+            Ok(None) => return Told::Wait,
+            Err(_) => return Told::Failed(Fault::Cut),
+        };
+        match self.hear(streams.leased(id)) {
+            Heard::Failed(fault) => Told::Failed(fault),
+            Heard::More(want) => {
+                // The size is in what came, so it only asks for more than that once.
+                if lease.fin || want <= self.want {
+                    return Told::Failed(Fault::Malformed);
+                }
+                self.want = want;
+                Told::Busy
+            }
+            Heard::Agreed(len) => {
+                if self.is_client {
+                    // One more byte than there may be.
+                    self.want = (len as u64).saturating_add(1);
+                    self.step = Step::Drain;
+                    return Told::Busy;
+                }
+                streams.give_back(id, len.min(lease.len), None, pending);
+                self.answer()
+            }
+        }
+    }
+
+    fn answer(&mut self) -> Told {
+        let answer = Server { version: SPOKEN.code(), parameters: &NO_PARAMETERS };
+        let mut out = Encoder::new(Vec::new(), FRAMING.form());
+        if answer.encode(&mut out, FRAMING).is_err() {
+            return Told::Failed(Fault::Internal);
+        }
+        self.out = out.finish();
+        self.step = Step::Write;
+        Told::Busy
+    }
+
+    fn drain(&mut self, id: StreamId, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        match streams.lease(id, self.want, pending) {
+            Ok(Some(lease)) if lease.fin && (lease.len as u64) < self.want => {
+                streams.give_back(id, lease.len, None, pending);
+                let _ = streams.finish(id, pending);
+                streams.release(id);
+                self.step = Step::Over;
+                Told::Agreed
+            }
+            Ok(None) => Told::Wait,
+            Ok(Some(_)) => Told::Failed(Fault::Malformed),
+            Err(_) => Told::Failed(Fault::Cut),
+        }
+    }
+
+    fn linger(&mut self, id: StreamId, streams: &mut StreamsState, pending: &mut Retransmits) -> Told {
+        if let Ok(None) = streams.ended(id) {
+            return Told::Wait;
+        }
+        // The client may have ended its half already.
+        let _ = streams.stop(id, VarInt::from_u32(StreamError::Cancel.to_code()), pending);
+        streams.release(id);
+        self.step = Step::Over;
+        Told::Busy
+    }
+}

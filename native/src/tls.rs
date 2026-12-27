@@ -32,10 +32,37 @@ impl Identity {
         Identity(configs(true, true).ok())
     }
 
+    /// The same certificate, whose handshakes agree on one of these protocols, by the server's order. The list is as TLS has it (RFC 7301):
+    /// each name comes after its length in one byte. If it isn't one, this is empty. Without a name, neither side offers any.
+    pub fn offer(&self, protocols: &[u8]) -> Identity {
+        Identity(self.0.as_ref().and_then(|(client, server)| {
+            let names = names(protocols)?;
+            let (mut client, mut server) =
+                (ClientConfig::clone(client), ServerConfig::clone(server));
+            client.alpn_protocols.clone_from(&names);
+            server.alpn_protocols = names;
+            Some((Arc::new(client), Arc::new(server)))
+        }))
+    }
+
     /// The same test pair with an empty trust store, to exercise unknown_ca.
     pub fn untrusted() -> Identity {
         Identity(configs(false, false).ok())
     }
+}
+
+/// None if a name is empty, or cut off.
+fn names(mut list: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut names = Vec::new();
+    while let Some((&len, rest)) = list.split_first() {
+        let (name, rest) = rest.split_at_checked(usize::from(len))?;
+        if name.is_empty() {
+            return None;
+        }
+        names.push(name.to_vec());
+        list = rest;
+    }
+    Some(names)
 }
 
 fn configs(
@@ -85,6 +112,8 @@ pub struct Session {
     known: bool,
     confirmed: bool,
     early_taken: bool,
+    /// Kept from a server's TLS, which goes once it is confirmed.
+    protocol: Vec<u8>,
 }
 
 /// Keys waiting to be moved out exactly once. A key update only replaces packet keys.
@@ -112,6 +141,7 @@ impl Session {
             known: false,
             confirmed: false,
             early_taken: false,
+            protocol: Vec::new(),
         }
     }
 
@@ -199,6 +229,7 @@ impl Session {
             return false;
         }
         if matches!(self.tls, Some(Connection::Server(_))) {
+            self.protocol = self.protocol().to_vec();
             self.tls = None;
             self.flight.clear();
             self.confirmed = true;
@@ -276,6 +307,14 @@ impl Session {
     /// Whether the handshake is over, and hasn't failed.
     pub fn is_done(&self) -> bool {
         self.confirmed || self.tls.as_ref().is_some_and(|tls| !tls.is_handshaking())
+    }
+
+    /// The protocol that both sides agreed on, or nothing if they agreed on none, or not yet.
+    pub fn protocol(&self) -> &[u8] {
+        self.tls
+            .as_ref()
+            .map_or(Some(&self.protocol[..]), |tls| tls.alpn_protocol())
+            .unwrap_or_default()
     }
 
     /// The transport parameters that the peer sent, or none yet.

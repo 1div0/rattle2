@@ -1,0 +1,13 @@
+//! What joins a QUIC connection and a MoQ session, as steps without IO.
+//!
+//! - [`version`] says what an ALPN means, and [`hello`] has the SETUP by which both sides agree without one.
+//! - [`links`] knows which QUIC stream is which of the session's.
+//! - [`driver`] moves bytes and what happened to a stream from one to the other.
+#![never_panics]
+#![total]
+
+pub mod driver;
+pub mod hello;
+pub mod links;
+pub mod short;
+pub mod version;

@@ -1,0 +1,23 @@
+//! Whether [`moq_quic`]'s driver carries a session over a connection, for Rattle's interpreter and the translation to run.
+//!
+//! [`cases`] has two sessions talk over a bad network, [`net`], and one with a client that says anything.
+#![never_panics]
+#![total]
+
+pub mod cases;
+pub mod flow;
+mod net;
+
+/// 0 if the cases find nothing wrong, or else which `return` of [`cases`] it was, and 100 more for each script after the first.
+fn main() -> u8 {
+    let pair = cases::pair_cases(&[0, 0, 0, 0, 1, 1, 0, 2, 200, 2, 90, 5, 0, 8, 40]);
+    if pair < cases::WRONG {
+        return pair as u8;
+    }
+    let wire = cases::wire_cases(&[0, 0, 0, 0, 0, 2, 0, 1, 1, 0, 8, 1, 14, 40]);
+    if wire < cases::WRONG {
+        return 100 + wire as u8;
+    }
+    let flow = flow::flow_cases(&[0, 0, 0, 0, 1, 0, 90, 3, 20, 6, 30, 7, 9, 1, 5]);
+    if flow < cases::WRONG { 200 + flow.min(50) as u8 } else { 0 }
+}

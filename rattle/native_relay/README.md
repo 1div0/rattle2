@@ -15,7 +15,7 @@ just native-relay                       # prove it, compile it at -O3, and test 
 .tmp/proofs/native_relay 4443 4         # serve 127.0.0.1:4443 with 4 workers
 ```
 
-**The framing is ours, and nothing else speaks it.** MoQ runs over QUIC, where each stream is its own. Here a peer has one TCP connection, whose records start with a length in four bytes and [a kind](shard/src/wire.rt), and then have moq-lite-07's own bytes. Datagrams go over UDP.
+**The framing is ours, for this experiment and its tests, and nothing else speaks it.** [`native_moq`](../native_moq/README.md#moq-over-native-quic) has MoQ over QUIC as moq speaks it. MoQ runs over QUIC, where each stream is its own. Here a peer has one TCP connection, whose records start with a length in four bytes and [a kind](shard/src/wire.rt), and then have moq-lite-07's own bytes. Datagrams go over UDP.
 
 [`shard`](shard) is one worker without its sockets, and [`relay.rt`](src/relay.rt) the loop around it. The first worker has all routes, and takes the connections and deals them out. A group goes from its publisher's worker to each worker with a reader, once, and is stored there. Workers hand each other batches through [a box for each two of them](src/mail.rt), and wake whoever sleeps with an `eventfd`.
 
@@ -41,7 +41,7 @@ just native-relay                       # prove it, compile it at -O3, and test 
 
 ## What else Linux offers
 
-What `std` has beside that, and whether it could replace the C and Rust that [`native_ffi`](../native_ffi/README.md#foreign-calls) trusts. It has 46 axioms, 3 of them for UDP. `native_relay` and `lockdown` have none. We only read the rows without a "used" or "measured", and built nothing for them:
+What `std` has beside that, and whether it could replace the C and Rust that [`native_ffi`](../native_ffi/README.md#foreign-calls) trusts. It has 48 axioms, 3 of them for UDP. `native_relay` and `lockdown` have none. We only read the rows without a "used" or "measured", and built nothing for them:
 
 | | Worth it? |
 |---|---|

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 ghost { use Rattle.kuic_settings.specs as set_specs };
 
-pub(crate) type Conn = Connection<Control, Mask, Seal, Opener, Tls, Chance, Tickets, Controls>;
+pub type Conn = Connection<Control, Mask, Seal, Opener, Tls, Chance, Tickets, Controls>;
 
 pub(crate) fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
@@ -266,7 +266,7 @@ pub(crate) fn standard() -> types::Config {
 
 // ---- What comes out
 
-pub(crate) fn event(from: kuic_conn::Event) -> Event {
+pub fn event(from: kuic_conn::Event) -> Event {
     match from {
         kuic_conn::Event::Route(kuic_route::Event::NeedIds { path, count }) => Event::NeedIds(path.0, count),
         kuic_conn::Event::Route(kuic_route::Event::Retired { path, sequence }) => Event::Retired(path.0, sequence),
@@ -354,7 +354,7 @@ fn frame_type(from: Option<frame::kind::FrameType>) -> Option<VarInt> {
     }
 }
 
-pub(crate) fn lost(from: &kuic_life::Lost) -> Lost {
+pub fn lost(from: &kuic_life::Lost) -> Lost {
     match from {
         kuic_life::Lost::Closed { code, reason } => Lost::Closed(VarInt::from_inner(*code), reason.clone()),
         kuic_life::Lost::Fault(TransportError { code, frame, reason }) => {

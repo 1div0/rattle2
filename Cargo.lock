@@ -902,6 +902,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moq_quic_checks"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+ "stand-ins",
+]
+
+[[package]]
 name = "moq_reconnect"
 version = "0.0.0"
 dependencies = [

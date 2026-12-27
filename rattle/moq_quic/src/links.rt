@@ -1,0 +1,235 @@
+//! Which QUIC stream is which of the session's.
+
+use crate::short::Short;
+use kuic_fields::StreamId;
+use session_edge::Stream;
+
+/// One stream, for as long as the session knows it.
+#[derive(Clone, Copy)]
+pub struct Link {
+    pub stream: Stream,
+    /// `None` while the peer lets us open no more.
+    pub id: Option<StreamId>,
+    pub is_bidi: bool,
+    /// The peer opened it.
+    pub is_theirs: bool,
+    pub priority: i64,
+    /// The session didn't end its half yet, and didn't hear the end of the peer's.
+    pub sends: bool,
+    pub reads: bool,
+    /// It has bytes to write, and the transport may take some.
+    pub may_write: bool,
+    /// The transport may have bytes that the session takes.
+    pub may_read: bool,
+    /// The peer's half ended, and the session has all of its bytes.
+    pub is_ending: bool,
+}
+
+/// All of them, by the slots that the session gives its streams.
+#[derive(Drop)]
+pub struct Links {
+    all: Short<Link>,
+    /// The slots by the numbers of the QUIC streams.
+    ids: Short<u64>,
+    /// Those that may write or read.
+    busy: Short<()>,
+    /// Those whose end the session has to hear of.
+    ending: Short<()>,
+    /// The slot of the last one that was busy, so that each has its turn.
+    turn: u64,
+    /// How many wait to be opened, with one direction and with both.
+    waiting: [u32; 2],
+}
+
+fn kind(is_bidi: bool) -> usize
+    ensures { result < 2 }
+{
+    if is_bidi { 1 } else { 0 }
+}
+
+fn slot(stream: Stream) -> u64 {
+    stream.id().slot() as u64
+}
+
+impl Links {
+    pub fn new() -> Links {
+        Links { all: Short::new(), ids: Short::new(), busy: Short::new(), ending: Short::new(), turn: 0, waiting: [0, 0] }
+    }
+
+    /// How many there are.
+    pub fn len(&self) -> usize
+        ensures { result ≤ types.short-LINKS_MAX }
+    {
+        self.all.len()
+    }
+
+    /// Keeps one of ours, which has no QUIC stream yet. False if its slot is taken, which no session does.
+    #[must_use]
+    pub fn insert(&mut self, stream: Stream, is_bidi: bool, priority: i64) -> bool {
+        self.add(Link { stream, id: None, is_bidi, is_theirs: false, priority, sends: true, reads: is_bidi, may_write: false, may_read: false, is_ending: false })
+    }
+
+    /// The same for one of the peer's.
+    #[must_use]
+    pub fn insert_theirs(&mut self, stream: Stream, is_bidi: bool) -> bool {
+        self.add(Link { stream, id: None, is_bidi, is_theirs: true, priority: 0, sends: is_bidi, reads: true, may_write: false, may_read: false, is_ending: false })
+    }
+
+    fn add(&mut self, link: Link) -> bool {
+        let slot = slot(link.stream);
+        if self.all.has(slot) {
+            return false;
+        }
+        if !self.all.put(slot, link) {
+            return false;
+        }
+        let kind = kind(link.is_bidi);
+        self.waiting[kind] = self.waiting[kind].saturating_add(1);
+        true
+    }
+
+    /// Says which QUIC stream it is. From now on it may write and read.
+    #[must_use]
+    pub fn open(&mut self, stream: Stream, id: StreamId) -> bool {
+        let number = id.0.into_inner();
+        if self.ids.has(number) || !self.ids.put(number, slot(stream)) {
+            return false;
+        }
+        let Some(link) = self.get_mut(stream) else { return false };
+        if link.id.is_some() {
+            return false;
+        }
+        link.id = Some(id);
+        link.may_read = link.reads;
+        let is_busy = link.may_read || link.may_write;
+        let kind = kind(link.is_bidi);
+        self.waiting[kind] = self.waiting[kind].saturating_sub(1);
+        if is_busy {
+            self.busy.put(slot(stream), ());
+        }
+        true
+    }
+
+    pub fn get(&self, stream: Stream) -> Option<Link> {
+        match self.all.get(slot(stream)) {
+            Some(link) if link.stream == stream => Some(*link),
+            _ => None,
+        }
+    }
+
+    pub fn find(&self, id: u64) -> Option<Link> {
+        match self.all.get(*self.ids.get(id)?) {
+            Some(link) => Some(*link),
+            None => None,
+        }
+    }
+
+    fn get_mut(&mut self, stream: Stream) -> Option<&mut Link> {
+        match self.all.get_mut(slot(stream)) {
+            Some(link) if link.stream == stream => Some(link),
+            _ => None,
+        }
+    }
+
+    pub fn set_priority(&mut self, stream: Stream, priority: i64) {
+        if let Some(link) = self.get_mut(stream) {
+            link.priority = priority;
+        }
+    }
+
+    pub fn wants_write(&mut self, stream: Stream, wants: bool) {
+        let Some(link) = self.get_mut(stream) else { return };
+        link.may_write = wants && link.sends;
+        if link.may_write && link.id.is_some() {
+            self.busy.put(slot(stream), ());
+        }
+    }
+
+    pub fn wants_read(&mut self, stream: Stream, wants: bool) {
+        let Some(link) = self.get_mut(stream) else { return };
+        link.may_read = wants && link.reads && !link.is_ending;
+        if link.may_read && link.id.is_some() {
+            self.busy.put(slot(stream), ());
+        }
+    }
+
+    /// The next one that may write or read. It has to say so again to come back.
+    pub fn next_busy(&mut self) -> Option<Link> {
+        let slot = self.busy.after(self.turn)?;
+        self.turn = slot;
+        self.busy.take(slot);
+        Some(*self.all.get(slot)?)
+    }
+
+    /// The session has all bytes of the peer's half, which ended.
+    pub fn end(&mut self, stream: Stream) {
+        let Some(link) = self.get_mut(stream) else { return };
+        link.may_read = false;
+        link.is_ending = true;
+        self.ending.put(slot(stream), ());
+    }
+
+    pub fn next_ending(&mut self) -> Option<Link> {
+        let slot = self.ending.after(u64::MAX)?;
+        self.ending.take(slot);
+        Some(*self.all.get(slot)?)
+    }
+
+    /// The most urgent one that waits to be opened, and of these the one that waits for longest.
+    pub fn next_waiting(&self, is_bidi: bool) -> Option<Link> {
+        if self.waiting[kind(is_bidi)] == 0 {
+            return None;
+        }
+        let mut best: Option<Link> = None;
+        'links: for link in self.all.values() {
+            if link.id.is_some() || link.is_bidi != is_bidi {
+                continue;
+            }
+            let is_better = match best {
+                Some(it) => link.priority > it.priority || (link.priority == it.priority && link.stream.serial() < it.stream.serial()),
+                None => true,
+            };
+            if is_better {
+                best = Some(*link);
+            }
+        }
+        best
+    }
+
+    /// One half is over: what we send, or what the peer does. Gives the link once both are, which is gone then.
+    pub fn close(&mut self, stream: Stream, is_ours: bool) -> Option<Link> {
+        let link = self.get_mut(stream)?;
+        if is_ours {
+            link.sends = false;
+            link.may_write = false;
+        } else {
+            link.reads = false;
+            link.may_read = false;
+        }
+        if link.sends || link.reads {
+            return None;
+        }
+        self.remove(slot(stream))
+    }
+
+    fn remove(&mut self, slot: u64) -> Option<Link> {
+        let link = self.all.take(slot)?;
+        self.busy.take(slot);
+        self.ending.take(slot);
+        match link.id {
+            Some(id) => {
+                self.ids.take(id.0.into_inner());
+            }
+            None => {
+                let kind = kind(link.is_bidi);
+                self.waiting[kind] = self.waiting[kind].saturating_sub(1);
+            }
+        }
+        Some(link)
+    }
+
+    /// The connection is over, and all of its streams with it.
+    pub fn clear(&mut self) {
+        *self = Links::new();
+    }
+}

@@ -156,6 +156,11 @@ impl Session {
         if foreign::has_params(&self.tls) { Some(foreign::peer_params(&self.tls)) } else { None }
     }
 
+    /// What ALPN agreed on, or nothing if there was none, or none yet.
+    pub fn protocol(&self) -> &[u8] {
+        foreign::protocol(&self.tls)
+    }
+
     pub fn confirmed(&mut self) -> bool {
         foreign::confirm(&mut self.tls)
     }

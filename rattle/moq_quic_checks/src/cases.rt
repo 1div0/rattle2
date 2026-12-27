@@ -1,0 +1,647 @@
+//! What Rattle's interpreter and the translation both run, to compare them. Less than [`WRONG`] says what is wrong.
+
+use crate::net::{CLIENT, MANY, MILLI, Net, SERVER, START, config, weather};
+use kuic_connection::edge::VarInt;
+use kuic_connection::types::Lost;
+use kio::clock::Instant;
+use moq_quic::driver::{Driver, End, Step};
+use moq_session::edge::{Config, Endpoint, Event, Identity, Info, Origin, Probing, RangeLimits, Rights, Start};
+use session_checks::pair::wanted;
+use session_checks::script::{Script, fold, limits};
+use session_edge::{Group, Reader, Step as Read, Track};
+
+/// Every other answer is a sum of what happened.
+pub const WRONG: u64 = 100;
+
+/// The most things that happen between two steps, and until all is over.
+const TURNS: u32 = 300;
+const LAST: u32 = 4000;
+
+/// A code of an application.
+const BYE: u32 = 71;
+/// Version negotiation failed.
+const VERSION: u32 = 0x15;
+const PROTOCOL: u32 = 3;
+
+/// Two sessions, each with its driver, over the network.
+#[derive(Drop)]
+pub(crate) struct Talk {
+    pub(crate) net: Net,
+    pub(crate) peers: [Driver; 2],
+    pub(crate) ends: [Endpoint; 2],
+    alpn: Option<Vec<u8>>,
+    pub(crate) hash: u64,
+    overs: [Option<End>; 2],
+    pub(crate) is_complete: bool,
+    is_refused: bool,
+    pub(crate) is_stuck: bool,
+}
+
+/// What TLS agrees on.
+fn protocol(byte: usize) -> Option<Vec<u8>> {
+    match byte % 16 {
+        0..=6 => Some(b"moq-lite-07".to_vec()),
+        7..=9 => Some(b"moql".to_vec()),
+        10..=12 => None,
+        13 => Some(b"moqt-18".to_vec()),
+        14 => Some(b"moq-lite-06".to_vec()),
+        _ => Some([0xff, b'h', b'3'].to_vec()),
+    }
+}
+
+fn endpoint(is_client: bool, few: usize) -> Endpoint {
+    let config = Config {
+        limits: limits(few),
+        ranges: RangeLimits::new(),
+        is_client,
+        takes_tokens: false,
+        probing: Probing::None,
+        origin: Origin::new(if is_client { 5 } else { 6 }),
+    };
+    // The slabs are small, so that frames come in chunks, and have room for all that a script writes.
+    Endpoint::with_config(1 << 20, 256, 4096, config, Rights::all(), None, None)
+}
+
+impl Talk {
+    pub(crate) fn new(net: Net, alpn: Option<Vec<u8>>, few: [usize; 2]) -> Talk {
+        Talk {
+            net,
+            peers: [Driver::new(true, Instant::from_nanos(START)), Driver::new(false, Instant::from_nanos(START))],
+            ends: [endpoint(true, few[0]), endpoint(false, few[1])],
+            alpn,
+            hash: 0xcbf29ce484222325,
+            overs: [None, None],
+            is_complete: false,
+            is_refused: false,
+            is_stuck: false,
+        }
+    }
+
+    fn fold(&mut self, word: u64) {
+        self.hash = fold(self.hash, word);
+    }
+
+    /// Does all that a side wants, and puts on its way what it sends.
+    fn drive(&mut self, at: usize) {
+        let at = at % 2;
+        let mut is_idle = false;
+        'steps: for _ in 0..MANY {
+            let Some(conn) = self.net.side(at).conn.core_mut() else { break };
+            let step = self.peers[at].next(conn, &mut self.ends[at]);
+            match step {
+                Step::Connected => {
+                    let name = match &self.alpn {
+                        Some(it) => Some(it.as_slice()),
+                        None => None,
+                    };
+                    self.peers[at].start(name);
+                }
+                Step::Tell(event) => match event {
+                    Event::Complete(_) => self.is_complete = true,
+                    Event::Refused(_, code) => {
+                        self.is_refused = true;
+                        self.fold(code as u64);
+                    }
+                    Event::Setup(_) => self.fold(17),
+                    _ => self.fold(18),
+                },
+                Step::Over(end) => {
+                    self.is_stuck = self.is_stuck || self.overs[at].is_some();
+                    self.overs[at] = Some(end);
+                    self.fold(match end {
+                        End::Closed(code) => 1000 + code as u64,
+                        End::Lost => 19,
+                    });
+                }
+                Step::Busy => {}
+                Step::Idle => {
+                    is_idle = true;
+                    break;
+                }
+            }
+        }
+        if !is_idle || self.peers[at].links() > 256 {
+            self.is_stuck = true;
+        }
+        self.net.transmit(at);
+    }
+
+    /// Lets time pass until `end`, or until nothing more happens. After so many things it stops earlier.
+    pub(crate) fn run(&mut self, end: u64, turns: u32) {
+        self.drive(CLIENT);
+        self.drive(SERVER);
+        'turns: for _ in 0..turns {
+            let due = match (self.due(CLIENT), self.due(SERVER)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, b) => b,
+            };
+            let next = match self.net.next(due) {
+                Some(at) if at <= end => Some(at),
+                _ => None,
+            };
+            let Some(at) = next else {
+                if end != u64::MAX {
+                    self.tick(end);
+                }
+                return;
+            };
+            self.tick(at);
+            match self.net.happen() {
+                Some(to) => self.drive(to),
+                None => {
+                    self.drive(CLIENT);
+                    self.drive(SERVER);
+                }
+            }
+        }
+    }
+
+    /// When a side's session has something to do.
+    fn due(&self, at: usize) -> Option<u64> {
+        match self.peers[at % 2].due(&self.ends[at % 2]) {
+            Some(it) => Some(it.to_nanos()),
+            None => None,
+        }
+    }
+
+    fn tick(&mut self, at: u64) {
+        self.net.now = self.net.now.max(at);
+        let now = Instant::from_nanos(self.net.now);
+        let [client, server] = &mut self.ends;
+        self.peers[0].advance(client, now);
+        self.peers[1].advance(server, now);
+    }
+
+    pub(crate) fn is_over(&self) -> bool {
+        self.overs[0].is_some() && self.overs[1].is_some()
+    }
+
+    /// Closes the connection from one side, and waits until the other knows.
+    pub(crate) fn part(&mut self, from: usize) -> u64 {
+        let was_over = [self.overs[0], self.overs[1]];
+        self.peers[from % 2].abort(BYE);
+        self.run(u64::MAX, LAST);
+        if self.is_stuck {
+            return 1;
+        }
+        if !self.is_over() {
+            // The server may never have heard of a client that gave up at once.
+            if self.overs[CLIENT].is_some() && self.net.side(SERVER).is_unheard() {
+                return WRONG;
+            }
+            return 2;
+        }
+        if was_over[0].is_none() && was_over[1].is_none() {
+            // Whoever closed it said so to itself. The other may have given up at the same time, or never hear of it.
+            if self.overs[from % 2] != Some(End::Closed(BYE)) && self.overs[from % 2] != Some(End::Lost) {
+                return 3;
+            }
+        }
+        if self.peers[0].links() != 0 || self.peers[1].links() != 0 {
+            return 4;
+        }
+        WRONG
+    }
+}
+
+/// What the publisher wrote of a group.
+#[derive(Clone, Copy)]
+pub(crate) struct Wrote {
+    key: u64,
+    len: u64,
+    is_whole: bool,
+}
+
+/// What the subscriber read.
+#[derive(Drop)]
+pub(crate) struct Reading {
+    pub(crate) key: u64,
+    pub(crate) at: u64,
+    /// How many groups it has whole, and how many ended before that or are gone.
+    pub(crate) whole: u64,
+    pub(crate) cuts: u64,
+    /// It went on to a newer group before an older one came, as sessions send the newest first.
+    has_missed: bool,
+    pub(crate) is_wrong: bool,
+}
+
+impl Reading {
+    pub(crate) fn new() -> Reading {
+        Reading { key: 0, at: 0, whole: 0, cuts: 0, has_missed: false, is_wrong: false }
+    }
+}
+
+pub(crate) fn read(end: &mut Endpoint, reader: Reader, wrote: &[Wrote], state: &mut Reading, hash: u64) -> u64 {
+    let mut hash = hash;
+    'steps: for _ in 0..MANY {
+        match end.poll(reader, 7) {
+            Read::Wait | Read::End => break,
+            Read::Lost => {
+                state.has_missed = true;
+                state.cuts = state.cuts.saturating_add(1);
+                hash = fold(hash, 2);
+            }
+            Read::Group(key) => {
+                state.key = key;
+                state.at = 0;
+                hash = fold(hash, key.saturating_add(3));
+            }
+            Read::Finished(key) => {
+                let mut is_right = false;
+                'groups: for it in wrote.iter() {
+                    if it.key == key && it.is_whole && it.len == state.at && state.key == key {
+                        is_right = true;
+                    }
+                }
+                state.is_wrong = state.is_wrong || !is_right;
+                state.whole = state.whole.saturating_add(1);
+                hash = fold(hash, key.saturating_add(4));
+            }
+            Read::Cut(key) => {
+                state.cuts = state.cuts.saturating_add(1);
+                hash = fold(hash, key.saturating_add(5));
+            }
+            Read::Chunk { len: _, left: _ } => {
+                let Some(bytes) = end.chunk(reader) else { break };
+                'bytes: for byte in bytes.iter() {
+                    state.is_wrong = state.is_wrong || *byte != wanted(state.key, state.at);
+                    state.at = state.at.saturating_add(1);
+                }
+                hash = fold(hash, state.at);
+            }
+        }
+    }
+    hash
+}
+
+/// The group that is being written.
+#[derive(Drop)]
+pub(crate) struct Writing {
+    source: Track,
+    open: Option<Group>,
+    pub(crate) wrote: Vec<Wrote>,
+}
+
+impl Writing {
+    pub(crate) fn new(source: Track) -> Writing {
+        Writing { source, open: None, wrote: Vec::new() }
+    }
+
+    /// The key of the group that it begins next.
+    pub(crate) fn next(&self) -> u64 {
+        self.wrote.len() as u64
+    }
+
+    /// Gives up the group that is open.
+    pub(crate) fn cut(&mut self, end: &mut Endpoint) {
+        if let Some(group) = self.open.take() {
+            end.abort(group);
+        }
+    }
+
+    pub(crate) fn begin(&mut self, end: &mut Endpoint) {
+        self.finish(end);
+        let key = self.wrote.len() as u64;
+        self.open = end.begin(self.source, key);
+        if self.open.is_some() {
+            self.wrote.push(Wrote { key, len: 0, is_whole: false });
+        }
+    }
+
+    pub(crate) fn write(&mut self, end: &mut Endpoint, len: usize) {
+        let (Some(group), Some(last)) = (self.open, self.wrote.last_mut()) else { return };
+        let mut bytes = Vec::new();
+        'fill: for at in 0..len as u64 {
+            bytes.push(wanted(last.key, last.len.saturating_add(at)));
+        }
+        if end.write(group, &bytes, 0) == Some(bytes.len()) {
+            last.len = last.len.saturating_add(len as u64);
+        }
+    }
+
+    pub(crate) fn finish(&mut self, end: &mut Endpoint) {
+        let (Some(group), Some(last)) = (self.open.take(), self.wrote.last_mut()) else { return };
+        if last.len == 0 || !end.finish(group) {
+            // A group without a frame is none.
+            end.abort(group);
+            return;
+        }
+        last.is_whole = true;
+    }
+
+    fn whole(&self) -> u64 {
+        let mut whole = 0u64;
+        'groups: for it in self.wrote.iter() {
+            if it.is_whole {
+                whole = whole.saturating_add(1);
+            }
+        }
+        whole
+    }
+}
+
+/// One side publishes a track, and the other subscribes to it. The script says which protocol TLS agrees on, how bad the network is, how
+/// much each side lets the other send, and what they do. Unless one of them closes the connection, or it breaks, the
+/// subscription ends with every group that it is owed. The reader gets each as it was written, or is told that it missed one.
+pub fn pair_cases(bytes: &[u8]) -> u64 {
+    let mut script = Script { rest: bytes };
+    let alpn = protocol(script.byte());
+    let bad = script.byte();
+    let (client, server) = (script.byte(), script.byte());
+    let few = script.byte();
+    let seed = script.byte();
+    let Some(net) = Net::new(&config(client), &config(server), weather(bad), seed as u64) else { return 5 };
+    let is_spoken = alpn.as_deref() != Some(b"moqt-18") && alpn.as_deref() != Some(b"moq-lite-06") && alpn.as_deref() != Some(&[0xff, b'h', b'3']);
+    let mut talk = Talk::new(net, alpn, [few % 16, few / 16]);
+    let (from, to) = if seed % 2 == 0 { (SERVER, CLIENT) } else { (CLIENT, SERVER) };
+
+    let Some(source) = talk.ends[from].open_track() else { return 6 };
+    let Some(identity) = Identity::named("i") else { return 7 };
+    talk.ends[from].publish("a/b", &identity, "video", Info::new(), source);
+    let Some(sink) = talk.ends[to].open_track() else { return 8 };
+    let Some(reader) = talk.ends[to].open_reader(sink, Some(0)) else { return 9 };
+    let Some(stream) = talk.ends[to].subscribe("a/b", None, "video", Start::Oldest, None, 3, sink) else { return 10 };
+    let mut writing = Writing::new(source);
+    let mut state = Reading::new();
+    let mut is_cut = false;
+
+    let steps = script.rest.len() / 2;
+    'steps: for _ in 0..steps {
+        let (op, more) = (script.byte(), script.byte());
+        match op % 16 {
+            0 | 1 => writing.begin(&mut talk.ends[from]),
+            2..=5 => writing.write(&mut talk.ends[from], more),
+            6 => writing.write(&mut talk.ends[from], more * 40),
+            7 => writing.finish(&mut talk.ends[from]),
+            8..=11 => talk.run(talk.net.now.saturating_add(more as u64 * MILLI), TURNS),
+            12 => talk.net.weather = weather(more),
+            13 if more < 40 => {
+                talk.ends[to].unsubscribe(stream);
+                is_cut = true;
+            }
+            14 if more < 20 => {
+                talk.peers[more % 2].abort(BYE);
+                is_cut = true;
+            }
+            15 if more < 20 => {
+                // It's stopped by the session, and not by the connection's driver.
+                talk.ends[more % 2].abort_session(BYE);
+                is_cut = true;
+            }
+            _ => {
+                talk.ends[to].update(stream, (more % 8) as i8, None);
+            }
+        }
+        if !is_cut || more % 2 == 0 {
+            talk.hash = read(&mut talk.ends[to], reader, &writing.wrote, &mut state, talk.hash);
+        }
+    }
+    writing.finish(&mut talk.ends[from]);
+    talk.ends[from].finish_track(source);
+    talk.net.weather = weather(0);
+    let end = talk.net.now.saturating_add(60_000 * MILLI);
+    'rest: for _ in 0..LAST {
+        if talk.is_complete || talk.is_over() || is_cut || talk.net.now >= end {
+            break;
+        }
+        talk.run(end, 1);
+        talk.hash = read(&mut talk.ends[to], reader, &writing.wrote, &mut state, talk.hash);
+    }
+    if talk.is_stuck {
+        return 11;
+    }
+    if state.is_wrong {
+        return 12;
+    }
+    if !is_spoken {
+        // Both read the same name, so both refuse it, unless the peer's close was faster.
+        'refusals: for over in [talk.overs[0], talk.overs[1]] {
+            match over {
+                Some(End::Closed(VERSION)) | Some(End::Lost) => {}
+                _ => if !is_cut { return 13 },
+            }
+        }
+    } else if !is_cut {
+        // Damage and loss never end it, and what was sent before the weather got better is sent again.
+        if talk.is_over() || !talk.peers[0].is_running() || !talk.peers[1].is_running() {
+            return 14;
+        }
+        if !talk.is_complete {
+            return 15;
+        }
+        if talk.is_refused {
+            return 16;
+        }
+        if state.whole != writing.whole() && !(state.has_missed && state.whole < writing.whole()) {
+            return 17;
+        }
+    }
+    let parted = talk.part(few);
+    if parted < WRONG {
+        return 20 + parted;
+    }
+    fold(talk.hash, state.whole).max(WRONG)
+}
+
+/// A stream of the peer that says anything.
+#[derive(Clone, Copy)]
+struct Raw {
+    id: VarInt,
+    sends: bool,
+    reads: bool,
+}
+
+/// Gives a server whatever a client may put on any of its streams, in any pieces, with datagrams, ends, resets and stops between them. The
+/// server keeps few streams, never more of the peer's bytes than it said, and ends the connection only with a code of its protocol.
+pub fn wire_cases(bytes: &[u8]) -> u64 {
+    let mut script = Script { rest: bytes };
+    let alpn = protocol(script.byte());
+    let few = script.byte();
+    let Some(net) = Net::new(&config(0), &config(few), weather(script.byte()), few as u64) else { return 5 };
+    let mut talk = Talk::new(net, alpn.clone(), [0, few / 16]);
+    let Some(source) = talk.ends[1].open_track() else { return 6 };
+    let Some(identity) = Identity::named("i") else { return 7 };
+    talk.ends[1].publish("a", &identity, "v", Info::new(), source);
+    talk.ends[1].announce("a", &identity, 1);
+    let mut writing = Writing::new(source);
+    'groups: for len in [30, 400, 3] {
+        writing.begin(&mut talk.ends[1]);
+        writing.write(&mut talk.ends[1], len);
+    }
+    let mut raws: Vec<Raw> = Vec::new();
+    // Nobody drives the client's session. Its connection is the script's.
+    'handshake: for _ in 0..40 {
+        if talk.net.side(CLIENT).conn.is_connected() == Ok(true) {
+            break;
+        }
+        raw(&mut talk, 50 * MILLI);
+    }
+    let steps = script.rest.len();
+    'steps: for _ in 0..steps {
+        if script.rest.is_empty() {
+            break;
+        }
+        let (op, more) = (script.byte(), script.byte());
+        let at = more % raws.len().max(1);
+        match op % 16 {
+            0 | 1 => {
+                if let Ok(Some(id)) = talk.net.side(CLIENT).conn.open(op % 16 == 0, None, 0) {
+                    raws.push(Raw { id, sends: true, reads: op % 16 == 1 });
+                }
+            }
+            2..=7 => {
+                let count = (op / 16 + 1) * (if op % 2 == 0 { 1 } else { 4 });
+                let mut said = Vec::new();
+                'said: for _ in 0..count.min(script.rest.len()) {
+                    said.push(script.byte() as u8);
+                }
+                if let Some(it) = raws.get(at) && it.sends {
+                    let count = talk.net.side(CLIENT).conn.write(it.id, &said);
+                    talk.hash = fold(talk.hash, match count {
+                        Ok(Some(it)) => it as u64,
+                        _ => 7,
+                    });
+                }
+            }
+            8 | 9 => if let Some(it) = raws.get_mut(at) && it.sends {
+                it.sends = false;
+                let _ = talk.net.side(CLIENT).conn.finish(it.id);
+            },
+            10 => if let Some(it) = raws.get_mut(at) && it.sends {
+                it.sends = false;
+                let _ = talk.net.side(CLIENT).conn.reset(it.id, 0, code(op));
+            },
+            11 => if let Some(it) = raws.get_mut(at) && it.reads {
+                it.reads = false;
+                let _ = talk.net.side(CLIENT).conn.stop(it.id, code(op));
+            },
+            12 => {
+                let mut said = Vec::new();
+                'said: for _ in 0..(more % 32).min(script.rest.len()) {
+                    said.push(script.byte() as u8);
+                }
+                let _ = talk.net.side(CLIENT).conn.send_datagram(said, None, 0);
+            }
+            13 => writing.write(&mut talk.ends[1], more),
+            _ => raw(&mut talk, more as u64 * MILLI),
+        }
+        listen(&mut talk, &mut raws);
+        if talk.ends[1].held() > 256 * 128 * 1024 {
+            return 30;
+        }
+    }
+    'quiet: for _ in 0..20 {
+        raw(&mut talk, 20 * MILLI);
+        listen(&mut talk, &mut raws);
+    }
+    if talk.is_stuck {
+        return 31;
+    }
+    match talk.overs[1] {
+        // What the peer says is wrong, or no version of ours.
+        Some(End::Closed(PROTOCOL)) | Some(End::Closed(VERSION)) => {}
+        // The script never closes it, and time was short.
+        Some(End::Closed(it)) if it < 64 && it != 1 => {}
+        Some(_) => return 32,
+        None => {}
+    }
+    let is_early = talk.overs[1].is_some();
+    let now = talk.net.now;
+    talk.net.side(CLIENT).conn.close(now, code(16), b"bye".to_vec());
+    talk.net.weather = weather(0);
+    'last: for _ in 0..60 {
+        raw(&mut talk, 1000 * MILLI);
+    }
+    match talk.overs[1] {
+        Some(End::Lost) => {}
+        Some(End::Closed(_)) if is_early || talk.net.side(SERVER).conn.is_closed() => {}
+        _ => return 33,
+    }
+    if talk.is_stuck || talk.peers[1].links() != 0 {
+        return 34;
+    }
+    if let Some(Lost::PeerClosed(_, _)) = talk.net.side(SERVER).conn.lost() {
+        talk.fold(21);
+    }
+    talk.hash.max(WRONG)
+}
+
+fn code(byte: usize) -> VarInt {
+    // Some that MoQ has no number for.
+    match VarInt::new(if byte / 16 == 15 { 1 << 40 } else { byte as u64 / 16 }) {
+        Some(it) => it,
+        None => VarInt::from_u32(0),
+    }
+}
+
+/// Lets so much time pass, while only the server has a session.
+fn raw(talk: &mut Talk, time: u64) {
+    let end = talk.net.now.saturating_add(time);
+    talk.net.transmit(CLIENT);
+    talk.drive(SERVER);
+    'turns: for _ in 0..TURNS {
+        let next = match talk.net.next(talk.due(SERVER)) {
+            Some(at) if at <= end => Some(at),
+            _ => None,
+        };
+        let Some(at) = next else {
+            talk.tick(end);
+            return;
+        };
+        talk.tick(at);
+        let _ = talk.net.happen();
+        talk.net.transmit(CLIENT);
+        talk.drive(SERVER);
+    }
+}
+
+/// Reads all that the server said, and folds it in.
+fn listen(talk: &mut Talk, raws: &mut Vec<Raw>) {
+    let mut hash = talk.hash;
+    let conn = &mut talk.net.side(CLIENT).conn;
+    'kinds: for is_uni in [true, false] {
+        'streams: for _ in 0..300 {
+            match conn.accept(is_uni) {
+                Ok(Some(id)) => raws.push(Raw { id, sends: !is_uni, reads: true }),
+                _ => break,
+            }
+        }
+    }
+    'raws: for it in raws.iter_mut() {
+        'reads: for _ in 0..1000 {
+            if !it.reads {
+                break;
+            }
+            match conn.lease(it.id, 1) {
+                Ok(Some(lease)) => {
+                    'bytes: for byte in conn.leased(it.id).iter() {
+                        hash = fold(hash, *byte as u64);
+                    }
+                    conn.give_back(it.id, lease.len, None);
+                    if lease.fin {
+                        it.reads = false;
+                        hash = fold(hash, 300);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    it.reads = false;
+                    hash = fold(hash, 301);
+                }
+            }
+        }
+    }
+    'wakes: for _ in 0..MANY {
+        if conn.next_wake().is_none() {
+            break;
+        }
+    }
+    'datagrams: for _ in 0..1000 {
+        match conn.receive_datagram() {
+            Ok(Some(bytes)) => hash = fold(hash, bytes.len() as u64),
+            _ => break,
+        }
+    }
+    talk.hash = hash;
+}
