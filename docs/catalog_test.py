@@ -12,7 +12,8 @@ import catalog
 ROW = "| It [ends](src/lib.rt), as [here](#a) with `a` and `low` | **Proven** by Rattle |"
 TABLE = "<!-- proven{} -->\n| Claim | How we know |\n|---|---|\n{}\n<!-- /proven -->\n"
 FILES = {
-    "README.md": "# Root\n\n<!-- catalog: -->\n<!-- /catalog -->\n\n<!-- index: -->\n<!-- /index -->\n",
+    "README.md": "# Root\n\n<!-- index: -->\n<!-- /index -->\n",
+    "docs/catalog.md": "# Catalog\n\n<!-- catalog -->\n<!-- /catalog -->\n",
     "docs/tool.md": "# Tool\n\n" + TABLE.format("", "| It translates | **Tested** |"),
     "rattle/a/README.md": "# A\n\n" + TABLE.format(": low", ROW),
     "rattle/a/mir/rpkg.sha256": "",
@@ -40,10 +41,10 @@ class Catalog(unittest.TestCase):
             with redirect_stderr(said):
                 code = catalog.main(folder, check)
             self.assertEqual(code, 1 if said.getvalue() else 0)
-            return said.getvalue(), Path(folder, "README.md").read_text()
+            return said.getvalue(), Path(folder, "README.md").read_text(), Path(folder, "docs/catalog.md").read_text()
 
     def refuses(self, changes, *words, check=False):
-        said, readme = self.run_on(changes, check)
+        said, readme, _ = self.run_on(changes, check)
         self.assertEqual(len(said.splitlines()), 1, said)
         for word in words:
             self.assertIn(word, said)
@@ -53,25 +54,25 @@ class Catalog(unittest.TestCase):
         return {"rattle/a/README.md": "# A\n\n" + TABLE.format(crates, text)}
 
     def test_writes_the_rows_with_links_from_the_root(self):
-        said, readme = self.run_on({})
+        said, readme, catalog = self.run_on({})
         self.assertEqual(said, "")
         self.assertIn(
             "| It translates | **Tested** |\n"
             "| It [ends](rattle/a/src/lib.rt), as [here](rattle/a/README.md#a) with `a` and `low` | **Proven** by Rattle |\n<!-- /catalog -->",
-            readme,
+            catalog,
         )
         self.assertIn("[Tool](docs/tool.md)", readme)
         self.assertIn("[`a`](rattle/a/README.md)", readme)
-        self.assertEqual(self.run_on({"README.md": readme}, check=True), ("", readme))
+        self.assertEqual(self.run_on({"README.md": readme, "docs/catalog.md": catalog}, check=True)[0], "")
 
     def test_a_stale_readme(self):
-        self.refuses({}, "README.md: isn't what the pages say", check=True)
+        self.refuses({}, "generated docs are stale", check=True)
 
     def test_a_translated_crate_without_a_row(self):
         self.refuses(self.page(ROW, crates=""), "rattle/deep/low", "no `**Proven**` row")
 
     def test_a_translated_crate_that_is_only_tested(self):
-        said, _ = self.run_on(self.page("| It ends | **Tested** |"))
+        said, _, _ = self.run_on(self.page("| It ends | **Tested** |"))
         self.assertEqual(len(said.splitlines()), 2, said)
 
     def test_a_row_is_only_about_the_crates_that_it_names(self):
@@ -105,6 +106,40 @@ class Catalog(unittest.TestCase):
 
     def test_foreign_code_without_axioms(self):
         self.refuses({"rattle/a/snek.toml": "[foreign]\n"}, "rattle/a:", "[foreign]")
+
+    def test_c_imports_without_axioms(self):
+        self.refuses(
+            {"rattle/a/snek.toml": "[c.imports]\n"},
+            "rattle/a:", "[c.imports]", "no `.axioms`",
+        )
+
+    def test_transitive_extern_without_axioms(self):
+        self.refuses(
+            {"rattle/a/src/lib.rt": 'unsafe extern "Rattle" {}\n'},
+            "declares `extern`", "no direct or transitive `.axioms`",
+        )
+
+    def test_transitive_axioms_are_required_by_dependents(self):
+        said, _, _ = self.run_on(
+            {
+                "rattle/a/it.axioms": "",
+                "rattle/a/snek.toml": "[foreign]\n",
+                "rattle/deep/low/snek.toml": 'deps = ["a"]\n',
+            },
+        )
+        self.assertIn("only holds with rattle/a/it.axioms", said)
+
+    def test_zero_row_crate_readme(self):
+        said, _, _ = self.run_on(
+            {"rattle/a/README.md": "# A\n"},
+        )
+        self.assertIn("has no `<!-- proven -->` rows", said)
+
+    def test_duplicate_crate_basenames(self):
+        said, _, _ = self.run_on(
+            {"rattle/b/a/snek.toml": "", "rattle/b/a/README.md": "# Other\n"},
+        )
+        self.assertIn("crate key `a` is also", said)
 
     def test_a_proof_of_no_crate(self):
         self.refuses({"docs/tool.md": "# Tool\n\n" + TABLE.format("", "| It ends | **Proven** |")}, "docs/tool.md:6", "of no crate")

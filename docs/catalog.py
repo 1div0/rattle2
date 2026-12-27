@@ -1,4 +1,4 @@
-"""Writes what the root README.md has of the other pages, and checks all of them. `just docs` runs it, and `just ci` with `--check`.
+"""Writes the generated catalog and root README index, and checks all pages. `just docs` runs it, and `just ci` with `--check`.
 
 It reads only files that Git tracks, and runs neither Rattle nor `snek`, so every host says the same: `git add` a new page first. A page is `docs/NAME.md` or
 `rattle/**/README.md`. Its rows of the table are its own, between two marks, below the table's header:
@@ -86,22 +86,58 @@ class Repo:
         self.errors = []
         # Each crate by its name, which is its folder's.
         self.crates = {}
+        self.manifests = {}
         for file in sorted(self.files):
             if re.fullmatch(r"rattle/.+/snek\.toml", file):
-                self.crates[Path(file).parent.name] = dirname(file)
+                name, folder = Path(file).parent.name, dirname(file)
+                if name in self.crates:
+                    self.errors.append(f"{folder}: crate key `{name}` is also {self.crates[name]}")
+                else:
+                    self.crates[name] = folder
+                self.manifests[name] = tomllib.loads(self.text(file))
         self.pages = sorted(it for it in self.files if re.fullmatch(r"docs/[^/]+\.md|rattle/.+/README\.md", it))
+        self.pages = [it for it in self.pages if it != "docs/catalog.md"]
         self.pages = [it for it in self.pages if not FOREIGN.match(it)]
 
     def text(self, file):
         return (self.root / file).read_text()
 
     def axioms(self, crate):
-        """The files of the axioms that the proof of a crate takes, and None if it says it has foreign code and lacks them."""
+        """The direct and transitive axiom files used by a crate's proof."""
         folder = self.crates[crate]
         found = {it for it in self.files if dirname(it) == folder and it.endswith(".axioms")}
-        if not found and "foreign" in tomllib.loads(self.text(f"{folder}/snek.toml")):
-            self.errors.append(f"{folder}: `[foreign]` in its snek.toml, but no `.axioms`")
+        manifest = self.manifests[crate]
+        c = manifest.get("c", {})
+        taking = [section for section, present in (
+            ("[foreign]", "foreign" in manifest),
+            ("[c.imports]", "imports" in c),
+            ("[c.node]", "node" in c),
+            ("host", "host" in c),
+        ) if present]
+        if taking and not found:
+            self.errors.append(f"{folder}: {', '.join(taking)} in its snek.toml, but no `.axioms`")
+        for dependency in manifest.get("deps", []) + manifest.get("program-deps", []):
+            if dependency in self.crates:
+                found |= self.axiom_files(dependency)
         return found
+
+    def axiom_files(self, crate, seen=None):
+        """A dependency's local and transitive axiom files, without repeating diagnostics."""
+        seen = set() if seen is None else seen
+        if crate in seen or crate not in self.crates:
+            return set()
+        seen.add(crate)
+        folder = self.crates[crate]
+        found = {it for it in self.files if dirname(it) == folder and it.endswith(".axioms")}
+        manifest = self.manifests[crate]
+        for dependency in manifest.get("deps", []) + manifest.get("program-deps", []):
+            found |= self.axiom_files(dependency, seen)
+        return found
+
+    def declares_extern(self, crate):
+        folder = self.crates[crate]
+        return any(re.search(r"\bextern\s+\"", self.text(file)) for file in self.files
+                   if file.startswith(folder + "/") and file.endswith(".rt"))
 
     def rows(self, page):
         """The rows of a page, the crates that its mark names, and that of its folder, if any."""
@@ -146,10 +182,13 @@ class Repo:
         axioms = {crate: self.axioms(crate) for crate in self.crates}
         for page in self.pages:
             crates, rows, own = self.rows(page)
+            if own and not rows:
+                self.errors.append(f"{page}: has no `<!-- proven -->` rows")
             pinned = OTHERS.get(dirname(page))
             for where, line, is_proven in rows:
                 linked = {it[0] for link in links(line) if (it := target(page, link)) and it[0].endswith(".axioms")}
-                about = [it for it in crates if f"`{it}`" in line] or ([own] if own else [])
+                claim = line.split("**Tested", 1)[0]
+                about = [it for it in crates if f"`{it}`" in claim] or ([own] if own else [])
                 taken = set().union(*(axioms[it] for it in about))
                 if linked - taken:
                     self.errors.append(f"{where}: links axioms that no crate of this row takes")
@@ -161,6 +200,9 @@ class Repo:
                     proven.update(about)
                 out.append(LINK.sub(lambda it: f"]({self.from_root(page, it[1])})", line))
         for crate, folder in self.crates.items():
+            if self.declares_extern(crate) and (f"{folder}/mir/rpkg.sha256" in self.files or crate in proven):
+                if not axioms[crate]:
+                    self.errors.append(f"{folder}: declares `extern` but has no direct or transitive `.axioms`")
             if (axioms[crate] or f"{folder}/mir/rpkg.sha256" in self.files) and crate not in proven:
                 self.errors.append(f"{folder}: no `**Proven**` row is about it. One has to name `{crate}`, below a `<!-- proven: {crate} -->`")
         return HEADER + out
@@ -189,7 +231,7 @@ class Repo:
     def readme(self):
         """What the root README.md has to be."""
         text = self.text("README.md")
-        for name, lines in (("catalog", self.table()), ("index", self.index())):
+        for name, lines in (("index", self.index()),):
             parts = re.split(rf"(?m)^(<!-- /?{name}\b.*-->)$", text)
             if len(parts) != 5 or not parts[3].startswith(f"<!-- /{name}"):
                 self.errors.append(f"README.md: needs one `<!-- {name} -->` and one `<!-- /{name} -->`")
@@ -198,9 +240,19 @@ class Repo:
             text = "".join(parts)
         return text
 
+    def catalog(self):
+        """What docs/catalog.md has to be."""
+        text = self.text("docs/catalog.md") if "docs/catalog.md" in self.files else "# Proven catalog\n\n<!-- catalog -->\n<!-- /catalog -->\n"
+        parts = re.split(r"(?m)^(<!-- /?catalog\b.*-->)$", text)
+        if len(parts) != 5 or not parts[3].startswith("<!-- /catalog"):
+            self.errors.append("docs/catalog.md: needs one `<!-- catalog -->` and one `<!-- /catalog -->`")
+            return text
+        parts[2] = "\n" + "\n".join(self.table()) + "\n"
+        return "".join(parts)
+
     def check_links(self, readme):
         """Each link of each page of ours, with README.md as it will be."""
-        pages = {it: self.text(it) for it in self.files if it.endswith(".md") and not FOREIGN.match(it)}
+        pages = {it: self.text(it) for it in self.files if it.endswith(".md") and it != "docs/catalog.md" and not FOREIGN.match(it)}
         pages["README.md"] = readme
         anchors = {}
         for page, text in sorted(pages.items()):
@@ -221,16 +273,18 @@ class Repo:
 def main(root, check):
     repo = Repo(root)
     readme = repo.readme()
+    catalog = repo.catalog()
     repo.check_links(readme)
-    is_new = readme != repo.text("README.md")
+    is_new = readme != repo.text("README.md") or catalog != repo.text("docs/catalog.md")
     if check and is_new:
-        repo.errors.append("README.md: isn't what the pages say. `just docs` writes it")
+        repo.errors.append("generated docs are stale. `just docs` writes README.md and docs/catalog.md")
     for error in repo.errors:
         print(error, file=sys.stderr)
     if repo.errors:
         return 1
     if is_new:
         (repo.root / "README.md").write_text(readme)
+        (repo.root / "docs/catalog.md").write_text(catalog)
     return 0
 
 
