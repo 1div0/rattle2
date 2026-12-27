@@ -3,10 +3,17 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
-@interface Runner : UIResponder <UIApplicationDelegate>
+@interface Runner : UIResponder <UIApplicationDelegate, UIWindowSceneDelegate>
 @end
 
 @implementation Runner
+- (UISceneConfiguration *)application:(UIApplication *)application
+    configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+  UISceneConfiguration *scene = [[UISceneConfiguration alloc] initWithName:nil sessionRole:session.role];
+  scene.delegateClass = Runner.class;
+  return scene;
+}
+
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
   // Leave the main thread to UIKit while the arithmetic and thread tests run.
   NSThread *worker = [[NSThread alloc] initWithBlock:^{
