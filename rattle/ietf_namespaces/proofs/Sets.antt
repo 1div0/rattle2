@@ -1,0 +1,124 @@
+-- The goals of the sets: what this side publishes, and what one peer was told of it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sets ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
+from Rattle.core.specs.Traits.Cmp use is_eq
+from Rattle.ietf_namespaces.crate.proofs.Counts use inserted, removed
+use Rattle.ietf_namespaces.crate.needs as needs
+from Rattle.ietf_namespaces.specs use AllIn, Paths, is_same, knows
+from Rattle.ietf_namespaces.types use names-Names as NamesNow
+from Rattle.ietf_namespaces.specs.Members use Covers, covered, grown, grown-in, passes, within-all
+from Rattle.origin_index.specs.Lemmas use path-total, set-gets, set-loses
+from Rattle.kixel_net.types use path-Path as Path
+from Rattle.kixel_route.specs.Prefix use bare, names as spelled, scan_within
+from Rattle.std.specs.Collections.BTree use keys
+from RattleGenerated.Prelude use length, ◌+◌
+from RattleOwnership.References use RefValue
+from std.Bool use true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub names-impl-Names-add-invariant_of-self {𝓁} : needs.names-impl-Names-add-invariant_of-self-goal {𝓁}
+names-impl-Names-add-invariant_of-self known = grind (inserted known.insert.ensures.value.1)
+
+pub names-impl-Names-remove-invariant_of-self {𝓁} : needs.names-impl-Names-remove-invariant_of-self-goal {𝓁}
+names-impl-Names-remove-invariant_of-self known = grind (removed known.remove.ensures.removes.1)
+
+pub names-impl-Names-add-returns-clause-added {𝓁} : needs.names-impl-Names-add-returns-clause-added-goal {𝓁}
+names-impl-Names-add-returns-clause-added known _ =
+    (grind, λ other. ap (λ (it : NamesNow). knows it.paths other) known.end-self
+      ∙ set-gets path-total known.args.path known.args.self.old.paths known.borrow-insert.new known.insert.ensures.value.1 other)
+
+pub names-impl-Names-remove-returns {𝓁} : needs.names-impl-Names-remove-returns-goal {𝓁}
+names-impl-Names-remove-returns known =
+    (known.remove.ensures.removes.0,
+     λ other. ap (λ (it : NamesNow). knows it.paths other) known.end-self
+       ∙ set-loses path-total known.args.path.now known.args.self.old.paths known.borrow-remove.new known.remove.ensures.removes.1 other)
+
+pub names-impl-Names-within-returns-clause-each {𝓁} : needs.names-impl-Names-within-returns-clause-each-goal {𝓁}
+names-impl-Names-within-returns-clause-each known =
+    let paths = known.args.self.now.paths in
+    subst (λ (found : Paths). AllIn found paths) (sym known.within_set.ensures.value)
+      (within-all known.args.prefix.now.text paths known.is_empty.ensures.valid.ascends)
+
+-- ---- `gone`
+
+bare-keys : (list : Paths) → bare (keys list) ≡ list
+bare-keys [] = refl
+bare-keys (first ∷ rest) = ap (λ (rest : Paths). first ∷ rest) (bare-keys rest)
+
+pub listener-gone-told-init {𝓁} : needs.listener-gone-told-init-goal {𝓁}
+listener-gone-told-init known =
+    let all = known.iter.ensures.all in
+    ((λ path has. inr (ap (λ it. knows (bare it.left) path) all ∙ ap (λ (it : Paths). knows it path) (bare-keys known.args.told.now) ∙ has)),
+     ap (λ it. it.len) all ∙ sym (ap (λ it. length it.left) all))
+
+pub listener-gone-told-preserved {𝓁} : needs.listener-gone-told-preserved-goal {𝓁}
+listener-gone-told-preserved known =
+    let names = known.args.names.now.paths in
+    let (split, fewer) : (known.told.told-iterator.left ≡ known.in-Some.field-0.now ∷ known.borrow-next.new.left)
+          × (known.told.told-iterator.len ≡ known.borrow-next.new.len + 1) = grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    (passes known.args.told.now names names (known.in-Some.field-0.now, tt) (bare known.borrow-next.new.left)
+       (subst (λ (left : List Path). Covers known.args.told.now names (bare left)) split known.told.invariant.0)
+       (λ _ has. has) (sym known.contains.ensures.value ∙ known.if-not-contains.is),
+     grind only (known.told.invariant.1, ap length split, fewer))
+
+pub listener-gone-returns {𝓁} : needs.listener-gone-returns-goal {𝓁}
+listener-gone-returns known _ =
+    let ends : (known.told.told-iterator.len ≡ 0) ⊎ (known.told.told-iterator.left ≡ []) = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    let none : known.told.told-iterator.left ≡ [] = elim ends [
+        | inl zero ↦ nothing known.told.told-iterator.left (sym known.told.invariant.1 ∙ zero)
+        | inr is ↦ is
+      ] in
+    covered known.args.told.now known.args.names.now.paths (bare known.told.told-iterator.left) (ap bare none) known.told.invariant.0
+  where
+    nothing : (list : List Path) → length list ≡ 0 → list ≡ []
+    nothing [] _ = refl
+    nothing (_ ∷ _) never = absurd (grind only never)
+
+-- ---- `pump`
+
+pub listener-impl-Listener-pump-gone-preserved {𝓁} : needs.listener-impl-Listener-pump-gone-preserved-goal {𝓁}
+listener-impl-Listener-pump-gone-preserved known = omega (removed known.remove.ensures.removes.1, known.gone.invariant)
+
+pub listener-impl-Listener-pump-gone-smaller {𝓁} : needs.listener-impl-Listener-pump-gone-smaller-goal {𝓁}
+listener-impl-Listener-pump-gone-smaller known =
+    grind only (removed known.remove.ensures.removes.1, known.remove.ensures.removes.0, known.if-not-remove.is)
+
+pub listener-impl-Listener-pump-new-preserved-2 {𝓁} : needs.listener-impl-Listener-pump-new-preserved-2-goal {𝓁}
+listener-impl-Listener-pump-new-preserved-2 known =
+    let names = known.args.names.now.paths in
+    let whole = scan_within known.args.self.old.prefix.text names in
+    let it = known.in-Some-next.field-0 in
+    let path = known.clone.result in
+    let same : path ≡ it.now = same-name (grind only (known.clone.ensures.value)) in
+    let split : known.new.new-iterator ≡ it ∷ known.borrow-next.new = grind_qf only (known.next.ensures.value, known.in-Some-next.is) in
+    let covers = subst (λ (left : List (RefValue Path)). Covers whole known.new.self-told (spelled left)) split known.new.invariant.2 in
+    let each = subst (λ (left : List (RefValue Path)). AllIn (spelled left) names) split known.new.invariant.3 in
+    let alters = known.insert.ensures.value.1 in
+    let grows = grown path known.new.self-told known.borrow-insert.new alters in
+    let adds : (other : Path) → knows known.borrow-insert.new other ≡ (is_same other path || knows known.new.self-told other) =
+      set-gets path-total path known.new.self-told known.borrow-insert.new alters in
+    let there : knows known.borrow-insert.new it.now ≡ true =
+      ap (knows known.borrow-insert.new) (sym same) ∙ adds path ∙ ap (λ on. on || knows known.new.self-told path) (itself path) in
+    (grind only (inserted alters, known.len.ensures.value, known.if-len-ge256.is),
+     grown-in path known.new.self-told known.borrow-insert.new names alters known.new.invariant.1
+       (ap (knows names) same ∙ each.0),
+     passes whole known.new.self-told known.borrow-insert.new (it.now, tt) (spelled known.borrow-next.new) covers grows there,
+     each.1)
+  where
+    same-name : {one other : Path} → one.text ≡ other.text → one ≡ other
+    same-name is = λ i. record { text = is i }
+    itself : (path : Path) → is_same path path ≡ true
+    itself path = ap is_eq (equals_itself path-total path)
+
+pub listener-impl-Listener-pump-invariant_of-self-then-not-remove {𝓁} : needs.listener-impl-Listener-pump-invariant_of-self-then-not-remove-goal {𝓁}
+listener-impl-Listener-pump-invariant_of-self-then-not-remove known =
+    record { few = omega (removed known.remove.ensures.removes.1, known.gone.invariant) }
+
+pub listener-impl-Listener-pump-invariant_of-self-then-not-say {𝓁} : needs.listener-impl-Listener-pump-invariant_of-self-then-not-say-goal {𝓁}
+listener-impl-Listener-pump-invariant_of-self-then-not-say known =
+    record { few = omega (removed known.remove.ensures.removes.1, known.gone.invariant) }

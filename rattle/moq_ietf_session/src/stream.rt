@@ -1,5 +1,14 @@
 //! One stream of a session, whatever it is for.
 
+use ietf_namespaces::claims::Holds;
+use ietf_namespaces::desk::Seat;
+use ietf_namespaces::listener::Listener;
+use ietf_namespaces::listing::{Announced, Listing};
+use ietf_namespaces::talk::Asking;
+use ietf_publish::lister::Lister;
+use ietf_publish::listing::Listing as TrackListing;
+use ietf_publish::offered::Offered;
+use ietf_publish::proposal::Proposal;
 use ietf_tracks::group_in::GroupIn;
 use ietf_tracks::publish::Publication;
 use ietf_tracks::subscribe::Subscription;
@@ -34,9 +43,62 @@ pub enum Role {
     /// A group of a track that has no such name yet, and until when it waits for that.
     Parked(GroupHeader, Instant),
     GroupIn(GroupIn),
+    /// Our PUBLISH_NAMESPACE.
+    Announcement(Asking),
+    /// The peer's.
+    Announced(Announced),
+    /// Our SUBSCRIBE_NAMESPACE.
+    Listing(Listing),
+    /// The peer's.
+    Listener(Listener),
+    /// Our SUBSCRIBE_TRACKS.
+    TrackListing(TrackListing),
+    /// The peer's.
+    Lister(Lister),
+    /// Our PUBLISH, before its answer. After that it is a publication.
+    Proposal(Proposal),
+    /// The peer's, before our answer. After that it is a subscription.
+    Offered(Offered),
 }
 
-pub type Stream = streams::Stream<Role, Outcome>;
+/// What the application hears of a stream. Only the last that it hasn't heard counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// The peer took the request.
+    Accepted,
+    /// The peer offers a track.
+    Offered,
+    /// The peer won't offer one of those that we asked for.
+    Skipped,
+    Over(Outcome),
+}
+
+/// What a stream had of its session, which has to go back there.
+pub enum Owed {
+    Nothing,
+    /// To the subscription that counted the stream.
+    Ticket(Id, Ticket),
+    /// The namespaces that it published, and its place.
+    Holds(Holds),
+    Both(Holds, Seat),
+}
+
+impl Owed {
+    /// The session is over too.
+    pub fn void(self) {
+        match self {
+            Owed::Nothing => {}
+            Owed::Ticket(_, ticket) => ticket.void(),
+            Owed::Holds(holds) => holds.void(),
+            Owed::Both(holds, seat) => {
+                holds.void();
+                seat.void();
+            }
+        }
+    }
+}
+
+pub type Stream = streams::Stream<Role, News>;
 
 /// One that the peer opened.
 pub fn theirs(is_bidi: bool) -> Stream {
@@ -54,6 +116,14 @@ impl streams::Role for Role {
             Role::Subscription(it) => Some(it.request.pipe()),
             Role::GroupOut(it, _) => Some(it.frames.pipe()),
             Role::NoFill(it, _, _) => Some(it.pipe()),
+            Role::Announcement(it) => Some(it.pipe()),
+            Role::Announced(it) => Some(it.says.pipe()),
+            Role::Listing(it) => Some(it.pipe()),
+            Role::Listener(it) => Some(it.pipe()),
+            Role::TrackListing(it) => Some(it.pipe()),
+            Role::Lister(it) => Some(it.pipe()),
+            Role::Proposal(it) => Some(it.pipe()),
+            Role::Offered(it) => Some(it.pipe()),
             Role::Over(None) | Role::Fresh | Role::Setup(_) | Role::Parked(_, _) | Role::GroupIn(_) => None,
         }
     }
@@ -67,6 +137,14 @@ impl streams::Role for Role {
             Role::Subscription(it) => Some(it.request.pipe_mut()),
             Role::GroupOut(it, _) => Some(it.frames.pipe_mut()),
             Role::NoFill(it, _, _) => Some(it.pipe_mut()),
+            Role::Announcement(it) => Some(it.pipe_mut()),
+            Role::Announced(it) => Some(it.says.pipe_mut()),
+            Role::Listing(it) => Some(it.pipe_mut()),
+            Role::Listener(it) => Some(it.pipe_mut()),
+            Role::TrackListing(it) => Some(it.pipe_mut()),
+            Role::Lister(it) => Some(it.pipe_mut()),
+            Role::Proposal(it) => Some(it.pipe_mut()),
+            Role::Offered(it) => Some(it.pipe_mut()),
             Role::Over(None) | Role::Fresh | Role::Setup(_) | Role::Parked(_, _) | Role::GroupIn(_) => None,
         }
     }
@@ -110,35 +188,56 @@ impl Role {
         }
     }
 
-    /// The engine's part of it goes. Gives our half, if it has one, and how it ended if the driver doesn't know. And which
-    /// subscription of the peer's counted it, if one did.
-    pub fn close(self, engine: &mut Engine, code: u32) -> (Option<How>, Option<(Id, Ticket)>) {
-        let (pipe, counted) = match self {
-            Role::Over(pipe) => (pipe, None),
-            Role::Asked(it) => (Some(it.into_pipe()), None),
-            Role::Hello(it) => (Some(it.into_pipe()), None),
+    /// The engine's part of it goes. Gives our half, if it has one, and what it had of the session.
+    pub fn into_parts(self, engine: &mut Engine) -> (Option<Pipe>, Owed) {
+        let parts = match self {
+            Role::Over(pipe) => (pipe, Owed::Nothing),
+            Role::Asked(it) => (Some(it.into_pipe()), Owed::Nothing),
+            Role::Hello(it) => (Some(it.into_pipe()), Owed::Nothing),
             Role::Publication(it) => {
                 let mut it = it;
                 it.stop(engine);
-                (Some(it.into_response().into_pipe()), None)
+                (Some(it.into_response().into_pipe()), Owed::Nothing)
             }
-            Role::Subscription(it) => (Some(it.close_track(engine)), None),
+            Role::Subscription(it) => (Some(it.close_track(engine)), Owed::Nothing),
             Role::GroupOut(it, ticket) => {
                 let publication = it.publication;
-                (Some(it.close(engine).into_pipe()), Some((publication, ticket)))
+                (Some(it.close(engine).into_pipe()), Owed::Ticket(publication, ticket))
             }
-            Role::NoFill(it, publication, ticket) => (Some(it.into_pipe()), Some((publication, ticket))),
-            Role::Fresh | Role::Setup(_) | Role::Parked(_, _) => (None, None),
+            Role::NoFill(it, publication, ticket) => (Some(it.into_pipe()), Owed::Ticket(publication, ticket)),
+            Role::Fresh => (None, Owed::Nothing),
+            Role::Setup(_) => (None, Owed::Nothing),
+            Role::Parked(_, _) => (None, Owed::Nothing),
             Role::GroupIn(it) => {
                 let mut it = it;
                 it.close(engine);
-                (None, None)
+                (None, Owed::Nothing)
             }
+            Role::Announcement(it) => (Some(it.into_pipe()), Owed::Nothing),
+            Role::Announced(it) => {
+                let (pipe, holds, seat) = it.into_parts();
+                (Some(pipe), Owed::Both(holds, seat))
+            }
+            Role::Listing(it) => {
+                let (pipe, holds) = it.into_parts();
+                (Some(pipe), Owed::Holds(holds))
+            }
+            Role::Listener(it) => (Some(it.into_says().into_pipe()), Owed::Nothing),
+            Role::TrackListing(it) => (Some(it.into_pipe()), Owed::Nothing),
+            Role::Lister(it) => (Some(it.into_says().into_pipe()), Owed::Nothing),
+            Role::Proposal(it) => (Some(it.into_pipe()), Owed::Nothing),
+            Role::Offered(it) => (Some(it.into_pipe()), Owed::Nothing),
         };
+        parts
+    }
+
+    /// The same, and our half ends. Gives how, if the driver doesn't know.
+    pub fn close(self, engine: &mut Engine, code: u32) -> (Option<How>, Owed) {
+        let (pipe, owed) = self.into_parts(engine);
         let how = match pipe {
             Some(pipe) => pipe.abandon(code),
             None => None,
         };
-        (how, counted)
+        (how, owed)
     }
 }

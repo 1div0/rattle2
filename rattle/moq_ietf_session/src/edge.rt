@@ -27,12 +27,20 @@ pub enum Event {
     Stop(Stream, u32),
     /// Offer the bytes again that `recv` left.
     Read(Stream),
-    /// A subscription has every group that it is owed.
+    /// A subscription has every group that it is owed. Or the peer ended another request of ours that it had accepted.
     Complete(Stream),
     /// It ended as asked.
     Unsubscribed(Stream),
-    /// The peer refused or broke it, with this code.
+    /// The peer refused or broke it, with this code. Or it doesn't offer the track any more.
     Refused(Stream, u32),
+    /// The peer accepted a request for namespaces or tracks. If it ended before this was asked for, only that is said.
+    Accepted(Stream),
+    /// The peer offers a track. Read [`Endpoint::offered`], and then [`Endpoint::take`] it or [`Endpoint::unsubscribe`].
+    Offered(Stream),
+    /// The peer won't offer a track that this request asked for. No more of its tracks come before [`Endpoint::skipped`] gave it.
+    Skipped(Stream),
+    /// The peer's namespaces changed. Ask [`Endpoint::announced`] until it has no more, as this comes only once before that.
+    Announced,
     /// Close the connection with this code. All of its subscriptions are over.
     Close(u32),
     /// The peer sent GOAWAY. Read [`Endpoint::goaway`] for its URI and timeout.
@@ -206,6 +214,10 @@ impl Endpoint {
                 Action::Done(it, Outcome::Complete) => Event::Complete(Stream::new(it)),
                 Action::Done(it, Outcome::Unsubscribed) => Event::Unsubscribed(Stream::new(it)),
                 Action::Done(it, Outcome::Refused(code)) => Event::Refused(Stream::new(it), code),
+                Action::Accepted(it) => Event::Accepted(Stream::new(it)),
+                Action::Offered(it) => Event::Offered(Stream::new(it)),
+                Action::Skipped(it) => Event::Skipped(Stream::new(it)),
+                Action::Announced => Event::Announced,
                 Action::Close(code) => Event::Close(code),
                 Action::GoAway => Event::GoAway,
             },
@@ -232,7 +244,8 @@ impl Endpoint {
 
     // ---- The tracks that it publishes and subscribes to
 
-    /// Offers a track to the peer. False if the name isn't one or there are too many.
+    /// Offers a track to the peer, which hears of it if it asked for such ones. False if the name isn't one, is reserved or has a
+    /// track already, or there are too many.
     pub fn publish(&mut self, broadcast: &str, name: &str, track: Track) -> bool {
         let Some(it) = self.it_mut() else { return false };
         it.session.publish(broadcast, name, track.id())
@@ -263,10 +276,67 @@ impl Endpoint {
         it.session.update(stream.id(), Wish { priority, end })
     }
 
-    /// Ends a subscription.
+    /// Ends a subscription, or any other request of ours. Or refuses a track that the peer offered.
     pub fn unsubscribe(&mut self, stream: Stream) {
         let Some(it) = self.it_mut() else { return };
         it.session.unsubscribe(&mut it.engine, stream.id());
+    }
+
+    // ---- Namespaces, and tracks that aren't known before
+
+    /// Publishes a namespace to a peer that subscribes to one at or above it. False if it isn't one, is reserved or is published
+    /// already, or there are too many.
+    pub fn announce(&mut self, namespace: &str) -> bool {
+        let Some(it) = self.it_mut() else { return false };
+        it.session.announce(namespace)
+    }
+
+    /// Publishes it no more. False if it wasn't.
+    pub fn unannounce(&mut self, namespace: &str) -> bool {
+        let Some(it) = self.it_mut() else { return false };
+        it.session.unannounce(namespace)
+    }
+
+    /// Publishes a namespace to a peer that may not have asked, until [`Endpoint::unsubscribe`]. `None` if it can't be sent.
+    pub fn publish_namespace(&mut self, namespace: &str) -> Option<Stream> {
+        let it = self.it_mut()?;
+        Some(Stream::new(it.session.publish_namespace(&mut it.engine, namespace)?))
+    }
+
+    /// Asks for the peer's namespaces at or below this one. `None` if that can't be sent.
+    pub fn subscribe_namespaces(&mut self, prefix: &str) -> Option<Stream> {
+        let it = self.it_mut()?;
+        Some(Stream::new(it.session.subscribe_namespaces(&mut it.engine, prefix)?))
+    }
+
+    /// A namespace of the peer's that came, or went if this says false, since the last time.
+    pub fn announced(&mut self) -> Option<(String, bool)> {
+        let (path, is_active) = self.it_mut()?.session.announced()?;
+        Some((String::from(path.as_str()), is_active))
+    }
+
+    /// Has the peer offer each of its tracks at or below this namespace. `None` if that can't be sent.
+    pub fn list_tracks(&mut self, prefix: &str) -> Option<Stream> {
+        let it = self.it_mut()?;
+        Some(Stream::new(it.session.list_tracks(&mut it.engine, prefix)?))
+    }
+
+    /// The broadcast and the name of a track that the peer offers.
+    pub fn offered(&self, stream: Stream) -> Option<(&str, &str)> {
+        self.it()?.session.offered(stream.id())
+    }
+
+    /// Subscribes to it, from the group after its newest to before `end`, and puts its groups in `track`. False if the peer doesn't
+    /// offer it any more.
+    pub fn take(&mut self, stream: Stream, end: Option<u64>, priority: i8, track: Track) -> bool {
+        let Some(it) = self.it_mut() else { return false };
+        it.session.take(&mut it.engine, stream.id(), Wish { priority, end }, track.id())
+    }
+
+    /// The broadcast and the name of a track that the peer doesn't offer, though this request asked for it.
+    pub fn skipped(&mut self, stream: Stream) -> Option<(String, String)> {
+        let (broadcast, name) = self.it_mut()?.session.skipped(stream.id())?;
+        Some((String::from(broadcast.as_str()), name))
     }
 
     // ---- The engine

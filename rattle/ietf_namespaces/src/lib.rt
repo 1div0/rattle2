@@ -1,0 +1,14 @@
+//! The namespaces of an IETF moq-transport session, both ways, as state that does no IO.
+//!
+//! [`names`] has what this side publishes, and [`listener`] tells a peer of it. [`claims`] has what the peer does, from its
+//! PUBLISH_NAMESPACE requests and from the answers to our [`listing`]s, and tells the application.
+
+#![total]
+#![never_panics]
+
+pub mod claims;
+pub mod desk;
+pub mod listener;
+pub mod listing;
+pub mod names;
+pub mod talk;
