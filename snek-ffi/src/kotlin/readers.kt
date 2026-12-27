@@ -41,13 +41,16 @@ class ReaderPump internal constructor(private val engine: ENGINE) {
     internal fun shutdown() {
         val waiting = synchronized(this) {
             if (stopped) return
-            Bindings.END(engine)
-            while (Bindings.POP(engine) != null) {}
+            // With no waiters, leave the drop to Lifetime after all active calls
+            // release their pins. Raw engine users need no pump or extra borrow.
+            if (pending.isNotEmpty()) {
+                Bindings.END(engine)
+                while (Bindings.POP(engine) != null) {}
+            }
             stopped = true
             pending.values.toList().also { pending.clear() }
         }
-        // The following Lifetime close ends the native engine. Wake every coroutine
-        // directly, including any whose waker was detached from the native queue.
+        // Cancel every coroutine, even if its waker left the native queue.
         waiting.forEach { it.cancel(CancellationException("Engine closed")) }
     }
 
@@ -55,27 +58,14 @@ class ReaderPump internal constructor(private val engine: ENGINE) {
     internal inner class Request<T : Any>(command: (ENGINE, Long) -> T?) {
         private val signal = CompletableDeferred<Unit>()
         private var token = 0L
-        private val result: T?
-
-        init {
-            val ready = mutableListOf<CompletableDeferred<Unit>>()
-            synchronized(this@ReaderPump) {
-                check(!stopped) { "Engine closed" }
-                do { next++ } while (next in pending)
-                token = next
-                pending[token] = signal
-                result = try { command(engine, token) } catch (failure: Throwable) {
-                    pending.remove(token)
-                    throw failure
-                } finally {
-                    while (!stopped) {
-                        val waker = Bindings.POP(engine) ?: break
-                        pending.remove(waker)?.let(ready::add)
-                    }
-                }
-                if (result != null) pending.remove(token)
-            }
-            ready.forEach { it.complete(Unit) }
+        private val result = change { e ->
+            do { next++ } while (next in pending)
+            token = next
+            pending[token] = signal
+            var waiting = false
+            try {
+                command(e, token).also { waiting = it == null }
+            } finally { if (!waiting) pending.remove(token) }
         }
 
         suspend fun await(): T? {

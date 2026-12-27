@@ -229,7 +229,7 @@ impl Kotlin<'_> {
             || [poll, pop, close, bytes, hold, end]
                 .iter()
                 .any(|it| it.err.is_some())
-            || [poll, pop, close, hold]
+            || [poll, pop, close, hold, end]
                 .iter()
                 .any(|it| it.receiver != Some(crate::ir::Receiver::Mut))
             || bytes.receiver != Some(crate::ir::Receiver::Ref)
@@ -241,7 +241,7 @@ impl Kotlin<'_> {
             || !hold.params[0].ty.is_plain()
             || hold.params[1..].iter().any(|p| p.ty != u64_ty)
             || hold.ok != Type::Bool
-            || end.params.len() != 0
+            || !end.params.is_empty()
             || end.ok != Type::Unit
             || pop.ok != Type::Option(Box::new(u64_ty))
             || close.params.len() != 1
