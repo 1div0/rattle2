@@ -104,7 +104,7 @@ impl<'a> Abi<'a> {
         Self::for_names(api, lib)
     }
 
-    /// The Python extension shares these names but has no C value parameters.
+    /// The Python extension and the Node-API addon share these names but have no C value parameters.
     pub(crate) fn for_names(api: &'a Api, lib: &str) -> Result<Self, String> {
         let prefix = single(lib.trim_matches('_'));
         if !prefix.starts_with(|it: char| it.is_ascii_alphabetic()) {

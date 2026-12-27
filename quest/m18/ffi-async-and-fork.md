@@ -22,12 +22,9 @@ Decided 2026-12-25: ✅ extend `snek ffi` with async task/cancellation and fork 
   - Exercise concurrent completion-vs-cancellation races, dispatcher teardown, and Python `fork` tests under ASan and TSan across C, C++, Python, Go, Kotlin, Swift, Node, and React Native.
   - Verify callback-once delivery, zero leaks on concurrent cancel-vs-complete under ASan/TSan, and post-`fork` `RuntimeError` + clean child exit directly in the language test suites (alongside Rattle's proof of the task state machine).
 
-## Required
-
-- [Node and React Native by snek ffi](/quest/m13/ffi-node-and-react-native.md) - provides the Node and React Native generators to extend with async/Promise
-
 ## Related
 
+- [Node and React Native](/docs/snek-ffi.md#node-and-react-native) - has the generators to extend with async/Promise
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover waiting on `snek ffi` v2
 - [Link foreign Rust staticlib drivers behind Rattle FFI facades in snek ffi](/quest/m18/ffi-foreign-drivers.md) - companion foreign-driver seam for `moq-ffi`
 

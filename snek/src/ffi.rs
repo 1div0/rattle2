@@ -9,7 +9,7 @@ use snek::manifest::{Manifest, name_of};
 use snek_ffi::lock::Lock;
 use snek_ffi::rattle::names::Names;
 use snek_ffi::{Caller, Files, Library};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,22 @@ enum Language {
     Python,
     /// Kotlin/JVM and Android wrappers with a direct JNI Rattle module
     Kotlin,
+    /// A Node-API addon for Node, Bun and Deno, as Rattle in `rattle/CRATE_node` and `rattle/CRATE_node_raw`, and the JavaScript
+    /// package around it, with the API that `snek js` gives
+    Node,
+    /// The package of a TurboModule for React Native, with the API that `snek js` gives, and the same Rattle as for `node`
+    ReactNative,
+}
+
+impl Language {
+    fn caller(&self) -> Caller {
+        match self {
+            Language::C | Language::Cpp | Language::Go | Language::Swift => Caller::C,
+            Language::Python => Caller::Python,
+            Language::Kotlin => Caller::Kotlin,
+            Language::Node | Language::ReactNative => Caller::JavaScript,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -65,49 +81,45 @@ pub fn run(task: Task) -> Result<()> {
         None => repo.root.join(&repo.crates_dir),
     };
     let out = (task.out).unwrap_or_else(|| repo.root.join(".tmp/ffi").join(&task.program));
-    let read = |caller| snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it));
     let lock = folder.join(snek_ffi::lock::FILE);
-    // A Python-only crate need not be representable by value in C. A lock always describes C.
-    let python_only =
-        !task.lock && !lock.exists() && task.lang.iter().all(|it| *it == Language::Python);
-    let library = read(if python_only {
-        Caller::Python
-    } else {
-        Caller::C
-    })?;
-    if !task.breaking {
-        check(&lock, &library)?;
+    // A crate for Python or JavaScript alone need not be representable by value in C. A lock always describes C.
+    let locked = (task.lock || lock.exists()).then_some(Caller::C);
+    let callers = task.lang.iter().map(|it| it.caller()).chain(locked);
+    let mut libraries = BTreeMap::new();
+    for caller in callers.collect::<BTreeSet<_>>() {
+        let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
+        libraries.insert(caller, library);
+    }
+    let read = |caller| libraries.get(&caller).context("a library that wasn't read");
+    if let Some(library) = libraries.get(&Caller::C)
+        && !task.breaking
+    {
+        check(&lock, library)?;
     }
     for lang in task.lang {
+        let library = read(lang.caller())?;
         match lang {
             Language::C => {
-                write(&out, snek_ffi::files(&library))?;
-                let names = names(&repo, &manifest, &library)?;
-                let files = snek_ffi::crossing(&library, &names).map_err(|it| anyhow!(it))?;
+                write(&out, snek_ffi::files(library))?;
+                let names = names(&repo, &manifest, library)?;
+                let files = snek_ffi::crossing(library, &names).map_err(|it| anyhow!(it))?;
                 forget(&glue, &snek_ffi::rattle::crate_of(&library.name), &files)?;
                 write(&glue, Ok(files))?;
             }
             Language::Cpp => {
-                write(&out, snek_ffi::files(&library))?;
-                write(&out, snek_ffi::cpp::files(&library))?;
+                write(&out, snek_ffi::files(library))?;
+                write(&out, snek_ffi::cpp::files(library))?;
             }
             Language::Go => {
-                write(&out, snek_ffi::files(&library))?;
-                write(&out, snek_ffi::go::files(&library))?;
+                write(&out, snek_ffi::files(library))?;
+                write(&out, snek_ffi::go::files(library))?;
             }
             Language::Swift => {
-                let swift = snek_ffi::swift::files(&library).map_err(|it| anyhow!(it))?;
-                write(&out, snek_ffi::files(&library))?;
+                let swift = snek_ffi::swift::files(library).map_err(|it| anyhow!(it))?;
+                write(&out, snek_ffi::files(library))?;
                 write(&out, Ok(swift))?;
             }
             Language::Python => {
-                let python;
-                let library = if python_only {
-                    &library
-                } else {
-                    python = read(Caller::Python)?;
-                    &python
-                };
                 let names = names(&repo, &manifest, library)?;
                 let files = snek_ffi::python::crossing(library, &names);
                 let files = files.map_err(|it| anyhow!(it))?;
@@ -117,7 +129,6 @@ pub fn run(task: Task) -> Result<()> {
                 write(&glue, Ok(files))?;
             }
             Language::Kotlin => {
-                let library = read(Caller::Kotlin)?;
                 if is_several {
                     for (folder, entry) in manifest.entries() {
                         if entry.ffi.as_ref().is_some_and(|ffi| ffi.poll.is_some())
@@ -131,12 +142,27 @@ pub fn run(task: Task) -> Result<()> {
                         }
                     }
                 }
-                let kotlin = snek_ffi::kotlin::files(&library).map_err(|it| anyhow!(it))?;
-                let names = names(&repo, &manifest, &library)?;
+                let kotlin = snek_ffi::kotlin::files(library).map_err(|it| anyhow!(it))?;
+                let names = names(&repo, &manifest, library)?;
                 let files =
-                    snek_ffi::kotlin::crossing(&library, &names).map_err(|it| anyhow!(it))?;
+                    snek_ffi::kotlin::crossing(library, &names).map_err(|it| anyhow!(it))?;
                 write(&out, Ok(kotlin))?;
                 let own = snek_ffi::kotlin::crate_of(&library.name);
+                forget(&glue, &own, &files)?;
+                write(&glue, Ok(files))?;
+            }
+            Language::Node | Language::ReactNative => {
+                let names = names(&repo, &manifest, library)?;
+                let files = snek_ffi::native::crossing(library, &names);
+                let files = files.map_err(|it| anyhow!(it))?;
+                match lang {
+                    Language::ReactNative => write(
+                        &out.join("react-native"),
+                        snek_ffi::native::react::files(library),
+                    )?,
+                    _ => write(&out.join("node"), snek_ffi::native::node(library))?,
+                }
+                let own = snek_ffi::rattle::node::crate_of(&library.name);
                 forget(&glue, &own, &files)?;
                 write(&glue, Ok(files))?;
             }
@@ -144,7 +170,7 @@ pub fn run(task: Task) -> Result<()> {
     }
     // Last, so that a run that fails leaves it as it was.
     if task.lock {
-        let text = library.lock().text().map_err(|it| anyhow!(it))?;
+        let text = read(Caller::C)?.lock().text().map_err(|it| anyhow!(it))?;
         fs::write(&lock, text).with_context(|| lock.display().to_string())?;
         println!("wrote {}", lock.display());
     }

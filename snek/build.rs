@@ -29,6 +29,8 @@ const BUNDLED: &[&str] = &[
     "rattle/cpython_values",
     "rattle/history",
     "rattle/jni_raw",
+    "rattle/napi_raw",
+    "rattle/napi_values",
     "rattle/record",
     // The native runner, including what links it. Setup proves this copy even in a repository with crates of the same names.
     "rattle/sha256",

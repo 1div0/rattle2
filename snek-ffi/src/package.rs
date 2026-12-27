@@ -22,12 +22,14 @@ pub struct Library {
 }
 
 /// What calls a library.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Caller {
     /// C, C++ and Go, through the C functions that Rattle proves.
     C,
     /// Python, whose extension calls the crate with no C function between.
     Python,
+    /// Node and React Native, whose addon does too.
+    JavaScript,
     /// Kotlin and Java through the JVM native interface.
     Kotlin,
 }
@@ -104,8 +106,7 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
         }
         sources.parts = all.parts;
         sources.poll = all.poll;
-        api.of_rattle(caller == Caller::C);
-        // The Rust bootstrap can derive Hash for plain values even when Rattle has no such implementation.
+        api.of_rattle(matches!(caller, Caller::C | Caller::JavaScript));
         // Kotlin data classes provide their own hashCode. Never request a synthetic Rust hash from JNI.
         if caller == Caller::Kotlin {
             let methods = api

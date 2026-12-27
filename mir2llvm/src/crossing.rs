@@ -520,9 +520,8 @@ impl<'t> Emitter<'t> {
             },
             // Null is the error, and has no more to say.
             Type::Named(path, arguments) if path == RESULT => match arguments[..] {
-                // MIR lacks what a reference leads to, and this doesn't look for it in the source.
-                [it, _] if *self.types.get(it) == Type::NonNull => {
-                    Err(self.no_type(ty, "a reference there needs an `Option`"))
+                [it, error] if *self.types.get(it) == Type::NonNull && self.is_token(error)? => {
+                    Ok(())
                 }
                 [it, error] if self.is_address(it)? && self.is_token(error)? => {
                     self.check_c(it, false)
@@ -600,6 +599,9 @@ impl<'t> Emitter<'t> {
             Type::Named(path, arguments) if [OPTION, MAYBE_UNINIT].contains(&path.as_str()) => {
                 arguments.iter().any(|it| self.has_address(*it))
             }
+            Type::Named(path, arguments) if path == RESULT => {
+                (arguments.first()).is_some_and(|it| *self.types.get(*it) == Type::NonNull)
+            }
             Type::Named(..) => self.slice_of(ty).is_some(),
             _ => false,
         }
@@ -660,6 +662,8 @@ impl<'t> Emitter<'t> {
                         }
                         it
                     }
+                    // `check_c` says that null is all that the error is.
+                    (RESULT, [it, _]) if matches!(it, Of::Reference { .. }) => it,
                     _ => break,
                 },
                 _ => break,

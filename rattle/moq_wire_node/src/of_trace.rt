@@ -1,0 +1,16 @@
+// Written by `snek ffi`. Do not edit.
+
+use crate::types::*;
+use ffi_runtime::call;
+use ffi_runtime::cross::Borrow;
+use napi_values::number::*;
+use napi_values::raw::{self, Env, Js, Raised};
+
+/// `Trace::bytes`.
+pub fn f2_bytes<'s>(env: &mut Env<'s>, this: &'s Js) -> Result<&'s Js, Raised> {
+    let own = shared_moq_wire_cases_Trace(env, this, "Trace::bytes() argument 'self'")?;
+    let (own, lent) = own.lend(move |it| moq_wire::Trace::bytes(it));
+    own.end();
+    give_slice_u8(env, lent)
+}
+

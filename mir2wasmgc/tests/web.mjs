@@ -168,7 +168,7 @@ export async function main([input], host) {
 	const { folder, crates, motion, first, second, lent, widths } = JSON.parse(input);
 	if (first && second) return contractChecks(first, second, host);
 	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
-	if (widths) return lentWidthChecks();
+	if (widths) return lentWidthChecks(widths, host);
 	const { instantiate } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
@@ -324,7 +324,7 @@ function syntheticLentWasm() {
 	]);
 }
 
-function lentWidthChecks() {
+function lentWidthChecks(folder, host) {
 	const names = ["u16", "u32", "u64", "f64"];
 	const strides = [2, 4, 8, 8];
 	const memories = strides.map((linear) => ({ of: 1, pointer: 1, linear, new: null, load: null, store: null }));
@@ -336,11 +336,11 @@ function lentWidthChecks() {
 		result: 1,
 	});
 	const description = JSON.stringify({ schema: 1, contract: "0000000000000000", functions, types: [{ slice: { memory: 0 } }, { integer: [32, false] }, "unit"], memories, bindings: {}, opaque: [], copy: [], borrowed: [], writable: [] });
-	return instantiateAndCheckWidths(syntheticLentWasm(), description);
+	return instantiateAndCheckWidths(folder, syntheticLentWasm(), description, host);
 }
 
-async function instantiateAndCheckWidths(wasm, json) {
-	const { instantiate } = await import("../web.mjs");
+async function instantiateAndCheckWidths(folder, wasm, json, host) {
+	const { instantiate } = await host.load(folder + "/index.mjs");
 	const api = await instantiate(wasm, json);
 	const values = {
 		u16: [0x1234, 0x5678, 0x9abc],

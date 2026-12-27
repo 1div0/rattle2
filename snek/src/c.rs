@@ -4,6 +4,7 @@ use crate::repo::Repo;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use mir2llvm::library::{self, Library};
+use mir2llvm::node::Host;
 use mir2llvm::python::Abi;
 use mir2llvm::{Facts, Options, Target};
 use rattle_ir::proof;
@@ -43,6 +44,13 @@ pub struct Task {
     /// each from 3.15 on. It exports only what CPython looks for
     #[arg(long, value_name = "ABI")]
     python: Option<Abi>,
+    /// Make the Node-API addon that the crate has a [c.node] for, as NAME.node, which Node, Bun and Deno load
+    #[arg(long, conflicts_with = "python")]
+    node: bool,
+    /// Make that addon for React Native, as libNAME.a, which the package of `snek ffi --lang react-native` builds into an app. Its names
+    /// start with NAME, so that an app can have several
+    #[arg(long, conflicts_with_all = ["python", "node"])]
+    react_native: bool,
     /// Have AddressSanitizer look at each access, for tests on this host
     #[arg(long, conflicts_with = "targets")]
     sanitize: bool,
@@ -138,6 +146,27 @@ fn build(
             library.modules.push(module);
             continue;
         }
+        let host = match (task.node, task.react_native) {
+            (true, _) => Some(Host::Process),
+            (_, true) => Some(Host::Program(name)),
+            _ => None,
+        };
+        if let Some(host) = host {
+            let addon = c.node.as_ref();
+            let addon = addon.with_context(|| format!("{program} has no [c.node]"))?;
+            let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
+            let calls = addon.add(&mut module, &binding, &package.interface, host);
+            library
+                .may_take
+                .extend(calls.map_err(|it| anyhow!("{program}: {it}"))?);
+            for it in host.entries() {
+                if !library.exports.insert(it) {
+                    bail!("an addon has the functions of one crate");
+                }
+            }
+            library.modules.push(module);
+            continue;
+        }
         library.modules.push(module);
         library
             .sources
@@ -149,9 +178,21 @@ fn build(
             }
         }
     }
-    let built = library.build(&options, out).map_err(|it| anyhow!(it))?;
-    let import = built.import;
-    let all = [built.shared, built.archive].into_iter().chain(import);
+    let mut built = library.build(&options, out).map_err(|it| anyhow!(it))?;
+    if task.node {
+        // All three tell an addon by this name.
+        let addon = out.join(format!("{name}.node"));
+        fs::rename(&built.shared, &addon).with_context(|| addon.display().to_string())?;
+        built.shared = addon;
+    }
+    if task.react_native {
+        // Nothing loads it alone.
+        fs::remove_file(&built.shared).with_context(|| built.shared.display().to_string())?;
+    }
+    let shared = (!task.react_native).then_some(built.shared);
+    let all = (shared.into_iter())
+        .chain([built.archive])
+        .chain(built.import);
     for path in all.chain(built.symbols) {
         let size = size(&path)?;
         println!("wrote {}, of {size} bytes", path.display());
