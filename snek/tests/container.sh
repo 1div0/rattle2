@@ -14,6 +14,7 @@ cp -r rattle/{spike,record,sha256,snek_builds,snek_key,snek_ledger,snek_plan,sne
 cd "$work/repo"
 git init -q
 # ProtectKernelTunables makes /proc/sys read-only. The compiler still has /proc/self/exe.
+# shellcheck disable=SC2016
 unshare -Urnm sh -eu -c '
 	mount --bind /proc/sys /proc/sys
 	mount -o remount,bind,ro /proc/sys

@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # Shared by the standalone and read-only /proc/sys tests. The caller owns $work.
+# shellcheck disable=SC2154
 # Exercise the actual proof commands without bwrap or Nix.
 unset SNEK_RATTLE_ROOT
 if command -v bwrap >/dev/null || command -v nix >/dev/null; then
