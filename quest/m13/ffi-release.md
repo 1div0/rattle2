@@ -31,7 +31,6 @@ It publishes nothing.
 
 ## Required
 
-- [Kotlin](/quest/m13/ffi-python-and-kotlin.md) - writes what the JAR and the AAR hold
 - [Node and React Native](/quest/m13/ffi-node-and-react-native.md) - writes what the npm packages hold
 
 ## Hosts

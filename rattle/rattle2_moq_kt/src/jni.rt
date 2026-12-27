@@ -74,7 +74,7 @@ pub unsafe fn rattle2_moq_Bytes_copy_mut(source: rattle2_moq_Bytes_mut, bytes: &
     held.end();
 }
 
-pub unsafe fn rattle2_moq_Bytes_write(source: rattle2_moq_Bytes_mut, bytes: &[u8], status: &mut i32)
+pub unsafe fn rattle2_moq_Bytes_write(source: rattle2_moq_Bytes_mut, bytes: &[u8], offset: usize, status: &mut i32)
     requires { ⊤ }
 {
     if source.lent.is_none() { *status = 6; return; }
@@ -83,8 +83,8 @@ pub unsafe fn rattle2_moq_Bytes_write(source: rattle2_moq_Bytes_mut, bytes: &[u8
         Err(why) => { *status = call::code(why); return; }
     };
     let value = held.get_mut();
-    if value.len() == bytes.len() {
-        value.copy_from_slice(bytes);
+    if offset <= value.len() && bytes.len() <= value.len() - offset {
+        value[offset..offset + bytes.len()].copy_from_slice(bytes);
     } else {
         *status = 6;
     }

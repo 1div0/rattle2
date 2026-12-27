@@ -523,13 +523,28 @@ pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
                     "value",
                     "&mut [u8]",
                 ),
-                ("write", "mut", "get_mut()", "value", "bytes", "&[u8]"),
+                (
+                    "write",
+                    "mut",
+                    "get_mut()",
+                    "value[offset..offset + bytes.len()]",
+                    "bytes",
+                    "&[u8]",
+                ),
             ] {
                 if borrow == "mut" && !object.form.is_bytes() {
                     continue;
                 }
                 let name = format!("{ty}_{suffix}");
-                self.line("jni", format!(r#"pub unsafe fn {name}(source: {ty}_{borrow}, bytes: {slice}, status: &mut i32)
+                let (offset, fits) = if suffix == "write" {
+                    (
+                        "offset: usize, ",
+                        "offset <= value.len() && bytes.len() <= value.len() - offset",
+                    )
+                } else {
+                    ("", "value.len() == bytes.len()")
+                };
+                self.line("jni", format!(r#"pub unsafe fn {name}(source: {ty}_{borrow}, bytes: {slice}, {offset}status: &mut i32)
     requires {{ ⊤ }}
 {{
     if source.lent.is_none() {{ *status = 6; return; }}
@@ -538,7 +553,7 @@ pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
         Err(why) => {{ *status = call::code(why); return; }}
     }};
     let value = held.{get};
-    if value.len() == bytes.len() {{
+    if {fits} {{
         {dest}.copy_from_slice({src});
     }} else {{
         *status = 6;

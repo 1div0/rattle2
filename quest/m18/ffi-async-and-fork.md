@@ -24,7 +24,6 @@ Decided 2026-12-25: ✅ extend `snek ffi` with async task/cancellation and fork 
 
 ## Required
 
-- [Python and Kotlin by snek ffi](/quest/m13/ffi-python-and-kotlin.md) - provides the Python and Kotlin generators to extend with async/fork
 - [Node and React Native by snek ffi](/quest/m13/ffi-node-and-react-native.md) - provides the Node and React Native generators to extend with async/Promise
 
 ## Related

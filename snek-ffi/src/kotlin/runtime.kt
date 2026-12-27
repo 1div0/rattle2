@@ -1,10 +1,11 @@
 // Written by snek ffi. Do not edit.
 package org.kixel.rattle.PREFIX
 
-import java.lang.ref.Cleaner
-import java.lang.ref.Reference
+import java.lang.ref.PhantomReference
+import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface Outcome<out T, out E> {
     data class Ok<T>(val value: T): Outcome<T, Nothing>
@@ -53,19 +54,41 @@ private class Nursery {
 }
 
 private val nursery = ThreadLocal.withInitial { Nursery() }
-private val cleaner = Cleaner.create()
+private val cleanupQueue = ReferenceQueue<Handle>()
+
+// The queue holds no reference until the owner dies. Keep the phantom itself alive
+// until explicit close or collection. It must never point back to its owner.
+private val live = ConcurrentHashMap.newKeySet<Cleanup>()
+private class Cleanup(handle: Handle, private val lifetime: Lifetime): PhantomReference<Handle>(handle, cleanupQueue) {
+    fun clean() {
+        if (live.remove(this)) {
+            clear()
+            lifetime.run()
+        }
+    }
+}
+
+// PhantomReference works on the Android API levels where java.lang.ref.Cleaner does not.
+private val cleanupThread = Thread {
+    while (true) {
+        try { (cleanupQueue.remove() as Cleanup).clean() }
+        catch (_: InterruptedException) {}
+    }
+}.apply { isDaemon = true; name = "rattle-jni-cleaner"; start() }
 
 sealed class Handle protected constructor() : AutoCloseable {
     internal abstract val life: Lifetime
-    internal fun track(): Cleaner.Cleanable {
-        nursery.get().keep(this)
-        return cleaner.register(this, life)
-    }
-    internal abstract val cleanable: Cleaner.Cleanable
-    final override fun close() = cleanable.clean()
-    abstract class Owner internal constructor(l: Lifetime): Handle() {
-        final override val life = l
-        final override val cleanable = track()
+    protected open fun beforeClose() {}
+    abstract class Owner internal constructor(final override val life: Lifetime): Handle() {
+        private val cleanup = Cleanup(this, life)
+        init {
+            live.add(cleanup)
+            nursery.get().keep(this)
+        }
+        final override fun close() {
+            beforeClose()
+            cleanup.clean()
+        }
     }
 }
 
@@ -101,6 +124,11 @@ private class Frame {
         return base + offset
     }
 
+    fun bufferAddress(buffer: ByteBuffer): Long {
+        roots[count++] = buffer
+        return addressOf(buffer)
+    }
+
     fun read(offset: Int, root: Any) = Loan(root, b.getLong(offset), b.getLong(offset + 8),
         b.getLong(offset + 16), b.getLong(offset + 24))
 
@@ -109,7 +137,6 @@ private class Frame {
             val root = roots[--count]
             roots[count] = null
             if (root is Handle) root.life.release()
-            Reference.reachabilityFence(root)
         }
     }
 
@@ -145,9 +172,7 @@ private fun copy(loan: Loan, operation: (Long, Long, Long, Long, Long) -> Unit):
 private fun transfer(loan: Loan, buffer: ByteBuffer, operation: (Long, Long, Long, Long, Long) -> Unit) {
     call {
         b.putInt(32, 0)
-        try {
-            operation(base, borrow(0, loan), addressOf(buffer), loan.length, base + 32)
-            checkStatus(32)
-        } finally { Reference.reachabilityFence(buffer) }
+        operation(base, borrow(0, loan), bufferAddress(buffer), loan.length, base + 32)
+        checkStatus(32)
     }
 }

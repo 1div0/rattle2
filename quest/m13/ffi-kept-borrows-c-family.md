@@ -26,7 +26,6 @@ Implementation:
 
 ## Related
 
-- [Kotlin by snek ffi](/quest/m13/ffi-python-and-kotlin.md) - reuses the same `ffi_runtime` `Kept` borrow rules for JNI
 - [Node and React Native by snek ffi](/quest/m13/ffi-node-and-react-native.md) - reuses the same `ffi_runtime` `Kept` borrow rules for Node-API/JSI
 
 ## Hosts

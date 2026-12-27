@@ -19,7 +19,7 @@ snek-ffi-python *names:
 [group('ffi')]
 snek-ffi-kotlin *names:
     quest gate cargo build -q -p snek -p snek-ffi --bin snek --example replay
-    SNEK_BIN="$PWD/${CARGO_TARGET_DIR:-target}/debug/snek" SNEK_FFI_REPLAY="$PWD/${CARGO_TARGET_DIR:-target}/debug/examples/replay" nix develop .#kotlin --command quest gate snek-ffi/kotlin/test.sh {{ names }}
+    SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" SNEK_FFI_REPLAY="${CARGO_TARGET_DIR:-target}/debug/examples/replay" nix develop .#kotlin --command quest gate snek-ffi/kotlin/test.sh {{ names }}
 
 # The Android system image and KVM are only needed for this recipe.
 [group('ffi')]

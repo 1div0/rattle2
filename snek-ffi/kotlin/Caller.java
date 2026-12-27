@@ -25,6 +25,21 @@ public final class Caller {
             fresh.copy();
             throw new AssertionError("Closed handle still works");
         } catch (IllegalStateException expected) {}
+        try (var slab = Bindings.StreamSlab_new(65536, 2)) {
+            var tail = Bindings.StreamSlab_tail(slab, 3);
+            if (tail.getSize() <= 3) throw new AssertionError("Expected spare room");
+            tail.write(new byte[] {1, 2});
+            tail.write(new byte[] {3}, 2);
+            try {
+                tail.write(new byte[] {4}, tail.getSize());
+                throw new AssertionError("Wrote beyond loan");
+            } catch (IllegalArgumentException expected) {}
+            try (var slice = Bindings.StreamSlab_publish(slab, 3)) {
+                var read = Bindings.StreamSlab_get(slab.asRef(), slice.asRef());
+                if (!Arrays.equals(read.copy(), new byte[] {1, 2, 3})) throw new AssertionError();
+                Bindings.StreamSlab_release(slab, slice);
+            }
+        }
         System.out.println("Java direct view, mutable copy, stale borrow and double close passed");
     }
 }

@@ -139,7 +139,7 @@ This is an unofficial experiment, not affiliated with Anthropic. Plans are in [q
 | [`mir2wasmgc`](#straight-to-webassembly-gc), behind `snek js`, translates MIR to WebAssembly that has the engine collect its garbage | **Tested**, [as below](#straight-to-webassembly-gc), against Rattle's interpreter and `mir2rs` |
 
 | [A package for crates.io](#a-proven-crate-on-cratesio) that `snek rs materialize` fills answers as Rattle's interpreter does, and builds without `snek` | **Tested**, [as below](#a-proven-crate-on-cratesio). No proof covers the Rust in it |
-| [`snek ffi`](#other-languages-without-rust2) gives C, C++, [Go](#go) and [Python](#python) the functions of a proven crate, and says which of them [never wait](#leaf-calls) | That the functions which C and Python call keep the crate's `requires`, and that C's add no panic, is **proven** by Rattle, about their MIR. All of it is **tested**, [as below](#other-languages-without-rust2), against Rattle's interpreter |
+| [`snek ffi`](#other-languages-without-rust2) gives C, C++, [Go](#go), [Python](#python) and [Kotlin](#kotlinjvm-and-android) the functions of a proven crate, and says which of them [never wait](#leaf-calls) | That the functions which C, Python and Kotlin call keep the crate's `requires`, and that C's add no panic, is **proven** by Rattle, about their MIR. All of it is **tested**, [as below](#other-languages-without-rust2), against Rattle's interpreter |
 | [`native_ffi`](#foreign-calls), a program that calls `rustls`, `rind` and UDP in C, never panics, overflows or goes out of bounds | **Proven** by Rattle, about its MIR, if [46 axioms](rattle/native_ffi/native_ffi.verdict.axioms) about that foreign code hold |
 | Those axioms hold | **Tested**, [as below](#foreign-calls) |
 
@@ -2334,7 +2334,7 @@ A few things differ from moq's code. Nothing reads or writes `bytes::Bytes`: a m
 
 ## Other languages
 
-[`rattle2-moq`](ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go and Python get [the same crates from `snek ffi`](#a-library-of-several-crates), without that Rust:
+[`rattle2-moq`](ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go, Python and Kotlin get [the same crates from `snek ffi`](#a-library-of-several-crates), without that Rust:
 
 - [moq-lite's messages](rattle/moq_wire/src/messages.rt) of `moq_wire`, as plain values. The tests of each language send `GROUP`, `PROBE`, `AUTH_ERROR` and datagrams, and none of the others yet
 - the frame [cache](#slabs) of `slab`
@@ -2382,16 +2382,16 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 | With a payload of 1,200 bytes | Calls into the .wasm | Bytes in | Bytes out | Copies of the payload by Rust | Rust | Node | Python | Kotlin/JVM direct JNI | Kotlin/ART direct JNI |
 |---|---|---|---|---|---|---|---|---|---|
-| Read a `GROUP` | 1 | 18 | 32 | | 9 ns | 0.1 µs | 0.3 µs | 0.608 µs | 1.246 µs |
-| Write one | 2 | 28 | 18 | | 34 ns | 0.3 µs | 0.3 µs | 0.887 µs | 1.221 µs |
-| Read a datagram | 2 | 1,217 | 1,233 | 1 | 24 ns | 1.0 µs | 0.5 µs | 0.657 µs | 1.294 µs |
-| Write one | 2 | 1,245 | 12 | 2 | 56 ns | 0.4 µs | 0.5 µs | 1.681 µs | 2.310 µs |
-| Put a frame in the cache | 1 | 1,216 | 4 | 1 | 27 ns | 0.1 µs | 0.2 µs | 0.184 µs | 0.305 µs |
-| Get one | 2 | 16 | 20 | 1 | 3 ns | 0.4 µs | 0.2 µs | 0.149 µs | 0.267 µs |
-| Find the sample of a fragment | 2 | 1,325 | 38 | 0 | 93 ns | 0.5 µs | 0.5 µs | 0.533 µs | 1.134 µs |
-| Find an Annex B unit | 2 | 1,216 | 17 | 0 | 28 ns | 0.2 µs | 0.3 µs | 0.473 µs | 1.680 µs |
-| Rescale a timestamp | 2 | 32 | 42 | | 9 ns | 0.2 µs | 0.2 µs | 0.109 µs | 0.637 µs |
-| Authorize a path | 5 | 80 | 28 | | 198 ns | 1.2 µs | 0.8 µs | 1.173 µs | 3.190 µs |
+| Read a `GROUP` | 1 | 18 | 32 | | 9 ns | 0.1 µs | 0.3 µs | 0.623 µs | 0.895 µs |
+| Write one | 2 | 28 | 18 | | 34 ns | 0.3 µs | 0.3 µs | 0.910 µs | 1.190 µs |
+| Read a datagram | 2 | 1,217 | 1,233 | 1 | 24 ns | 1.0 µs | 0.5 µs | 0.690 µs | 1.263 µs |
+| Write one | 2 | 1,245 | 12 | 2 | 56 ns | 0.4 µs | 0.5 µs | 1.833 µs | 3.293 µs |
+| Put a frame in the cache | 1 | 1,216 | 4 | 1 | 27 ns | 0.1 µs | 0.2 µs | 0.179 µs | 0.470 µs |
+| Get one | 2 | 16 | 20 | 1 | 3 ns | 0.4 µs | 0.2 µs | 0.138 µs | 0.382 µs |
+| Find the sample of a fragment | 2 | 1,325 | 38 | 0 | 93 ns | 0.5 µs | 0.5 µs | 0.543 µs | 1.142 µs |
+| Find an Annex B unit | 2 | 1,216 | 17 | 0 | 28 ns | 0.2 µs | 0.3 µs | 0.505 µs | 0.850 µs |
+| Rescale a timestamp | 2 | 32 | 42 | | 9 ns | 0.2 µs | 0.2 µs | 0.110 µs | 0.325 µs |
+| Authorize a path | 5 | 80 | 28 | | 198 ns | 1.2 µs | 0.8 µs | 1.169 µs | 2.165 µs |
 
 - **The second call frees** the buffer that Rust returned.
 - **Python copies no payload itself**: Rust reads its `bytes` in place, and it gets a `memoryview` of Rust's buffer. `bytes(view)` is one more copy. JavaScript always copies in, and out only for a record or a `slice()`.
@@ -2429,15 +2429,17 @@ It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Ea
 
 ## Kotlin/JVM and Android
 
-`snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. Native entrypoints receive flat `Long` words and addresses into a native-order direct `ByteBuffer`. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps at most 64 unassigned results in a thread-local nursery.
+`snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. Native entrypoints receive flat `Long` words and addresses into a native-order direct `ByteBuffer`. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps each thread’s last 64 returned handles in a nursery. Close owned handles explicitly with Kotlin’s `use` or Java’s try-with-resources. A phantom reference handles eventual cleanup after eviction.
 
-Rattle proves the MIR and the JNI wrapper crate subject to its single `jni_raw::address` host contract. The Kotlin and JVM layers are tested by [replay](snek-ffi/examples/replay), [HotSpot race tests](snek-ffi/kotlin/race.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
+Rattle proves the MIR of each generated crate assuming the [contract for `jni_raw::address`](rattle/slab_kt/imports.axioms). The generated LLVM `Java_*` JNI entry points, Kotlin wrappers, JVM and ART layers are tested by [replay](snek-ffi/examples/replay), [HotSpot race tests](snek-ffi/kotlin/race.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
+
+For `moq_track`, `engine.readers.nextCopy(reader)` suspends and `stepsCopy(reader)` returns a `Flow`. A chunk includes a snapshot of the bytes copied before the next command invalidates the loan. Cancellation closes that reader. While using the pump, give each reader a single consumer, wait for writer capacity with `hold`, and run other commands through `change`. The pump owns the native wake queue. Use the underlying `Bindings` directly for a borrowed view with no copy.
 
 Run `just snek-ffi-kotlin` for HotSpot or `just snek-ffi-kotlin-android` for ART. To reproduce the [ten timings](#other-languages), run `just snek-ffi-kotlin-measure hotspot` or `just snek-ffi-kotlin-measure android`.
 
 ## Other languages without rust2
 
-`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](snek-ffi/swift/) or the [Python](#python) of a proven crate from [its package](#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](#who-may-use-a-handle), which Rattle proves too and [LLVM builds](#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go and Python. Its TypeScript stays on rust2 until [its quest](quest/m13/README.md).
+`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](snek-ffi/swift/), the [Python](#python) or the [Kotlin](#kotlinjvm-and-android) of a proven crate from [its package](#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](#who-may-use-a-handle), which Rattle proves too and [LLVM builds](#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go, Python and Kotlin. Its TypeScript stays on rust2 until [its quest](quest/m13/README.md).
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
@@ -5626,6 +5628,8 @@ just wait                       # prove rattle/wait, and run it
 just hls                        # prove rattle/hls, and run it
 just ffi-measure                # measure what TypeScript and Python cost: the .wasm's size, calls, copies and times
 just ffi-bench                  # time the same calls from Rust
+just snek-ffi-kotlin            # test direct JNI on HotSpot
+just snek-ffi-kotlin-android    # run the same tests on the API 36 emulator with KVM
 just snek-ffi-python            # test the Python that `snek ffi` writes, or name some crates and tests
 just snek-ffi-python-measure    # time the same calls through that and through rust2's Python, and count copies
 just ffi-js                     # compare the same calls with moq's own TypeScript, and list how that differs (needs the network)

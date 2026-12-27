@@ -79,7 +79,7 @@ pub fn files(library: &Library) -> Result<Files> {
         "\nprivate object Native {{\n    init {{ System.loadLibrary(\"{p}_kt\") }}\n    @JvmStatic external fun address(buffer: ByteBuffer): Long\n"
     );
     let mut size = 48; // borrow, status, handle
-    let mut roots = 1;
+    let mut roots = 2; // A byte transfer pins the loan and its direct buffer.
     let mut tuples = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut claim = |name: String| {
@@ -91,6 +91,9 @@ pub fn files(library: &Library) -> Result<Files> {
     };
     for name in [
         "Frame",
+        "Cleanup",
+        "ReaderPump",
+        "ReaderStep",
         "Native",
         "Bindings",
         "Handle",
@@ -100,6 +103,10 @@ pub fn files(library: &Library) -> Result<Files> {
         "Outcome",
         "BindingError",
         "ByteBuffer",
+        "ByteOrder",
+        "ByteArray",
+        "Int",
+        "LongArray",
         "Long",
         "Boolean",
         "Unit",
@@ -181,7 +188,9 @@ pub fn files(library: &Library) -> Result<Files> {
         );
         files[0].1 = files[0].1.replace(
             &class,
-            &format!("{class}\n    val readers = ReaderPump(this)"),
+            &format!(
+                "{class}\n    val readers = ReaderPump(this)\n    protected override fun beforeClose() = readers.shutdown()"
+            ),
         );
         files.push(("kotlin/Readers.kt".into(), readers));
     }
@@ -203,6 +212,8 @@ impl Kotlin<'_> {
         };
         let engine = self.class(i);
         let (close_owner, close) = lookup(&format!("{engine}::close_reader"))?;
+        let (bytes_owner, bytes) = lookup(&format!("{engine}::bytes"))?;
+        let (hold_owner, hold) = lookup(&format!("{engine}::hold"))?;
         let Type::Enum(step) = poll.ok else {
             return Err("poll needs a Step enum".into());
         };
@@ -211,17 +222,32 @@ impl Kotlin<'_> {
         let u64_ty = Type::Int(Int::U64);
         if owner != other
             || owner != close_owner
-            || [poll, pop, close]
+            || owner != bytes_owner
+            || owner != hold_owner
+            || [poll, pop, close, bytes, hold]
                 .iter()
-                .any(|it| it.receiver != Some(crate::ir::Receiver::Mut) || it.err.is_some())
+                .any(|it| it.err.is_some())
+            || [poll, pop, close, hold]
+                .iter()
+                .any(|it| it.receiver != Some(crate::ir::Receiver::Mut))
+            || bytes.receiver != Some(crate::ir::Receiver::Ref)
             || poll.params.len() != 2
             || poll.params[1].ty != u64_ty
             || !reader.ty.is_plain()
             || !pop.params.is_empty()
+            || hold.params.len() != 4
+            || !hold.params[0].ty.is_plain()
+            || hold.params[1..].iter().any(|p| p.ty != u64_ty)
+            || hold.ok != Type::Bool
             || pop.ok != Type::Option(Box::new(u64_ty))
             || close.params.len() != 1
             || close.params[0].ty != reader.ty
             || close.ok != Type::Unit
+            || bytes.params.len() != 1
+            || bytes.params[0].ty != reader.ty
+            || !matches!(&bytes.ok, Type::Option(it)
+                if matches!(self.0.ty(it), Ty::Ref(i) if api.objects[i].form.is_bytes()))
+            || !variants.iter().any(|v| v.name == "Chunk")
             || !variants
                 .iter()
                 .any(|v| v.name == "Wait" && v.fields.is_empty())
@@ -236,6 +262,9 @@ impl Kotlin<'_> {
             .replace("STEP", &self.ty(&poll.ok)?)
             .replace("POLL", &method(poll))
             .replace("POP", &method(pop))
+            .replace("BYTES", &method(bytes))
+            .replace("GROUP", &self.ty(&hold.params[0].ty)?)
+            .replace("HOLD", &method(hold))
             .replace("CLOSE", &method(close));
         Ok((engine, code))
     }
@@ -349,10 +378,10 @@ impl Kotlin<'_> {
                 *out += "    val size: Long get() = loan.length\n";
             }
             if *suffix == "Mut" {
-                native(declarations, &format!("{raw}_write"), 4, false);
+                native(declarations, &format!("{raw}_write"), 5, false);
                 let _ = writeln!(
                     out,
-                    "    fun write(bytes: ByteArray) {{ require(bytes.size.toLong() == size); transfer(loan, direct(bytes), Native::{raw}_write) }}"
+                    "    @JvmOverloads fun write(bytes: ByteArray, offset: Long = 0) {{\n        require(offset in 0..size && bytes.size <= size - offset)\n        transfer(loan, direct(bytes)) {{ out, source, address, _, status ->\n            Native.{raw}_write(out, source, address, bytes.size.toLong(), offset, status)\n        }}\n    }}"
                 );
                 native(declarations, &format!("{raw}_copy_mut"), 4, false);
                 let _ = writeln!(out, "    fun copy() = copy(loan, Native::{raw}_copy_mut)");

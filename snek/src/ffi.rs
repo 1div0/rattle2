@@ -105,6 +105,19 @@ pub fn run(task: Task) -> Result<()> {
             }
             Language::Kotlin => {
                 let library = read(Caller::Kotlin)?;
+                if is_several {
+                    for (folder, entry) in manifest.entries() {
+                        if entry.ffi.as_ref().is_some_and(|ffi| ffi.poll.is_some())
+                            && library
+                                .api
+                                .crates
+                                .iter()
+                                .any(|name| name == name_of(folder))
+                        {
+                            bail!("Kotlin poll pair in {folder} needs a standalone binding");
+                        }
+                    }
+                }
                 let kotlin = snek_ffi::kotlin::files(&library).map_err(|it| anyhow!(it))?;
                 let names = names(&repo, &manifest, &library)?;
                 let files =

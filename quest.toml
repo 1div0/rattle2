@@ -565,6 +565,7 @@ paths = [
   "rattle/*/mir/**",
   "rattle/*/src/**",
   "rattle/corpus/join/**",
+  "rattle/*_kt/**",
   "rattle/*_c/**",
   "rattle/*_py/**",
   "rattle/*_pyraw/**",
