@@ -38,11 +38,6 @@ impl Flow {
             .ok_or("a store to a local that nothing leads to".into())
     }
 
-    /// The variable that a statement sets, if it sets one.
-    pub fn written(&self, statement: *const Statement) -> Option<usize> {
-        self.writes.get(&statement).copied()
-    }
-
     /// Whether one statement sets a variable. If that is to a constant, then every read sees it.
     pub fn is_set_once(&self, variable: usize) -> bool {
         self.set_once.contains(&variable)
