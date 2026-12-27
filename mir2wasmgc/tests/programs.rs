@@ -9,6 +9,84 @@ use run::engines::at_once;
 use run::oracle::{CALLS_OF_MEMORY, Case, IN_MEMORY, MEMORY, answers, caller, operators};
 use serde_json::json;
 
+#[test]
+fn supported_scalar_transmutes() {
+    for (a, b) in [
+        ("f32", "maybe_nan_f32"),
+        ("usize", "u64"),
+        ("isize", "i64"),
+        ("u128", "i128"),
+        ("simd [usize; 4]", "simd [u64; 4]"),
+    ] {
+        let mir = format!(
+            "fn f(_0: t0) -> t0 {{
+                 term t0 = {a} term t1 = {b}
+                 let _1: t1 let _2: t0
+                 _1 = intrinsic transmute<t0, t1>(_0)
+                 _2 = intrinsic transmute<t1, t0>(_1)
+                 return _2
+             }}"
+        );
+        translate(&mir, &["f"], KINDS[0]).unwrap_or_else(|error| panic!("{a} and {b}: {error}"));
+    }
+}
+
+#[test]
+fn transmute_preserves_bytes() {
+    let mir = r#"
+        type A::Pair { variant(u32, u32) }
+        type A::Other { variant(unit, u32, u32) }
+        type A::First { term t0 = A::Pair variant() variant(t0) tag u8 }
+        type A::Second { term t0 = A::Other variant() variant(t0) tag u8 }
+        type A::Wrapper { term t0 = A::First variant(unit, t0) }
+        fn nested(_0: u32, _1: u32) -> u32 {
+            term t0 = A::Pair term t1 = A::Other
+            term t2 = A::First term t3 = A::Second term t4 = A::Wrapper
+            term t5 = [t4; 2] term t6 = [t3; 2] term t7 = maybe_uninit t5
+            let _2: t0 let _3: t2 let _4: t4 let _5: t5 let _6: t7
+            let _7: t6 let _8: t3 let _9: t1 let _10: u32
+            _2 = construct t0.0(_0, _1)
+            _3 = construct t2.1(_2)
+            _4 = intrinsic transmute<t2, t4>(_3)
+            _5 = intrinsic repeat<t5>(_4)
+            _6 = intrinsic transmute<t5, t7>(_5)
+            _7 = intrinsic transmute<t7, t6>(_6)
+            _8 = extract _7.0.1
+            _9 = extract _8.1.0
+            _10 = extract _9.0.2
+            return _10
+        }
+        type A::Tag { variant() variant() discriminants [7, 42] tag u8 }
+        fn bytes(_0: u32) -> u32 {
+            term t0 = [u8; 4] term t1 = A::Tag
+            let _1: t0 let _2: u32 let _3: t1 let _4: u8 let _5: u32
+            let _6: non_null let _7: raw_pointer let _8: non_null
+            _1 = intrinsic transmute<u32, t0>(_0)
+            _2 = intrinsic transmute<t0, u32>(_1)
+            _3 = construct t1.1()
+            _4 = intrinsic transmute<t1, u8>(_3)
+            _5 = cast u8 -> u32 _4
+            _2 = bit_xor u32 _2, _5
+            with_storage _6: u32 {
+                _7 = intrinsic transmute<non_null, raw_pointer>(_6)
+                _8 = intrinsic transmute<raw_pointer, non_null>(_7)
+                store *(_6: u32) = _2
+                _2 = load *(_8: u32)
+                return _2
+            }
+        }
+    "#;
+    let calls = r#"
+        for _ in 0..COUNT {
+            let (a, b): (u32, u32) = (random.give(), random.give());
+            println!("nested {} {} {}", a.shown(), b.shown(), mir::nested(a, b).shown());
+            println!("bytes {} {}", a.shown(), mir::bytes(a).shown());
+        }
+    "#;
+    let entries = ["nested", "bytes"];
+    compare(mir, &entries, calls, &entries);
+}
+
 fn translate(mir: &str, entries: &[&str], options: Options) -> Result<Vec<u8>, String> {
     mir2wasmgc::translate(&parse(mir)?, entries, options)
 }
@@ -139,6 +217,86 @@ fn memory_and_control() {
     // Only an interface says what a pointer from a host leads to.
     own.retain(|it| !["moved", "ordered_bytes", "kept"].contains(it));
     compare(MEMORY, &IN_MEMORY, CALLS_OF_MEMORY, &own);
+}
+
+#[test]
+fn static_slices_of_empty_arrays() {
+    let mir = r#"
+        static "moq_track::x::none": t2 {
+            term t0 = u64
+            term t1 = const 0
+            term t2 = [t0; t1]
+            initial construct t2.0()
+        }
+        static "moq_track::x::empty": t1 {
+            term t0 = u64
+            term t1 = core::slice::RefSlice<t0>
+            initial construct t1.0(static "moq_track::x::none" 0, 0:usize)
+        }
+        fn first(_0: usize) -> u64 {
+            term t0 = u64
+            term t1 = core::slice::RefSlice<t0>
+            let _1: non_null
+            let _2: usize
+            let _3: non_null
+            let _4: bool
+            let _5: u64
+            _1 = static_pointer "moq_track::x::empty"
+            _2 = load *(_1: t1).0.1
+            _3 = load *(_1: t1).0.0
+            _4 = lt usize _0, _2
+            _5 = 0:u64
+            cond _4 {
+                _5 = load *(_3: t0)
+            } else {
+            }
+            return _5
+        }
+
+        static "moq_track::x::one": t2 {
+            term t0 = u64
+            term t1 = const 1
+            term t2 = [t0; t1]
+            initial construct t2.0(7:u64)
+        }
+        static "moq_track::x::one_slice": t1 {
+            term t0 = u64
+            term t1 = core::slice::RefSlice<t0>
+            initial construct t1.0(static "moq_track::x::one" 0, 1:usize)
+        }
+        fn first_one(_0: usize) -> u64 {
+            term t0 = u64
+            term t1 = core::slice::RefSlice<t0>
+            let _1: non_null
+            let _2: usize
+            let _3: non_null
+            let _4: bool
+            let _5: u64
+            _1 = static_pointer "moq_track::x::one_slice"
+            _2 = load *(_1: t1).0.1
+            _3 = load *(_1: t1).0.0
+            _4 = lt usize _0, _2
+            _5 = 0:u64
+            cond _4 {
+                _5 = load *(_3: t0)
+            } else {
+            }
+            return _5
+        }
+
+        type core::slice::RefSlice<t0> {
+            term t1 = non_null
+            variant(non_null, usize)
+        }
+    "#;
+    let entries = ["first", "first_one"];
+    let calls = r#"
+        for it in [0usize, 1, 2] {
+            println!("first {} {}", it.shown(), mir::first(it).shown());
+            println!("first_one {} {}", it.shown(), mir::first_one(it).shown());
+        }
+    "#;
+    compare(mir, &entries, calls, &entries);
 }
 
 /// Rattle proves an index less than a length of 64 bits. That stays so in 32 bits, as nothing here is longer than those count.
