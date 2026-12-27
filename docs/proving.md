@@ -161,7 +161,7 @@ What Rattle proved of a crate leaves the sandbox as one file of JSON, `<hash>.rp
 - `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there.
 - `metadata`, which may be left out: only for diagnostics. It is the one place whose keys a reader doesn't have to know, so nothing that a proof or a safe caller relies on may be there. `mirtext` doesn't write it yet.
 
-The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, which [`mir2wasm`](../rattle/mir2wasm/README.md#straight-to-webassembly) reads and [`shown.mir`](../rattle/spike/mir/shown.mir) has some of. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.
+The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, of which [`shown.mir`](../rattle/spike/mir/shown.mir) has some. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.
 
 ## A proven crate on crates.io
 
@@ -256,3 +256,10 @@ What it bundles is an input of each step that sees it, so another `snek` proves 
 ## The Rattle compiler
 
 Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). Proofs here use the compiler and standard library pinned in `snek.toml`, currently built from `3237c149`. The earlier performance experiment with 13 patches did not speed up proofs and was dropped.
+
+## The standard library at 32 bits
+
+**The pinned `core` can't be proved for pointers of 32 bits,** so `mir2rs` keeps its overflow checks on wasm32 and armv7. [A concluded spike](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md) patched the compiler and found 31 functions of `core` and 14 of `std` that only hold at 64 bits, none of `alloc`, and that Rattle has no 32-bit host or build target. This was **tested**, and nothing repeats it.
+
+- `snek inspect wide CRATE` lists the functions of a program that are proved only for 64 bits, from its MIR and [what the spike found of the library](../snek/src/wide_catalog.txt). A new Rattle needs that file made again, by the spike's own script.
+- **No error shows a use of `usize::BITS` or `usize::to_le_bytes`,** which `core` fixes at 64 bits and 8 bytes. A program that takes either for the width of its pointers is wrong at 32.

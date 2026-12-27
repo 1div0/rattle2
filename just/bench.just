@@ -54,11 +54,6 @@ worker-measure *args:
     rattle/snek.sh upstream parity/wire
     cd parity/worker && nix develop ../..#bench --command quest gate cargo run -q --release -- {{ args }}
 
-# Weigh and time AAC kernels in WebAssembly with Node and Bun.
-[group('bench')]
-aac-web:
-    nix shell --inputs-from . nixpkgs#binaryen --command quest gate parity/aac/web.py
-
 # Compare how many bytes the translated crates and those they port add to a wasm32 program. It gets moq from GitHub.
 [group('bench')]
 size:
@@ -72,9 +67,3 @@ flate-native *tracks: toolchain
     quest gate rattle/snek.sh prove --o3 rattle/flate/flate_bench
     quest gate cargo build --release --manifest-path parity/flate/Cargo.toml
     nix develop .#bench --command quest gate python3 -I parity/flate/native.py {{ tracks }}
-
-# Compare rattle/mir2wasm with `mir2rs`, rustc and LLVM: how fast each compiles, and how large and how fast its modules are.
-[group('bench')]
-mir2wasm-bench: toolchain
-    quest gate rattle/snek.sh prove --executable rattle/wasm rattle/mir2wasm
-    quest gate python3 rattle/mir2wasm/bench/run.py

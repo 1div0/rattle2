@@ -240,7 +240,7 @@ fn only_the_copies_have_instructions_of_avx2_and_fma() {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[test]
 fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
-    let functions = instructions("h264_mc_spike");
+    let functions = instructions("wire_simd");
     let has = |name: &str| {
         let mut all = functions.iter().flat_map(|(_, own)| own);
         all.any(|it| {
