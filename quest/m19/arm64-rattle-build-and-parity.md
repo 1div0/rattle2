@@ -24,11 +24,6 @@ Non-goals: modifying `snek` CLI/sandbox/cache/manifest rules or cutting `snek.to
     2. **Cross-arch MIR byte-parity:** run `rattle` (`interface`, `bodies`, `contracts`, `theorem`, `typing`, `verdict --mir`) + `mirtext` + `interpret` inside the sandbox on `azure-arm` and compare the produced `.rpkg` JSON, `cases.txt`, and `lines` outputs **byte-for-byte** against `x86_64-linux` across a representative and full crate sweep (`spike`, `boundary`, `kongest`, `moq_wire`, `kuic_endpoint`, `moq_session`, and all `rattle/*/mir/rpkg.sha256` crates).
     3. Measure wall time of `stdlib.sh` and representative crate proofs (`spike`, `kongest`, `moq_session`) on `azure-arm` vs `azure-x64`.
 
-## Required
-
-- [/quest/m19/mir2llvm-hosted-runtime](/quest/m19/mir2llvm-hosted-runtime.md)
-- [/quest/m19/mir2llvm-parallel-cgus-and-rust-shims](/quest/m19/mir2llvm-parallel-cgus-and-rust-shims.md)
-
 ## Waiting
 
 - kixel-ai/rattle: [kixel-ai/rattle#1](https://github.com/kixel-ai/rattle/issues/1) (portable `aarch64-linux` `bootstrap/image` / `antt-facade` build and compiler MIR export) merged on `kixel-ai/rattle` `main` (verify via `gh issue view 1 -R kixel-ai/rattle`)

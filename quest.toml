@@ -106,6 +106,18 @@ git -C "$copy" diff --exit-code || { echo "\`just fix\` makes these changes" >&2
 cmp rattle/{moq_wire,moq_model}/src/script.rt
 '''
 
+# That the root README.md has what the other pages say is proven, that they say it of every translated crate, and that no link is broken.
+# It takes a second, on any host, and needs no MIR.
+[tests.docs]
+tier = "gate"
+phase = "fast"
+# It reads the names of all files.
+cache = false
+run = """
+python3 docs/catalog.py --check
+python3 docs/catalog_test.py
+"""
+
 # That Git has the MIR of these sources, which `mir` compares without a proof, and that other hosts can get it to test the Rust.
 [tests.uploaded]
 tier = "gate"
@@ -176,6 +188,7 @@ paths = [
   "mir2wasmgc/tests/consumer.mts",
   "mir2llvm/src/*.c",
   "mir2llvm/tests/*.mir",
+  "mir2llvm/tests/kit/bits_main.in",
   "mir2llvm/tests/programs/**",
   "mir2llvm/tests/small.*",
   "mir2llvm/tests/stops.*",
@@ -231,6 +244,10 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "mir2llvm/src/**",
+  "mir2llvm/tests/bits.mir",
+  "mir2llvm/tests/kit/bits_main.in",
+  # Which a test of `rattle-ir` reads.
+  "mir2llvm/tests/shims/example.json",
   "mir2rs/**",
   "mir2wasmgc/src/**",
   "mir2wasmgc/*.mjs",
@@ -416,7 +433,7 @@ after = ["mir"]
 run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/plans-standing" cargo test -p parity --test standing'
 
 # That LLVM's objects of `mir2llvm` compute what Rattle's interpreter recorded, keep to their memory and every fact, that C
-# calls a library of `c_abi` as `clang` would and CPython one of `cpython_bytes`, that C uses `ffi_runtime` as `ffi_cases` lends it, that
+# calls a library of `c_abi` as `clang` would and CPython one of `cpython_bytes`, that a program in one module or several calls Rust as `rustc` would, that C uses `ffi_runtime` as `ffi_cases` lends it, that
 # the runtime works here, that each target's library is as its packagers want it, and that debuggers get the right lines of it. Its replays call the others through the Rust API that `mir2rs` writes, so a change to that runs it too. A change to `mirtext` does when it changes the MIR, whose hash is in `mir/`.
 [tests.mir2llvm]
 tier = "gate"
@@ -467,6 +484,7 @@ paths = [
   "rattle/h264_transform/snek.toml",
   "rattle/h264_transform/src/calls.rt",
   "rattle/h264_transform/src/cases.rt",
+  "rattle/hosted/example/src/**",
   "rattle/mir2llvm_wide/mir/**",
   "rattle/mir2llvm_wide/snek.toml",
   "rattle/moq_track/mir/**",
@@ -790,6 +808,8 @@ paths = [
   "rattle/moq_wire/snek.toml",
   "rattle/varint/mir/**",
   "rattle/varint/snek.toml",
+  "rattle/wire_simd/mir/**",
+  "rattle/wire_simd/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]

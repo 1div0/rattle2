@@ -249,9 +249,27 @@ fn number_binary(op: Binary, it: Number, right: Scalar, a: &str, b: &str) -> Res
         Binary::Shr(Mode::Wrapping) => format!("{a}.wrapping_shr({b} as u32)"),
         Binary::RotateLeft => format!("{a}.rotate_left({b} as u32 % {}::BITS)", it.rust()),
         Binary::RotateRight => format!("{a}.rotate_right({b} as u32 % {}::BITS)", it.rust()),
+        Binary::BitDeposit => bitwise_helper("move_bits::<true>", it, a, b),
+        Binary::BitExtract => bitwise_helper("move_bits::<false>", it, a, b),
+        Binary::CarrylessMul => format!("{}.0 as {}", carryless(it, a, b), it.rust()),
         Binary::ThreeWay => format!("rt::three_way({a}, {b})"),
         _ => return no_rule("the operator", op, Scalar::Number(it)),
     })
+}
+
+fn bitwise_helper(name: &str, it: Number, a: &str, b: &str) -> String {
+    let unsigned = it.unsigned();
+    format!(
+        "rt::{name}({a} as {unsigned} as u128, {b} as {unsigned} as u128) as {}",
+        it.rust()
+    )
+}
+
+fn carryless(it: Number, a: &str, b: &str) -> String {
+    let unsigned = it.unsigned();
+    format!(
+        "rt::carryless::<{{ {unsigned}::BITS }}>({a} as {unsigned} as u128, {b} as {unsigned} as u128)"
+    )
 }
 
 fn float_binary(op: Binary, format: Format, a: &str, b: &str) -> Result<String> {
@@ -341,6 +359,15 @@ pub fn widening(it: Number, a: &str, b: &str, more: &[String]) -> Result<String>
     Ok(format!(
         "{{ let wide = ({a} as {double}).wrapping_mul({b} as {double}){more}; (wide as {unsigned}, (wide >> {ty}::BITS) as {ty}) }}"
     ))
+}
+
+pub fn widening_carryless(it: Number, a: &str, b: &str) -> String {
+    let product = carryless(it, a, b);
+    format!(
+        "{{ let wide = {product}; (wide.0 as {}, wide.1 as {}) }}",
+        it.unsigned(),
+        it.rust()
+    )
 }
 
 pub fn funnel(is_left: bool, it: Number, high: &str, low: &str, by: (Number, &str)) -> String {

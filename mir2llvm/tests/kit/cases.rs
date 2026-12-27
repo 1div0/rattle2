@@ -802,6 +802,10 @@ fn plain(text: &str) -> String {
             "align" if !is_by_address => {
                 all.next();
             }
+            // `rustc` says which numbers a `char` can be.
+            _ if it.starts_with("range(") => {
+                let _ = all.find(|it| it.ends_with(')'));
+            }
             _ if it.starts_with('%') && !it.starts_with("%struct") && !it.starts_with("%union") => {
             }
             _ => words.push(it),

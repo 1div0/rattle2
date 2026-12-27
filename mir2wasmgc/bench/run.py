@@ -47,18 +47,16 @@ CASES = {
     "moq_msf": [f"{it}_cases" for it in "inits tracks values".split()],
 }
 FEATURES = "gc reference-types simd bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
-# Those that `mir2wasmgc` is timed as. V0 is as translated, V1 has no destructors that only free memory, and V2 went
-# through `wasm-opt` too.
+# V1 omits destructors that only free memory. Both versions can go through wasm-opt.
 KINDS = {
-    "gc V0": ("hybrid", "v0", None),
-    "gc V1": ("hybrid", "v1", None),
-    "gc V0 -Oz": ("hybrid", "v0", "-Oz"),
-    "gc V0 -O3": ("hybrid", "v0", "-O3"),
-    "gc V1 -Oz": ("hybrid", "v1", "-Oz"),
-    "gc V1 -O3": ("hybrid", "v1", "-O3"),
-    "pure V1 -O3": ("pure", "v1", "-O3"),
+    "gc V0": ("v0", None),
+    "gc V1": ("v1", None),
+    "gc V0 -Oz": ("v0", "-Oz"),
+    "gc V0 -O3": ("v0", "-O3"),
+    "gc V1 -Oz": ("v1", "-Oz"),
+    "gc V1 -O3": ("v1", "-O3"),
 }
-TIMED = ["gc V0", "gc V1", "gc V1 -Oz", "gc V1 -O3", "pure V1 -O3"]
+TIMED = ["gc V0", "gc V1", "gc V1 -Oz", "gc V1 -O3"]
 
 
 def run(*command, **options):
@@ -79,9 +77,11 @@ def paths(crate):
 
 def translate(crate, kind, is_whole=False):
     """A module, which has all of a crate's exports if `is_whole`. That of `comb` or of a map also says how to call it."""
-    mode, version, level = KINDS[kind]
+    version, level = KINDS[kind]
     path = OUT / f"{crate}-{'whole-' if is_whole else ''}{kind.replace(' ', '')}.wasm"
-    flags = [mode, *(["opt"] if version == "v1" else []), *([] if is_whole else paths(crate))]
+    flags = ["opt"] if version == "v1" else []
+    if not is_whole:
+        flags.extend(paths(crate))
     if crate == "collections":
         text = (REPO / "rattle/collections/snek.toml").read_text()
         flags += [f"only={it}" for it in sorted(set(text.split('"'))) if it.startswith("collections::maps::")]
@@ -147,7 +147,7 @@ def web_files():
     def one(name):
         crate, flags = wanted[name]
         module = OUT / f"web-{name}.wasm"
-        run(examples / "translate", REPO / "rattle" / crate, module, "hybrid", "opt", *flags)
+        run(examples / "translate", REPO / "rattle" / crate, module, "opt", *flags)
         optimize(module, "-O3", module)
         return str(module)
 

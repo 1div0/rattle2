@@ -1,5 +1,5 @@
 //! Translates the MIR of a crate's package to LLVM's IR, as text. The pinned `opt` and `llc` make an object of it, which
-//! `src/runtime.c` completes. It ships nothing: `README.md` says what it was tried for, and what came of it.
+//! `src/runtime.c` completes. It ships nothing: `docs/mir2llvm.md` says what it was tried for, and what came of it.
 //!
 //! Only tests check this. Rattle's proof ends at the MIR. It refuses what it has no rule for, and names it.
 //!
@@ -31,13 +31,16 @@ mod debug;
 mod emit;
 mod entering;
 mod form;
+pub mod hosted;
 mod intrinsic;
 pub mod library;
 mod once;
 pub mod python;
+mod shim;
 pub mod system;
 mod target;
 pub mod tools;
+pub mod units;
 mod value;
 mod vector;
 
@@ -47,6 +50,7 @@ use rattle_ir::types::Types;
 use rattle_lower::lines::Lines;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::num::NonZeroUsize;
 
 pub use rattle_lower::binding::{AXIOMS, Binding};
 pub use target::Target;
@@ -176,6 +180,25 @@ pub fn translate(
     request: &Request,
     options: &Options,
 ) -> Result<Module, String> {
+    let options = check(request, options)?;
+    emit::emit(Types::new(program), request, &options, None)
+}
+
+/// The same as this many modules, which [`units::objects`] compiles at once. All of them have to be linked together, and with nothing
+/// else that this crate wrote but [`RUNTIME`], and the helpers if one of them [needs](Module::needs_wide) those.
+///
+/// It is for a whole program that is too large for one. In a small one, LLVM makes better code of what [`translate`] gives.
+pub fn translate_units(
+    program: &Program,
+    request: &Request,
+    options: &Options,
+    count: NonZeroUsize,
+) -> Result<Vec<Module>, String> {
+    let options = check(request, options)?;
+    units::emit(Types::new(program), request, &options, count)
+}
+
+fn check(request: &Request, options: &Options) -> Result<Options, String> {
     options.check()?;
     let mut symbols = BTreeSet::new();
     for path in request.exports {
@@ -186,5 +209,8 @@ pub fn translate(
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    emit::emit(Types::new(program), request, options)
+    Ok(Options {
+        features: options.llvm_features(),
+        ..options.clone()
+    })
 }

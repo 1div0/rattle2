@@ -102,6 +102,45 @@ fn bytes_compare_in_order_and_without_a_sign() {
     assert_eq!(compare(b"", b""), 0);
 }
 
+#[test]
+fn bit_and_carryless_operations_match_reference_vectors() {
+    assert_eq!(rt::move_bits::<true>(0x36ee7c87, 0xbcd2f4d9), 0xa4d22019);
+    assert_eq!(rt::move_bits::<false>(0x36ee7c87, 0xbcd2f4d9), 0x375f1);
+    assert_eq!(
+        rt::carryless::<32>(0x36ee7c87, 0xbcd2f4d9).0 as u32,
+        0x742dfe8f
+    );
+    let (low, high) = rt::carryless::<32>(0x36ee7c87, 0xbcd2f4d9);
+    let mut reference = 0u64;
+    for bit in 0..32 {
+        if (0xbcd2f4d9u32 >> bit) & 1 != 0 {
+            reference ^= (0x36ee7c87u64) << bit;
+        }
+    }
+    assert_eq!(
+        (low as u32, high as u32),
+        (reference as u32, (reference >> 32) as u32)
+    );
+}
+
+#[test]
+fn sha_dispatch_matches_scalar_fips_schedule_steps() {
+    let state = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let words = [0x61626380, 0, 0, 0];
+    assert_eq!(
+        rt::sha256_rounds(state, words),
+        rt::sha256_rounds_scalar(state, words)
+    );
+    let schedule = std::array::from_fn(|index| (index as u32).wrapping_mul(0x01020304));
+    assert_eq!(
+        rt::sha256_schedule(schedule),
+        rt::sha256_schedule_scalar(schedule)
+    );
+}
+
 /// As in Rattle, whose `Bulk.antt` asks nothing of a pointer to no bytes. Miri runs this too.
 #[test]
 fn null_has_no_bytes_to_copy_or_fill() {
@@ -215,4 +254,31 @@ fn a_futex_wakes_as_many_as_asked_and_only_of_its_word() {
         is_exact
     });
     assert!(is_exact, "it woke more than it was asked to");
+}
+
+#[test]
+fn the_two_halves_of_bit_strings_meet_at_bit_64() {
+    let top = 1u128 << 127;
+    let boundary = 1u128 << 64;
+    for mask in [0, top, top | 1, boundary - 1, boundary, !0, !0 / 3] {
+        for x in [0, 1, top, boundary, boundary - 1, !0] {
+            let packed = rt::move_bits::<false>(x, mask);
+            assert_eq!(packed, rt::move_bits_scalar::<false>(x, mask));
+            assert_eq!(rt::move_bits::<true>(packed, mask), x & mask);
+            assert_eq!(
+                rt::move_bits::<true>(x, mask),
+                rt::move_bits_scalar::<true>(x, mask)
+            );
+            let mut expected = (0u128, 0u128);
+            for i in 0..128 {
+                if mask & (1 << i) != 0 {
+                    expected.0 ^= x << i;
+                    if i != 0 {
+                        expected.1 ^= x >> (128 - i);
+                    }
+                }
+            }
+            assert_eq!(rt::carryless::<128>(x, mask), expected);
+        }
+    }
 }
