@@ -140,7 +140,9 @@ impl Engine {
     pub(crate) fn show(&mut self, track: Id, key: u64, time: u64, starts: bool) {
         let Some(it) = self.tracks.get_mut(track) else { return };
         let is_due = time >= it.due.media;
-        if starts && it.came.is_bound(key) {
+        // A late first frame at its key verifies the start for joins and expiry without bounding its neighbours.
+        // moq-net skips this rule for sequence keys. Our sequence-keyed moq_ietf_session writes no timed frames.
+        if starts && (it.came.is_bound(key) || time == key) {
             let below = it.came.start(key, time);
             self.wake_between(track, below, key);
         }

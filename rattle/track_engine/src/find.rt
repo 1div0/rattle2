@@ -158,20 +158,12 @@ impl Engine {
         Some(self.groups.get(group)?.key)
     }
 
-    /// The time that a live track is at: its newest frame's, or its newest group's if that is later. `None` if no group is here.
+    /// The later of the newest group's key and the latest frame of the newest group with a verified start.
+    /// `None` if no group is here.
     #[total]
     pub fn edge(&self, track: Id) -> Option<u64> {
         let newest = self.group_in(track, 0, u64::MAX, Order::Descending)?;
         let it = self.tracks.get(track)?;
-        // A group that arrived below an aborted one may have frames but no entry in the
-        // timestamp index. Its last frame still advances the live edge.
-        if let Some(id) = it.line.get(newest) {
-            if let Some(cached) = self.groups.get(id) {
-                if cached.group.started().is_some() {
-                    return Some(newest.max(cached.group.latest()));
-                }
-            }
-        }
         let Some(started) = it.came.newest(u64::MAX) else { return Some(newest) };
         let Some(id) = it.line.get(started) else { return Some(newest) };
         match self.groups.get(id) {
