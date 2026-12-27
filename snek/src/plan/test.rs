@@ -327,14 +327,28 @@ fn hosted_executable_depends_on_the_mir_package() {
         .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
         .map(|(_, it)| it)
         .unwrap();
-    let package = plan
-        .steps()
-        .find(|(_, it)| it.outputs == ["proofs/b.hosted.json"])
-        .unwrap();
-    assert_eq!(
-        build.inputs.get("proofs/b.hosted.json"),
-        Some(&From::Step(package.0))
-    );
+    let made = |output: &str| plan.steps().find(|(_, it)| it.outputs == [output]).unwrap();
+    // What it compiles has what only a process calls. The proven MIR hasn't, so it compares `main` of both.
+    let printed = [
+        (".hosted.json", "proofs/b.whole", Some(DESTROY)),
+        (HOSTED_JOINED, "proofs/b.whole", None),
+        (HOSTED_PROVEN, "proofs/b.mir", None),
+    ];
+    assert_eq!(build.inputs.len(), printed.len());
+    for (extension, from, more) in printed {
+        let path = format!("proofs/b{extension}");
+        let (id, step) = made(&path);
+        assert_eq!(build.inputs[&path], From::Step(id));
+        let roots: Vec<_> = ["b::main"].into_iter().chain(more).collect();
+        assert_eq!(
+            step.command[..3],
+            words(["hosted-mirtext", "program", from])
+        );
+        assert_eq!(step.command[3..], roots);
+        assert_eq!(step.inputs[from], From::Step(made(from).0));
+    }
+    assert_eq!(made("proofs/b.mir").1.kind, Kind::Verdict);
+    assert!(made("proofs/b.whole").1.inputs.contains_key("proofs/b.rtb"));
     assert_eq!(build.outputs, ["proofs/b"]);
 }
 

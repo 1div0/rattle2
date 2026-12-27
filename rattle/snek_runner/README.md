@@ -4,7 +4,7 @@
 | Claim | How we know |
 |---|---|
 | `snek_runner` has no undefined behavior | **Proven** by Rattle, about its MIR, given [two axioms](snek_runner.verdict.axioms) about its C |
-| On x86-64 Linux [`snek_runner`](#the-runner-in-rattle) decides by default. It agrees with the Rust bootstrap on every crate here and rejects the invalid plans in [the tests](../../snek/src/runner/test.rs) | **Tested**, [in detail](#the-runner-in-rattle) |
+| On x86-64 Linux [`snek_runner`](#the-runner-in-rattle) decides by default. It agrees with the Rust bootstrap on every crate here and rejects the invalid plans in [the tests](../../snek/src/runner/test.rs). On ARM64 Linux the Rust decides, and `mir2llvm`'s build of the runner agrees with it on `snek status` | **Tested**, [in detail](#the-runner-in-rattle) |
 <!-- /proven -->
 
 On x86-64 Linux [`snek_runner`](.) decides with [the six crates](../snek_ledger/README.md#the-ledger-in-rattle) by default. Run `snek toolchain` once at setup and again when `snek` asks. The Rust bootstrap asks Rattle to prove the bundled runner and links it in a private checkout, even in a repository with no scripts of its own. The executable lives under `~/.cache/snek/runners/`, keyed by the sources, scripts, plan, staged runner protocol and toolchain pins. A missing or damaged runner stops the command. Set `SNEK_RUNNER=rust` to use the bootstrap explicitly, or set `SNEK_RUNNER` to a matching runner executable to try a local build.

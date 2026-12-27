@@ -102,6 +102,8 @@ ARM64 Linux proves as x86-64 does: `snek toolchain` gets one bundle, and `prove`
 
 **A program with foreign code** or [`asm fn`](../.agents/skills/rattle/references/features.md) has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it.
 
+**Executables** of `just prove --executable`, `--tests` and `just bench` come from `mir2llvm` on ARM64, are only **tested**, and need `nix develop .#llvm`. `snek` compiles one as proven only if the MIR of its `main` has the bytes of the one that the verdict is about. It refuses a program that calls Linux in a way that [the hosted runtime](../mir2llvm/tests/hosted/README.md) lacks, such as the lockdown of `native_relay`.
+
 To make the bundle again, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit.
 
 ## How fast a crate is

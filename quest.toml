@@ -167,22 +167,23 @@ if rattle/snek.sh toolchain --can-prove; then
   rattle/snek.sh toolchain
   rattle/zlib/check.sh
   rattle/snek.sh prove --check
-  # Rattle's own compiler writes executables for x86-64, and `mir2llvm` for others, which takes the LLVM of its shell.
-  with=()
-  if [ "$(uname -m)" != x86_64 ]; then with=(nix develop .#llvm --command); fi
   # Compare the native search with the same transcript as moq_relay/tests/handoff.rs.
-  "${with[@]}" rattle/snek.sh prove --executable native_klaw_handoff native_klaw_lifecycle
-  .tmp/proofs/native_klaw_handoff > .tmp/handoff.txt
-  diff -u generated/moq_relay/tests/handoff.txt .tmp/handoff.txt
-  .tmp/proofs/native_klaw_lifecycle > .tmp/lifecycle.txt
-  grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
-  # After it, as both write the same files.
+  handoff() {
+    .tmp/proofs/native_klaw_handoff > .tmp/handoff.txt
+    diff -u generated/moq_relay/tests/handoff.txt .tmp/handoff.txt
+  }
   if [ "$(uname -m)" = x86_64 ]; then
-    # What proves, it tests: the lies of a plan, and that both ways to decide say the same.
+    rattle/snek.sh prove --executable native_klaw_handoff native_klaw_lifecycle
+    handoff
+    .tmp/proofs/native_klaw_lifecycle > .tmp/lifecycle.txt
+    grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
+    # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
     rattle/test_runner.sh
   else
-    # The Rust decides here, and the runner that `mir2llvm` compiles has to say the same.
-    "${with[@]}" rattle/snek.sh prove --executable snek_runner
+    # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.
+    nix develop .#llvm --command rattle/snek.sh prove --executable native_klaw_handoff snek_runner
+    handoff
+    # The Rust decides here, and the runner has to say the same.
     rattle/snek.sh status --json > .tmp/rust.json
     SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json | diff .tmp/rust.json -
   fi

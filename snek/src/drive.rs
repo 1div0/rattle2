@@ -13,7 +13,7 @@ use crate::store::{Store, Trust, copy};
 use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
 use snek::Digest;
-use snek::plan::{Kind, Step, StepId};
+use snek::plan::{HOSTED_JOINED, HOSTED_PROVEN, Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
 use std::collections::BTreeMap;
 #[cfg(feature = "llvm")]
@@ -254,16 +254,28 @@ fn try_execute(
             let hosted = context.hosted.context(
                 "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
             )?;
-            ensure!(
-                resolved.inputs.len() == 1,
-                "a hosted build needs exactly one MIR package input"
-            );
-            let package = resolved
-                .inputs
-                .values()
-                .next()
-                .context("a hosted build has no MIR package input")?;
-            let package = fs::read(context.store.file(*package)?)?;
+            let is_compared = |path: &str| {
+                [HOSTED_JOINED, HOSTED_PROVEN]
+                    .iter()
+                    .any(|it| path.ends_with(it))
+            };
+            let read =
+                |digest: &Digest| Ok::<_, anyhow::Error>(fs::read(context.store.file(*digest)?)?);
+            let compared = |extension: &str| {
+                let found = resolved.inputs.iter().find(|it| it.0.ends_with(extension));
+                found.map(|it| read(it.1)).transpose()
+            };
+            hosted_llvm::check_proven(
+                entry,
+                compared(HOSTED_JOINED)?.as_deref(),
+                compared(HOSTED_PROVEN)?.as_deref(),
+                proven,
+            )?;
+            let mut packages = resolved.inputs.iter().filter(|it| !is_compared(it.0));
+            let (Some((_, package)), None) = (packages.next(), packages.next()) else {
+                bail!("a hosted build needs exactly one MIR package to compile")
+            };
+            let package = read(package)?;
             let executable = hosted.build(
                 &package,
                 entry,
