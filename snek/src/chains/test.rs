@@ -165,7 +165,7 @@ fn a_crate_brings_what_is_below_it_whatever_comes_with_it() {
 }
 
 /// What `rattle/fanout.sh`, `rattle/wait.sh`, `rattle/mir2wasm.sh`, `rattle/lockdown/test.sh` and `rattle/test.sh` ask for: the last
-/// crate, which all before it are for. And `rattle/kongest.sh`, whose last crate has no snek.toml.
+/// crate, which all before it are for. And `rattle/stand_ins.sh`, whose last crate has no snek.toml.
 #[test]
 fn a_command_about_the_last_crate_keeps_its_list() {
     let it = checkout();
