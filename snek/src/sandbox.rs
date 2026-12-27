@@ -434,7 +434,33 @@ impl Work<'_> {
                 finish(process::output(&mut cmd)?, text)
             }
             "tool" => tool::build(self, args.first().context("missing tool")?, text),
-            "print" => print::package(self, args, text),
+            "hosted-helper" => tool::hosted(self, args, outputs, text),
+            "copy-helper" => {
+                let ([source], [target]) = (args, outputs) else {
+                    bail!("invalid helper copy")
+                };
+                fs::copy(
+                    self.path(relative(source)?),
+                    self.path(destination(target)?),
+                )?;
+                Ok(0)
+            }
+            "missing-helper" => bail!("{}", args.first().context("missing helper diagnostic")?),
+            "hosted-join" => {
+                let [output] = outputs else {
+                    bail!("invalid hosted join output")
+                };
+                finish(
+                    process::output(
+                        self.executable("proofs/join")?
+                            .arg(destination(output)?)
+                            .args(args),
+                    )?,
+                    text,
+                )
+            }
+            "hosted-mirtext" => run::mirtext(self, args, outputs, text),
+            "print" | "hosted-print" => print::package(self, args, op == "print", text),
             "answers" => interpret::answers(
                 self,
                 args,
@@ -443,9 +469,9 @@ impl Work<'_> {
                 text,
             ),
             "marks" => marks::run(self, args, outputs, text),
-            "entry" => run::entry(self, args, outputs, text),
+            "entry" | "hosted-entry" => run::entry(self, args, outputs, op == "hosted-entry", text),
             "axioms" => run::axioms(self, args, text),
-            "test" => run::tests(self, args, outputs, text),
+            "test" | "hosted-test" => run::tests(self, args, outputs, op == "hosted-test", text),
             "count" | "time" => run::measure(self, op, args, text),
             _ => bail!("unknown step {op}"),
         }

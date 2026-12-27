@@ -1,0 +1,30 @@
+-- What a peer still has to hear of the tracks that a session offers.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.ietf_publish.types use lister-Lister as Lister, offers-Offer as Offer, offers-Offers as Offers
+pub from Rattle.kixel_net.specs.Path use within
+from RattleGenerated.Prelude use not, ltb, ◌-◌
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Whether a track is one that isn't before `serial`, at or below the prefix.
+abbrev pub is_after : (prefix : List ℕ) (serial : ℕ) → Offer → Bool
+is_after prefix serial it = not (ltb it.serial serial) && within prefix it.broadcast.text
+
+abbrev pub has_after : (prefix : List ℕ) (serial : ℕ) → List Offer → Bool
+has_after _ _ [] = false
+has_after prefix serial (first ∷ rest) = is_after prefix serial first || has_after prefix serial rest
+
+-- The same for one that is before `end` too.
+abbrev pub has_between : (prefix : List ℕ) (serial end : ℕ) → List Offer → Bool
+has_between _ _ _ [] = false
+has_between prefix serial end (first ∷ rest) = ltb first.serial end && is_after prefix serial first || has_between prefix serial end rest
+
+-- It moved on, and past no track that the peer asked for but the last.
+abbrev pub IsOneOn : (old new : Lister) → Offers → Type 0
+IsOneOn old new offers = (old.next < new.next) × (has_between old.prefix.text old.next (new.next - 1) offers.list ≡ false)
+
+-- It heard of each track that it asked for.
+abbrev pub IsThrough : Lister → Offers → Type 0
+IsThrough it offers = has_after it.prefix.text it.next offers.list ≡ false

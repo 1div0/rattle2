@@ -637,3 +637,92 @@ fn only_the_program_hashes_its_program_deps() {
         "{error}"
     );
 }
+
+#[test]
+fn helper_source_hash_covers_sources_and_helper_scripts() {
+    let folder = TempDir::new().unwrap();
+    let root = folder.path();
+    for (path, bytes) in [
+        ("rattle/interpret/src/main.rt", b"main".as_slice()),
+        ("rattle/interpret.sh", b"script".as_slice()),
+        ("rattle/steps.py", b"steps".as_slice()),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let before = helper_source_hash_at(root, "interpret").unwrap();
+    fs::write(root.join("rattle/interpret.sh"), b"changed").unwrap();
+    let after = helper_source_hash_at(root, "interpret").unwrap();
+    assert_ne!(before, after);
+}
+
+#[test]
+fn every_attested_helper_has_a_source_hash() {
+    let folder = TempDir::new().unwrap();
+    let root = folder.path();
+    for (path, bytes) in [
+        ("rattle/steps.py", b"steps".as_slice()),
+        ("rattle/interpret.sh", b"interpret".as_slice()),
+        ("rattle/lines/make.py", b"lines".as_slice()),
+        ("rattle/corpus/join/src/main.rt", b"join".as_slice()),
+        ("rattle/hosted/make.py", b"make".as_slice()),
+        ("rattle/hosted/src/main.rt", b"main".as_slice()),
+        ("rattle/hosted/src/shims.rt", b"shims".as_slice()),
+        ("rattle/mirtext/src/json.rt", b"json".as_slice()),
+        ("rattle/mirtext/src/names.rt", b"names".as_slice()),
+        ("rattle/mirtext/src/print.rt", b"print".as_slice()),
+        (
+            "rattle/interpret/src/main.rt",
+            b"interpret source".as_slice(),
+        ),
+        ("rattle/lines/src/main.rt", b"lines source".as_slice()),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let hashes: Vec<_> = ["join", "hosted_mir", "mirtext", "interpret", "lines"]
+        .into_iter()
+        .map(|name| helper_source_hash_at(root, name).unwrap())
+        .collect();
+    assert!(hashes.iter().all(|it| *it != Digest::of(b"")));
+    assert_eq!(hashes.len(), 5);
+}
+
+#[test]
+fn bundled_helper_hashes_match_the_checkout() {
+    let root = Repo::find().unwrap().root;
+    for name in ["join", "hosted_mir", "mirtext", "interpret", "lines"] {
+        assert_eq!(
+            helper_source_hash(name).unwrap(),
+            helper_source_hash_at(&root, name).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn compiler_and_helpers_require_the_host_executable_format() {
+    let mut mac = [0u8; 32];
+    mac[..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+    mac[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
+    mac[12..16].copy_from_slice(&2u32.to_le_bytes());
+    assert!(matches_executable(&mac, "macos", "aarch64"));
+    assert!(!matches_executable(&mac, "linux", "aarch64"));
+    assert!(!matches_executable(&mac[..16], "macos", "aarch64"));
+    mac[12] = 6; // MH_DYLIB
+    assert!(!matches_executable(&mac, "macos", "aarch64"));
+    mac[12] = 2;
+    mac[4] = 7; // CPU_TYPE_X86_64
+    assert!(!matches_executable(&mac, "macos", "aarch64"));
+
+    let mut elf = [0u8; 64];
+    elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    elf[18] = 183;
+    assert!(matches_executable(&elf, "linux", "aarch64"));
+    assert!(!matches_executable(&elf, "macos", "aarch64"));
+    elf[18] = 62;
+    assert!(!matches_executable(&elf, "linux", "aarch64"));
+    assert!(matches_executable(&elf, "linux", "x86_64"));
+}

@@ -10,6 +10,7 @@ use moq_relay::{Act, New, Old};
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
+const BOUNDS: [(u8, u8); 5] = [(1, 0), (1, 1), (1, 2), (2, 1), (3, 2)];
 const SOCKETS: u64 = 3;
 /// How many ride on one message.
 const MOST: usize = 2;
@@ -165,6 +166,7 @@ impl Hash for Taker {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct World {
     bug: Bug,
+    strong: bool,
     old: Option<Giver>,
     new: Option<Taker>,
     /// Copies on their way to the new relay.
@@ -192,6 +194,7 @@ impl World {
     fn new(starts: u8, kills: u8, has_time: bool, bug: Bug) -> World {
         World {
             bug,
+            strong: false,
             old: Some(Giver(Old::new(SOCKETS, false))),
             new: None,
             sent: VecDeque::new(),
@@ -448,7 +451,11 @@ impl Fair for World {
             event,
             Event::KillOld | Event::KillNew | Event::Leave | Event::Wait | Event::Stop
         ) {
-            out.push(Fairness::Weak(*event));
+            out.push(if self.strong {
+                Fairness::Strong(*event)
+            } else {
+                Fairness::Weak(*event)
+            });
         }
     }
 }
@@ -463,7 +470,7 @@ fn check(world: World) -> Result<Stats, Error<Trace<World>>> {
 #[test]
 #[cfg_attr(miri, ignore = "too many schedules")]
 fn every_socket_has_an_owner() {
-    for (starts, kills) in [(1, 0), (1, 1), (1, 2), (2, 1), (3, 2)] {
+    for (starts, kills) in BOUNDS {
         let world = World::new(starts, kills, true, Bug::None);
         let stats = klaw::checker(world.clone())
             .fingerprint()
@@ -520,4 +527,67 @@ fn a_socket_that_both_close_is_found() {
 #[cfg_attr(miri, ignore = "too many schedules")]
 fn a_relay_without_all_sockets_cannot_serve() {
     check(World::new(1, 1, true, Bug::ServesSome)).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Both checkers compare against the same transcript. A trace has no cycle,
+/// whereas a lasso ending in stuttering has an empty one.
+#[test]
+#[cfg_attr(miri, ignore = "too many schedules")]
+fn native_verdicts() {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    let mut verdict =
+        |case: String, result: Result<klaw::Report<'_, World>, Error<Trace<World>>>| {
+            match result {
+                Ok(report) => {
+                    let s = report.stats;
+                    writeln!(
+                        out,
+                        "{case} pass {} {} {} {} {} {}",
+                        s.distinct, s.generated, s.depth, s.queue, s.refused, s.quiet
+                    )
+                }
+                Err(Error::Violation(v)) => writeln!(
+                    out,
+                    "{case} {} {:?} {:?}",
+                    v.rule,
+                    v.trace().events,
+                    v.cycle()
+                ),
+                Err(error) => panic!("{case}: {error}"),
+            }
+            .unwrap();
+        };
+    for (starts, kills) in BOUNDS {
+        let world = World::new(starts, kills, true, Bug::None);
+        let result = klaw::checker(world)
+            .cover("a handoff happens", |it: &World| {
+                it.is_handed && it.kills == 0
+            })
+            .check();
+        verdict(format!("cover {starts} {kills}"), result);
+    }
+    for bug in [
+        Bug::None,
+        Bug::BothClose,
+        Bug::TookEarly,
+        Bug::ServesSome,
+        Bug::ExitsMidway,
+    ] {
+        verdict(
+            format!("safety {bug:?}"),
+            klaw::checker(World::new(1, 1, true, bug)).check(),
+        );
+        for strong in [false, true] {
+            let mut world = World::new(1, 0, false, bug);
+            world.strong = strong;
+            let result = klaw::checker(world).live(&[Property::eventually(
+                "the new relay serves alone",
+                |it: &World| it.old.is_none() && it.new_serves(),
+            )]);
+            verdict(format!("live {bug:?} strong={strong}"), result);
+        }
+    }
+    assert_eq!(out, include_str!("handoff.txt"));
 }

@@ -8,6 +8,8 @@
 pub mod cases;
 pub mod edge;
 mod hear;
+mod names;
+mod publishes;
 pub mod session;
 mod stream;
 

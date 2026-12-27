@@ -1,0 +1,103 @@
+//! A SUBSCRIBE_TRACKS of ours. The peer answers each track by a PUBLISH on a stream of its own, or says here that it won't.
+
+ghost { use Rattle.ietf_namespaces.types as names };
+
+use ietf_namespaces::listing::{Broken, Heard, UNEXPECTED_MESSAGE, answer};
+use ietf_namespaces::talk::Asking;
+use ietf_tracks::wire::VERSION;
+use moq_coding::coding::Decoder;
+use moq_coding::{Path, SessionError};
+use moq_ietf::message::decode;
+use moq_ietf::{Message, PublishSkipped};
+use session_parts::pipe::Pipe;
+
+/// It has one skipped track at most, which the application has to take before more is read. So the transport holds the peer
+/// back, and nothing is dropped.
+pub struct Listing {
+    asks: Asking,
+    prefix: Path,
+    request: u64,
+    skipped: Option<(Path, String)>,
+    /// Why it lacks a track that nothing tells the application of.
+    lack: Option<u64>,
+}
+
+impl Listing {
+    pub fn new(asks: Asking, prefix: Path, request: u64) -> Listing {
+        Listing { asks, prefix, request, skipped: None, lack: None }
+    }
+
+    pub fn prefix(&self) -> &Path {
+        &self.prefix
+    }
+
+    /// Our number for it, which a PUBLISH that answers it has.
+    pub fn request(&self) -> u64 {
+        self.request
+    }
+
+    /// A track of it was refused with this code, so it ends with that, once the application took the skipped one. The first counts.
+    pub fn lack(&mut self, code: u64)
+        ensures { self.new.skipped ≡ self.old.skipped }
+    {
+        if self.lack.is_none() {
+            self.lack = Some(code);
+        }
+    }
+
+    pub fn lacks(&self) -> Option<u64> {
+        self.lack
+    }
+
+    pub fn is_accepted(&self) -> bool {
+        self.asks.is_accepted()
+    }
+
+    pub fn pipe(&self) -> &Pipe {
+        self.asks.pipe()
+    }
+
+    pub fn pipe_mut(&mut self) -> &mut Pipe {
+        self.asks.pipe_mut()
+    }
+
+    /// Whether the application has to take a track before the next message is heard.
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ false → self.now.skipped ≡ None }
+    {
+        self.skipped.is_some()
+    }
+
+    /// Hears a message of this kind. [`Heard::More`] says that a track was skipped.
+    pub fn hear(&mut self, kind: u64, r: &mut Decoder<'_>) -> Result<Heard, Broken>
+        requires { self.old.skipped ≡ None }
+        ensures { result ≡ Ok names.More → self.new.skipped ≢ None }
+    {
+        if !self.asks.is_accepted() {
+            return match answer(&mut self.asks, kind, r)? {
+                // An answer is none of these.
+                Heard::More => Err(Broken::Session(UNEXPECTED_MESSAGE)),
+                heard => Ok(heard),
+            };
+        }
+        if kind != PublishSkipped::ID {
+            return Err(Broken::Session(UNEXPECTED_MESSAGE));
+        }
+        let it: PublishSkipped<'_> = decode(r, VERSION)?;
+        let Ok(broadcast) = self.prefix.join(&it.suffix) else { return Err(Broken::Session(SessionError::ProtocolViolation)) };
+        self.skipped = Some((broadcast, String::from(it.track_name)));
+        Ok(Heard::More)
+    }
+
+    /// The track that it won't publish, once.
+    pub fn take(&mut self) -> Option<(Path, String)>
+        ensures { (result ≡ self.old.skipped) × (self.new.skipped ≡ None) }
+    {
+        self.skipped.take()
+    }
+
+    pub fn into_pipe(self) -> Pipe {
+        let Listing { asks, prefix: _, request: _, skipped: _, lack: _ } = self;
+        asks.into_pipe()
+    }
+}

@@ -32,7 +32,6 @@ Implementation steps:
 ## Required
 
 - [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
-- [Use `mir2llvm` as universal non-x86-64 hosted executable backend in `snek`](/quest/m19/snek-llvm-hosted-fallback.md)
 
 ## Waiting
 

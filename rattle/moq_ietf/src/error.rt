@@ -128,11 +128,16 @@ pub fn to_refused_code(refused: Refused, kind: Kind) -> u64 {
     }
 }
 
+/// The Retry Interval, in milliseconds, for a refusal of which only the code is known.
+pub fn retry_of(code: u64) -> u64 {
+    if code == EXCESSIVE_LOAD { RETRY_INITIAL_MILLIS } else { 0 }
+}
+
 /// The Retry Interval, in milliseconds, for a refusal with `err` that reads `code` on the wire. 0 asks the peer never to
 /// retry.
 pub fn retry_interval(err: &Error, code: u64) -> u64 {
     let is_open = matches!(code, INTERNAL_ERROR | DOES_NOT_EXIST | GOING_AWAY);
-    if code == EXCESSIVE_LOAD || (is_open && err.retryable()) { RETRY_INITIAL_MILLIS } else { 0 }
+    if is_open && err.retryable() { RETRY_INITIAL_MILLIS } else { retry_of(code) }
 }
 
 /// Reads the code of a rejection received on the negotiated draft. One that the draft does not assign for this request

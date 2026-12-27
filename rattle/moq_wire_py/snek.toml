@@ -59,7 +59,6 @@ host = [
   "PyTuple_New",
   "PyTuple_SetItem",
   "PyTuple_Size",
-  "PyType_GetFlags",
   "PyType_GetName",
   "PyUnicode_FromStringAndSize",
   "Py_DecRef",
@@ -4637,7 +4636,7 @@ docs = "clone($self, /)\n--\n\nAnother that is equal.\n\nCopies all of it, with 
 
 [[c.python.classes]]
 name = "moq_wire.Publish"
-docs = "PUBLISH.\n\nIt owns its value."
+docs = "PUBLISH. Its SUBSCRIBE_TRACKS_ID (draft-23) is read and dropped, and never written.\n\nIt owns its value."
 
 [[c.python.classes.methods]]
 name = "from_fields"
@@ -5253,7 +5252,7 @@ docs = "clone($self, /)\n--\n\nAnother that is equal.\n\nCopies all of it, with 
 
 [[c.python.classes]]
 name = "moq_wire.SubscribeTracks"
-docs = "SUBSCRIBE_TRACKS.\n\nIt owns its value."
+docs = "SUBSCRIBE_TRACKS. A filter that it had is dropped, and nothing here says so.\n\nIt owns its value."
 
 [[c.python.classes.methods]]
 name = "from_fields"
@@ -8404,7 +8403,6 @@ docs = "announces_cases(bytes)\n--\n\nPassing its values copies and allocates no
 "cpython_raw::PyTuple_New" = "PyTuple_New"
 "cpython_raw::PyTuple_SetItem" = "PyTuple_SetItem"
 "cpython_raw::PyTuple_Size" = "PyTuple_Size"
-"cpython_raw::PyType_GetFlags" = "PyType_GetFlags"
 "cpython_raw::PyType_GetName" = "PyType_GetName"
 "cpython_raw::PyUnicode_FromStringAndSize" = "PyUnicode_FromStringAndSize"
 "cpython_raw::Py_DecRef" = "Py_DecRef"
@@ -8433,3 +8431,4 @@ docs = "announces_cases(bytes)\n--\n\nPassing its values copies and allocates no
 "cpython_raw::mir2llvm_py_method" = "mir2llvm_py_method"
 "cpython_raw::mir2llvm_py_text" = "mir2llvm_py_text"
 "cpython_raw::mir2llvm_py_type" = "mir2llvm_py_type"
+"cpython_raw::mir2llvm_py_type_flags" = "mir2llvm_py_type_flags"

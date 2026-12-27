@@ -1,0 +1,216 @@
+//! What becomes of the groups that aren't here: they are on their way, are asked for again, or nobody waits for them any more.
+
+use crate::feed::{Feed, Turn};
+use moq_coding::Order;
+use moq_lite::{Anchor, Policy, Range};
+use session_owed::asks::Asks;
+use session_owed::judge::{Fate, judge, wanted};
+use session_owed::owing::Owing;
+use session_parts::cover::{Cover, RUNS_MAX};
+use session_tracks::wire::VERSION;
+use session_wants::asked::{Asked, Want, Wanted, Wish};
+use session_wants::range::{high, position, wired};
+use std::collections::BTreeSet;
+use track_demand::demand::Start;
+use track_engine::engine::Engine;
+
+/// How many subscriptions ask again at once, and for how many ranges each at most. More wait for one of these to end.
+pub const FILLS_MAX: usize = 4;
+pub const FILL_RANGES: usize = 32;
+
+impl Feed {
+    // ---- What is missing
+
+    /// The first group from `next` on that may still come by a main subscription. If there is none, it is the first one that
+    /// nobody wants.
+    pub(crate) fn after(&self, on: &Owing<'_>, next: u64) -> u64 {
+        if on.rest.is_empty() {
+            if let (Some(main), false) = (&on.own.main, on.own.is_followed) {
+                return main.asked.cover().first_missing(next);
+            }
+        }
+        let (first, last) = on.rest.after(next);
+        let first = first.min(on.own.comes(next));
+        if first < u64::MAX {
+            return first;
+        }
+        let last = last.max(on.own.reach());
+        // It goes on for those who want all.
+        if last == u64::MAX { next } else { last }
+    }
+
+    /// Looks where groups may be missing. Nobody waits any more for those that don't come, and those that have to be asked for
+    /// again wait for that.
+    pub(crate) fn review(&mut self, engine: &mut Engine, on: &Owing<'_>) {
+        if !on.decides() {
+            return;
+        }
+        self.shut(engine, on);
+        if let Some(next) = engine.next_key(self.track) {
+            // None of the next groups comes, so the track goes on after them.
+            let after = self.after(on, next);
+            if next < after {
+                if on.own.is_followed { engine.pass(self.track, after) } else { self.pass_by(engine, on, next, after) }
+                let _ = self.look.insert(next, after);
+            }
+        }
+        let look = std::mem::replace(&mut self.look, Cover::new());
+        let mut from = 0;
+        'runs: for _ in 0..RUNS_MAX {
+            let Some(start) = look.first(from, u64::MAX) else { return };
+            from = look.first_missing(start);
+            let mut none = Vec::new();
+            self.sift(engine, on, start, from, 0, &mut none);
+        }
+    }
+
+    /// Goes through the missing groups from `from` to before `to`. As long as there are fewer than `most` ranges, it puts those
+    /// there that have to be asked for again. The others wait for that.
+    pub(crate) fn sift(&mut self, engine: &mut Engine, on: &Owing<'_>, from: u64, to: u64, most: usize, ranges: &mut Vec<Wanted>) {
+        let mut key = from;
+        // What is wanted besides, once that matters.
+        let mut others: Option<Vec<Want>> = None;
+        'holes: while key < to {
+            let Some(hole) = engine.missing(self.track, key) else { return };
+            let first = hole.first;
+            if first >= to {
+                return;
+            }
+            let (fate, until) = judge(on, &self.gone, first);
+            let mut end = until.min(to).min(hole.last.saturating_add(1)).max(first + 1);
+            let mut wish = None;
+            if on.own.is_followed && matches!(fate, Fate::Unasked) {
+                let wants = match others.take() {
+                    Some(it) => it,
+                    None => self.others(engine),
+                };
+                let (found, until) = wanted(&on.own.main, wants.as_slice(), first, hole.stale);
+                others = Some(wants);
+                end = end.min(until).max(first + 1);
+                wish = found;
+            }
+            match (fate, wish) {
+                (Fate::Owed, _) => {}
+                (_, Some(wish)) => {
+                    if ranges.len() < most {
+                        ranges.push(again(first, end, &wish));
+                    } else {
+                        let _ = self.lack.insert(first, end);
+                    }
+                }
+                _ => on.give_up(engine, self.track, &self.gone, first, end),
+            }
+            key = end;
+        }
+    }
+
+    /// What readers want that no range has that the peer has: it did, or a wider one did that nobody wants any more.
+    pub(crate) fn others(&self, engine: &Engine) -> Vec<Want> {
+        let mut wants = Vec::new();
+        'met: for want in self.met.iter() {
+            wants.push(*want);
+        }
+        'live: for it in engine.since(self.track) {
+            let Some(from) = it.from else { continue };
+            // Who goes back to the oldest group wants none from before the one that the peer called so. It may never say more of those.
+            let oldest = match it.range.start {
+                Start::Live { min: None, .. } => self.oldest.unwrap_or(0),
+                _ => 0,
+            };
+            wants.push(Want { range: wired(&it.range), base: Some(from.max(oldest)) });
+        }
+        wants
+    }
+
+    /// Asks again for what the peer didn't send, or for what is gone here. `None` if there is no such thing, or once enough of it
+    /// is under way.
+    pub(crate) fn ask_again(&mut self, engine: &mut Engine, on: &mut Owing<'_>, name: Option<u64>, is_room: bool) -> Option<Turn> {
+        if on.own.fills.len() >= FILLS_MAX || self.lack.runs() == 0 && self.fetches.is_empty() {
+            return None;
+        }
+        let is_new = self.info.is_none();
+        let Some(name) = if is_new && !is_room { None } else { name } else { return Some(Turn::Wait { is_new }) };
+        let mut ranges = Vec::new();
+        self.gather_fetches(on, &mut ranges);
+        let lack = std::mem::replace(&mut self.lack, Cover::new());
+        let mut from = 0;
+        'runs: for _ in 0..RUNS_MAX {
+            let Some(start) = lack.first(from, u64::MAX) else { break };
+            from = lack.first_missing(start);
+            if ranges.len() < FILL_RANGES {
+                self.sift(engine, on, start, from, FILL_RANGES, &mut ranges);
+            } else {
+                let _ = self.lack.insert(start, from);
+            }
+        }
+        if ranges.is_empty() { None } else { Some(Turn::Again(Asked::new(VERSION, name, ranges.as_slice(), Cover::new()))) }
+    }
+
+    pub(crate) fn gather_fetches(&mut self, on: &Owing<'_>, ranges: &mut Vec<Wanted>) {
+        let policy = match on.own.wants.first() {
+            Some(it) => it.policy(),
+            None => Policy { priority: 0, order: Order::Ascending },
+        };
+        let mut asked = Vec::new();
+        'fetches: for key in self.fetches.iter() {
+            // One that comes anyway isn't asked for, unless the peer gives it up.
+            if !on.look(*key).0 && asked.len() < FILL_RANGES {
+                asked.push(*key);
+                ranges.push(again(*key, (*key).saturating_add(1), &Wish { max: None, is_bounded: true, policy }));
+            }
+        }
+        'asked: for key in asked {
+            self.fetches.remove(&key);
+            self.fetching.insert(key);
+        }
+    }
+
+    /// Whoever waits for a group that came once hears that this feed doesn't bring it.
+    pub fn abandon(&self, engine: &mut Engine) {
+        'fetches: for key in self.fetches.iter() {
+            engine.refuse(self.track, *key);
+        }
+        'fetching: for key in self.fetching.iter() {
+            engine.refuse(self.track, *key);
+        }
+    }
+
+    /// The same, unless this other feed still brings it.
+    pub fn leave_fetches(&mut self, to: &mut Feed) {
+        let fetches = std::mem::replace(&mut self.fetches, BTreeSet::new());
+        let fetching = std::mem::replace(&mut self.fetching, BTreeSet::new());
+        'fetches: for key in fetches.iter().chain(fetching.iter()) {
+            to.fetching.insert(*key);
+        }
+    }
+
+    /// Whoever waits for a group that came once hears it if that doesn't come again.
+    pub(crate) fn refuse_fetches(&mut self, engine: &mut Engine, on: &Owing<'_>) {
+        if self.fetching.is_empty() {
+            return;
+        }
+        let mut keys = Vec::new();
+        'fetching: for key in self.fetching.iter() {
+            keys.push(*key);
+        }
+        'keys: for key in keys {
+            let (is_owed, until) = on.look(key);
+            if !is_owed && key < until {
+                self.fetching.remove(&key);
+                on.refuse(engine, self.track, key);
+            }
+        }
+    }
+}
+
+/// How to ask again for the groups from `from` to before `to`: the oldest first, as in moq-net's `Recovery`, and no later than
+/// they are of use.
+fn again(from: u64, to: u64, wish: &Wish) -> Wanted {
+    let at = position(from);
+    let start = match wish.max {
+        Some(max) => Anchor::Joined { at, max: Some(max) },
+        None => Anchor::Absolute(at),
+    };
+    let end = Some(Anchor::Absolute(position(to)));
+    Wanted::new(Range { start: Some(start), end, priority: wish.policy.priority, order: Order::Ascending })
+}

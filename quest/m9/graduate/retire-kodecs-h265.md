@@ -20,7 +20,7 @@ Steps once [moq-dev/kodecs#539](https://github.com/moq-dev/kodecs/issues/539) la
   - If `retire-kodecs-rtmp-wire` already landed, move [`parity/kodecs/src/run.rs`](/parity/kodecs/src/run.rs) to `parity/run.rs` (beside [`parity/words.rs`](/parity/words.rs)) and repoint both [`parity/kodecs_syntax/src/lib.rs`](/parity/kodecs_syntax/src/lib.rs) and [`parity/h264_decoder/src/lib.rs`](/parity/h264_decoder/src/lib.rs) to `#[path = "../../run.rs"]` before deleting `parity/kodecs/` and `[upstream.kodecs.pins].parsers`.
 - Preserve AVX2 translator coverage before removing `rbsp` and `kodecs_h265`: move the `("rbsp", "%ymm")` assembly check in [`mir2rs/tests/sets.rs`](/mir2rs/tests/sets.rs) and the `rattle/rbsp` entries in [`snek/src/testing/workspace.rs`](/snek/src/testing/workspace.rs) onto staying `avx2 = true` crates (`moq_mux_core`, `wire_simd`, or `loudness`).
 - Remove deleted workspace members and paths from [`Cargo.toml`](/Cargo.toml), [`quest.toml`](/quest.toml), and [`README.md`](/README.md) (updating the README to link `moq-dev/kodecs` as the source of truth for `kodecs_h265` and `rbsp`).
-- Re-prove affected crates (`kodecs_h264`, `av1_sequence`, `moq_mux_core`, `moq_mux_fmp4`), upload updated MIR to `mir.moq.dev`, and verify `just ci` and `just drift` pass with `kodecs-h265` gone from drift tracking.
+- Re-prove affected crates (`kodecs_h264`, `av1_sequence`, `moq_mux_core`, `moq_mux_fmp4`), upload updated MIR to `mir.moq.dev`, and verify `just ci` passes and `just drift` no longer lists `kodecs_h265` or `rbsp`.
 
 ## Waiting
 

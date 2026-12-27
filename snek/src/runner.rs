@@ -64,6 +64,7 @@ impl Action {
         match mode {
             Mode::Prove { .. }
             | Mode::Linked(_)
+            | Mode::HostedLinked { .. }
             | Mode::Joined {
                 axioms: Some(_), ..
             } => Action::Prove,
@@ -254,7 +255,9 @@ impl Asks {
             let chain = below.chain([one]).map(|it| self.at(it)).collect();
             let is_last = last.folder == aim.folder;
             let part = match (mode, declared) {
-                (Mode::Linked(_), Some(it)) if is_last => Part::Linked(it.clone()),
+                (Mode::Linked(_) | Mode::HostedLinked { .. }, Some(it)) if is_last => {
+                    Part::Linked(it.clone())
+                }
                 (
                     Mode::Joined {
                         image,
@@ -319,6 +322,12 @@ impl Program {
         pins: &Pins,
         only_look: bool,
     ) -> Result<Option<Self>> {
+        #[cfg(feature = "llvm")]
+        if crate::hosted_llvm::use_hosted() {
+            // Hosted plans build `snek_runner` through mir2llvm and its process C runtime. The
+            // native bootstrap runner is intentionally unused on these hosts.
+            return Ok(None);
+        }
         // `snek prove snek_runner` replaces its own program.
         let path = store.scratch().join("runner");
         let Some((digest, hints)) = setup::find(store, pins, sandbox, &path)? else {

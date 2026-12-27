@@ -52,6 +52,11 @@ fn mir2llvm_py_type(object: &Object) -> &Object {
     object
 }
 
+#[unsafe(defines(cpython_raw::mir2llvm_py_type_flags))]
+fn mir2llvm_py_type_flags(_class: &Object) -> u64 {
+    0
+}
+
 #[unsafe(defines(cpython_raw::mir2llvm_py_is_main))]
 fn mir2llvm_py_is_main(_python: Python<'_>) -> bool {
     false
@@ -178,11 +183,6 @@ fn PyErr_SetObject(_python: Python<'_>, _class: &Object, _value: &Object) -> Rai
 #[unsafe(defines(cpython_raw::PyErr_Occurred))]
 fn PyErr_Occurred(_python: Python<'_>) -> Option<&Object> {
     None
-}
-
-#[unsafe(defines(cpython_raw::PyType_GetFlags))]
-fn PyType_GetFlags(_class: &Object) -> u64 {
-    0
 }
 
 #[unsafe(defines(cpython_raw::PyType_GetName))]

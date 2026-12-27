@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.ietf_namespaces.crate.given use
+    claims-impl-Claims-end-given, listener-gone-given, listener-impl-Listener-pump-given
+from Rattle.ietf_namespaces.specs.Members use Covers
+from Rattle.ietf_namespaces.specs use AllIn, AreAll
+from Rattle.ietf_namespaces.types use names-NAMES_MAX
+from Rattle.kixel_route.specs use names, scan_within
+from Rattle.kixel_route.specs.Prefix use bare
+from RattleGenerated.Prelude use length, ◌≡◌
+
+abbrev pub claims-impl-Claims-end {𝓁} : claims-impl-Claims-end-given {𝓁, _}
+claims-impl-Claims-end = record {
+  held = λ _. 0 ≤ 0;
+  held-measure = λ now. length now.paths;
+}
+
+abbrev pub listener-gone {𝓁} : listener-gone-given {𝓁, _}
+listener-gone = record {
+  told = λ now.
+      Covers now.told.now now.names.now.paths (bare now.told-iterator.left) × (now.told-iterator.len ≡ length now.told-iterator.left);
+}
+
+abbrev pub listener-impl-Listener-pump {𝓁} : listener-impl-Listener-pump-given {𝓁, _}
+listener-impl-Listener-pump = record {
+  gone = λ now. length now.self.old.told ≤ names-NAMES_MAX;
+  gone-measure = λ now. length now.self.told;
+  new = λ now.
+      (length now.self.old.told ≤ names-NAMES_MAX) × AreAll now.self.old.told now.names.now.paths
+      × Covers (scan_within now.args.self.old.prefix.text now.names.now.paths) now.self.old.told (names now.new-iterator)
+      × AllIn (names now.new-iterator) now.names.now.paths;
+}

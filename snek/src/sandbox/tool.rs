@@ -49,7 +49,8 @@ fn visit(
     words.push(format!("{krate}={}", rest.join(",")));
     Ok(())
 }
-pub(super) fn build(work: &Work<'_>, tool: &str, text: &mut String) -> Result<u8> {
+const LIBRARY: &str = "core,os,access,heap,global,alloc,std";
+fn sources(work: &Work<'_>, tool: &str) -> Result<Vec<String>> {
     let labels = &[
         "compiler/backend/codegen",
         "compiler/backend/object",
@@ -82,6 +83,11 @@ pub(super) fn build(work: &Work<'_>, tool: &str, text: &mut String) -> Result<u8
     };
     let folder = if tool == "join" { "corpus/join" } else { tool };
     words.push(format!("{tool}=ours/{folder}/src/main.rt,core,std,{uses}"));
+    Ok(words)
+}
+
+pub(super) fn build(work: &Work<'_>, tool: &str, text: &mut String) -> Result<u8> {
+    let words = sources(work, tool)?;
     let mut cmd = work.command("stdlib/rattle");
     cmd.args([
         "build",
@@ -92,8 +98,84 @@ pub(super) fn build(work: &Work<'_>, tool: &str, text: &mut String) -> Result<u8
         "--crate-name",
         tool,
         "--library-crates",
-        "core,os,access,heap,global,alloc,std",
+        LIBRARY,
     ])
     .args(words);
     finish(process::output(&mut cmd)?, text)
+}
+
+/// Rebuild a stale helper from the same dependency graph as the native build.
+/// Use the bundle's attested tools to package MIR without executing an x86 binary.
+pub(super) fn hosted(
+    work: &Work<'_>,
+    args: &[String],
+    outputs: &[String],
+    text: &mut String,
+) -> Result<u8> {
+    let ([tool, _], [output]) = (args, outputs) else {
+        bail!("invalid hosted helper command")
+    };
+    ensure!(
+        matches!(tool.as_str(), "mirtext" | "interpret" | "lines"),
+        "unsupported hosted helper {tool}"
+    );
+    let mut join = work.executable("proofs/join")?;
+    join.args(["tmp/whole", tool]);
+    for source in sources(work, tool)? {
+        let (name, rest) = source.split_once('=').context("invalid helper crate")?;
+        let mut words = rest.split(',');
+        let root = words.next().context("missing helper root")?;
+        let mut inputs = Vec::new();
+        for dep in words {
+            inputs.extend([
+                "--interface".to_owned(),
+                format!("tmp/{dep}.rti"),
+                "--codegen-interface".to_owned(),
+                format!("tmp/{dep}.rtc"),
+            ]);
+        }
+        let command = |step: &str, extension: &str| {
+            let mut cmd = work.command("stdlib/rattle");
+            cmd.args([
+                step,
+                "--library-crates",
+                LIBRARY,
+                "--crate-name",
+                name,
+                "--output",
+                &format!("tmp/{name}.{extension}"),
+            ]);
+            cmd
+        };
+        if name != tool {
+            let result = process::output(
+                command("interface", "rti")
+                    .args(["--codegen-output", &format!("tmp/{name}.rtc")])
+                    .args(&inputs)
+                    .arg(root),
+            )?;
+            if !result.status.success() {
+                return finish(result, text);
+            }
+        }
+        let result = process::output(command("mir", "mir").args(&inputs).arg(root))?;
+        if !result.status.success() {
+            return finish(result, text);
+        }
+        join.arg(format!("tmp/{name}.mir"));
+    }
+    let result = process::output(&mut join)?;
+    if !result.status.success() {
+        return finish(result, text);
+    }
+    let result = process::output(work.executable("proofs/hosted_mir")?.args([
+        "tmp/whole",
+        &format!("{tool}::main"),
+        "os::thread_local::destroy_all",
+    ]))?;
+    if !result.status.success() {
+        return finish(result, text);
+    }
+    fs::write(work.path(destination(output)?), result.stdout)?;
+    Ok(0)
 }

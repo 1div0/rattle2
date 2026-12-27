@@ -1,0 +1,347 @@
+//! SUBSCRIBE_TRACKS and PUBLISH, in both directions.
+
+use crate::hear::{DUPLICATE_TRACK_ALIAS, Heard, after, malformed, unsupported, wrong};
+use crate::names::{kept, read_id, refused, unknown};
+use crate::session::Session;
+use crate::stream::{News, Role};
+use ietf_namespaces::listing::{Broken, Heard as Said, UNEXPECTED_MESSAGE};
+use ietf_namespaces::talk::Asking;
+use ietf_publish::lister::{Lister, Step};
+use ietf_publish::listing::Listing;
+use ietf_publish::offered::{Offered, refusal, uninterested};
+use ietf_publish::proposal::Opening;
+use ietf_tracks::subscribe::Wish;
+use ietf_tracks::wire::VERSION;
+use moq_coding::coding::{DecodeError, Decoder};
+use moq_coding::{Path, SessionError, StreamError};
+use moq_ietf::error::{INVALID_FILTER, Kind as Asks};
+use moq_ietf::message::decode;
+use moq_ietf::namespace::is_reserved;
+use moq_ietf::{Message, Publish, PublishDone, RequestId, SubscribeTracks, SubscribeUpdate};
+use session_tracks::subscribe::Outcome;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+impl Session {
+    // ---- What the application asks for
+
+    /// Asks for each track of the peer's at or below this namespace. `None` if that can't be sent.
+    pub fn list_tracks(&mut self, engine: &mut Engine, prefix: &str) -> Option<Id> {
+        let path = Path::new(prefix).ok()?;
+        let request = self.next_request()?;
+        let msg = SubscribeTracks {
+            request_id: RequestId(request),
+            prefix: path.clone(),
+            // Nobody wants the groups of a track before there is one to put them in.
+            forward: false,
+            group_order: None,
+            properties_wanted: true,
+            is_filtered: false,
+            authorization_token: None,
+        };
+        let asks = kept(Asking::new(&msg))?;
+        self.ask(engine, Role::TrackListing(Listing::new(asks, path, request)))
+    }
+
+    /// The names of a track that the peer offers, until it is taken or not.
+    pub fn offered(&self, stream: Id) -> Option<(&str, &str)> {
+        match &self.streams.get(stream)?.role {
+            Role::Offered(it) => Some((it.broadcast.as_str(), it.name.as_str())),
+            _ => None,
+        }
+    }
+
+    /// Takes it, and puts its groups in `track` from the one after its newest. Then the stream is a subscription. False if the peer
+    /// doesn't offer it any more.
+    pub fn take(&mut self, engine: &mut Engine, id: Id, wish: Wish, track: Id) -> bool {
+        if self.is_closed || wish.end == Some(0) {
+            return false;
+        }
+        let Some(request) = self.peer_requests.get(&id.serial()).copied() else { return false };
+        let Some(stream) = self.streams.get_mut(id) else { return false };
+        let (role, is_taken) = match stream.role.take() {
+            Role::Offered(it) => match it.take(request, track, wish) {
+                Ok(it) => (Role::Subscription(it), true),
+                Err(pipe) => (Role::Over(Some(pipe)), false),
+            },
+            role => (role, false),
+        };
+        stream.role.put(role);
+        if is_taken {
+            stream.news = None;
+            self.subscriptions.insert(request, id);
+        }
+        self.streams.touch(id);
+        is_taken
+    }
+
+    /// A track that the peer won't offer by PUBLISH, though this request asked for it. It can still be subscribed to.
+    pub fn skipped(&mut self, stream: Id) -> Option<(Path, String)> {
+        let it = match &mut self.streams.get_mut(stream)?.role {
+            Role::TrackListing(it) => it.take()?,
+            _ => return None,
+        };
+        // There may be more.
+        self.streams.touch(stream);
+        Some(it)
+    }
+
+    // ---- What the peer asks for
+
+    pub(crate) fn hear_subscribe_tracks(&mut self, engine: &mut Engine, id: Id, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let read: Result<SubscribeTracks, DecodeError> = decode(&mut r, VERSION);
+        let count = r.position();
+        let msg = match read {
+            Ok(it) => it,
+            Err(error) => return wrong(error),
+        };
+        let request = msg.request_id.0;
+        self.claim_peer(request, id)?;
+        if is_reserved(&msg.prefix, VERSION) {
+            return self.turn_down(id, unknown(Asks::Subscribe));
+        }
+        if msg.is_filtered {
+            // It would get what it excluded.
+            return self.turn_down(id, INVALID_FILTER);
+        }
+        let Some(says) = self.agree(id, start.saturating_add(count)) else { return Ok(Heard::Enough) };
+        self.turn_into(engine, id, Role::Lister(Lister::new(says, msg.prefix, request, !msg.forward)));
+        Ok(Heard::More)
+    }
+
+    /// Has the peer hear of a new track.
+    pub(crate) fn tell_listers(&mut self) {
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(id) = self.streams.at(slot) else { continue };
+            let is_one = match self.streams.get(id) {
+                Some(stream) => matches!(stream.role, Role::Lister(_)),
+                None => false,
+            };
+            if is_one {
+                self.streams.touch(id);
+            }
+        }
+    }
+
+    /// Offers the peer one more track that it asked for. If too few streams are left, it hears that it has to subscribe itself.
+    pub(crate) fn work_lister(&mut self, engine: &mut Engine, id: Id) {
+        // The others are for the application's own requests.
+        let has_room = self.streams.room(false, true) > self.streams.share() / 2;
+        let opening = match self.next_request() {
+            Some(request) if has_room => Some(Opening { request, alias: self.alias }),
+            _ => None,
+        };
+        let Some(stream) = self.streams.get_mut(id) else { return };
+        let Role::Lister(it) = &mut stream.role else { return };
+        match it.step(engine, &self.offers, opening) {
+            Ok(Step::Rest) => return,
+            Ok(Step::Skipped) => {}
+            Ok(Step::Publish(it)) => {
+                self.alias = self.alias.saturating_add(1);
+                self.ask(engine, Role::Proposal(it));
+            }
+            Err(error) => {
+                self.fail(error);
+                return;
+            }
+        }
+        self.streams.touch(id);
+    }
+
+    /// Hears the answer to our PUBLISH.
+    pub(crate) fn hear_proposal(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
+        let groups = self.groups;
+        let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
+        let Role::Proposal(it) = &mut stream.role else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let heard = it.hear(kind, &mut r);
+        let count = r.position();
+        match heard {
+            Ok(Said::Accepted) => {}
+            Ok(_) => {
+                // The peer doesn't want it.
+                self.retire(engine, id);
+                if let Some(stream) = self.streams.get_mut(id) {
+                    stream.mute(moq_coding::ietf::to_stream_code(&StreamError::Cancel));
+                }
+                self.streams.touch(id);
+                return Ok(Heard::Enough);
+            }
+            Err(Broken::Message(error)) => return wrong(error),
+            Err(Broken::Session(error)) => return Err(error),
+        }
+        stream.inbox.skip(start.saturating_add(count));
+        let role = match stream.role.take() {
+            Role::Proposal(it) => Role::Publication(it.into_publication(engine, groups)),
+            role => role,
+        };
+        stream.role.put(role);
+        self.streams.touch(id);
+        Ok(Heard::More)
+    }
+
+    // ---- What the peer offers
+
+    pub(crate) fn hear_publish(&mut self, engine: &mut Engine, id: Id, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let read: Result<Publish<'_>, DecodeError> = decode(&mut r, VERSION);
+        let count = r.position();
+        let msg = match read {
+            Ok(it) => it,
+            Err(error) => return wrong(error),
+        };
+        let (broadcast, name, alias) = (msg.track_namespace.clone(), String::from(msg.track_name), msg.track_alias);
+        let (request, code) = (msg.request_id.0, refusal(&msg));
+        let answers = match msg.listing {
+            Some(it) => Some(it.0),
+            None => None,
+        };
+        self.claim_peer(request, id)?;
+        if is_reserved(&broadcast, VERSION) {
+            return self.turn_down(id, unknown(Asks::Publish));
+        }
+        if let Some(other) = self.holder(alias, id) {
+            // Two requests may be about one track, but we have that one already.
+            return if self.is_of(other, &broadcast, &name) { self.turn_down(id, uninterested()) } else { Err(DUPLICATE_TRACK_ALIAS) };
+        }
+        let Some(listing) = self.covers(&broadcast, answers) else { return self.turn_down(id, uninterested()) };
+        if let Some(code) = code {
+            // Nothing else says that the list lacks this one.
+            if let Some(stream) = self.streams.get_mut(listing) {
+                if let Role::TrackListing(it) = &mut stream.role {
+                    it.lack(code);
+                }
+            }
+            self.streams.touch(listing);
+            return self.turn_down(id, code);
+        }
+        let Some(stream) = self.streams.get_mut(id) else { return Ok(Heard::Enough) };
+        stream.inbox.skip(start.saturating_add(count));
+        match stream.role.take() {
+            Role::Asked(response) => {
+                stream.role.put(Role::Offered(Offered::new(response, broadcast, name, alias)));
+                stream.news = Some(News::Offered);
+            }
+            role => stream.role.put(role),
+        }
+        self.streams.touch(id);
+        Ok(Heard::More)
+    }
+
+    /// The request by which we asked for the tracks of this namespace: the one that the PUBLISH says it answers, or else any.
+    fn covers(&self, namespace: &Path, answers: Option<u64>) -> Option<Id> {
+        let mut any = None;
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(id) = self.streams.at(slot) else { continue };
+            let Some(stream) = self.streams.get(id) else { continue };
+            if let Role::TrackListing(it) = &stream.role {
+                if namespace.has_prefix(it.prefix()) {
+                    if answers == Some(it.request()) {
+                        return Some(id);
+                    }
+                    if any.is_none() {
+                        any = Some(id);
+                    }
+                }
+            }
+        }
+        any
+    }
+
+    /// Refuses a track. The caller says that the stream is over.
+    pub(crate) fn decline(&mut self, id: Id) {
+        let Some(stream) = self.streams.get_mut(id) else { return };
+        match stream.role.take() {
+            Role::Offered(it) => {
+                stream.role.put(Role::Over(Some(it.decline())));
+            }
+            role => stream.role.put(role),
+        }
+    }
+
+    /// Hears what the peer says of a track that it offers, before we answered. That can only be that it is over.
+    pub(crate) fn hear_offered(&mut self, engine: &mut Engine, id: Id, kind: u64, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let outcome = match kind {
+            PublishDone::ID => {
+                let read: Result<PublishDone<'_>, DecodeError> = decode(&mut r, VERSION);
+                match read {
+                    Ok(it) => ietf_tracks::subscribe::outcome(&it),
+                    Err(error) => return wrong(error),
+                }
+            }
+            SubscribeUpdate::ID => return self.hear_terms(engine, id, start),
+            _ => return Err(UNEXPECTED_MESSAGE),
+        };
+        self.end_offered(engine, id, outcome);
+        Ok(Heard::Enough)
+    }
+
+    /// Hears an update from the publisher of a track that it offered. It would hold if we said yes, and we don't look at it, so
+    /// the track is given up.
+    pub(crate) fn hear_terms(&mut self, engine: &mut Engine, id: Id, start: usize) -> Result<Heard, SessionError> {
+        let Some(stream) = self.streams.get(id) else { return Ok(Heard::Enough) };
+        let mut r = Decoder::new(after(&stream.inbox, start), VERSION.form());
+        let request = match read_id(&mut r) {
+            Ok(it) => it,
+            Err(error) => return wrong(error),
+        };
+        self.claim_update(request, id)?;
+        self.conclude(engine, id, unsupported());
+        self.cut_offered(engine, id, unsupported(), StreamError::NotSupported);
+        Ok(Heard::Enough)
+    }
+
+    /// Gives up a track that the peer offers, and says so by a reset.
+    pub(crate) fn cut_offered(&mut self, engine: &mut Engine, id: Id, outcome: Outcome, error: StreamError) {
+        self.cut(id, error);
+        let is_one = match self.streams.get(id) {
+            Some(stream) => matches!(stream.role, Role::Offered(_)),
+            None => false,
+        };
+        if is_one {
+            self.finish_request(engine, id, outcome);
+        }
+    }
+
+    /// The peer doesn't offer a track any more.
+    pub(crate) fn end_offered(&mut self, engine: &mut Engine, id: Id, outcome: Outcome) {
+        self.decline(id);
+        self.finish_request(engine, id, outcome);
+    }
+
+    // ---- What goes on by itself
+
+    /// Reads on, once the application heard what it had to.
+    pub(crate) fn work_listing(&mut self, engine: &mut Engine, id: Id) {
+        let lack = match self.streams.get(id) {
+            Some(stream) => match &stream.role {
+                Role::TrackListing(it) if stream.news.is_none() && !it.is_full() => it.lacks(),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some(code) = lack {
+            self.cut(id, StreamError::NotSupported);
+            self.finish_request(engine, id, refused(code));
+            return;
+        }
+        self.recv_message(engine, id, &[]);
+        let Some(stream) = self.streams.get_mut(id) else { return };
+        let Role::TrackListing(it) = &stream.role else { return };
+        if stream.is_waiting && !it.is_full() && stream.news.is_none() {
+            stream.is_waiting = false;
+            stream.rereads = true;
+        }
+        if stream.is_ending && stream.news.is_none() && !it.is_full() {
+            // All that came before the end was read.
+            stream.is_ending = false;
+            let is_accepted = it.is_accepted();
+            self.end_request(engine, id, is_accepted);
+        }
+    }
+}

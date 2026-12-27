@@ -25,6 +25,8 @@ mod elsewhere;
 mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(feature = "llvm")]
+mod hosted_llvm;
 mod http;
 mod image;
 #[cfg(feature = "wasmgc")]
@@ -404,6 +406,45 @@ struct Host {
     toolchain: Toolchain,
     logic: Logic,
     tools: Tools,
+    #[cfg(feature = "llvm")]
+    hosted: Option<hosted_llvm::Builder>,
+}
+
+/// The root passed to the crate's own bodies step distinguishes a program
+/// from a library even when its foreign contracts preclude a verdict.
+fn proof_program<'a>(plan: &Plan, aim: &'a Aim) -> Option<&'a str> {
+    if !matches!(aim.claim, Claim::Proven { .. } | Claim::Conditional { .. }) {
+        return None;
+    }
+    let name = name_of(&aim.folder);
+    let bodies = aim
+        .needs
+        .iter()
+        .filter_map(|id| plan.step(*id))
+        .find(|step| step.kind == Kind::Bodies && step.crate_name == name)?;
+    bodies
+        .command
+        .last()?
+        .ends_with("/src/main.rt")
+        .then_some(name)
+}
+
+/// Even a proof with no exports invalidates an earlier executable and MIR.
+fn take_outputs(plan: &Plan, out: &Path) -> Result<Older> {
+    let exports = plan
+        .exports()
+        .iter()
+        .map(|it| it.name.trim_end_matches(".mir"));
+    let programs = plan
+        .aims()
+        .iter()
+        .filter_map(|aim| proof_program(plan, aim));
+    let mut older = Older::default();
+    for program in exports.chain(programs).collect::<BTreeSet<_>>() {
+        older.take(&out.join(program))?;
+        older.take(&out.join(format!("{program}.mir")))?;
+    }
+    Ok(older)
 }
 
 impl Host {
@@ -419,8 +460,8 @@ impl Host {
     /// The same for steps with this policy. With `OnlyLook`, none can run.
     fn with(repo: Repo, policy: Policy) -> Result<Self> {
         ensure!(
-            can_prove(),
-            "Rattle runs only on x86-64 Linux, so nothing can be proven here"
+            can_host(),
+            "this host cannot run Rattle or hosted mir2llvm programs"
         );
         let manifest = repo.manifest()?;
         let caches = caches()?;
@@ -429,8 +470,17 @@ impl Host {
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
         );
+        ensure_host_compiler_arch(&pins.stdlib.join("rattle"))?;
         let (manifest, externals) = external::resolve(manifest, &caches.join("snek"), &[])?;
         let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        #[cfg(feature = "llvm")]
+        let hosted = if hosted_llvm::use_hosted() {
+            Some(hosted_llvm::Builder::new(
+                caches.join("snek").join("hosted"),
+            )?)
+        } else {
+            None
+        };
         let sandbox = Sandbox::new(&caches, &pins, &store)?;
         let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
@@ -465,6 +515,8 @@ impl Host {
             sandbox,
             runner,
             toolchain,
+            #[cfg(feature = "llvm")]
+            hosted,
         })
     }
 
@@ -474,6 +526,16 @@ impl Host {
             manifest: &self.manifest,
             externals: &self.externals,
         }
+    }
+
+    #[cfg(feature = "llvm")]
+    pub(crate) fn uses_hosted(&self) -> bool {
+        self.hosted.is_some()
+    }
+
+    #[cfg(not(feature = "llvm"))]
+    pub(crate) const fn uses_hosted(&self) -> bool {
+        false
     }
 
     /// Whether this host still has the MIR and the lines that Git has the hashes of, which a whole run would leave here.
@@ -516,6 +578,10 @@ impl Host {
             return Ok((Mode::Prove { executable }, Vec::new()));
         };
         let (foreign, missing) = self.repo.foreign(folder, it, &self.store, reader)?;
+        if self.uses_hosted() && folder == "snek_runner" {
+            drop(foreign);
+            return Ok((Mode::HostedLinked { executable }, missing));
+        }
         Ok((Mode::Linked(foreign), missing))
     }
 
@@ -564,12 +630,19 @@ impl Host {
             match crates.last() {
                 Some(last)
                     if is_program
-                        && self.declared(&chain).is_none()
-                        && self.need_image(&crates)? =>
+                        && (self.uses_hosted()
+                            && self.declared(&chain).is_some()
+                            && last.name() != "snek_runner"
+                            || !self.uses_hosted() && self.declared(&chain).is_none())
+                        && (self.uses_hosted() || self.need_image(&crates)?) =>
                 {
                     notes.push(Note {
                         step: last.name().to_owned(),
-                        text: "not proved: it calls foreign code, and its snek.toml has no [foreign]\n".to_owned(),
+                    text: if self.uses_hosted() {
+                        "not tested: hosted mir2llvm refuses this foreign image on this host\n".to_owned()
+                    } else {
+                        "not proved: it calls foreign code, and its snek.toml has no [foreign]\n".to_owned()
+                    },
                     });
                 }
                 _ => kept.push(chain),
@@ -605,13 +678,18 @@ impl Host {
         let targets: Vec<_> = Target::ALL
             .into_iter()
             .filter(|it| target.is_none_or(|only| *it == only))
+            .filter(|it| match it {
+                Target::Linux => !self.uses_hosted(),
+                Target::Hosted => self.uses_hosted(),
+                _ => true,
+            })
             .collect();
         let chains = if chosen.is_empty() {
             self.all()?
         } else {
             self.crates().chains(chosen, Folders::Each)?
         };
-        let (mut plan, mut wanted) = (Plan::new(), Vec::new());
+        let (mut plan, mut wanted) = (Plan::new().for_hosted(self.uses_hosted()), Vec::new());
         let (mut folders, reader) = (BTreeMap::new(), Reader::Look(&self.seen));
         let mut known = self.crates().read_all(&chains, reader)?;
         let mut asks = Asks::default();
@@ -626,13 +704,24 @@ impl Host {
             for target in &targets {
                 let mode = match target {
                     Target::Mir => self.proving(chain, None, reader)?.0,
-                    Target::Linux if last.files.contains_key("src/lib.rt") => Mode::Tests,
+                    Target::Linux | Target::Hosted if last.files.contains_key("src/lib.rt") => {
+                        Mode::Tests
+                    }
                     Target::Trial => match self.repo.record(&last.folder, *target)? {
                         Some(record) => Mode::Trial { only: record.only },
                         None => continue,
                     },
                     _ => continue,
                 };
+                if self.uses_hosted()
+                    && (matches!(mode, Mode::Foreign | Mode::Joined { .. })
+                        || matches!(mode, Mode::Linked(_) | Mode::HostedLinked { .. })
+                            && last.name() != "snek_runner")
+                {
+                    // Hosted mir2llvm has no general foreign-image ABI. The runner is the one
+                    // supported exception because its process imports have a hosted C runtime.
+                    continue;
+                }
                 let tests;
                 let inputs = if mode == Mode::Tests
                     && let Some(folder) = chain.folders.last().and_then(|it| self.crates().ours(it))
@@ -654,7 +743,13 @@ impl Host {
         }
         let session = Session::new(&plan, self.toolchain.clone(), Policy::OnlyLook, drive::JOBS);
         let record = |aim: &Aim| {
-            let target = ledger::target_of(&aim.claim);
+            let target = ledger::target_of(&aim.claim).map(|target| {
+                if self.uses_hosted() && target == Target::Linux {
+                    Target::Hosted
+                } else {
+                    target
+                }
+            });
             target.map_or(Ok(None), |it| self.repo.record(&aim.folder, it))
         };
         let (session, _, verdicts) =
@@ -701,7 +796,15 @@ impl Host {
     ) -> Result<(Session<'p>, drive::Printed, Option<Verdicts>)> {
         let (repo, store, sandbox) = (&self.repo, &self.store, &self.sandbox);
         let Some(program) = &self.runner else {
-            let printed = drive::run(&mut session, repo, store, sandbox, folders);
+            let printed = drive::run(
+                &mut session,
+                repo,
+                store,
+                sandbox,
+                folders,
+                #[cfg(feature = "llvm")]
+                self.hosted.as_ref(),
+            );
             return Ok((session, printed, None));
         };
         let runner = Runner {
@@ -731,7 +834,15 @@ impl Host {
             );
         }
         let (repo, store, sandbox) = (&self.repo, &self.store, &self.sandbox);
-        Ok(drive::run(session, repo, store, sandbox, folders))
+        Ok(drive::run(
+            session,
+            repo,
+            store,
+            sandbox,
+            folders,
+            #[cfg(feature = "llvm")]
+            self.hosted.as_ref(),
+        ))
     }
 
     fn run(
@@ -741,7 +852,11 @@ impl Host {
         policy: Policy,
         answers: Answers,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
-        let (mut known, mut plan, mut folders) = (BTreeMap::new(), Plan::new(), BTreeMap::new());
+        let (mut known, mut plan, mut folders) = (
+            BTreeMap::new(),
+            Plan::new().for_hosted(self.uses_hosted()),
+            BTreeMap::new(),
+        );
         // Only a run that checks or publishes translated MIR needs Git's full file listing.
         let mut sources = (answers != Answers::Skip)
             .then(|| self.repo.sources())
@@ -808,20 +923,19 @@ impl Host {
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
-        // What fails leaves no older result behind, not even an executable that this run wouldn't make.
-        let mut older = Older::default();
-        for export in plan.exports() {
-            let program = export.name.trim_end_matches(".mir");
-            for name in [program, &format!("{program}.mir")] {
-                older.take(&self.out.join(name))?;
-            }
-        }
+        let older = take_outputs(&plan, &self.out)?;
 
         let toolchain = self.toolchain.clone();
         let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
         let action = Action::of(mode);
         let record = |aim: &Aim| {
-            let target = ledger::target_of(&aim.claim);
+            let target = ledger::target_of(&aim.claim).map(|target| {
+                if self.uses_hosted() && target == Target::Linux {
+                    Target::Hosted
+                } else {
+                    target
+                }
+            });
             target.map_or(Ok(None), |it| self.repo.record(&aim.folder, it))
         };
         let (session, printed, verdicts) = self.drive(session, action, &asks, &folders, record)?;
@@ -855,6 +969,15 @@ impl Host {
                         step.kind,
                         Kind::Build | Kind::Object | Kind::Link | Kind::Image
                     );
+                    if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD)
+                        && !text.trim().is_empty()
+                    {
+                        outcome.notes.push(Note {
+                            step: step.name(),
+                            text,
+                        });
+                        continue;
+                    }
                     // And what it says of its axioms is in their list.
                     let is_known =
                         is_known || step.outputs.iter().any(|it| it.ends_with(".axioms"));
@@ -905,7 +1028,13 @@ impl Host {
         // Of the aims that are about one crate, the record is of the one that `status` would ask about.
         let mut recorded = BTreeMap::new();
         for (at, aim) in plan.aims().iter().enumerate() {
-            let target = ledger::target_of(&aim.claim);
+            let target = ledger::target_of(&aim.claim).map(|target| {
+                if self.uses_hosted() && target == Target::Linux {
+                    Target::Hosted
+                } else {
+                    target
+                }
+            });
             let settled = ledger::settle(&session, aim);
             if let (Some(it), Ok(standing)) = (&verdicts, &settled) {
                 it.agree(&plan, at, standing)?;
@@ -926,10 +1055,9 @@ impl Host {
                     .get(&self.repo.root.join(&aim.folder))
                     .is_some_and(|it| it.files.contains_key("src/main.rt"));
                 // A program that others use as a library is another crate there.
-                let is_library = matches!(
-                    aim.claim,
-                    Claim::Proven { mir: None } | Claim::Conditional { axioms: None, .. }
-                );
+                let is_library =
+                    matches!(aim.claim, Claim::Proven { .. } | Claim::Conditional { .. })
+                        && proof_program(&plan, aim).is_none();
                 if !(is_program && is_library) {
                     let rank = self.is_usual(&plan, aim);
                     let best = recorded
@@ -1228,6 +1356,24 @@ fn parallel<T: Sync, R: Send>(all: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R
 /// Whether Rattle runs on this host.
 const fn can_prove() -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// Whether this host can run the sandbox and one of the supported executable backends.
+const fn can_host() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || cfg!(all(
+            feature = "llvm",
+            any(target_os = "linux", target_os = "macos"),
+            target_arch = "aarch64"
+        ))
+}
+
+/// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
+pub(crate) fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Ok(());
+    }
+    repo::ensure_host_arch("pinned Rattle compiler", path)
 }
 
 /// The folder of this user's caches, which all checkouts share.

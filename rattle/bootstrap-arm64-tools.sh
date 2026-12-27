@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# bootstrap-arm64-tools.sh MIRTEXT_JSON INTERPRET_JSON LINES_JSON OUTPUT [LIBRARY...]
+# bootstrap-arm64-tools.sh BOOTSTRAP_STDLIB OUTPUT [LIBRARY...]
 #
-# Builds the unproved native ARM64 helper programs from hosted MIR packages.
-# The packages are produced by the pinned Rattle compiler and are deliberately
-# explicit inputs, so this script never silently translates an unsupported
-# package or uses an x86 executable on ARM. OUTPUT receives the three binaries.
+# Compile the five unproved tools from the x86-64 bundle's hosted MIR on ARM64.
+# No executable from the bootstrap directory runs here.
 set -euo pipefail
 
-[ $# -ge 4 ] || {
-	echo "usage: $0 MIRTEXT_JSON INTERPRET_JSON LINES_JSON OUTPUT [LIBRARY...]" >&2
+[ $# -ge 2 ] || {
+	echo "usage: $0 BOOTSTRAP_STDLIB OUTPUT [LIBRARY...]" >&2
 	exit 2
 }
 [ "$(uname -m)" = aarch64 ] || {
@@ -16,17 +14,14 @@ set -euo pipefail
 	exit 1
 }
 
-mirtext=$(realpath "$1")
-interpret=$(realpath "$2")
-lines=$(realpath "$3")
-output=$(realpath -m "$4")
-for package in "$mirtext" "$interpret" "$lines"; do
-	[ -f "$package" ] || {
-		echo "error: no hosted MIR package $package" >&2
-		exit 1
-	}
-done
+bootstrap=$(realpath "$1")
+output=$(realpath -m "$2")
+shift 2
+tools=(join hosted_mir mirtext interpret lines)
 mkdir -p "$output"
+for name in "${tools[@]}"; do
+	cp "$bootstrap/$name.hosted.json" "$output/"
+done
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
@@ -37,17 +32,11 @@ driver=${CARGO_TARGET_DIR:-$repo/target}/debug/examples/hosted
 	exit 1
 }
 jobs=${JOBS:-$(nproc)}
-build() {
-	local name=$1 package=$2
-	"$driver" "$package" "$name::main" "$jobs" "$output/$name" "${@:3}"
-}
-build mirtext "$mirtext" "${@:5}"
-build interpret "$interpret" "${@:5}"
-build lines "$lines" "${@:5}"
-for tool in mirtext interpret lines; do
+for tool in "${tools[@]}"; do
+	"$driver" "$output/$tool.hosted.json" "$tool::main" "$jobs" "$output/$tool" "$@"
 	readelf -h "$output/$tool" | grep -q 'Machine:.*AArch64' || {
 		echo "error: $output/$tool is not an AArch64 executable" >&2
 		exit 1
 	}
 done
-sha256sum "$output"/{mirtext,interpret,lines}
+sha256sum "$output"/{join,hosted_mir,mirtext,interpret,lines}
