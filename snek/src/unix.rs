@@ -5,6 +5,9 @@
 
 use std::io;
 
+#[cfg(target_os = "linux")]
+use std::{collections::BTreeSet, fs};
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Signal(i32);
 
@@ -55,4 +58,49 @@ pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
     (result == 0)
         .then_some(())
         .ok_or_else(io::Error::last_os_error)
+}
+
+/// Kill a process and the descendants visible in its Linux process tree.
+///
+/// Native-runner workers share the runner's process group, so killing that
+/// group would also kill the runner. Snapshotting the descendants lets a
+/// timeout stop the command's whole tree while leaving the worker alive long
+/// enough to report status 124 and drain its pipes.
+#[cfg(target_os = "linux")]
+pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
+    let mut todo = vec![root];
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    while let Some(pid) = todo.pop() {
+        if !seen.insert(pid) {
+            continue;
+        }
+        order.push(pid);
+        let path = format!("/proc/{pid}/task/{pid}/children");
+        let children = match fs::read_to_string(path) {
+            Ok(children) => children,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for child in children.split_ascii_whitespace() {
+            let child = child.parse().map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid child pid: {error}"),
+                )
+            })?;
+            todo.push(child);
+        }
+    }
+
+    let mut first_error = None;
+    for pid in order.into_iter().rev() {
+        if let Err(error) = kill_process(pid, signal)
+            && error.kind() != io::ErrorKind::NotFound
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
 }

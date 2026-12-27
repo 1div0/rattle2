@@ -153,7 +153,7 @@ fn inherited_group_timeout_kills_the_child() -> Result<()> {
         // SAFETY: the path is NUL-terminated and valid for the call.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         let mut cmd = work.command("/bin/sh");
-        cmd.args(["-c", "read line < tmp/hold"]);
+        cmd.args(["-c", "/bin/sh -c 'read line < tmp/hold' & wait"]);
         let result =
             process::test_output_with_limit(&mut cmd, std::time::Duration::from_millis(100))?;
         assert_eq!(result.status.code(), Some(124));

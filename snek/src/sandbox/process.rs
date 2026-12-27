@@ -1,4 +1,6 @@
 //! Own each process group until its leader exits. Drain pipes after killing descendants.
+#[cfg(target_os = "linux")]
+use crate::unix::kill_process_tree;
 #[cfg(unix)]
 use crate::unix::{Signal, kill_process_group};
 use anyhow::{Context, Result};
@@ -34,7 +36,7 @@ fn watch() -> Result<()> {
                     let groups = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
                     for &(id, inherited) in groups.iter() {
                         let _ = if inherited {
-                            crate::unix::kill_process(id, Signal::KILL)
+                            kill_inherited(id)
                         } else {
                             kill_process_group(id, Signal::KILL)
                         };
@@ -59,13 +61,24 @@ impl Drop for Group {
         #[cfg(unix)]
         let _ = if self.inherited {
             // The native runner owns the inherited group. Killing it here
-            // would also kill the worker and runner, so stop this child only.
-            crate::unix::kill_process(self.id, Signal::KILL)
+            // would also kill the worker and runner, so stop this child's
+            // entire tree instead.
+            kill_inherited(self.id)
         } else {
             kill_process_group(self.id, Signal::KILL)
         };
         groups.remove(&(self.id, self.inherited));
     }
+}
+
+#[cfg(unix)]
+fn kill_inherited(pid: i32) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        return kill_process_tree(pid, Signal::KILL);
+    }
+    #[cfg(not(target_os = "linux"))]
+    crate::unix::kill_process(pid, Signal::KILL)
 }
 
 #[cfg(target_os = "linux")]
