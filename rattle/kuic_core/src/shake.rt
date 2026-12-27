@@ -17,6 +17,7 @@ use crate::all::confirm_all;
 use crate::core::Core;
 
 ghost { use Rattle.kuic_sent.specs as sent_specs };
+ghost { from Rattle.kuic_core.specs.Books use gone };
 ghost { from Rattle.kuic_packet.types use SpaceId as Space };
 ghost { use Rattle.kuic_spaces.specs as space_specs };
 ghost { from Rattle.kuic_timing.specs use rank };
@@ -150,6 +151,8 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop>
     /// A server has received authenticated 1-RTT, so reordered 0-RTT can no longer be useful.
     pub fn discard_zero_rtt(&mut self)
         ensures lasts { specs.Continues self.old self.new }
+        ensures life { self.new.life ≡ self.old.life }
+        ensures books { gone self.old.route self.old.others self.old.ledger ≡ gone self.new.route self.new.others self.new.ledger }
     {
         self.ring.discard_zero_rtt();
     }
