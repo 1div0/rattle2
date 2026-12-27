@@ -9,7 +9,7 @@ use crate::given::{Folded, Late, folded_groups, given_groups, late_groups};
 use crate::heads::heads_trace;
 use crate::moves::moves_trace;
 use crate::script::cache_trace;
-use crate::settling::{SCENES, settled_scene};
+use crate::settling::settled_scene;
 use crate::wanted::wanted_trace;
 use record::{Log, Show, call, shown};
 
@@ -48,7 +48,8 @@ pub fn script() -> String {
     call!(log, given_groups(3, 1, true));
     call!(log, given_groups(3, 2, false));
     call!(log, late_groups(3, 5));
-    for scene in 0..SCENES {
+    // All of `settling::SCENES`, which the Rust that also compiles this file has no name for.
+    for scene in 0u64..19 {
         call!(log, settled_scene(scene));
     }
     log.into_text()
