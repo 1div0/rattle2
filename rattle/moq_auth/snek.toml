@@ -41,26 +41,26 @@ exports = [
   "moq_auth::decide::read_pattern",
   "moq_auth::decide::refused_root",
   "moq_auth::decide::write_pattern",
-  "moq_auth::claims",
-  "moq_auth::text",
-  "moq_auth::grant",
-  "moq_auth::wire",
-  "moq_auth::lease",
-  "moq_auth::claims_cases",
-  "moq_auth::text_cases",
-  "moq_auth::grant_cases",
-  "moq_auth::wire_cases",
-  "moq_auth::lease_cases",
-  "moq_auth::impl-Answer::bytes",
+  "moq_auth::answer::claims",
+  "moq_auth::answer::text",
+  "moq_auth::answer::grant",
+  "moq_auth::answer::wire",
+  "moq_auth::answer::lease",
+  "moq_auth::answer::claims_cases",
+  "moq_auth::answer::text_cases",
+  "moq_auth::answer::grant_cases",
+  "moq_auth::answer::wire_cases",
+  "moq_auth::answer::lease_cases",
+  "moq_auth::answer::impl-Answer::bytes",
 ]
 
 # What Rattle's interpreter runs, for the tests to compare.
 interpreted = [
-  "moq_auth::claims_cases",
-  "moq_auth::text_cases",
-  "moq_auth::grant_cases",
-  "moq_auth::wire_cases",
-  "moq_auth::lease_cases",
+  "moq_auth::answer::claims_cases",
+  "moq_auth::answer::text_cases",
+  "moq_auth::answer::grant_cases",
+  "moq_auth::answer::wire_cases",
+  "moq_auth::answer::lease_cases",
 ]
 
 # It prints a line for each call in `mir/calls.txt`.

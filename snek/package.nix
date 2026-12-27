@@ -46,6 +46,7 @@ in
         ../rattle/ffi_parked
         ../rattle/ffi_runtime
         ../rattle/history
+        ../rattle/jni_raw
         ../rattle/interpret
         ../rattle/lines
         ../rattle/mirtext

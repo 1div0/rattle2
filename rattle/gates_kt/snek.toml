@@ -1,0 +1,37 @@
+# Written by `snek ffi`. Do not edit.
+deps = ["ffi_free", "ffi_runtime", "history", "jni_raw", "waits"]
+
+[c]
+jni = true
+pointers = [
+  "gates_kt::types::gates_waits_Count",
+  "gates_kt::types::gates_waits_Gate",
+  "gates_kt::types::gates_waits_Guest",
+]
+borrows = [
+  "gates_kt::types::gates_waits_Count_ref",
+  "gates_kt::types::gates_waits_Gate_ref",
+  "gates_kt::types::gates_waits_Guest_ref",
+]
+
+[c.values]
+
+[c.imports]
+"jni_raw::address" = "GetDirectBufferAddress"
+
+[c.exports]
+"gates_kt::functions::gates_waits_live" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1live"
+"gates_kt::jni::address" = "Java_org_kixel_rattle_gates_Native_address"
+"gates_kt::of_waits_count::gates_waits_Count_after" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Count_1after"
+"gates_kt::of_waits_count::gates_waits_Count_free" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Count_1free"
+"gates_kt::of_waits_count::gates_waits_Count_new" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Count_1new"
+"gates_kt::of_waits_gate::gates_waits_Gate_free" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Gate_1free"
+"gates_kt::of_waits_gate::gates_waits_Gate_guest" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Gate_1guest"
+"gates_kt::of_waits_gate::gates_waits_Gate_new" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Gate_1new"
+"gates_kt::of_waits_gate::gates_waits_Gate_open" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Gate_1open"
+"gates_kt::of_waits_gate::gates_waits_Gate_pass" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Gate_1pass"
+"gates_kt::of_waits_gate::gates_waits_Gate_waiting" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Gate_1waiting"
+"gates_kt::of_waits_guest::gates_waits_Guest_free" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Guest_1free"
+"gates_kt::of_waits_guest::gates_waits_Guest_leave" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Guest_1leave"
+"gates_kt::of_waits_guest::gates_waits_Guest_visit" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Guest_1visit"
+"gates_kt::of_waits_guest::gates_waits_Guest_visits" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Guest_1visits"

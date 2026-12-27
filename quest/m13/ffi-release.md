@@ -29,10 +29,6 @@ It publishes nothing.
 - **Consumers:** install each package as a user would, with nothing of this checkout in reach, and run the recorded inputs of `moq_wire`.
 - Add unit tests catching a stale library in a wheel, a missing exported symbol, and a timestamp in an archive.
 
-## Required
-
-- [Kotlin](/quest/m13/ffi-python-and-kotlin.md) - writes what the JAR and the AAR hold
-
 ## Related
 
 - [Add `snek ffi publish` over platform CLIs](/quest/m20/snek-ffi-publish.md) - publishes the packages that `snek ffi pack` builds

@@ -1,0 +1,7 @@
+//! The one JNI service we use, to locate a direct ByteBuffer. Its result is opaque to Rattle.
+#![targets("x86_64-linux")]
+
+unsafe extern "Rattle" {
+    #[never_panics]
+    pub safe fn address(env: *const u8, buffer: *const u8) -> *mut u8;
+}
