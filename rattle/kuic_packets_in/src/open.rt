@@ -115,7 +115,7 @@ pub fn open<'a, C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: Open
     if (reading.handshaking || !reading.may_move) && arrived.remote != path.data.remote {
         return Step::Dropped(Why::Elsewhere);
     }
-    if reading.handshaking && context.side == Side::Client {
+    if reading.handshaking && (context.side == Side::Client || sealed.partial.header().is_zero_rtt()) {
         if let Some(space) = sealed.partial.header().space() {
             if rank(space) > rank(context.highest) {
                 return Step::Locked { kept: reader.kept.lock(&sealed, arrived) };
@@ -202,7 +202,7 @@ fn judge<'a, C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey
     let about = About { header, number, size: header_len + opened.payload_len, arrived };
     let bytes: &'a [u8] = bytes;
     let payload = &bytes[header_len..about.size];
-    if reading.handshaking && space == SpaceId::Data {
+    if reading.handshaking && space == SpaceId::Data && !header.is_zero_rtt() {
         return if reader.kept.keep(about, payload) { Step::Early } else { Step::Dropped(Why::Full) };
     }
     let frames = match Frames::new(payload, reading.multipath && space == SpaceId::Data) {

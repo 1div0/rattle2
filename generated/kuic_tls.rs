@@ -67,12 +67,50 @@ pub fn level(mut keys: tls::Level) -> Level {
 
 struct Tls {
     tls: tls::Session,
+    server: bool,
     multipath: bool,
 }
 
 impl Session for Tls {
     fn initial_keys(&mut self, dst_cid: &[u8], is_server: bool) -> Level {
         level(tls::Level::initial(dst_cid, is_server))
+    }
+
+    fn zero_rtt_keys(&mut self) -> Option<Level> {
+        let (header, packet) = self.tls.take_early()?;
+        let seals = packet.confidentiality_limit();
+        let failures = packet.integrity_limit();
+        // Only the client can send at this level. Keep the other
+        // direction empty so that a wrong-direction call fails.
+        let (hide, show, seal, open) = if self.server {
+            (
+                tls::HeaderKey::default(),
+                header,
+                tls::PacketKey::default(),
+                packet,
+            )
+        } else {
+            (
+                header,
+                tls::HeaderKey::default(),
+                packet,
+                tls::PacketKey::default(),
+            )
+        };
+        Some(Level {
+            hide: Box::new(Header(hide)),
+            show: Box::new(Header(show)),
+            packets: Packets {
+                seals,
+                failures,
+                seal: Box::new(Key(seal)),
+                open: Box::new(Key(open)),
+            },
+        })
+    }
+
+    fn early_data_accepted(&self) -> Option<bool> {
+        self.tls.early_data_accepted()
     }
 
     fn next_keys(&mut self) -> Packets {
@@ -122,7 +160,15 @@ pub fn session(identity: &tls::Identity, server: bool, says: &[u8], multipath: b
     } else {
         tls::Session::client(identity, says)
     };
-    provider::add_session(Box::new(Tls { tls, multipath }))
+    register(tls, server, multipath)
+}
+
+pub fn register(tls: tls::Session, server: bool, multipath: bool) -> u64 {
+    provider::add_session(Box::new(Tls {
+        tls,
+        server,
+        multipath,
+    }))
 }
 
 pub fn source() -> u64 {
