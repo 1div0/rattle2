@@ -1,4 +1,4 @@
-//! One native_relay worker after lock_down. Two connections compete for
+//! One native_relay worker from lockdown to EOF. Two connections compete for
 //! one datagram address. Only the connection that owns it may use it.
 //! The socket and epoll inputs are choices, never IO inside a klaw step.
 #![targets("x86_64-linux")]
@@ -15,7 +15,10 @@ const PREFIX: [u8; 4] = [0, 0, 0, 3];
 const BODY: [u8; 3] = [4, 0, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Event { Open(bool), Prefix(bool), Port(bool), Eof(bool), Timer }
+enum Event { Lock(bool), Open(bool), Prefix(bool), Port(bool), Eof(bool), Timer }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Lockdown { Pending, Locked, Refused }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Peer { Waiting, Open, Partial, Bound, Closed }
@@ -33,24 +36,25 @@ struct Worker {
     // Shard owns non-cloneable resources. Replay only the socket operations.
     history: Vec<Event>,
     timer: bool,
+    lockdown: Lockdown,
     fair: bool,
 }
 
 impl Worker {
     fn new(fair: bool) -> Self {
         let waiting = Client { phase: Peer::Waiting, slot: None };
-        Self { a: waiting, b: waiting, history: Vec::new(), timer: false, fair }
+        Self { a: waiting, b: waiting, history: Vec::new(), timer: false, lockdown: Lockdown::Pending, fair }
     }
 
     fn finished(&self) -> bool {
-        self.a.phase == Peer::Closed && self.b.phase == Peer::Closed
+        self.lockdown == Lockdown::Refused || (self.a.phase == Peer::Closed && self.b.phase == Peer::Closed)
     }
 
     // One step of the worker loop. On a bad record the loop closes the connection.
     fn apply(&mut self, shard: &mut Shard, event: Event) -> Result<(), &'static str> {
         let second = match event {
             Event::Open(b) | Event::Prefix(b) | Event::Port(b) | Event::Eof(b) => b,
-            Event::Timer => return Err("a timer is not a socket operation"),
+            Event::Lock(_) | Event::Timer => return Err("only socket operations are replayed"),
         };
         let (peer, other) = if second { (&mut self.b, self.a) } else { (&mut self.a, self.b) };
         match event {
@@ -68,7 +72,7 @@ impl Worker {
             Event::Port(_) => {
                 let slot = peer.slot.ok_or("port needs an open stream")?;
                 let accepted = shard.receive(slot, &BODY);
-                if accepted == (other.phase == Peer::Bound) {
+                if accepted != (other.phase != Peer::Bound) {
                     return Err("the shard accepts exactly the free address");
                 }
                 if accepted {
@@ -78,7 +82,7 @@ impl Worker {
                 peer.phase = Peer::Closed;
             }
             Event::Eof(_) => peer.phase = Peer::Closed,
-            Event::Timer => return Err("timer in replay"),
+            Event::Lock(_) | Event::Timer => return Err("only socket operations are replayed"),
         }
         if peer.phase == Peer::Closed {
             let slot = peer.slot.take().ok_or("close needs an open stream")?;
@@ -94,6 +98,12 @@ impl Machine for Worker {
 
     fn events(&self, out: &mut Vec<Event>) {
         if self.finished() { return; }
+        // relay::run only enters serve after a successful lock_down.
+        if self.lockdown == Lockdown::Pending {
+            out.push(Event::Lock(true));
+            out.push(Event::Lock(false));
+            return;
+        }
         // A periodic timer can otherwise starve socket work forever.
         out.push(Event::Timer);
         'clients: for (second, peer) in [(false, self.a), (true, self.b)] {
@@ -108,12 +118,19 @@ impl Machine for Worker {
     }
 
     fn step(&self, event: Event, cx: &mut Step<Self>) -> Result<(), Disabled> {
+        if let Event::Lock(ok) = event {
+            cx.require(self.lockdown == Lockdown::Pending, "lockdown is one-shot");
+            cx.mutate().lockdown = if ok { Lockdown::Locked } else { Lockdown::Refused };
+            return Ok(());
+        }
+        cx.require(self.lockdown == Lockdown::Locked, "only a locked worker can serve");
         if event == Event::Timer {
             cx.mutate().timer = !self.timer;
             return Ok(());
         }
         let mut shard = Shard::new(Setup { worker: 0, workers: 1, port: 2, node: 1 });
         let mut next = Worker::new(self.fair);
+        next.lockdown = self.lockdown;
         next.timer = self.timer;
         'replay: for &prior in &self.history {
             cx.rule(next.apply(&mut shard, prior));
@@ -127,6 +144,9 @@ impl Machine for Worker {
     }
 
     fn invariant(&self) -> Result<(), &'static str> {
+        if self.lockdown != Lockdown::Locked && (self.a.phase != Peer::Waiting || self.b.phase != Peer::Waiting) {
+            return Err("no peer opens before lockdown succeeds");
+        }
         if self.a.phase == Peer::Bound && self.b.phase == Peer::Bound {
             return Err("one peer per datagram address");
         }
@@ -134,21 +154,27 @@ impl Machine for Worker {
     }
 
     fn quiet(&self) -> Result<(), &'static str> {
-        if self.finished() { Ok(()) } else { Err("both peers close") }
+        if self.finished() { Ok(()) } else { Err("both peers close or lockdown refuses") }
     }
 }
 
 impl Fair for Worker {
     type Class = Event;
     fn fairness(&self, event: &Event, _: &Self, out: &mut Vec<Fairness<Event>>) {
-        if self.fair || *event == Event::Timer { out.push(Fairness::Weak(*event)); }
+        if self.fair || matches!(event, Event::Timer | Event::Lock(_)) {
+            out.push(Fairness::Weak(*event));
+        }
     }
 }
 
 fn check(out: &mut String) -> Option<usize> {
-    let done = || properties::<Worker>().eventually("both peers close", |w| w.finished());
+    let done = || properties::<Worker>().eventually("lockdown refuses or both peers close", |w| w.finished());
     let result = checker(Worker::new(true))
-        .cover("race for the same port", |w| w.a.phase == Peer::Bound && w.b.phase == Peer::Partial)
+        .cover("lockdown can refuse", |w| w.lockdown == Lockdown::Refused)
+        .cover("a duplicate port closes the challenger", |w| {
+            w.a.phase == Peer::Bound && w.b.phase == Peer::Closed && w.b.slot.is_none()
+                && w.history.last() == Some(&Event::Port(true))
+        })
         .cover("reuse a slot after EOF", |w| w.a.phase == Peer::Closed && w.b.slot == Some(0) && w.b.phase == Peer::Bound)
         .live(done());
     let result = match result {
@@ -165,7 +191,8 @@ fn check(out: &mut String) -> Option<usize> {
     };
     // Keep the timer fair so the negative control must take real steps instead of stuttering.
     let Err(Error::Violation(v)) = checker(Worker::new(false)).live(done()) else { return None };
-    if v.rule != "both peers close" || !v.trace().events.is_empty() || v.cycle()? != &[Event::Timer, Event::Timer] {
+    if v.rule != "lockdown refuses or both peers close" || v.trace().events.as_slice() != &[Event::Lock(true)]
+        || v.cycle()? != &[Event::Timer, Event::Timer] {
         writeln!(out, "unexpected lasso: {} {:?} {:?}", v.rule, v.trace().events, v.cycle()).ok();
         return None;
     }

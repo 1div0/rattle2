@@ -5,7 +5,7 @@
 |---|---|
 | `native_klaw_handoff`'s 64-bit MIR is memory-safe, arithmetic-safe and free of panics, including its BFS and fair Tarjan-SCC calls over the real `moq_handoff` relay values | **Proven** by native Rattle with the pinned `klaw` core and the `moq_handoff` contracts |
 | The native machine covers the same five bounded handoff configurations as `generated/moq_relay/tests/handoff.rs`, with the same reachable-state counts | **Tested** by the native executable and Rust `klaw` test, with matching counts shown below |
-| The native machine finds the same planted safety failures and shortest traces for `BothClose`, `TookEarly` and `ExitsMidway`. `ServesSome` is rejected by `Arriving::finish` on both sides | **Tested** by differential model runs |
+| Both machines agree on the shortest safety traces for `BothClose`, `TookEarly` and `ExitsMidway`, and on the `ServesSome` lasso under weak and strong fairness | **Tested** by differential model runs |
 <!-- /proven -->
 
 The model is a direct `.rt` implementation of the Rust handoff machine. It stores `Giver`, `Arriving` and `Taker` from [`moq_handoff`](../moq_handoff/src/lib.rt) directly. There is no translated Rust wrapper.
@@ -24,6 +24,6 @@ For the bounded handoff cases, native Rattle and Rust `klaw` report these identi
 | 2 | 1 | 720 | 1488 | 20 | 78 | 7872 | 143 |
 | 3 | 2 | 2578 | 6082 | 23 | 250 | 27432 | 408 |
 
-The bounded state model is a test oracle. It does not extend Rattle's MIR theorem to unbounded schedules or to Rust code. The native model's `ServesSome` lasso is `[Connect, Send, Receive, Serve, See]` under both fairness modes. The Rust model's `Arriving::finish` behavior is the reference for that result.
+The [shared transcript](../../generated/moq_relay/tests/handoff.txt) checks the exact rule, shortest trace and cycle for each planted bug. The correct machine passes under weak and strong fairness. With `ServesSome`, both searches find the same stem `[Connect, Send, Receive, Serve, See]` and an empty cycle (stuttering) under either mode. The search covers only the listed bounds.
 
-Timing 100 executions of each prebuilt search on `desktop` took 0.57 seconds for native Rattle and 0.76 seconds for Rust `klaw` (5.7 ms and 7.6 ms per search, including process startup and excluding compilation). This local measurement is tested evidence, not a proof or a release benchmark.
+On `desktop` (x86-64 Linux), `swole bench` measured 4.640 ms per run of the native executable built with `just prove --o3 native_klaw_handoff` and 4.999 ms per run of the release Rust test binary with `--exact native_verdicts`. Both runs include process startup and the full transcript workload, with stdout discarded and compilation excluded.

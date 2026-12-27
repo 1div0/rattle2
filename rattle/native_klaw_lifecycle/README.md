@@ -3,12 +3,12 @@
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| The locked worker's 64-bit MIR is memory-safe and free of panics, including the `native_relay::Shard` socket ownership model and `klaw` BFS/Tarjan-SCC core | **Proven** by native Rattle with the pinned `klaw`, `lockdown` and `native_relay/shard` crates |
-| A fair worker reaches a closed state for both bounded peers, while an unfair timer-only lasso is reported | **Tested** by the native executable. The checker core and the worker's MIR are proven |
+| [`native_klaw_lifecycle`](#native-klaw-lifecycle-model), the relay shard, `lockdown` and the pinned `klaw` BFS and Tarjan searches are memory-safe and free of panics | **Proven** by Rattle for their 64-bit MIR |
+| Lockdown refusal ends the model without serving either peer. After success, weak fairness leads to both peers closing. Without socket fairness the timer can starve them | **Tested** by the native executable over 896 bounded states |
 <!-- /proven -->
 
-This is a native-only harness for the `native_relay` lifecycle boundary. It uses `Shard::open`, `receive` and `close` directly, and calls `lockdown::lock_down` before simulated peer input. `mir2rs` cannot translate the native Linux lockdown and thread/account boundary, so this crate has no `[rs]` backend.
+The executable calls [`lockdown::lock_down`](../lockdown/src/lib.rt) on its own Linux thread before running the search. These system calls require native Rattle and a kernel with Landlock support through Linux 6.12. The shard alone also translates to Rust.
 
-## Validation
+The search models both results of that call in [the worker loop](../native_relay/src/relay.rt). A refusal is terminal. After success, two peers compete for one datagram address. Each may open once, send the length and body of a port record separately, and disconnect at any point. The model replays each socket history on a fresh `Shard` because the shard cannot be cloned. Distinct histories count as separate states even if they end with the same owners. Timer events toggle one bit and never extend the history.
 
-Rattle proves the 64-bit MIR of the harness and its dependencies, plus the native `klaw` BFS/Tarjan-SCC implementation. The finite state result, the fairness counterexample and the compiled executable are tested. The model checks bounded ownership, a rejected second datagram owner, slot retirement after EOF, and liveness under weak fairness.
+The search requires witnesses for refusal, closing the second peer on a duplicate port, and reusing a slot after EOF. Keeping only lockdown and timer events weakly fair gives the counterexample `[Lock(true)]` followed by `[Timer, Timer]` forever. These bounded results test the model and executable. They do not establish fairness of Linux scheduling or exercise real sockets.
