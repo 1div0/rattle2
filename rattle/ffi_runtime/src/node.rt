@@ -227,7 +227,8 @@ impl Node {
     {
         let head = Node { locked: KeyedMutex::new(Locked { gate: full(gate), parked: full(None) }) };
         let (node, room) = rooted(Box::new(Both { head, room: Both { head: vacant(), room: vacant() } }));
-        let (stand, berth) = room.split();
+        let (seam, stand, berth) = room.split();
+        seam.lose();
         (node, Beside { stand, berth })
     }
 

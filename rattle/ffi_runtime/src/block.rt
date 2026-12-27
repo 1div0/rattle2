@@ -33,6 +33,18 @@ unsafe impl<X> Owns for Spot<X> {
 unsafe impl<X: Send> Send for Spot<X> {}
 unsafe impl<X: Sync> Sync for Spot<X> {}
 
+/// What is between the two places of one.
+pub struct Seam<A, B>(*mut Both<A, B>);
+
+unsafe impl<A, B> Owns for Seam<A, B> {
+    ghost Value = { specs.block.Seam };
+    ghost decode = { λ _. specs.block.seam_of };
+    ghost definition = { specs.block.seam_definition Self-mir A-name B-name };
+}
+
+unsafe impl<A, B> Send for Seam<A, B> {}
+unsafe impl<A, B> Sync for Seam<A, B> {}
+
 /// The right to free a block, once both of its places are back.
 pub struct Hull<A, B>(*mut Both<A, B>);
 
@@ -173,15 +185,38 @@ pub(crate) fn rooted<A: 'static, B>(both: Box<Both<A, B>>) -> (&'static A, Spot<
 }
 
 impl<A, B> Spot<Both<A, B>> {
-    /// Its two places, each on its own.
+    /// Its two places, each on its own, and what joins them again.
     #[inline]
     #[total]
-    pub fn split(self) -> (Spot<A>, Spot<B>)
-        ensures head { result.0.value ≡ self.value.head }
-        ensures room { result.1.value ≡ self.value.room }
+    pub fn split(self) -> (Seam<A, B>, Spot<A>, Spot<B>)
+        ensures whole { result.0.whole ≡ self.at }
+        ensures head { (result.1.value ≡ self.value.head) × (result.1.at ≡ result.0.head) }
+        ensures room { (result.2.value ≡ self.value.room) × (result.2.at ≡ result.0.room) }
     {
         let Spot(place) = self;
-        (Spot(unsafe { &raw mut (*place).head }), Spot(unsafe { &raw mut (*place).room }))
+        (Seam(place), Spot(unsafe { &raw mut (*place).head }), Spot(unsafe { &raw mut (*place).room }))
+    }
+}
+
+impl<A, B> Seam<A, B> {
+    /// Nobody joins them again.
+    #[inline]
+    #[total]
+    pub fn lose(self) {
+        unsafe { forget_linear(self) }
+    }
+
+    #[inline]
+    #[total]
+    pub fn join(self, head: Spot<A>, room: Spot<B>) -> Spot<Both<A, B>>
+        requires { (head.at ≡ self.head) × (room.at ≡ self.room) }
+        ensures at { result.at ≡ self.whole }
+        ensures value { result.value ≡ record { head = head.value; room = room.value } }
+    {
+        let Spot(_) = head;
+        let Spot(_) = room;
+        let Seam(place) = self;
+        Spot(place)
     }
 }
 

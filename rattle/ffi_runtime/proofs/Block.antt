@@ -15,7 +15,7 @@ from Rattle.core.specs.Lemmas.Threads.Threadless {𝓁} use in_core
 from Rattle.core.specs.Lemmas.Written use asked_possible, fact_of, to_clause, with_clause
 from RattleContracts.Forms.Facts use by_fact
 from Rattle.ffi_runtime.crate.proofs.Kept {𝓁} use is_grounded, piece_shares, right_is_smaller, spot_means
-from Rattle.ffi_runtime.specs.Block use Shelf, Spot, fover, head_in, hull_definition, returns, room_in, shelves, shelf_definition, shelf_of, spot_definition, spot_of
+from Rattle.ffi_runtime.specs.Block use Shelf, Spot, fover, head_in, hull_definition, returns, room_in, seam_definition, shelves, shelf_definition, shelf_of, spot_definition, spot_of
 from Rattle.ffi_runtime.specs.Kept use holding
 from Rattle.ffi_runtime.specs.Life use atom_in, idle_definition, is_going_on, lasting, name_in, now_in, piece_definition, piece_lent
 use Rattle.ffi_runtime.mir as mir
@@ -151,6 +151,9 @@ block-Shelf-agrees-by_hand _ _ _ _ _ _ _ agrees _ _ _ = record {
 
 pub block-Hull-threads-by_hand : goals.block-Hull-threads
 block-Hull-threads-by_hand _ _ _ = (hlevel (by_shape, in_core, in_std), λ _. hlevel (by_shape, in_core, in_std), hlevel (by_shape, in_core, in_std))
+
+pub block-Seam-threads-by_hand : goals.block-Seam-threads
+block-Seam-threads-by_hand _ _ _ = (hlevel (by_shape, in_core, in_std), λ _. hlevel (by_shape, in_core, in_std), hlevel (by_shape, in_core, in_std))
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   -- What a struct of one pointer has in its field.
@@ -396,6 +399,19 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         hull_definition (sym (same_fixed_part below) i).self (sym (as_equal (vary 0)) i) (sym (as_equal (vary 1)) i);
   }
 
+  seam_means : Defines types.block-Seam-head.id
+        (λ a. seam_definition (fixed_in a).self (parameter_in types.block-Seam-head a 0) (parameter_in types.block-Seam-head a 1))
+      → (a : Name)
+      → Means types.block-Seam-head.id a
+          (seam_definition (fixed_in a).self (parameter_in types.block-Seam-head a 0) (parameter_in types.block-Seam-head a 1))
+  seam_means defines a = record {
+    family = λ b. seam_definition (fixed_in b).self (parameter_in types.block-Seam-head b 0) (parameter_in types.block-Seam-head b 1);
+    defines = defines;
+    steady = λ _ below i.
+        let vary = parameters_vary types.block-Seam-head below in
+        seam_definition (sym (same_fixed_part below) i).self (sym (as_equal (vary 0)) i) (sym (as_equal (vary 1)) i);
+  }
+
   shelf_means : Defines types.block-Shelf-head.id
         (λ a. shelf_definition (fixed_in a).self (parameter_in types.block-Shelf-head a 0) (parameter_in types.block-Shelf-head a 1))
       → (a : Name)
@@ -552,11 +568,15 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               ⨾ owned_out (spot_means spots T) (concrete_of (types.block-Spot-name T)) (left_of a.models) _)
           z ← obtain "spot" itself
           let p = z.0
-          have [ "spot" ] [ "_", "place" ] itself
+          have [ "spot" ] [ "is", "place" ] itself
+          is_at ← obtain "is" itself
           is_place ← learn [ "place" ] (for_each λ w. first _ ⨾ points_place _ whole _ w)
+          grounded ← learn [ "place" ] (is_grounded T m p)
           rewriting 0 refl (sym z.1)
           have [ "place" ] [ "head", "room", "padding" ]
               (open_block (has (fields_use both_data) refl) K A C (known_struct K (concrete_of T) refl) m p)
+          past_copies refl
+          assigning refl
           past_copies refl
           assigning refl
           addressing refl is_place
@@ -567,27 +587,102 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           returning refl
           let Result =
               ((contracts.block-impl-Spot-Both-A-B-split-contract.at_generics S.declarations x).callable.stated a.ghost).result
+          let Self = types.block-Seam-name A C
           let Head = types.block-Spot-name A
           let Room = types.block-Spot-name C
           let h = head_in (concrete_of A) (concrete_of C) p
           let r = room_in (concrete_of A) (concrete_of C) p
-          let one = pair (pointer_model h) (left_of (right_of m))
-          let two = pair (pointer_model r) (left_of (right_of (right_of m)))
-          let both = variant 0 [ one, two ]
-          leaving [ "head", "room" ] refl (
-              choosing _ both (
+          let one = pair (left_of (left_of a.models)) (pair (pointer_model h) (pointer_model r))
+          let two = pair (pointer_model h) (left_of (right_of m))
+          let three = pair (pointer_model r) (left_of (right_of (right_of m)))
+          let all_three = variant 0 [ one, two, three ]
+          leaving [ "padding", "head", "room" ] refl (
+              choosing _ all_three (
                 mono
-                    (add_emp ⨾ mono (give refl) itself ⨾ choosing _ (h, refl) itself
-                      ⨾ owned_in (spot_means spots A) (concrete_of Head) one (holding (concrete_of Head) h))
-                    (add_emp ⨾ mono (give refl) itself ⨾ choosing _ (r, refl) itself
-                      ⨾ owned_in (spot_means spots C) (concrete_of Room) two (holding (concrete_of Room) r)
-                      ⨾ alone)
+                    (add_emp ⨾ mono (give is_at) (add_emp ⨾ mono (give refl) (add_emp ⨾ mono (give refl) itself))
+                      ⨾ choosing _ (p, (is_place, grounded), refl) itself
+                      ⨾ owned_in (seam_means (has contracts.block-Seam-ownership refl) (arguments_of Self)) (concrete_of Self) one
+                          (holding (concrete_of Self) p))
+                    (mono
+                      (add_emp ⨾ mono (give refl) itself ⨾ choosing _ (h, refl) itself
+                        ⨾ owned_in (spot_means spots A) (concrete_of Head) two (holding (concrete_of Head) h))
+                      (add_emp ⨾ mono (give refl) itself ⨾ choosing _ (r, refl) itself
+                        ⨾ owned_in (spot_means spots C) (concrete_of Room) three (holding (concrete_of Room) r)
+                        ⨾ alone))
                 ⨾ data_in
-                    (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both
+                    (structure_in (as_tuple Result 3) S.declarations (tuple_parts Result).1) all_three
                     (aggregate (concrete_of Result) 0
-                      (to_values [ holding (concrete_of Head) h, holding (concrete_of Room) r ])) refl
-                ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _
-                ⨾ with_clause λ _. record { head = refl; room = refl }))
+                      (to_values [ holding (concrete_of Self) p, holding (concrete_of Head) h, holding (concrete_of Room) r ])) refl
+                ⨾ tuple_in Result 3 (has (fields_use (as_tuple Result 3)) refl) all_three _
+                ⨾ with_clause λ _. record { whole = refl; head = (refl, refl); room = (refl, refl) }))
+
+  pub block-impl-Seam-A-B-join-by_hand : goals.block-impl-Seam-A-B-join
+  block-impl-Seam-A-B-join-by_hand G B x uses met _ =
+      let all = goals.block-impl-Seam-A-B-join-uses in
+      let K = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      implementing src.block-impl-Seam-A-B-join [ concrete_of x.A.name, concrete_of x.B.name ]
+        (goal_contract contracts.block-impl-Seam-A-B-join-contract none B x) K refl refl
+        λ (g, _) τ t lasts _. do
+          let instance builtins = G.runtime.builtins
+          let A = x.A.name
+          let C = x.B.name
+          let T = types.block-Both-name A C
+          let c = concrete_of T
+          let Self = types.block-Seam-name A C
+          let Made = types.block-Spot-name T
+          let m = left_of g.models
+          let one = left_of (right_of g.models)
+          let two = left_of (right_of (right_of g.models))
+          let a = right_of one
+          let b = right_of two
+          let spots = has contracts.block-Spot-ownership refl
+          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+          have [ "pre" ] [ "seam", "head", "room" ] (
+              first _
+              ⨾ mono
+                  (owned_out (seam_means (has contracts.block-Seam-ownership refl) (arguments_of Self)) (concrete_of Self) m
+                    (first_value g.values))
+                  (mono (owned_out (spot_means spots A) (concrete_of (types.block-Spot-name A)) one _)
+                    (first _ ⨾ owned_out (spot_means spots C) (concrete_of (types.block-Spot-name C)) two _)))
+          z ← obtain "seam" itself
+          let p = z.0
+          let h = head_in (concrete_of A) (concrete_of C) p
+          let r = room_in (concrete_of A) (concrete_of C) p
+          have [ "seam" ] [ "is_at", "is_head", "is_room", "padding" ] itself
+          is_at ← obtain "is_at" itself
+          is_head ← obtain "is_head" itself
+          is_room ← obtain "is_room" itself
+          u ← obtain "head" itself
+          have [ "head" ] [ "is", "head" ] itself
+          is_one ← obtain "is" itself
+          w ← obtain "room" itself
+          have [ "room" ] [ "is", "room" ] itself
+          is_two ← obtain "is" itself
+          let variants = known_variant {types = [ concrete_of A, concrete_of C ]} K c 0 refl
+          let layout = z.1.0.has_layout
+          have [ "head" ] [ "head" ] (
+              place_move A a u.0 h
+                (same_spot p u.0 0 variants layout z.1.1 refl
+                  (ap pointer_from (sym is_one) ∙ (facts.1.0).0 ∙ ap pointer_from is_head)))
+          have [ "room" ] [ "room" ] (
+              place_move C b w.0 r
+                (same_spot p w.0 1 variants layout z.1.1 refl
+                  (ap pointer_from (sym is_two) ∙ (facts.1.0).1 ∙ ap pointer_from is_room)))
+          have [ "head", "room", "padding" ] [ "place" ]
+              (close_block (has (fields_use both_data) refl) K A C (known_struct K c refl) a b p)
+          past_copies refl
+          rewriting 7 refl (sym z.2)
+          assigning refl
+          past_copies refl
+          assigning refl
+          returning refl
+          let made = pair (left_of m) (variant 0 [ a, b ])
+          leaving [ "place" ] refl (
+              choosing _ made (
+                add_emp ⨾ mono (give is_at) itself ⨾ choosing _ (p, refl) itself
+                ⨾ owned_in (spot_means spots T) (concrete_of Made) made (holding (concrete_of Made) p)
+                ⨾ with_clause λ _. record { at = refl; value = refl }))
 
   pub block-impl-Hull-A-B-shelve-by_hand : goals.block-impl-Hull-A-B-shelve
   block-impl-Hull-A-B-shelve-by_hand G B x uses met _ =
