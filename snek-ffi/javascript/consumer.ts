@@ -17,8 +17,8 @@ function cache(api: Api) {
 	ok(Cache.push(cache, api.duplicate(group), api.copy(new Uint8Array([1, 2, 3]))), "a frame");
 	const chunk = api.types.Option_Slice_u8.split(Cache.chunk(cache, api.duplicate(group), 0));
 	ok(chunk.tag === "Some", "a chunk");
-	const items: U53[] = api.types.Slice_u8.split(chunk.fields._0);
-	ok(items.join() === "1,2,3", "its bytes");
+	const items: Uint8Array = api.types.Slice_u8.split(chunk.fields._0);
+	ok(items instanceof Uint8Array && items.join() === "1,2,3", "its bytes");
 	const used: U64 = Cache.used(cache);
 	ok(used > 0n, "what it uses");
 	api.end();

@@ -350,22 +350,22 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 - **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `rattle2-moq` have, and [a value that borrows another](#other-languages-without-rust2), which C, C++, Go, Swift and Python have. The package for Node has no `package.json` until [the packager](../quest/m13/ffi-release.md) writes one.
 
-**It copies a payload less than rust2's binding, and each call takes longer:** 2 times as long to copy a frame out, 4 to 10 times with a datagram, and up to 24 times to read a small message. rust2 makes a whole message into an object in one call. Here a message stays Rattle's, and each step into it is a call and mostly a handle, which `split` spells out. `just snek-ffi-javascript-measure` makes the same calls through both, in turn and in one process. Each starts from JavaScript's own values and looks at all that it gets:
+**Bulk byte copies bring the WebAssembly path close to the native path for payload work:** at 1,200 bytes, copying a frame out fell from 98.6 µs to 3.5 µs, and writing a datagram fell from 227.9 µs to 8.2 µs in a paired Node run. The full three-backend benchmark measured 4.3 µs and 34.9 µs respectively because it also includes the surrounding message operations. `just snek-ffi-javascript-measure` makes the same calls through both, in turn and in one process. Each starts from JavaScript's own values and looks at all that it gets:
 
 | With a payload of 1,200 bytes | Copies of it | By rust2 | `snek ffi` | rust2 | WebAssembly by `snek js` |
 |---|---:|---:|---:|---:|---:|
-| Call a method that gives a number | | | 141 ns | 25 ns | 703 ns |
-| Read a `GROUP` | | | 3.0 µs | 0.12 µs | 3.8 µs |
-| Write one | | | 4.0 µs | 0.66 µs | 4.1 µs |
-| Read one, and write it | | | 5.9 µs | 0.97 µs | 6.4 µs |
-| Read a datagram | 2 | 3 | 6.2 µs | 0.59 µs | 101 µs |
-| Write a datagram | 3 | 4 | 3.9 µs | 1.1 µs | 196 µs |
-| Read one, and write it again | 3 | 7 | 7.3 µs | 1.6 µs | 94 µs |
-| Put a frame in the cache | 1 | 2 | 420 ns | 125 ns | 3,731 ns |
-| Get one, copied | 1 | 2 | 2.5 µs | 1.1 µs | 86 µs |
-| Make a cache, and drop it | | | 640 ns | 100 ns | 609 ns |
+| Call a method that gives a number | | | 0.26 µs | 0.041 µs | 1.2 µs |
+| Read a `GROUP` | | | 4.2 µs | 0.21 µs | 5.7 µs |
+| Write one | | | 3.6 µs | 0.96 µs | 4.7 µs |
+| Read one, and write it | | | 4.6 µs | 1.3 µs | 7.3 µs |
+| Read a datagram | 4 | 3 | 6.0 µs | 1.0 µs | 12.5 µs |
+| Write a datagram | 3 | 4 | 6.1 µs | 1.6 µs | 34.9 µs |
+| Read one, and write it again | 5 | 7 | 6.1 µs | 2.8 µs | 33.4 µs |
+| Put a frame in the cache | 2 | 2 | 0.59 µs | 0.14 µs | 4.8 µs |
+| Get one, copied | 1 | 2 | 2.5 µs | 1.1 µs | 4.3 µs |
+| Make a cache, and drop it | | | 0.72 µs | 0.12 µs | 0.74 µs |
 
-These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's lists of bytes cross one byte at a time.
+These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's byte-list conversions use one bulk Wasm call and one independent `Uint8Array` copy.
 
 | Bytes of the addon for x86-64 Linux | `snek ffi` | rust2 |
 |---|---:|---:|
