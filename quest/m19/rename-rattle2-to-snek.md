@@ -30,7 +30,7 @@ Implementation steps (after the maintainer completes the GitHub repo rename belo
   - Update or comment on [`kixel-ai/dotfiles#1750`](https://github.com/kixel-ai/dotfiles/issues/1750) (and file a `kixel-ai/dotfiles` follow-up if needed) so `fleet.toml`, `HOSTS.md`, and host checkouts/T3 projects across `azure-arm`, `azure-x64`, and `mini` point at `kixel-ai/snek`.
   - Comment on [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) and [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) noting that `snek-v0.2.0` publishes from `kixel-ai/snek`.
 - **Verification (proven vs tested):**
-  - **Proven:** 64-bit Rattle MIR of the renamed `snek_moq_{c,py,pyraw}`, `native_udp`, and `native_ffi` (the last conditional on its 46 foreign axioms), checked by AnTT via `just mir --upload` and `just prove`. (`rattle/native_bench` is compiled `--unproved` and is tested only.)
+  - **Proven:** 64-bit Rattle MIR of the renamed `snek_moq_{c,py,pyraw}`, `native_udp`, and `native_ffi` (the last conditional on its 48 foreign axioms), checked by AnTT via `just mir --upload` and `just prove`. (`rattle/native_bench` is compiled `--unproved` and is tested only.)
   - **Tested only:** verify `git grep -i 'rattle2'` (covering hidden tracked files like `.github/workflows/*.yml`) leaves only intentional historical issue/PR/commit URLs and Apache-2.0 attribution notices (`NOTICE`, `Changed by rattle2:`), `quest check` and `quest fmt --ci` pass, `just test-standalone` passes against `kixel-ai/snek` with cold `~/.cache/snek/rattle`, `just native-ffi-bench sim` passes for the renamed `native_bench` symbols, and `nix develop --command quest gate just ci` passes.
 
 ## Waiting

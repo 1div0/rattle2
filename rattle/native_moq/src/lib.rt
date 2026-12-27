@@ -1,0 +1,11 @@
+//! MoQ sessions over native QUIC, without IO.
+//!
+//! A [`host::Host`] owns an endpoint: its keys, its connection IDs, and each connection with its TLS, its streams and its session. Lend it
+//! what came in, send what it writes, and give it the time. It is linear, so nobody can forget to [`end`](host::Host::end) it.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+#![total]
+
+pub mod host;
+pub mod peer;
