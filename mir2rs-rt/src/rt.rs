@@ -250,7 +250,8 @@ pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) 
     let mut result = 0;
     let mut packed = 1;
     while mask != 0 {
-        let place = mask.isolate_lowest_one();
+        // `isolate_lowest_one` needs Rust 1.97, and crates that have a copy of this support older ones.
+        let place = mask & mask.wrapping_neg();
         let (from, to) = if DEPOSIT {
             (packed, place)
         } else {
