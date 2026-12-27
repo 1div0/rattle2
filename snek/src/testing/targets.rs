@@ -31,6 +31,8 @@ pub struct Host {
     pub os: &'static str,
     /// Both, as rustc names them.
     pub triple: String,
+    /// Whether this Linux host can execute AArch32 programs.
+    pub has_aarch32: bool,
 }
 
 /// What builds and runs the tests.
@@ -59,7 +61,7 @@ pub struct Target {
     pub environment: BTreeMap<String, String>,
     /// The program that runs a test.
     pub emulator: Option<&'static str>,
-    /// The CPU that QEMU emulates, if not the one that it would.
+    /// The CPU model for qemu-x86_64.
     pub cpu: Option<&'static str>,
     /// What Cargo builds of each crate.
     pub select: Vec<&'static str>,
@@ -158,7 +160,7 @@ impl Target {
         )
     }
 
-    /// The Cargo target directory. The two QEMU SIMD checks share one compilation.
+    /// The Cargo target directory. The two SIMD fallback checks share one compilation.
     pub fn cargo_dir_name(&self) -> &'static str {
         match self.name {
             "no-avx2" | "no-fma" => "no-avx2-fma",
@@ -248,8 +250,6 @@ impl Target {
 
 /// All targets, as this host builds and runs them.
 pub fn all(host: &Host) -> Vec<Target> {
-    let neon = "aarch64-unknown-linux-musl";
-    let is_arm_linux = host.arch == "aarch64" && host.os == "linux";
     // Stable Rust has the sanitizers, but not the flags for them. With no optimizations, rustc takes functions such as `ptr::read`
     // from `core`'s own build, which checks nothing.
     let sanitized = |it: Target, name: &str| {
@@ -311,10 +311,7 @@ pub fn all(host: &Host) -> Vec<Target> {
             emulator: Some("wasmtime"),
             ..vectors("simd128", "-Ctarget-feature=+simd128").built_for("wasm32-wasip1")
         },
-        Target {
-            emulator: (!is_arm_linux).then_some("qemu-aarch64"),
-            ..vectors("neon", "").linked_for(neon)
-        },
+        vectors("neon", ""),
         // Also for leaks.
         sanitized(Target::new("asan", "asan", Runner::Asan), "address"),
         // For data races in what threads share, also in `std`, which this builds.
@@ -343,20 +340,18 @@ pub fn all(host: &Host) -> Vec<Target> {
         }
         .optimized("z")
         .built_for("wasm32-unknown-unknown"),
-        // A 32-bit machine that aligns a `u128` to 8 bytes, where Rattle has 16. QEMU takes a minute longer without
-        // optimizations. The debug checks stay.
+        // Static musl needs no 32-bit loader on an ARM64 Linux host. Keep the debug checks.
         Target {
-            emulator: Some("qemu-arm"),
-            without: &[],
             runtime: Some(""),
-            refuses: Some(WIDE),
             ..Target::new("armv7", "armv7", Runner::Armv7)
         }
         .smoked()
         .optimized("2")
         .linked_for("armv7-unknown-linux-musleabihf"),
+        // Check the 32-bit refusal even on hosts that can't run armv7.
         Target {
             is_only_built: true,
+            refuses: Some(WIDE),
             ..Target::new("armv7-gnu", "armv7", Runner::Armv7)
         }
         .built_for("armv7-unknown-linux-gnueabihf"),
@@ -379,10 +374,11 @@ pub fn all(host: &Host) -> Vec<Target> {
 pub fn foreign(host: &Host, target: &Target) -> Option<&'static str> {
     match target.name {
         "avx2" if host.arch != "x86_64" => Some("it needs an x86-64 CPU"),
-        "no-avx2" | "no-fma" if host.arch != "x86_64" => Some("it needs an x86-64 host"),
-        "armv7" | "neon" | "no-avx2" | "no-fma" if host.os != "linux" => {
-            Some("QEMU runs Linux programs only on Linux")
+        "no-avx2" | "no-fma" if host.arch != "x86_64" || host.os != "linux" => {
+            Some("it needs x86-64 Linux")
         }
+        "neon" if host.arch != "aarch64" => Some("it needs an aarch64 CPU"),
+        "armv7" if !host.has_aarch32 => Some("it needs an AArch32-capable Linux host"),
         _ => None,
     }
 }
