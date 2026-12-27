@@ -28,7 +28,7 @@ pub fn f16_left(python: Python<'_>, this: &Object, given: &[&Object], names: Opt
         }
     };
     let given = cpython::detached(python, move || {
-        let kown = join_Exporter(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Exporter(own.rest(), own.items());
         let given = waits::lists::Exporter::left(&kown, a0.get());
         own.end();
         a0.end();
@@ -90,7 +90,7 @@ pub fn f18_from_fields(python: Python<'_>, _this: &Object, given: &[&Object], na
 pub fn f19_get_type(python: Python<'_>, this: &Object) -> Result<Owned, Raised> {
     let own = read_Exporter(python, this, "Exporter.get_type", "Exporter.get_type() argument 'self'")?;
     let given = {
-        let kown = join_Exporter(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Exporter(own.rest(), own.items());
         let given = kown.r#type.clone();
         own.end();
         given
@@ -102,7 +102,7 @@ pub fn f20_get_items(python: Python<'_>, this: &Object) -> Result<Owned, Raised>
     let own = read_Exporter(python, this, "Exporter.get_items", "Exporter.get_items() argument 'self'")?;
     let owner = own.owner(python);
     let given = {
-        let kown = join_Exporter(own.parts.rest.clone(), own.parts.items.get());
+        let kown = join_Exporter(own.rest(), own.items());
         let (own, lent) = own.lend(move |rest, it| join_Exporter(rest, it).items);
         own.end();
         lent

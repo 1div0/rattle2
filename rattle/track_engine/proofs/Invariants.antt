@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.track_engine.crate.given use
+    answers-impl-Engine-give_up_for-given, answers-impl-Engine-pass-given, answers-impl-Engine-revive-given, answers-impl-Engine-whole_from-given,
     engine-impl-Engine-end-given, engine-impl-Engine-write-given, moves-impl-Engine-reroute-given,
     outcome-impl-Engine-joins_at-given, outcome-impl-Engine-late_from-given,
     policy-impl-Engine-bill_gaps-given,
@@ -10,11 +11,39 @@ from Rattle.track_engine.crate.given use
     policy-impl-Engine-shrink-given, read-impl-Engine-poll_track-given, sessions-impl-Engine-floor_moved-given,
     sessions-impl-Engine-reclaim-given, sessions-impl-Engine-release_floor-given, track_ledger-table-Table-is_parametric-goal
 from native.List use length-map
-from RattleGenerated.Prelude use [], length, ◌-◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use [], length, ◌-◌, ◌^◌, ◌≡◌, ◌≤◌
 
 -- A bound on how many there are says nothing of what they are.
 pub track_ledger-table-Table-is_parametric {𝓁} : track_ledger-table-Table-is_parametric-goal {𝓁}
 track_ledger-table-Table-is_parametric = grind length-map
+
+abbrev pub answers-impl-Engine-give_up_for {𝓁} : answers-impl-Engine-give_up_for-given {𝓁, _}
+answers-impl-Engine-give_up_for = record {
+  holes = λ _. 0 ≤ 0;
+  holes-measure = λ now. now.end - now.key;
+}
+
+abbrev pub answers-impl-Engine-pass {𝓁} : answers-impl-Engine-pass-given {𝓁, _}
+answers-impl-Engine-pass = record {
+  skips = λ _. 0 ≤ 0;
+  skips-measure = λ now. 2 ^ 64 - now.key;
+}
+
+abbrev pub answers-impl-Engine-revive {𝓁} : answers-impl-Engine-revive-given {𝓁, _}
+answers-impl-Engine-revive = record {
+  keys = λ _. 0 ≤ 0;
+  keys-measure = λ now. now.end - now.key;
+  holes = λ _. 0 ≤ 0;
+  holes-measure = λ now. length now.holes-iterator;
+  lost = λ _. 0 ≤ 0;
+  lost-measure = λ now. 2 ^ 64 - now.from;
+}
+
+abbrev pub answers-impl-Engine-whole_from {𝓁} : answers-impl-Engine-whole_from-given {𝓁, _}
+answers-impl-Engine-whole_from = record {
+  groups = λ now. now.args.from ≤ now.from;
+  groups-measure = λ now. 2 ^ 64 - now.from;
+}
 
 abbrev pub engine-impl-Engine-end {𝓁} : engine-impl-Engine-end-given {𝓁, _}
 engine-impl-Engine-end = record {

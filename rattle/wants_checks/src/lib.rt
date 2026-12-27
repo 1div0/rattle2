@@ -1,0 +1,11 @@
+//! What tests ask of `session_wants`: scenes by hand, and any script beside a model of the peer. The programs above export them.
+#![total]
+
+mod model;
+mod scenes;
+
+pub use model::wants_cases;
+pub use scenes::wants_scene;
+
+/// Any script gives this or more if nothing is wrong, and less says which rule was broken.
+pub const WRONG: u64 = 100;
