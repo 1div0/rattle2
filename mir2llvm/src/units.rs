@@ -102,8 +102,8 @@ pub fn emit(
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>> {
-    let own = &lowered(types, request)?;
-    let mut emitter = Emitter::new(own, request, options);
+    let own = &lowered(types, request, None)?;
+    let mut emitter = Emitter::new(own, request, options, false);
     let mut exports = emitter.exports(request)?;
     let mut units = Vec::new();
     for items in split(&own.program, count) {

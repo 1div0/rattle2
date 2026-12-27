@@ -326,7 +326,7 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 
 - **Types**: integers, floats, `bool`, pointers, structs, arrays, vectors, enums with their niches, closures and `dyn`.
 - **Values**: arithmetic, comparisons, casts, `load`, `store`, addresses, atomics, and [`Mutex`](rattle/boundary/src/main.rt) with or without a level.
-- **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. It refuses gathers, masked loads and stores, a lane at an index that varies, swizzles within blocks, and SHA-256.
+- **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Those that differ only in names [are written once](#size).
 - **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. NEON runs natively on ARM64 Linux and macOS. armv7 runs natively on the AArch32-capable `pi` runner, while other hosts compile-check `armv7-gnu` and the 32-bit refusal. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
 - **Futexes**: Rattle's locks sleep by Linux's own on x86-64, ARM64 and 32-bit ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
@@ -4010,7 +4010,7 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`; its web exports are covered by the web package tests. |
 | `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Subscription and datagram scripts agree. Late-group delivery differs, and the other five scripts depend on Rust cache and routing rules. |
 | `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. Varints agree. JS has no matching sans-I/O endpoint oracle. |
-| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The core uses document blocks. Passing a returned object iterator to `next_member` fails, so the adapter copies the remaining members. |
+| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The core takes document blocks. The adapter builds them from JS values and walks results with `next_member` and `next_element`. |
 | `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. Init resolution and track selection have typed inputs. JS also parses catalog JSON, handles extensions and inspects codec initialization data. |
 
 The [paired harness](parity/js/compare.ts) runs the same bundle in Node, Bun and headless Chromium. `just ffi-js` uses the [auth](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), [network](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js) and [application](https://github.com/moq-dev/moq/tree/b4a2b70402c241f63eccb6137e95ab20c5137caa/js) pins. Rattle proves the MIR contracts only. These comparisons and measurements test the web backend, runtime, adapters and engines.
@@ -4021,7 +4021,7 @@ The [paired harness](parity/js/compare.ts) runs the same bundle in Node, Bun and
 - **JSON** compares frame choices, payload values and decoded results on the JS-number half of the generated scripts. It runs 500 snapshot scripts through the first oversized snapshot (139 reach one, after which JS resynchronizes differently), 461 window scripts and 39 stream scripts. The textual parser probes and wider Rust numbers remain in `just json-js`.
 - **MSF** compares 448 init reads and writes, 19 typed refusals and 73 track lists. It projects the init fields from the application catalogs and recorded init cases. The list comparison uses unambiguous names and common containers without codec-specific setup or fractional sizes. `just msf-js` reports full-catalog differences. The web harness separately checks 96 JSON and 140 MSF script hashes against the interpreter.
 
-The following x86-64 Linux run reports the median [minimum–maximum] of seven alternating samples in microseconds per operation or whole script. Only matching inputs are timed. Times include conversion through the binding, including copies, and JS task scheduling for track scripts. The Lite and IETF codec rows skip materializing message values in JS on the Wasm side. JSON includes block conversion and copying member bytes. MSF compares structured init operations with JS catalog decoding or encoding, including serialization.
+The following x86-64 Linux run reports the median [minimum–maximum] of seven alternating samples in microseconds per operation or whole script. Only matching inputs are timed. Times include conversion through the binding, including copies, and JS task scheduling for track scripts. The Lite and IETF codec rows skip materializing message values in JS on the Wasm side. This run predates the JSON iterator fix and includes block conversion and copying member bytes. MSF compares structured init operations with JS catalog decoding or encoding, including serialization.
 
 | Operation or script, µs | WasmGC package, Node / Bun / Chromium | `moq/js`, Node / Bun / Chromium |
 |---|---:|---:|
@@ -4189,7 +4189,7 @@ Node and Bun have no WebCodecs, so a `slice` stands in for making a chunk, and a
 
 ### A program that calls Rust
 
-Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [an operating system](quest/m19/mir2llvm-hosted-runtime.md).
+Rattle's own compiler calls the checker of its proofs, which is Rust, through 136 functions of an `extern "Rust"` block. For an ARM64 Linux build of it by `mir2llvm`, two things were missing. **Nothing here is proven**, and nothing builds that compiler yet: it also needs [the hosted Linux runtime](mir2llvm/tests/hosted/README.md).
 
 **Calls of Rust.** `rattle shims` writes a function of Rust for each one declared, as `rattle_shim_…` with C's calling convention. Our packages of MIR have no such function, so [`rattle/hosted`](rattle/hosted/src/main.rt) writes the whole program with the list of its shims, and [`rattle_ir::pkg::hosted`](rattle-ir/src/pkg/hosted.rs) reads that. It isn't a package: each reader refuses the other's file, and no `mir/` has one. `mir2llvm` then calls the shims directly.
 
@@ -4242,7 +4242,9 @@ In the dev shell, `nix develop .#tv --command cargo run -p mir2llvm-tv -- --repo
 
 **What stays trusted:** [`mirtext`](rattle/mirtext), how `rattle-ir` reads its packages and resolves generics and tables, our reading of Rattle's rules for [layouts](mir2llvm-tv/src/layout.rs) and [MIR](mir2llvm-tv/src/source.rs) and of LLVM's [for its instructions](mir2llvm-tv/src/target.rs), Z3 and Bitwuzla, and the checker itself. It assumes that an `alloca` is apart from all memory that MIR has, that a float's operator gives the same bits on both sides, also for a NaN, and that the runtime allocates, waits and writes as `mir2llvm` declares it. LLVM's own verifier checks types.
 
-**What is still only tested** is everything after that text: `opt`, `llc`, the [runtime](mir2llvm/src/runtime.c), [what C calls](#a-library-that-c-calls) by [`crossing.rs`](mir2llvm/src/crossing.rs), other targets than x86-64 Linux, and the options `--debug`, `--checked` and `--asan`.
+The validation above covers x86-64 Linux. A [separate test](mir2llvm-tv/tests/bits.rs) checks the SHA-256, carryless product, bit deposit, bit extract and funnel shift functions of [`bits.mir`](mir2llvm/tests/bits.mir) on x86-64 Linux and ARM64 Linux. It checks scalar x86-64 IR and IR with explicit target features for each architecture.
+
+**What is still only tested** includes all other targets, the options `--debug`, `--checked` and `--asan`, and everything after that text, including `opt`, `llc`, the [runtime](mir2llvm/src/runtime.c) and [what C calls](#a-library-that-c-calls) by [`crossing.rs`](mir2llvm/src/crossing.rs).
 
 ### How fast it builds
 

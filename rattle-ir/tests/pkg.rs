@@ -245,3 +245,22 @@ fn conversions_are_there() {
     };
     assert!(of("From") && of("TryFrom"));
 }
+
+#[test]
+fn sha_vectors_keep_both_operands_and_lane_counts_in_text() {
+    let package = json!({"schema_version": SCHEMA_VERSION, "program": [{"function": {
+        "name": "compress", "parameters": ["t0", "t1"], "variables": ["t2"], "result": "t1",
+        "entry": null, "hint": [],
+        "generics": {"parameters": 0, "terms": [
+            {"fixed_simd": ["u32", 16]}, {"fixed_simd": ["u32", 8]}, {"fixed_simd": ["u32", 4]}
+        ]},
+        "body": [{"vector": [2, {"sha256_schedule": 0}]},
+                 {"vector": [1, {"sha256_rounds": [1, 2]}]}, {"return": 1}]
+    }}]})
+    .to_string();
+    let program = pkg::program(package.as_bytes()).expect("MIR");
+    let text = pkg::text(package.as_bytes(), &[]).expect("text");
+    let parsed = parse::parse(&text).expect("parsed");
+    assert!(program.functions["compress"].body.is_ok(), "{text}");
+    assert_eq!(parsed.functions, program.functions);
+}

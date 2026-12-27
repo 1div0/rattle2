@@ -31,6 +31,7 @@ mod debug;
 mod emit;
 mod entering;
 mod form;
+pub mod hosted;
 mod intrinsic;
 pub mod library;
 mod once;
@@ -179,8 +180,8 @@ pub fn translate(
     request: &Request,
     options: &Options,
 ) -> Result<Module, String> {
-    check(request, options)?;
-    emit::emit(Types::new(program), request, options)
+    let options = check(request, options)?;
+    emit::emit(Types::new(program), request, &options, None)
 }
 
 /// The same as this many modules, which [`units::objects`] compiles at once. All of them have to be linked together, and with nothing
@@ -193,11 +194,11 @@ pub fn translate_units(
     options: &Options,
     count: NonZeroUsize,
 ) -> Result<Vec<Module>, String> {
-    check(request, options)?;
-    units::emit(Types::new(program), request, options, count)
+    let options = check(request, options)?;
+    units::emit(Types::new(program), request, &options, count)
 }
 
-fn check(request: &Request, options: &Options) -> Result<(), String> {
+fn check(request: &Request, options: &Options) -> Result<Options, String> {
     options.check()?;
     let mut symbols = BTreeSet::new();
     for path in request.exports {
@@ -208,5 +209,8 @@ fn check(request: &Request, options: &Options) -> Result<(), String> {
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    Ok(())
+    Ok(Options {
+        features: options.llvm_features(),
+        ..options.clone()
+    })
 }

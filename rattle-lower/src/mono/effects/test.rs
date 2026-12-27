@@ -267,6 +267,18 @@ fn the_heap() {
 }
 
 #[test]
+fn hosted_runtime_calls() {
+    for call in [
+        "map_pages(4096:usize)",
+        "remap_pages(_1, 4096:usize, 8192:usize)",
+        "unmap_pages(_1, 4096:usize)",
+        "spawn(_1, _1, 0:u64)",
+    ] {
+        assert_eq!(effects(&format!("_2 = intrinsic {call}"), ""), FOREIGN);
+    }
+}
+
+#[test]
 fn a_vector() {
     let vector = "fn c::f(_0: u32) -> u32 { term t0 = simd [u32; 4] let _1: t0 return _0 }";
     assert_eq!(effects_at("c::f", vector), EffectFlags::USES_SIMD);

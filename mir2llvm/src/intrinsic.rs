@@ -111,6 +111,27 @@ impl Body<'_, '_> {
                 let result = self.code.widening(*it, a, b, more)?;
                 return self.pair(&named, result);
             }
+            (Intrinsic::WideningCarrylessMul, [a, b], [it, ..])
+                if is_integer(it) && it.lanes.is_none() && found[0] == found[1] =>
+            {
+                let &[pair] = named.as_slice() else {
+                    return Err(wrong());
+                };
+                if !self.emitter.is_struct(pair)? {
+                    return Err(wrong());
+                }
+                let parts = self.emitter.parts(pair, 0)?;
+                let (low, _) = parts.get(0).ok_or_else(wrong)?;
+                let types = self.emitter.types;
+                if !types.get(low).is_unsigned_of(types.get(found[0]))
+                    || parts.get(1).map(|it| it.0) != Some(found[0])
+                    || parts.len() != 2
+                {
+                    return Err(wrong());
+                }
+                let result = self.code.carryless(*it, a, b, true);
+                return self.pair(&named, result);
+            }
             (
                 Intrinsic::FunnelShl | Intrinsic::FunnelShr,
                 [high, low, amount],
@@ -121,7 +142,7 @@ impl Body<'_, '_> {
                 (value, found[0])
             }
             // Only a hint.
-            (Intrinsic::Prefetch, [_], _) => return nothing,
+            (Intrinsic::Prefetch, [_], [POINTER]) => return nothing,
             (Intrinsic::SpinLoop, [], _) => {
                 let hint = match self.code.options.target.is_arm() {
                     true => "llvm.aarch64.isb(i32 15)",
@@ -212,6 +233,30 @@ impl Body<'_, '_> {
                 ));
                 return nothing;
             }
+            (Intrinsic::MapPages, [size], [U64]) if self.emitter.is_hosted => (
+                self.code.value(format_args!("call ptr @mir2llvm_map_pages(i64 {size})")),
+                pointer,
+            ),
+            (Intrinsic::UnmapPages, [start, size], [POINTER, U64]) if self.emitter.is_hosted => {
+                self.code.line(format_args!("call void @mir2llvm_unmap_pages(ptr {start}, i64 {size})"));
+                return nothing;
+            }
+            (Intrinsic::RemapPages, [start, size, new_size], [POINTER, U64, U64]) if self.emitter.is_hosted => (
+                self.code.value(format_args!("call ptr @mir2llvm_remap_pages(ptr {start}, i64 {size}, i64 {new_size})")),
+                pointer,
+            ),
+            (Intrinsic::Spawn, [entry, argument, stack_size], [POINTER, POINTER, U64]) if self.emitter.is_hosted => (
+                self.code.value(format_args!("call zeroext i1 @mir2llvm_spawn(ptr {entry}, ptr {argument}, i64 {stack_size})")),
+                self.emitter.types.known.bool,
+            ),
+            (Intrinsic::SystemCall(name), registers, scalars)
+                if self.emitter.is_hosted => {
+                (self.hosted_system_call(name, registers, scalars)?, isize)
+            }
+            (Intrinsic::Spawn, ..) => return Err("no translation for `intrinsic spawn`".into()),
+            (Intrinsic::MapPages, ..) => return Err("no translation for `intrinsic map_pages`".into()),
+            (Intrinsic::RemapPages, ..) => return Err("no translation for `intrinsic remap_pages`".into()),
+            (Intrinsic::UnmapPages, ..) => return Err("no translation for `intrinsic unmap_pages`".into()),
             (Intrinsic::SystemCall(name), [file, bytes, size], [own, POINTER, U64])
                 if name == "write" && is_integer(own) =>
             {

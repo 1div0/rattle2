@@ -170,7 +170,12 @@ struct Written {
 }
 
 /// The module's bytes.
-pub fn write(emitter: Emitter, exports: &[Export], has_names: bool) -> Result<Vec<u8>> {
+pub fn write(
+    emitter: Emitter,
+    exports: &[Export],
+    has_names: bool,
+    contract: Option<u64>,
+) -> Result<Vec<u8>> {
     let is_hybrid = emitter.is_hybrid;
     let (functions, globals, data) = (emitter.functions, emitter.globals, emitter.data);
     let types: Result<Vec<Defined>> = emitter
@@ -372,6 +377,17 @@ pub fn write(emitter: Emitter, exports: &[Export], has_names: bool) -> Result<Ve
         constants.global(ty, &ConstExpr::i32_const(heap as i32));
         exported.export("memory", ExportKind::Memory, 0);
         exported.export("heap", ExportKind::Global, globals.len() as u32);
+        if let Some(contract) = contract {
+            constants.global(
+                GlobalType {
+                    val_type: ValType::I64,
+                    mutable: false,
+                    shared: false,
+                },
+                &ConstExpr::i64_const(contract as i64),
+            );
+            exported.export("contract", ExportKind::Global, globals.len() as u32 + 1);
+        }
     }
     if !constants.is_empty() {
         module.section(&constants);

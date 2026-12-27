@@ -701,6 +701,12 @@ impl Parser {
                 self.expect(",")?;
                 Vector::Swizzle(table, self.operand()?)
             }
+            "sha256_rounds" => {
+                let state = self.operand()?;
+                self.expect(",")?;
+                Vector::Sha256Rounds(state, self.operand()?)
+            }
+            "sha256_schedule" => Vector::Sha256Schedule(self.operand()?),
             "other" => {
                 let construct = self.next()?;
                 return self.refuse(&format!("vector {construct}"));

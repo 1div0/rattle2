@@ -9,6 +9,7 @@ rattle2 is a public set of experiments that compile [Rattle](https://github.com/
 - Upstream `anthropics/rattle` is frozen (`3237c149`) and takes no contributions; maintain our fork in [`kixel-ai/rattle`](https://github.com/kixel-ai/rattle) (tracked in [`quest/m19/`](quest/m19/README.md)) and file missing compiler/stdlib features (e.g. SHA-NI, fallible collections, `std::process`) as issues there rather than upstream wishlist issues.
 - Cater towards LLMs, not humans.
 - Make costly operations explicit, such as a copy or a conversion in a binding, so that callers can avoid them.
+- Change APIs freely. None is public yet, so pick the better shape over compatibility, with no shims, and update every caller in the same PR. Downstream repositories pin a commit, so when a change breaks one, such as a `snek.toml` key or a bundle format, file an issue there.
 - Lean on Rattle's own primitives (ghost state, linear types, separation-logic borrows, `#[total]`, leveled locks) instead of porting Rust workarounds, and factor recurring proof patterns into reusable helpers.
 
 # Rattle & AnTT highlights

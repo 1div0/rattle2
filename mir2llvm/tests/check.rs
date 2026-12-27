@@ -7,6 +7,9 @@
 #[allow(dead_code, reason = "`emit.rs` uses the rest")]
 mod kit;
 
+#[path = "hosted/check.rs"]
+mod hosted;
+
 use kit::platforms::{self, Programs};
 use kit::replay::{self, SUBJECTS, Subject};
 use kit::tools::Runtimes;
@@ -89,8 +92,12 @@ fn check() -> Result<()> {
     if let Some(("platforms", wanted)) = words.split_first().map(|it| (it.0.as_str(), it.1)) {
         return run_platforms(root, wanted);
     }
+    if words == ["bits"] {
+        return bits(&root.join(".tmp/mir2llvm/bits")).map(|_| ());
+    }
     let parts = [
         "gate",
+        "hosted",
         "c",
         "lines",
         "shims",
@@ -110,7 +117,10 @@ fn check() -> Result<()> {
     let names = SUBJECTS.each_ref().map(|it| it.name);
     let mut picked: Vec<&'static Subject> =
         SUBJECTS.iter().filter(|it| has(&names, it.name)).collect();
-    if ["c", "lines", "shims"].iter().any(|it| words == [*it]) {
+    if ["c", "lines", "shims", "hosted"]
+        .iter()
+        .any(|it| words == [*it])
+    {
         // It has none of them.
         picked.clear();
     }
@@ -125,6 +135,12 @@ fn check() -> Result<()> {
     }
     if ["lines", "c", "gate"].iter().any(|it| has(&parts, it)) {
         jobs.extend(traces(root));
+    }
+    if cfg!(target_os = "linux") && (has(&parts, "gate") || has(&parts, "hosted")) {
+        jobs.push(Job {
+            name: "hosted".into(),
+            run: Box::new(hosted::check),
+        });
     }
     if has(&parts, "shims") || has(&parts, "gate") {
         jobs.extend(rust_jobs(&rust, &runtimes));
@@ -387,6 +403,10 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
             small(&folder.join("debug"), true, runtimes).map(|_| String::new())
         }),
     }];
+    jobs.push(Job {
+        name: "bits".into(),
+        run: Box::new(bits),
+    });
     for variant in [
         tested(),
         Variant::new("all", 2, Facts::ALL),
@@ -1193,4 +1213,100 @@ fn shuffles(folder: &Path) -> Result<String> {
         tools::object(&module, 3, &options)?;
     }
     Ok(" (only compiled)".into())
+}
+
+/// Compile both instruction sets on every host, and run the objects this CPU supports.
+fn bits(folder: &Path) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let exports = [
+        "rounds",
+        "schedule",
+        "deposit",
+        "extract_bits",
+        "product",
+        "wide",
+        "left",
+        "right",
+    ]
+    .map(String::from);
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    let host = tools::host();
+    #[cfg(target_arch = "aarch64")]
+    let accelerated = std::arch::is_aarch64_feature_detected!("sha2")
+        && std::arch::is_aarch64_feature_detected!("aes")
+        && std::arch::is_aarch64_feature_detected!("pmull");
+    #[cfg(target_arch = "x86_64")]
+    let accelerated = std::is_x86_feature_detected!("sha")
+        && std::is_x86_feature_detected!("pclmulqdq")
+        && std::is_x86_feature_detected!("bmi2");
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let accelerated = false;
+    let main = folder.join("bits.rs");
+    let driver = include_str!("kit/bits_main.in");
+    std::fs::write(
+        &main,
+        format!(
+            "
+        mod mir {{
+            unsafe extern \"C\" {{
+                pub fn rounds(state:*mut u8, sums:*mut u8);
+                pub fn schedule(block:*mut u8, words:*mut u8);
+                pub fn deposit(x:u32,y:u32)->u32;
+                pub fn extract_bits(x:u32,y:u32)->u32;
+                pub fn product(x:u32,y:u32)->u32;
+                pub fn wide(x:u64,y:u64,high:*mut u8)->u64;
+                pub fn left(x:u32,y:u32,n:u8)->u32;
+                pub fn right(x:u32,y:u32,n:u8)->u32;
+            }}
+        }}
+        fn main() {{ unsafe {{ {driver} }} }}
+    "
+        ),
+    )
+    .map_err(|it| it.to_string())?;
+    let arm = if host.is_arm() {
+        host
+    } else {
+        Target::LinuxArm64
+    };
+    let x86 = if host.is_arm() {
+        Target::LinuxX64
+    } else {
+        host
+    };
+    for (name, target, features) in [
+        ("scalar", host, ""),
+        ("arm", arm, "+sha2,+aes"),
+        ("x86", x86, "+sha,+pclmulqdq,+bmi2"),
+    ] {
+        let options = Options {
+            target,
+            features: features.into(),
+            facts: Facts::ALL,
+            ..Options::default()
+        };
+        let text = kit::translate(include_str!("bits.mir"), &request, &options)?;
+        let module = folder.join(format!("{name}.ll"));
+        std::fs::write(&module, text).map_err(|it| it.to_string())?;
+        let object = tools::object(&module, 3, &options)?;
+        if target == host && (features.is_empty() || accelerated) {
+            let program = folder.join(name);
+            tools::run(
+                Command::new("rustc")
+                    .arg(&main)
+                    .arg("--edition=2024")
+                    .arg(format!("-Clink-arg={}", object.display()))
+                    .arg("-o")
+                    .arg(&program),
+            )?;
+            tools::run(&mut Command::new(program))?;
+        }
+    }
+    Ok(format!(
+        " (native {}, accelerated {accelerated})",
+        host.name()
+    ))
 }
