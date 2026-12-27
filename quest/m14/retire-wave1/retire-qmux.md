@@ -24,7 +24,7 @@ Steps once [moq-dev/moq#14294](https://github.com/moq-dev/moq/issues/14294) land
 
 ## Related
 
-- [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/quest/m14/wasmgc-zero-copy-diagnostics.md) - removes the host→GC copy on `qmux::edge::Endpoint::handle_record` ahead of `js/qmux` cutover
+- [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/docs/mir2wasmgc.md#host-copies) - removes the host→GC copy on `qmux::edge::Endpoint::handle_record` ahead of `js/qmux` cutover
 
 ## Hosts
 

@@ -3,17 +3,26 @@
 //! All of it becomes one module, in which only the names on a list stay public. So a shared library exports those alone, and nothing
 //! else of a static one can clash with a program's own. LLVM then drops what nothing uses.
 
-use crate::system::{Part, linker, stand_ins};
+use crate::python::Entry;
+use crate::system::{Part, import_library, linker, stand_ins};
 use crate::tools::{self, run_within, save};
 use crate::{Binding, Module, Options, RUNTIME, Request, Target, WINDOWS, translate};
 use rattle_ir::proof;
 use rattle_lower::lines::{LINES, Lines};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 type Result<T> = std::result::Result<T, String>;
+
+/// What a library for Windows may take of a DLL that isn't the system's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dll {
+    pub functions: BTreeSet<String>,
+    /// Its variables, which the module has to declare as `dllimport`.
+    pub data: BTreeSet<String>,
+}
 
 /// What to make a library of.
 #[derive(Clone, Debug)]
@@ -27,10 +36,12 @@ pub struct Library<'t> {
     /// The names of all that it exports.
     pub exports: BTreeSet<String>,
     /// The names in C that it calls and only the process has which loads it. Any other that nothing has is refused, and on Windows
-    /// each of these too, as a library there says which file has a name.
+    /// each of these too, as a library there says which file has a name: `dlls` has those.
     pub host: BTreeSet<String>,
     /// More of these, of which it may take only some, as an extension of CPython's does of what its tables and its crates know.
     pub may_take: BTreeSet<String>,
+    /// The same on Windows, by the name of the DLL that has them.
+    pub dlls: BTreeMap<String, Dll>,
     /// Where the paths in debug information start. Those of the sources have to be below it.
     pub root: &'t Path,
     /// How far LLVM optimizes the modules, from 0 to 3.
@@ -72,6 +83,21 @@ pub struct Built {
 }
 
 impl Library<'_> {
+    /// Has it be the extension of CPython's whose tables [`Extension::add`](crate::python::Extension::add) wrote to one of its modules.
+    pub fn extend(&mut self, entry: Entry) {
+        self.exports.insert(entry.export);
+        match entry.dll {
+            Some(it) => {
+                let dll = self.dlls.entry(it.into()).or_default();
+                dll.functions.extend(entry.functions);
+                dll.data.extend(entry.data);
+            }
+            None => self
+                .may_take
+                .extend(entry.functions.into_iter().chain(entry.data)),
+        }
+    }
+
     /// Writes the libraries for the options' target to this folder, and all that comes before them to a folder in it. This needs
     /// nothing of that target's, and only sanitized ones have to be for this host.
     pub fn build(&self, options: &Options, folder: &Path) -> Result<Built> {
@@ -242,6 +268,17 @@ impl Library<'_> {
         for it in stand_ins(target, &system(options), &work, self.limit)? {
             linker.arg(it.strip_prefix(folder).unwrap_or(&it));
         }
+        if !self.dlls.is_empty() {
+            // Apart from the system's, of which one may have the same name.
+            let own = work.join("dlls");
+            std::fs::create_dir_all(&own).map_err(|it| format!("{}: {it}", own.display()))?;
+            for (file, dll) in &self.dlls {
+                let mut names: Vec<String> = dll.functions.iter().cloned().collect();
+                names.extend(dll.data.iter().map(|it| format!("{it} DATA")));
+                let it = import_library(target, file, &names.join("\n"), &own, self.limit)?;
+                linker.arg(it.strip_prefix(folder).unwrap_or(&it));
+            }
+        }
         // Elsewhere the program that loads the library has it, which may be another compiler's. Two of them can't be in one process.
         if options.is_sanitized && target.is_apple() {
             // What loads the library may lack the path to it.
@@ -317,12 +354,25 @@ impl Library<'_> {
                 "a library for Windows has to say which file has {it}, and not only that its process does"
             ));
         }
+        if let (false, Some(it)) = (target.is_windows(), self.dlls.keys().next()) {
+            return Err(format!(
+                "only a library for Windows takes names from a file such as {it}"
+            ));
+        }
+        // LLVM reads the address of a variable of another DLL's there, and the linker makes a function of ours that calls its own.
+        let is_in_dll = |it: &str| {
+            let variable = it.strip_prefix("__imp_");
+            self.dlls.values().any(|dll| {
+                dll.functions.contains(it) || variable.is_some_and(|it| dll.data.contains(it))
+            })
+        };
         let system = system(options);
         let system: BTreeSet<&str> = system.iter().flat_map(|it| it.1).copied().collect();
         let is_there = |it: &&String| {
             system.contains(it.as_str())
                 || self.host.contains(*it)
                 || self.may_take.contains(*it)
+                || is_in_dll(it)
                 || (options.is_sanitized
                     && (it.starts_with("__asan_") || LINKER_NAMES.contains(&it.as_str())))
                 || (target.is_windows() && WINDOWS_NAMES.contains(&it.as_str()))

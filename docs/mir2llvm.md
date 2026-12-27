@@ -262,7 +262,7 @@ On iOS 27.2.1 the iPhone passed all 24 programs. The runner checked for 16 KiB p
 - **The Apple targets start at macOS 12.3 and iOS 16**. Before macOS 14.4 and iOS 17.4, [the runtime](../mir2llvm/src/runtime.c) waits on a dispatch semaphore per sleeper. The runtime tests exercise both paths on a recent Mac.
 - **Android on Linux** has Android's own loader and C library, from AOSP, but Linux's kernel. The emulator has all of Android on ARM64.
 - **A crate with a thread-local** gets a library for Linux and Apple only. On Windows and Android it is refused by the name that LLVM calls.
-- **A library for Windows can't take a name from its process**, as `host` says it for CPython. A DLL has to name the file that has it.
+- **A library for Windows can't take a name from its process**, as `host` says it elsewhere. A DLL has to name the file that has it, which `mir2llvm` knows for CPython's: [`python3.dll` or `python3t.dll`](snek-ffi.md#python). An addon for Node is still refused.
 
 ## Lines for a debugger
 

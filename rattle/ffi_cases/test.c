@@ -522,6 +522,30 @@ static void *reuses(void *data) {
 	return NULL;
 }
 #define THREADS 4
+// The first handles of the process, so these threads start the pool of nodes at once.
+static atomic_int ready;
+static void *makes_one(void *data) {
+	(void)data;
+	Journal *journal = journal_of("\3");
+	ready++;
+	while (ready < THREADS) sched_yield();
+	SAYS(journal_free(journal), OK);
+	return NULL;
+}
+static void starts(void) {
+	pthread_t all[THREADS];
+	for (int n = 0; n < THREADS; n++) CHECK(pthread_create(&all[n], NULL, makes_one, NULL) == 0);
+	for (int n = 0; n < THREADS; n++) CHECK(pthread_join(all[n], NULL) == 0);
+	// All of their nodes are for others now.
+	Journal *again[THREADS];
+	for (int n = 0; n < THREADS; n++) again[n] = journal_of("\1\2");
+	for (int n = 0; n < THREADS; n++) {
+		BytesRef lent;
+		SAYS(journal_as_ref(again[n], &lent), OK);
+		CHECK(lent_sum(&lent) == 3);
+		SAYS(journal_free(again[n]), OK);
+	}
+}
 static void threads(void) {
 	pthread_t all[THREADS];
 	shared = journal_of("\7");
@@ -631,6 +655,7 @@ int main(void) {
 	Rooms need;
 	rooms(&need);
 	CHECK(need.bytes_ref <= sizeof(BytesRef) && need.bytes_mut <= sizeof(BytesMut) && need.hold <= sizeof(Hold));
+	at = "starts", starts();
 	// Each answer is the expected one, as nobody else uses these values. The proof says that it is so then, and not that it is so now.
 	at = "walks";
 	CHECK(walks() == 0);
