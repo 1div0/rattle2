@@ -74,7 +74,22 @@ fn crate_in(folder: &str) -> Crate {
 /// This crate after those that it uses.
 pub fn chain(manifest: &Manifest, crates: &BTreeMap<String, Crate>, folder: &str) -> Vec<Crate> {
     let chain = manifest.chain(folder).expect("its chain");
-    chain.iter().map(|it| crates[it].clone()).collect()
+    chain
+        .into_iter()
+        .map(|it| {
+            // This simulation reads only the checkout. Keep the pin in the plan as
+            // a library. test_runner.sh compares the two runners on the real files.
+            if manifest.outside(&it).is_some() {
+                let library = crate::simulate::library(manifest::name_of(&it));
+                Crate {
+                    folder: it,
+                    ..library
+                }
+            } else {
+                crates[&it].clone()
+            }
+        })
+        .collect()
 }
 
 /// The `snek.toml` of the checkout.
@@ -108,8 +123,8 @@ pub fn fill(manifest: &Manifest, crates: &mut [Crate]) {
     let mut before = Vec::new();
     let last = crates.len().saturating_sub(1);
     for (index, one) in crates.iter_mut().enumerate() {
-        let folder = one.folder.strip_prefix("rattle/");
-        let folder = folder.filter(|it| index != last && manifest.has(it));
+        let folder = one.folder.strip_prefix("rattle/").unwrap_or(&one.folder);
+        let folder = (index != last).then_some(folder);
         one.below = folder
             .and_then(|it| manifest.library_below(it))
             .map(|chain| {

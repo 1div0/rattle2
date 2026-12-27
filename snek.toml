@@ -77,3 +77,9 @@ url = "https://github.com/OxideAV/oxideav-aac"
 [upstream.oxideav.pins]
 # What the spikes of AAC's kernels are compared with, and run inside.
 aac = "18f9487887472a32294334b8bd391d8666bf6c57"
+
+# Native-Rattle exhaustive safety and fair-liveness model checking.
+[external.klaw]
+git = "https://github.com/kixel-ai/klaw"
+rev = "c426da04064d32f3ae99ec5b961a7c1635bfc2ab"
+path = "rattle/klaw"

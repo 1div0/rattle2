@@ -1,7 +1,7 @@
 //! The relay that replaces another one.
 
 /// What a listening socket serves, by which the new relay finds it again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
     /// The QUIC port's sockets, one for each worker and generation, and perhaps its lock.
     Quic,
@@ -15,7 +15,7 @@ pub enum Role {
 }
 
 /// Where a socket is bound, or shall be.
-#[derive(Debug, Clone, Drop, PartialEq, Eq)]
+#[derive(Debug, Clone, Drop, PartialEq, Eq, Hash)]
 pub enum Place {
     Address { is_v6: bool, ip: u128, port: u16 },
     Path(Vec<u8>),
@@ -42,7 +42,7 @@ impl Place {
 }
 
 /// One listener of the old relay, and how many sockets it has.
-#[derive(Debug, Clone, Drop, PartialEq, Eq)]
+#[derive(Debug, Clone, Drop, PartialEq, Eq, Hash)]
 pub struct Entry {
     pub role: Role,
     pub place: Place,
@@ -50,14 +50,14 @@ pub struct Entry {
 }
 
 /// A listener with its sockets.
-#[derive(Clone, Drop)]
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
 pub struct Held<S> {
     pub entry: Entry,
     pub sockets: Vec<S>,
 }
 
 /// Sockets on their way from the old relay.
-#[derive(Clone, Drop)]
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
 pub struct Arriving<S> {
     entries: Vec<Entry>,
     /// Whether one more follows, to run a link between the two relays over. It may not come.
@@ -66,7 +66,7 @@ pub struct Arriving<S> {
 }
 
 /// What a new relay got. It can confirm that it took over only once it has one, so never before all sockets are there.
-#[derive(Clone, Drop)]
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
 pub struct Taker<S> {
     held: Vec<Held<S>>,
     link: Option<S>,
