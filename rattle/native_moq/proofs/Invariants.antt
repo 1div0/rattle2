@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.native_moq.crate.given use host-impl-Host-next-given
+from Rattle.native_moq.contracts use peer-Peer-invariant-as-written
+
+abbrev pub host-impl-Host-next {𝓁} : host-impl-Host-next-given {𝓁, _}
+-- The connection stays in its slot.
+host-impl-Host-next = record { turn = λ now. peer-Peer-invariant-as-written now.peer.old; }

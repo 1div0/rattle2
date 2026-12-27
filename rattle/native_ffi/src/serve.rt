@@ -1,0 +1,224 @@
+//! Serves MoQ over UDP, for clients that others wrote. `parity/native_moq` has moq's own.
+//!
+//! It takes the peer's broadcast `in` and publishes it again as `out`, and says on its standard output what became of each connection.
+
+use crate::echo::{Echo, session, speaking};
+use crate::moq::host;
+use kuic_conn::Sent;
+use kuic_connection::types::{Address, Arrived, Ip};
+use kuic_life::Lost;
+use kuic_varint::varint::VarInt;
+use native_crypto::Identity;
+use native_moq::host::{Did, Heard, Host, Joined};
+use native_udp::{Entry, Socket};
+use std::collections::BTreeMap;
+use std::fmt::Write as Format;
+use std::io::{self, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::os::linux;
+use std::time::Duration;
+
+/// How many datagrams come in one call, and the longest.
+const BATCH: usize = 32;
+const ROOM: usize = 2048;
+/// The most clients at once.
+const MOST: usize = 64;
+/// How long nothing at all may happen, in nanoseconds.
+const PATIENCE: u64 = 20_000_000_000;
+
+const REALTIME: u32 = 0;
+const MONOTONIC: u32 = 1;
+
+#[total]
+fn nanos(time: [u8; 16]) -> u64 {
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = time;
+    let seconds = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
+    seconds.saturating_mul(1_000_000_000).saturating_add(u64::from_le_bytes([i, j, k, l, m, n, o, p]))
+}
+
+/// Nanoseconds that only grow.
+#[unconfined]
+fn clock() -> u64 {
+    let mut time = [0; 16];
+    linux::clock_gettime(MONOTONIC, &mut time);
+    nanos(time)
+}
+
+/// Nanoseconds since 1970.
+#[unconfined]
+fn wall() -> u64 {
+    let mut time = [0; 16];
+    linux::clock_gettime(REALTIME, &mut time);
+    nanos(time)
+}
+
+/// Unlike `println!`, this doesn't panic if nobody hears it.
+#[unconfined]
+fn say(line: &str) {
+    let mut out = io::stdout();
+    writeln!(out, "{}", line).ok();
+    out.flush().ok();
+}
+
+#[unconfined]
+fn send(socket: &Socket, to: SocketAddr, bytes: &[u8]) {
+    let Ok(len) = u32::try_from(bytes.len()) else { return };
+    let address = match to.ip() {
+        IpAddr::V4(ip) => ip.to_ipv6_mapped().octets(),
+        IpAddr::V6(ip) => ip.octets(),
+    };
+    // If the kernel has no room for it, it is lost like any other.
+    let _ = socket.send(&[Entry { address, start: 0, len, segment: 0, port: to.port(), ecn: 0 }], bytes);
+}
+
+/// Whose datagram this is. The socket is one of IPv4.
+#[total]
+fn from(entry: &Entry) -> Address {
+    let [.., a, b, c, d] = entry.address;
+    Address { ip: Ip::V4([a, b, c, d]), port: entry.port, scope: 0 }
+}
+
+#[total]
+fn place(of: Address) -> SocketAddr {
+    SocketAddr::new(kuic_connection::edge::remote_ip(of), of.port)
+}
+
+/// Why a connection is over, by the name of it.
+#[total]
+fn why(host: &Host, id: u64) -> String {
+    let Some(conn) = host.conn(id) else { return "provider".to_owned() };
+    let mut text = String::new();
+    let (what, code, reason) = match conn.lost() {
+        Some(Lost::Closed { code, reason }) => ("closed", code.into_inner(), String::from_utf8_lossy(reason).into_owned()),
+        Some(Lost::ApplicationClosed { code, reason }) => ("client", code.into_inner(), String::from_utf8_lossy(reason).into_owned()),
+        Some(Lost::Fault(error)) => ("fault", VarInt::from(error.code).into_inner(), error.reason.clone()),
+        Some(Lost::ConnectionClosed { code, frame: _, reason }) => ("broken", VarInt::from(*code).into_inner(), String::from_utf8_lossy(reason).into_owned()),
+        _ => ("lost", 0, String::new()),
+    };
+    let _ = write!(text, "{} {} {}", what, code, reason);
+    text
+}
+
+struct Serving {
+    host: Host,
+    apps: BTreeMap<u64, Echo>,
+    out: Vec<u8>,
+    gone: u32,
+}
+
+impl Serving {
+    #[unconfined]
+    fn send(&mut self, socket: &Socket, sent: Sent) {
+        send(socket, sent.transmit.remote, &self.out);
+    }
+
+    /// Does all that is to do now.
+    #[unconfined]
+    fn drive(&mut self, socket: &Socket) {
+        'steps: for _ in 0..1_000_000u32 {
+            match self.host.next(&mut self.out) {
+                Did::Send(sent) => self.send(socket, sent),
+                Did::Tell(id, event) => {
+                    if let (Some(session), Some(echo)) = (self.host.session(id), self.apps.get_mut(&id)) {
+                        echo.hear(session, event);
+                    }
+                }
+                Did::Over(id, _) => say(&why(&self.host, id)),
+                Did::Gone(id) => {
+                    self.apps.remove(&id);
+                    self.gone = self.gone.saturating_add(1);
+                }
+                Did::Busy => {}
+                Did::Idle => break,
+            }
+        }
+    }
+
+    #[unconfined]
+    fn hear(&mut self, socket: &Socket, packet: &mut [u8], arrived: Arrived) {
+        let wall = wall();
+        match self.host.hear(packet, arrived, wall, &mut self.out) {
+            Heard::Nothing | Heard::Peer(_) => {}
+            Heard::Answer => send(socket, place(arrived.remote), &self.out),
+            Heard::Asked(id) => {
+                let mut session = session(false);
+                let echo = Echo::new(&mut session);
+                match (echo, self.host.accept(id, session, wall, &mut self.out)) {
+                    (Some(echo), Joined::Peer) => {
+                        self.apps.insert(id, echo);
+                    }
+                    (_, Joined::Refused(_)) => {
+                        say("refused");
+                        send(socket, place(arrived.remote), &self.out);
+                        self.gone = self.gone.saturating_add(1);
+                    }
+                    (None, Joined::Peer) => self.host.close(id, 0),
+                }
+            }
+        }
+    }
+
+    /// Lets each application go on. False if none has anything to do.
+    #[total]
+    fn pass(&mut self) {
+        'apps: for (id, echo) in self.apps.iter_mut() {
+            if let Some(session) = self.host.session(*id) {
+                echo.pass(session);
+            }
+        }
+    }
+}
+
+#[unconfined]
+fn serve(it: &mut Serving, socket: &Socket, count: u32) -> bool {
+    let mut bytes = Vec::new();
+    bytes.resize_with_copies(BATCH * ROOM, 0);
+    let mut last = clock();
+    'turns: loop {
+        let now = clock();
+        it.host.advance(now);
+        it.drive(socket);
+        it.pass();
+        it.drive(socket);
+        if it.gone >= count {
+            return true;
+        }
+        if now.saturating_sub(last) > PATIENCE {
+            return false;
+        }
+        let due = it.host.due().unwrap_or(u64::MAX).min(now.saturating_add(1_000_000_000));
+        if !socket.wait_for(Duration::from_nanos(due.saturating_sub(clock()))) {
+            continue;
+        }
+        let mut entries = Vec::new();
+        'room: for at in 0..BATCH as u32 {
+            entries.push(Entry { address: [0; 16], start: at * ROOM as u32, len: ROOM as u32, segment: 0, port: 0, ecn: 0 });
+        }
+        let Ok(count) = socket.receive(&mut entries, &mut bytes) else { continue };
+        last = clock();
+        'entries: for at in 0..count {
+            let Some(entry) = entries.get(at) else { break };
+            let start = entry.start as usize;
+            let arrived = Arrived { remote: from(entry), path: 0, local: None, mark: None, stamp: None, at: last };
+            let Some(packet) = bytes.get_mut(start..start.saturating_add(entry.len as usize)) else { break };
+            it.hear(socket, packet, arrived);
+        }
+    }
+}
+
+/// 0 once so many clients are gone.
+#[unconfined]
+pub fn run(identity: &Identity, protocols: &str, count: u32) -> u8 {
+    let Ok(socket) = Socket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), false) else { return 1 };
+    let Ok(address) = socket.local_addr() else { return 1 };
+    let Some(mut host) = host(speaking(identity, protocols), 3, true, MOST) else { return 1 };
+    host.advance(clock());
+    let mut line = String::new();
+    let _ = write!(line, "port {}", address.port());
+    say(&line);
+    let mut it = Serving { host, apps: BTreeMap::new(), out: Vec::new(), gone: 0 };
+    let is_done = serve(&mut it, &socket, count);
+    let Serving { host, .. } = it;
+    host.end();
+    if is_done { 0 } else { 2 }
+}

@@ -21,13 +21,21 @@ It publishes nothing.
 
 - React Native and `abi3t` left rust2's packager before we port it; take them from [`54aca9e5`](https://github.com/kixel-ai/rust2/tree/54aca9e513c75d4eb2a312d1981ba06377789cd5/ffi) and [`61a6a765`](https://github.com/kixel-ai/rust2/tree/61a6a76556fd6aade73d12089f0676c82df87048/ffi). [`build.sh`](/snek-ffi/python/build.sh) builds both of Python's. Dart and C# are omitted.
 - **What is packed:** a crate, or [a library of several](/docs/snek-ffi.md#a-library-of-several-crates) such as [`ffi`](/ffi).
-- **From MIR:** a package is built from the crate's MIR, so its consumer and its builder need no Rattle. The package names the hash of that MIR and the commit of Rattle that proved it. It says that the proof covers the MIR, and not the binary.
-- **The lock:** a package whose `api.json` breaks the last one is refused without a new major version.
+- **From MIR:** a package is built from the crate's MIR, so its consumer and its builder need no Rattle. Each packed artifact embeds machine-readable metadata naming the package version, the source repository git commit, the hash of each crate's MIR, and the commit of Rattle that proved it (so [`snek ffi publish`](/quest/m20/snek-ffi-publish.md) can attest archives before upload). It says that the proof covers the MIR, and not the binary.
+- **The lock:** breaking changes to `api.json` follow [m20's semver rules](/quest/m20/README.md) (minor bump on `0.x`, major on `>=1.0`, enforced against `[release].policy` by [`snek ffi publish`](/quest/m20/snek-ffi-publish.md)); `snek ffi pack` refuses a breaking `api.json` unless the target version advances incompatibly.
 - **Reproducible:** build everything twice from two checkouts, and compare the bytes. Fix the cause of each difference, and don't leave a file out.
 - **One host builds all targets:** [`just c --target all`](/docs/mir2llvm.md#every-platform) needs no SDK, and only the XCFramework needs a Mac. Refuse to join two libraries that came from different commits or MIR.
 - **Apple:** the libraries say that they were built with the SDK of the oldest system that they run on, as [`Target::apple_version`](/mir2llvm/src/target.rs) specifies. That is fine for a static one, but App Store checks the SDK of a framework.
 - **Consumers:** install each package as a user would, with nothing of this checkout in reach, and run the recorded inputs of `moq_wire`.
 - Add unit tests catching a stale library in a wheel, a missing exported symbol, and a timestamp in an archive.
+
+## Required
+
+- [Kotlin](/quest/m13/ffi-python-and-kotlin.md) - writes what the JAR and the AAR hold
+
+## Related
+
+- [Add `snek ffi publish` over platform CLIs](/quest/m20/snek-ffi-publish.md) - publishes the packages that `snek ffi pack` builds
 
 ## Hosts
 

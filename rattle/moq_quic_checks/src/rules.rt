@@ -1,0 +1,153 @@
+//! Scripts about one rule each, which random ones would seldom come to.
+
+use crate::cases::{PROTOCOL, Reading, Talk, WRONG, Writing, raw, read};
+use crate::net::{CLIENT, MILLI, Net, SERVER, config, weather};
+use kuic_connection::types::Congestion;
+use moq_quic::driver::End;
+use moq_session::edge::{Identity, Info, Start};
+use session_checks::script::{Script, fold};
+
+/// A SETUP that offers `moq-lite-07` and nothing else.
+const OFFER: [u8; 13] = [0x20, 0, 10, 1, 0xc0, 0, 0, 0, 0xff, 0x0d, 0xad, 0x07, 0];
+
+/// Which rule it is about comes first.
+pub fn rule_cases(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        let mut session = crate::cases::endpoint(false, 15);
+        session.finish_session();
+        if !session.goaway("", Some(100)) || session.finish_by() != Some(100) {
+            return 27;
+        }
+        session.abort_session(0);
+        return if session.finish_by().is_none() { WRONG } else { 28 };
+    }
+    let mut script = Script { rest: bytes };
+    if script.byte() % 2 == 0 { offers(&mut script) } else { answers(&mut script) }
+}
+
+/// Nothing comes after a client's SETUP on its stream. If something does before the client has the answer, that ends the connection, and
+/// otherwise both speak.
+fn offers(script: &mut Script) -> u64 {
+    let alpn = if script.byte() % 2 == 0 { Some(b"moql".to_vec()) } else { None };
+    let (late, more) = (script.byte() % 10, script.byte() % 9);
+    let has_end = script.byte() % 2 == 0;
+    let Some(net) = Net::new(&config(0), &config(0), weather(0), 1) else { return 5 };
+    let mut talk = Talk::new(net, alpn, [15, 15]);
+    'handshake: for _ in 0..40 {
+        if talk.net.side(CLIENT).conn.is_connected() == Ok(true) {
+            break;
+        }
+        raw(&mut talk, 50 * MILLI);
+    }
+    let Ok(Some(id)) = talk.net.side(CLIENT).conn.open(false, None, 0) else { return 6 };
+    if talk.net.side(CLIENT).conn.write(id, &OFFER) != Ok(Some(OFFER.len())) {
+        return 7;
+    }
+    if late > 0 {
+        // The answer needs 20 of these to come.
+        raw(&mut talk, late as u64 * MILLI);
+    }
+    if more > 0 {
+        let mut said = Vec::new();
+        'said: for _ in 0..more {
+            said.push(script.byte() as u8);
+        }
+        if talk.net.side(CLIENT).conn.write(id, &said) != Ok(Some(more)) {
+            return 8;
+        }
+    }
+    if has_end {
+        let _ = talk.net.side(CLIENT).conn.finish(id);
+    }
+    raw(&mut talk, 500 * MILLI);
+    if talk.is_stuck {
+        return 9;
+    }
+    if more > 0 {
+        return if talk.overs[SERVER] == Some(End::Closed(PROTOCOL)) { WRONG } else { 10 };
+    }
+    if talk.overs[SERVER].is_some() || !talk.peers[SERVER].is_running() { 11 } else { WRONG + 1 }
+}
+
+/// While a large group is on its way, more of which waits than the network takes, a request of its reader is still answered.
+fn answers(script: &mut Script) -> u64 {
+    let seed = script.byte();
+    let mut narrow = config(0);
+    narrow.congestion = Congestion::Fixed(3000);
+    let Some(net) = Net::new(&narrow, &narrow, weather(0), seed as u64) else { return 12 };
+    let mut talk = Talk::new(net, Some(b"moq-lite-07".to_vec()), [15, 15]);
+    let (from, to) = if seed % 2 == 0 { (SERVER, CLIENT) } else { (CLIENT, SERVER) };
+    let Some(source) = talk.ends[from].open_track() else { return 13 };
+    let Some(identity) = Identity::named("i") else { return 14 };
+    talk.ends[from].publish("a/b", &identity, "video", Info::new(), source);
+    let Some(beats) = talk.ends[from].open_datagrams() else { return 15 };
+    talk.ends[from].publish_datagrams("a/b", &identity, "beat", 1, Some(1000), beats);
+    let mut writing = Writing::new(source);
+    // Group 1 at priority 127 used to outrank the answer.
+    writing.begin(&mut talk.ends[from]);
+    writing.write(&mut talk.ends[from], 1);
+    writing.finish(&mut talk.ends[from]);
+    writing.begin(&mut talk.ends[from]);
+    writing.write(&mut talk.ends[from], 60_000);
+    writing.finish(&mut talk.ends[from]);
+
+    let Some(sink) = talk.ends[to].open_track() else { return 16 };
+    let Some(reader) = talk.ends[to].open_reader(sink, None) else { return 17 };
+    let priority = if seed % 4 < 2 { 127 } else { (script.byte() % 128) as i8 };
+    if talk.ends[to].subscribe("a/b", None, "video", Start::At(1), None, priority, sink).is_none() {
+        return 18;
+    }
+    let mut state = Reading::new();
+    let end = talk.net.now.saturating_add(10_000 * MILLI);
+    'group: for _ in 0..500 {
+        if state.at > 0 {
+            break;
+        }
+        talk.run(end, 1);
+        talk.hash = read(&mut talk.ends[to], reader, &writing.wrote, &mut state, talk.hash);
+    }
+    let Some(sink) = talk.ends[to].open_datagrams() else { return 19 };
+    let Some(stream) = talk.ends[to].subscribe_datagrams("a/b", None, "beat", 2, sink) else { return 20 };
+    'answer: for _ in 0..500 {
+        if talk.ends[to].datagrams_info(stream).is_some() {
+            break;
+        }
+        talk.run(end, 1);
+        talk.hash = read(&mut talk.ends[to], reader, &writing.wrote, &mut state, talk.hash);
+    }
+    if talk.is_stuck || talk.is_over() || state.is_wrong || state.at == 0 {
+        return 21;
+    }
+    if talk.ends[to].datagrams_info(stream).is_none() {
+        return 22;
+    }
+    // Half of it is still to come.
+    if state.key != 1 || state.whole > 0 || state.at > 30_000 {
+        return 23;
+    }
+    // Close with more than a congestion window still in flight. An announce stream must not be reset.
+    talk.ends[from].finish_track(source);
+    talk.ends[from].finish_datagrams(beats);
+    talk.ends[from].finish_session();
+    let deadline = talk.ends[from].finish_by();
+    'drain: for _ in 0..500 {
+        talk.run(end, 1);
+        talk.hash = read(&mut talk.ends[to], reader, &writing.wrote, &mut state, talk.hash);
+        if talk.overs[from].is_none() {
+            talk.ends[from].finish_session();
+            if deadline.is_none() || talk.ends[from].finish_by() != deadline {
+                return 24;
+            }
+        }
+        if talk.is_over() {
+            break;
+        }
+    }
+    if talk.is_stuck || talk.overs[from] != Some(End::Closed(0)) || talk.overs[to] != Some(End::Lost) {
+        return 25;
+    }
+    if state.is_wrong || state.whole != 1 || state.at != 60_000 {
+        return 26;
+    }
+    fold(talk.hash, state.at).max(WRONG)
+}

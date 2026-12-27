@@ -1,16 +1,16 @@
-# [M] Rename kixel-ai/rattle2 to kixel-ai/snek before release-snek-v0-2-0
+# [M] Rename kixel-ai/rattle2 to kixel-ai/snek after release-snek-v0-2-0 and first graduations
 
 ## Goal
 
-Rename the GitHub repository from `kixel-ai/rattle2` to `kixel-ai/snek` — together with `~/.cache/rattle2` (`~/.cache/snek/rattle`), `~/.cache/rattle2-ci` (`~/.cache/snek/tests`), the `rattle/rattle2_moq_*` / `ffi` `rattle2-moq` crates (`snek-moq` / `snek_moq_*`), and `RATTLE2_*` environment/native identifiers — after Wave 2 (`snek-drop-bwrap-sandbox.md` and `snek-multi-arch-proving.md`) lands and before publishing `snek-v0.2.0`, removing the `kixel-ai/rattle` vs `kixel-ai/rattle2` naming confusion cleanly in one pass so `snek-v0.2.0` and downstream unblocking in `moq-dev/kodecs` and `moq-dev/moq` start on `kixel-ai/snek` from day one.
+Rename the GitHub repository from `kixel-ai/rattle2` to `kixel-ai/snek` — together with `~/.cache/rattle2` (`~/.cache/snek/rattle`), `~/.cache/rattle2-ci` (`~/.cache/snek/tests`), the `rattle/rattle2_moq_*` / `ffi` `rattle2-moq` crates (`snek-moq` / `snek_moq_*`), and `RATTLE2_*` environment/native identifiers — after [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md) ships and the first downstream graduations ([`/quest/m9/graduate/retire-kodecs-h265.md`](/quest/m9/graduate/retire-kodecs-h265.md) and [`/quest/m14/retire-moq-auth.md`](/quest/m14/retire-moq-auth.md)) retire their shadow ports, removing the `kixel-ai/rattle` vs `kixel-ai/rattle2` naming confusion without blocking `snek-v0.2.0` or `azure-arm` unblocking in `moq-dev/kodecs` and `moq-dev/moq`.
 
-Non-goals: changing the public `https://mir.moq.dev` object-store layout (already content-addressed by SHA-256), editing historical issue/PR/commit URLs or upstream Apache-2.0 attribution notices (`.agents/skills/*/NOTICE`, `Changed by rattle2:` headers in `rattle/fallible_collections/proofs/*.antt`), or migrating unrelated downstream repositories before they adopt `snek-v0.2.0` (GitHub automatically redirects `kixel-ai/rattle2` -> `kixel-ai/snek`).
+Non-goals: changing the public `https://mir.moq.dev` object-store layout (already content-addressed by SHA-256), editing historical issue/PR/commit URLs or upstream Apache-2.0 attribution notices (`.agents/skills/*/NOTICE`), or migrating unrelated downstream repositories before they adopt the next `snek` release (GitHub automatically redirects `kixel-ai/rattle2` -> `kixel-ai/snek`).
 
 ## Plan
 
-Decided 2026-12-26 (maintainer, `/quest-plan`):
-- ✅ Rename `kixel-ai/rattle2` -> `kixel-ai/snek` in a dedicated quest sequenced after Wave 2 lands and immediately before [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md), so `snek-v0.2.0` ships under `kixel-ai/snek` with zero mid-flight disruption to in-flight Wave 2 PRs (rejected: renaming mid-flight while Wave 2 PRs run; skipping the rename).
-- ✅ Rename `~/.cache/rattle2` (`~/.cache/snek/rattle`, updating test scripts to link `snek/rattle` separately from the rest of `snek`), `~/.cache/rattle2-ci` (`~/.cache/snek/tests`), `rattle/rattle2_moq_*` / `ffi` `rattle2-moq` (`snek-moq` / `snek_moq_*`), and `RATTLE2_*` identifiers in this same quest (accepting one-time cold caches and regenerated/re-proved MIR) rather than leaving stale `rattle2` names behind or splitting into a follow-up quest.
+Decided 2026-12-27 (maintainer, `/quest-plan`, superseding the 2026-12-26 pre-`v0.2.0` sequencing pick):
+- ✅ Defer `kixel-ai/rattle2` -> `kixel-ai/snek` until after [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md) and the first two shadow-port graduations ([`/quest/m9/graduate/retire-kodecs-h265.md`](/quest/m9/graduate/retire-kodecs-h265.md) and [`/quest/m14/retire-moq-auth.md`](/quest/m14/retire-moq-auth.md)) land, so `snek-v0.2.0` unblocks `azure-arm` immediately without a multi-host rename bottleneck (rejected: keeping the rename directly in front of `snek-v0.2.0`).
+- ✅ Keep renaming `~/.cache/rattle2` (`~/.cache/snek/rattle`, updating test scripts to link `snek/rattle` separately from the rest of `snek`), `~/.cache/rattle2-ci` (`~/.cache/snek/tests`), `rattle/rattle2_moq_*` / `ffi` `rattle2-moq` (`snek-moq` / `snek_moq_*`), and `RATTLE2_*` identifiers together in this quest once it runs.
 
 Implementation steps (after the maintainer completes the GitHub repo rename below):
 
@@ -28,22 +28,23 @@ Implementation steps (after the maintainer completes the GitHub repo rename belo
   - Re-prove and upload refreshed MIR for every renamed/touched proven Rattle crate (`snek_moq_{c,py,pyraw}`, `native_udp`, `native_ffi`) via `just mir --upload` so committed `mir/rpkg.sha256` and `mir/sources.sha256` match cleanly.
 - **Coordinate fleet & downstream follow-ups (issues only, no cross-repo edits here):**
   - Update or comment on [`kixel-ai/dotfiles#1750`](https://github.com/kixel-ai/dotfiles/issues/1750) (and file a `kixel-ai/dotfiles` follow-up if needed) so `fleet.toml`, `HOSTS.md`, and host checkouts/T3 projects across `azure-arm`, `azure-x64`, and `mini` point at `kixel-ai/snek`.
-  - Comment on [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) and [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) noting that `snek-v0.2.0` publishes from `kixel-ai/snek`.
+  - Comment on [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) and [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) noting that `snek-v0.2.0` was published from `kixel-ai/rattle2` (which GitHub redirects) and that subsequent `snek` releases publish from `kixel-ai/snek`.
 - **Verification (proven vs tested):**
-  - **Proven:** 64-bit Rattle MIR of the renamed `snek_moq_{c,py,pyraw}`, `native_udp`, and `native_ffi` (the last conditional on its 46 foreign axioms), checked by AnTT via `just mir --upload` and `just prove`. (`rattle/native_bench` is compiled `--unproved` and is tested only.)
+  - **Proven:** 64-bit Rattle MIR of the renamed `snek_moq_{c,py,pyraw}`, `native_udp`, and `native_ffi` (the last conditional on its 48 foreign axioms), checked by AnTT via `just mir --upload` and `just prove`. (`rattle/native_bench` is compiled `--unproved` and is tested only.)
   - **Tested only:** verify `git grep -i 'rattle2'` (covering hidden tracked files like `.github/workflows/*.yml`) leaves only intentional historical issue/PR/commit URLs and Apache-2.0 attribution notices (`NOTICE`, `Changed by rattle2:`), `quest check` and `quest fmt --ci` pass, `just test-standalone` passes against `kixel-ai/snek` with cold `~/.cache/snek/rattle`, `just native-ffi-bench sim` passes for the renamed `native_bench` symbols, and `nix develop --command quest gate just ci` passes.
 
 ## Waiting
 
-- Maintainer (action): once the bwrap-free staged runner and [`/quest/m19/snek-multi-arch-proving.md`](/quest/m19/snek-multi-arch-proving.md) land (with no conflicting `/quest-yolo` workers mid-flight), rename the GitHub repository via `gh repo rename snek -R kixel-ai/rattle2` (or GitHub Settings) and confirm host remotes/checkouts are ready.
+- Maintainer (action): once [`/quest/m19/release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md), [`/quest/m9/graduate/retire-kodecs-h265.md`](/quest/m9/graduate/retire-kodecs-h265.md), and [`/quest/m14/retire-moq-auth.md`](/quest/m14/retire-moq-auth.md) land (with no conflicting `/quest-yolo` workers mid-flight), rename the GitHub repository via `gh repo rename snek -R kixel-ai/rattle2` (or GitHub Settings) and confirm host remotes/checkouts are ready.
 
 ## Required
 
-- [Enable native `aarch64-linux` proving and `mir --upload` in `snek`](/quest/m19/snek-multi-arch-proving.md)
+- [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md)
+- [Retire `kodecs_h265` and `rbsp` shadow ports after `kodecs` graduation](/quest/m9/graduate/retire-kodecs-h265.md)
+- [Retire `moq_auth` shadow port after `moq` graduation](/quest/m14/retire-moq-auth.md)
 
 ## Related
 
-- [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - ships right after this rename so `snek-v0.2.0` publishes under `kixel-ai/snek`
 - [`kixel-ai/dotfiles#1750`](https://github.com/kixel-ai/dotfiles/issues/1750) - fleet placement and host checkout naming
 - [`moq-dev/kodecs#679`](https://github.com/moq-dev/kodecs/issues/679) - downstream ARM64 unblocking on `snek-v0.2.0`
 - [`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480) - downstream ARM64 unblocking on `snek-v0.2.0`

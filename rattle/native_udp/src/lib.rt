@@ -53,6 +53,13 @@ impl Socket {
         self.socket.peek(&mut [0]).is_ok()
     }
 
+    /// The same, but waits so long at most, and at least a millisecond.
+    #[unconfined]
+    pub fn wait_for(&self, time: Duration) -> bool {
+        let time = time.max(Duration::from_millis(1));
+        self.socket.set_read_timeout(Some(time)).is_ok() && self.wait()
+    }
+
     /// Sends the first entries, and returns how many, or an `errno` if it couldn't send the first.
     pub fn send(&self, entries: &[Entry], bytes: &[u8]) -> Result<usize, i32>
         ensures { (count : _) → result ≡ Ok count → count ≤ length entries.now }

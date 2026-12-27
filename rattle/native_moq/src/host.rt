@@ -1,0 +1,335 @@
+//! An endpoint whose connections speak MoQ.
+
+use crate::peer::Peer;
+use kuic_conn::Sent;
+use kuic_connection::edge::{event, issued, lost};
+use kuic_connection::types::{Address, Arrived, Config, Event as Notice, Lost};
+use kuic_endpoint::types::{Fault, Settings, Taken};
+use kuic_fields::PathId;
+use moq_quic::driver::{End, Step};
+use moq_session::edge::{Endpoint as Session, Event};
+use native_crypto::Identity;
+use native_kuic_provider::Keeper;
+use native_kuic_provider::connection::Connection;
+
+pub use native_kuic_provider::connection::NO_PROTOCOL;
+use native_kuic_provider::endpoint::Endpoint;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// How many things a connection does before it is another one's turn.
+const TURN: u32 = 64;
+
+/// What became of a datagram. Unless this says otherwise, nothing is left to do for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// It was dropped, or is kept for an attempt. No connection ends because of it.
+    Nothing,
+    /// A connection took it. It authenticates its packets itself, and drops those that aren't its peer's.
+    Peer(u64),
+    /// Someone wants to connect: [`accept`](Host::accept), [`retry`](Host::retry) or [`refuse`](Host::refuse) it.
+    Asked(u64),
+    /// Send what is in `out` back to where it came from.
+    Answer,
+}
+
+/// What [`Host::accept`] made of an attempt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Joined {
+    Peer,
+    /// It is gone. If there is anything in `out`, that is for its address. If the client's first packet broke a rule, this is which error of
+    /// QUIC's that is, such as [`NO_PROTOCOL`].
+    Refused(Option<u64>),
+}
+
+/// What [`Host::next`] did.
+#[derive(Copy, Clone)]
+pub enum Did {
+    /// Send what is in `out`, as this says.
+    Send(Sent),
+    /// A connection's session tells the application something.
+    Tell(u64, Event),
+    /// A connection is over, for this reason. It still says goodbye for a while.
+    Over(u64, End),
+    /// It is gone, and with it all that it had. Its number is never used again.
+    Gone(u64),
+    /// Something else. Ask again.
+    Busy,
+    /// Nothing is left until something comes in, or until [`Host::due`].
+    Idle,
+}
+
+/// Owns everything of its connections but the bytes that are lent to it for a call.
+pub struct Host {
+    endpoint: Endpoint,
+    identity: Identity,
+    config: Config,
+    most: usize,
+    peers: BTreeMap<u64, Peer>,
+    /// Those that may have something to do, each once.
+    queue: VecDeque<u64>,
+    /// When each has something to do at the latest.
+    alarms: BTreeSet<(u64, u64)>,
+    now: u64,
+}
+
+/// What a new connection's first packet did wrong.
+fn fault(peer: &Peer) -> Option<Fault> {
+    match lost(peer.conn()?.lost()?) {
+        Lost::Fault(code, frame, reason) => Some(Fault { code, frame, reason }),
+        _ => None,
+    }
+}
+
+impl Host {
+    /// Has at most so many connections at once. What the settings let a server keep of attempts comes on top.
+    pub fn new(identity: Identity, keeper: Keeper, settings: Settings, config: Config, most: usize) -> Option<Host> {
+        let endpoint = Endpoint::new(keeper, settings)?;
+        Some(Host { endpoint, identity, config, most, peers: BTreeMap::new(), queue: VecDeque::new(), alarms: BTreeSet::new(), now: 0 })
+    }
+
+    pub fn len(&self) -> usize {
+        self.peers.len()
+    }
+
+    /// Says what time it is, in nanoseconds since any moment.
+    pub fn advance(&mut self, now: u64) {
+        self.now = self.now.max(now);
+        'alarms: for _ in 0..self.alarms.len() {
+            let Some((at, id)) = self.alarms.first().copied() else { break };
+            if at > self.now {
+                break;
+            }
+            self.alarms.pop_first();
+            if let Some(peer) = self.peers.get_mut(&id) {
+                peer.alarm = None;
+                peer.tick(self.now);
+            }
+            self.wake(id);
+        }
+    }
+
+    /// When [`advance`](Host::advance) has something to do. Ask after [`Did::Idle`].
+    pub fn due(&self) -> Option<u64> {
+        match self.alarms.first() {
+            Some((at, _)) => Some(*at),
+            None => None,
+        }
+    }
+
+    fn wake(&mut self, id: u64) {
+        if let Some(peer) = self.peers.get_mut(&id) {
+            peer.advance(self.now);
+            if !peer.is_queued {
+                peer.is_queued = true;
+                self.queue.push_back(id);
+            }
+        }
+    }
+
+    /// Takes a datagram, and decrypts it where it is. `wall` is in nanoseconds since 1970.
+    pub fn hear(&mut self, packet: &mut [u8], arrived: Arrived, wall: u64, out: &mut Vec<u8>) -> Heard {
+        self.advance(arrived.at);
+        match self.endpoint.router.handle(&mut self.endpoint.keeper, packet, &arrived, wall, out) {
+            Taken::Nothing => Heard::Nothing,
+            Taken::Answer => Heard::Answer,
+            Taken::Attempt(id) => Heard::Asked(id),
+            Taken::Connection(id, path) => {
+                let Some(peer) = self.peers.get_mut(&id) else { return Heard::Nothing };
+                let mut arrived = arrived;
+                arrived.path = path;
+                peer.receive(packet, arrived);
+                self.wake(id);
+                Heard::Peer(id)
+            }
+        }
+    }
+
+    /// Whether the client of an attempt showed that its address is its own.
+    pub fn is_validated(&self, id: u64) -> bool {
+        match self.endpoint.router.attempt(id) {
+            Some(it) => it.is_validated,
+            None => false,
+        }
+    }
+
+    /// Has the client show that its address is its own. False if there is no such attempt, or it did. Otherwise send what is in `out`.
+    pub fn retry(&mut self, id: u64, wall: u64, out: &mut Vec<u8>) -> bool {
+        self.endpoint.router.retry(&mut self.endpoint.keeper, id, wall, out)
+    }
+
+    /// Tells the client that it may not connect, by what is in `out`.
+    pub fn refuse(&mut self, id: u64, out: &mut Vec<u8>) -> bool {
+        self.endpoint.router.refuse(&mut self.endpoint.keeper, id, out)
+    }
+
+    /// Makes an attempt a connection with this session, which has to be a server's. The connection has the same number.
+    pub fn accept(&mut self, id: u64, session: Session, wall: u64, out: &mut Vec<u8>) -> Joined {
+        out.clear();
+        if self.peers.len() >= self.most {
+            self.refuse(id, out);
+            return Joined::Refused(None);
+        }
+        let Ok((begun, first)) = self.endpoint.router.accept(&mut self.endpoint.keeper, id, self.now, out) else { return Joined::Refused(None) };
+        let Some(conn) = Connection::new(&self.identity, &self.endpoint.keeper, begun, &self.config, wall) else {
+            self.refuse(id, out);
+            return Joined::Refused(None);
+        };
+        let mut peer = Peer::new(conn, false, session, self.now);
+        let mut bytes = first.bytes;
+        peer.receive(&mut bytes, first.arrived);
+        if let Some(fault) = fault(&peer) {
+            self.endpoint.router.fail(&mut self.endpoint.keeper, id, &fault, out);
+            return Joined::Refused(Some(fault.code.get()));
+        }
+        let Some(later) = self.endpoint.router.confirm(id) else { return Joined::Refused(None) };
+        'later: for next in later {
+            let mut bytes = next.bytes;
+            peer.receive(&mut bytes, next.arrived);
+        }
+        self.peers.insert(id, peer);
+        self.wake(id);
+        Joined::Peer
+    }
+
+    /// Connects to a server with this session, which has to be a client's. None if nobody can be there, if there are too many connections,
+    /// or if the provider fails.
+    pub fn dial(&mut self, remote: Address, session: Session, wall: u64) -> Option<u64> {
+        if self.peers.len() >= self.most {
+            return None;
+        }
+        let begun = self.endpoint.router.dial(&mut self.endpoint.keeper, remote, self.now).ok()?;
+        let id = begun.id;
+        let Some(conn) = Connection::new(&self.identity, &self.endpoint.keeper, begun, &self.config, wall) else {
+            self.endpoint.router.end(id);
+            return None;
+        };
+        self.peers.insert(id, Peer::new(conn, true, session, self.now));
+        self.wake(id);
+        Some(id)
+    }
+
+    /// The session of a connection. Ask [`next`](Host::next) after any call of it.
+    pub fn session(&mut self, id: u64) -> Option<&mut Session> {
+        self.wake(id);
+        match self.peers.get_mut(&id) {
+            Some(peer) => Some(&mut peer.session),
+            None => None,
+        }
+    }
+
+    pub fn conn(&self, id: u64) -> Option<&Connection> {
+        self.peers.get(&id)?.conn()
+    }
+
+    /// Whether both sides of a connection agreed on a version.
+    pub fn is_running(&self, id: u64) -> bool {
+        match self.peers.get(&id) {
+            Some(peer) => peer.driver.is_running(),
+            None => false,
+        }
+    }
+
+    /// Closes a connection with a code of the session. [`Did::Gone`] says when it is gone.
+    pub fn close(&mut self, id: u64, code: u32) {
+        if let Some(peer) = self.peers.get_mut(&id) {
+            peer.driver.abort(code);
+        }
+        self.wake(id);
+    }
+
+    /// Does the next thing. The connections take turns.
+    pub fn next(&mut self, out: &mut Vec<u8>) -> Did {
+        out.clear();
+        let Some(id) = self.queue.pop_front() else { return Did::Idle };
+        let Some(peer) = self.peers.get_mut(&id) else { return Did::Busy };
+        peer.is_queued = false;
+        'turn: for _ in 0..TURN {
+            match peer.step() {
+                Step::Connected | Step::Busy => {}
+                Step::Tell(event) => {
+                    self.wake(id);
+                    return Did::Tell(id, event);
+                }
+                Step::Over(end) => {
+                    self.wake(id);
+                    return Did::Over(id, end);
+                }
+                Step::Idle => return self.transport(id, out),
+            }
+        }
+        self.wake(id);
+        Did::Busy
+    }
+
+    /// Does the next thing for a connection whose session has nothing to do.
+    fn transport(&mut self, id: u64, out: &mut Vec<u8>) -> Did {
+        let Some(peer) = self.peers.get_mut(&id) else { return Did::Busy };
+        let Some(conn) = peer.conn_mut() else { return self.forget(id) };
+        if let Some(notice) = conn.next_event() {
+            return self.heed(id, event(notice));
+        }
+        match conn.transmit(self.now, out) {
+            Ok(Some(sent)) => {
+                self.wake(id);
+                Did::Send(sent)
+            }
+            Ok(None) => {
+                let due = peer.due();
+                if due != peer.alarm {
+                    if let Some(at) = peer.alarm {
+                        self.alarms.remove(&(at, id));
+                    }
+                    peer.alarm = due;
+                    if let Some(at) = due {
+                        self.alarms.insert((at, id));
+                    }
+                }
+                Did::Busy
+            }
+            // The provider failed, so nothing can be said to the peer any more.
+            Err(()) => self.forget(id),
+        }
+    }
+
+    /// Does what a connection asks of its endpoint.
+    fn heed(&mut self, id: u64, notice: Notice) -> Did {
+        let router = &mut self.endpoint.router;
+        match notice {
+            Notice::NeedIds(path, count) => {
+                let ids = router.new_ids(&mut self.endpoint.keeper, id, path, count);
+                if let (Ok(ids), Some(peer)) = (issued(path, &ids), self.peers.get_mut(&id)) {
+                    if let Some(conn) = peer.conn_mut() {
+                        let _ = conn.on_new_ids(PathId(path), count, &ids, self.now);
+                    }
+                }
+            }
+            Notice::Retired(path, number) => {
+                router.retire(id, path, number);
+            }
+            Notice::ResetToken(path, remote, token) => router.set_reset_token(id, path, remote, token),
+            Notice::ForgetToken(path) => router.forget_reset_token(id, path),
+            Notice::PathGone(path) => router.end_path(id, path),
+            Notice::Drained => return self.forget(id),
+            // A client's tokens for later connections aren't kept.
+            Notice::Token(_) | Notice::Report(_) | Notice::Draining => {}
+        }
+        self.wake(id);
+        Did::Busy
+    }
+
+    fn forget(&mut self, id: u64) -> Did {
+        self.endpoint.router.end(id);
+        if let Some(peer) = self.peers.remove(&id) {
+            if let Some(at) = peer.alarm {
+                self.alarms.remove(&(at, id));
+            }
+        }
+        Did::Gone(id)
+    }
+
+    /// Ends all connections without a word, and the endpoint.
+    pub fn end(self) {
+        let Host { endpoint, .. } = self;
+        endpoint.end();
+    }
+}

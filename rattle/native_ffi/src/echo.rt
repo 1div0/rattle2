@@ -1,0 +1,173 @@
+//! What both ends of the MoQ checks do with a session: one side sends back what the other publishes.
+
+use moq_session::edge::{Config, DatagramReader, DatagramTrack, Endpoint, Event, Found, Identity, Info, Limits, Origin, Probing, RangeLimits, Rights, Start};
+use native_crypto::offer;
+use session_edge::{Group, Reader, Step, Stream, Track};
+
+/// The names of a list in one text, with commas between them, as TLS has them.
+#[total]
+pub fn protocols(names: &str) -> Vec<u8> {
+    let mut list = Vec::new();
+    'names: for name in names.split(',') {
+        if let Ok(len) = u8::try_from(name.len()) {
+            if len > 0 {
+                list.push(len);
+                list.extend_from_slice(name.as_bytes());
+            }
+        }
+    }
+    list
+}
+
+#[total]
+pub fn speaking(identity: &native_crypto::Identity, names: &str) -> native_crypto::Identity {
+    offer(identity, &protocols(names))
+}
+
+#[total]
+pub fn session(is_client: bool) -> Endpoint {
+    let config = Config {
+        limits: Limits { streams: 256, groups: 32 },
+        ranges: RangeLimits::new(),
+        is_client,
+        takes_tokens: false,
+        probing: Probing::None,
+        origin: Origin::new(if is_client { 5 } else { 6 }),
+    };
+    Endpoint::with_config(64 << 20, 4096, 16384, config, Rights::all(), None, None)
+}
+
+/// The tracks of a broadcast of ours, `video` with groups and `beat` with datagrams.
+#[derive(Drop)]
+pub struct Ours {
+    pub video: Track,
+    pub beat: DatagramTrack,
+}
+
+impl Ours {
+    #[total]
+    pub fn new(session: &mut Endpoint, path: &str) -> Option<Ours> {
+        let identity = Identity::named(path)?;
+        let video = session.open_track()?;
+        let beat = session.open_datagrams()?;
+        session.publish(path, &identity, "video", Info::new(), video);
+        session.publish_datagrams(path, &identity, "beat", 0, Some(1000), beat);
+        session.announce(path, &identity, 1);
+        Some(Ours { video, beat })
+    }
+}
+
+/// The same tracks of a broadcast of the peer's.
+#[derive(Drop)]
+pub struct Theirs {
+    pub video: Reader,
+    pub beat: DatagramReader,
+    pub asks: Stream,
+    pub hears: Stream,
+}
+
+impl Theirs {
+    /// Subscribes once the peer announced it.
+    #[total]
+    pub fn find(session: &mut Endpoint, path: &str) -> Option<Theirs> {
+        session.announced()?;
+        if session.path() != path {
+            return None;
+        }
+        let video = session.open_track()?;
+        let beat = session.open_datagrams()?;
+        let it = Theirs {
+            video: session.open_reader(video, Some(0))?,
+            beat: session.read_datagrams(beat)?,
+            asks: session.subscribe(path, None, "video", Start::Oldest, None, 0, video)?,
+            hears: session.subscribe_datagrams(path, None, "beat", 0, beat)?,
+        };
+        Some(it)
+    }
+}
+
+/// Subscribes to the peer's broadcast `in`, and publishes all of it again as `out`.
+#[derive(Drop)]
+pub struct Echo {
+    ours: Ours,
+    theirs: Option<Theirs>,
+    open: Option<Group>,
+}
+
+/// How many things one call does at most.
+const MANY: u32 = 1 << 20;
+
+impl Echo {
+    #[total]
+    pub fn new(session: &mut Endpoint) -> Option<Echo> {
+        let ours = Ours::new(session, "out")?;
+        session.want("in");
+        Some(Echo { ours, theirs: None, open: None })
+    }
+
+    #[total]
+    pub fn hear(&mut self, session: &mut Endpoint, event: Event) {
+        if let (Event::Complete(stream), Some(theirs)) = (event, &self.theirs) {
+            if stream == theirs.asks {
+                self.pass(session);
+                session.finish_track(self.ours.video);
+            }
+        }
+    }
+
+    /// Passes on what came.
+    #[total]
+    pub fn pass(&mut self, session: &mut Endpoint) {
+        if self.theirs.is_none() {
+            self.theirs = Theirs::find(session, "in");
+        }
+        let Some(theirs) = &self.theirs else { return };
+        'steps: for _ in 0..MANY {
+            match session.poll(theirs.video, 1) {
+                Step::Wait | Step::End => break,
+                Step::Group(key) => self.open = session.begin(self.ours.video, key),
+                Step::Chunk { len: _, left } => {
+                    // From one track's slabs to the other's.
+                    let bytes = match session.chunk(theirs.video) {
+                        Some(bytes) => bytes.to_vec(),
+                        None => break,
+                    };
+                    if let Some(group) = self.open {
+                        if session.write(group, &bytes, left) != Some(bytes.len()) {
+                            session.abort(group);
+                            self.open = None;
+                        }
+                    }
+                }
+                // The stream of a group that was cut ended well too, but its publisher didn't say that this was all, as moq's own doesn't
+                // on a track without times.
+                Step::Finished(_) | Step::Cut(_) => {
+                    if let Some(group) = self.open.take() {
+                        session.finish(group);
+                    }
+                }
+                Step::Lost => {
+                    if let Some(group) = self.open.take() {
+                        session.abort(group);
+                    }
+                }
+            }
+        }
+        'beats: for _ in 0..MANY {
+            match session.poll_datagram(theirs.beat, 2) {
+                Found::Wait | Found::Failed => break,
+                Found::End => {
+                    session.finish_datagrams(self.ours.beat);
+                    break;
+                }
+                Found::Datagram { time, len: _ } => {
+                    let bytes = match session.datagram_bytes(theirs.beat) {
+                        Some(bytes) => bytes.to_vec(),
+                        None => break,
+                    };
+                    session.write_datagram(self.ours.beat, time, &bytes);
+                }
+            }
+        }
+    }
+}
