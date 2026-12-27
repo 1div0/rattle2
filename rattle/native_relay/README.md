@@ -52,7 +52,7 @@ What `std` has beside that, and whether it could replace the C and Rust that [`n
 | `memfd_create` and seals | **No.** They are for memory that processes share, and nothing here does. There is no `mmap` to read it by either |
 | `timerfd`, `eventfd2` | **Yes,** and [both are used](src/alarm.rt) |
 | `Signals` | **Not yet.** It would replace no foreign code. [`moq_drain`](../moq_relay/README.md#a-relay-that-leaves) decides whom to send a GOAWAY and when to close, but the records of `native_relay` have none, so a relay that speaks QUIC is the one to use both |
-| `Logged`, for a claim about a file's calls | **Not for the archive,** whose [order of writes](../moq_archive/README.md#archive-core) is proven of a model, while Rust talks to an object store. It fits [`snek`'s cache](../../quest/m12/snek-native-rattle.md), if that gets a claim about files |
+| `Logged`, for a claim about a file's calls | **Not for the archive,** whose [order of writes](../moq_archive/README.md#archive-core) is proven of a model, while Rust talks to an object store. It fits [`snek`'s cache](../snek_runner/README.md#the-runner-in-rattle), if that gets a claim about files |
 | `std::env` | **Yes,** and it is used. The arguments and the environment are in memory from the start, so they take no system call |
 | `net::dns::Resolver`, to dial only what is allowed | **No.** `look_up` promises only not to panic, and not whose addresses it gives. A check of an address can be proven without it, and the dialing is in Rust |
 
