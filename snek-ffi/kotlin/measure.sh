@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
+# Use the same Kotlin harness for HotSpot and the API 36 emulator.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
-cd "$root"
-# Direct JNI numbers are measured separately from rust2's table in README.md. The loop
-# exercises a scalar leaf and a handle close, with the same JVM and CPU for both runs.
-out=.tmp/ffi-kotlin/measure
-rm -rf "$out"
-mkdir -p "$out"
-"${SNEK_BIN:-target/debug/snek}" ffi ffi --lang kotlin --out "$out"
-nix develop .#llvm --command "${SNEK_BIN:-target/debug/snek}" c rattle2_moq_kt --level 3 --out "$out/lib"
-nix develop .#kotlin --command kotlinc -J-Xmx2g "$out"/compileOnly/*.kt "$out"/kotlin/*.kt snek-ffi/kotlin/measure.kt -include-runtime -d "$out/measure.jar"
-nix develop .#kotlin --command java -Xcheck:jni -Djava.library.path="$out/lib" -cp "$out/measure.jar" MeasureKt
+cd "$(dirname "$0")/../.."
+mkdir -p .tmp
+out=$(mktemp -d "$PWD/.tmp/kotlin-measure.XXXXXX")
+trap 'rm -rf "$out"' EXIT
+target=()
+case "${1:-hotspot}" in
+hotspot) ;;
+android) target=(--target android-x64) ;;
+*) echo "Expected hotspot or android" >&2; exit 1 ;;
+esac
+"${SNEK_BIN:-target/debug/snek}" ffi ffi --lang kotlin --out "$out" >/dev/null
+nix develop .#llvm --command "${SNEK_BIN:-target/debug/snek}" c rattle2_moq_kt "${target[@]}" --level 3 --out "$out/lib"
+kotlinc "$out/compileOnly/FastNative.kt" -d "$out/annotations.jar"
+kotlinc -J-Xmx2g -cp "$out/annotations.jar" "$out"/kotlin/*.kt snek-ffi/kotlin/measure.kt -d "$out/tests.jar"
+if [ "${#target[@]}" != 0 ]; then
+	cp "$out/lib/android-x64/librattle2_moq_kt.so" "$out/"
+	nix develop .#android --command snek-ffi/kotlin/android.sh "$out" MeasureKt
+else
+	java -Xcheck:jni -Djava.library.path="$out/lib" -cp "$out/tests.jar:$KOTLIN_STDLIB" MeasureKt
+fi

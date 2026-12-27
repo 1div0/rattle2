@@ -72,7 +72,8 @@ snek-ffi-python-measure:
 ffi-bench:
     nix develop .#bench --command quest gate swole bench -- -p rattle2-moq --bench calls
 
+# Compare the ten calls in the rust2 table on HotSpot or, with android, in the ART emulator.
 [group('bench')]
-snek-ffi-kotlin-measure:
-    nix develop --command quest gate cargo build -q -p snek
-    SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" snek-ffi/kotlin/measure.sh
+snek-ffi-kotlin-measure runtime="hotspot":
+    quest gate cargo build -q -p snek
+    SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" nix develop .#kotlin --command quest gate snek-ffi/kotlin/measure.sh {{ quote(runtime) }}

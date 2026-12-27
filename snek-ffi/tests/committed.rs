@@ -154,6 +154,7 @@ fn glue() {
     ];
     let c = c.map(|it| (it, Caller::C));
     let kotlin = [
+        "ffi",
         "rattle/slab",
         "rattle/moq_auth",
         "rattle/moq_wire",
