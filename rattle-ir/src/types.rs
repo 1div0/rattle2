@@ -57,6 +57,17 @@ pub enum Type {
     Witness(String, Vec<Id>),
 }
 
+impl Type {
+    /// The low half of a widening product has the unsigned type of the factors' width.
+    pub fn is_unsigned_of(&self, factor: &Type) -> bool {
+        match (self, factor) {
+            (Type::Usize, Type::Usize | Type::Isize) => true,
+            (Type::Int(low), Type::Int(high)) => !low.is_signed() && low.bits() == high.bits(),
+            _ => false,
+        }
+    }
+}
+
 impl Program {
     /// The function at a path, with that.
     pub fn function(&self, path: &str) -> Result<(&str, &Function)> {

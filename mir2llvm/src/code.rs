@@ -3,6 +3,8 @@
 //!
 //! LLVM has one operator for a number and for a vector, so a [`Scalar`] here may be either.
 
+mod bits;
+
 use crate::debug::{Node, Scope};
 use crate::{Facts, Options};
 use rattle_ir::syntax::{Binary, Cast, Format, Int, Mode, Rounding, Unary};
@@ -798,6 +800,12 @@ impl<'o> Code<'o> {
             // These take the amount modulo the width.
             Binary::RotateLeft => self.intrinsic("fshl", it, &[a, a, b]),
             Binary::RotateRight => self.intrinsic("fshr", it, &[a, a, b]),
+            Binary::BitDeposit => self.move_bits(it, a, b, true),
+            Binary::BitExtract => self.move_bits(it, a, b, false),
+            Binary::CarrylessMul => {
+                let [low, _] = self.carryless(it, a, b, false);
+                low
+            }
             Binary::ThreeWay => self.three_way(it, a, b),
             _ => return no_rule("the operator", op, it),
         })

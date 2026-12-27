@@ -214,6 +214,9 @@ pub enum Binary {
     Shr(Mode),
     RotateLeft,
     RotateRight,
+    BitDeposit,
+    BitExtract,
+    CarrylessMul,
     Eq,
     Ne,
     Lt,
@@ -245,6 +248,7 @@ pub enum Intrinsic {
     OverflowingSub,
     OverflowingMul,
     WideningMul,
+    WideningCarrylessMul,
     FunnelShl,
     FunnelShr,
     Select,
@@ -327,6 +331,10 @@ pub enum Vector {
     Shuffle(Operand, Operand, Vec<usize>),
     /// The lane of the first vector at each index in the second, or 0 past its end.
     Swizzle(Operand, Operand),
+    /// Four SHA-256 rounds over eight state words and four schedule words.
+    Sha256Rounds(Operand, Operand),
+    /// Four SHA-256 schedule words from sixteen existing words.
+    Sha256Schedule(Operand),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -526,6 +534,8 @@ pub fn in_vector<'a>(vector: &'a Vector, read: &mut Vec<&'a Operand>) {
         Vector::Fold(_, a, b) | Vector::Shuffle(a, b, _) | Vector::Swizzle(a, b) => {
             read.extend([a, b]);
         }
+        Vector::Sha256Rounds(state, words) => read.extend([state, words]),
+        Vector::Sha256Schedule(words) => read.push(words),
     }
 }
 

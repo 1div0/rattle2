@@ -1704,3 +1704,98 @@ fn shipped_wide_package_matches_proven_hash() {
         "mir2llvm's embedded wide package drifted from the proven package"
     );
 }
+
+#[test]
+fn bit_operations_require_explicit_features() {
+    let exports = ["rounds", "schedule", "wide", "deposit", "extract_bits"].map(String::from);
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    for (target, enable, disable, calls) in [
+        (
+            Target::LinuxX64,
+            "+sha,+pclmulqdq,+bmi2",
+            "-sha,-pclmul,-bmi2",
+            &[
+                "x86.sha256rnds2",
+                "x86.sha256msg1",
+                "x86.sha256msg2",
+                "x86.pclmulqdq",
+                "x86.bmi.pdep",
+                "x86.bmi.pext",
+            ][..],
+        ),
+        (
+            Target::LinuxArm64,
+            "+sha2,+pmull",
+            "-sha2,-aes",
+            &[
+                "aarch64.crypto.sha256h(",
+                "aarch64.crypto.sha256h2",
+                "aarch64.crypto.sha256su0",
+                "aarch64.crypto.sha256su1",
+                "aarch64.neon.pmull64",
+            ][..],
+        ),
+    ] {
+        for features in [String::new(), enable.into(), format!("{enable},{disable}")] {
+            let options = Options {
+                target,
+                features,
+                ..Options::default()
+            };
+            let text = kit::translate(include_str!("bits.mir"), &request, &options).expect("bits");
+            for call in calls {
+                assert_eq!(
+                    text.contains(&format!("@llvm.{call}")),
+                    options.features == enable,
+                    "{call} for {options:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_bit_operations_are_refused_by_both_translators() {
+    for (path, before, after, name) in [
+        (
+            "rounds",
+            "sha256_rounds _2, _3",
+            "sha256_rounds _2, _2",
+            "sha256_rounds",
+        ),
+        ("schedule", "[u32; 16]", "[i32; 16]", "sha256_schedule"),
+        (
+            "wide",
+            "variant(u64, u64)",
+            "variant(i64, u64)",
+            "WideningCarrylessMul",
+        ),
+        (
+            "wide",
+            "variant(u64, u64)",
+            "variant(u64)",
+            "WideningCarrylessMul",
+        ),
+        (
+            "wide",
+            "wide(_0: u64, _1: u64",
+            "wide(_0: u64, _1: i64",
+            "WideningCarrylessMul",
+        ),
+    ] {
+        let text = include_str!("bits.mir").replace(before, after);
+        let program = parse(&text).expect("parsed");
+        let exports = &[path.to_owned()];
+        let request = Request {
+            exports,
+            ..Request::default()
+        };
+        let rust = mir2rs::translate(&program, exports).expect_err("Rust");
+        let llvm = mir2llvm::translate(&program, &request, &Options::default()).expect_err("LLVM");
+        assert!(rust.contains(name), "{rust}");
+        assert!(llvm.contains(name), "{llvm}");
+    }
+}

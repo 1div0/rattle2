@@ -1,0 +1,48 @@
+//! Validate the scalar instructions and each set of target intrinsics against the same symbolic MIR.
+use mir2llvm::{Facts, Options, Request, Target};
+use mir2llvm_tv::{
+    subject,
+    verdict::{Kind, settle},
+};
+
+#[test]
+fn bit_operations() {
+    let mir = include_str!("../../mir2llvm/tests/bits.mir");
+    let program = rattle_ir::parse::parse(mir).expect("MIR");
+    let exports = [
+        "rounds",
+        "schedule",
+        "deposit",
+        "extract_bits",
+        "product",
+        "wide",
+        "left",
+        "right",
+    ]
+    .map(String::from);
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    for (target, features) in [
+        (Target::LinuxX64, ""),
+        (Target::LinuxX64, "+sha,+pclmul,+bmi2"),
+        (Target::LinuxArm64, "+sha2,+aes"),
+    ] {
+        let options = Options {
+            target,
+            features: features.into(),
+            facts: Facts::ALL,
+            ..Options::default()
+        };
+        let module = mir2llvm::translate(&program, &request, &options).expect("lowered");
+        let reports = subject::walk(&program, &module.text, &exports).expect("walk");
+        let (all, _) = settle(&[reports], 20).expect("solvers");
+        for path in &exports {
+            assert!(all[0].iter().any(|v| &v.path == path), "{path}");
+        }
+        for verdict in &all[0] {
+            assert_eq!(verdict.kind, Kind::Validated, "{features} {verdict:?}");
+        }
+    }
+}
