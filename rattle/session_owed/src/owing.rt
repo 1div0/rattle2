@@ -1,0 +1,186 @@
+//! Which groups of a track may still come, by whichever subscription of whichever feed.
+//!
+//! No group is given up that one of them owes. [`Owing::give_up`] and [`Owing::give_up_for`] are the only ways for a feed to give up
+//! one that didn't come, and they ask for a proof of that.
+
+use crate::asks::Asks;
+use session_parts::cover::Cover;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// The other feeds of a track.
+#[derive(Clone, Copy)]
+pub struct Rest<'a> {
+    before: &'a [Asks],
+    after: &'a [Asks],
+}
+
+impl<'a> Rest<'a> {
+    pub fn none() -> Rest<'a> {
+        Rest { before: &[], after: &[] }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.before.is_empty() && self.after.is_empty()
+    }
+
+    /// Whether one of them follows the readers.
+    pub fn follows(&self) -> bool {
+        self.before.iter().any(|it| it.is_followed) || self.after.iter().any(|it| it.is_followed)
+    }
+
+    /// Whether some of them still brings this group, and up to before which one that is the same for all.
+    #[inline]
+    pub fn look(&self, key: u64) -> (bool, u64)
+        ensures further { key < 2 ^ 64 - 1 → key < result.1 }
+        ensures owed { (it : ℕ) → key ≤ it → it < result.1 → specs.owed_by_rest self.now it ≡ result.0 }
+    {
+        let (one, until) = look(self.before, key);
+        let (other, end) = look(self.after, key);
+        (one || other, until.min(end))
+    }
+
+    /// The first of the groups from `from` to before `to` that none of them owes.
+    #[inline]
+    pub fn free(&self, from: u64, to: u64) -> Option<(u64, u64)>
+        ensures {
+            (it : _) → result ≡ Some it → (from ≤ it.0) × (it.0 < it.1) × (it.1 ≤ to)
+                × ((key : ℕ) → it.0 ≤ key → key < it.1 → specs.owed_by_rest self.now key ≡ false)
+        }
+    {
+        let mut from = from;
+        'owed: while from < to {
+            let (is_owed, until) = self.look(from);
+            let until = until.min(to);
+            if !is_owed {
+                return Some((from, until));
+            }
+            from = until;
+        }
+        None
+    }
+
+    /// The first group from `next` on that one of them may still bring, and up to where any of them goes.
+    pub fn after(&self, next: u64) -> (u64, u64) {
+        let (one, last) = after(self.before, next);
+        let (other, end) = after(self.after, next);
+        (one.min(other), last.max(end))
+    }
+}
+
+/// Whether some of these feeds still brings this group, and up to before which one that is the same for all.
+pub fn look(feeds: &[Asks], key: u64) -> (bool, u64)
+    ensures further { key < 2 ^ 64 - 1 → key < result.1 }
+    ensures owed { (it : ℕ) → key ≤ it → it < result.1 → specs.owed_by feeds.now it ≡ result.0 }
+{
+    let mut is_owed = false;
+    let mut until = u64::MAX;
+    'feeds: for feed in feeds {
+        let (has, next) = feed.look(key);
+        is_owed = is_owed || has;
+        until = until.min(next);
+    }
+    (is_owed, until)
+}
+
+/// Ends a group whose stream broke off, as none of its track's subscriptions owes the rest.
+pub fn abort(feeds: &[Asks], engine: &mut Engine, group: Id, key: u64)
+    requires { specs.owed_by feeds.now key ≡ false }
+{
+    let _ = (feeds, key);
+    let _ = engine.abort(group);
+}
+
+fn after(feeds: &[Asks], next: u64) -> (u64, u64) {
+    let (mut first, mut last) = (u64::MAX, 0);
+    'feeds: for feed in feeds {
+        first = first.min(feed.comes(next));
+        last = last.max(feed.reach());
+    }
+    (first, last)
+}
+
+/// What one feed of a track asks for, and what the others do.
+#[derive(Drop)]
+pub struct Owing<'a> {
+    pub own: &'a mut Asks,
+    pub rest: Rest<'a>,
+}
+
+impl<'a> Owing<'a> {
+    /// The feed that has no others.
+    pub fn alone(own: &'a mut Asks) -> Owing<'a> {
+        Owing { own, rest: Rest::none() }
+    }
+
+    /// The one at this place.
+    #[inline]
+    pub fn at(all: &'a mut [Asks], at: usize) -> Option<Owing<'a>> {
+        if at >= all.len() {
+            return None;
+        }
+        let (before, rest) = all.split_at_mut(at);
+        let (own, after) = rest.split_first_mut()?;
+        Some(Owing { own, rest: Rest { before, after } })
+    }
+
+    /// Whether some subscription of the track still owes this group, and up to before which one that is the same for all.
+    pub fn look(&self, key: u64) -> (bool, u64)
+        ensures further { key < 2 ^ 64 - 1 → key < result.1 }
+        ensures owed { (it : ℕ) → key ≤ it → it < result.1 → specs.owed_by_any self.now it ≡ result.0 }
+    {
+        let (one, until) = self.own.look(key);
+        let (other, next) = self.rest.look(key);
+        (one || other, until.min(next))
+    }
+
+    /// The first of the groups from `from` to before `to` that none of them owes.
+    pub fn free(&self, from: u64, to: u64) -> Option<(u64, u64)>
+        ensures {
+            (it : _) → result ≡ Some it → (from ≤ it.0) × (it.0 < it.1) × (it.1 ≤ to)
+                × ((key : ℕ) → it.0 ≤ key → key < it.1 → specs.owed_by_any self.now key ≡ false)
+        }
+    {
+        let mut from = from;
+        'owed: while from < to {
+            let (is_owed, until) = self.look(from);
+            let until = until.min(to);
+            if !is_owed {
+                return Some((from, until));
+            }
+            from = until;
+        }
+        None
+    }
+
+    /// Nobody waits any more for the groups from `from` to before `to`, which don't come: none of the track's subscriptions owes one,
+    /// unless the publisher said that there is none.
+    pub fn give_up(&self, engine: &mut Engine, track: Id, gone: &Cover, from: u64, to: u64)
+        requires {
+            (key : ℕ) → from ≤ key → key < to → (specs.has gone.now key ≡ true) ⊎ (specs.owed_by_any self.now key ≡ false)
+        }
+    {
+        let _ = gone;
+        engine.skip(track, from, to);
+    }
+
+    /// The same, but only for readers that wait no longer than so many ticks.
+    pub fn give_up_for(&self, engine: &mut Engine, track: Id, from: u64, to: u64, ticks: u64)
+        requires { (key : ℕ) → from ≤ key → key < to → specs.owed_by_any self.now key ≡ false }
+    {
+        engine.give_up_for(track, from, to, ticks);
+    }
+
+    /// Whoever waits for this group, which came once, hears that it doesn't come again.
+    pub fn refuse(&self, engine: &mut Engine, track: Id, key: u64)
+        requires { specs.owed_by_any self.now key ≡ false }
+    {
+        engine.refuse(track, key);
+    }
+
+    /// Whether this feed says what becomes of missing groups. If another one follows the readers, that does.
+    pub fn decides(&self) -> bool {
+        self.own.is_followed || self.rest.is_empty() || !self.rest.follows()
+    }
+}

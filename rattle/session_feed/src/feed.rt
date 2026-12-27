@@ -1,0 +1,374 @@
+//! All that a session knows of one track of its peer's.
+
+use kio::clock::Instant;
+use moq_coding::{Identity, Path, StreamError};
+use moq_lite::{Anchor, Range, SubscribeUpdate, TrackInfo};
+use session_frames::kind::Kind;
+use session_owed::ask::Ask;
+use session_owed::asks::Asks;
+use session_owed::owing::Owing;
+use session_owed::spare::add;
+use session_owed::starts::{Known, starts};
+use session_owed::torn::Torn;
+use session_parts::cover::{Cover, RUNS_MAX};
+use session_tracks::subscribe::Outcome;
+use session_tracks::wire::VERSION;
+use session_wants::asked::{Asked, Edit, Want, Wanted};
+use session_wants::range::{high, position, ticks, wired};
+use std::collections::BTreeSet;
+use track_engine::engine::Engine;
+use track_ledger::table::Id;
+
+/// What to do for a feed.
+#[derive(Drop)]
+pub enum Turn {
+    /// Nothing, until something comes.
+    Idle,
+    /// Nothing, until there is room for another stream, or for as many as one that `is_new` may need.
+    Wait { is_new: bool },
+    /// SUBSCRIBE with this, and then call [`Asks::opened`]. The second kind asks for nothing more after that.
+    Open(Asked),
+    Again(Asked),
+    /// Say this on that stream.
+    Update(Id, SubscribeUpdate),
+    /// Nothing more is owed on that stream, whose subscription follows what is wanted. Once none of its groups' streams is left,
+    /// call [`Feed::leave`] and end it. One that was given up may have come all the same.
+    Settled(Id),
+    /// Nothing more is owed on that stream, and it is over.
+    Finish(Id),
+    /// Nobody wants what is.
+    Cancel(Id),
+    /// Forget it.
+    Over(Outcome),
+}
+
+/// A track of the peer's, and where it goes.
+#[derive(Drop)]
+pub struct Feed {
+    pub track: Id,
+    /// Which of the track's feeds it is.
+    pub number: u64,
+    pub broadcast: Path,
+    pub identity: Option<Identity>,
+    pub name: String,
+    /// The Track Stream that asks for its properties.
+    pub info: Option<Id>,
+    /// What they are, once they came. Then its frames can be read.
+    pub told: Option<TrackInfo>,
+    /// It asks for the frames' headers alone.
+    pub is_meta: bool,
+    /// Those of it that the peer has nothing left for, which isn't to say that all of it is here.
+    pub(crate) met: Vec<Want>,
+    /// The groups that never come, as the peer said.
+    pub(crate) gone: Cover,
+    /// Where the track ends, and after the last group that came.
+    pub(crate) end: Option<u64>,
+    pub(crate) top: u64,
+    /// Where it started when it was asked for from its oldest group on.
+    pub(crate) oldest: Option<u64>,
+    /// Where a reader of its newest groups goes on that had it elsewhere before.
+    pub(crate) resume: Option<u64>,
+    /// The engine knows where it starts. For readers that is always at 0, and what isn't there is missing like any other.
+    pub(crate) is_placed: bool,
+    /// The engine knows that the track ended.
+    pub(crate) is_shut: bool,
+    /// Where some may be missing that nothing is known of yet, and those to ask for again.
+    pub(crate) look: Cover,
+    pub(crate) lack: Cover,
+    /// The groups that came once and that a reader waits for, before and after they were asked for again.
+    pub(crate) fetches: BTreeSet<u64>,
+    pub(crate) fetching: BTreeSet<u64>,
+    /// The groups of the main subscription that this side lost before it heard where they end, and when the next one's time is up.
+    pub(crate) torn: Torn,
+    pub(crate) mending: Option<Instant>,
+    pub(crate) outcome: Option<Outcome>,
+}
+
+/// The peer broke the track.
+pub fn malformed() -> Outcome {
+    Outcome::Refused(StreamError::MalformedTrack.to_code())
+}
+
+/// Tells a subscription which groups there are before the times that ranges start at.
+fn teach(engine: &Engine, track: Id, wants: &[Want], asked: &mut Asked) {
+    'wants: for want in wants {
+        if let Some(Anchor::Time(time)) = want.range.start {
+            if let Some(it) = engine.newest(track, time) {
+                let _ = asked.learn(it.key);
+            }
+        }
+    }
+}
+
+/// Tells the engine where the newest groups are, for who came after the peer had said so, and for whom it won't say so.
+/// `met` are those that it has nothing left for, so it wasn't asked.
+fn join(engine: &mut Engine, track: Id, wants: &[Want], met: &[Want], main: &Option<Ask>) {
+    'wants: for want in wants {
+        if let Some(Anchor::Live { min: Some(back), .. }) = want.range.start {
+            let mut said = match main {
+                Some(main) => main.asked.has(&want.range).unwrap_or(None),
+                None => None,
+            };
+            said = said.or(want.base);
+            'met: for it in met {
+                if said.is_none() && it.range == want.range {
+                    said = it.base;
+                }
+            }
+            if let Some(from) = said {
+                engine.start_live(track, ticks(back), high(&want.range), from, true);
+            }
+        }
+    }
+}
+
+impl Feed {
+    /// It follows the track's readers, or else the caller says what to ask for. For readers, the engine has to know that it `answers`,
+    /// and expects the track from 0 on. Those of its newest groups go on at `resume`.
+    pub fn new(track: Id, broadcast: Path, identity: Option<Identity>, name: String, follows: bool, resume: Option<u64>) -> Feed {
+        Feed {
+            track,
+            number: 0,
+            broadcast,
+            identity,
+            name,
+            info: None,
+            told: None,
+            is_meta: false,
+            met: Vec::new(),
+            gone: Cover::new(),
+            end: None,
+            top: 0,
+            oldest: None,
+            resume,
+            is_placed: follows,
+            is_shut: false,
+            look: Cover::new(),
+            lack: Cover::new(),
+            fetches: BTreeSet::new(),
+            fetching: BTreeSet::new(),
+            torn: Torn::new(),
+            mending: None,
+            outcome: None,
+        }
+    }
+
+    // ---- Its subscriptions
+
+    /// What the groups' streams of this subscription have, once they can be read.
+    pub fn ready(&self, own: &Asks, stream: Id) -> Option<Kind> {
+        match &self.told {
+            Some(info) if own.is_started(stream) => Some(Kind::of(info, self.is_meta)),
+            _ => None,
+        }
+    }
+
+    /// The subscription that follows what is wanted is over, and nobody waits for more of what it lost.
+    pub fn leave(&mut self, own: &mut Asks) {
+        self.torn = Torn::new();
+        self.mending = None;
+        own.main = None;
+    }
+
+    /// Whether both may be for the same track of the peer's, and are for as much of its frames. One that names no identity gets the
+    /// newest broadcast of the path, and only the peer knows which that is.
+    pub fn is_like(&self, other: &Feed) -> bool {
+        let is_other = match (&self.identity, &other.identity) {
+            (Some(one), Some(other)) => one != other,
+            _ => false,
+        };
+        self.broadcast == other.broadcast && !is_other && self.name == other.name && self.is_meta == other.is_meta
+    }
+
+    /// Looks everywhere, as another feed left.
+    pub fn recheck(&mut self) {
+        let _ = self.look.insert(0, u64::MAX);
+    }
+
+    /// The track goes on for another feed, also behind the end that this one heard.
+    pub fn reopen(&mut self) {
+        self.is_shut = false;
+    }
+
+    /// Another feed looks where this one would.
+    pub fn hand_over(&mut self, look: &mut Cover) {
+        let ours = std::mem::replace(&mut self.look, Cover::new());
+        add(&ours, look);
+    }
+
+    pub fn look_at(&mut self, look: &Cover) {
+        add(look, &mut self.look);
+    }
+
+    // ---- What is wanted
+
+    /// What the caller wants from now on. False if it doesn't say so.
+    pub fn update(&self, own: &mut Asks, priority: i8, end: Option<u64>) -> bool {
+        if own.is_followed || self.outcome.is_some() {
+            return false;
+        }
+        let Some(range) = own.wants.first() else { return false };
+        let mut range = Range { priority, ..*range };
+        let ends = high(&range);
+        if end != (if ends == u64::MAX { None } else { Some(ends) }) {
+            range.end = match end {
+                Some(group) => Some(Anchor::Absolute(position(group))),
+                None => None,
+            };
+        }
+        let mut wants = Vec::new();
+        wants.push(range);
+        own.want(wants);
+        true
+    }
+
+    /// A reader waits for a group that came once.
+    pub fn fetch(&mut self, key: u64) {
+        self.fetches.insert(key);
+    }
+
+    pub(crate) fn based(&self, engine: &Engine, own: &Asks) -> Vec<Want> {
+        if own.is_followed {
+            let known = Known { oldest: self.oldest, resume: self.resume, is_ended: self.end.is_some() };
+            return starts(engine, self.track, own, known, &self.gone);
+        }
+        let mut wants = Vec::new();
+        'wants: for range in own.wants.iter() {
+            wants.push(Want { range: *range, base: None });
+        }
+        wants
+    }
+
+    /// The groups that a new subscription needn't bring. If they are too many runs, it is the newest of them.
+    pub(crate) fn known(&self, engine: &Engine) -> Cover {
+        let mut known = Cover::new();
+        let mut from = 0;
+        'gone: for _ in 0..RUNS_MAX {
+            let Some(start) = self.gone.first(from, u64::MAX) else { break };
+            from = self.gone.first_missing(start);
+            known.keep(start, from);
+        }
+        let mut from = 0;
+        'whole: while let Some((start, end)) = engine.whole_from(self.track, from) {
+            known.keep(start, end);
+            from = end;
+        }
+        known
+    }
+
+    // ---- What to say
+
+    /// The next thing to do. `name` is for another subscription, if there is room for its stream. If there `is_room` for more, it
+    /// may be the first or the main one, whose stream `is_clear` once it has nothing left to write.
+    pub fn turn(&mut self, engine: &mut Engine, on: &mut Owing<'_>, name: Option<u64>, is_room: bool, is_clear: bool) -> Turn {
+        if let Some(outcome) = self.outcome {
+            return Turn::Over(outcome);
+        }
+        if on.own.is_followed {
+            if let Some(ranges) = engine.demand(self.track) {
+                let mut wants = Vec::new();
+                'ranges: for range in ranges {
+                    wants.push(wired(&range));
+                }
+                on.own.want(wants);
+            }
+        }
+        if on.own.is_behind {
+            if let Some(turn) = self.catch_up(engine, on, if is_room { name } else { None }, is_clear) {
+                return turn;
+            }
+        }
+        self.review(engine, on);
+        'fills: for at in 0..on.own.fills.len() {
+            if on.own.fills[at].is_done() {
+                let ask = on.own.fills.swap_remove(at);
+                return if ask.is_over { Turn::Cancel(ask.stream) } else { Turn::Finish(ask.stream) };
+            }
+        }
+        self.refuse_fetches(engine, on);
+        if let Some(turn) = self.ask_again(engine, on, name, is_room) {
+            return turn;
+        }
+        if self.lack.runs() > 0 || !on.own.main.as_ref().is_some_and(|it| it.is_done()) {
+            return Turn::Idle;
+        }
+        if !on.own.is_followed {
+            return Turn::Over(Outcome::Complete);
+        }
+        match on.own.stream() {
+            // What another feed still owes may have to be asked for once that gives it up, and this one says for whom.
+            Some(stream) if self.is_shut && on.rest.after(0).0 == u64::MAX => Turn::Settled(stream),
+            // Readers may want more, and another subscription would bring what came by this one again.
+            _ => Turn::Idle,
+        }
+    }
+
+    /// Whether [`Feed::turn`] has nothing to do, unless the readers want something else. That is so after most groups, and costs much
+    /// less than the turn. It was so before too, if the track didn't go on since, which `has_moved` says.
+    pub(crate) fn is_at_rest(&self, engine: &Engine, on: &Owing<'_>, has_moved: bool) -> bool {
+        if on.own.is_behind || self.outcome.is_some() || self.look.runs() > 0 || self.lack.runs() > 0 {
+            return false;
+        }
+        if on.own.fills.len() > 0 || self.fetches.len() > 0 || self.fetching.len() > 0 || self.is_mending() {
+            return false;
+        }
+        let Some(main) = &on.own.main else { return false };
+        if main.is_done() {
+            return false;
+        }
+        if !has_moved {
+            return true;
+        }
+        match engine.next_key(self.track) {
+            Some(next) => self.after(on, next) <= next,
+            None => false,
+        }
+    }
+
+    /// Tells the peer what is wanted now. `None` if it knows.
+    pub(crate) fn catch_up(&mut self, engine: &mut Engine, on: &mut Owing<'_>, name: Option<u64>, is_clear: bool) -> Option<Turn> {
+        let wants = self.based(engine, on.own);
+        let mut turn = None;
+        match &mut on.own.main {
+            // The last update has to go first, and whatever changes until then goes with this one.
+            Some(_) if !is_clear => return Some(Turn::Idle),
+            Some(main) => match main.asked.edit(wants.as_slice(), &mut self.met) {
+                Ok(Edit::Same) => {}
+                Ok(Edit::Change(msg)) => turn = Some(Turn::Update(main.stream, msg)),
+                Ok(Edit::Nothing) => {
+                    turn = Some(if main.is_done() { Turn::Finish(main.stream) } else { Turn::Cancel(main.stream) });
+                    if on.own.is_followed {
+                        self.leave(on.own);
+                    } else {
+                        self.outcome = Some(Outcome::Complete);
+                    }
+                }
+                Err(_) => return Some(Turn::Over(Outcome::Refused(StreamError::NotSupported.to_code()))),
+            },
+            None if wants.is_empty() => {}
+            None => {
+                let asked = match on.own.wants.first() {
+                    // The caller hears what the peer says even of a range without groups.
+                    Some(range) if !on.own.is_followed => Some(Asked::new(VERSION, name.unwrap_or(0), &[Wanted::new(*range)], Cover::new())),
+                    _ => Asked::open(VERSION, name.unwrap_or(0), wants.as_slice(), self.known(engine)),
+                };
+                if let Some(mut asked) = asked {
+                    if name.is_none() {
+                        return Some(Turn::Wait { is_new: true });
+                    }
+                    self.resume = None;
+                    teach(engine, self.track, wants.as_slice(), &mut asked);
+                    turn = Some(Turn::Open(asked));
+                }
+            }
+        }
+        if let Some(main) = &mut on.own.main {
+            teach(engine, self.track, wants.as_slice(), &mut main.asked);
+        }
+        join(engine, self.track, wants.as_slice(), self.met.as_slice(), &on.own.main);
+        on.own.is_behind = false;
+        // Any group may be wanted now that wasn't, or the other way round.
+        let _ = self.look.insert(0, u64::MAX);
+        turn
+    }
+}
