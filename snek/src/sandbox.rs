@@ -4,7 +4,7 @@ use crate::cores::Cores;
 use crate::repo::Pins;
 use crate::store::{Hashing, Store, copy, unless};
 use crate::toolchain;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use snek::Digest;
 use snek::frame::{Frames, Next};
 use snek::plan::{Kind, Step};
@@ -87,9 +87,15 @@ impl Sealed {
         it.say(&["--tmpfs", &format!("{glibc}/etc")]);
         it.show(&shown.libraries, &format!("{glibc}/etc/ld.so.cache"));
         it.say(&["--ro-bind", &format!("{root}/usr"), "/usr"]);
-        for folder in ["bin", "lib", "lib64"] {
+        for folder in ["bin", "lib"] {
             it.say(&["--symlink", &format!("usr/{folder}"), &format!("/{folder}")]);
         }
+        let libdir = if Path::new(root).join("usr/lib64").is_dir() {
+            "lib64"
+        } else {
+            "lib"
+        };
+        it.say(&["--symlink", &format!("usr/{libdir}"), "/lib64"]);
         it.show(&shown.passwd, "/etc/passwd");
         it.show(&shown.hosts, "/etc/hosts");
         it.say(&["--proc", "/proc", "--dev", "/dev"]);
@@ -147,9 +153,18 @@ impl Sandbox {
     pub fn new(caches: &Path, pins: &Pins, store: &Store) -> Result<Self> {
         let bwrap = bwrap();
         let root = root(caches, store)?;
-        let loader = Path::new(&root).join("usr/lib64/ld-linux-x86-64.so.2");
-        let loader = fs::canonicalize(&loader)
-            .with_context(|| format!("can't find {}", loader.display()))?;
+        let loader_name = match std::env::consts::ARCH {
+            "x86_64" => "ld-linux-x86-64.so.2",
+            "aarch64" => "ld-linux-aarch64.so.1",
+            arch => bail!("the sandbox has no dynamic loader for {arch}"),
+        };
+        let loader = ["usr/lib64", "usr/lib"]
+            .into_iter()
+            .map(|folder| Path::new(&root).join(folder).join(loader_name))
+            .find_map(|path| fs::canonicalize(path).ok())
+            .with_context(|| {
+                format!("can't find {loader_name} under {root}/usr/lib64 or /usr/lib")
+            })?;
         let glibc = loader.ancestors().nth(2).and_then(Path::to_str);
         let name = Path::new(&root).file_name().and_then(OsStr::to_str);
         let (glibc, name) = glibc.zip(name).context("the root isn't in Nix's store")?;
@@ -295,16 +310,23 @@ fn root(caches: &Path, store: &Store) -> Result<String> {
 
 /// What the loader's cache says for this root. Only the root and its own `ldconfig` decide that.
 fn find_libraries(bwrap: &Path, root: &str) -> Result<Vec<u8>> {
+    let libdir = if Path::new(root).join("usr/lib64").is_dir() {
+        "lib64"
+    } else {
+        "lib"
+    };
     let mut command = Command::new(bwrap);
     command
         .args(["--unshare-all", "--die-with-parent", "--clearenv"])
         .args(["--setenv", "PATH", "/usr/bin"])
         .args(["--ro-bind", "/nix/store", "/nix/store"])
         .args(["--ro-bind", &format!("{root}/usr"), "/usr"])
-        .args(["--symlink", "usr/lib64", "/lib64"])
+        .args(["--symlink", &format!("usr/{libdir}"), "/lib64"])
         .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
         .args(["bash", "-c"])
-        .arg("ldconfig -C /tmp/cache -f /dev/null /usr/lib64 && cat /tmp/cache")
+        .arg(format!(
+            "ldconfig -C /tmp/cache -f /dev/null /usr/{libdir} && cat /tmp/cache"
+        ))
         .stdin(Stdio::null());
     let done = command
         .output()

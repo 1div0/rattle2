@@ -641,3 +641,22 @@ fn only_the_program_hashes_its_program_deps() {
         "{error}"
     );
 }
+
+#[test]
+fn helper_source_hash_covers_sources_and_helper_scripts() {
+    let folder = TempDir::new().unwrap();
+    let root = folder.path();
+    for (path, bytes) in [
+        ("rattle/interpret/src/main.rt", b"main".as_slice()),
+        ("rattle/interpret.sh", b"script".as_slice()),
+        ("rattle/steps.py", b"steps".as_slice()),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let before = helper_source_hash(root, "interpret").unwrap();
+    fs::write(root.join("rattle/interpret.sh"), b"changed").unwrap();
+    let after = helper_source_hash(root, "interpret").unwrap();
+    assert_ne!(before, after);
+}

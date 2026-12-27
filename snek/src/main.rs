@@ -25,6 +25,8 @@ mod elsewhere;
 mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(feature = "llvm")]
+mod hosted_llvm;
 mod http;
 mod image;
 #[cfg(feature = "wasmgc")]
@@ -408,6 +410,8 @@ struct Host {
     toolchain: Toolchain,
     logic: Logic,
     tools: Tools,
+    #[cfg(feature = "llvm")]
+    hosted: Option<hosted_llvm::Builder>,
 }
 
 impl Host {
@@ -423,8 +427,8 @@ impl Host {
     /// The same for steps with this policy. With `OnlyLook`, none can run.
     fn with(repo: Repo, policy: Policy) -> Result<Self> {
         ensure!(
-            can_prove(),
-            "Rattle runs only on x86-64 Linux, so nothing can be proven here"
+            can_host(),
+            "this host cannot run Rattle or hosted mir2llvm programs"
         );
         let manifest = repo.manifest()?;
         let caches = caches()?;
@@ -435,14 +439,28 @@ impl Host {
         );
         let (manifest, externals) = external::resolve(manifest, &caches.join("snek"), &[])?;
         let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        #[cfg(feature = "llvm")]
+        let hosted = if hosted_llvm::use_hosted() {
+            Some(hosted_llvm::Builder::new(
+                caches.join("snek").join("hosted"),
+            )?)
+        } else {
+            None
+        };
         let sandbox = Sandbox::new(&caches, &pins, &store)?;
         let runner = Program::open(&repo, &store, &sandbox)?;
-        let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
-        let compiler = match (&runner, policy) {
-            // It hashes that itself, and refuses to do anything if this isn't what it gets. `drive_here` does without it.
-            (Some(_), _) => pins.compiler,
-            (None, Policy::OnlyLook) => repo::looked(&compiler, &seen)?,
-            (None, _) => hash(&compiler)?,
+        let (seen, compiler_path) = (repo.seen(), pins.stdlib.join("rattle"));
+        let compiler = if can_prove() {
+            match (&runner, policy) {
+                // It hashes that itself, and refuses to do anything if this isn't what it gets. `drive_here` does without it.
+                (Some(_), _) => pins.compiler,
+                (None, Policy::OnlyLook) => repo::looked(&compiler_path, &seen)?,
+                (None, _) => hash(&compiler_path)?,
+            }
+        } else {
+            // The pinned compiler is an x86-64 proof artifact. ARM and Darwin use cached MIR and
+            // hosted translation, so they must never execute or hash that ELF as a local tool.
+            pins.compiler
         };
         ensure!(
             compiler == pins.compiler,
@@ -469,6 +487,8 @@ impl Host {
             sandbox,
             runner,
             toolchain,
+            #[cfg(feature = "llvm")]
+            hosted,
         })
     }
 
@@ -478,6 +498,16 @@ impl Host {
             manifest: &self.manifest,
             externals: &self.externals,
         }
+    }
+
+    #[cfg(feature = "llvm")]
+    pub(crate) fn uses_hosted(&self) -> bool {
+        self.hosted.is_some()
+    }
+
+    #[cfg(not(feature = "llvm"))]
+    pub(crate) const fn uses_hosted(&self) -> bool {
+        false
     }
 
     /// Whether this host still has the MIR and the lines that Git has the hashes of, which a whole run would leave here.
@@ -702,7 +732,15 @@ impl Host {
     ) -> Result<(Session<'p>, drive::Printed, Option<Verdicts>)> {
         let (repo, store, sandbox) = (&self.repo, &self.store, &self.sandbox);
         let Some(program) = &self.runner else {
-            let printed = drive::run(&mut session, repo, store, sandbox, folders);
+            let printed = drive::run(
+                &mut session,
+                repo,
+                store,
+                sandbox,
+                folders,
+                #[cfg(feature = "llvm")]
+                self.hosted.as_ref(),
+            );
             return Ok((session, printed, None));
         };
         let runner = Runner {
@@ -732,7 +770,15 @@ impl Host {
             );
         }
         let (repo, store, sandbox) = (&self.repo, &self.store, &self.sandbox);
-        Ok(drive::run(session, repo, store, sandbox, folders))
+        Ok(drive::run(
+            session,
+            repo,
+            store,
+            sandbox,
+            folders,
+            #[cfg(feature = "llvm")]
+            self.hosted.as_ref(),
+        ))
     }
 
     fn run(
@@ -849,6 +895,15 @@ impl Host {
                         step.kind,
                         Kind::Build | Kind::Object | Kind::Link | Kind::Image
                     );
+                    if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD)
+                        && !text.trim().is_empty()
+                    {
+                        outcome.notes.push(Note {
+                            step: step.name(),
+                            text,
+                        });
+                        continue;
+                    }
                     // And what it says of its axioms is in their list.
                     let is_known =
                         is_known || step.outputs.iter().any(|it| it.ends_with(".axioms"));
@@ -1200,6 +1255,16 @@ fn parallel<T: Sync, R: Send>(all: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R
 /// Whether Rattle runs on this host.
 const fn can_prove() -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// Whether this host can run the sandbox and one of the supported executable backends.
+const fn can_host() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || cfg!(all(
+            feature = "llvm",
+            target_os = "linux",
+            target_arch = "aarch64"
+        ))
 }
 
 /// The folder of this user's caches, which all checkouts share.

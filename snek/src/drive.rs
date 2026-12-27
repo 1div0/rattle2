@@ -1,14 +1,20 @@
 //! Runs a plan: starts what the session says, each step on a thread that waits for its sandbox.
 
+#[cfg(feature = "llvm")]
+use crate::hosted_llvm::Builder;
 use crate::image;
 use crate::repo::{Repo, place};
 use crate::sandbox::{Done, Sandbox};
 use crate::store::{Store, Trust, copy};
+#[cfg(feature = "llvm")]
+use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
 use snek::Digest;
 use snek::plan::{Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
 use std::collections::BTreeMap;
+#[cfg(feature = "llvm")]
+use std::fs;
 use std::fs::File;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
@@ -58,6 +64,7 @@ pub fn run(
     store: &Store,
     sandbox: &Sandbox,
     folders: &BTreeMap<String, String>,
+    #[cfg(feature = "llvm")] hosted: Option<&Builder>,
 ) -> Printed {
     let mut printed = Printed::default();
     let plan = session.plan();
@@ -97,7 +104,16 @@ pub fn run(
                 let sender = sender.clone();
                 scope.spawn(move || {
                     let (ended, text, status) = match plan.step(id) {
-                        Some(step) => execute(step, &resolved, repo, store, sandbox, folders),
+                        Some(step) => execute(
+                            step,
+                            &resolved,
+                            repo,
+                            store,
+                            sandbox,
+                            folders,
+                            #[cfg(feature = "llvm")]
+                            hosted,
+                        ),
                         None => (
                             Ended::Broken("no such step".to_owned()),
                             String::new(),
@@ -134,9 +150,19 @@ fn execute(
     store: &Store,
     sandbox: &Sandbox,
     folders: &BTreeMap<String, String>,
+    #[cfg(feature = "llvm")] hosted: Option<&Builder>,
 ) -> (Ended, String, u8) {
     let start = Instant::now();
-    let done = try_execute(step, resolved, repo, store, sandbox, folders);
+    let done = try_execute(
+        step,
+        resolved,
+        repo,
+        store,
+        sandbox,
+        folders,
+        #[cfg(feature = "llvm")]
+        hosted,
+    );
     let (word, ended, text, status) = match done {
         Ok((status, outputs, text)) if status == 0 => {
             ("passed", Ended::Passed(outputs), text, status)
@@ -197,27 +223,72 @@ fn try_execute(
     store: &Store,
     sandbox: &Sandbox,
     folders: &BTreeMap<String, String>,
+    #[cfg(feature = "llvm")] hosted: Option<&Builder>,
 ) -> Result<(u8, Outputs, String)> {
     let kept_at = trial_cache(step, resolved.toolchain, repo, folders);
     let before = match &kept_at {
         Some(path) => unpacked(path, store)?,
         None => None,
     };
-    let done = match step.kind {
-        Kind::Image => {
-            let ([script], [output]) = (&step.command[..], &step.outputs[..]) else {
-                bail!("it takes one script and makes one image");
+    let done = if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD) {
+        #[cfg(feature = "llvm")]
+        {
+            let [_, entry, rest @ ..] = step.command.as_slice() else {
+                bail!("a hosted build needs exactly one entry path")
             };
-            let (image, text) =
-                image::link(&step.crate_name, script, &resolved.inputs, repo, store)?;
+            ensure!(
+                rest.is_empty() || rest == ["-O3", "--whole-program"],
+                "a hosted build has an unknown option"
+            );
+            let hosted = hosted.context(
+                "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
+            )?;
+            ensure!(
+                resolved.inputs.len() == 1,
+                "a hosted build needs exactly one MIR package input"
+            );
+            let package = resolved
+                .inputs
+                .values()
+                .next()
+                .context("a hosted build has no MIR package input")?;
+            let package = fs::read(store.file(*package)?)?;
+            let executable = hosted.build(&package, entry)?;
+            let bytes = fs::read(executable)?;
+            let digest = store.add_bytes(&bytes)?;
+            let output = step
+                .outputs
+                .first()
+                .cloned()
+                .context("a hosted build needs one executable output")?;
             Done {
                 status: 0,
-                outputs: [(output.clone(), image)].into(),
-                text,
+                outputs: [(output, digest)].into(),
+                text: "tested (mir2llvm)\n".to_owned(),
                 kept: None,
             }
         }
-        _ => sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?,
+        #[cfg(not(feature = "llvm"))]
+        {
+            bail!("hosted mir2llvm build requested, but snek was built without the `llvm` feature")
+        }
+    } else {
+        match step.kind {
+            Kind::Image => {
+                let ([script], [output]) = (&step.command[..], &step.outputs[..]) else {
+                    bail!("it takes one script and makes one image");
+                };
+                let (image, text) =
+                    image::link(&step.crate_name, script, &resolved.inputs, repo, store)?;
+                Done {
+                    status: 0,
+                    outputs: [(output.clone(), image)].into(),
+                    text,
+                    kept: None,
+                }
+            }
+            _ => sandbox.run(step, resolved, store, before.as_ref().map(|it| it.path()))?,
+        }
     };
     if let (Some(path), Some(kept)) = (kept_at, done.kept) {
         pack(&path, &mut kept.reopen()?)?;

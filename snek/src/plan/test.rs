@@ -240,6 +240,77 @@ fn printing_sees_the_types_of_the_crates_below() {
 }
 
 #[test]
+fn hosted_executable_depends_on_the_mir_package() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let crates = stacked(&[program("b")]);
+    plan.add(
+        &crates,
+        &Mode::Prove {
+            executable: Some(Level::Default),
+        },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    let build = plan
+        .steps()
+        .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(
+        build.inputs.get("/proofs/b.mir"),
+        Some(&From::Step(
+            plan.steps()
+                .find(|(_, it)| it.outputs == ["/proofs/b.mir"])
+                .map(|(id, _)| id)
+                .unwrap(),
+        ))
+    );
+    assert_eq!(build.outputs, ["/proofs/b"]);
+}
+
+#[test]
+fn hosted_helpers_are_copied_with_their_attested_bytes() {
+    let mut plan = Plan::new();
+    plan.hosted = true;
+    let mut tools = tools();
+    let binary = file("mirtext binary");
+    tools.hosted_helpers.insert("mirtext".to_owned(), binary);
+    let package = file("interpret package");
+    tools
+        .hosted_packages
+        .insert("interpret".to_owned(), package);
+    tools
+        .stale_helpers
+        .insert("interpret".to_owned(), file("stale source"));
+    let crates = stacked(&[program("b")]);
+    plan.add(&crates, &PROVE, &logic(), &tools, Some(&printing()))
+        .unwrap();
+    let helper = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["/proofs/mirtext"])
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(
+        helper.command,
+        words(["cp", "/proofs/.mirtext", "/proofs/mirtext"])
+    );
+    assert_eq!(helper.inputs["/proofs/.mirtext"], From::File(binary));
+    let rebuilt = plan
+        .steps()
+        .find(|(_, it)| it.outputs == ["/proofs/interpret"])
+        .map(|(_, it)| it)
+        .unwrap();
+    assert_eq!(rebuilt.command, words([HOSTED_BUILD, "interpret::main"]));
+    assert_eq!(
+        rebuilt.inputs["/proofs/interpret.hosted.json"],
+        From::File(package)
+    );
+}
+
+#[test]
 fn the_interpreter_sees_only_what_a_function_reaches() {
     let mut plan = Plan::new();
     let mut printing = printing();

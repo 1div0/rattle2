@@ -267,6 +267,9 @@ impl Asks {
 
 /// Where the runner's program is, if `SNEK_RUNNER` names it. Without it, `snek` decides by itself, as on every other kind of host.
 fn find() -> Result<Option<PathBuf>> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Ok(None);
+    }
     let Some(it) = std::env::var_os("SNEK_RUNNER").filter(|it| !it.is_empty()) else {
         return Ok(None);
     };

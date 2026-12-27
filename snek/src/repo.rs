@@ -844,12 +844,84 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
         }
         anyhow::Ok(files)
     };
+    let mut hosted_helpers = BTreeMap::new();
+    let mut hosted_packages = BTreeMap::new();
+    let mut stale_helpers = BTreeMap::new();
+    let manifest = pins.stdlib.join("helpers.sha256");
+    let mut attested = BTreeMap::new();
+    if let Ok(text) = fs::read_to_string(&manifest) {
+        for line in text.lines().filter(|it| !it.trim().is_empty()) {
+            let (expected, name) = line
+                .split_once(' ')
+                .with_context(|| format!("{manifest:?} has no separator in `{line}`"))?;
+            let name = name.trim_start();
+            let expected: Digest = expected
+                .parse()
+                .with_context(|| format!("{manifest:?} has no SHA-256 source hash for `{name}`"))?;
+            if !["mirtext", "interpret", "lines"].contains(&name) {
+                bail!("{manifest:?} names unsupported helper `{name}`")
+            }
+            if attested.insert(name.to_owned(), expected).is_some() {
+                bail!("{manifest:?} names helper `{name}` more than once")
+            }
+        }
+    }
+    for name in ["mirtext", "interpret", "lines"] {
+        let actual = helper_source_hash(&pins.checkout, name)?;
+        let binary = pins.stdlib.join(name);
+        let package = pins.stdlib.join(format!("{name}.hosted.json"));
+        if package.is_file() {
+            hosted_packages.insert(name.to_owned(), store.add_bytes(&fs::read(package)?)?);
+        }
+        // A binary without a manifest entry, or without an attestation at all, is never trusted on
+        // a hosted host. It can still be rebuilt from a matching hosted package.
+        if attested
+            .get(name)
+            .is_some_and(|expected| *expected == actual)
+            && binary.is_file()
+        {
+            hosted_helpers.insert(name.to_owned(), store.add_bytes(&fs::read(&binary)?)?);
+        } else {
+            stale_helpers.insert(name.to_owned(), actual);
+        }
+    }
     Ok(Tools {
         harness: harness(pins, store)?,
         printing: ours(&bundle::PRINTING)?,
         joining: ours(&["steps.py", "corpus/join"])?,
         marking: ours(&["steps.py", "lines"])?,
+        hosted_helpers,
+        hosted_packages,
+        stale_helpers,
     })
+}
+
+/// Hashes helper source files by path and bytes, in sorted order.
+fn helper_source_hash(checkout: &Path, name: &str) -> Result<Digest> {
+    let root = checkout.join("rattle");
+    let mut files = Vec::new();
+    walk(&root, &format!("{name}/src"), &mut |path, whole| {
+        let path = path.trim_start_matches('/');
+        files.push((format!("rattle/{path}"), fs::read(whole)?));
+        Ok(())
+    })?;
+    if let Some(script) = match name {
+        "interpret" => Some("interpret.sh"),
+        "lines" => Some("lines/make.py"),
+        _ => None,
+    } {
+        let path = checkout.join("rattle").join(script);
+        files.push((format!("rattle/{script}"), fs::read(path)?));
+    }
+    // All three builds are driven by this script, so a change there invalidates the binary too.
+    let steps = checkout.join("rattle/steps.py");
+    files.push(("rattle/steps.py".to_owned(), fs::read(steps)?));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let listing = files
+        .iter()
+        .map(|(path, bytes)| format!("{}  {path}\n", Digest::of(bytes)))
+        .collect::<String>();
+    Ok(Digest::of(listing.as_bytes()))
 }
 
 fn read_into(

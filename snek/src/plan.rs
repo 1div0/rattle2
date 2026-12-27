@@ -24,6 +24,8 @@ pub(crate) const RATTLE: &str = "/stdlib/rattle";
 const THREADS: &str = "12";
 /// What a step that measures programs writes.
 pub const MEASURED: &str = "/proofs/measured";
+/// Marker for a host-side build through `mir2llvm`, followed by the hosted entry path.
+pub const HOSTED_BUILD: &str = "__snek_hosted_llvm_build";
 /// Where a step has the result of linking the foreign code.
 const IMAGE: &str = "/image";
 /// How many bytes of stack that code can count on. A TLS handshake needs more than Rattle's own 100 KiB.
@@ -415,6 +417,12 @@ pub struct Tools {
     pub joining: BTreeMap<String, Digest>,
     /// The same, of the compiler that marks its MIR.
     pub marking: BTreeMap<String, Digest>,
+    /// Prebuilt helper binaries whose recorded source hash matches the pinned source.
+    pub hosted_helpers: BTreeMap<String, Digest>,
+    /// Hosted MIR packages that can rebuild a helper through the common builder.
+    pub hosted_packages: BTreeMap<String, Digest>,
+    /// Helper binaries present in the bundle whose source hash is stale.
+    pub stale_helpers: BTreeMap<String, Digest>,
 }
 
 /// What to print of a proven program.
@@ -436,6 +444,8 @@ pub struct Plan {
     exports: Vec<Export>,
     /// By their folders, the libraries that it has all steps of. Most are below many crates.
     libraries: BTreeMap<String, Vec<Library>>,
+    /// Whether executable-running paths use the hosted LLVM backend on this host.
+    hosted: bool,
 }
 
 /// A library that was planned, with all that its steps were made of.
@@ -641,7 +651,10 @@ impl Draft {
 impl Plan {
     /// A plan with no steps.
     pub fn new() -> Self {
-        Plan::default()
+        Plan {
+            hosted: !cfg!(all(target_os = "linux", target_arch = "x86_64")),
+            ..Plan::default()
+        }
     }
 
     /// All steps, each after those that it needs.
@@ -1221,8 +1234,7 @@ impl Plan {
 
     /// Prints the MIR of these functions, with marks, and the line of each mark.
     fn marks(&mut self, crates: &[Crate], last: &Crate, functions: Digest, tools: &Tools) {
-        let script = "cd /rattle/rattle && exec python3 -I /ours/lines/make.py";
-        let lines = self.tool_from("lines", script, tools.marking.iter());
+        let lines = self.tool("lines", tools);
         let mirtext = self.tool("mirtext", tools);
         let [marked, places] =
             ["marked.json", "lines"].map(|it| format!("/proofs/{}.{it}", last.name()));
@@ -1386,7 +1398,37 @@ impl Plan {
             _ => None,
         };
         let executable = format!("/proofs/{}", own.stem);
-        let compiled = (level.is_some() || printing.is_some()).then(|| {
+        // On non-x86-64 hosts printing must not start Rattle's native executable. The MIR package
+        // and interpreter cases already exercise the translated functions. An explicit executable
+        // request remains a build request and is handled by the hosted runner at the outer layer.
+        let compiled = (level.is_some() || (printing.is_some() && !self.hosted)).then(|| {
+            if self.hosted && level.is_some() {
+                let entry = format!("{}::main", own.name);
+                let optimization = matches!(level, Some(Level::O3)).then_some("-O3");
+                let whole_program = matches!(level, Some(Level::O3)).then_some("--whole-program");
+                let command = [
+                    Some(HOSTED_BUILD),
+                    Some(entry.as_str()),
+                    optimization,
+                    whole_program,
+                ]
+                .into_iter()
+                .flatten()
+                .map(ToOwned::to_owned)
+                .collect();
+                let step = Step {
+                    kind: Kind::Build,
+                    crate_name: own.stem.clone(),
+                    command,
+                    inputs: [(path.clone(), From::Step(mir))].into(),
+                    outputs: vec![executable.clone()],
+                    has_checkout: false,
+                    kept: None,
+                };
+                let hosted = self.push(step);
+                self.export(own.stem.clone(), hosted, executable.clone());
+                return hosted;
+            }
             let options = match level {
                 Some(Level::O3) => words(["-O3", "--whole-program"]),
                 _ => Vec::new(),
@@ -1395,6 +1437,7 @@ impl Plan {
             self.export(own.stem.clone(), compiled, executable.clone());
             compiled
         });
+        // The hosted lowering and C runtime are tested, not part of Rattle's MIR proof.
         proof.extend(compiled.filter(|_| level.is_some()));
         let claim = Claim::Proven {
             mir: Some((mir, path.clone())),
@@ -1505,9 +1548,66 @@ impl Plan {
 
     /// Compiles rattle/mirtext or rattle/interpret, which no proof covers.
     fn tool(&mut self, name: &str, tools: &Tools) -> StepId {
-        let script = format!("cd /rattle/rattle && exec python3 -I /ours/steps.py {name}");
-        let folder = format!("/ours/{name}/");
-        let files = tools.printing.iter();
+        if self.hosted
+            && let Some(binary) = tools.hosted_helpers.get(name)
+        {
+            let output = format!("/proofs/{name}");
+            let step = Step {
+                kind: Kind::Build,
+                crate_name: name.to_owned(),
+                command: words(["cp", &format!("/proofs/.{name}"), &output]),
+                inputs: [(format!("/proofs/.{name}"), From::File(*binary))].into(),
+                outputs: vec![output],
+                has_checkout: false,
+                kept: None,
+            };
+            return self.push(step);
+        }
+        if self.hosted
+            && let Some(source) = tools.stale_helpers.get(name)
+        {
+            let output = format!("/proofs/{name}");
+            if let Some(package) = tools.hosted_packages.get(name) {
+                let entry = format!("{name}::main");
+                let step = Step {
+                    kind: Kind::Build,
+                    crate_name: name.to_owned(),
+                    command: words([HOSTED_BUILD, &entry]),
+                    inputs: [(format!("/proofs/{name}.hosted.json"), From::File(*package))].into(),
+                    outputs: vec![output],
+                    has_checkout: false,
+                    kept: None,
+                };
+                return self.push(step);
+            }
+            let message = format!(
+                "the prebuilt {name} helper is missing or has a source hash mismatch (current source hash {source}); rebuild it with the hosted mir2llvm builder (LLVM 23 clang/opt/llc), or install that toolchain"
+            );
+            let script = format!("echo '{}' >&2; exit 1", message.replace('\'', "'\\''"));
+            let step = Step {
+                kind: Kind::Build,
+                crate_name: name.to_owned(),
+                command: words(["bash", "-euo", "-c", &script]),
+                inputs: BTreeMap::new(),
+                outputs: vec![output],
+                has_checkout: false,
+                kept: None,
+            };
+            return self.push(step);
+        }
+        let (script, folder, files) = if name == "lines" {
+            (
+                "cd /rattle/rattle && exec python3 -I /ours/lines/make.py".to_owned(),
+                "/ours/lines/".to_owned(),
+                tools.marking.iter(),
+            )
+        } else {
+            (
+                format!("cd /rattle/rattle && exec python3 -I /ours/steps.py {name}"),
+                format!("/ours/{name}/"),
+                tools.printing.iter(),
+            )
+        };
         let files = files.filter(|it| it.0 == "/ours/steps.py" || it.0.starts_with(&folder));
         self.tool_from(name, &script, files)
     }
@@ -1579,7 +1679,23 @@ impl Plan {
         self.prove(&harness, &mut runner, &below, logic);
         proof.extend(runner.proof());
         let executable = format!("/proofs/{}", runner.stem);
-        let compiled = self.verdict(&runner, &below, logic, &executable, Vec::new(), None);
+        let compiled = if self.hosted {
+            let package = format!("{executable}.mir");
+            let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
+            let entry = format!("{}::main", runner.name);
+            let hosted = Step {
+                kind: Kind::Build,
+                crate_name: runner.stem.clone(),
+                command: words([HOSTED_BUILD, &entry]),
+                inputs: [(package, From::Step(mir))].into(),
+                outputs: vec![executable.clone()],
+                has_checkout: false,
+                kept: None,
+            };
+            self.push(hosted)
+        } else {
+            self.verdict(&runner, &below, logic, &executable, Vec::new(), None)
+        };
 
         // The second program is for tests with `io` clauses, which we don't support. An empty one fails them.
         let report = format!("/proofs/{stem}.report");

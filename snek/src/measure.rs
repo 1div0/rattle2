@@ -105,6 +105,8 @@ pub struct Report {
     /// The geometric mean over all entries of what native costs, divided by what LLVM costs.
     #[serde(skip_serializing_if = "Option::is_none")]
     native_to_llvm: Option<f64>,
+    #[serde(skip)]
+    hosted: bool,
 }
 
 /// A program of this checkout that Rattle can build and count.
@@ -185,7 +187,9 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
         Some(_) => Unit::Instructions,
         None => Unit::CpuNanoseconds,
     };
-    report(unit, base, &programs, &measured)
+    let mut report = report(unit, base, &programs, &measured)?;
+    report.hosted = host.uses_hosted();
+    Ok(report)
 }
 
 /// The function that the driver adds to the crate in this folder.
@@ -249,7 +253,16 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
             .with_context(|| format!("can't measure {}", host.repo.path(folder)))?;
         *main = host.store.add_bytes(source.as_bytes())?;
         let mut add = |mode| plan.add(&crates, &mode, &host.logic, &host.tools, None);
-        add(Mode::Unproved)?;
+        let mode = if host.uses_hosted() {
+            // Hosted binaries need the proven MIR package. The native unproved build has no
+            // package for mir2llvm to consume.
+            Mode::Prove {
+                executable: Some(snek::plan::Level::O3),
+            }
+        } else {
+            Mode::Unproved
+        };
+        add(mode)?;
         if has_mir {
             add(Mode::Entry {
                 path: entry(folder),
@@ -508,6 +521,7 @@ fn report(
         rattle_native: Table { entries: native },
         native_to_llvm: native_to_llvm.transpose()?,
         snek_rs_rustc: (!llvm.is_empty()).then_some(Table { entries: llvm }),
+        hosted: false,
     })
 }
 
@@ -530,7 +544,12 @@ impl Report {
     /// The tables for people, each with one compiler.
     pub fn text(&self) -> Result<String> {
         let mut text = String::new();
-        text.push_str(&self.table("Rattle-native", &self.rattle_native)?);
+        let title = if self.hosted {
+            "tested (mir2llvm)"
+        } else {
+            "Rattle-native"
+        };
+        text.push_str(&self.table(title, &self.rattle_native)?);
         if let (Some(llvm), Some(ratio)) = (&self.snek_rs_rustc, self.native_to_llvm) {
             write!(text, "\n{}", self.table("`snek rs` → `rustc`", llvm)?)?;
             writeln!(
