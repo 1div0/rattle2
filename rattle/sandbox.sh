@@ -11,8 +11,8 @@
 # last two add a folder of ours. That home directory is one for all our checkouts, and builds of Rattle run what is in
 # it, so third-party code gets --empty-home.
 #
-# It is for what our scripts run. `snek` starts its own steps, which see less, as snek/src/sandbox.rs has it, and says where
-# the /usr of both is, but for that of --build.
+# It is for scripts that run untrusted corpus programs and FHS builds. Trusted
+# proof steps use snek's Rust-staged runner instead.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,20 +56,18 @@ if [ -x /usr/bin/bwrap ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivil
 fi
 
 mkdir -p "$RATTLE_CACHE/home" "$roots"
-if [ "$package" = rattle-root ]; then
-	root=$("$repo/rattle/snek.sh" toolchain --root)
-else
-	# Nix takes a while to say where the root is, and says the same for the same flake on the same kind of host.
-	flake=$({ uname -m && sha256sum <"$repo/nix/rattle-root.nix" && sha256sum <"$repo/flake.lock"; } | sha256sum)
-	# Nix remembers this path as what keeps the root from its garbage collection, so no other link may lead to it.
-	link=$(realpath "$roots")/$package-${flake%% *}
-	if [ ! -e "$link" ]; then
-		{
-			flock 6
-			[ -e "$link" ] || nix build --out-link "$link" "$repo#$package" 6>&-
-		} 6>"$link.lock"
-	fi
-	root=$(readlink "$link")
+# Nix takes a while to say where the root is, and says the same for the same flake on the same kind of host.
+flake=$({ uname -m && sha256sum <"$repo/nix/rattle-root.nix" && sha256sum <"$repo/flake.lock"; } | sha256sum)
+# Nix remembers this path as what keeps the root from its garbage collection, so no other link may lead to it.
+link=$(realpath "$roots")/$package-${flake%% *}
+if [ ! -e "$link" ]; then
+	{
+		flock 6
+		[ -e "$link" ] || nix build --out-link "$link" "$repo#$package" 6>&-
+	} 6>"$link.lock"
+fi
+root=$(readlink "$link")
+if [ "$package" != rattle-root ]; then
 	certificates=(--ro-bind "$root/etc/ssl" /etc/ssl --setenv SSL_CERT_FILE /etc/ssl/certs/ca-bundle.crt)
 fi
 # The loader looks up libraries only in a cache beside its own files. The root
@@ -95,7 +93,6 @@ glibc=$(dirname "$(dirname "$(realpath "$root/$loader")")")
 libraries=$roots/${root##*/}.ld.so.cache
 if [ ! -e "$libraries" ]; then
 	{
-		# `snek` takes the same lock.
 		flock 6
 		if [ ! -e "$libraries" ]; then
 			new=$(mktemp "$libraries.XXXXXX")

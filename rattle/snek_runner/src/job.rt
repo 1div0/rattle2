@@ -52,8 +52,7 @@ impl Shared {
 pub enum How {
     /// With these words, which start its sandbox.
     Sealed { words: Vec<Vec<u8>>, lends_cores: bool },
-    /// With this script of the checkout at this path, which finds the files at these places.
-    Script { root: String, script: String, files: Vec<(String, Digest)> },
+
 }
 
 /// All that a thread needs of a step.
@@ -90,10 +89,8 @@ impl Job {
         }
         let said = format!("{}/said.{}", shared.scratch, self.id);
         let errors = File::create(&said).map_err(|it| format!("can't write {said}: {it}"))?;
-        let done = match &self.how {
-            How::Sealed { words, lends_cores } => self.seal(words, *lends_cores, &errors, shared),
-            How::Script { root, script, files } => self.script(root, script, files, &errors, shared),
-        };
+        let How::Sealed { words, lends_cores } = &self.how;
+        let done = self.seal(words, *lends_cores, &errors, shared);
         let text = bytes(&said)?;
         let shown = |why: String| format!("{why}: {}", String::from_utf8_lossy(&text));
         let mut done = done.map_err(shown)?;
@@ -115,7 +112,7 @@ impl Job {
         Ok(sent)
     }
 
-    /// Takes what `step.sh` sends, which has run code that we don't trust: how the command ended, and then just the files that were
+    /// Takes what the direct staged worker sends, which has run code that we don't trust: how the command ended, and then just the files that were
     /// asked for, in their order.
     fn receive(&self, from: &mut impl BufRead, shared: &Arc<Shared>) -> Result<Done, String> {
         let first = line(from)?;
@@ -145,38 +142,7 @@ impl Job {
         }
     }
 
-    /// Links the foreign code of a program. The script sees the whole checkout, so its key names what it has to be hashed for, and a
-    /// change of that while it runs is an error.
-    fn script(
-        &self,
-        root: &str,
-        script: &str,
-        files: &[(String, Digest)],
-        errors: &File,
-        shared: &Arc<Shared>,
-    ) -> Result<Done, String> {
-        let is_same = || -> Result<(), String> {
-            for (path, digest) in files {
-                if hash(path).ok() != Some(*digest) {
-                    return Err(format!("{path} changed while the image was linked, so prove it again"));
-                }
-            }
-            Ok(())
-        };
-        let [output] = self.outputs.as_slice() else { return Err(String::from("a script makes one image")) };
-        let place = format!("{}/made.{}.0", shared.scratch, self.id);
-        File::create(&place).map_err(|it| format!("can't write {place}: {it}"))?;
-        is_same()?;
-        let words = ["bash".to_string(), format!("{root}/{script}"), place.clone()].map(|it| it.into_bytes());
-        process::run(&words, errors).map_err(|it| format!("{script} ended with {it}"))?;
-        is_same()?;
-        let image = bytes(&place)?;
-        if image.is_empty() {
-            return Err(format!("{script} wrote no image"));
-        }
-        let made = Made { path: output.clone(), digest: sha256(image), place };
-        Ok(Done { status: 0, outputs: vec![made], kept: None, text: Vec::new() })
-    }
+
 }
 
 fn misplaced(header: &str) -> String {

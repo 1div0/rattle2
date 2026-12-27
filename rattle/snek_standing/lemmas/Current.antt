@@ -1,3 +1,4 @@
+from Rattle.snek_plan.specs.Lemmas.Current use direct
 -- What `conditional` comes to: which processes finished, what they read, and whose list of axioms the claim names.
 from Prim.Native.Nat use ℕ, suc, zero
 from Rattle.snek_builds.specs.Foreign use axioms_of, image, join, read_files, read_written
@@ -81,7 +82,7 @@ nothing_is_stale h it aim of asked list given holds i one file is there present 
     record {
       planned = read; finished = done;
       command = sym (ap (λ it. it.command) same) ∙ read.is.command;
-      read = read_ours (at_path one file.path) file.digest done.read (subst (λ it. Has it.inputs (input one file)) same (read.is.no_less (input one file) read.there))
+      read = read_ours (at_path one file.path) file.digest done.read (subst (λ it. Has it.inputs (input one file)) same (direct read.is (input one file) read.there))
     }
 
 -- The list that the claim names was written by a process that finished, whose command is that of this program's verdict: it takes
@@ -149,7 +150,7 @@ the_image_is_current h it aim of made foreign list linked program links holds fi
     record {
       finished = done;
       script = ([], sym (ap (λ it. it.command) same) ∙ is.command ∙ says foreign.sources links.written first);
-      read = read_ours file.path file.digest done.read (subst (λ it. Has it.inputs _) same (is.no_less _ reads))
+      read = read_ours file.path file.digest done.read (subst (λ it. Has it.inputs _) same (direct is _ reads))
     }
   where
     of_written : (written : List Written) (it : Draft) → (read_written written it).command ≡ it.command

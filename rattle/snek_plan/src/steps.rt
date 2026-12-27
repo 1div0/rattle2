@@ -5,7 +5,7 @@ use crate::draft::{Draft, joined};
 use snek_ledger::command::{
     AN_ANTT, AN_BODIES, AN_CHECKED_LOGIC, AN_CODEGEN_INTERFACE, AN_CODEGEN_OUTPUT, AN_CONTRACTS, AN_CRATE_NAME, AN_EXPORT_OUTPUT,
     AN_INTERFACE, AN_LIBRARY_CRATES, AN_LOGIC, AN_LOGIC_HASHES, AN_MIR, AN_O3, AN_OUTPUT, AN_SPEC, AN_TESTS, AN_THREADS,
-    AN_UNTRACKED, AN_WHOLE_PROGRAM, BODIES, CONTRACTS, INTERFACE, RATTLE, THEOREM, TYPING, VERDICT,
+    AN_WHOLE_PROGRAM, BODIES, CONTRACTS, INTERFACE, RATTLE, THEOREM, TYPING, VERDICT,
 };
 use snek_ledger::ledger::Source;
 
@@ -33,10 +33,10 @@ pub enum Making {
     Fast,
 }
 
-pub const IN_PROOFS: [u8; 8] = *b"/proofs/";
-pub const IN_CRATES: [u8; 8] = *b"/crates/";
-pub const IN_LIBRARY: [u8; 15] = *b"/stdlib/crates/";
-pub const IN_LOGIC: [u8; 15] = *b"=/stdlib/logic/";
+pub const IN_PROOFS: [u8; 7] = *b"proofs/";
+pub const IN_CRATES: [u8; 7] = *b"crates/";
+pub const IN_LIBRARY: [u8; 14] = *b"stdlib/crates/";
+pub const IN_LOGIC: [u8; 14] = *b"=stdlib/logic/";
 pub const LOGIC_SRC: [u8; 4] = *b"/src";
 pub const SLASH: [u8; 1] = *b"/";
 pub const IS: [u8; 1] = *b"=";
@@ -59,10 +59,10 @@ pub const LIB_ROOT: [u8; 10] = *b"src/lib.rt";
 pub const MAIN_ROOT: [u8; 11] = *b"src/main.rt";
 /// The threads that Rattle's Bazel rules give a proof.
 pub const THREADS: [u8; 2] = *b"12";
-pub const CRATES_LOGIC: [u8; 21] = *b"/stdlib/checked_logic";
-pub const CRATES_HASHES: [u8; 20] = *b"/stdlib/logic.hashes";
-pub const LINUX_LOGIC: [u8; 27] = *b"/stdlib/checked_linux_logic";
-pub const LINUX_HASHES: [u8; 26] = *b"/stdlib/linux_logic.hashes";
+pub const CRATES_LOGIC: [u8; 20] = *b"stdlib/checked_logic";
+pub const CRATES_HASHES: [u8; 19] = *b"stdlib/logic.hashes";
+pub const LINUX_LOGIC: [u8; 26] = *b"stdlib/checked_linux_logic";
+pub const LINUX_HASHES: [u8; 25] = *b"stdlib/linux_logic.hashes";
 
 // The crates of the standard library, each after those that it uses.
 pub const CORE: [u8; 4] = *b"core";
@@ -224,7 +224,6 @@ pub fn common(draft: &mut Draft, it: &Crate, logics: &Logic, made: &[Planned])
     logic(draft, &CRATES_LOGIC, &CRATES_HASHES, &logics.crates);
     sources(draft, it, made);
     contracts_below(draft, it, made, &DOT_BELOW);
-    draft.say(&AN_UNTRACKED);
 }
 
 /// Reads this part of a crate's files.
