@@ -153,6 +153,11 @@ fn guarded_transmutes_and_enum_copies_on_both_pointer_widths() {
     let (folder, program) = width_fixture();
     let path = folder.path();
     succeeds(&mut Command::new(program), path);
+    check_32_bit_targets(path);
+}
+
+#[track_caller]
+fn check_32_bit_targets(path: &Path) {
     // Generate code, since metadata alone doesn't instantiate the transmute's size assertion.
     succeeds(
         Command::new("rustc").args([
@@ -876,4 +881,30 @@ fn a_mean_of_bytes_is_one_step() {
             ),
         ],
     );
+}
+
+#[test]
+fn bit_operations() {
+    let mir = include_str!("../../mir2llvm/tests/bits.mir");
+    let entries = [
+        "rounds",
+        "schedule",
+        "deposit",
+        "extract_bits",
+        "product",
+        "wide",
+        "left",
+        "right",
+    ];
+    let main = include_str!("../../mir2llvm/tests/kit/bits_main.in");
+    let (folder, program) = build(mir, &entries, main);
+    succeeds(&mut Command::new(&program), folder.path());
+    succeeds(
+        Command::new("rustc")
+            .args(["--edition", "2024", "--cfg", "mir2rs_scalar", "-o"])
+            .args([&program, &folder.path().join("main.rs")]),
+        folder.path(),
+    );
+    succeeds(&mut Command::new(program), folder.path());
+    check_32_bit_targets(folder.path());
 }
