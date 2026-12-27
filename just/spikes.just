@@ -51,6 +51,11 @@ fanout: toolchain
 native-ffi: toolchain
     quest gate rattle/native_ffi.sh
 
+# Prove rattle/native_ffi and have moq's own client publish and subscribe through its server, over QUIC on loopback. It gets moq from GitHub.
+[group('ffi')]
+native-moq: toolchain
+    quest gate rattle/native_moq/stock.sh
+
 # Prove rattle/native_relay, a relay on epoll with no foreign code, compile it at -O3, and test it over loopback.
 [group('spikes')]
 native-relay: toolchain

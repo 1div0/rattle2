@@ -1,0 +1,15 @@
+# Not a member of the root's workspace: only `just native-moq` needs moq's repository, which `snek` gets for `parity/wire`.
+[workspace]
+
+[package]
+name = "parity-native-moq"
+description = "moq's own client against the MoQ server in the image of rattle/native_ffi"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+moq-net = { path = "../../.tmp/wire/moq/rs/moq-net", features = ["async"] }
+moq-tokio = { path = "../../.tmp/wire/moq/rs/moq-tokio" }
+tokio = { version = "1", features = ["full"] }
+url = "2"

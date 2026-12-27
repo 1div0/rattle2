@@ -1,0 +1,11 @@
+-- The names that the crate's clauses use.
+mod specs where
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.moq_quic.types use short-LINKS_MAX as LINKS_MAX
+from Rattle.std.specs.Collections.BTree use BTreeMap, entries
+from RattleGenerated.Prelude use length
+
+-- No map or set has more entries than a session has streams.
+abbrev pub IsShort : {K V : Type 0} → BTreeMap K V → Type 0
+IsShort it = length (entries it) ≤ LINKS_MAX

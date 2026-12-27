@@ -28,6 +28,7 @@ just fanout                     # prove rattle/fanout, and run it
 just native-ffi                 # prove rattle/native_ffi, given its axioms, and run it
 just native-ffi-bench bench     # time calls between Rattle and foreign code beside Rust alone, or count instructions (sim)
 just lockdown                   # prove rattle/lockdown, and let Linux refuse what its probe tries after it
+just native-moq                 # prove rattle/native_ffi, and have moq's own client talk to its image
 just native-relay               # prove rattle/native_relay, compile it at -O3, and test it over loopback
 just native-relay-bench         # compare its instructions and time for each frame with the same cores through mir2rs and rustc
 just cancellation-sim           # prove rattle/cancellation, compare its two receivers, and count the instructions of each
