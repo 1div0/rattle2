@@ -14,10 +14,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod test;
 
-/// Counts the instructions of a program's functions, in the sandbox.
-pub(crate) const COUNT: &str = include_str!("bench/count.sh");
-/// Times those of one or more programs, in turns.
-pub(crate) const TIME: &str = include_str!("bench/time.py");
 /// What `driver` adds to a crate, after the function for each entry.
 const REST: &str = include_str!("bench/driver.rt");
 /// The program around the Rust that `snek rs` makes of `ENTRY`.
@@ -163,7 +159,7 @@ pub struct Measured {
     pub total: u64,
 }
 
-/// Reads what the scripts print: the program, the entry, the passes, their cost, that of no pass, and the total of one. If
+/// Reads what the measurement step prints: the program, the entry, the passes, their cost, that of no pass, and the total of one. If
 /// they were timed, what the clock says of the passes and of none is last.
 pub fn measured(text: &str) -> Result<Vec<Measured>, Error> {
     let read = |line: &str| {

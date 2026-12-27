@@ -5,6 +5,9 @@
 
 use std::io;
 
+#[cfg(target_os = "linux")]
+use std::{collections::BTreeSet, fs};
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Signal(i32);
 
@@ -18,18 +21,6 @@ impl Signal {
     pub const fn as_raw(self) -> i32 {
         self.0
     }
-}
-
-/// SAFETY: `geteuid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-pub fn geteuid() -> u32 {
-    // SAFETY: `geteuid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-    unsafe { libc::geteuid() as u32 }
-}
-
-/// SAFETY: `getegid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-pub fn getegid() -> u32 {
-    // SAFETY: `getegid` has no pointers, preconditions, or side effects beyond reading this process's credentials.
-    unsafe { libc::getegid() as u32 }
 }
 
 /// Disable core dumps for this process.
@@ -61,11 +52,61 @@ pub fn kill_process_group(pgid: i32, signal: Signal) -> io::Result<()> {
 }
 
 /// Send a signal to one process. Signal 0 checks whether it still exists.
-#[cfg(test)]
 pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
     // SAFETY: `kill` accepts any process id and signal number. No Rust references cross the FFI boundary.
     let result = unsafe { libc::kill(pid, signal.as_raw()) };
     (result == 0)
         .then_some(())
         .ok_or_else(io::Error::last_os_error)
+}
+
+/// Kill a process and the descendants visible in its Linux process tree.
+///
+/// Native-runner workers share the runner's process group, so killing that
+/// group would also kill the runner. Snapshotting the descendants lets a
+/// timeout stop the command's whole tree while leaving the worker alive long
+/// enough to report status 124 and drain its pipes.
+#[cfg(target_os = "linux")]
+pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
+    let mut todo = vec![root];
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    while let Some(pid) = todo.pop() {
+        if !seen.insert(pid) {
+            continue;
+        }
+        order.push(pid);
+        let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
+            Ok(tasks) => tasks,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for task in tasks {
+            let children = match fs::read_to_string(task?.path().join("children")) {
+                Ok(children) => children,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            for child in children.split_ascii_whitespace() {
+                let child = child.parse().map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("invalid child pid: {error}"),
+                    )
+                })?;
+                todo.push(child);
+            }
+        }
+    }
+
+    let mut first_error = None;
+    for pid in order.into_iter().rev() {
+        if let Err(error) = kill_process(pid, signal)
+            && error.kind() != io::ErrorKind::NotFound
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
 }

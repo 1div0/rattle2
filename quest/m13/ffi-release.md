@@ -17,9 +17,9 @@ It publishes nothing.
 | Kotlin and Java | A Maven JAR, and an AAR for Android |
 | C and C++ | Archives with files for CMake and `pkg-config` |
 | Go | A module, with the libraries beside it |
-| Node and React Native | npm packages (plus a `--lang web` npm tarball target taking `snek js` output for [`m14/delete-rust2.md`](/quest/m14/delete-rust2.md)) |
+| [Node and React Native](/docs/snek-ffi.md#node-and-react-native) | npm packages, of what `snek ffi` writes and the libraries beside it (plus a `--lang web` npm tarball target taking `snek js` output for [`m14/delete-rust2.md`](/quest/m14/delete-rust2.md)) |
 
-- React Native and `abi3t` left rust2's packager before we port it; take them from the commits named in [Node and React Native](/quest/m13/ffi-node-and-react-native.md) (`54aca9e5`) and from [`61a6a765`](https://github.com/kixel-ai/rust2/tree/61a6a76556fd6aade73d12089f0676c82df87048/ffi). [`build.sh`](/snek-ffi/python/build.sh) builds both of Python's. Dart and C# are omitted.
+- React Native and `abi3t` left rust2's packager before we port it; take them from [`54aca9e5`](https://github.com/kixel-ai/rust2/tree/54aca9e513c75d4eb2a312d1981ba06377789cd5/ffi) and [`61a6a765`](https://github.com/kixel-ai/rust2/tree/61a6a76556fd6aade73d12089f0676c82df87048/ffi). [`build.sh`](/snek-ffi/python/build.sh) builds both of Python's. Dart and C# are omitted.
 - **What is packed:** a crate, or [a library of several](/docs/snek-ffi.md#a-library-of-several-crates) such as [`ffi`](/ffi).
 - **From MIR:** a package is built from the crate's MIR, so its consumer and its builder need no Rattle. The package names the hash of that MIR and the commit of Rattle that proved it. It says that the proof covers the MIR, and not the binary.
 - **The lock:** a package whose `api.json` breaks the last one is refused without a new major version.
@@ -32,7 +32,6 @@ It publishes nothing.
 ## Required
 
 - [Kotlin](/quest/m13/ffi-python-and-kotlin.md) - writes what the JAR and the AAR hold
-- [Node and React Native](/quest/m13/ffi-node-and-react-native.md) - writes what the npm packages hold
 
 ## Hosts
 

@@ -39,7 +39,7 @@ export function exercise(api: Api, names: string[]) {
 	const rate = Result.split(api.moq_auth.check_rate(1n));
 	if (rate.tag !== "Ok") throw new Error("check_rate");
 	const { Defaults } = api.moq_mux_core;
-	if (Defaults.split(Defaults.new(1, 2, 3)).fields.size !== 1) throw new Error("Defaults.new");
+	Defaults.new(1, 2, 3)[Symbol.dispose]();
 
 	const low = api.make(names.indexOf("Option<u64>"), "Some", 2n);
 	if (api.split(low).fields[0] !== 2n) throw new Error("low-level scalar field");
@@ -69,6 +69,8 @@ function invalid(api: Api) {
 	api.types.Option_u64.make("Some", { _0: 1 });
 	// @ts-expect-error Defaults is opaque
 	api.moq_mux_core.Defaults.make({});
+	// @ts-expect-error Defaults has private fields
+	api.moq_mux_core.Defaults.split(api.moq_mux_core.Defaults.new(1, 2, 3));
 	// @ts-expect-error a low-level scalar field may have no disposal method
 	api.split(api.make(0, "")).fields[0][Symbol.dispose]();
 }

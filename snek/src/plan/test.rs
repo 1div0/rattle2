@@ -15,53 +15,6 @@ fn joined(axiom: Option<&str>) -> Mode {
     }
 }
 
-/// Runs the step that compares a verdict's axioms with the committed ones, on these files.
-fn compares(committed: Option<&str>, listed: &str) -> Result<(), String> {
-    let plan = plan(&[library("a"), program("b")], &Mode::Linked(foreign()));
-    let step = step(&plan, "b.axioms");
-    let folder = tempfile::tempdir().unwrap();
-    let (ours, theirs) = (folder.path().join("ours"), folder.path().join("theirs"));
-    if let Some(it) = committed {
-        std::fs::write(&ours, it).unwrap();
-    }
-    std::fs::write(&theirs, listed).unwrap();
-    let (program, words) = step.command.split_first().unwrap();
-    let (script, _paths) = words.split_at(words.len() - 2);
-    let mut command = std::process::Command::new(program);
-    let output = command.args(script).args([ours, theirs]).output().unwrap();
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(String::from_utf8(output.stderr).unwrap())
-}
-
-#[test]
-fn only_the_committed_axioms_pass() {
-    let listed = "head\n\naxiom a::f\n    pub fn f();\n";
-    let committed = "head\n\naxiom a::f\n    // Why: it does.\n    pub fn f();\n";
-    // One that has nothing but a reason has no axiom.
-    let reason = "    // Why: it does.\n";
-    for (ours, theirs) in [
-        (committed, listed),
-        (listed, listed),
-        ("", ""),
-        (reason, ""),
-    ] {
-        assert_eq!(compares(Some(ours), theirs), Ok(()));
-    }
-    for (ours, theirs) in [
-        (Some(committed), "head\n"),
-        (Some("head\n"), listed),
-        (None, listed),
-        (None, ""),
-    ] {
-        let said = compares(ours, theirs).unwrap_err();
-        assert!(said.contains("rests on other axioms"), "{said}");
-    }
-    // It says what is new, so that someone can commit that.
-    assert!(compares(None, listed).unwrap_err().contains("> axiom a::f"));
-}
-
 #[test]
 fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     let axioms = |mode: &Mode| {
@@ -74,8 +27,8 @@ fn a_verdict_takes_only_the_axioms_that_it_was_given() {
             .collect();
         // Whatever takes the image shows it in its key.
         for step in steps {
-            let is_named = step.command.iter().any(|it| it == "/image");
-            assert_eq!(is_named, step.inputs.contains_key("/image"));
+            let is_named = step.command.iter().any(|it| it == "image");
+            assert_eq!(is_named, step.inputs.contains_key("image"));
             assert_eq!(
                 is_named,
                 step.command.iter().any(|it| it == "--foreign-stack")
@@ -106,7 +59,7 @@ fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     // Someone committed each that it took, and what they are is from that verdict.
     let compared = step(&plan, "b.axioms");
     assert_eq!(
-        compared.inputs["/crates/b/list.axioms"],
+        compared.inputs["crates/b/list.axioms"],
         From::File(foreign().axioms.1.unwrap())
     );
     let Some(Claim::Conditional {
@@ -180,8 +133,7 @@ fn each_file_that_a_command_names_is_there() {
                 .command
                 .iter()
                 .flat_map(|it| it.split(['=', ',', ' ', '>', '<']));
-            for path in named.filter(|it| it.starts_with("/proofs/") || it.starts_with("/crates/"))
-            {
+            for path in named.filter(|it| it.starts_with("proofs/") || it.starts_with("crates/")) {
                 let is_there =
                     step.inputs.contains_key(path) || step.outputs.iter().any(|it| it == path);
                 assert!(
@@ -205,19 +157,16 @@ fn a_proof_sees_only_what_it_should() {
     };
     // What only a proof reads must not rebuild what others wait for.
     for name in ["a.interface", "a.bodies", "a.contracts"] {
-        assert!(!sees(name, "/crates/a/proofs"), "{name}");
+        assert!(!sees(name, "crates/a/proofs"), "{name}");
     }
-    assert!(!sees("a.interface", "/crates/a/specs") && sees("a.contracts", "/crates/a/specs"));
-    assert!(sees("a.theorem", "/crates/a/proofs") && sees("b.theorem", "/crates/b/specs"));
-    // A crate sees the contracts of those below, never their source.
-    assert!(
-        !plan.steps().any(|it| it.1.crate_name == "b"
-            && it.1.inputs.keys().any(|it| it.starts_with("/crates/a/")))
-    );
+    assert!(!sees("a.interface", "crates/a/specs") && sees("a.contracts", "crates/a/specs"));
+    assert!(sees("a.theorem", "crates/a/proofs") && sees("b.theorem", "crates/b/specs"));
+    // Proofs recheck the sources of contracts they read. Compilation still needs only interfaces.
+    assert!(sees("b.theorem", "crates/a/src") && !sees("b.bodies", "crates/a/src"));
     let verdict = step(&plan, "b.mir");
     for input in ["a.typing", "b.theorem", "a.rtb", "b.rtb"] {
         assert!(
-            verdict.inputs.contains_key(&format!("/proofs/{input}")),
+            verdict.inputs.contains_key(&format!("proofs/{input}")),
             "{input}"
         );
     }
@@ -233,7 +182,7 @@ fn printing_sees_the_types_of_the_crates_below() {
     let (_, step) = plan.steps().find(|it| it.1.kind == Kind::Print).unwrap();
     for name in ["a", "b"] {
         assert!(
-            step.inputs.contains_key(&format!("/proofs/{name}.rti")),
+            step.inputs.contains_key(&format!("proofs/{name}.rti")),
             "{name}"
         );
     }
@@ -262,17 +211,12 @@ fn the_interpreter_sees_only_what_a_function_reaches() {
     assert!(steps.iter().map(|it| it.0).eq(ran.iter().map(|it| it.0)));
     let each = [("f_cases", "cases"), ("g_cases", "more")];
     for ((id, step), (name, cases)) in steps.into_iter().zip(each) {
-        let slice = format!("/proofs/b.{name}.slice");
+        let slice = format!("proofs/b.{name}.slice");
         let sees: Vec<_> = step.inputs.keys().map(String::as_str).collect();
-        let expected = [
-            "/ours/interpret.sh",
-            &slice,
-            "/proofs/cases.txt",
-            "/proofs/interpret",
-        ];
+        let expected = [&slice, "proofs/cases.txt", "proofs/interpret"];
         assert_eq!(sees, expected);
         assert_eq!(step.inputs[&slice], From::Step(print));
-        assert_eq!(step.inputs["/proofs/cases.txt"], From::File(file(cases)));
+        assert_eq!(step.inputs["proofs/cases.txt"], From::File(file(cases)));
         assert!(plan.aims().last().unwrap().needs.contains(&id));
     }
 }
@@ -286,13 +230,13 @@ fn only_a_program_sees_its_own_files() {
     let seen = |crates: &[Crate], mode: &Mode| {
         let plan = plan(crates, mode);
         let inputs = plan.steps().flat_map(|it| it.1.inputs.keys().cloned());
-        let own = more.each_ref().map(|it| format!("/crates/a/{it}"));
+        let own = more.each_ref().map(|it| format!("crates/a/{it}"));
         inputs.filter(|it| own.contains(it)).count()
     };
     assert_eq!(seen(&[both.clone(), program("b")], &PROVE), 0);
     assert_eq!(seen(&[both.clone()], &Mode::Tests), 0);
-    // The interface, the bodies and the theorem.
-    assert_eq!(seen(&[both], &PROVE), 6);
+    // The interface, bodies, theorem and the verdict that rechecks its sources.
+    assert_eq!(seen(&[both], &PROVE), 8);
 }
 
 #[test]
@@ -309,15 +253,15 @@ fn a_file_keeps_the_folders_in_its_name() {
     let has = |name: &str, word: &str| step(&plan, name).command.iter().any(|it| it == word);
     assert!(has(
         "a.contracts",
-        "specs/It.antt=/crates/a/specs/specs/It.antt"
+        "specs/It.antt=crates/a/specs/specs/It.antt"
     ));
     assert!(has(
         "a.contracts",
-        "Lemmas/lemmas/It.antt=/crates/a/lemmas/lemmas/It.antt"
+        "Lemmas/lemmas/It.antt=crates/a/lemmas/lemmas/It.antt"
     ));
     assert!(has(
         "a.theorem",
-        "proofs/It.antt=/crates/a/proofs/proofs/It.antt"
+        "proofs/It.antt=crates/a/proofs/proofs/It.antt"
     ));
 }
 
@@ -378,7 +322,7 @@ fn only_o3_optimizes_and_never_the_mir() {
         };
         let plan = plan(&[library("a"), program("b")], &mode);
         for (_, it) in plan.steps() {
-            let is_program = it.outputs == ["/proofs/b"];
+            let is_program = it.outputs == ["proofs/b"];
             let is_fast =
                 ["-O3", "--whole-program"].map(|word| it.command.iter().any(|it| it == word));
             assert_eq!(is_fast, [wanted && is_program; 2], "{}", it.name());
@@ -388,7 +332,7 @@ fn only_o3_optimizes_and_never_the_mir() {
         assert!(
             needs
                 .iter()
-                .any(|it| plan.step(*it).unwrap().outputs == ["/proofs/b"])
+                .any(|it| plan.step(*it).unwrap().outputs == ["proofs/b"])
         );
     }
 }
@@ -529,7 +473,7 @@ fn only_a_count_outlives_its_run() {
         let inputs: Vec<_> = step.inputs.keys().map(String::as_str).collect();
         assert_eq!(
             inputs,
-            ["/cases/0.txt", "/cases/1.txt", "/programs/0", "/programs/1"]
+            ["cases/0.txt", "cases/1.txt", "programs/0", "programs/1"]
         );
     }
 }
@@ -639,7 +583,7 @@ fn only_the_program_proves_with_its_program_deps() {
                 .peekable();
             assert!(paths.peek().is_some(), "{root} {mode:?} {kind:?}");
             assert_eq!(
-                paths.any(|path| path.starts_with("/proofs/record.")),
+                paths.any(|path| path.starts_with("proofs/record.")),
                 has_record,
                 "{root} {mode:?} {kind:?}"
             );

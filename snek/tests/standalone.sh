@@ -24,7 +24,7 @@ run() { "$snek" "$@" >"$work/log" 2>&1 || fail "snek $*"; }
 # `cargo` sets it, and `snek` would take our repository for the one that it is in.
 unset CARGO_MANIFEST_DIR
 mkdir -p "$work/other/rattle"
-cp -r rattle/{slab,slab_store,slab_c,slab_py,slab_pyraw,spike} "$work/other/rattle"
+cp -r rattle/{slab,slab_store,slab_c,slab_node,slab_node_raw,slab_py,slab_pyraw,spike} "$work/other/rattle"
 cd "$work/other"
 # This repository pins no original, and what a crate ports isn't in its MIR.
 for crate in slab slab_store; do
@@ -43,9 +43,9 @@ grep -q 'pub fn sum_of' "$work/rust/api.rs" || fail "the Rust has no sum_of"
 [ "$(head -n 1 "$work/log" | grep -cE '^[0-9a-f]{64}$')" = 1 ] || fail "it has no hash of its translator"
 # It names the program behind a wrapper such as Nix's, which has to say the same.
 "$(sed -n 2p "$work/log")" rs translator-digest | diff - "$work/log" >&2 || fail "it names another snek"
-# The functions for C and CPython are as we have them, over the runtime in this `snek`, so our proof is of these sources too.
-run fetch slab slab_c slab_py
-run ffi slab --lang c,python --out "$work/ffi"
+# The functions for C, Node and CPython are as we have them, over the runtime in this `snek`, so our proof is of these sources too.
+run fetch slab slab_c slab_node slab_py
+run ffi slab --lang c,node,python --out "$work/ffi"
 # has PROGRAM CRATE...: whether its sources have these, which only this `snek` has.
 has() {
 	local program=$1 it
@@ -55,10 +55,11 @@ has() {
 		grep -q "  rattle/$it/src/lib.rt\$" "rattle/$program/mir/sources.sha256" || fail "the sources of $program lack $it"
 	done
 }
-for it in slab_c slab_py slab_pyraw; do
+for it in slab_c slab_node slab_node_raw slab_py slab_pyraw; do
 	diff -r --exclude=mir --exclude=imports.axioms "$work/ffi/rattle/$it" "rattle/$it" >"$work/log" || fail "it writes another $it than ours"
 done
 has slab_c ffi_free ffi_parked ffi_runtime history
+has slab_node ffi_free ffi_runtime history napi_raw napi_values
 has slab_py cpython cpython_glue cpython_raw cpython_values ffi_free ffi_runtime history
 if "$snek" drift >"$work/log" 2>&1; then fail "a repository without ports has a drift"; fi
 says 'none of these ports any file'
@@ -74,11 +75,9 @@ if [ "$(uname -sm)" != "Linux x86_64" ]; then
 	echo "snek works in another repository, and proves nothing on this host"
 	exit
 fi
-if ! command -v nix >/dev/null && [ -z "${SNEK_RATTLE_ROOT:-}" ]; then
-	echo "snek works in another repository, and nothing was proven, as this host has no Nix"
-	exit
-fi
 
+# shellcheck source=snek/tests/without-nix.sh
+source "$ours/snek/tests/without-nix.sh"
 run toolchain
 run prove --check slab_c
 says 'rattle/slab_c: proven'
@@ -111,7 +110,7 @@ ln -s main.rt proofs/rt/c_abi_models/src/link.rt
 if "$snek" prove --check >"$work/log" 2>&1; then fail "a link in a source was taken"; fi
 says 'link.rt is no file or folder'
 cd "$work/other"
-rm -r rattle/{slab,slab_store,slab_c,slab_py,slab_pyraw,spike}
+rm -r rattle/{slab,slab_store,slab_c,slab_node,slab_node_raw,slab_py,slab_pyraw,spike}
 mkdir -p rattle/doubled/{src,proofs}
 echo 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' >rattle/doubled/proofs/Lib.antt
 cat >rattle/doubled/snek.toml <<'TOML'
@@ -165,42 +164,41 @@ run rs emit doubled --out "$work/rust"
 grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
 [ "$(git ls-files -co --exclude-standard | grep -cv '^rattle/doubled/')" = 2 ] || fail "it wrote more than the crate's own files"
 
-# A program that only starts this one has no scripts in it.
-if [ "$(head -c 4 "$snek" | tail -c 3)" != ELF ] || ! grep -qF '# Runs the command, and prints how it ended' "$snek"; then
-	echo "snek proves a crate in another repository. It is a wrapper, so what is bundled in it wasn't edited"
-	exit
-fi
-# planted OUT TEXT: this executable with another comment in a script that is bundled, which no run has seen before.
+# Edit the executable behind the wrapper too. A missing marker must fail the test.
+run rs translator-digest
+binary=$(sed -n 2p "$work/log")
 planted() {
-	python3 -I - "$snek" "$1" "$2" <<'PYTHON'
-import os, random, string, sys
-program, out, text = sys.argv[1:]
+	python3 -I - "$binary" "$1" "$2" <<'PYTHON'
+import os, re, secrets, sys
+program, out, marker = sys.argv[1:]
 old = open(program, "rb").read()
-text = text.encode()
-assert old.count(text) >= 1, "the script isn't in it"
-other = b"# " + "".join(random.choices(string.ascii_lowercase, k=len(text) - 2)).encode()
+pattern = re.escape(marker.encode()) + b"[0-9a-f]{64}"
+replacement = marker.encode() + secrets.token_hex(32).encode()
+new, count = re.subn(pattern, replacement, old)
+if not count:
+    sys.exit(f"missing {marker} in {program}")
 with open(out, "wb") as file:
-    file.write(old.replace(text, other))
+    file.write(new)
 os.chmod(out, 0o755)
 PYTHON
 }
 run status doubled --target mir
 says 'rattle/doubled mir: proven'
 # Every step runs in it, so none is proven any more.
-planted "$work/step" '# Runs the command, and prints how it ended'
+planted "$work/step" 'SNEK_SANDBOX_DIGEST='
 if [ -z "${SNEK_RUNNER:-}" ]; then
 	if "$work/step" status doubled --target mir >"$work/log" 2>&1; then fail "a runner for another sandbox"; fi
 	says 'snek toolchain'
 fi
 # Check the stale proof without building and caching a runner for a one-off sandbox.
-SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another step.sh"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another sandbox"
 says 'rattle/doubled mir: stale'
 # Only what prints sees this one, and the proof stays.
-planted "$work/print" '# Runs in the sandbox. The folders are in rattle/'
-"$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another print.sh"
+planted "$work/print" 'SNEK_PRINT_DIGEST='
+"$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
 says 'rattle/doubled mir: proven'
-"$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another print.sh"
-[ "$(jq -c .ran "$work/log")" = '["doubled.print"]' ] || fail "another print.sh ran other steps than that"
-jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another print.sh"
+"$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
+[ "$(jq -c .ran "$work/log")" = '["doubled.print"]' ] || fail "another printer ran other steps than that"
+jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"

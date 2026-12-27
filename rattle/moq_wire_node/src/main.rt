@@ -1,0 +1,15 @@
+// Written by `snek ffi`. Do not edit.
+
+//! The Node-API addon of moq_wire, which Rattle proves with them. `snek c moq_wire_node --node` makes it.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+pub mod functions;
+mod models;
+pub mod of_decoded;
+pub mod of_trace;
+pub mod types;
+pub mod values;
+
+fn main() {}
