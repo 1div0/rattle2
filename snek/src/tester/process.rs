@@ -35,7 +35,7 @@ struct Running {
     is_stopping: bool,
 }
 
-/// Some tests abort on purpose, and QEMU would leave a core file of that.
+/// Keep tests that abort on purpose from leaving core files.
 pub fn leave_no_cores() -> Result<()> {
     crate::unix::leave_no_cores().context("can't turn off core files")
 }

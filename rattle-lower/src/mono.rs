@@ -16,7 +16,7 @@ use crate::export::ExportSchema;
 use effects::EffectTable;
 use rattle_ir::arms::Instance;
 use rattle_ir::interface::declared;
-use rattle_ir::syntax::{Callee, Function, Opened, Program, Statement};
+use rattle_ir::syntax::{Callee, Function, Opened, Program, Shim, Statement};
 use rattle_ir::types::{Environment, HEAP, Id, Result};
 use std::collections::HashMap;
 use std::ops::Index;
@@ -91,7 +91,7 @@ pub struct MonoProgram<'p> {
     pub compares: Result<()>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Item {
     Function(MonoFuncId),
     Dispatch(DispatchId),
@@ -112,6 +112,8 @@ pub enum FuncKind {
     StandIn(String),
     /// From C, by this path in the crate's interface and this name.
     ForeignImport { path: String, symbol: String },
+    /// From Rust, by the shim that `rattle shims` writes for an `extern "Rust"` function.
+    RustShim(Shim),
     /// From nowhere: a crate only declares it, and nothing gives it a name in C.
     Declared,
     /// From nowhere, for this reason.
@@ -365,7 +367,10 @@ fn is_declared(path: &str) -> bool {
 }
 
 /// The one place that says where each function comes from.
-fn kind_of(path: &str, request: &Request, exports: &ExportSchema) -> FuncKind {
+fn kind_of(path: &str, program: &Program, request: &Request, exports: &ExportSchema) -> FuncKind {
+    if let Some(it) = program.shims.get(path) {
+        return FuncKind::RustShim(it.clone());
+    }
     if let Some(operation) = path.strip_prefix(HEAP) {
         return match HeapOp::read(operation) {
             Some(it) => FuncKind::Heap(it),

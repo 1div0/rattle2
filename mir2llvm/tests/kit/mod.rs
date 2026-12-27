@@ -6,6 +6,7 @@ pub mod lines;
 pub mod packaged;
 pub mod platforms;
 pub mod replay;
+pub mod shims;
 pub mod tools;
 
 use mir2llvm::node::Addon;
@@ -15,6 +16,7 @@ use rattle_ir::pkg::Package;
 use rattle_ir::{parse, proof};
 use rattle_lower::lines::{LINES, Lines};
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 /// What the `[c]` of a crate says.
@@ -132,16 +134,37 @@ impl Crate {
     }
 
     pub fn module(&self, exports: &[String], options: &Options) -> Result<Module, String> {
+        self.requested(exports, options, |request| {
+            mir2llvm::translate(&self.package.program, request, options)
+        })
+    }
+
+    pub fn units(
+        &self,
+        exports: &[String],
+        options: &Options,
+        count: NonZeroUsize,
+    ) -> Result<Vec<Module>, String> {
+        self.requested(exports, options, |request| {
+            mir2llvm::translate_units(&self.package.program, request, options, count)
+        })
+    }
+
+    fn requested<T>(
+        &self,
+        exports: &[String],
+        options: &Options,
+        translate: impl Fn(&Request) -> Result<T, String>,
+    ) -> Result<T, String> {
         let has_lines = options.has_simd_report && self.folder.join(LINES).exists();
         let lines = (options.has_debug || has_lines).then(|| Lines::read(&self.folder));
         let lines = lines.transpose()?;
-        let request = Request {
+        translate(&Request {
             exports,
             interface: Some(&self.package.interface),
             stand_ins: &self.stand_ins,
             lines: lines.as_ref(),
             ..Request::default()
-        };
-        mir2llvm::translate(&self.package.program, &request, options)
+        })
     }
 }

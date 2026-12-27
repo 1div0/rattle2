@@ -36,9 +36,11 @@ pub mod library;
 pub mod node;
 mod once;
 pub mod python;
+mod shim;
 pub mod system;
 mod target;
 pub mod tools;
+pub mod units;
 mod value;
 mod vector;
 
@@ -48,6 +50,7 @@ use rattle_ir::types::Types;
 use rattle_lower::lines::Lines;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::num::NonZeroUsize;
 
 pub use rattle_lower::binding::{AXIOMS, Binding};
 pub use target::Target;
@@ -177,6 +180,25 @@ pub fn translate(
     request: &Request,
     options: &Options,
 ) -> Result<Module, String> {
+    check(request, options)?;
+    emit::emit(Types::new(program), request, options)
+}
+
+/// The same as this many modules, which [`units::objects`] compiles at once. All of them have to be linked together, and with nothing
+/// else that this crate wrote but [`RUNTIME`], and the helpers if one of them [needs](Module::needs_wide) those.
+///
+/// It is for a whole program that is too large for one. In a small one, LLVM makes better code of what [`translate`] gives.
+pub fn translate_units(
+    program: &Program,
+    request: &Request,
+    options: &Options,
+    count: NonZeroUsize,
+) -> Result<Vec<Module>, String> {
+    check(request, options)?;
+    units::emit(Types::new(program), request, options, count)
+}
+
+fn check(request: &Request, options: &Options) -> Result<(), String> {
     options.check()?;
     let mut symbols = BTreeSet::new();
     for path in request.exports {
@@ -187,5 +209,5 @@ pub fn translate(
     if let Some(it) = request.binding {
         it.check(request.interface)?;
     }
-    emit::emit(Types::new(program), request, options)
+    Ok(())
 }

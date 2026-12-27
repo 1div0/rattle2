@@ -3,7 +3,9 @@ name = "rattle-fixtures"
 version = "0.0.0"
 description = "Packages that the translators' tests write by hand"
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
+repository.workspace = true
 
 [lib]
 doctest = false

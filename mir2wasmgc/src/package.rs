@@ -2,18 +2,29 @@
 use crate::Source;
 use std::{fs, path::Path, process::Command};
 
+const ABI_SCHEMA: u32 = 1;
+
+fn wasm_opt_version_is_supported(stdout: &[u8]) -> bool {
+    std::str::from_utf8(stdout).is_ok_and(|it| it.trim() == "wasm-opt version 133")
+}
+
 /// Build one module and optimize it with the Binaryen pinned by flake.lock.
 pub fn package(sources: Vec<Source>, out: &Path) -> Result<(), String> {
     let (module, description) = crate::config::web(sources)?;
     let (declarations, bindings) = crate::typescript::generate(&description)?;
+    let contract = crate::describe::contract(&description)?;
     #[derive(serde::Serialize)]
     struct Index {
         #[serde(flatten)]
         description: crate::describe::Description,
+        schema: u32,
+        contract: String,
         bindings: snek_ffi::typescript::Bindings,
     }
     let index = serde_json::to_string(&Index {
         description,
+        schema: ABI_SCHEMA,
+        contract: format!("{contract:016x}"),
         bindings,
     })
     .map_err(|e| e.to_string())?;
@@ -21,7 +32,7 @@ pub fn package(sources: Vec<Source>, out: &Path) -> Result<(), String> {
         .arg("--version")
         .output()
         .map_err(|e| format!("snek js needs wasm-opt from the dev shell: {e}"))?;
-    if !version.status.success() || version.stdout != b"wasm-opt version 133\n" {
+    if !version.status.success() || !wasm_opt_version_is_supported(&version.stdout) {
         return Err("snek js needs wasm-opt version 133 from the dev shell".into());
     }
     let io = |error: std::io::Error| error.to_string();
@@ -58,4 +69,16 @@ pub fn package(sources: Vec<Source>, out: &Path) -> Result<(), String> {
     fs::write(out.join("index.mjs"), include_str!("../web.mjs")).map_err(io)?;
     fs::write(out.join("shared.mjs"), snek_ffi::typescript::SHARED).map_err(io)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use super::wasm_opt_version_is_supported;
+
+    #[test]
+    fn accepts_wasm_opt_lf_and_crlf() {
+        assert!(wasm_opt_version_is_supported(b"wasm-opt version 133\n"));
+        assert!(wasm_opt_version_is_supported(b"wasm-opt version 133\r\n"));
+        assert!(!wasm_opt_version_is_supported(b"wasm-opt version 132\n"));
+    }
 }

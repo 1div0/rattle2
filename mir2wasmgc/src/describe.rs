@@ -17,6 +17,7 @@ use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use rattle_typed::vars::Var;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use snek_ffi::typescript::public_name;
 use std::collections::HashMap;
 use wasm_encoder::ValType;
@@ -141,6 +142,17 @@ fn name_of(surface: &Surface) -> String {
         Surface::Option(it) => format!("Option<{}>", name_of(it)),
         _ => own,
     }
+}
+
+/// The stable ABI contract for a described web module.
+pub fn contract(description: &Description) -> Result<u64> {
+    let json = serde_json::to_vec(description).map_err(|error| error.to_string())?;
+    let digest = Sha256::digest(json);
+    let mut value = 0u64;
+    for &byte in &digest[..8] {
+        value = (value << 8) | u64::from(byte);
+    }
+    Ok(value)
 }
 
 pub fn borrowed(surface: &Surface) -> bool {

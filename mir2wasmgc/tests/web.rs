@@ -197,3 +197,55 @@ fn aliases() {
         assert_eq!(seen, true);
     }
 }
+
+#[test]
+fn abi_contract_rejects_stale_metadata_and_swapped_modules() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    package(
+        vec![Source::read(&source("moq_wire")).unwrap()],
+        first.path(),
+    )
+    .unwrap();
+    package(
+        vec![Source::read(&source("moq_auth")).unwrap()],
+        second.path(),
+    )
+    .unwrap();
+    let given = json!({"first":first.path(),"second":second.path()});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
+
+#[test]
+fn lent_element_stride_checks_and_counts() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut wire = Source::read(&source("wire_simd")).unwrap();
+    wire.exports.retain(|path| {
+        path.ends_with("wire_simd::scalar_read_varints")
+            || path.ends_with("wire_simd::impl-Read::count")
+            || path.ends_with("wire_simd::impl-Read::used")
+    });
+    package(vec![wire], folder.path()).unwrap();
+    let given = json!({"lent":folder.path(),"crate":source("wire_simd")});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
+
+#[test]
+fn lent_stride_widths() {
+    // The binding over a module that the test writes, with what it imports.
+    let folder = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("index.mjs", include_str!("../web.mjs")),
+        ("shared.mjs", snek_ffi::typescript::SHARED),
+    ] {
+        std::fs::write(folder.path().join(name), text).unwrap();
+    }
+    let given = json!({"widths":folder.path()});
+    for seen in everywhere("web.mjs", &given.to_string()) {
+        assert_eq!(seen, true);
+    }
+}
