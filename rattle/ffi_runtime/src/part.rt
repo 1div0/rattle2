@@ -54,14 +54,14 @@ impl<U: 'static> Part<U> {
     /// Part of a value that is lent, while there is this piece of its lifetime.
     #[inline]
     #[partial]
-    pub fn of<T: 'static, F: FnOnce(&T) -> &[U] + Unconditional>(whole: Lent<T>, piece: Piece, part: F) -> (Part<U>, Piece)
-        requires { piece.atom ≡ whole.atom }
-        ensures lends { result.0.atom ≡ whole.atom }
-        ensures piece { result.1 ≡ piece }
-        ensures part { F-FnOnce.post part (record { now = whole.value }) (record { now = result.0.value }) }
+    pub fn of<T: 'static, F: FnOnce(&T) -> &[U] + Unconditional>(whole: Lent<T>, piece: &Piece, part: F) -> Part<U>
+        requires { piece.now.atom ≡ whole.atom }
+        ensures lends { result.atom ≡ whole.atom }
+        ensures part { F-FnOnce.post part (record { now = whole.value }) (record { now = result.value }) }
     {
+        let _ = piece;
         let Lent(place) = whole;
-        (Part(pick(unsafe { &*place }, part), PhantomData), piece)
+        Part(pick(unsafe { &*place }, part), PhantomData)
     }
 
     /// Part of this one.

@@ -185,12 +185,10 @@ fits_appended old next is =
       (sym is)
       (fits_longer (listed_in old) (listed_in old ++ [ next ]) λ s. starts_append s (listed_in old) next)
 
-pub fits_same : (old : Model)
-    → old ≡ owner (listed_in old)
-    → MaySplit composition old (owner (listed_in old), seen (listed_in old))
-fits_same old is =
-    subst (λ it. MaySplit composition it (owner (listed_in old), seen (listed_in old))) (sym is)
-      (fits_longer (listed_in old) (listed_in old) λ _ h. h)
+pub is_viewed : (old : Model) → old ≡ owner (listed_in old) → MaySplit composition old (old, seen (listed_in old))
+is_viewed old is =
+    let s = listed_in old in
+    subst (λ it. MaySplit composition it (it, seen s)) (sym is) (fits_longer s s λ _ h. h)
 
 -- A prefix, and a copy of it.
 copied : (s : List Model) → composed composition (seen s) (seen s) ≡ seen s
@@ -198,14 +196,14 @@ copied s =
     (λ i. encode (join (seen_kept s i) (seen_kept s i)))
     ∙ ap (λ b. encode (cond b (prefix s) (cond b (prefix s) broken))) (starts_self s)
 
-pub fits_copied : (old : Model)
-    → old ≡ seen (listed_in old)
-    → MaySplit composition old (seen (listed_in old), seen (listed_in old))
-fits_copied old is =
-    let s = listed_in old in
-    subst (λ it. MaySplit composition it (seen s, seen s)) (sym is)
-      (subst IsValid (sym (copied s)) refl,
-        λ m h. subst (λ it. IsValid (composed composition it m)) (sym (copied s)) h)
+pub is_copied : (part : Model)
+    → part ≡ seen (listed_in part)
+    → IsValid (composed composition part part) × (composed composition part part ≡ part)
+is_copied part is =
+    let s = listed_in part in
+    let same : composed composition part part ≡ part =
+        (λ i. composed composition (is i) (is i)) ∙ copied s ∙ sym is in
+    (subst IsValid (sym same) (subst IsValid (sym is) refl), same)
 
 -- Two prefixes fit together only if one starts the other, so as long ones are the same.
 pub agreeing : (s t : List Model) → IsValid (composed composition (seen s) (seen t)) → length s ≡ length t → s ≡ t
