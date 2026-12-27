@@ -76,20 +76,26 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
             continue;
         }
         order.push(pid);
-        let path = format!("/proc/{pid}/task/{pid}/children");
-        let children = match fs::read_to_string(path) {
-            Ok(children) => children,
+        let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
+            Ok(tasks) => tasks,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        for child in children.split_ascii_whitespace() {
-            let child = child.parse().map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("invalid child pid: {error}"),
-                )
-            })?;
-            todo.push(child);
+        for task in tasks {
+            let children = match fs::read_to_string(task?.path().join("children")) {
+                Ok(children) => children,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            for child in children.split_ascii_whitespace() {
+                let child = child.parse().map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("invalid child pid: {error}"),
+                    )
+                })?;
+                todo.push(child);
+            }
         }
     }
 

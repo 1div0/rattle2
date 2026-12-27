@@ -25,6 +25,18 @@ pub fn inherit_process_group() {
 }
 
 #[cfg(unix)]
+fn inherited_process_group() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        INHERIT_GROUP.load(Ordering::Acquire)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+#[cfg(unix)]
 fn watch() -> Result<()> {
     static WATCH: OnceLock<io::Result<()>> = OnceLock::new();
     WATCH
@@ -102,7 +114,7 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     {
         use std::os::unix::process::CommandExt;
         watch()?;
-        let inherited = INHERIT_GROUP.load(Ordering::Acquire);
+        let inherited = inherited_process_group();
         if !inherited {
             cmd.process_group(0);
         }
@@ -125,7 +137,7 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
         .with_context(|| format!("can't start {:?}", cmd.get_program()))?;
     let id = i32::try_from(child.id())?;
     #[cfg(unix)]
-    let inherited = INHERIT_GROUP.load(Ordering::Acquire);
+    let inherited = inherited_process_group();
     #[cfg(not(unix))]
     let inherited = false;
     groups.insert((id, inherited));
@@ -167,9 +179,9 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
                 Ok(status) => status,
                 Err(_) => {
                     // Dropping the guard below kills the child. It also kills
-                    // descendants for an owned group, while an inherited child
-                    // relies on its parent-death signal. Keep a status so
-                    // callers can report which test timed out.
+                    // descendants for an owned group or the inherited command
+                    // tree. Keep a status so callers can report which test
+                    // timed out.
                     #[cfg(unix)]
                     {
                         use std::os::unix::process::ExitStatusExt;
