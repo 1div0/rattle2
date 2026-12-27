@@ -8,7 +8,7 @@ use crate::emit::Emitter;
 use crate::ir::{Expr, Function, Statement, Val, reference};
 use crate::memory::{Code, Lead, Place};
 use crate::shape::{At, Leaf, Shape, ShapeId, Unit};
-use rattle_ir::interface::Interface;
+use rattle_ir::interface::{Interface, MUT_SLICE, SLICE, STR};
 use rattle_ir::surface::Surface;
 use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
@@ -207,13 +207,17 @@ impl Shared {
 
 /// The numbers that a parameter lends, if it is just a slice of some, and whether the function can change them.
 pub fn lent(emitter: &mut Emitter, ty: Id) -> Result<Option<(Id, bool)>> {
-    if let Type::Named(path, arguments) = emitter.types.get(ty)
-        && let ("core::slice::RefSlice" | "core::slice::MutSlice", Some(&element)) =
-            (path.as_str(), arguments.first())
-    {
-        let is_changed = path == "core::slice::MutSlice";
-        let is_number = Leaf::of(emitter.types.get(element)).is_some();
-        return Ok(is_number.then_some((element, is_changed)));
+    let Type::Named(path, arguments) = emitter.types.get(ty) else {
+        return Ok(None);
+    };
+    match (path.as_str(), arguments.as_slice()) {
+        (SLICE | MUT_SLICE, [element]) => {
+            let is_number = Leaf::of(emitter.types.get(*element)).is_some();
+            return Ok(is_number.then_some((*element, path == MUT_SLICE)));
+        }
+        // Only &str lends its inner slice. Other wrappers cross as handles.
+        (STR, []) => {}
+        _ => return Ok(None),
     }
     let form = emitter.form(ty)?;
     let [fields] = &form.fields[..] else {
