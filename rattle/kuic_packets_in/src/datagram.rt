@@ -67,7 +67,7 @@ impl<'a> Datagram<'a> {
         Datagram { rest: bytes }
     }
 
-    /// Takes the next packet. 0-RTT packets are skipped unread, and nothing follows a header that isn't one.
+    /// Takes the next packet, including long-header application packets before the handshake.
     ///
     /// `ids` is how long our connection IDs are, and `grease` whether the peer may leave out the fixed bit (RFC 9287).
     pub fn next(&mut self, ids: &FixedLength, grease: bool) -> Option<Sealed<'a>>
@@ -86,6 +86,10 @@ impl<'a> Datagram<'a> {
 }
 
 impl Sealed<'_> {
+    pub fn is_zero_rtt(&self) -> bool {
+        self.partial.header().is_zero_rtt()
+    }
+
     /// The ID that it was sent to. A connection drops those that go elsewhere than the first of their datagram (RFC 9000, section 12.2).
     pub fn dst_cid(&self) -> ConnectionId {
         self.partial.header().dst_cid()
