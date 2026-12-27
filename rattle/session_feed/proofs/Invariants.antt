@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.session_feed.crate.given use
+    feed-impl-Feed-known-given, feeds-impl-TrackFeeds-owes_besides-given, heard-impl-Feed-declare-given, heard-impl-Feed-forgo-given, heard-impl-Feed-give_up-given,
+    heard-impl-Feed-mend-given, heard-impl-Feed-mend_one-given, heard-impl-Feed-pass_by-given, heard-impl-Feed-recall-given,
+    heard-impl-Feed-settle-given, miss-impl-Feed-sift-given
+from Rattle.session_feed.specs use AllBesides
+from RattleGenerated.Prelude use false, length, ◌≡◌
+
+abbrev pub feed-impl-Feed-known {𝓁} : feed-impl-Feed-known-given {𝓁, _}
+feed-impl-Feed-known = record {
+  gone = λ _. 0 ≤ 0;
+  whole = λ _. 0 ≤ 0;
+  whole-measure = λ now. 2 ^ 64 - now.from;
+}
+
+abbrev pub miss-impl-Feed-sift {𝓁} : miss-impl-Feed-sift-given {𝓁, _}
+miss-impl-Feed-sift = record { holes = λ _. 0 ≤ 0; holes-measure = λ now. 2 ^ 64 - now.key; }
+
+abbrev pub heard-impl-Feed-give_up {𝓁} : heard-impl-Feed-give_up-given {𝓁, _}
+heard-impl-Feed-give_up = record { holes = λ _. 0 ≤ 0; holes-measure = λ now. 2 ^ 64 - now.key; }
+
+abbrev pub heard-impl-Feed-forgo {𝓁} : heard-impl-Feed-forgo-given {𝓁, _}
+heard-impl-Feed-forgo = record { pieces = λ _. 0 ≤ 0; pieces-measure = λ now. 2 ^ 64 - now.key; }
+
+abbrev pub heard-impl-Feed-mend {𝓁} : heard-impl-Feed-mend-given {𝓁, _}
+heard-impl-Feed-mend = record { torn = λ _. 0 ≤ 0; torn-measure = λ now. length now.torn.groups; }
+
+abbrev pub heard-impl-Feed-mend_one {𝓁} : heard-impl-Feed-mend_one-given {𝓁, _}
+heard-impl-Feed-mend_one = record { gaps = λ _. 0 ≤ 0; }
+
+abbrev pub heard-impl-Feed-declare {𝓁} : heard-impl-Feed-declare-given {𝓁, _}
+heard-impl-Feed-declare = record { free = λ _. 0 ≤ 0; free-measure = λ now. 2 ^ 64 - now.key; }
+
+abbrev pub heard-impl-Feed-pass_by {𝓁} : heard-impl-Feed-pass_by-given {𝓁, _}
+heard-impl-Feed-pass_by = record { free = λ _. 0 ≤ 0; free-measure = λ now. 2 ^ 64 - now.key; }
+
+abbrev pub heard-impl-Feed-settle {𝓁} : heard-impl-Feed-settle-given {𝓁, _}
+heard-impl-Feed-settle = record { free = λ _. 0 ≤ 0; free-measure = λ now. 2 ^ 64 - now.key; }
+
+abbrev pub heard-impl-Feed-recall {𝓁} : heard-impl-Feed-recall-given {𝓁, _}
+heard-impl-Feed-recall = record { owed = λ _. 0 ≤ 0; owed-measure = λ now. now.next - now.from; }
+
+abbrev pub feeds-impl-TrackFeeds-owes_besides {𝓁} : feeds-impl-TrackFeeds-owes_besides-given {𝓁, _}
+feeds-impl-TrackFeeds-owes_besides = record {
+  asks = λ now. now.is_owed ≡ false → now.key < 2 ^ 64 - 1
+    → AllBesides now.stream now.key now.asks-iterator → AllBesides now.stream now.key now.self.now.asks;
+}

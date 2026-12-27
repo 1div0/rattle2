@@ -1,0 +1,838 @@
+//! The tracks that come from the peer: [`Feed`] says what to ask for, and the streams for that are here.
+
+use crate::session::{CONTROLS, Session};
+use crate::stream::{Asker, News, Role, Stream};
+use lite_parts::talk::{Asks, Once};
+use moq_coding::{Identity, Path, SessionError, StreamError};
+use moq_lite::{Policy, Range, Subscribe, SubscribeUpdate, Track};
+use session_feed::feed::{Feed, Turn, malformed};
+use session_feed::feeds::TrackFeeds;
+use session_owed::asks::Asks as Wants;
+use session_owed::owing::{Owing, abort};
+use session_parts::pipe::Pipe;
+use session_parts::timers::Alarm;
+use session_streams::stream::Role as _;
+use session_tracks::subscribe::Outcome;
+use session_tracks::wire::{VERSION, place};
+use session_wants::asked::Asked;
+use track_engine::engine::Engine;
+use std::collections::{BTreeMap, VecDeque};
+use track_ledger::table::Id;
+
+/// A new subscription may need its Subscribe Stream and its track's Track Stream. One that asks again needs one, so there is
+/// always room for that once the others like it end, however many tracks come.
+const ROOM: u32 = 2;
+
+/// Takes out the first feed that is still there, and those before it, which aren't.
+fn first_of(waiting: &mut VecDeque<u64>, feeds: &BTreeMap<u64, TrackFeeds>) -> Option<u64> {
+    'waiting: for _ in 0..waiting.len() {
+        let key = waiting.pop_front()?;
+        if feeds.contains_key(&key) {
+            return Some(key);
+        }
+    }
+    None
+}
+
+impl Session {
+    // ---- What the application says
+
+    /// Subscribes to a range of whole groups of a track, which go to `track` of the engine. `None` if there are too many
+    /// streams, or if the range or the names can't be sent. If it `is_meta`, only the frames' headers come.
+    ///
+    /// The track may have other subscriptions, and be followed, all by names that go together and with as much of its frames. What
+    /// comes by any of them counts, and what one of them loses only does if no other brings it.
+    pub fn open(
+        &mut self, engine: &mut Engine, broadcast: Path, identity: Option<Identity>, name: &str, range: Range, track: Id, is_meta: bool,
+    ) -> Option<Id> {
+        if !place(&range)?.is_whole() || self.is_closed || self.streams.room(false, true) < ROOM {
+            return None;
+        }
+        let mut feed = Feed::new(track, broadcast, identity, String::from(name), false, None);
+        feed.is_meta = is_meta;
+        if !self.takes(&feed) {
+            return None;
+        }
+        let mut own = Wants::new(range);
+        let Turn::Open(asked) = feed.turn(engine, &mut Owing::alone(&mut own), Some(self.subscribe), true, true) else { return None };
+        let key = track.serial();
+        let number = self.add_feed(key, feed, own);
+        let stream = self.ask(engine, key, number, asked, false);
+        if stream.is_none() {
+            // Nobody heard of it.
+            let _ = self.take_feed(key, number);
+            return None;
+        }
+        // Another one may just have ended the track.
+        engine.reopen_tail(track);
+        if let Some((feed, on)) = self.incoming.get_mut(&key)?.numbered(number) {
+            feed.join(engine, &on);
+        }
+        self.go_on(key);
+        stream
+    }
+
+    /// Whether this feed is for the track that others bring to the same one of the engine's, if there are any.
+    fn takes(&self, feed: &Feed) -> bool {
+        match self.incoming.get(&feed.track.serial()) {
+            Some(feeds) => feeds.takes(feed),
+            None => true,
+        }
+    }
+
+    fn add_feed(&mut self, key: u64, feed: Feed, own: Wants) -> u64 {
+        if let Some(feeds) = self.incoming.get_mut(&key) {
+            return feeds.add(feed, own);
+        }
+        let mut feeds = TrackFeeds::new();
+        let number = feeds.add(feed, own);
+        self.incoming.insert(key, feeds);
+        number
+    }
+
+    /// Takes a feed out, and says whether it was the track's last one.
+    fn take_feed(&mut self, key: u64, number: u64) -> Option<(Feed, Wants, bool)> {
+        let feeds = self.incoming.get_mut(&key)?;
+        let (feed, own) = feeds.take(number)?;
+        let is_last = feeds.is_empty();
+        if is_last {
+            self.incoming.remove(&key);
+        }
+        Some((feed, own, is_last))
+    }
+
+    /// Whether something still brings this track.
+    pub fn is_fed(&self, track: Id) -> bool {
+        self.incoming.contains_key(&track.serial())
+    }
+
+    /// Asks for what the readers of a track of the engine want, as they come, change and go, until [`Session::unfollow`]. Those
+    /// of its newest groups go on at `resume` if they had it from elsewhere before. False if it does so already.
+    ///
+    /// The engine's track `answers` from now on. Once the peer refused it, or this ended, only the caller knows whether another
+    /// peer has it, so it takes that back.
+    pub fn follow(
+        &mut self, engine: &mut Engine, broadcast: Path, identity: Option<Identity>, name: &str, track: Id, resume: Option<u64>,
+    ) -> bool {
+        let key = track.serial();
+        let is_followed = match self.incoming.get_mut(&key) {
+            Some(feeds) => feeds.followed().is_some(),
+            None => false,
+        };
+        if self.is_closed || is_followed || engine.next_key(track).is_none() {
+            return false;
+        }
+        let feed = Feed::new(track, broadcast, identity, String::from(name), true, resume);
+        if !self.takes(&feed) {
+            return false;
+        }
+        engine.reopen_tail(track);
+        engine.expect(track, 0);
+        engine.set_answers(track, true);
+        self.forget_refusal(track);
+        self.add_feed(key, feed, Wants::follow());
+        self.turns.insert(key);
+        true
+    }
+
+    /// Asks for no more of it. What came stays in the engine.
+    pub fn unfollow(&mut self, engine: &mut Engine, track: Id) {
+        let key = track.serial();
+        self.forget_refusal(track);
+        let number = match self.incoming.get_mut(&key) {
+            Some(feeds) => match feeds.followed() {
+                Some((feed, _)) => feed.number,
+                None => return,
+            },
+            None => return,
+        };
+        self.conclude(engine, key, number, Outcome::Unsubscribed);
+    }
+
+    /// The application doesn't hear any more that the peer refused a track, as it left it or asks again.
+    fn forget_refusal(&mut self, track: Id) {
+        let refused = std::mem::replace(&mut self.refused, VecDeque::new());
+        'refused: for (other, code) in refused {
+            if other != track {
+                self.refused.push_back((other, code));
+            }
+        }
+    }
+
+    /// Asks a subscription for another priority or end. False if it is over, or if the peer reads no more of that.
+    pub fn update(&mut self, stream: Id, priority: i8, end: Option<u64>) -> bool {
+        let Some(asker) = self.asker(stream) else { return false };
+        let (key, is_open) = (asker.feed, asker.asks.is_asked() && asker.asks.pipe().is_open());
+        let Some((_, feed, on)) = self.feed_of(stream) else { return false };
+        if !is_open || !feed.update(on.own, priority, end) {
+            return false;
+        }
+        self.turns.insert(key);
+        true
+    }
+
+    /// Ends a subscription, of either kind. What came stays in the engine.
+    pub fn unsubscribe(&mut self, engine: &mut Engine, stream: Id) {
+        match self.feed_of(stream) {
+            Some((key, feed, on)) => if !on.own.is_followed {
+                let number = feed.number;
+                self.conclude(engine, key, number, Outcome::Unsubscribed);
+            }
+            None => self.end_taking(stream, Outcome::Unsubscribed),
+        }
+    }
+
+    /// The readers of a track want something else.
+    pub fn asked(&mut self, track: Id) {
+        let key = track.serial();
+        if let Some(feeds) = self.incoming.get_mut(&key) {
+            if let Some((_, on)) = feeds.followed() {
+                on.own.is_behind = true;
+                self.turns.insert(key);
+            }
+        }
+    }
+
+    /// One of them waits for a group that came once. It hears so if the peer isn't asked for that any more.
+    pub fn fetch(&mut self, engine: &mut Engine, track: Id, group: u64) {
+        let key = track.serial();
+        if let Some(feeds) = self.incoming.get_mut(&key) {
+            if let Some((feed, _)) = feeds.followed() {
+                feed.fetch(group);
+                self.turns.insert(key);
+                return;
+            }
+        }
+        engine.refuse(track, group);
+    }
+
+    // ---- Which feed
+
+    pub(crate) fn asker(&mut self, stream: Id) -> Option<&mut Asker>
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        match &mut self.streams.get_mut(stream)?.role {
+            Role::Subscription(it) => Some(it),
+            _ => None,
+        }
+    }
+
+    /// The feed of a Subscribe Stream, unless that is over. The stream may be gone already, and its last groups still on their
+    /// way.
+    pub(crate) fn feed_of(&mut self, stream: Id) -> Option<(u64, &mut Feed, Owing<'_>)> {
+        let (key, _) = *self.fed.get(&stream.serial())?;
+        let (feed, on) = self.incoming.get_mut(&key)?.of(stream)?;
+        Some((key, feed, on))
+    }
+
+    /// The same for a subscription of this track.
+    #[inline]
+    pub(crate) fn feed_in(&mut self, track: u64, stream: Id) -> Option<(&mut Feed, Owing<'_>)> {
+        self.incoming.get_mut(&track)?.of(stream)
+    }
+
+    /// Has `next` look at a feed.
+    pub(crate) fn go_on(&mut self, key: u64)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        if self.incoming.contains_key(&key) {
+            self.turns.insert(key);
+        }
+    }
+
+    // ---- What to say
+
+    /// Does the next thing for a track.
+    pub(crate) fn turn(&mut self, engine: &mut Engine, key: u64) {
+        if !self.held.is_empty() {
+            let _ = self.give_up_held(engine, key);
+        }
+        let count = match self.incoming.get_mut(&key) {
+            Some(feeds) => {
+                feeds.gather();
+                feeds.len()
+            }
+            None => return,
+        };
+        'feeds: for at in 0..count {
+            if self.turn_one(engine, key, at) {
+                return self.go_on(key);
+            }
+        }
+        if !self.held.is_empty() && self.give_up_held(engine, key) {
+            return self.go_on(key);
+        }
+        self.idle(key);
+    }
+
+    /// The groups that were held for some subscription are lost, once none owes them any more. False if there is no such group.
+    #[cold]
+    fn give_up_held(&mut self, engine: &mut Engine, key: u64) -> bool {
+        let lost = self.release_held(engine, key);
+        let is_new = !lost.is_empty();
+        if let Some(feeds) = self.incoming.get_mut(&key) {
+            'lost: for group in lost {
+                feeds.look_again(group);
+            }
+        }
+        is_new
+    }
+
+    /// The same for one of its feeds. False if there is nothing to do.
+    fn turn_one(&mut self, engine: &mut Engine, key: u64, at: usize) -> bool {
+        let now = self.timers.now();
+        let room = self.streams.room(false, true);
+        let name = if room > 0 { Some(self.subscribe) } else { None };
+        let stream = match self.incoming.get_mut(&key) {
+            Some(feeds) => match feeds.at(at) {
+                Some((feed, mut on)) => {
+                    if feed.is_mending() {
+                        feed.mend(engine, &mut on, now);
+                    }
+                    on.own.stream()
+                }
+                None => return false,
+            },
+            None => return false,
+        };
+        let is_clear = match stream {
+            Some(stream) => self.is_clear(stream),
+            None => true,
+        };
+        let Some(feeds) = self.incoming.get_mut(&key) else { return false };
+        let Some((feed, mut on)) = feeds.at(at) else { return false };
+        let number = feed.number;
+        match feed.turn(engine, &mut on, name, room >= ROOM, is_clear) {
+            Turn::Idle => return false,
+            Turn::Settled(stream) => {
+                if !self.open_groups(stream).is_empty() {
+                    return false;
+                }
+                if let Some((_, feed, on)) = self.feed_of(stream) {
+                    feed.leave(on.own);
+                }
+                self.end_asker(engine, stream, false);
+            }
+            Turn::Wait { is_new } => {
+                let waiting = if is_new { &mut self.waiting } else { &mut self.lacking };
+                if !waiting.contains(&key) {
+                    waiting.push_back(key);
+                }
+                return false;
+            }
+            Turn::Open(asked) => self.ask_or_end(engine, key, number, asked, false),
+            Turn::Again(asked) => self.ask_or_end(engine, key, number, asked, true),
+            Turn::Update(stream, msg) => {
+                if !self.say_update(stream, &msg) {
+                    self.conclude(engine, key, number, Outcome::Refused(StreamError::Internal.to_code()));
+                }
+            }
+            Turn::Finish(stream) => self.end_asker(engine, stream, false),
+            Turn::Cancel(stream) => self.end_asker(engine, stream, true),
+            Turn::Over(outcome) => self.conclude(engine, key, number, outcome),
+        }
+        true
+    }
+
+    /// A feed has nothing to do until something comes, or until its time.
+    fn idle(&mut self, key: u64) {
+        let mut due = None;
+        if let Some(feeds) = self.incoming.get(&key) {
+            due = feeds.due();
+        }
+        self.wait(key, due);
+        self.wake_feed();
+    }
+
+    /// Has a feed give up what a peer didn't send in time after it ended a subscription.
+    pub(crate) fn give_up_late(&mut self, engine: &mut Engine, key: u64) {
+        let now = self.timers.now();
+        let overdue = match self.incoming.get(&key) {
+            Some(feeds) => feeds.overdue(now),
+            None => return,
+        };
+        'overdue: for stream in overdue {
+            let open = self.open_groups(stream);
+            if let Some((_, feed, mut on)) = self.feed_of(stream) {
+                feed.expire(engine, &mut on, stream, open.as_slice());
+            }
+        }
+    }
+
+    /// The groups of a subscription whose streams said which they are, and go on.
+    pub(crate) fn open_groups(&self, subscription: Id) -> Vec<u64> {
+        let mut open = Vec::new();
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(id) = self.streams.at(slot) else { continue };
+            let Some(stream) = self.streams.get(id) else { continue };
+            if let Role::GroupIn(group) = &stream.role {
+                if group.subscription == subscription && !group.is_finished() {
+                    open.push(group.key);
+                }
+            }
+        }
+        open
+    }
+
+    /// The first feed that waits for room looks again, if there is some: one that asks again, and else a new one.
+    pub(crate) fn wake_feed(&mut self) {
+        let room = self.streams.room(false, true);
+        if room == 0 {
+            return;
+        }
+        if let Some(key) = first_of(&mut self.lacking, &self.incoming) {
+            return self.go_on(key);
+        }
+        if room < ROOM {
+            return;
+        }
+        if let Some(key) = first_of(&mut self.waiting, &self.incoming) {
+            self.go_on(key);
+        }
+    }
+
+    /// Has a feed look at the time then.
+    pub(crate) fn wait(&mut self, key: u64, due: Option<kio::clock::Instant>) {
+        match due {
+            Some(at) => if !self.timers.set(Alarm::Feed(key), at) {
+                self.reach_feed(key);
+            }
+            None => self.timers.clear(Alarm::Feed(key)),
+        }
+    }
+
+    /// It is time for what a feed waited for.
+    pub(crate) fn reach_feed(&mut self, key: u64)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        self.late.insert(key);
+        self.go_on(key);
+    }
+
+    /// Whether all went that a stream had to say, and it can say more.
+    fn is_clear(&self, stream: Id) -> bool {
+        match self.streams.get(stream) {
+            Some(it) => match &it.role {
+                Role::Subscription(it) => it.asks.pipe().is_open() && it.asks.pipe().len() == 0,
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    fn feed_at(&mut self, key: u64, number: u64) -> Option<&mut Feed> {
+        let (feed, _) = self.incoming.get_mut(&key)?.numbered(number)?;
+        Some(feed)
+    }
+
+    fn ask_or_end(&mut self, engine: &mut Engine, key: u64, number: u64, asked: Asked, is_fill: bool) {
+        if self.ask(engine, key, number, asked, is_fill).is_none() {
+            // The names don't fit in a message.
+            self.conclude(engine, key, number, Outcome::Refused(StreamError::NotSupported.to_code()));
+        }
+    }
+
+    /// Opens a Subscribe Stream, and its track's Track Stream if there was none. `None` if that can't be said, and then nobody
+    /// heard of it.
+    fn ask(&mut self, engine: &mut Engine, key: u64, number: u64, asked: Asked, is_fill: bool) -> Option<Id> {
+        let (feed, _) = self.incoming.get_mut(&key)?.numbered(number)?;
+        let has_info = feed.info.is_some();
+        let name = asked.id;
+        let ranges = asked.ranges();
+        let policy = Policy::of(ranges.as_slice());
+        let mut asks = Asks::new(Pipe::new());
+        let msg = Subscribe {
+            id: name,
+            broadcast: feed.broadcast.clone(),
+            identity: feed.identity.clone(),
+            node: None,
+            track: feed.name.as_str(),
+            priority: policy.priority,
+            max_delay: None,
+            ranges,
+            order: policy.order,
+            meta: feed.is_meta,
+        };
+        let is_asked = asks.subscribe(2, &msg, VERSION);
+        let (info, is_told) = if !has_info {
+            let mut info = Once::new(Pipe::new());
+            let msg = Track { broadcast: feed.broadcast.clone(), identity: feed.identity.clone(), node: None, track: feed.name.as_str() };
+            let is_told = info.say(Some(6), &msg, VERSION);
+            (Some(info), is_asked && is_told)
+        } else {
+            (None, is_asked)
+        };
+        if !is_told {
+            asks.into_pipe().abandon(0);
+            if let Some(info) = info {
+                info.into_pipe().abandon(0);
+            }
+            return None;
+        }
+        if is_fill && asks.is_asked() {
+            asks.finish();
+        }
+        let Some(stream) = self.keep(engine, Stream::ours(Role::Subscription(Asker { asks, feed: key, told: None }), CONTROLS)) else {
+            if let Some(info) = info {
+                info.into_pipe().abandon(0);
+            }
+            return None;
+        };
+        // The Track Stream goes first. A peer that takes streams in order then has it before it can send groups, and we read
+        // none without its answer.
+        if let Some(info) = info {
+            let info = self.add(engine, Stream::ours(Role::InfoIn(info, key), CONTROLS));
+            if info.is_none() {
+                // There was room.
+                self.fail(SessionError::Internal);
+            }
+            if let Some(feed) = self.feed_at(key, number) {
+                feed.info = info;
+            }
+        }
+        self.streams.mark(stream);
+        self.subscribe = name.saturating_add(1);
+        self.subscriptions.insert(name, stream);
+        self.fed.insert(stream.serial(), (key, name));
+        if let Some((_, on)) = self.incoming.get_mut(&key)?.numbered(number) {
+            on.own.opened(stream, asked, is_fill);
+        }
+        Some(stream)
+    }
+
+    fn say_update(&mut self, stream: Id, msg: &SubscribeUpdate) -> bool {
+        let is_said = match self.asker(stream) {
+            Some(it) => it.asks.is_asked() && it.asks.pipe().is_open() && it.asks.update(msg, VERSION),
+            None => false,
+        };
+        self.streams.touch(stream);
+        is_said
+    }
+
+    // ---- How it ends
+
+    /// Ends one of our subscriptions, with its groups that are still coming. It is cut unless it has all that it is owed.
+    fn end_asker(&mut self, engine: &mut Engine, stream: Id, is_cut: bool)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        let Some((_, name)) = self.fed.remove(&stream.serial()) else { return };
+        self.subscriptions.remove(&name);
+        if is_cut {
+            self.cut(stream, StreamError::Cancel);
+        } else if let Some(it) = self.asker(stream) {
+            if it.asks.is_asked() && it.asks.pipe().is_open() {
+                it.asks.finish();
+            }
+        }
+        self.streams.touch(stream);
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(at) = self.streams.at(slot) else { continue };
+            let is_its = match self.streams.get(at) {
+                Some(it) => matches!(&it.role, Role::GroupIn(group) if group.subscription == stream),
+                None => false,
+            };
+            if is_its {
+                self.drop_group(engine, at, StreamError::Cancel, false);
+            }
+        }
+    }
+
+    /// Ends one of a track's feeds, once, and tells the application. The others go on, and look for what only this one owed.
+    pub(crate) fn conclude(&mut self, engine: &mut Engine, key: u64, number: u64, outcome: Outcome) {
+        let Some((feed, own, is_last)) = self.take_feed(key, number) else { return };
+        match (own.is_followed, outcome) {
+            (true, Outcome::Refused(code)) => self.refused.push_back((feed.track, code)),
+            (true, _) => {}
+            (false, outcome) => if let Some(id) = own.stream() {
+                if let Some(stream) = self.streams.get_mut(id) {
+                    stream.news = Some(News::Done(outcome));
+                }
+            }
+        }
+        self.end_feed(engine, &feed, &own, outcome, is_last);
+        self.go_on(key);
+    }
+
+    /// The peer broke the track of this feed.
+    pub(crate) fn conclude_malformed(&mut self, engine: &mut Engine, key: u64, number: u64) {
+        self.conclude(engine, key, number, malformed());
+    }
+
+    /// Ends the streams of a feed. With the last one, the track is over for its readers, unless it followed them: only the
+    /// application knows if they get it from elsewhere.
+    pub(crate) fn end_feed(&mut self, engine: &mut Engine, feed: &Feed, own: &Wants, outcome: Outcome, is_last: bool)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        feed.abandon(engine);
+        if is_last && !own.is_followed {
+            engine.finish_track(feed.track);
+        }
+        let is_cut = outcome != Outcome::Complete;
+        if let Some(info) = feed.info {
+            self.end_info(info, is_cut);
+        }
+        'subscriptions: for stream in own.streams() {
+            self.end_asker(engine, stream, is_cut);
+        }
+        if is_last {
+            let _ = self.release_held(engine, feed.track.serial());
+            self.timers.clear(Alarm::Feed(feed.track.serial()));
+        }
+    }
+
+    /// Our half of a Track Stream ends, once it isn't needed any more.
+    pub(crate) fn end_info(&mut self, id: Id, is_cut: bool)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        if is_cut {
+            self.cut(id, StreamError::Cancel);
+        } else if let Some(stream) = self.streams.get_mut(id) {
+            if let Role::InfoIn(once, _) = &mut stream.role {
+                if once.is_said() && once.pipe().is_open() {
+                    once.finish();
+                }
+            }
+        }
+        self.streams.touch(id);
+    }
+
+    /// Reads a feed's groups, if they had to wait until now.
+    pub(crate) fn release(&mut self, key: u64) {
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(id) = self.streams.at(slot) else { continue };
+            let Some(stream) = self.streams.get(id) else { continue };
+            let Role::GroupIn(group) = &stream.role else { continue };
+            if group.track != key {
+                continue;
+            }
+            let at = group.subscription;
+            let is_ready = match self.feed_in(key, at) {
+                Some((feed, on)) => feed.ready(on.own, at).is_some(),
+                None => false,
+            };
+            if !is_ready {
+                continue;
+            }
+            let Some(stream) = self.streams.get_mut(id) else { continue };
+            if stream.is_waiting {
+                stream.is_waiting = false;
+                stream.rereads = true;
+                self.streams.mark(id);
+            } else if stream.is_ending {
+                self.streams.touch(id);
+            }
+        }
+    }
+
+    /// The peer said that these groups never come by a subscription, or by another one of the same feed. So what is here of one goes
+    /// too, unless that is all of it.
+    pub(crate) fn skip_groups(&mut self, engine: &mut Engine, subscription: Id, from: u64, to: u64) {
+        let its = match self.feed_of(subscription) {
+            Some((_, _, on)) => on.own.streams(),
+            None => return,
+        };
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(id) = self.streams.at(slot) else { continue };
+            let Some(stream) = self.streams.get(id) else { continue };
+            let Role::GroupIn(group) = &stream.role else { continue };
+            if from <= group.key && group.key < to && its.contains(&group.subscription) {
+                self.drop_group(engine, id, StreamError::Skip, true);
+            }
+        }
+    }
+
+    // ---- Groups that come twice
+
+    /// Whether another stream is bringing this one's group, as another subscription has it too. Then this one waits, unread: if that
+    /// one breaks off, it goes on in its place, and otherwise it isn't needed. So does `moq-net`. A subscription has one stream for
+    /// each group, so a peer can't have more of them wait than it has subscriptions.
+    pub(crate) fn waits_for_twin(&mut self, id: Id) -> bool {
+        if self.twins.contains(&id) {
+            return true;
+        }
+        let Some(stream) = self.streams.get(id) else { return false };
+        let Role::GroupIn(ours) = &stream.role else { return false };
+        let mut is_coming = false;
+        'streams: for slot in 0..self.streams.slots() {
+            let Some(other) = self.streams.at(slot) else { continue };
+            let Some(stream) = self.streams.get(other) else { continue };
+            let Role::GroupIn(group) = &stream.role else { continue };
+            if other == id || !group.is_same(ours) || group.is_finished() {
+                continue;
+            }
+            if group.subscription == ours.subscription {
+                return false;
+            }
+            is_coming = is_coming || group.is_begun();
+        }
+        if is_coming {
+            self.twins.push(id);
+        }
+        is_coming
+    }
+
+    /// Takes out the first stream that waits for a group.
+    fn pop_twin(&mut self, track: u64, key: u64) -> Option<Id>
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        let twins = std::mem::replace(&mut self.twins, Vec::new());
+        let mut found = None;
+        'twins: for id in twins {
+            let is_its = match self.streams.get(id) {
+                Some(stream) => match &stream.role {
+                    // One that began waits no more: the engine had lost what the other one brought.
+                    Role::GroupIn(group) if !group.is_begun() && !group.is_finished() => group.track == track && group.key == key,
+                    _ => continue,
+                },
+                None => continue,
+            };
+            if is_its && found.is_none() {
+                found = Some(id);
+            } else {
+                self.twins.push(id);
+            }
+        }
+        found
+    }
+
+    /// A stream ends that brought a group to the engine, and not all of it. If another one waits for that, it goes on in its place, and
+    /// if another subscription still owes it, its stream does once it comes.
+    #[cold]
+    pub(crate) fn hand_over(&mut self, engine: &mut Engine, id: Id)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        let (track, key, at) = match self.streams.get(id) {
+            Some(stream) => match &stream.role {
+                Role::GroupIn(group) if group.is_begun() && !group.is_finished() => (group.track, group.key, group.subscription),
+                _ => return,
+            },
+            None => return,
+        };
+        let twin = self.pop_twin(track, key);
+        let is_owed = match self.incoming.get(&track) {
+            Some(feeds) => feeds.owes_besides(key, at),
+            None => false,
+        };
+        if twin.is_none() && !is_owed {
+            return;
+        }
+        let taken = match self.streams.get_mut(id) {
+            Some(stream) => match &mut stream.role {
+                Role::GroupIn(group) => group.hand_over(engine),
+                _ => None,
+            },
+            None => None,
+        };
+        let Some(twin) = twin else {
+            if let Some(it) = taken {
+                self.held.push(it);
+            }
+            return;
+        };
+        if let Some(stream) = self.streams.get_mut(twin) {
+            if let (Role::GroupIn(group), Some(it)) = (&mut stream.role, taken) {
+                group.take_over(engine, it);
+            }
+        }
+        self.let_twin_go(twin);
+    }
+
+    /// A stream that waited for another one goes on.
+    fn let_twin_go(&mut self, id: Id)
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        if let Some(stream) = self.streams.get_mut(id) {
+            if stream.is_waiting {
+                stream.is_waiting = false;
+                stream.rereads = true;
+            }
+        }
+        self.streams.touch(id);
+    }
+
+    /// The engine has no use for a group's stream. If others wait for that, the next one finds out if it has for them.
+    #[cold]
+    pub(crate) fn refuse_twin(&mut self, engine: &mut Engine, id: Id) {
+        let Some(stream) = self.streams.get(id) else { return };
+        let Role::GroupIn(group) = &stream.role else { return };
+        let (track, at, key) = (group.track, group.subscription, group.key);
+        self.cut(id, StreamError::Evicted);
+        self.tear_group(engine, at, key);
+        if let Some(twin) = self.pop_twin(track, key) {
+            self.let_twin_go(twin);
+        }
+    }
+
+    /// Whether this stream goes on with a group that another one began, and which was held for it since.
+    #[cold]
+    pub(crate) fn adopt(&mut self, engine: &mut Engine, id: Id) -> bool {
+        let (track, key) = match self.streams.get(id) {
+            Some(stream) => match &stream.role {
+                Role::GroupIn(group) => (group.track, group.key),
+                _ => return false,
+            },
+            None => return false,
+        };
+        let held = std::mem::replace(&mut self.held, Vec::new());
+        let mut found = None;
+        'held: for it in held {
+            if it.track == track && it.key == key && found.is_none() && engine.is_open(it.group) {
+                found = Some(it);
+            } else {
+                self.held.push(it);
+            }
+        }
+        let Some(it) = found else { return false };
+        if let Some(stream) = self.streams.get_mut(id) {
+            if let Role::GroupIn(group) = &mut stream.role {
+                group.take_over(engine, it);
+            }
+        }
+        true
+    }
+
+    /// Ends the groups that were held for this track, unless some subscription still owes them. Gives which.
+    #[cold]
+    fn release_held(&mut self, engine: &mut Engine, track: u64) -> Vec<u64>
+        ensures keeps { specs.Keeps self.old self.new }
+    {
+        let held = std::mem::replace(&mut self.held, Vec::new());
+        let mut lost = Vec::new();
+        'held: for it in held {
+            if it.track != track {
+                self.held.push(it);
+                continue;
+            }
+            let is_lost = match self.incoming.get(&track) {
+                Some(feeds) => feeds.abort(engine, it.group, it.key),
+                None => {
+                    abort(&[], engine, it.group, it.key);
+                    true
+                }
+            };
+            if is_lost {
+                lost.push(it.key);
+            } else {
+                self.held.push(it);
+            }
+        }
+        lost
+    }
+
+    /// All of a group came, so no other stream is needed for it.
+    #[cold]
+    pub(crate) fn drop_twins(&mut self, engine: &mut Engine, track: u64, key: u64) {
+        'twins: for _ in 0..self.twins.len() {
+            let Some(id) = self.pop_twin(track, key) else { return };
+            let at = match self.streams.get(id) {
+                Some(stream) => match &stream.role {
+                    Role::GroupIn(group) => group.subscription,
+                    _ => continue,
+                },
+                None => continue,
+            };
+            self.cut(id, StreamError::Evicted);
+            self.tear_group(engine, at, key);
+        }
+    }
+}

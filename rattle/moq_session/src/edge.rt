@@ -30,9 +30,12 @@ use session_asks::Limits as Caps;
 use session_frames::coders::Coders;
 use session_lists::{Limits as Most, News};
 use session_routes::Link;
+use session_wants::range::budget;
 use std::slot::{self, Slot};
 use std::time::Duration;
+use track_demand::demand::{Order as Sorted, Range as Wants, Start as Begin};
 use track_ledger::table::Id;
+use track_parts::owed::Moment;
 
 /// One of our tokens, until it is withdrawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,6 +188,8 @@ pub enum Event {
     Unsubscribed(Stream),
     /// The peer refused or broke it, with this code.
     Refused(Stream, u32),
+    /// The peer has no more of a track that we followed, with this code, and nothing more comes for it but by its subscriptions.
+    Over(Track, u32),
     /// A subscriber of this track wants a new group, with this key or a later one. The track's `refresh_ratio` and
     /// `refresh_interval` say if it gets one, which is up to the application. Only tracks that have one of them hear of that.
     Wanted { track: Track, group: u64 },
@@ -226,6 +231,37 @@ pub enum Start {
     Newest(Option<u64>),
     /// With this group.
     At(u64),
+}
+
+/// Where a reader of a followed track wants to start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// With whatever the publisher has.
+    Oldest,
+    /// With the group that has this time. A group's number is the time that it starts at.
+    Time(u64),
+    /// So far behind the newest group at most, where `None` is as far as there is. It goes on without a group that is later than
+    /// `max` once there is a newer one.
+    Live { min: Option<u64>, max: Option<u64> },
+}
+
+/// What a reader of a followed track wants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Wish {
+    pub start: Since,
+    /// Up to the group that has this time.
+    pub end: Option<u64>,
+    pub priority: i8,
+    /// The oldest goes first, or else the newest.
+    pub is_ascending: bool,
+}
+
+/// How many ticks of the engine a time in milliseconds has.
+fn ticks(millis: Option<u64>) -> Option<u64> {
+    match millis {
+        Some(it) => Some(it.div_ceil(100)),
+        None => None,
+    }
 }
 
 /// How an endpoint takes part in announcements.
@@ -621,10 +657,13 @@ impl Endpoint {
             }
             return Event::Busy;
         }
-        // The engine asks for nothing, and only tells what it evicts.
         if let Some(event) = it.engine.pop_event() {
-            if let Told::Evicted { track, key, passed } = event {
-                it.session.evicted(track, key, passed);
+            match event {
+                Told::Evicted { track, key, passed } => it.session.evicted(track, key, passed),
+                Told::Asked { track } => it.session.asked(track),
+                Told::Fetch { track, key } => it.session.fetch(&mut it.engine, track, key),
+                // No reader here has its groups on record elsewhere.
+                Told::Fold { .. } => {}
             }
             return Event::Busy;
         }
@@ -660,6 +699,14 @@ impl Endpoint {
                 Action::Done(it, Outcome::Complete) => Event::Complete(Stream::new(it)),
                 Action::Done(it, Outcome::Unsubscribed) => Event::Unsubscribed(Stream::new(it)),
                 Action::Done(it, Outcome::Refused(code)) => Event::Refused(Stream::new(it), code),
+                Action::Over(track, code) => {
+                    // No other peer has it here, but a subscription may still go on.
+                    it.engine.set_answers(track, false);
+                    if !it.session.is_fed(track) {
+                        it.engine.finish_track(track);
+                    }
+                    Event::Over(Track::new(track), code)
+                }
                 Action::Close(code) => Event::Close(code),
                 Action::Heard(it, notice) => match notice {
                     Notice::Setup => Event::Setup(Stream::new(it)),
@@ -820,16 +867,20 @@ impl Endpoint {
         it.session.unpublish(track.id());
     }
 
-    /// Subscribes to a track from `start` to before `end`, and puts its groups in `track`, which takes no more once that is
-    /// over. Without an identity, the peer chooses one of that path. Once that ended, no other takes its place. `None` if it
-    /// can't be asked for. `info` says what the frames have, as soon as there is a group.
+    /// Subscribes to a track from `start` to before `end`, and puts its groups in `track`. That may have other subscriptions, and
+    /// `follow` besides, such as one that takes another's place: a group that comes twice counts once, none is given up that
+    /// another one still brings, and `track` takes no more once the last of them is over. Another one after that has it go on.
+    /// Without an identity, the peer chooses one of that path, and once that ended, no other takes its place. Beside one that names
+    /// an identity, only the caller knows whether that is the same. `None` if it can't be asked for, or if what feeds `track` has
+    /// another path or name, names another identity, or has only the frames' headers. `info` says what the frames have, as soon as
+    /// there is a group.
     pub fn subscribe(
         &mut self, path: &str, identity: Option<&Identity>, name: &str, start: Start, end: Option<u64>, priority: i8, track: Track,
     ) -> Option<Stream> {
-        self.ask(path, identity, name, start, end, priority, track.id(), false)
+        self.request(path, identity, name, start, end, priority, track.id(), false)
     }
 
-    pub(crate) fn ask(
+    pub(crate) fn request(
         &mut self, path: &str, identity: Option<&Identity>, name: &str, start: Start, end: Option<u64>, priority: i8, track: Id, is_meta: bool,
     ) -> Option<Stream> {
         let path = Path::new(path).ok()?;
@@ -887,6 +938,53 @@ impl Endpoint {
     pub fn unsubscribe(&mut self, stream: Stream) {
         let Some(it) = self.it_mut() else { return };
         it.session.unsubscribe(&mut it.engine, stream.id());
+    }
+
+    /// Takes a track from the peer as its readers want it: `ask` says what each does, and one subscription asks for all of that
+    /// together, as they come, change and go. What the peer gives up on it is asked for once more by another. Whoever wants its
+    /// newest groups goes on at `resume` if they had it from elsewhere before. If that breaks off before anything came, the next
+    /// `follow` needs it again. The track may have subscriptions besides. False if the path isn't one, if the
+    /// track is followed already, or if what feeds it wouldn't go with it, as for `subscribe`. It goes on until `unfollow`, or [`Event::Over`].
+    pub fn follow(&mut self, path: &str, identity: Option<&Identity>, name: &str, track: Track, resume: Option<u64>) -> bool {
+        let Ok(path) = Path::new(path) else { return false };
+        let Some(it) = self.it_mut() else { return false };
+        it.session.follow(&mut it.engine, path, pin(identity), name, track.id(), resume)
+    }
+
+    /// Asks for no more of it. What came stays.
+    pub fn unfollow(&mut self, track: Track) {
+        let Some(it) = self.it_mut() else { return };
+        it.session.unfollow(&mut it.engine, track.id());
+        it.engine.set_answers(track.id(), false);
+    }
+
+    /// Says what a reader wants of a track that comes by `follow`, in place of what it wanted before. It still reads on from
+    /// where it is. Without it, it takes what is there, and asks for nothing. Times are in milliseconds, which are a tenth of a
+    /// second at least.
+    pub fn ask(&mut self, reader: Reader, wish: Option<Wish>) {
+        let Some(it) = self.it_mut() else { return };
+        let (range, budget, end) = match wish {
+            None => (None, u64::MAX, u64::MAX),
+            Some(it) => {
+                let (start, max) = match it.start {
+                    Since::Oldest => (Begin::Oldest, None),
+                    Since::Time(time) => (Begin::Time(time), None),
+                    Since::Live { min, max } => (Begin::Live { min: ticks(min), max: ticks(max) }, ticks(max)),
+                };
+                let end = match (it.start, it.end) {
+                    // It has none.
+                    (Since::Time(start), Some(end)) if end < start => 0,
+                    (_, Some(end)) => end.saturating_add(1),
+                    (_, None) => u64::MAX,
+                };
+                let order = if it.is_ascending { Sorted::Ascending } else { Sorted::Descending };
+                let range = Wants { start, end: it.end, priority: it.priority, order };
+                (Some(range), budget(max), end)
+            }
+        };
+        it.engine.set_budget(reader.id(), Moment::at(budget));
+        it.engine.set_end(reader.id(), end);
+        it.engine.ask(reader.id(), range);
     }
 
     // ---- Announcements
@@ -1178,6 +1276,7 @@ impl Endpoint {
     pub fn close_track(&mut self, track: Track) {
         let Some(it) = self.it_mut() else { return };
         it.session.close_track(track.id());
+        it.session.unfollow(&mut it.engine, track.id());
         it.engine.close_track(track.id());
         it.coders.sweep(&it.engine);
     }

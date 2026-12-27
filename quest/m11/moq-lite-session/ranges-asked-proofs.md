@@ -10,10 +10,6 @@ Prove the two properties deferred from followed-track subscriptions per the main
 - **No stranded waiting readers:** Tie `track_engine`'s linear `Owed` to the state of every waiting reader across `session_feed` and `moq_session`, proving that every reader waiting for a group is settled once no subscription owes it or the track ends.
 - **Docs:** Update the proven-vs-tested table (`README.md` or the split per-crate doc) to move both properties from tested to proven.
 
-## Required
-
-- [ranges-asked-feed.md](/quest/m11/moq-lite-session/ranges-asked-feed.md) - followed tracks must land before strengthening their proofs
-
 ## Hosts
 
 - linux - Rattle only runs on x86-64 Linux

@@ -177,14 +177,11 @@ impl Session {
             self.cut(id, StreamError::Cancel);
             return &[];
         };
-        let Some(it) = self.subscription(at) else {
-            // It has datagrams, and no groups.
-            self.cut(id, StreamError::Cancel);
-            return &[];
-        };
-        if !it.has(group.key) {
+        let Some((key, feed, on)) = self.feed_of(at) else { return &[] };
+        let number = feed.number;
+        if !feed.name(on.own, group.key) {
             self.cut(id, StreamError::MalformedTrack);
-            self.conclude(engine, at, Outcome::Refused(StreamError::MalformedTrack.to_code()));
+            self.conclude_malformed(engine, key, number);
             return &[];
         }
         if group.frame_start != 0 {
@@ -194,71 +191,28 @@ impl Session {
         }
         if let Some(stream) = self.streams.get_mut(id) {
             match stream.role.take() {
-                Role::Group => stream.role.put(Role::GroupIn(GroupIn::new(at, group.key))),
+                Role::Group => stream.role.put(Role::GroupIn(GroupIn::new(at, key, group.key))),
                 role => stream.role.put(role),
             }
         }
         rest
     }
 
-    /// Waits no more for a group.
-    pub(crate) fn lose_group(&mut self, engine: &mut Engine, subscription: Id, key: u64) {
-        if let Some(it) = self.subscription(subscription) {
-            it.account(engine, key, key.saturating_add(1));
+    /// Waits no more for a group of a subscription that the peer gave up. None has it if that `is_skipped`.
+    fn lose_group(&mut self, engine: &mut Engine, subscription: Id, group: u64, is_skipped: bool) {
+        if let Some((key, feed, mut on)) = self.feed_of(subscription) {
+            feed.lost(engine, &mut on, subscription, group, is_skipped);
+            self.go_on(key);
         }
-        self.settle(engine, subscription);
     }
 
     /// The same for one that this side gave up, before or without hearing where it ends.
-    pub(crate) fn tear_group(&mut self, engine: &mut Engine, subscription: Id, key: u64) {
+    pub(crate) fn tear_group(&mut self, engine: &mut Engine, subscription: Id, group: u64) {
         let at = self.timers.now().saturating_add(GRACE);
         let open = self.open_groups(subscription);
-        if let Some(it) = self.subscription(subscription) {
-            it.account(engine, key, key.saturating_add(1));
-            it.tear(engine, key, at, open.as_slice());
-        }
-        self.settle(engine, subscription);
-    }
-
-    /// The groups of a subscription whose streams said which they are, and go on.
-    fn open_groups(&self, subscription: Id) -> Vec<u64> {
-        let mut open = Vec::new();
-        'streams: for slot in 0..self.streams.slots() {
-            let Some(id) = self.streams.at(slot) else { continue };
-            let Some(stream) = self.streams.get(id) else { continue };
-            if let Role::GroupIn(group) = &stream.role {
-                if group.subscription == subscription {
-                    open.push(group.key);
-                }
-            }
-        }
-        open
-    }
-
-    /// Ends a subscription that has all it is owed.
-    fn settle(&mut self, engine: &mut Engine, id: Id) {
-        let now = self.timers.now();
-        let is_mending = match self.subscription(id) {
-            Some(it) => it.is_mending(),
-            None => false,
-        };
-        if is_mending {
-            let open = self.open_groups(id);
-            if let Some(it) = self.subscription(id) {
-                match it.mend_all(engine, now, open.as_slice()) {
-                    Some(at) => {
-                        self.timers.set(Alarm::Stream(id), at);
-                    }
-                    None => self.timers.clear(Alarm::Stream(id)),
-                }
-            }
-        }
-        let is_settled = match self.subscription(id) {
-            Some(it) => it.is_settled(),
-            None => false,
-        };
-        if is_settled {
-            self.conclude(engine, id, Outcome::Complete);
+        if let Some((key, feed, mut on)) = self.feed_of(subscription) {
+            feed.tear(engine, &mut on, subscription, group, at, open.as_slice());
+            self.go_on(key);
         }
     }
 
@@ -271,10 +225,10 @@ impl Session {
             // The engine says when there is room.
             return bytes.len();
         }
-        let (at, key) = (group.subscription, group.key);
+        let (its, at, key) = (group.track, group.subscription, group.key);
         // One that began is of a subscription that goes on, as the end of that ends its groups too.
         if !group.is_begun() {
-            if let Some(left) = self.wait_to_begin(engine, id, at, bytes) {
+            if let Some(left) = self.wait_to_begin(engine, id, its, at, bytes) {
                 return left;
             }
         }
@@ -293,20 +247,23 @@ impl Session {
                 return left;
             }
             Err(Broken::Group(error)) => {
-                self.drop_group(engine, id, error);
+                self.drop_group(engine, id, error, false);
                 self.tear_group(engine, at, key);
             }
             Err(Broken::Track) => {
-                self.conclude(engine, at, Outcome::Refused(StreamError::MalformedTrack.to_code()));
+                if let Some((feed, _)) = self.feed_in(its, at) {
+                    let number = feed.number;
+                    self.conclude_malformed(engine, its, number);
+                }
             }
         }
         0
     }
 
     /// Starts a group once its subscription is ready for it. Until then, or if it can't, gives how many bytes are left.
-    fn wait_to_begin(&mut self, engine: &mut Engine, id: Id, at: Id, bytes: &[u8]) -> Option<usize> {
-        let (track, kind) = match self.subscription(at) {
-            Some(it) => (it.track, it.ready()),
+    fn wait_to_begin(&mut self, engine: &mut Engine, id: Id, its: u64, at: Id, bytes: &[u8]) -> Option<usize> {
+        let (track, kind) = match self.feed_in(its, at) {
+            Some((it, on)) => (it.track, it.ready(on.own, at)),
             None => return Some(0),
         };
         let Some(kind) = kind else {
@@ -317,28 +274,41 @@ impl Session {
             }
             return Some(bytes.len());
         };
-        if self.begin(engine, id, track, kind) { None } else { Some(0) }
+        if self.begin(engine, id, track, kind) {
+            return None;
+        }
+        if !self.twins.contains(&id) {
+            return Some(0);
+        }
+        if let Some(stream) = self.streams.get_mut(id) {
+            stream.rereads = false;
+            stream.is_waiting = !bytes.is_empty();
+        }
+        Some(bytes.len())
     }
 
-    /// Starts a group in the engine, once. False if there is no use in the rest of it.
+    /// Starts a group in the engine, once. False if there is no use in the rest of it, or none yet.
     fn begin(&mut self, engine: &mut Engine, id: Id, track: Id, kind: Kind) -> bool {
         let Some(stream) = self.streams.get_mut(id) else { return false };
         let Role::GroupIn(group) = &mut stream.role else { return false };
         if group.is_begun() {
             return true;
         }
-        let (at, key) = (group.subscription, group.key);
+        let (its, at, key) = (group.track, group.subscription, group.key);
         let from = engine.next_key(track).unwrap_or(0);
         if !group.begin(engine, track, kind) {
-            self.cut(id, StreamError::Evicted);
-            self.tear_group(engine, at, key);
+            if self.adopt(engine, id) {
+                return true;
+            }
+            if self.waits_for_twin(id) {
+                return false;
+            }
+            self.refuse_twin(engine, id);
             return false;
         }
-        if let Some(it) = self.subscription(at) {
-            it.skip(engine, from, key);
-            if it.is_mending() {
-                // What was lost before it ends here at the latest.
-                self.settle(engine, at);
+        if let Some((feed, on)) = self.feed_in(its, at) {
+            if feed.landed(engine, &on, from, key) {
+                self.go_on(its);
             }
         }
         true
@@ -468,54 +438,51 @@ impl Session {
             Err(error) => return wrong(error),
         };
         stream.inbox.skip(count);
-        let Role::InfoIn(once, at) = &mut stream.role else { return Ok(Heard::Enough) };
-        let at = *at;
-        if once.is_said() && once.pipe().is_open() {
-            once.finish();
-        }
-        self.streams.touch(id);
-        let Some(it) = self.subscription(at) else { return Ok(Heard::More) };
-        if it.told.is_some() {
+        let Role::InfoIn(_, key) = &stream.role else { return Ok(Heard::Enough) };
+        let key = *key;
+        let Some(feeds) = self.incoming.get_mut(&key) else { return Ok(Heard::More) };
+        let is_same = feeds.agrees(&msg);
+        let Some((feed, on)) = feeds.told_by(id) else { return Ok(Heard::More) };
+        if feed.told.is_some() {
             return Err(SessionError::ProtocolViolation);
         }
-        let track = it.track;
-        let age = patience(msg.max_age, msg.timescale);
-        it.told = Some(msg);
+        if !is_same {
+            // The groups of both would have to go together.
+            let number = feed.number;
+            self.conclude_malformed(engine, key, number);
+            return Ok(Heard::More);
+        }
+        feed.told = Some(msg);
+        let track = feed.track;
         // What the publisher gives up isn't kept here either.
+        let age = patience(msg.max_age, msg.timescale);
         if age.wall != u64::MAX || age.media != u64::MAX {
             engine.set_age(track, age);
         }
         if msg.timescale.is_some() {
             engine.receive(track);
         }
-        self.release(at);
+        // The peer may keep what it says next at hand for the subscription, so its Track Stream stays until that is answered.
+        let is_answered = on.own.is_answered();
+        let asked = if on.own.is_followed { None } else { on.own.stream() };
+        if is_answered {
+            self.end_info(id, false);
+        }
+        if let Some(stream) = asked {
+            if let Some(asker) = self.asker(stream) {
+                asker.told = Some(msg);
+            }
+        }
+        self.release(key);
         // Only now is it known whether a group that was lost may have covered others.
-        self.settle(engine, at);
+        self.go_on(key);
         Ok(Heard::More)
     }
 
-    /// Reads a subscription's groups, if they had to wait until now.
-    fn release(&mut self, at: Id) {
-        let is_ready = match self.subscription(at) {
-            Some(it) => it.ready().is_some(),
-            None => false,
-        };
-        if !is_ready {
-            return;
-        }
-        'streams: for slot in 0..self.streams.slots() {
-            let Some(id) = self.streams.at(slot) else { continue };
-            if let Some(stream) = self.streams.get_mut(id) {
-                let is_its = matches!(&stream.role, Role::GroupIn(group) if group.subscription == at);
-                if is_its && stream.is_waiting {
-                    stream.is_waiting = false;
-                    stream.rereads = true;
-                    self.streams.mark(id);
-                } else if is_its && stream.is_ending {
-                    self.streams.touch(id);
-                }
-            }
-        }
+    /// The feed whose Track Stream this is, if the peer has yet to say what the track is.
+    fn untold(&mut self, key: u64, info: Id) -> Option<u64> {
+        let (feed, _) = self.incoming.get_mut(&key)?.told_by(info)?;
+        if feed.told.is_none() { Some(feed.number) } else { None }
     }
 
     fn hear_answer(&mut self, engine: &mut Engine, id: Id) -> Result<Heard, SessionError> {
@@ -528,19 +495,19 @@ impl Session {
             Err(error) => return wrong(error),
         };
         stream.inbox.skip(count);
-        if let Some(it) = self.subscription(id) {
-            let is_new = it.start().is_none();
-            if it.hear(engine, msg).is_err() {
-                return Err(SessionError::ProtocolViolation);
+        let Some((key, feed, mut on)) = self.feed_of(id) else { return Ok(Heard::More) };
+        let Ok(heard) = feed.hear(engine, &mut on, id, msg) else { return Err(SessionError::ProtocolViolation) };
+        let (info, has_info) = (feed.info, feed.told.is_some());
+        if heard.is_ready {
+            if let (Some(info), true) = (info, has_info) {
+                self.end_info(info, false);
             }
-            if is_new {
-                if let Some(start) = it.start() {
-                    engine.expect(it.track, start);
-                    self.release(id);
-                }
-            }
+            self.release(key);
         }
-        self.settle(engine, id);
+        if let Some((from, to)) = heard.skipped {
+            self.skip_groups(engine, id, from, to);
+        }
+        self.go_on(key);
         Ok(Heard::More)
     }
 
@@ -565,18 +532,19 @@ impl Session {
                     self.fail(SessionError::ProtocolViolation);
                 }
             }
-            // It would only do so after us.
-            Role::Subscription(_) => self.conclude(engine, id, Outcome::Refused(StreamError::MalformedTrack.to_code())),
-            Role::InfoIn(_, at) => {
-                let at = *at;
-                let has_info = match self.subscription(at) {
-                    Some(it) => it.told.is_some(),
-                    None => true,
-                };
-                if !has_info {
-                    self.conclude(engine, at, Outcome::Refused(StreamError::MalformedTrack.to_code()));
+            Role::Subscription(_) => {
+                let now = self.timers.now();
+                if let Some((key, feed, on)) = self.feed_of(id) {
+                    feed.end(on.own, id, now);
+                    self.go_on(key);
                 }
-                self.leave_info(id);
+            }
+            Role::InfoIn(_, key) => {
+                let key = *key;
+                // Our half stays open until the subscription is answered, or until the feed ends.
+                if let Some(number) = self.untold(key, id) {
+                    self.conclude_malformed(engine, key, number);
+                }
             }
             Role::SetupIn(true) | Role::Over(_) => {}
             Role::InfoOut(it) if it.is_said() => {}
@@ -615,7 +583,7 @@ impl Session {
             Role::GoawayOut(_) => {}
             // Once all of it is read, that is how the broadcast ended.
             Role::Hearing(it) => it.finish(),
-            Role::DatagramsOut(_, _) | Role::DatagramsIn(_) => self.end_datagrams(engine, id, is_whole),
+            Role::DatagramsOut(_, _) | Role::DatagramsIn(_) => self.end_datagrams(id, is_whole),
             // It asked for nothing, or wants to hear no more.
             Role::Fresh(_) | Role::InfoOut(_) | Role::Asked(_) | Role::Group | Role::Listed(_) | Role::Listing(_, _) | Role::DatagramsAsked(_) => self.cut(id, StreamError::Cancel),
             Role::SetupOut(_) | Role::GroupOut(_, _) | Role::RoutesOut(_) => {}
@@ -627,10 +595,10 @@ impl Session {
     fn end_group(&mut self, engine: &mut Engine, id: Id) {
         let Some(stream) = self.streams.get(id) else { return };
         let Role::GroupIn(group) = &stream.role else { return };
-        let at = group.subscription;
-        let Some(it) = self.subscription(at) else { return };
-        let Some(kind) = it.ready() else { return };
-        let track = it.track;
+        let (its, at) = (group.track, group.subscription);
+        let Some((it, on)) = self.feed_in(its, at) else { return };
+        let Some(kind) = it.ready(on.own, at) else { return };
+        let (track, number) = (it.track, it.number);
         if !self.begin(engine, id, track, kind) {
             return;
         }
@@ -642,20 +610,25 @@ impl Session {
         stream.is_ending = false;
         let (key, end) = (group.key, group.end);
         if !group.is_whole(&stream.inbox) {
-            self.conclude(engine, at, Outcome::Refused(StreamError::MalformedTrack.to_code()));
+            self.conclude_malformed(engine, its, number);
             return;
         }
         if !group.finish(engine) {
             self.tear_group(engine, at, key);
             return;
         }
-        if let Some(it) = self.subscription(at) {
-            it.account(engine, key, end);
+        if let Some((feed, mut on)) = self.feed_in(its, at) {
+            // One that is held may have waited for this very stream, whose own group was evicted.
+            if feed.ended(engine, &mut on, at, key, end) || !self.held.is_empty() {
+                self.turns.insert(its);
+            }
         }
-        self.settle(engine, at);
+        if !self.twins.is_empty() {
+            self.drop_twins(engine, its, key);
+        }
     }
 
-    /// Our half of a Track Stream ends with the peer's, also if no answer came.
+    /// Our half of a Track Stream is reset with the peer's.
     fn leave_info(&mut self, id: Id) {
         if let Some(stream) = self.streams.get_mut(id) {
             if let Some(pipe) = stream.role.pipe_mut() {
@@ -677,19 +650,29 @@ impl Session {
         match &stream.role {
             Role::GroupIn(group) => {
                 let (at, key) = (group.subscription, group.key);
-                self.drop_group(engine, id, StreamError::Cancel);
-                self.lose_group(engine, at, key);
+                let is_skipped = code == StreamError::Skip.to_code();
+                // What was asked for again isn't once more.
+                let is_fill = match self.feed_of(at) {
+                    Some((_, _, on)) => on.own.is_fill(at),
+                    None => false,
+                };
+                self.drop_group(engine, id, StreamError::Cancel, is_skipped || is_fill);
+                self.lose_group(engine, at, key, is_skipped);
             }
             Role::Publication(_, _) => self.withdraw(engine, id, StreamError::Cancel),
-            Role::Subscription(_) | Role::DatagramsIn(_) => self.conclude(engine, id, Outcome::Refused(code)),
-            Role::InfoIn(_, at) => {
-                let at = *at;
-                let has_info = match self.subscription(at) {
-                    Some(it) => it.told.is_some(),
-                    None => true,
-                };
-                if !has_info {
-                    self.conclude(engine, at, Outcome::Refused(code));
+            Role::Subscription(_) => {
+                if let Some((key, feed, mut on)) = self.feed_of(id) {
+                    feed.reset(engine, &mut on, id, code);
+                    self.go_on(key);
+                }
+                // If that asked again, it is over.
+                self.cut(id, StreamError::Cancel);
+            }
+            Role::DatagramsIn(_) => self.end_taking(id, Outcome::Refused(code)),
+            Role::InfoIn(_, key) => {
+                let key = *key;
+                if let Some(number) = self.untold(key, id) {
+                    self.conclude(engine, key, number, Outcome::Refused(code));
                 }
                 self.leave_info(id);
             }
@@ -765,7 +748,15 @@ impl Session {
         }
         if !stream.role.has_bytes() {
             stream.is_offered = false;
+            // The next update of a subscription waits for this.
+            let feed = match &stream.role {
+                Role::Subscription(it) => Some(it.feed),
+                _ => None,
+            };
             self.streams.touch(id);
+            if let Some(key) = feed {
+                self.go_on(key);
+            }
         }
     }
 
@@ -823,11 +814,7 @@ impl Session {
             // They only answer what comes.
             Role::Token(_, _) | Role::GoawayIn(_, _) | Role::GoawayOut(_) | Role::Listed(_) | Role::DatagramsAsked(_) => {}
             Role::Fresh(_) | Role::Over(_) | Role::SetupOut(_) | Role::SetupIn(_) | Role::InfoOut(_) => {}
-            // Maybe the time of a lost group is up.
-            Role::Subscription(it) => if it.is_mending() {
-                self.settle(engine, id);
-            }
-            Role::InfoIn(_, _) | Role::Asked(_) | Role::Group | Role::RoutesIn => {}
+            Role::InfoIn(_, _) | Role::Asked(_) | Role::Subscription(_) | Role::Group | Role::RoutesIn => {}
         }
     }
 
@@ -835,19 +822,30 @@ impl Session {
     pub(crate) fn forget(&mut self, engine: &mut Engine, id: Id) {
         let Some(stream) = self.streams.take(id) else { return };
         self.timers.clear(Alarm::Stream(id));
-        if let Role::GroupOut(group, _) = &stream.role {
-            let (at, key, told, lost) = (group.publication, group.key(), group.frames.told(), group.lost);
-            let is_cancelled = group.is_cancelled;
-            if let Some(it) = self.publication(at) {
-                it.end_group(engine, key, told, lost, is_cancelled);
+        let role = stream.into_role();
+        match &role {
+            Role::GroupOut(group, _) => {
+                let (at, key, told, lost) = (group.publication, group.key(), group.frames.told(), group.lost);
+                let is_cancelled = group.is_cancelled;
+                if let Some(it) = self.publication(at) {
+                    it.end_group(engine, key, told, lost, is_cancelled);
+                }
+                self.streams.touch(at);
             }
-            self.streams.touch(at);
+            // Its subscription may have waited for it.
+            Role::GroupIn(group) => if !group.is_finished() {
+                if let Some((key, _, _)) = self.feed_of(group.subscription) {
+                    self.go_on(key);
+                }
+            }
+            _ => {}
         }
-        if stream.into_role().close(engine, &mut self.budget, 0).is_some() {
+        if role.close(engine, &mut self.budget, 0).is_some() {
             // The driver never heard how its half ended, so the peer would wait for it.
             self.fail(SessionError::Internal);
         }
         self.try_goaway(engine);
         self.try_ask(engine);
+        self.wake_feed();
     }
 }

@@ -1,0 +1,8 @@
+deps = [
+  "kio",
+  "moq_lite",
+  "session_parts",
+  "session_wants",
+  "track_engine",
+  "track_ledger",
+]
