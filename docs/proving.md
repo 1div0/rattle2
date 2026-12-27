@@ -254,4 +254,4 @@ What it bundles is an input of each step that sees it, so another `snek` proves 
 
 ## The Rattle compiler
 
-Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). The earlier performance experiment with 13 patches did not speed up proofs and was dropped.
+Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). Proofs here use the compiler and standard library pinned in `snek.toml`, currently built from `3237c149`. The earlier performance experiment with 13 patches did not speed up proofs and was dropped.

@@ -84,17 +84,29 @@ class Repo:
         self.files = {it for it in listed if it and (self.root / it).is_file()}
         self.folders = {str(up) for it in self.files for up in Path(it).parents}
         self.errors = []
-        # Each crate by its name, which is its folder's.
+        # Each crate by its basename. Dependency entries may instead use the
+        # path below rattle/ (nested crates do), so resolution is explicit.
         self.crates = {}
+        self.crate_paths = {}
+        self.crate_names = {}
+        self.duplicate_names = set()
+        self.bad_dependencies = set()
         self.manifests = {}
+        root_manifest = tomllib.loads(self.text("snek.toml")) if "snek.toml" in self.files else {}
+        self.root_externals = set(root_manifest.get("external", {}))
         for file in sorted(self.files):
             if re.fullmatch(r"rattle/.+/snek\.toml", file):
-                name, folder = Path(file).parent.name, dirname(file)
+                folder = dirname(file)
+                path = str(Path(folder).relative_to("rattle"))
+                name = Path(folder).name
                 if name in self.crates:
                     self.errors.append(f"{folder}: crate key `{name}` is also {self.crates[name]}")
+                    self.duplicate_names.add(name)
                 else:
                     self.crates[name] = folder
-                self.manifests[name] = tomllib.loads(self.text(file))
+                self.crate_paths[path] = name
+                self.crate_names[path] = name
+                self.manifests[path] = tomllib.loads(self.text(file))
         self.pages = sorted(it for it in self.files if re.fullmatch(r"docs/[^/]+\.md|rattle/.+/README\.md", it))
         self.pages = [it for it in self.pages if it != "docs/catalog.md"]
         self.pages = [it for it in self.pages if not FOREIGN.match(it)]
@@ -104,9 +116,21 @@ class Repo:
 
     def axioms(self, crate):
         """The direct and transitive axiom files used by a crate's proof."""
-        folder = self.crates[crate]
+        path = self.resolve(crate)
+        if path is None:
+            return set()
+        name = self.crate_names[path]
+        folder = self.crates[name]
         found = {it for it in self.files if dirname(it) == folder and it.endswith(".axioms")}
-        manifest = self.manifests[crate]
+        manifest = self.manifests[path]
+        # FFI crates are proved by a sibling `<crate>_models` program. Its
+        # imports.axioms are the proof assumptions for the library crate.
+        model_path = next((model_path for model_path, model_name in self.crate_paths.items()
+                           if model_name.endswith("_models") and
+                           self.manifests[model_path].get("deps", [])[:1] in ([path], [self.crate_names[path]])), None)
+        if not found and model_path is not None:
+            model_folder = self.crates[self.crate_names[model_path]]
+            found |= {it for it in self.files if dirname(it) == model_folder and it.endswith(".axioms")}
         c = manifest.get("c", {})
         taking = [section for section, present in (
             ("[foreign]", "foreign" in manifest),
@@ -117,27 +141,67 @@ class Repo:
         if taking and not found:
             self.errors.append(f"{folder}: {', '.join(taking)} in its snek.toml, but no `.axioms`")
         for dependency in manifest.get("deps", []) + manifest.get("program-deps", []):
-            if dependency in self.crates:
-                found |= self.axiom_files(dependency)
+            found |= self.axiom_files(dependency)
         return found
 
     def axiom_files(self, crate, seen=None):
         """A dependency's local and transitive axiom files, without repeating diagnostics."""
         seen = set() if seen is None else seen
-        if crate in seen or crate not in self.crates:
+        path = self.resolve(crate)
+        if path is None or path in seen:
             return set()
-        seen.add(crate)
-        folder = self.crates[crate]
+        seen.add(path)
+        name = self.crate_names[path]
+        folder = self.crates[name]
         found = {it for it in self.files if dirname(it) == folder and it.endswith(".axioms")}
-        manifest = self.manifests[crate]
-        for dependency in manifest.get("deps", []) + manifest.get("program-deps", []):
+        manifest = self.manifests[path]
+        for dependency in manifest.get("deps", []):
             found |= self.axiom_files(dependency, seen)
         return found
 
-    def declares_extern(self, crate):
-        folder = self.crates[crate]
-        return any(re.search(r"\bextern\s+\"", self.text(file)) for file in self.files
-                   if file.startswith(folder + "/") and file.endswith(".rt"))
+    def resolve(self, dependency):
+        """Resolve a local dependency by its rattle-relative path or unique name."""
+        if dependency in self.crate_paths:
+            return dependency
+        if dependency in self.duplicate_names:
+            if dependency not in self.bad_dependencies:
+                self.errors.append(f"ambiguous dependency `{dependency}`")
+                self.bad_dependencies.add(dependency)
+            return None
+        if dependency in self.crates:
+            return next(path for path, name in self.crate_paths.items() if name == dependency)
+        if dependency not in self.root_externals:
+            if dependency not in self.bad_dependencies:
+                self.errors.append(f"unknown dependency `{dependency}`")
+                self.bad_dependencies.add(dependency)
+        return None
+
+    def dependencies(self, crate):
+        path = self.resolve(crate)
+        if path is None:
+            return []
+        return [resolved for dependency in self.manifests[path].get("deps", [])
+                if (resolved := self.resolve(dependency)) is not None]
+
+    def declares_extern(self, crate, seen=None):
+        seen = set() if seen is None else seen
+        path = self.resolve(crate)
+        if path is None or path in seen:
+            return False
+        seen.add(path)
+        name = self.crate_names[path]
+        folder = self.crates[name]
+        nested = [self.crates[self.crate_names[nested]] for nested in self.crate_paths
+                  if nested != path and nested.startswith(path + "/")]
+        def own(file):
+            return (file.startswith(folder + "/") and file.endswith(".rt") and
+                    not any(file.startswith(child + "/") for child in nested))
+        def extern_block(text):
+            text = re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.DOTALL)
+            return re.search(r"\b(?:unsafe\s+)?extern\s+\"[^\"]+\"\s*\{", text) is not None
+        direct = any(extern_block(self.text(file))
+                     for file in self.files if own(file))
+        return direct or any(self.declares_extern(dependency, seen) for dependency in self.dependencies(path))
 
     def rows(self, page):
         """The rows of a page, the crates that its mark names, and that of its folder, if any."""
@@ -182,12 +246,12 @@ class Repo:
         axioms = {crate: self.axioms(crate) for crate in self.crates}
         for page in self.pages:
             crates, rows, own = self.rows(page)
-            if own and not rows:
+            if page.startswith("rattle/") and not rows:
                 self.errors.append(f"{page}: has no `<!-- proven -->` rows")
             pinned = OTHERS.get(dirname(page))
             for where, line, is_proven in rows:
                 linked = {it[0] for link in links(line) if (it := target(page, link)) and it[0].endswith(".axioms")}
-                claim = line.split("**Tested", 1)[0]
+                claim = re.sub(r"(?:^|(?<=[.!?]))[^.!?]*\*\*tested\b[^.!?]*(?:[.!?]|$)", "", line, flags=re.IGNORECASE)
                 about = [it for it in crates if f"`{it}`" in claim] or ([own] if own else [])
                 taken = set().union(*(axioms[it] for it in about))
                 if linked - taken:
@@ -211,7 +275,10 @@ class Repo:
         if (found := target(page, link)) is None:
             return link
         path, anchor = found
-        return relpath(path, ".") + (f"#{anchor}" if anchor else "")
+        return relpath(path, "docs") + (f"#{anchor}" if anchor else "")
+
+    def root_text(self):
+        return tomllib.loads(self.text("snek.toml"))
 
     def index(self):
         """A link to each page, by its title."""
@@ -250,10 +317,11 @@ class Repo:
         parts[2] = "\n" + "\n".join(self.table()) + "\n"
         return "".join(parts)
 
-    def check_links(self, readme):
+    def check_links(self, readme, catalog):
         """Each link of each page of ours, with README.md as it will be."""
-        pages = {it: self.text(it) for it in self.files if it.endswith(".md") and it != "docs/catalog.md" and not FOREIGN.match(it)}
+        pages = {it: self.text(it) for it in self.files if it.endswith(".md") and not FOREIGN.match(it)}
         pages["README.md"] = readme
+        pages["docs/catalog.md"] = catalog
         anchors = {}
         for page, text in sorted(pages.items()):
             for number, line in prose(text):
@@ -274,8 +342,8 @@ def main(root, check):
     repo = Repo(root)
     readme = repo.readme()
     catalog = repo.catalog()
-    repo.check_links(readme)
-    is_new = readme != repo.text("README.md") or catalog != repo.text("docs/catalog.md")
+    repo.check_links(readme, catalog)
+    is_new = readme != repo.text("README.md") or catalog != (repo.text("docs/catalog.md") if "docs/catalog.md" in repo.files else "")
     if check and is_new:
         repo.errors.append("generated docs are stale. `just docs` writes README.md and docs/catalog.md")
     for error in repo.errors:

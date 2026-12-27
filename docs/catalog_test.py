@@ -58,7 +58,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(said, "")
         self.assertIn(
             "| It translates | **Tested** |\n"
-            "| It [ends](rattle/a/src/lib.rt), as [here](rattle/a/README.md#a) with `a` and `low` | **Proven** by Rattle |\n<!-- /catalog -->",
+            "| It [ends](../rattle/a/src/lib.rt), as [here](../rattle/a/README.md#a) with `a` and `low` | **Proven** by Rattle |\n<!-- /catalog -->",
             catalog,
         )
         self.assertIn("[Tool](docs/tool.md)", readme)
@@ -115,8 +115,35 @@ class Catalog(unittest.TestCase):
 
     def test_transitive_extern_without_axioms(self):
         self.refuses(
-            {"rattle/a/src/lib.rt": 'unsafe extern "Rattle" {}\n'},
+            {
+                "rattle/b/snek.toml": 'deps = ["a"]\n',
+                "rattle/b/README.md": "# B\n\n" + TABLE.format("", "| `b` ends | **Proven** |"),
+                "rattle/a/README.md": "# A\n\n" + TABLE.format("", "| `a` ends | **Tested** |"),
+                "rattle/a/mir/rpkg.sha256": None,
+                "rattle/deep/low/mir/rpkg.sha256": None,
+                "rattle/a/src/lib.rt": 'unsafe extern "Rattle" {}\n',
+            },
             "declares `extern`", "no direct or transitive `.axioms`",
+        )
+
+    def test_nested_dependency_axioms_are_required(self):
+        self.refuses(
+            {
+                "rattle/a/README.md": "# A\n\n" + TABLE.format("", "| `a` ends | **Tested** |"),
+                "rattle/a/mir/rpkg.sha256": None,
+                "rattle/deep/low/snek.toml": 'deps = ["deep/helper"]\n',
+                "rattle/deep/low/README.md": "# Low\n\n" + TABLE.format("", "| `low` ends | **Proven** |"),
+                "rattle/deep/helper/snek.toml": "",
+                "rattle/deep/helper/it.axioms": "",
+                "rattle/deep/helper/README.md": "# Helper\n\n" + TABLE.format("", "| `helper` ends, if [this](it.axioms) holds | **Proven** |"),
+            },
+            "rattle/deep/low/README.md", "only holds with rattle/deep/helper/it.axioms",
+        )
+
+    def test_a_tested_caveat_does_not_credit_a_crate(self):
+        self.refuses(
+            self.page("| `a` ends | **Proven** by Rattle. What `low` gives is only **tested** |"),
+            "rattle/deep/low", "no `**Proven**` row",
         )
 
     def test_transitive_axioms_are_required_by_dependents(self):
@@ -157,6 +184,19 @@ class Catalog(unittest.TestCase):
         self.refuses({"quest/it.md": "[gone](/docs/tool.md#gone)\n"}, "quest/it.md:1", "no such heading")
         fine = "[a](/docs/tool.md#tool) `[b](gone)` [c](https://example.com/#d)\n```\n[e](gone)\n```\n"
         self.assertEqual(self.run_on({"quest/it.md": fine})[0], "")
+
+    def test_generated_catalog_links_are_checked_from_docs(self):
+        said, _, _ = self.run_on(
+            {"docs/tool.md": "# Tool\n\n[missing](missing.md)\n"},
+        )
+        self.assertIn("docs/tool.md", said)
+        self.assertIn("missing.md", said)
+
+    def test_unknown_nested_dependency_is_rejected(self):
+        self.refuses(
+            {"rattle/a/snek.toml": 'deps = ["missing/nested"]\n'},
+            "unknown dependency `missing/nested`",
+        )
 
     def test_the_anchors_of_github(self):
         text = "# `a_b` [c](d), e's?\n## Twice\n```\n# No\n```\n## Twice\n### `#[total]`\n"
