@@ -37,7 +37,6 @@ Implementation steps:
 ## Related
 
 - [Enable native `aarch64-darwin` proving on macOS via `mir2llvm`](/quest/m19/macos-arm64-proving.md) - builds native macOS `rattle` and `stdlib` on top of this hosted runtime
-- [Use `mir2llvm` as universal non-x86-64 hosted executable backend in `snek`](/quest/m19/snek-llvm-hosted-fallback.md) - runs Rattle tools and binaries on macOS via this runtime
 
 ## Hosts
 
