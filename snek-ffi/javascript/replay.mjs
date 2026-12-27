@@ -20,7 +20,8 @@ export function described({ names, types, functions, bindings }) {
 		if (is === "string" || is === "text") return { [is]: { memory: -1 } };
 		return is;
 	};
-	const memories = types.map((_, i) => ({ of: i }));
+	// A region is only ever of bytes.
+	const memories = types.map((_, i) => ({ of: i, linear: 1 }));
 	memories[-1] = { of: -1 };
 	return {
 		names,
