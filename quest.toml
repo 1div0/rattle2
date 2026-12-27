@@ -20,6 +20,7 @@ shell = [
   "nix/shells/default.nix",
   "nix/fmt.nix",
   "nix/pythons.nix",
+  "nix/rattle-root.nix",
   "nix/shells/android.nix",
   "nix/shells/bench.nix",
   "nix/shells/go.nix",
