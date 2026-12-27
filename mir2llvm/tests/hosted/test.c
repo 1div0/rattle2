@@ -14,14 +14,14 @@
 struct done_state {
   pthread_mutex_t mutex;
   pthread_cond_t condition;
-  bool complete;
+  unsigned complete;
 };
 static struct done_state done;
 static _Thread_local bool worker;
 static const size_t requested = 12 * 1024 * 1024 + 1;
 
 void mir2llvm_run(void *entry, void *argument) {
-  assert(entry == &done && argument == &done);
+  assert(entry == &done && (argument == &done || !argument));
   worker = true;
 #ifdef __APPLE__
   size_t stack = pthread_get_stacksize_np(pthread_self());
@@ -33,18 +33,24 @@ void mir2llvm_run(void *entry, void *argument) {
   assert(!pthread_attr_destroy(&attr));
 #endif
   long page = sysconf(_SC_PAGESIZE);
-  assert(stack >= (requested + page - 1) / page * page);
+  if (argument == &done) {
+    assert(stack >= (requested + page - 1) / page * page);
 #ifndef __APPLE__
-  // Darwin reports extra bytes above the page-rounded request.
-  assert(stack % page == 0);
+    // Darwin reports extra bytes above the page-rounded request.
+    assert(stack % page == 0);
 #endif
+  } else {
+#ifdef __APPLE__
+    assert(stack >= (8u * 1024 * 1024 + (size_t)page - 1) / (size_t)page * (size_t)page);
+#endif
+  }
 }
 
 void mir2llvm_destroy_locals(void) {
   if (worker) {
     puts("worker exit");
     assert(!pthread_mutex_lock(&done.mutex));
-    done.complete = true;
+    ++done.complete;
     assert(!pthread_cond_signal(&done.condition));
     assert(!pthread_mutex_unlock(&done.mutex));
   } else {
@@ -284,9 +290,10 @@ int mir2llvm_main(void) {
   assert(!pthread_mutex_init(&done.mutex, NULL));
   assert(!pthread_cond_init(&done.condition, NULL));
   assert(!mir2llvm_spawn(&done, NULL, SIZE_MAX));
+  assert(!mir2llvm_spawn(&done, NULL, 0));
   assert(mir2llvm_spawn(&done, &done, requested));
   assert(!pthread_mutex_lock(&done.mutex));
-  while (!done.complete) assert(!pthread_cond_wait(&done.condition, &done.mutex));
+  while (done.complete != 2) assert(!pthread_cond_wait(&done.condition, &done.mutex));
   assert(!pthread_mutex_unlock(&done.mutex));
   assert(!pthread_cond_destroy(&done.condition));
   assert(!pthread_mutex_destroy(&done.mutex));

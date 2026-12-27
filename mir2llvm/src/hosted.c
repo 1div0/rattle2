@@ -129,7 +129,18 @@ long mir2llvm_sys_openat(unsigned dir, const char *path, unsigned flags, unsigne
 
 long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_t) {
   if (flags & ~0x200u) return -EINVAL;
-  return result(unlinkat(directory(dir), path, flags ? AT_REMOVEDIR : 0));
+  if (unlinkat(directory(dir), path, flags ? AT_REMOVEDIR : 0) == 0) return 0;
+  int error = errno;
+  // Darwin reports EPERM when unlinkat is asked to remove a directory without
+  // AT_REMOVEDIR. Linux exposes that case as EISDIR.
+  if (!flags && error == EPERM) {
+    struct stat status;
+    if (fstatat(directory(dir), path, &status, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(status.st_mode)) {
+      error = EISDIR;
+    }
+  }
+  errno = error;
+  return result(-1);
 }
 
 long mir2llvm_sys_renameat2(unsigned old_dir, const char *old_path, unsigned new_dir, const char *new_path,
@@ -221,7 +232,11 @@ long mir2llvm_sys_lseek(unsigned fd, size_t offset, unsigned origin) {
   struct stream *s = *find_stream(fd);
   long position;
   if (!s) {
-    position = result(lseek(fd, (off_t)offset, origin));
+    unsigned host_origin = origin;
+    // Linux uses 3 for SEEK_DATA and 4 for SEEK_HOLE. Darwin reverses them.
+    if (origin == 3) host_origin = SEEK_DATA;
+    if (origin == 4) host_origin = SEEK_HOLE;
+    position = result(lseek(fd, (off_t)offset, host_origin));
   } else if (origin == SEEK_SET && offset <= LONG_MAX) {
     if (!offset) rewinddir(s->dir);
     else seekdir(s->dir, offset);
@@ -239,18 +254,43 @@ long mir2llvm_sys_fsync(unsigned fd) { return result(fsync(fd)); }
 long mir2llvm_sys_ftruncate(unsigned fd, size_t size) { return result(ftruncate(fd, size)); }
 long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t) { return result(mkdir(path, mode)); }
 long mir2llvm_sys_pread64(unsigned fd, void *buffer, size_t size, size_t offset) {
+  if (size > 0x7ffff000u) size = 0x7ffff000u;
   return result(pread(fd, buffer, size, offset));
 }
 long mir2llvm_sys_pwrite64(unsigned fd, const void *buffer, size_t size, size_t offset) {
+  if (size > 0x7ffff000u) size = 0x7ffff000u;
   return result(pwrite(fd, buffer, size, offset));
 }
-long mir2llvm_sys_read(unsigned fd, void *buffer, size_t size) { return result(read(fd, buffer, size)); }
-long mir2llvm_sys_write(unsigned fd, const void *buffer, size_t size) { return result(write(fd, buffer, size)); }
+long mir2llvm_sys_read(unsigned fd, void *buffer, size_t size) {
+  if (size > 0x7ffff000u) size = 0x7ffff000u;
+  return result(read(fd, buffer, size));
+}
+long mir2llvm_sys_write(unsigned fd, const void *buffer, size_t size) {
+  if (size > 0x7ffff000u) size = 0x7ffff000u;
+  return result(write(fd, buffer, size));
+}
+
+static long vector_io(bool writing, unsigned fd, const struct iovec *vectors, size_t count) {
+  if (count > IOV_MAX) return -EINVAL;
+  size_t total = 0;
+  for (size_t index = 0; index < count && total < 0x7ffff000u; ++index) {
+    size_t size = vectors[index].iov_len;
+    size_t limit = 0x7ffff000u - total;
+    if (size > limit) size = limit;
+    if (!size) continue;
+    long result_count = writing ? mir2llvm_sys_write(fd, vectors[index].iov_base, size)
+                                : mir2llvm_sys_read(fd, vectors[index].iov_base, size);
+    if (result_count < 0) return total ? (long)total : result_count;
+    total += (size_t)result_count;
+    if ((size_t)result_count != size) break;
+  }
+  return (long)total;
+}
 long mir2llvm_sys_readv(unsigned fd, void *buffers, size_t count) {
-  return count > INT_MAX ? -EINVAL : result(readv(fd, buffers, count));
+  return vector_io(false, fd, buffers, count);
 }
 long mir2llvm_sys_writev(unsigned fd, const void *buffers, size_t count) {
-  return count > INT_MAX ? -EINVAL : result(writev(fd, buffers, count));
+  return vector_io(true, fd, buffers, count);
 }
 long mir2llvm_sys_report(const void *message, size_t size) { return result(write(STDERR_FILENO, message, size)); }
 
@@ -545,7 +585,14 @@ static void *run(void *opaque) {
 }
 
 static bool set_stack(pthread_attr_t *attr, size_t bytes) {
+#ifdef __APPLE__
+  // macOS's default secondary-thread stack is only 512 KiB. Hosted Rattle
+  // workers use recursive compiler code, so make the implicit stack as safe as
+  // an explicitly requested worker stack.
+  if (!bytes) bytes = 8 * 1024 * 1024;
+#else
   if (!bytes) return true;
+#endif
   long page = sysconf(_SC_PAGESIZE);
   long minimum = PTHREAD_STACK_MIN;
   if (page <= 0 || minimum <= 0) return false;
