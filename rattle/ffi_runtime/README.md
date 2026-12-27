@@ -74,7 +74,7 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | `direct_uses_end_a_loan_once` | `a_loan` and `a_view` for a first use that shares the value, `a_change_ends_borrows` for one that has it alone, and the machine's `after_shared`, by which the next one ends none |
 | `one_invalidation_per_published_epoch` | `a_borrow`: a use that shares or gives back ends no borrow |
 
-**What a call from C costs**, by `swole` on a Ryzen 9 9950X, as the median of seven runs in turn. *Before* is with a lane that only reads took, and with a lock for what the block says of its value:
+**What a call from C costs**, by `swole` on a Ryzen 9 9950X, as the median of seven runs in turn. *Before* is with a lane that only reads took, and with a lock for what the block says of its value. The method was timed in a later set of runs, each about 3% slower:
 
 | ns and instructions | Before | Now |
 |---|---:|---:|

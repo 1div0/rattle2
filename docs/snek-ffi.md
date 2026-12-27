@@ -133,7 +133,7 @@ Medians on one core of a shared Core Ultra 7 270K, with fat LTO for the Rust and
 | Read a field of a value | 42 / 240 | **15 / 121** |
 | Hold borrowed bytes, and release them | 42 / 323, and one allocation | 44 / 249, and none |
 
-Since then a call also lends from the lane, and the free of one handle readies the node of the next. The same calls on a Ryzen 9 9950X, as [the median of seven runs in turn](../rattle/ffi_runtime/README.md#who-may-use-a-handle):
+Since then a call also lends from the lane, and the free of one handle readies the node of the next. The same calls on a Ryzen 9 9950X, as [the median of seven runs in turn](../rattle/ffi_runtime/README.md#who-may-use-a-handle), of which those of the method were a later set:
 
 | From C, in ns and instructions | Before | Now |
 |---|---:|---:|
