@@ -1,0 +1,186 @@
+//! One native_relay worker after lock_down. Two connections compete for
+//! one datagram address. Only the connection that owns it may use it.
+//! The socket and epoll inputs are choices, never IO inside a klaw step.
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use klaw::{Disabled, Error, Fair, Fairness, Machine, Step, checker, properties};
+use shard::{Setup, Shard};
+use std::fmt::Write;
+use std::io::{self, Write as IoWrite};
+
+// The wire record is a four-byte length followed by Kind::Port and the port.
+// Send the length separately to allow EOF while a record is incomplete.
+const PREFIX: [u8; 4] = [0, 0, 0, 3];
+const BODY: [u8; 3] = [4, 0, 1];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Event { Open(bool), Prefix(bool), Port(bool), Eof(bool), Timer }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Peer { Waiting, Open, Partial, Bound, Closed }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Client {
+    phase: Peer,
+    slot: Option<u32>,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
+struct Worker {
+    a: Client,
+    b: Client,
+    // Shard owns non-cloneable resources. Replay only the socket operations.
+    history: Vec<Event>,
+    timer: bool,
+    fair: bool,
+}
+
+impl Worker {
+    fn new(fair: bool) -> Self {
+        let waiting = Client { phase: Peer::Waiting, slot: None };
+        Self { a: waiting, b: waiting, history: Vec::new(), timer: false, fair }
+    }
+
+    fn finished(&self) -> bool {
+        self.a.phase == Peer::Closed && self.b.phase == Peer::Closed
+    }
+
+    // One step of the worker loop. On a bad record the loop closes the connection.
+    fn apply(&mut self, shard: &mut Shard, event: Event) -> Result<(), &'static str> {
+        let second = match event {
+            Event::Open(b) | Event::Prefix(b) | Event::Port(b) | Event::Eof(b) => b,
+            Event::Timer => return Err("a timer is not a socket operation"),
+        };
+        let (peer, other) = if second { (&mut self.b, self.a) } else { (&mut self.a, self.b) };
+        match event {
+            Event::Open(_) => {
+                let slot = shard.open(1).ok_or("two peers fit")?;
+                if other.slot == Some(slot) { return Err("each live peer owns its slot"); }
+                peer.slot = Some(slot);
+                peer.phase = Peer::Open;
+            }
+            Event::Prefix(_) => {
+                let slot = peer.slot.ok_or("read needs an open stream")?;
+                if !shard.receive(slot, &PREFIX) { return Err("the shard buffers the length"); }
+                peer.phase = Peer::Partial;
+            }
+            Event::Port(_) => {
+                let slot = peer.slot.ok_or("port needs an open stream")?;
+                let accepted = shard.receive(slot, &BODY);
+                if accepted == (other.phase == Peer::Bound) {
+                    return Err("the shard accepts exactly the free address");
+                }
+                if accepted {
+                    peer.phase = Peer::Bound;
+                    return Ok(());
+                }
+                peer.phase = Peer::Closed;
+            }
+            Event::Eof(_) => peer.phase = Peer::Closed,
+            Event::Timer => return Err("timer in replay"),
+        }
+        if peer.phase == Peer::Closed {
+            let slot = peer.slot.take().ok_or("close needs an open stream")?;
+            shard.close(slot);
+            if shard.receive(slot, &PREFIX) { return Err("closed streams reject reads"); }
+        }
+        Ok(())
+    }
+}
+
+impl Machine for Worker {
+    type Event = Event;
+
+    fn events(&self, out: &mut Vec<Event>) {
+        if self.finished() { return; }
+        // A periodic timer can otherwise starve socket work forever.
+        out.push(Event::Timer);
+        'clients: for (second, peer) in [(false, self.a), (true, self.b)] {
+            match peer.phase {
+                Peer::Waiting => out.push(Event::Open(second)),
+                Peer::Open => out.push(Event::Prefix(second)),
+                Peer::Partial => out.push(Event::Port(second)),
+                Peer::Bound | Peer::Closed => {}
+            }
+            if peer.slot.is_some() { out.push(Event::Eof(second)); }
+        }
+    }
+
+    fn step(&self, event: Event, cx: &mut Step<Self>) -> Result<(), Disabled> {
+        if event == Event::Timer {
+            cx.mutate().timer = !self.timer;
+            return Ok(());
+        }
+        let mut shard = Shard::new(Setup { worker: 0, workers: 1, port: 2, node: 1 });
+        let mut next = Worker::new(self.fair);
+        next.timer = self.timer;
+        'replay: for &prior in &self.history {
+            cx.rule(next.apply(&mut shard, prior));
+        }
+        cx.require(next.a == self.a && next.b == self.b, "replay agrees on owners");
+        cx.rule(next.apply(&mut shard, event));
+        next.history = self.history.clone();
+        next.history.push(event);
+        cx.replace(next);
+        Ok(())
+    }
+
+    fn invariant(&self) -> Result<(), &'static str> {
+        if self.a.phase == Peer::Bound && self.b.phase == Peer::Bound {
+            return Err("one peer per datagram address");
+        }
+        Ok(())
+    }
+
+    fn quiet(&self) -> Result<(), &'static str> {
+        if self.finished() { Ok(()) } else { Err("both peers close") }
+    }
+}
+
+impl Fair for Worker {
+    type Class = Event;
+    fn fairness(&self, event: &Event, _: &Self, out: &mut Vec<Fairness<Event>>) {
+        if self.fair || *event == Event::Timer { out.push(Fairness::Weak(*event)); }
+    }
+}
+
+fn check(out: &mut String) -> Option<usize> {
+    let done = || properties::<Worker>().eventually("both peers close", |w| w.finished());
+    let result = checker(Worker::new(true))
+        .cover("race for the same port", |w| w.a.phase == Peer::Bound && w.b.phase == Peer::Partial)
+        .cover("reuse a slot after EOF", |w| w.a.phase == Peer::Closed && w.b.slot == Some(0) && w.b.phase == Peer::Bound)
+        .live(done());
+    let result = match result {
+        Ok(report) => report,
+        Err(Error::Violation(v)) => {
+            writeln!(out, "fair: {} {:?} {:?}", v.rule, v.trace().events, v.cycle()).ok();
+            return None;
+        }
+        Err(Error::Uncovered(u)) => {
+            writeln!(out, "uncovered: {:?}", u.missing).ok();
+            return None;
+        }
+        Err(_) => return None,
+    };
+    // Keep the timer fair so the negative control must take real steps instead of stuttering.
+    let Err(Error::Violation(v)) = checker(Worker::new(false)).live(done()) else { return None };
+    if v.rule != "both peers close" || !v.trace().events.is_empty() || v.cycle()? != &[Event::Timer, Event::Timer] {
+        writeln!(out, "unexpected lasso: {} {:?} {:?}", v.rule, v.trace().events, v.cycle()).ok();
+        return None;
+    }
+    Some(result.stats.distinct)
+}
+
+#[unconfined]
+fn main() -> u8 {
+    // The worker must relinquish its rights before handling even simulated peers.
+    if !lockdown::lock_down() { return 2; }
+    let mut out = String::new();
+    let Some(states) = check(&mut out) else {
+        io::stderr().write_all(out.as_bytes()).ok();
+        return 1;
+    };
+    if writeln!(io::stdout(), "locked worker: {states} states, fair pass, unfair timer lasso").is_err() { return 1; }
+    0
+}
