@@ -1,0 +1,230 @@
+-- A prefix is `Copy`: whoever may read one has one, as it composes with itself.
+from RattleGenerated.Prelude use ThisTarget
+mod Prefixes {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.core.contracts {𝓁} as core
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use
+    Means, as_tuple, look_at, owned_in, owned_out, tuple_in, tuple_parts, without_parameters
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use scalar_owned
+from Rattle.core.specs.Lemmas.Written use asked_possible, with_clause
+from Rattle.core.specs.Threads.Algebra.Owning {𝓁} use algebra_of, element_definition, its_part
+from Rattle.core.specs.Threads.Algebra.Parts use composed, owned_of
+use Rattle.core.types {𝓁} as core_types
+from Rattle.history.crate.proofs.Beside {𝓁} use element_in, element_out, they_fit
+from Rattle.history.crate.proofs.Laws use is_copied, is_viewed, items_listed, laws
+use Rattle.history.contracts {𝓁} as public_contracts
+use Rattle.history.crate.contracts {𝓁} as contracts
+use Rattle.history.crate.goals {𝓁} as goals
+use Rattle.history.crate.src
+use Rattle.history.types {𝓁} as types
+from Rattle.history.specs use composition, listed_in, owner, prefix_definition, seen, starts_a_log
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, ◌∗◌, ◌⊢◌
+from RattleAssertions.Shares use whole
+from RattleContracts.Copy {𝓁} use start_reading
+from RattleContracts.Steps use implementing
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDescriptions.DataType {𝓁} use fields_use, fixed_in, structure_in
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Types use Concrete
+from RattleStatements.Proofs.DataType {𝓁} use same_fixed_part
+from RattleLanguage.Value use Pointer, Value
+from RattleOwnership.Formula {𝓁} use fown, fpoints
+from RattleOwnership.Lifetime use Lifetime
+from RattleOwnership.Meaning {𝓁} use mean, own
+from RattleOwnership.Model use Model, left_of, nil, number, pair, right_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of, elastic, item
+from RattleOwnership.References use variant
+from RattleTypes.Builtin.Owned {𝓁} use data_in
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Values use first_value
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_join, points_split
+from RattleSep.Script {𝓁} use both_twice
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Steps {𝓁} use assigning, returning, rewriting, typing
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Markers {𝓁} use CopyLaws
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    add_emp, alone, assoc', comm, first, itself, mono, second, under, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside, give
+from RattleSpecs.Proofs.SepScript {𝓁} use basic, begin, by, exact, finish, from, have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use goal_contract, known_by
+from RattleTypes.Builtin.Shared {𝓁} use borrow_peek, both_included, freeze_bytes, readable
+from RattleTypes.Pin {𝓁} use never_pinned
+from RattleTypes.Rules.Algebras {𝓁} use element_becomes, element_split
+from RattleTypes.Rules.Borrows {𝓁} use fractured_included, fractured_twice
+from RattleTypes.Rules.Ownership {𝓁} use pack
+from RattleTypes.Rules.Threadless {𝓁} use by_shape
+from RattleTyping.Givens {𝓁} use use_among
+from RattleGenerated.Logic.Types.Markers {𝓁} use HasHead
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub Prefix-threads-by_hand : goals.Prefix-threads
+Prefix-threads-by_hand _ _ _ = (hlevel by_shape, λ _ _ _. hlevel by_shape, hlevel by_shape)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  prefix_twice : (m : Model) → mean (starts_a_log m) ⊢ mean (starts_a_log m) ∗ mean (starts_a_log m)
+  prefix_twice m = by do
+    from [ "is", "part" ]
+    is ← obtain "is" itself
+    let part = (owned_of m).part
+    let twin = is_copied part is
+    exact [ "part" ] (
+        element_split (algebra_of composition) (owned_of m).name part part part ((laws, twin.0), twin.1)
+        ⨾ mono (add_emp ⨾ mono (give is) itself) (add_emp ⨾ mono (give is) itself))
+
+  prefix_means : Defines types.Prefix-head.id (λ a. prefix_definition (fixed_in a).self)
+      → (a : Name) → Means types.Prefix-head.id a (prefix_definition (fixed_in a).self)
+  prefix_means defines a = record {
+    family = λ b. prefix_definition (fixed_in b).self;
+    defines = defines;
+    steady = λ _ below i. prefix_definition (sym (same_fixed_part below) i).self;
+  }
+
+  mod _ (defines : Defines types.Prefix-head.id (λ a. prefix_definition (fixed_in a).self)) (a : Name) where
+    abbrev its_self : Concrete
+    its_self = (fixed_in a).self
+
+    prefix_is : Means types.Prefix-head.id a (prefix_definition its_self)
+    prefix_is = prefix_means defines a
+
+    abbrev is_readable : Lifetime → Model → Pointer → Assertion
+    is_readable κ m l = mean ((prefix_definition its_self).lent κ m l)
+
+    prefix_copies : CopyLaws (item its_self types.Prefix-head.id a)
+    prefix_copies = record {
+      is_unpin = never_pinned defines (λ _. refl) its_self a;
+      twice = λ m v.
+          owned_out prefix_is its_self m v
+          ⨾ prefix_twice m
+          ⨾ mono (owned_in prefix_is its_self m v) (owned_in prefix_is its_self m v);
+      read = λ κ τ m l live. by do
+          begin [ "lent", "alive" ]
+          update [ "lent", "alive" ] [ "lent", "alive" ] (
+              look_at prefix_is its_self τ m l (is_readable κ m l) live λ b β below.
+                let T = item its_self types.Prefix-head.id b in
+                record {
+                  begins = λ r G σ lasts _. by do
+                    begin [ "borrow", "alive" ]
+                    update [ "borrow", "alive" ] [ "all" ] (freeze_bytes G σ T r m l lasts)
+                    v ← obtain "all" itself
+                    _ ← obtain "all" itself
+                    have [ "all" ] [ "word", "borrow", "alive" ] itself
+                    update [ "borrow", "alive" ] [ "lent", "_", "alive" ] (
+                        borrow_peek G (mean (starts_a_log m)) σ (fown T m v) lasts (
+                          owned_out below its_self m v
+                          ⨾ prefix_twice m
+                          ⨾ mono (owned_in below its_self m v) itself))
+                    finish [ "word", "lent", "alive" ] (assoc' _ _ _ ⨾ mono (choosing _ v itself) itself);
+                  begins_pinned = tt;
+                  twice = for_each λ v.
+                      both_twice (fractured_twice _ _) (prefix_twice m)
+                      ⨾ mono (choosing _ v itself) (choosing _ v itself);
+                  shortens =
+                      comm _ _
+                      ⨾ for_each_beside _ _ λ v.
+                        comm _ _
+                        ⨾ choosing _ v (both_included κ β _ _ (fractured_included κ β _) (second _));
+                })
+          v ← obtain "lent" itself
+          have [ "lent" ] [ "word", "lent" ] itself
+          update [ "word", "alive" ] [ "word" ] (
+              start_reading (λ q. fpoints its_self q l v) τ
+                (record { split = λ q. points_split _ _ _ _; join = λ q. points_join _ _ _ _ _ }) live)
+          finish [ "word", "lent" ] (mono itself (owned_in prefix_is its_self m v) ⨾ choosing _ v itself);
+    }
+
+  each_prefix_copies : Defines types.Prefix-head.id (λ a. prefix_definition (fixed_in a).self)
+      → (U : Name) → HasHead types.Prefix-head U → CopyLaws U
+  each_prefix_copies defines (item _ _ a) e =
+      subst CopyLaws (λ i. item (e.1 i) (e.2 i) a) (prefix_copies defines a)
+  each_prefix_copies _ (elastic _ _ _) e = absurd (cc only e.0)
+  each_prefix_copies _ _ e = absurd e
+
+  pub impl-Copy-for-Prefix-by_hand : goals.impl-Copy-for-Prefix
+  impl-Copy-for-Prefix-by_hand _ _ _ has U is_it _ = each_prefix_copies has.0 U is_it.lower
+
+  pub view-by_hand : goals.view
+  view-by_hand G B x uses _ _ =
+      let K = known_by G B.callees goals.view-uses uses in
+      let has = use_among G B.callees goals.view-uses uses in
+      implementing src.view [] (goal_contract contracts.view-contract none B x) K refl refl
+        λ g _ _ _ _. do
+          let A = algebra_of composition
+          let it = has core.algebra-Element-ownership refl
+          let prefix = without_parameters types.Prefix-head prefix_definition (has public_contracts.Prefix-ownership refl)
+          let m = left_of g.0.models
+          let old = owned_of m
+          let log = seen (listed_in old.part)
+          let one = pair (number old.name) old.part
+          let two = pair (number old.name) log
+          let both = variant 0 [ one, two ]
+          facts ← learn [ "pre" ] (second _ ⨾ asked_possible _)
+          let is = facts.1.0
+          let fits = is_viewed old.part is
+          have [ "pre" ] [ "whole" ] (first _ ⨾ first _ ⨾ element_out m _ it)
+          update [ "whole" ] [ "both" ] (
+              basic (
+                element_becomes A old.name old.part (composed composition old.part log)
+                  (λ others fit. (fit.0, fits.1 others fit.1))
+                ⨾ under (element_split A old.name old.part log _ ((laws, fits.0), refl))))
+          past_copies refl
+          assigning refl
+          assigning refl
+          assigning refl
+          past_copies refl
+          returning refl
+          let Result =
+              ((contracts.view-contract.at_generics S.declarations x).callable.stated g.0.ghost).result
+          leaving [ "both" ] refl (
+              choosing _ both (
+                mono (element_in one _ it)
+                    (add_emp
+                      ⨾ mono (give (ap seen (sym (items_listed (listed_in old.part))))) itself
+                      ⨾ owned_in prefix _ two _
+                      ⨾ alone)
+                ⨾ data_in ⦃B = G.runtime.builtins⦄
+                    (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both _ refl
+                ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _
+                ⨾ with_clause λ _. record { same = refl; seen = refl }))
+
+  pub beside-by_hand : goals.beside
+  beside-by_hand G B x uses _ _ =
+      let K = known_by G B.callees goals.beside-uses uses in
+      let has = use_among G B.callees goals.beside-uses uses in
+      implementing src.beside [] (goal_contract contracts.beside-contract none B x) K refl refl
+        λ g _ _ _ _. do
+          let it = has core.algebra-Element-ownership refl
+          let prefix = without_parameters types.Prefix-head prefix_definition (has public_contracts.Prefix-ownership refl)
+          let one = left_of g.0.models
+          let other = left_of (right_of g.0.models)
+          fits ← learn [ "pre" ] (
+              first _
+              ⨾ mono (element_out one _ it) (first _ ⨾ owned_out prefix _ other _ ⨾ second _)
+              ⨾ they_fit one other)
+          past_copies refl
+          returning refl
+          leaving [ "pre" ] refl (
+              choosing _ one (first _ ⨾ first _ ⨾ with_clause λ _. record { same = refl; fits = fits }))
+
+  pub fit-by_hand : goals.fit
+  fit-by_hand G B x uses _ _ =
+      let K = known_by G B.callees goals.fit-uses uses in
+      let has = use_among G B.callees goals.fit-uses uses in
+      implementing src.fit [] (goal_contract contracts.fit-contract none B x) K refl refl
+        λ g _ _ _ _. do
+          let prefix = without_parameters types.Prefix-head prefix_definition (has public_contracts.Prefix-ownership refl)
+          let one = left_of g.0.models
+          let other = left_of (right_of g.0.models)
+          fits ← learn [ "pre" ] (
+              first _
+              ⨾ mono (owned_out prefix _ one _ ⨾ second _) (first _ ⨾ owned_out prefix _ other _ ⨾ second _)
+              ⨾ they_fit one other)
+          assigning refl
+          past_copies refl
+          returning refl
+          leaving [] refl (choosing _ nil (scalar_owned G Ty.unit Value.unit ⨾ with_clause λ _. fits))

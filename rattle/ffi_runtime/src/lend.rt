@@ -9,7 +9,7 @@ use history::Seen;
 
 /// The node of its lender, and the epoch at which that lent. Once the epoch is over, no use begins through the borrow. An
 /// epoch goes with one lifetime of one value, however often the node lends another.
-#[derive(Drop)]
+#[derive(Clone, Copy)]
 pub struct Lend {
     pub(crate) node: &'static Node,
     pub(crate) epoch: u64,
@@ -32,7 +32,7 @@ impl Lend {
         ensures same { self.new ≡ self.old }
         ensures copied { result ≡ self.old }
     {
-        Lend { node: self.node, epoch: self.epoch, seen: self.seen.copy() }
+        *self
     }
 
     /// All that had happened to its lender by then.

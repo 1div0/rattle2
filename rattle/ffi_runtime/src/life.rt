@@ -40,7 +40,7 @@ unsafe impl Owns for Ended {
 }
 
 /// A lifetime that goes on under a name, and of which pieces may be out. A contract sees how many.
-pub struct Life(PhantomData<()>);
+pub struct Life(pub(crate) PhantomData<()>);
 
 unsafe impl Owns for Life {
     ghost Value = { specs.life.Life };
@@ -111,15 +111,6 @@ impl Idle {
     {
         let Idle(_) = self;
         Ended(PhantomData)
-    }
-
-    /// While somebody has this, its lifetime hasn't ended.
-    #[inline]
-    #[total]
-    pub fn outlasts(&self, ended: Ended)
-        requires { ended ≡ self.now }
-        ensures { ⊥ }
-    {
     }
 }
 

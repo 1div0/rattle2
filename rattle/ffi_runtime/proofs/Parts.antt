@@ -50,7 +50,7 @@ from RattleOwnership.Values use first_value, other_values, a_usize, pointer_of, 
 from RattleSep.Obtaining use learn
 from RattleSep.Places.Laws {𝓁} use points_join, points_split
 from RattleSep.Places.Typing use declared_variants
-from RattleSep.Script {𝓁} use both_twice
+from RattleSep.Script {𝓁} use both_twice, resuming
 from RattleSep.Statements.Copies {𝓁} use past_copies
 from RattleSep.Statements.Effects {𝓁} use addressing_part
 from RattleSep.Statements.Steps {𝓁} use assigning, returning, rewriting, typing
@@ -73,7 +73,9 @@ from RattleTypes.Lifetime use meet_left, meet_right, ⊑_child, ⊑_meet, ⊑_re
 from RattleTypes.Observing use observed_mono, observed_possible, observed_twice
 from RattleTypes.Pin {𝓁} use never_pinned
 from RattleTypes.Rules.Borrows {𝓁} use fractured_included, fractured_twice
+from RattleTypes.Rules.Inclusion {𝓁} use extend
 from RattleTypes.Rules.Ownership {𝓁} use Shares
+from RattleTypes.Stored.World {𝓁} use on_borrows
 from RattleTypes.Slice.Elements {𝓁} use shared_places_defining, shared_places_included
 from RattleTypes.Slice.References {𝓁} use ref_slice_in, ref_slice_out, shared_slice_twice
 from RattleTyping.Givens {𝓁} use use_among
@@ -392,6 +394,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           let piece_is = without_parameters types.life-Piece-head (λ _. piece_definition)
               (has contracts.life-Piece-ownership refl)
           let ν = atom_in (now_in i)
+          let κ = a.ghost.0 0
+          let q = first_value (other_values a.values)
+          let live = ⊑_trans during (meet_left κ ϝ)
           have [ "pre" ] [ "part", "piece", "f", "clauses", "copy" ]
               (mono itself (observed_twice _) ⨾ assoc _ _ _ ⨾ mono itself (assoc _ _ _))
           facts ← learn [ "copy" ] (observed_possible _)
@@ -399,10 +404,14 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           z ← obtain "part" (
                 owned_out (lent_means (has contracts.kept-Lent-ownership refl) (arguments_of (types.kept-Lent-name T)))
                   Self m (first_value a.values))
-          k ← obtain "piece" (owned_out piece_is (concrete_of types.life-Piece-name) i (first_value (other_values a.values)))
-          have [ "piece" ] [ "atom", "name", "key" ] (assoc _ _ _)
-          let r = halved_times (suc k)
-          have [ "atom", "alive" ] [ "alive" ] (joined ν r τ)
+          have [ "piece" ] [ "piece" ] (ref_out κ (types.life-Piece-name) i q)
+          update [ "piece", "alive" ] [ "included", "alive" ] (
+              look_at piece_is (concrete_of types.life-Piece-name) τ i (pointer_of q) (mean (piece_lent κ i)) live
+                (piece_shares i (pointer_of q) τ.lifetime κ))
+          have [ "included" ] [ "included" ] (first _)
+          update [ "included", "alive" ] [ "alive" ] (on_borrows emp (extend (lasting ν) τ live))
+          σ ← obtain "alive" itself
+          have [ "alive" ] [ "alive", "back" ] itself
           let p = z.0.0
           rewriting 0 refl (sym z.1)
           assigning refl
@@ -413,7 +422,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               all_met_above G B.wanted.is_total (f.at_generics S.declarations x).constraints
                 (to_height B ϝ 1 ⊑_refl) met
           picked ←
-              invoking (with_share ν r τ) t
+              invoking σ.0 t
                 (the_partial G B ϝ private_contracts.part-pick-contract
                   (record {
                     T = x.T;
@@ -427,15 +436,14 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 (passing_in (lasting ν) [ value, left_of (right_of (right_of a.models)) ]
                   [ ptr p, first_value (other_values (other_values a.values)) ])
                 [ "part", "f", "clauses" ] "result" refl
-                (⊑_meet {α = lasting ν} (⊑_child ⊑_static) (⊑_trans ⊑_parent during))
+                (⊑_meet {α = lasting ν} σ.1 (⊑_trans σ.2 (⊑_trans during (meet_right κ ϝ))))
                 (passed_on B t _ suits) (may_call_at B ϝ B.witnesses.level 1)
                 (assoc' _ _ _
                   ⨾ mono (mono (ref_in (lasting ν) T value (ptr p)) itself)
                       (observed_mono λ _ it. (tt, it.1, it.2, tt)))
           y ← obtain "result" itself
           have [ "result" ] [ "result", "says" ] (mono (ref_slice_out d (lasting ν) V y picked) itself)
-          have [ "alive" ] [ "atom", "alive" ] (parted ν r τ)
-          have [ "atom", "name", "key" ] [ "piece" ] (assoc' _ _ _ ⨾ choosing _ k itself)
+          update [ "back", "alive" ] [ "alive" ] (on_borrows emp (resuming _))
           got ← typing_latest refl
           let its =
               slice_parts
@@ -446,25 +454,15 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           assigning refl
           assigning refl
-          assigning refl
           returning refl
-          let Result = ((f.at_generics S.declarations x).callable.stated a.ghost).result
-          let Whole = concrete_of (types.part-Part-name V)
           let it = pair (left_of m) y
-          let both = variant 0 [ it, i ]
           let narrowed = slice_value d (ptr (pointer_of (slice_start picked))) (a_usize (slice_length picked))
-          leaving [ "result", "piece", "says" ] refl (
-              choosing _ both (
-                assoc' _ _ _
-                ⨾ mono
-                    (mono
-                        (along (λ atom. mean (fshared_slice V (lasting atom) (pointer_of (slice_start picked)) (slice_length picked) y)) facts.1.0.lower
-                          ⨾ slice_defining V (lasting (name_in m)) y narrowed
-                          ⨾ choosing _ (narrowed, _, refl) itself
-                          ⨾ owned_in (part_means (has contracts.part-Part-ownership refl) (arguments_of (types.part-Part-name V)))
-                              Whole it _)
-                        (owned_in piece_is _ i _ ⨾ alone)
-                      ⨾ data_in ⦃B = G.runtime.builtins⦄
-                          (structure_in (as_tuple Result 2) S.declarations (tuple_parts Result).1) both _ refl
-                      ⨾ tuple_in Result 2 (has (fields_use (as_tuple Result 2)) refl) both _)
-                    (observed_mono λ _ it. record { lower = record { lends = refl; piece = refl; part = it.lower } })))
+          leaving [ "result", "says" ] refl (
+              choosing _ it (
+                mono
+                  (along (λ atom. mean (fshared_slice V (lasting atom) (pointer_of (slice_start picked)) (slice_length picked) y)) facts.1.0.lower
+                    ⨾ slice_defining V (lasting (name_in m)) y narrowed
+                    ⨾ choosing _ (narrowed, _, refl) itself
+                    ⨾ owned_in (part_means (has contracts.part-Part-ownership refl) (arguments_of (types.part-Part-name V)))
+                        (concrete_of (types.part-Part-name V)) it _)
+                  (observed_mono λ _ it. record { lower = record { lends = refl; part = it.lower } })))

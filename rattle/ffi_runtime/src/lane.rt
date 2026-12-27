@@ -1,19 +1,27 @@
-//! A way past a handle's locks for a use that shares its value and ends with its call. One use stands for all of these: it has a
-//! piece of the value's lifetime, and stays when its call ends. While it stands, one step on an atomic begins such a use, and one
-//! ends it.
+//! A way past a handle's locks for a use that shares its value and ends with its call. One use stands for all of these: it lies in a
+//! place beside its node, and is lent there for a lifetime of which each of these has a piece. So each may read the value, and lend a
+//! part of it at the epoch of the use that stands. While it stands, one step on an atomic begins such a use, and one ends it.
 //!
-//! The word is 0 while no use stands, and then `2 n + 1` for `n` of these uses. Once the handle was freed it is `2 n + 2`, and no
-//! use stands or begins again. Whoever ends the last one then gets the use that stood. Nobody touches the lane after its own step, as
-//! its block may be gone.
+//! The word is 0 while no use stands, and then `2 n + 1` for `n` of these uses. Once the handle was freed it is `2 n + 2`, and none
+//! begins again. Whoever makes a use stand, or ends the one that stands, has the place alone meanwhile. Then the word is `OUT`, or 2 if
+//! the handle was freed, and the place is back at 0, or at `CLOSED`. Nobody touches the lane after the step that ends its use, as its
+//! block may be gone, but for the last one, whose use of the node goes on.
 
 ghost { use Rattle.core.specs.Traits.Clone as clone };
 
 use crate::block::Spot;
-use crate::kept::Lent;
-use crate::life::{Piece, Vacant};
+use crate::kept::{Kept, Lent};
+use crate::lend::Use;
+use crate::life::{Idle, Piece, Vacant};
 use std::marker::{Owns, PhantomData};
-use std::mem::{forget_linear, size_of};
+use std::mem::size_of;
+use std::slot::Slot;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Somebody has the place alone.
+pub const OUT: u32 = 4294967294;
+/// The handle was freed, and nobody has the place.
+pub const CLOSED: u32 = 4294967292;
 
 /// Where a value is that has any bytes, as an address that says nothing about who may read it.
 pub struct Address<T>(*mut T);
@@ -48,47 +56,24 @@ impl<T> Address<T> {
     {
         if size_of::<T>() == 0 { None } else { Some(Address(lent.0)) }
     }
-}
 
-/// A piece of a value's lifetime that is itself lent, for a lifetime of its own. It is linear, since the value's lasts until the piece
-/// is back.
-pub struct Standing(PhantomData<()>);
-
-unsafe impl Owns for Standing {
-    ghost Value = { specs.lane.Standing };
-    ghost decode = { λ _. specs.lane.standing_of };
-    ghost definition = { specs.lane.standing_definition };
-}
-
-unsafe impl Send for Standing {}
-unsafe impl Sync for Standing {}
-
-impl Standing {
-    /// The value is lent for a lifetime within its own, which begins here.
+    /// The same for a place that somebody has alone.
     #[inline]
     #[total]
-    pub fn new<T>(piece: Piece, lent: Lent<T>) -> (Standing, Lent<T>)
-        requires { piece.atom ≡ lent.atom }
-        ensures stands { result.0.life ≡ piece.name }
-        ensures lends { result.1 ≡ record lent { atom = result.0.atom } }
+    pub fn beside(spot: Spot<Slot<T>>) -> (Spot<Slot<T>>, Option<Address<T>>)
+        ensures same { result.0 ≡ spot }
+        ensures at { (it : _) → result.1 ≡ Some it → it ≡ spot.at }
     {
-        let Piece(_) = piece;
-        (Standing(PhantomData), lent)
-    }
-
-    /// That lifetime ends, and the piece is back.
-    #[inline]
-    #[total]
-    pub fn end(self) -> Piece
-        ensures { result.name ≡ self.life }
-    {
-        let Standing(_) = self;
-        Piece(PhantomData)
+        let Spot(place) = spot;
+        if size_of::<T>() == 0 {
+            return (Spot(place), None);
+        }
+        (Spot(place), Some(Address(place as *mut T)))
     }
 }
 
 /// It is linear, though only so that nobody loses the use that stands: shut it first.
-pub struct Lane<T>(AtomicU32, PhantomData<*mut T>);
+pub struct Lane<T>(AtomicU32, PhantomData<*mut (T, Slot<Use>)>);
 
 unsafe impl<T> Owns for Lane<T> {
     ghost Value = { specs.lane.Lane };
@@ -103,20 +88,31 @@ impl<T> Lane<T> {
     /// A lane for this value, whose lifetimes go on under a name. No use stands yet.
     #[inline]
     #[total]
-    pub fn new(name: Vacant, lent: Lent<T>) -> Lane<T>
+    pub fn new(name: Vacant, spot: Spot<Slot<Use>>, stand: Address<Use>, lent: Lent<T>) -> Lane<T>
         ghost life: { ℕ }
-        ensures { result ≡ record { name = name; life = life; at = lent.at } }
+        requires { (spot.value ≡ None) × (stand ≡ spot.at) }
+        ensures { result ≡ record { name = name; life = life; at = lent.at; stand = spot.at } }
     {
-        let _ = lent;
+        let _ = (stand, lent);
         let Vacant(_) = name;
+        let Spot(_) = spot;
         Lane(AtomicU32::new(0), PhantomData)
     }
 
-    /// It goes with its block.
+    /// It goes with its block, and the place is back. No contract says that it can't be out.
     #[inline]
     #[total]
-    pub fn end(self) {
-        unsafe { forget_linear(self) }
+    pub fn end(self, stand: Address<Use>) -> Option<Spot<Slot<Use>>>
+        requires { stand ≡ self.stand }
+        ensures { (it : _) → result ≡ Some it → (it.at ≡ self.stand) × (it.value ≡ None) }
+    {
+        let Lane(word, _) = self;
+        let seen = word.into_inner();
+        let place = stand.0 as *mut Slot<Use>;
+        if seen == 0 {
+            return Some(Spot(place));
+        }
+        if seen == CLOSED { Some(Spot(place)) } else { None }
     }
 
     /// Some number that it had. Each step below checks that it still has it.
@@ -126,32 +122,60 @@ impl<T> Lane<T> {
         self.0.load(Ordering::Relaxed)
     }
 
-    /// Lets uses begin, unless they may already or never will again. Then this one comes back.
+    /// Whoever gets the place may make a use stand. Nobody does while one stands, or once the handle was freed.
     #[inline]
     #[total]
-    pub fn open(&self, standing: Standing, lent: Lent<T>, place: Address<T>) -> Option<Standing>
-        requires stands { (standing.life ≡ self.now.life) × (standing.atom ≡ lent.atom) }
-        requires place { (place ≡ self.now.at) × (lent.at ≡ self.now.at) }
-        ensures { (it : _) → result ≡ Some it → it.life ≡ self.now.life }
+    pub fn claim(&self, stand: Address<Use>) -> Option<Spot<Slot<Use>>>
+        requires { stand ≡ self.now.stand }
+        ensures { (it : _) → result ≡ Some it → (it.at ≡ self.now.stand) × (it.value ≡ None) }
     {
-        let _ = (lent, place);
-        let Standing(_) = standing;
-        match self.0.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed) {
-            Ok(_) => None,
-            Err(_) => Some(Standing(PhantomData)),
+        match self.0.compare_exchange(0, OUT, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => Some(Spot(stand.0 as *mut Slot<Use>)),
+            Err(_) => None,
+        }
+    }
+
+    /// Lets uses begin, unless the handle was freed since. Then the use that would stand comes back.
+    #[inline]
+    #[total]
+    pub fn open(
+        &self,
+        idle: Idle,
+        kept: Kept<Use>,
+        uses: Lent<Use>,
+        lent: Lent<T>,
+        stand: Address<Use>,
+        place: Address<T>,
+    ) -> Option<(Idle, Kept<Use>)>
+        requires stands { specs.lane.Stood self.now idle kept × (uses ≡ kept) }
+        requires value { (lent.at ≡ self.now.at) × (lent.atom ≡ uses.value.piece.atom) }
+        requires places { (stand ≡ self.now.stand) × (place ≡ self.now.at) }
+        ensures { (it : _) → result ≡ Some it → specs.lane.Stood self.now it.0 it.1 }
+    {
+        let _ = (uses, lent, stand, place);
+        match self.0.compare_exchange(OUT, 1, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => {
+                let Idle(_) = idle;
+                let Kept(_) = kept;
+                None
+            }
+            Err(_) => Some((idle, kept)),
         }
     }
 
     /// A use begins if this number still stands.
     #[inline]
     #[total]
-    pub fn enter(&self, seen: u32, next: u32, place: Address<T>) -> Option<(Piece, Lent<T>)>
+    pub fn enter(&self, seen: u32, next: u32, stand: Address<Use>, place: Address<T>) -> Option<(Piece, Lent<Use>, Lent<T>)>
         requires counts { specs.lane.IsOpen seen × (next ≡ seen + 2) }
-        requires place { place ≡ self.now.at }
-        ensures { (it : _) → result ≡ Some it → (it.0.name ≡ self.now.name) × (it.1.atom ≡ it.0.atom) }
+        requires places { (stand ≡ self.now.stand) × (place ≡ self.now.at) }
+        ensures {
+            (it : _) → result ≡ Some it
+            → (it.0.name ≡ self.now.name) × (it.1.atom ≡ it.0.atom) × (it.2.atom ≡ it.1.value.piece.atom)
+        }
     {
         match self.0.compare_exchange(seen, next, Ordering::AcqRel, Ordering::Relaxed) {
-            Ok(_) => Some((Piece(PhantomData), Lent(place.0))),
+            Ok(_) => Some((Piece(PhantomData), Lent(stand.0), Lent(place.0))),
             Err(_) => None,
         }
     }
@@ -159,24 +183,43 @@ impl<T> Lane<T> {
     /// It ends. The last one gets the use that stood, if the handle was freed.
     #[inline]
     #[total]
-    pub fn leave(&self, piece: Piece) -> Option<Standing>
-        requires { piece.name ≡ self.now.name }
-        ensures { (it : _) → result ≡ Some it → it.life ≡ self.now.life }
+    pub fn leave(&self, piece: Piece, stand: Address<Use>) -> Option<(Idle, Kept<Use>)>
+        requires { (piece.name ≡ self.now.name) × (stand ≡ self.now.stand) }
+        ensures { (it : _) → result ≡ Some it → specs.lane.Stood self.now it.0 it.1 }
     {
         let Piece(_) = piece;
-        if self.0.fetch_add(4294967294, Ordering::AcqRel) == 4 { Some(Standing(PhantomData)) } else { None }
+        if self.0.fetch_add(OUT, Ordering::AcqRel) == 4 { Some((Idle(PhantomData), Kept(stand.0))) } else { None }
     }
 
     /// No use begins from now on, if this number still stands. The use that stood comes back if it is the only one.
     #[inline]
     #[total]
-    pub fn shut(&self, seen: u32, next: u32) -> Option<Standing>
-        requires { specs.lane.Shuts seen next }
-        ensures { (it : _) → result ≡ Some it → it.life ≡ self.now.life }
+    pub fn shut(&self, seen: u32, next: u32, stand: Address<Use>) -> Option<(Idle, Kept<Use>)>
+        requires counts { specs.lane.Shuts seen next }
+        requires place { stand ≡ self.now.stand }
+        ensures { (it : _) → result ≡ Some it → specs.lane.Stood self.now it.0 it.1 }
     {
         match self.0.compare_exchange(seen, next, Ordering::AcqRel, Ordering::Relaxed) {
-            Ok(_) => if seen == 1 { Some(Standing(PhantomData)) } else { None },
+            Ok(_) => if seen == 1 { Some((Idle(PhantomData), Kept(stand.0))) } else { None },
             Err(_) => None,
+        }
+    }
+
+    /// The place is back, if this number still stands.
+    #[inline]
+    #[total]
+    pub fn put(&self, seen: u32, next: u32, spot: Spot<Slot<Use>>, stand: Address<Use>) -> Option<Spot<Slot<Use>>>
+        requires counts { specs.lane.Rests seen next }
+        requires place { (spot.at ≡ self.now.stand) × (spot.value ≡ None) × (stand ≡ self.now.stand) }
+        ensures { (it : _) → result ≡ Some it → it ≡ spot }
+    {
+        let _ = stand;
+        match self.0.compare_exchange(seen, next, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => {
+                let Spot(_) = spot;
+                None
+            }
+            Err(_) => Some(spot),
         }
     }
 }
