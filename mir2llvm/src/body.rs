@@ -1084,6 +1084,11 @@ impl<'e, 't> Body<'e, 't> {
                 let witness = self.term(*term)?;
                 (self.emitter.table_pointer(witness)?, pointer)
             }
+            Rvalue::StaticPointer(path) if path == "#7d1" && self.emitter.is_hosted => (
+                self.code
+                    .value(format_args!("load ptr, ptr @mir2llvm_inputs, align 8")),
+                pointer,
+            ),
             Rvalue::StaticPointer(path) => {
                 let id = self.emitter.unit.program.static_id(path)?;
                 (self.emitter.static_name(id), pointer)

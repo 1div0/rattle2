@@ -1558,6 +1558,16 @@ impl Body<'_, '_, '_> {
             (Intrinsic::Wake, [word, count]) if first_is_pointer => {
                 (format!("rt::wake({word}, {count})"), unit)
             }
+            (Intrinsic::Spawn, ..) => return Err("no translation for `intrinsic spawn`".into()),
+            (Intrinsic::MapPages, ..) => {
+                return Err("no translation for `intrinsic map_pages`".into());
+            }
+            (Intrinsic::RemapPages, ..) => {
+                return Err("no translation for `intrinsic remap_pages`".into());
+            }
+            (Intrinsic::UnmapPages, ..) => {
+                return Err("no translation for `intrinsic unmap_pages`".into());
+            }
             (Intrinsic::SystemCall(name), [file, bytes, size]) if name == "write" => {
                 (format!("rt::write({file} as u32, {bytes}, {size})"), isize)
             }

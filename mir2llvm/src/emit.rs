@@ -33,6 +33,8 @@ const MOST_STATIC: u64 = 1 << 26;
 pub struct Emitter<'t> {
     pub unit: &'t LoweredUnit<'t>,
     pub types: &'t TypeTable,
+    /// Enables the Linux process and OS intrinsic ABI.
+    pub is_hosted: bool,
     pub options: &'t Options,
     /// The declarations of the functions of C's that the program calls.
     pub imported: Vec<String>,
@@ -60,7 +62,11 @@ pub enum Symbol {
 }
 
 /// Lowers the program from the exports on, without the types that only C knows.
-pub fn lowered<'t>(mut types: Types<'t>, request: &Request<'t>) -> Result<LoweredUnit<'t>> {
+pub fn lowered<'t>(
+    mut types: Types<'t>,
+    request: &Request<'t>,
+    main: Option<&str>,
+) -> Result<LoweredUnit<'t>> {
     if let Some(it) = request.binding {
         it.check_types(types.program, request.interface)?;
         it.opaque.iter().for_each(|it| types.hide(it));
@@ -77,7 +83,15 @@ pub fn lowered<'t>(mut types: Types<'t>, request: &Request<'t>) -> Result<Lowere
             .and_then(|()| exports.add(&mut types, path, &[]))
             .map_err(|error| format!("can't export {path}: {error}"))?;
     }
+    let mut entries = Vec::new();
+    if let Some(path) = main {
+        entries.push((path.to_owned(), vec![]));
+        if types.program.functions.contains_key(crate::hosted::DESTROY) {
+            entries.push((crate::hosted::DESTROY.into(), vec![]));
+        }
+    }
     let own = mono::Request {
+        entries: &entries,
         hooks: &[RuntimeHook::HasKept],
         ..mono::Request::default()
     };
@@ -99,15 +113,24 @@ fn check_callbacks(exports: &ExportSchema, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn emit(types: Types, request: &Request, options: &Options) -> Result<Module> {
-    let unit = &lowered(types, request)?;
-    let mut emitter = Emitter::new(unit, request, options);
+pub fn emit(
+    types: Types,
+    request: &Request,
+    options: &Options,
+    main: Option<&str>,
+) -> Result<Module> {
+    let unit = &lowered(types, request, main)?;
+    let mut emitter = Emitter::new(unit, request, options, main.is_some());
     let exports = emitter.exports(request)?;
     let mut written = String::new();
     for &it in &unit.program.items {
         written += &emitter.write(it)?;
     }
     emitter.check_whole()?;
+    let drops = unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok();
+    if let Some(path) = main {
+        written += &emitter.hosted_entry(path, drops)?;
+    }
     let mut tables = String::new();
     for (id, _) in unit.program.tables() {
         tables += &emitter.table_text(id, "internal")?;
@@ -150,7 +173,12 @@ pub struct Signature {
 }
 
 impl<'t> Emitter<'t> {
-    pub fn new(unit: &'t LoweredUnit<'t>, request: &Request<'t>, options: &'t Options) -> Self {
+    pub fn new(
+        unit: &'t LoweredUnit<'t>,
+        request: &Request<'t>,
+        options: &'t Options,
+        is_hosted: bool,
+    ) -> Self {
         let mut firsts = HashMap::new();
         for (id, it) in unit.program.functions() {
             firsts.entry(it.path).or_insert(id);
@@ -158,6 +186,7 @@ impl<'t> Emitter<'t> {
         Emitter {
             unit,
             types: &unit.program.types,
+            is_hosted,
             options,
             imported: Vec::new(),
             forms: HashMap::new(),
@@ -190,7 +219,7 @@ impl<'t> Emitter<'t> {
     /// Refuses what no one item shows.
     pub fn check_whole(&self) -> Result<()> {
         self.unit.program.compares.clone()?;
-        if self.unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
+        if !self.is_hosted && self.unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
             let why =
                 "no translation for a thread local with a drop, which a thread of C's wouldn't run";
             return Err(why.to_string());

@@ -1,0 +1,108 @@
+use mir2llvm::{Options, Request, Target, hosted};
+use rattle_ir::parse::parse;
+
+fn program(body: &str) -> String {
+    format!("fn test::main() -> u8 {{ {body} return 0:u8 }}")
+}
+
+fn translate(mir: &str, target: Target) -> Result<String, String> {
+    let options = Options {
+        target,
+        ..Options::default()
+    };
+    hosted::translate(&parse(mir)?, "test::main", &options).map(|it| it.text)
+}
+
+fn library(mir: &str) -> Result<String, String> {
+    let request = Request {
+        exports: &["test::main".into()],
+        ..Request::default()
+    };
+    mir2llvm::translate(&parse(mir)?, &request, &Options::default()).map(|it| it.text)
+}
+
+#[test]
+fn only_linux_processes_can_drop_thread_locals() {
+    let mir = format!(
+        "{} thread_local os::thread_local::REGISTERED: usize {{ }}",
+        program("let _0: non_null _0 = thread_local_pointer os::thread_local::REGISTERED")
+    );
+    assert!(
+        translate(&mir, Target::LinuxX64)
+            .unwrap_err()
+            .contains("destroy_all")
+    );
+    let mir = mir + " fn os::thread_local::destroy_all() -> unit { return 0:unit }";
+    assert!(
+        library(&mir)
+            .unwrap_err()
+            .contains("thread local with a drop")
+    );
+    for target in Target::ALL {
+        let result = translate(&mir, target);
+        if matches!(target, Target::LinuxX64 | Target::LinuxArm64) {
+            assert!(result.unwrap().contains(".destroy_all()"));
+        } else {
+            assert!(result.unwrap_err().contains(target.name()));
+        }
+    }
+}
+
+#[test]
+fn a_library_does_not_use_the_hosted_runtime() {
+    let plain = library(&program("")).unwrap();
+    for name in [
+        "mir2llvm_sys_",
+        "mir2llvm_main",
+        "mir2llvm_inputs",
+        "mir2llvm_spawn",
+        "mir2llvm_map_pages",
+    ] {
+        assert!(!plain.contains(name));
+    }
+    let mir = program("let _0: non_null _0 = static_pointer #7d1");
+    assert!(library(&mir).unwrap_err().contains("runtime"));
+    assert!(
+        translate(&mir, Target::LinuxArm64)
+            .unwrap()
+            .contains("load ptr, ptr @mir2llvm_inputs")
+    );
+    assert!(translate(&mir.replace("#7d1", "#7d2"), Target::LinuxArm64).is_err());
+    let mir = program(
+        "let _0: raw_pointer let _1: unit
+        _0 = intrinsic map_pages(65536:usize)
+        _0 = intrinsic remap_pages(_0, 65536:usize, 131072:usize)
+        _1 = intrinsic unmap_pages(_0, 131072:usize)",
+    );
+    assert!(library(&mir).unwrap_err().contains("map_pages"));
+    let hosted = translate(&mir, Target::LinuxArm64).unwrap();
+    assert!(hosted.contains("call ptr @mir2llvm_map_pages"));
+    assert!(hosted.contains("call ptr @mir2llvm_remap_pages"));
+    assert!(hosted.contains("call void @mir2llvm_unmap_pages"));
+}
+
+#[test]
+fn only_calls_with_a_known_linux_signature() {
+    for (name, operands) in [
+        ("mkdirat", ""),
+        ("exit_group", "0:u32"),
+        ("read", "1:u32"),
+        ("write", "0:usize, 0:raw_pointer, 1:usize"),
+    ] {
+        let mir = program(&format!(
+            "let _0: isize _0 = intrinsic system_call.{name}({operands})"
+        ));
+        let error = translate(&mir, Target::LinuxX64).unwrap_err();
+        assert!(error.contains(name), "{error}");
+    }
+    for bad in [
+        "fn test::main(_0: u8) -> u8 { return _0 }",
+        "fn test::main() -> unit { return 0:unit }",
+    ] {
+        assert!(
+            translate(bad, Target::LinuxX64)
+                .unwrap_err()
+                .contains("test::main")
+        );
+    }
+}
