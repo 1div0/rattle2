@@ -267,7 +267,8 @@ impl<C: Controller, H: HeaderKey + Drop, S: PacketKey + Drop, O: OpenKey + Drop,
             }
             let datagram = if accepted { self.max_datagram() } else { None };
             if !self.parts.streams.replace_ticket(grants.streams, datagram, &mut self.parts.packets.data.pending) {
-                return Err(TransportError::new(Code::FLOW_CONTROL_ERROR, "early writes exceed fresh limits"));
+                // The server may reject 0-RTT and grant less, so it broke no rule. We can't take back what we wrote.
+                return Err(TransportError::new(Code::INTERNAL_ERROR, "early writes exceed fresh limits"));
             }
         }
         self.parts.streams.set_params(grants.streams);

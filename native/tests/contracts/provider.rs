@@ -168,10 +168,17 @@ fn token_and_reset_match_kuic_provider() {
     rind::hmac::verify(&key, &DST, &sig).unwrap();
     let none = Keeper::new(&[], &reset, 1);
     assert!(!none.ready() && !none.sign(&DST, &mut sig));
-    assert!(!none.seal_token(&nonce, &mut bytes));
+    // What can't be sealed is wiped, with the room for its tag.
+    let fails = |keeper: &Keeper, nonce: &[u8], len: usize| {
+        let mut token = Guarded::new(&vec![0xaa; len]);
+        assert!(!keeper.seal_token(nonce, &mut token));
+        assert!(token.iter().all(|byte| *byte == 0));
+    };
+    fails(&none, &nonce, plain.len() + 16);
+    fails(&keeper, &nonce, 15);
     for len in [0, 15, 17, 31] {
         assert!(!keeper.sign(&DST, &mut Guarded::new(&vec![0; len])));
-        assert!(!keeper.seal_token(&vec![0; len], &mut bytes));
+        fails(&keeper, &vec![0; len], plain.len() + 16);
     }
 }
 
@@ -205,12 +212,10 @@ fn tls_rejects_missing_keys_and_wrong_spaces() {
 #[test]
 fn random_is_bounded() {
     let mut calls = Vec::new();
-    for high in [0, 1, 7, 10, 1 << 63, u64::MAX] {
+    for high in [0, 1, 7, 10, 1 << 63, 1 << 63, 1 << 63, 1 << 63, u64::MAX] {
         let mut out = u64::MAX;
         let ok = random(high, &mut out);
-        if high == 0 || high == u64::MAX {
-            assert!(ok);
-        }
+        assert!(ok);
         calls.push((high, ok, out));
     }
     check::<(u64, bool, u64)>(

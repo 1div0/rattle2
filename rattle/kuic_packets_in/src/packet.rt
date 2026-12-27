@@ -14,7 +14,7 @@ use kuic_varint::varint::VarInt;
 use std::time::Duration;
 
 ghost { use Rattle.kuic_packet.types as packet_types };
-ghost { from Rattle.kuic_packet.specs use space_of };
+ghost { from Rattle.kuic_packet.specs use space_of, zero_rtt };
 
 use crate::datagram::{Arrived, Mark};
 use crate::frames::{HandshakeFrame, Rules, asks, check, early, is_probing, type_of};
@@ -213,7 +213,9 @@ pub struct DataPacket<'a> {
 }
 
 impl<'a> DataPacket<'a> {
-    pub fn is_zero_rtt(&self) -> bool {
+    pub fn is_zero_rtt(&self) -> bool
+        ensures { result ≡ zero_rtt self.now.contents.about.header }
+    {
         self.contents.about.header.is_zero_rtt()
     }
 
@@ -245,14 +247,18 @@ impl<'a> DataPacket<'a> {
         std::mem::take(&mut self.contents.about.size)
     }
 
-    /// The next frame. One that the peer may not send, by its side and our settings, is refused.
+    /// The next frame. One that the peer may not send, by its side and our settings, is refused, and so is one that a 0-RTT packet may
+    /// not have, whatever was negotiated since the client sent it.
     pub fn next(&mut self, rules: &Rules, stats: &mut FrameStats) -> Option<Result<Frame<'a>, TransportError>>
         ensures allowed {
             (it : _) → result ≡ Some (Ok it)
-            → specs.may_send rules.now it (length self.old.contents.frames.rest.now - length self.new.contents.frames.rest.now) ≡ true
+            → specs.may_send rules.now (zero_rtt self.old.contents.about.header) it
+                (length self.old.contents.frames.rest.now - length self.new.contents.frames.rest.now) ≡ true
         }
+        ensures early { (it : _) → result ≡ Some (Ok it) → zero_rtt self.old.contents.about.header ≡ true → specs.in_zero_rtt it ≡ true }
         ensures inverse {
             (ty : ℕ) (value : _) (body rest : List ℕ) → ty < 2 ^ 62 → specs.Reads ty value body rest
+            → (zero_rtt self.old.contents.about.header ≡ true → specs.in_zero_rtt value ≡ true)
             → self.old.contents.frames.rest.now ≡ specs.varint ty ++ (body ++ rest)
             → (result ≡ Some (Ok value)) × (self.new.contents.frames.rest.now ≡ rest)
         }
@@ -265,10 +271,11 @@ impl<'a> DataPacket<'a> {
         }
         ensures refused { specs.refuses result ≡ true → self.new.contents.is_refused ≡ true }
     {
+        let early = self.is_zero_rtt();
         let read = match self.contents.next(stats)? {
             Ok((bytes, frame)) => {
                 let size = bytes.len() - self.contents.frames.rest().len();
-                match check(rules, &frame, size) {
+                match check(rules, early, &frame, size) {
                     Ok(()) => Ok(frame),
                     Err(error) => Err(error),
                 }

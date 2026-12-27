@@ -406,6 +406,14 @@ impl Router {
             self.members.push(owner, cost, Item::Later(Datagram { bytes: datagram.to_vec(), arrived: *arrived }));
             return Taken::Nothing;
         }
+        // A client may put its Initial behind 0-RTT in one datagram. That starts an attempt too, which keeps all of the datagram.
+        let (header, decode) = match header {
+            Protected::ZeroRtt { dst_cid, .. } => match self.after_early(datagram, &dst_cid) {
+                Some(it) => (it.header(), it),
+                None => return Taken::Nothing,
+            },
+            _ => (header, decode),
+        };
         match header {
             Protected::Initial { dst_cid, .. } => match self.config.server {
                 Some(server) => self.first_packet(provider, &server, datagram, decode, arrived, wall, out),
@@ -415,6 +423,19 @@ impl Router {
                 self.reset(provider, datagram.len(), arrived, &dst_cid, out)
             }
             _ => Taken::Nothing,
+        }
+    }
+
+    /// The Initial behind the 0-RTT packets that a datagram starts with. It has to be to the same ID, or its connection would ignore it (RFC
+    /// 9000, section 12.2).
+    #[cold]
+    fn after_early(&self, datagram: &[u8], id: &ConnectionId) -> Option<PartialDecode>
+        ensures { (it : _) → result ≡ Some it → (it.start + it.len ≤ length datagram.now) × (0 < it.len) }
+    {
+        let Ok(next) = PartialDecode::first(datagram, &FixedLength::new(self.ids.len()), self.config.grease, false) else { return None };
+        match next.header() {
+            Protected::Initial { dst_cid, .. } if dst_cid.as_slice() == id.as_slice() => Some(next),
+            _ => None,
         }
     }
 

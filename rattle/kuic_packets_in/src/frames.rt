@@ -16,7 +16,7 @@ pub enum HandshakeFrame<'a> {
     Close(ConnectionClose<'a>),
 }
 
-/// What the peer may send in 1-RTT, by which side we are, and by what we told it.
+/// What the peer may send in 0-RTT and 1-RTT, by which side we are, and by what we told it.
 #[derive(Copy, Clone, Debug)]
 pub struct Rules {
     pub side: Side,
@@ -101,10 +101,42 @@ pub(crate) fn early<'a>(ty: u64, frame: Frame<'a>) -> Result<HandshakeFrame<'a>,
     }
 }
 
-/// Refuses a frame that the peer may not send in 1-RTT. `size` is how many bytes it took.
-pub(crate) fn check(rules: &Rules, frame: &Frame<'_>, size: usize) -> Result<(), TransportError>
-    ensures { elim result [ Ok _ ↦ specs.may_send rules.now frame.now size ≡ true | Err _ ↦ specs.may_send rules.now frame.now size ≡ false ] }
+/// Whether a 0-RTT packet may have this frame, by RFC 9000's table 3 and section 12.5, and RFC 9221 for DATAGRAM. All others are for 1-RTT
+/// alone: those that answer the peer, those that only a server sends, and those of RFC 10069 and of the extensions for ACKs and addresses.
+fn in_zero_rtt(frame: &Frame<'_>) -> bool
+    ensures { result ≡ specs.in_zero_rtt frame.now }
 {
+    match frame {
+        Frame::Padding
+        | Frame::Ping
+        | Frame::ResetStream(_)
+        | Frame::StopSending(_)
+        | Frame::Stream(_)
+        | Frame::MaxData(_)
+        | Frame::MaxStreamData { .. }
+        | Frame::MaxStreams { .. }
+        | Frame::DataBlocked { .. }
+        | Frame::StreamDataBlocked { .. }
+        | Frame::StreamsBlocked { .. }
+        | Frame::PathChallenge(_)
+        | Frame::Close(_)
+        | Frame::Datagram(_) => true,
+        // With a path, they are PATH_NEW_CONNECTION_ID and PATH_RETIRE_CONNECTION_ID.
+        Frame::NewConnectionId(it) => it.path().is_none(),
+        Frame::RetireConnectionId(it) => it.path.is_none(),
+        _ => false,
+    }
+}
+
+/// Refuses a frame that the peer may not send in 1-RTT, or in 0-RTT if the packet is `early`. `size` is how many bytes it took.
+pub(crate) fn check(rules: &Rules, early: bool, frame: &Frame<'_>, size: usize) -> Result<(), TransportError>
+    ensures {
+        elim result [ Ok _ ↦ specs.may_send rules.now early frame.now size ≡ true | Err _ ↦ specs.may_send rules.now early frame.now size ≡ false ]
+    }
+{
+    if early && !in_zero_rtt(frame) {
+        return Err(TransportError::new(Code::PROTOCOL_VIOLATION, "illegal frame in 0-RTT"));
+    }
     let reason = match frame {
         Frame::Ack(it) if it.timestamps.is_some() && !rules.timestamps => "unexpected receive timestamps",
         Frame::ResetStream(it) if it.reliable_size.is_some() && !rules.reset_stream_at => {
