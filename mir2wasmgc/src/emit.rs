@@ -1434,11 +1434,10 @@ impl<'t, 'p> Emitter<'t, 'p> {
             return Err("no translation for a size of memory that nothing says the type of".into());
         };
         let own = own as i64;
+        if bytes.more % own != 0 {
+            return Err("no translation for a part of a value in memory".into());
+        }
         if bytes.terms.iter().all(|(_, times)| times % own == 0) {
-            // Each runtime term is a whole number of elements, so the constant must be too.
-            if bytes.more % own != 0 {
-                return Err("no translation for a part of a value in memory".into());
-            }
             let mut all = Vec::new();
             if bytes.more != 0 {
                 all.push(Expr::I32((bytes.more / own) as i32));

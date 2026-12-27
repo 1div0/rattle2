@@ -184,7 +184,13 @@ impl Facts {
                 .retain(|own, sum| own != key && !sum.mentions(*key));
         }
         for (&key, from) in keys.iter().zip(copies) {
-            if !matches!(from, FactKey::Unknown | FactKey::Address) && !keys.contains(&from) {
+            // Keep a copied negative displacement in its local. Folding it into the constant
+            // part can make a valid dynamic offset fail the static alignment check.
+            if !matches!(
+                from,
+                FactKey::Unknown | FactKey::Address | FactKey::Constant(..0)
+            ) && !keys.contains(&from)
+            {
                 self.copies.insert(key, from);
             }
         }

@@ -1028,6 +1028,9 @@ impl Body<'_, '_, '_> {
             .sum
             .clone()
             .unwrap_or_else(|| self.facts.sum(size.key()));
+        if sum.base.is_some() {
+            return Err("no translation for an address as a number of bytes".into());
+        }
         let unit = self.intern(Type::Unit);
         let byte = self.intern(Type::Int(Int::U8));
         let var = to.vars[0];
@@ -1637,7 +1640,7 @@ impl Body<'_, '_, '_> {
             ));
         }
         self.made(bool, |own| {
-            let test = match (own.facts.first(a.key()), own.facts.first(b.key())) {
+            let test = match (a.key(), b.key()) {
                 // A bare GC reference has no index to retain a dangling pointer's address.
                 (FactKey::Dangling(x), FactKey::Dangling(y)) => Expr::I32((x == y).into()),
                 (_, FactKey::Dangling(0)) => own.is_null(a)?,
@@ -2151,11 +2154,18 @@ impl Body<'_, '_, '_> {
     /// The pointer that is so many bytes after another one.
     fn go_on(&mut self, at: &Value, sum: &Sum, to: Var) -> Result<Value> {
         let pointer = self.intern(Type::RawPointer);
+        if sum.base.is_some() {
+            return Err("no translation for an address as a byte offset".into());
+        }
         if sum.terms.is_empty() && sum.more == 0 {
             return Ok(Value {
                 ty: pointer,
                 ..at.clone()
             });
+        }
+        // A dangling literal is a byte address. Adding an element index would mix units.
+        if matches!(self.facts.first(at.key()), FactKey::Dangling(_)) {
+            return Err("no translation for an offset from a dangling pointer".into());
         }
         let var = at.vars[0];
         self.sum_for(var, sum)?;
