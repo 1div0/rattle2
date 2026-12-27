@@ -65,6 +65,7 @@ fn a_pass_does_not_last() {
     assert_eq!(tree.said(cache.path(), before), None);
 }
 
+#[cfg(unix)]
 #[test]
 fn an_edit_that_was_undone_shows() {
     let root = checkout();
