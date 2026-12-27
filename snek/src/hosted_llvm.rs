@@ -5,8 +5,10 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use mir2llvm::{Options, Target, hosted, tools};
-use rattle_ir::interface::{Interface, Parameter, Signature, Type};
+use rattle_ir::interface::{Interface, Parameter, Signature, Type, declared};
 use rattle_ir::pkg;
+use rattle_ir::syntax::Program;
+use rattle_ir::types::Types;
 use snek::Digest;
 use std::fs;
 use std::num::NonZeroUsize;
@@ -24,7 +26,38 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// Adds the C ABI declarations that `mirtext` intentionally leaves out of a package's
 /// `extern "Rattle"` imports. `mir2llvm` still needs their source signatures to lower
 /// calls, while `Request::foreign` supplies the symbols that the linker resolves.
-fn add_snek_runner_imports(interface: &mut Interface) -> Result<()> {
+fn add_snek_runner_imports(program: &Program, interface: &mut Interface) -> Result<()> {
+    let check_signature = |path: &str, parameters: &[&str], result: &str| -> Result<()> {
+        let mut types = Types::new(program);
+        let (found_parameters, found_result) = types
+            .signature(path, &[])
+            .map_err(|error| anyhow::anyhow!("can't read the {path} MIR signature: {error}"))?;
+        ensure!(
+            found_parameters.len() == parameters.len(),
+            "the {path} MIR signature has {} parameters, but the hosted C ABI has {}",
+            found_parameters.len(),
+            parameters.len()
+        );
+        for (at, (found, expected)) in found_parameters.iter().zip(parameters).enumerate() {
+            ensure!(
+                types.name(*found) == *expected,
+                "the {path} MIR parameter {at} has type {}, but the hosted C ABI has {expected}",
+                types.name(*found)
+            );
+        }
+        ensure!(
+            types.name(found_result) == result,
+            "the {path} MIR result has type {}, but the hosted C ABI has {result}",
+            types.name(found_result)
+        );
+        Ok(())
+    };
+    check_signature(
+        &declared("snek_runner::foreign::spawn"),
+        &["core::slice::RefSlice<u8>", "i32", "i32", "i32"],
+        "i32",
+    )?;
+    check_signature(&declared("snek_runner::foreign::wait"), &["i32"], "i32")?;
     let words = Type::Named {
         arguments: vec![Type::Scalar("u8".to_owned())],
         lifetimes: vec!["'_0".to_owned()],
@@ -215,6 +248,7 @@ impl Builder {
         };
         if entry.starts_with("snek_runner::") {
             add_snek_runner_imports(
+                &program,
                 interface
                     .as_mut()
                     .context("snek_runner hosted package has no interface")?,
@@ -389,7 +423,6 @@ mod test {
     #[test]
     fn snek_runner_imports_supply_mir2llvm_signatures() {
         let mut interface = Interface::default();
-        add_snek_runner_imports(&mut interface).unwrap();
         let program = rattle_ir::parse::parse(
             r#"type core::slice::RefSlice<t0> { variant(non_null, usize) }
             fn snek_runner::main() -> u8 {
@@ -411,6 +444,7 @@ mod test {
             "#,
         )
         .unwrap();
+        add_snek_runner_imports(&program, &mut interface).unwrap();
         let request = mir2llvm::Request {
             interface: Some(&interface),
             foreign: &[
@@ -431,5 +465,33 @@ mod test {
             &request,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn snek_runner_imports_refuse_a_changed_mir_signature() {
+        let mut interface = Interface::default();
+        let mut program = rattle_ir::parse::parse(
+            r#"type core::slice::RefSlice<t0> { variant(non_null, usize) }
+            fn "snek_runner::foreign::extern-spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                return 0:i32
+            }
+            fn "snek_runner::foreign::extern-wait"(_0: i32) -> i64 { return 0:i64 }
+            "#,
+        )
+        .unwrap();
+        let error = add_snek_runner_imports(&program, &mut interface).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("snek_runner::foreign::extern-wait")
+        );
+        program
+            .functions
+            .get_mut("snek_runner::foreign::extern-wait")
+            .unwrap()
+            .result = rattle_ir::syntax::Ty::Int(rattle_ir::syntax::Int::I32);
+        add_snek_runner_imports(&program, &mut interface).unwrap();
     }
 }

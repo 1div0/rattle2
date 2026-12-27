@@ -21,7 +21,7 @@ Decided 2026-12-26 (maintainer): ✅ commit `rattle.commit` plus the sorted `(ar
   - Ensure [`flake.nix`](/flake.nix) exposes `packages.aarch64-linux.snek` cleanly alongside `packages.x86_64-linux.snek` (with no `rattle-root` wrapper needed).
 - **Native-x86 execution spikes & `snek_runner`:**
   - Keep `native_relay`, `native_ffi`, and `asm fn` execution steps gated to `x86_64-linux` (their MIR proofs still run on `aarch64-linux`; only running the emitted x86-64 ELF requires `x86_64-linux`).
-- The hosted backend owns running `snek_runner` on `aarch64-linux`. Keep Rust `snek` deciding on ARM64 until that support lands.
+  - `snek_runner` builds and runs on `aarch64-linux` through the hosted backend, but Rust `snek` keeps deciding there.
 - **Verification (proven vs tested):**
   - **Proven:** 64-bit MIR of every proved crate (verified by AnTT on both `azure-arm` and `azure-x64`).
   - **Tested only:** run full `just ci` on BOTH `azure-arm` and `azure-x64` (confirming `[tests.prove]` actually proves on `azure-arm`), verify `snek prove --check` and `just mir --upload` agree byte-for-byte on committed `mir/sources.sha256` / `mir/rpkg.sha256` across both hosts, and test `snek/tests/standalone.sh` on `aarch64-linux` with no `bwrap` and no Nix `rattle-root`.
