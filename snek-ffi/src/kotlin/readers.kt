@@ -41,6 +41,8 @@ class ReaderPump internal constructor(private val engine: ENGINE) {
     internal fun shutdown() {
         val waiting = synchronized(this) {
             if (stopped) return
+            Bindings.END(engine)
+            while (Bindings.POP(engine) != null) {}
             stopped = true
             pending.values.toList().also { pending.clear() }
         }
@@ -53,10 +55,24 @@ class ReaderPump internal constructor(private val engine: ENGINE) {
     internal inner class Request<T : Any>(command: (ENGINE, Long) -> T?) {
         private val signal = CompletableDeferred<Unit>()
         private var token = 0L
-        private val result = change {
-            do { next++ } while (next in pending)
-            token = next
-            command(it, token).also { if (it == null) pending[token] = signal }
+        private val result: T?
+
+        init {
+            val ready = mutableListOf<CompletableDeferred<Unit>>()
+            synchronized(this@ReaderPump) {
+                check(!stopped) { "Engine closed" }
+                do { next++ } while (next in pending)
+                token = next
+                pending[token] = signal
+                result = try { command(engine, token) } finally {
+                    while (!stopped) {
+                        val waker = Bindings.POP(engine) ?: break
+                        pending.remove(waker)?.let(ready::add)
+                    }
+                }
+                if (result != null) pending.remove(token)
+            }
+            ready.forEach { it.complete(Unit) }
         }
 
         suspend fun await(): T? {

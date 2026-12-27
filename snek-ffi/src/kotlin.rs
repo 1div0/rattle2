@@ -214,6 +214,7 @@ impl Kotlin<'_> {
         let (close_owner, close) = lookup(&format!("{engine}::close_reader"))?;
         let (bytes_owner, bytes) = lookup(&format!("{engine}::bytes"))?;
         let (hold_owner, hold) = lookup(&format!("{engine}::hold"))?;
+        let (end_owner, end) = lookup(&format!("{engine}::end"))?;
         let Type::Enum(step) = poll.ok else {
             return Err("poll needs a Step enum".into());
         };
@@ -224,7 +225,8 @@ impl Kotlin<'_> {
             || owner != close_owner
             || owner != bytes_owner
             || owner != hold_owner
-            || [poll, pop, close, bytes, hold]
+            || owner != end_owner
+            || [poll, pop, close, bytes, hold, end]
                 .iter()
                 .any(|it| it.err.is_some())
             || [poll, pop, close, hold]
@@ -239,6 +241,8 @@ impl Kotlin<'_> {
             || !hold.params[0].ty.is_plain()
             || hold.params[1..].iter().any(|p| p.ty != u64_ty)
             || hold.ok != Type::Bool
+            || end.params.len() != 0
+            || end.ok != Type::Unit
             || pop.ok != Type::Option(Box::new(u64_ty))
             || close.params.len() != 1
             || close.params[0].ty != reader.ty
@@ -265,6 +269,7 @@ impl Kotlin<'_> {
             .replace("BYTES", &method(bytes))
             .replace("GROUP", &self.ty(&hold.params[0].ty)?)
             .replace("HOLD", &method(hold))
+            .replace("END", &method(end))
             .replace("CLOSE", &method(close));
         Ok((engine, code))
     }
