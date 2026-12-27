@@ -876,6 +876,9 @@ impl Walk<'_, '_> {
                     }
                 }
             }
+            Binary::BitDeposit => self.m.terms.move_bits(a, b, true),
+            Binary::BitExtract => self.m.terms.move_bits(a, b, false),
+            Binary::CarrylessMul => self.m.terms.carryless(a, b)[0],
             Binary::Min | Binary::Max => self.m.terms.better(op == Binary::Min, is_signed, a, b),
             Binary::Shl(mode) | Binary::Shr(mode) => {
                 let amount = self.amount(right, width, b);
@@ -1171,7 +1174,35 @@ impl Walk<'_, '_> {
                 }
                 Value::Lanes(found)
             }
+            Vector::Sha256Rounds(input, sums) => {
+                let mut words = self.sha_words::<8>(state, input)?;
+                for sum in self.sha_words::<4>(state, sums)? {
+                    words = self.m.terms.sha_round(words, sum);
+                }
+                Value::Lanes(words.into())
+            }
+            Vector::Sha256Schedule(input) => {
+                let mut words = self.sha_words::<16>(state, input)?.to_vec();
+                for index in 0..4 {
+                    let start = self.m.terms.schedule_start(words[index], words[index + 1]);
+                    let partial = self.m.terms.add(start, words[index + 9]);
+                    words.push(self.m.terms.schedule_end(partial, words[index + 14]));
+                }
+                Value::Lanes(words.split_off(16))
+            }
         })
+    }
+
+    fn sha_words<const N: usize>(&mut self, state: &State, operand: &Operand) -> Step<[T; N]> {
+        let (value, ty) = self.value(state, operand)?;
+        if let Value::Lanes(words) = value
+            && let Some((_, lane, _)) = self.m.lanes(ty)
+            && self.m.types.get(lane) == &Type::Int(Int::U32)
+            && let Ok(words) = words.try_into()
+        {
+            return Ok(words);
+        }
+        Err(format!("SHA-256 expects {N} u32 lanes").into())
     }
 
     // ---- What MIR calls an intrinsic, where nothing else can see it
@@ -1265,6 +1296,11 @@ impl Walk<'_, '_> {
                     _ => return Err("an operator with a carry that has no rule".into()),
                 }
                 Some(self.pair(state, &types_, [low, overflows])?)
+            }
+            (Intrinsic::WideningCarrylessMul, [a, b]) => {
+                let (a, b) = (self.word(state, a)?, self.word(state, b)?);
+                let halves = self.m.terms.carryless(a, b);
+                Some(self.pair(state, &types_, halves)?)
             }
             (Intrinsic::WideningMul, [a, b, more @ ..]) if matches!(more.len(), 0 | 2) => {
                 let (a, ty) = self.one(state, a, None)?;

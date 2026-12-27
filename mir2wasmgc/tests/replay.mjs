@@ -2,7 +2,7 @@
 //
 //     run.mjs replay.mjs JSON
 //
-// JSON is a list of `{ module, crate, cases }`. `module` is the file of a module, and beside it `MODULE.json` says what its exports
+// JSON is `{ module, crate, cases }`. `module` is the file of a module, and beside it `MODULE.json` says what its exports
 // take. `crate` has `mir/calls.txt`, a line for each call, and `mir/cases.txt`, a line `NAME INPUT ANSWER` for each case of
 // the functions in `cases`. Every recorded call must have an export.
 
@@ -21,6 +21,7 @@ export class Values {
 		this.own = own;
 		this.types = types;
 		this.memories = memories;
+		// The Web subclass gets the public binding, which hides the raw heap.
 		this.next = own.heap?.value;
 	}
 
@@ -240,10 +241,9 @@ export class Values {
 	script(fn, bytes) {
 		const memory = this.memories[fn.parameters[0].lent];
 		// Nothing keeps one of these, so the next one can have the same place.
-		this.next = this.own.heap?.value;
+		this.next = this.own.heap.value;
 		const pointer = this.allocate(memory, bytes.length);
-		if (memory.linear === null) bytes.forEach((it, i) => this.store(memory, pointer, i, [it]));
-		else new Uint8Array(this.own.memory.buffer).set(bytes, pointer[0]);
+		new Uint8Array(this.own.memory.buffer).set(bytes, pointer[0]);
 		return this.own[fn.export](pointer[0], bytes.length);
 	}
 
@@ -322,13 +322,9 @@ export async function replay(values, functions, read, cases) {
 	return { ...seen, uncalled, wrong: wrong.length, first: wrong.slice(0, 5) };
 }
 
-export async function main([all], host) {
-	const one = async ({ module, crate, cases }) => {
-		const { instance } = await WebAssembly.instantiate(await host.bytes(module));
-		const description = JSON.parse(await host.text(`${module}.json`));
-		return replay(new Values(instance.exports, description), description.functions, (name) => host.text(`${crate}/mir/${name}`), cases);
-	};
-	const found = [];
-	for (const it of JSON.parse(all)) found.push(await one(it));
-	return found;
+export async function main([given], host) {
+	const { module, crate, cases } = JSON.parse(given);
+	const { instance } = await WebAssembly.instantiate(await host.bytes(module));
+	const description = JSON.parse(await host.text(`${module}.json`));
+	return replay(new Values(instance.exports, description), description.functions, (name) => host.text(`${crate}/mir/${name}`), cases);
 }

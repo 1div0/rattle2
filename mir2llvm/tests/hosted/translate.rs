@@ -23,6 +23,31 @@ fn library(mir: &str) -> Result<String, String> {
 }
 
 #[test]
+fn carryless_multiply_uses_llvm_feature_names() {
+    let mir =
+        parse("fn test::main() -> u8 { let _0: u8 _0 = carryless_mul u8 3:u8, 5:u8 return _0 }")
+            .unwrap();
+    for (target, features, llvm, intrinsic) in [
+        (Target::LinuxX64, "+pclmulqdq", "+pclmul", "x86.pclmulqdq"),
+        (Target::LinuxArm64, "+pmull", "+aes", "aarch64.neon.pmull64"),
+    ] {
+        let options = Options {
+            target,
+            features: features.into(),
+            ..Options::default()
+        };
+        let text = hosted::translate(&mir, "test::main", &options)
+            .unwrap()
+            .text;
+        assert!(text.contains(&format!("@llvm.{intrinsic}(")), "{text}");
+        assert!(
+            text.contains(&format!("\"target-features\"=\"{llvm}\"")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn only_linux_processes_can_drop_thread_locals() {
     let mir = format!(
         "{} thread_local os::thread_local::REGISTERED: usize {{ }}",

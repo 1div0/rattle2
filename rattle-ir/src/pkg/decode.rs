@@ -323,6 +323,10 @@ fn vector(it: &wire::Vector) -> Result<Vector> {
         wire::Vector::Swizzle(table, indices) => {
             Vector::Swizzle(operand(table)?, operand(indices)?)
         }
+        wire::Vector::Sha256Rounds(state, words) => {
+            Vector::Sha256Rounds(operand(state)?, operand(words)?)
+        }
+        wire::Vector::Sha256Schedule(words) => Vector::Sha256Schedule(operand(words)?),
         wire::Vector::Other(name) => return refused(format!("vector {name}")),
     })
 }

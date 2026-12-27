@@ -1,21 +1,19 @@
 //! What a host calls: a function for each export, whose slices of numbers are what a host can lend.
 //!
-//! In a hybrid module, one is an address and a length. A function that keeps such a slice with memory of its own, or that may
-//! give back either, wants it in the garbage collector's heap, so the shell copies it there and back. In a pure module, it is
-//! an array and a length.
+//! A host lends a slice as an address in linear memory and a length. If the function needs the slice on the GC heap,
+//! the shell copies it there and copies a mutable slice back.
 
 use crate::body::Value;
 use crate::emit::Emitter;
 use crate::ir::{Expr, Function, Statement, Val, reference};
 use crate::memory::{Code, Lead, Place};
-use crate::module::Export;
 use crate::shape::{At, Leaf, Shape, ShapeId, Unit};
-use rattle_ir::interface::Interface;
+use rattle_ir::interface::{Interface, MUT_SLICE, SLICE, STR};
 use rattle_ir::surface::Surface;
 use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use rattle_typed::vars::Var;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use wasm_encoder::{Instruction as I, ValType};
 
 /// A field of a value that a signature has.
@@ -209,13 +207,17 @@ impl Shared {
 
 /// The numbers that a parameter lends, if it is just a slice of some, and whether the function can change them.
 pub fn lent(emitter: &mut Emitter, ty: Id) -> Result<Option<(Id, bool)>> {
-    if let Type::Named(path, arguments) = emitter.types.get(ty)
-        && let ("core::slice::RefSlice" | "core::slice::MutSlice", Some(&element)) =
-            (path.as_str(), arguments.first())
-    {
-        let is_changed = path == "core::slice::MutSlice";
-        let is_number = Leaf::of(emitter.types.get(element)).is_some();
-        return Ok(is_number.then_some((element, is_changed)));
+    let Type::Named(path, arguments) = emitter.types.get(ty) else {
+        return Ok(None);
+    };
+    match (path.as_str(), arguments.as_slice()) {
+        (SLICE | MUT_SLICE, [element]) => {
+            let is_number = Leaf::of(emitter.types.get(*element)).is_some();
+            return Ok(is_number.then_some((*element, path == MUT_SLICE)));
+        }
+        // Only &str lends its inner slice. Other wrappers cross as handles.
+        (STR, []) => {}
+        _ => return Ok(None),
     }
     let form = emitter.form(ty)?;
     let [fields] = &form.fields[..] else {
@@ -303,13 +305,9 @@ impl Entry {
         // The parameters are the first locals.
         let mut own = Vec::new();
         for ((&ty, vars), kind) in self.parameters.iter().zip(&self.vars).zip(&kinds) {
-            let types = match (kind, emitter.is_hybrid) {
-                (None, _) => emitter.locals_of(ty, vars)?,
-                (_, true) => vec![ValType::I32; 2],
-                (_, false) => match emitter.lead(vars[0])? {
-                    Lead::Elements(array) => vec![reference(array), ValType::I32],
-                    _ => return Err("a slice isn't in an array".into()),
-                },
+            let types = match kind {
+                None => emitter.locals_of(ty, vars)?,
+                Some(_) => vec![ValType::I32; 2],
             };
             let locals: Vec<Expr> = types
                 .iter()
@@ -328,7 +326,7 @@ impl Entry {
             let lead = emitter.lead(vars[0])?;
             let stride = match lead {
                 Lead::Linear(leaf) => Some(crate::memory::size(leaf)),
-                Lead::Elements(_) if emitter.is_hybrid => {
+                Lead::Elements(_) => {
                     let element = element(emitter, vars[0])?;
                     match emitter.shapes.info(element).shape {
                         Shape::Leaf(leaf) => Some(crate::memory::size(leaf)),
@@ -337,13 +335,7 @@ impl Entry {
                 }
                 _ => None,
             };
-            let is_long = match emitter.is_hybrid {
-                true => Expr::op(I::I32LtS, [length.clone(), Expr::I32(0)]),
-                false => {
-                    let most = Expr::op(I::ArrayLen, [start.clone()]);
-                    Expr::op(I::I32GtU, [length.clone(), most])
-                }
-            };
+            let is_long = Expr::op(I::I32LtS, [length.clone(), Expr::I32(0)]);
             checks.push(Statement::If(is_long, vec![Statement::Unreachable], vec![]));
             if let Some(stride) = stride {
                 let most = (i32::MAX as u32 / stride) as i32;
@@ -354,10 +346,9 @@ impl Entry {
                     vec![],
                 ));
             }
-            let pointer = match (lead, emitter.is_hybrid) {
-                (Lead::Linear(_), _) => vec![start],
-                (Lead::Elements(_), false) => vec![start, Expr::I32(0)],
-                (Lead::Elements(array), true) => {
+            let pointer = match lead {
+                Lead::Linear(_) => vec![start],
+                Lead::Elements(array) => {
                     let new = Expr::op(I::ArrayNewDefault(array), [length.clone()]);
                     let block = code.hold(reference(array), new);
                     let here = Place::Elements {
@@ -476,60 +467,4 @@ pub fn value_of(emitter: &mut Emitter, ty: Id, vars: &[Var], given: Vec<Expr>) -
         parts.push(Val::code(given.by_ref().take(count).collect()));
     }
     Ok(Value::new(ty, vars.to_vec(), parts))
-}
-
-/// Functions for a host to make an array that it lends to a pure module, and to read one, for each type of numbers in those: such as
-/// `$new_u8`, `$set_u8` and `$get_u8`. JavaScript has no other way into one.
-pub fn arrays(emitter: &mut Emitter, entries: &[Entry]) -> Result<Vec<Export>> {
-    let mut all: BTreeMap<String, (Id, Var)> = BTreeMap::new();
-    for it in entries {
-        for (&ty, vars) in it.parameters.iter().zip(&it.vars) {
-            if let (Some((element, _)), [var]) = (lent(emitter, ty)?, &vars[..]) {
-                all.insert(emitter.types.name(element), (element, *var));
-            }
-        }
-    }
-    let mut exports = Vec::new();
-    for (name, (element, var)) in all {
-        let (Lead::Elements(array), Some(shape)) =
-            (emitter.lead(var)?, emitter.form(element)?.shape)
-        else {
-            continue;
-        };
-        let own = emitter.locals_of(element, &[])?;
-        let int = ValType::I32;
-        let place = |given: &[Expr]| Place::Elements {
-            array,
-            block: given[0].clone(),
-            index: given[1].clone(),
-        };
-        let new = emitter.support(
-            &format!("$new_{name}"),
-            &[int],
-            &[reference(array)],
-            |_, _, given| Ok(vec![Expr::op(I::ArrayNewDefault(array), given)]),
-        )?;
-        let set = emitter.support(
-            &format!("$set_{name}"),
-            &[&[reference(array), int], &own[..]].concat(),
-            &[],
-            |emitter, code, given| {
-                emitter.store(code, &place(&given), shape, &[], vec![given[2..].to_vec()])?;
-                Ok(vec![])
-            },
-        )?;
-        let get = emitter.support(
-            &format!("$get_{name}"),
-            &[reference(array), int],
-            &own,
-            |emitter, code, given| Ok(emitter.load(code, &place(&given), shape, &[])?.concat()),
-        )?;
-        for (what, function) in [("new", new), ("set", set), ("get", get)] {
-            exports.push(Export {
-                name: format!("${what}_{name}"),
-                function,
-            });
-        }
-    }
-    Ok(exports)
 }

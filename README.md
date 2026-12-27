@@ -326,7 +326,7 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 
 - **Types**: integers, floats, `bool`, pointers, structs, arrays, vectors, enums with their niches, closures and `dyn`.
 - **Values**: arithmetic, comparisons, casts, `load`, `store`, addresses, atomics, and [`Mutex`](rattle/boundary/src/main.rt) with or without a level.
-- **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. It refuses gathers, masked loads and stores, a lane at an index that varies, swizzles within blocks, and SHA-256.
+- **Vectors**: [`simd.rs`](mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Those that differ only in names [are written once](#size).
 - **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. NEON runs natively on ARM64 Linux and macOS. armv7 runs natively on the AArch32-capable `pi` runner, while other hosts compile-check `armv7-gnu` and the 32-bit refusal. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
 - **Futexes**: Rattle's locks sleep by Linux's own on x86-64, ARM64 and 32-bit ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
@@ -3969,15 +3969,15 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 
 | | How we know |
 |---|---|
-| The MIR does what its contracts say | **Proven** by Rattle |
+| The 64-bit MIR does what its contracts say | **Proven** by Rattle |
 | Each [package](mir2wasmgc/src/package.rs) gives the interpreter's recorded answers after `wasm-opt -O3` (Binaryen 133, pinned by `flake.lock`) | **Tested** in Node, Bun and headless Chromium, [separately and together](mir2wasmgc/tests/web.rs). `moq_wire`, `moq_auth`, `moq_route`, `moq_mux_core`, `slab`, `moq_track` and `qmux` have single calls and scripts. `moq_json` and `moq_msf` additionally pair caller fixtures and replay 96 and 140 application-case exports in the web harness |
 | The [binding](mir2wasmgc/web.mjs) checks borrows, moves, and UTF-8 | **Tested** in the same engines, including [refusals and cross-crate calls](mir2wasmgc/tests/web.mjs). Rattle's proof ends at MIR. The translator, glue, optimizer and engines are only tested |
-| Hybrid and pure modules with and without redundant destructors agree with the interpreter | **Tested** on the [recordings](mir2wasmgc/tests/crates.rs) of `varint`, `comb`, `collections`, `moq_auth`, `moq_wire` and `moq_mux_core`. Random [operator and memory tests](mir2wasmgc/tests/programs.rs) compare with `mir2rs` |
+| Optimized modules agree with the interpreter | **Tested** on the [recordings](mir2wasmgc/tests/crates.rs) of `varint`, `comb`, `collections`, `moq_auth`, `moq_wire` and `moq_mux_core`. The [destructor test](mir2wasmgc/tests/drops.rs) replays `owners` and `swapped` with and without drop elision. Random [operator and memory tests](mir2wasmgc/tests/programs.rs) compare with `mir2rs` |
 | It refuses what it can't translate | **Tested**, [each construct by its name](mir2wasmgc/tests/refuse.rs) |
 | `mirtext` and the engine | Trusted |
 
 - **`moq_mux_core` showed a mistake** that the other crates didn't: a struct whose one field is an enum without fields always got the first variant. It is fixed, and [a test](mir2wasmgc/tests/run/memory.mir) has it. Signed 128-bit arithmetic now covers all four time and edit exports.
-- **Two memories:** all that a program allocates is the garbage collector's, so there is no allocator to ship and nothing to free by hand. Only a slice of numbers that a host lends for a call is in a linear memory, where [`Lender`](mir2wasmgc/glue.mjs) copies it, or where a host has reserved room and wrote it in place. A `pure` module takes an array of the garbage collector's there, and has no linear memory.
+- **Every module uses two memories.** The garbage collector owns everything the program allocates, so there is no allocator to ship and nothing to free by hand. A host lends a slice of numbers for a call through linear memory. [`Lender`](mir2wasmgc/glue.mjs) copies it there, or the host reserves room and writes it in place.
 - **A slice is on one of the two.** A function that has one from the host and one of its own in the same place, as `moq_wire` does with `ietf`'s, gets a copy of the host's, and copies a `&mut` one back.
 - **Lengths:** Rattle proves an index less than a length of 64 bits, and WebAssembly's arrays count in 32. So a longer allocation than 2^31 - 1 fails, as Rattle lets one, and a longer slice from a host traps.
 - **A NaN loses the bits that say which it is,** once a program looks at them.
@@ -4010,7 +4010,7 @@ The [shared generator](snek-ffi/src/typescript.rs) writes the declarations and t
 | `slab` | 0.177 / 0.172 / 0.165 | 0.067 / 0.069 / 0.064 | No. There is no comparable public slab operation in `moq/js`; its web exports are covered by the web package tests. |
 | `moq_track` | 156.021 / 89.911 / 111.003 | 9.832 / 9.530 / 9.944 | No. Subscription and datagram scripts agree. Late-group delivery differs, and the other five scripts depend on Rust cache and routing rules. |
 | `qmux` | 2.371 / 2.818 / 2.005 | 0.622 / 0.851 / 0.588 | No. Varints agree. JS has no matching sans-I/O endpoint oracle. |
-| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The core uses document blocks. Passing a returned object iterator to `next_member` fails, so the adapter copies the remaining members. |
+| `moq_json` | 0.041 / 0.042 / 0.036 | 0.011 / 0.012 / 0.010 | No. The core takes document blocks. The adapter builds them from JS values and walks results with `next_member` and `next_element`. |
 | `moq_msf` | 0.094 / 0.105 / 0.083 | 0.044 / 0.043 / 0.041 | No. Init resolution and track selection have typed inputs. JS also parses catalog JSON, handles extensions and inspects codec initialization data. |
 
 The [paired harness](parity/js/compare.ts) runs the same bundle in Node, Bun and headless Chromium. `just ffi-js` uses the [auth](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/js), [network](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e/js) and [application](https://github.com/moq-dev/moq/tree/b4a2b70402c241f63eccb6137e95ab20c5137caa/js) pins. Rattle proves the MIR contracts only. These comparisons and measurements test the web backend, runtime, adapters and engines.
@@ -4021,7 +4021,7 @@ The [paired harness](parity/js/compare.ts) runs the same bundle in Node, Bun and
 - **JSON** compares frame choices, payload values and decoded results on the JS-number half of the generated scripts. It runs 500 snapshot scripts through the first oversized snapshot (139 reach one, after which JS resynchronizes differently), 461 window scripts and 39 stream scripts. The textual parser probes and wider Rust numbers remain in `just json-js`.
 - **MSF** compares 448 init reads and writes, 19 typed refusals and 73 track lists. It projects the init fields from the application catalogs and recorded init cases. The list comparison uses unambiguous names and common containers without codec-specific setup or fractional sizes. `just msf-js` reports full-catalog differences. The web harness separately checks 96 JSON and 140 MSF script hashes against the interpreter.
 
-The following x86-64 Linux run reports the median [minimum–maximum] of seven alternating samples in microseconds per operation or whole script. Only matching inputs are timed. Times include conversion through the binding, including copies, and JS task scheduling for track scripts. The Lite and IETF codec rows skip materializing message values in JS on the Wasm side. JSON includes block conversion and copying member bytes. MSF compares structured init operations with JS catalog decoding or encoding, including serialization.
+The following x86-64 Linux run reports the median [minimum–maximum] of seven alternating samples in microseconds per operation or whole script. Only matching inputs are timed. Times include conversion through the binding, including copies, and JS task scheduling for track scripts. The Lite and IETF codec rows skip materializing message values in JS on the Wasm side. This run predates the JSON iterator fix and includes block conversion and copying member bytes. MSF compares structured init operations with JS catalog decoding or encoding, including serialization.
 
 | Operation or script, µs | WasmGC package, Node / Bun / Chromium | `moq/js`, Node / Bun / Chromium |
 |---|---:|---:|
@@ -4056,7 +4056,7 @@ At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and a
 
 The benchmark restricts message dispatch to Setup, Announce, Subscribe, Group, Datagram, Tracks and Goaway. It exercises all seven kinds and checks that Probe traps. Production exports are unchanged. Even the restricted read/write Wasm exceeds 40 kB, so [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
 
-`just gc-bench` compares it with `mir2rs` and with the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables here are what led to the pick, on an ARM server that others share. [This commit](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) measured them, and [this one](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47) `moq_auth` and `moq_wire` again, while `mir2js` was still there to compare with. The gzipped bytes are with the JavaScript to load each, of the exports that all kinds have. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
+`just gc-bench` compares hybrid WasmGC with `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
 
 | | `mir2js` | `mir2rs`, `-Oz` / `-O3` | V0 | V1 | V0, `-Oz` / `-O3` | V1, `-Oz` / `-O3` | pure V1, `-O3` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -4085,7 +4085,7 @@ Bytes from a `Uint8Array` into a module, in ns:
 | Pure, through a linear memory | 70 / 58 / 58 | 192 / 208 / 164 | 2,434 / 2,579 / 2,106 | 41,645 / 45,832 / 35,122 |
 | Pure, a call for each byte | 226 / 811 / 84 | 4,759 / 15,994 / 1,892 | 89,891 / 285,912 / 35,122 | 1.5 / 5.3 / 0.6 ms |
 
-- **The linear memory earns its place.** JavaScript has no way to copy a whole array into the garbage collector's, so pure modules pay up to 65 times as much for the copy.
+- **The linear memory earns its place.** JavaScript has no way to copy a whole array into the garbage collector's, so pure modules paid up to 65 times as much for the copy.
 - **JavaScriptCore doesn't fall behind V8** where the garbage collector is used. An `array.copy` of 64 kB takes 0.71 µs there and 1.3 in V8, a read behind a `ref.cast` 1.5 and 1.3 times one without, and maps the same in both.
 - **What was planned and isn't built, so these numbers aren't of it:**
   - An enum was to be a WebAssembly struct with a subtype for each variant, and `Option<Box<T>>` a reference that may be null. Here each is a tag and slots that the variants share, in locals wherever MIR has the value in one, and in the slots of whatever struct holds it. That allocates nothing for an enum, but a large one, such as `moq_wire`'s messages, is many slots to copy. We didn't measure the other way.
@@ -4242,7 +4242,9 @@ In the dev shell, `nix develop .#tv --command cargo run -p mir2llvm-tv -- --repo
 
 **What stays trusted:** [`mirtext`](rattle/mirtext), how `rattle-ir` reads its packages and resolves generics and tables, our reading of Rattle's rules for [layouts](mir2llvm-tv/src/layout.rs) and [MIR](mir2llvm-tv/src/source.rs) and of LLVM's [for its instructions](mir2llvm-tv/src/target.rs), Z3 and Bitwuzla, and the checker itself. It assumes that an `alloca` is apart from all memory that MIR has, that a float's operator gives the same bits on both sides, also for a NaN, and that the runtime allocates, waits and writes as `mir2llvm` declares it. LLVM's own verifier checks types.
 
-**What is still only tested** is everything after that text: `opt`, `llc`, the [runtime](mir2llvm/src/runtime.c), [what C calls](#a-library-that-c-calls) by [`crossing.rs`](mir2llvm/src/crossing.rs), other targets than x86-64 Linux, and the options `--debug`, `--checked` and `--asan`.
+The validation above covers x86-64 Linux. A [separate test](mir2llvm-tv/tests/bits.rs) checks the SHA-256, carryless product, bit deposit, bit extract and funnel shift functions of [`bits.mir`](mir2llvm/tests/bits.mir) on x86-64 Linux and ARM64 Linux. It checks scalar x86-64 IR and IR with explicit target features for each architecture.
+
+**What is still only tested** includes all other targets, the options `--debug`, `--checked` and `--asan`, and everything after that text, including `opt`, `llc`, the [runtime](mir2llvm/src/runtime.c) and [what C calls](#a-library-that-c-calls) by [`crossing.rs`](mir2llvm/src/crossing.rs).
 
 ### How fast it builds
 
@@ -4863,7 +4865,7 @@ Nanoseconds a call, which for the filterbanks is a frame of a channel:
 
 #### On the web
 
-[`just aac-web`](parity/aac/web.py) weighs and times what each backend makes. Bytes are after gzip, and nanoseconds in Node, [as the spike measured them](https://github.com/kixel-ai/rattle2/commit/bbcd7c6a12b7c1066acd64890be48066fbf4cc34) while [`mir2js`](#straight-to-typescript) was still there:
+[`just aac-web`](parity/aac/web.py) compares scalar and `simd128` WebAssembly from `mir2rs` in Node and Bun. The [2026-12-25 spike](https://github.com/kixel-ai/rattle2/commit/bbcd7c6a12b7c1066acd64890be48066fbf4cc34) also measured [`mir2js`](#straight-to-typescript) and pure WasmGC. The table preserves its gzipped bytes and nanoseconds per call in Node.
 
 | | [`mir2rs`](mir2rs), `simd128` | Scalar | `mir2js` | [`mir2wasmgc`](mir2wasmgc) |
 |---|---|---|---|---|
@@ -4880,7 +4882,7 @@ Both crates are 75,942 bytes of WebAssembly before gzip, or 69,853 at `-Oz`. `@m
 
 - **`mir2js` took 540 to 640 times as long as `simd128` for a filterbank**, and 240 to 260 times as long as scalar WebAssembly. A vector was a JavaScript array of lanes, and each operation made another. The three filterbanks of a stereo HE-AAC stream would take about 35% of a core in Node, by these numbers. It was no way to ship them, and for the parsers it took 30 times as long.
 - **`mir2js` had no translation for a shuffle or `swizzle`.** We write an array of the lanes instead, of which LLVM makes the same shuffles: the instructions on x86-64 stayed within 1.5%.
-- **`mir2wasmgc` refuses a vector of an array of `f32`.** WebAssembly has no load of a vector from an array of the garbage collector's, so it could only go lane by lane. With linear memory, it also refuses a store of `[i16; 4]` into a slice that the host lends, so the parsers have to be `pure`, and the host copies the bytes.
+- **`mir2wasmgc` refused a vector of an array of `f32`.** WebAssembly has no load of a vector from an array of the garbage collector's, so it could only go lane by lane. The hybrid module also refused a store of `[i16; 4]` into a host slice. The spike ran the parsers in the retired pure mode, copying the bytes into GC arrays.
 - **`mir2rs` refused no operation on `f32` or `Simd`, and no table of `f32`.** It refuses to export a function that takes `&[f32; 1024]`. So ours take slices, and compare their lengths once a call. It also refused a type that a private module has and another one exports.
 - **A caller owns all memory**: the overlap, the output, planar or interleaved, and one scratch that all channels share. `swole` counts no allocation in a call. That was as easy as in Rust: `&mut` of several slices and a struct needs nothing in the proof but that lengths stay.
 
