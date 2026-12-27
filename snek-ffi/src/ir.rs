@@ -193,6 +193,12 @@ impl Api {
             ));
         }
         match &function.access {
+            Access::Clone if matches!(&function.ok, Type::Object(i) if self.objects[*i].lifetimes > 0) => {
+                all.push(
+                    "Copies all of it but what it borrows, which the clone keeps borrowed too."
+                        .into(),
+                )
+            }
             Access::Clone => all
                 .push("Copies all of it, with an allocation for each part that has memory.".into()),
             Access::Zeroed | Access::New => all.push("Allocates the room.".into()),
@@ -228,7 +234,7 @@ impl Api {
                 _ => "self".into(),
             };
             all.push(format!(
-                "What it returns keeps `{name}` borrowed, and alive, until it is freed."
+                "What it returns keeps `{name}` borrowed until it is freed, so nothing changes or moves `{name}` before."
             ));
         }
         if function.receiver == Some(Receiver::Mut)

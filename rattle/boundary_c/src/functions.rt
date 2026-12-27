@@ -12,6 +12,7 @@ use ffi_runtime::gate::unseen;
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
+use ffi_runtime::retained;
 
 pub unsafe fn boundary_asked(c_first: boundary_tuple_u16_bool, c_second: boundary_tuple_u16_bool, c_ask: Option<&'static boundary_asked_ask>, c_ask_data: Option<&'static boundary_asked_ask_data>) -> boundary_tuple_bool_bool
     requires { ⊤ }
@@ -675,6 +676,59 @@ pub unsafe fn boundary_put(c_bag: Option<&boundary_Bag>, c_thing: boundary_Bytes
     let given = boundary::parcels::put(a0.get_mut(), a1.get());
     call::put_back(a0);
     a1.end();
+    given
+}
+
+pub unsafe fn boundary_slip(c_bytes: Option<&boundary_Bytes>, c_status: Option<&mut i32>) -> Option<boundary_Slip>
+    requires { ⊤ }
+{
+    let a0 = match c_bytes { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    let mut rest = None;
+    let some = &mut rest;
+    let (a0, lent) = a0.lend(move |it| {
+        let (rest, items) = split_boundary_Slip(boundary::parcels::slip(it.as_slice()));
+        *some = Some(rest);
+        items
+    });
+    let made = retained::parts(lent, rest);
+    a0.end();
+    let made = match made {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    Some(boundary_Slip { handle: call::handle(retained::Kept::new(made)) })
+}
+
+pub unsafe fn boundary_slip_number(c_slip: Option<&boundary_Slip>, c_status: Option<&mut i32>) -> u64
+    requires { ⊤ }
+{
+    let ha0 = match c_slip { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return 0;
+        }
+        Ok(it) => it,
+    } };
+    let a0 = match ha0.get().take() {
+        Err(why) => {
+            ha0.end();
+            refused(c_status, why);
+            return 0;
+        }
+        Ok(it) => it,
+    };
+    let ka0 = join_boundary_Slip(a0.rest(), a0.items());
+    let given = boundary::parcels::slip_number(ka0);
+    a0.finish(); ha0.end();
     given
 }
 

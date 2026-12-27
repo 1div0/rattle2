@@ -422,9 +422,6 @@ pub struct Ffi {
     /// The exports that `snek-ffi` has no binding for, in any language. Its tests say why.
     #[serde(default)]
     pub refused: Vec<String>,
-    /// Those that C, C++ and Go don't get either, as Rattle has no way to write their C function.
-    #[serde(default)]
-    pub refused_by_c: Vec<String>,
     /// Those that Python doesn't get either, as it has no value for one of their arguments.
     #[serde(default)]
     pub refused_by_python: Vec<String>,

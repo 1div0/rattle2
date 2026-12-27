@@ -79,6 +79,8 @@ type handle_ struct {
 	// at is where a call made it. Go moves nothing on its heap, and this doesn't keep it there.
 	at   uintptr
 	free func(uintptr)
+	// keeps is the handle that lent what the value borrows, if it does. So the garbage collector ends that one after this.
+	keeps *handle_
 }
 
 // start_ has h own `raw`. If nobody else ends it, the garbage collector does, once nothing has h.
@@ -131,6 +133,14 @@ func (h *handle_) end_() {
 			return
 		}
 	}
+}
+
+// keeps_ is what lent all that the value of h borrows and lends.
+func (h *handle_) keeps_() *handle_ {
+	if h == nil {
+		return nil
+	}
+	return h.keeps
 }
 
 func (h *handle_) raw_() uintptr {

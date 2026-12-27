@@ -410,6 +410,146 @@ func TestGarbage(t *testing.T) {
 	settle(t)
 }
 
+// What borrows keeps its lender as it was, and from the collector.
+func TestKeeps(t *testing.T) {
+	journal := journal_of(7, 8)
+	reader := must(journal.Reader())
+	fails(t, journal.Push(9), boundary.ErrBorrowed)
+	fails(t, ok(journal.Finish()), boundary.ErrBorrowed)
+	same(t, "the first", must(reader.Next()), boundary.Option[uint8]{Some: true, Value: 7})
+	// What it lends is the journal's, and lasts without it.
+	rest := must(reader.AsRef().Rest())
+	reader.Free()
+	fails(t, ok(reader.Next()), boundary.ErrFreed)
+	fails(t, ok(reader.AsRef().Rest()), boundary.ErrFreed)
+	same(t, "the rest", string(must(rest.Copy())), "\x08")
+	fails(t, journal.Push(9), nil)
+	fails(t, ok(rest.Copy()), boundary.ErrOutlived)
+	reader = must(journal.Reader())
+	rest = must(reader.AsRef().Rest())
+	journal.Free()
+	fails(t, ok(reader.Next()), boundary.ErrOutlived)
+	fails(t, ok(reader.AsRef().Rest()), boundary.ErrOutlived)
+	fails(t, ok(rest.Copy()), boundary.ErrFreed)
+	reader.Free()
+
+	bytes := bytes_of("\x04ab")
+	slip := must(boundary.Slip_(bytes))
+	other := must(slip.AsRef().Clone())
+	must(boundary.SlipNumber(slip))
+	fails(t, ok(boundary.SlipNumber(slip)), boundary.ErrFreed)
+	fails(t, ok(bytes.AsMut()), boundary.ErrBorrowed)
+	same(t, "to whom", string(must(must(other.AsRef().GetWrittenTo()).Value.Copy())), "ab")
+	other.Free()
+	fails(t, ok(bytes.AsMut()), nil)
+	bytes.Free()
+	blank := boundary.Slip_NewBlank()
+	check(!must(blank.AsRef().GetWrittenTo()).Some, "a blank one is to nobody")
+	blank.Free()
+}
+
+// The collector ends what lent something only after all that keeps it, and then does.
+func TestKeptIsNoGarbage(t *testing.T) {
+	reader := must(journal_of('a', 'b').Reader())
+	slip := must(must(boundary.Slip_(bytes_of("\x04ab"))).AsRef().Clone())
+	settle(t)
+	rest := must(reader.AsRef().Rest())
+	same(t, "the first", must(reader.Next()).Value, 'a')
+	reader = nil
+	settle(t)
+	same(t, "the rest", string(must(rest.Copy())), "ab")
+	same(t, "to whom", string(must(must(slip.AsRef().GetWrittenTo()).Value.Copy())), "ab")
+	if heap.Used() == 0 {
+		t.Skip("only AddressSanitizer says what is allocated")
+	}
+	round := func() {
+		for range 100 {
+			text := strings.Repeat("x", 1000)
+			must(must(boundary.Slip_(bytes_of(text))).AsRef().Clone())
+		}
+	}
+	before := heap.Used()
+	round()
+	made := heap.Used() - before
+	check(made > 100*1000, "nothing is freed too early")
+	// The library keeps the nodes of the handles for later ones. If a round left more than those, ten would leave too much.
+	for range 10 {
+		collect(t, func() bool { return heap.Used()-before < made/3 })
+		round()
+	}
+	collect(t, func() bool { return heap.Used()-before < made/3 })
+}
+
+// Goroutines use what borrows while others free it and what lent it.
+func TestKeptRaces(t *testing.T) {
+	for n := range 200 {
+		journal, bytes := boundary.NewJournal(), bytes_of("\x04ab")
+		for one := range 40 {
+			fails(t, journal.Push(byte(one+1)), nil)
+		}
+		reader, slip := must(journal.Reader()), must(boundary.Slip_(bytes))
+		is_refused := func(err error) bool {
+			switch err {
+			case nil:
+				return false
+			case boundary.ErrFreed, boundary.ErrOutlived, boundary.ErrExclusive, boundary.ErrBorrowed:
+			default:
+				t.Error(err)
+			}
+			return true
+		}
+		var all sync.WaitGroup
+		for range 2 {
+			all.Go(func() {
+				last := byte(0)
+				for {
+					next, err := reader.Next()
+					if err == boundary.ErrExclusive || err == boundary.ErrBorrowed {
+						runtime.Gosched()
+						continue
+					}
+					if is_refused(err) || !next.Some {
+						return
+					}
+					if next.Value <= last {
+						t.Errorf("%d after %d", next.Value, last)
+					}
+					last = next.Value
+				}
+			})
+			all.Go(func() {
+				for range 20 {
+					if rest, err := reader.AsRef().Rest(); !is_refused(err) {
+						is_refused(rest.Read(func(it []byte) {
+							if len(it) != 0 && it[len(it)-1] != 40 {
+								t.Errorf("the last is %d", it[len(it)-1])
+							}
+						}))
+					}
+					own, err := slip.AsRef().Clone()
+					if is_refused(err) {
+						continue
+					}
+					if to, err := own.AsRef().GetWrittenTo(); !is_refused(err) {
+						check(to.Some && to.Value.Len() == 2, "to whom")
+					}
+					own.Free()
+				}
+			})
+		}
+		all.Go(func() {
+			if n%2 == 0 {
+				reader.Free()
+			}
+			journal.Free()
+			bytes.Free()
+			slip.Free()
+		})
+		all.Wait()
+		reader.Free()
+	}
+}
+
 // What Go still has a borrow of stays, also in a call that is the last to use it.
 func TestNoEarlyFree(t *testing.T) {
 	cache, id := filled("abc")
