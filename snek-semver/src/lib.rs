@@ -121,13 +121,14 @@ impl ExportFilter {
     }
 }
 
-const UNCHECKED: [&str; 6] = [
+const UNCHECKED: [&str; 7] = [
     "public constants",
     "traits",
     "type aliases",
     "re-exports",
     "non-From/TryFrom trait impls",
     "AnTT contract expression bodies",
+    "bounds of generic From/TryFrom impls",
 ];
 
 /// Compare two snapshots without an export filter.
@@ -1011,7 +1012,7 @@ mod tests {
         let r = diff(&p, &p);
         assert_eq!(r.level, Level::None);
         assert!(r.breaks.is_empty());
-        assert_eq!(r.unchecked.len(), 6);
+        assert_eq!(r.unchecked.len(), 7);
     }
     #[test]
     fn function_rules() {
