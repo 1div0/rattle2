@@ -81,7 +81,12 @@ impl Body<'_, '_> {
                 Intrinsic::OverflowingAdd | Intrinsic::OverflowingSub | Intrinsic::OverflowingMul,
                 [a, b, carry @ ..],
                 [it, other, ..],
-            ) if carry.len() < 2 && it == other && is_integer(it) => {
+            ) if carry.len() < 2
+                && it == other
+                && is_integer(it)
+                // A carry is one `bool`, and not one for each lane.
+                && (carry.is_empty() || it.lanes.is_none()) =>
+            {
                 let name = match intrinsic {
                     Intrinsic::OverflowingAdd => "add",
                     Intrinsic::OverflowingSub => "sub",
@@ -136,7 +141,11 @@ impl Body<'_, '_> {
                 Intrinsic::FunnelShl | Intrinsic::FunnelShr,
                 [high, low, amount],
                 [it, other, own],
-            ) if it == other && is_integer(it) && is_integer(own) => {
+            ) if it == other
+                && is_integer(it)
+                && is_integer(own)
+                && it.lanes == own.lanes =>
+            {
                 let is_left = *intrinsic == Intrinsic::FunnelShl;
                 let value = self.code.funnel(is_left, *it, [high, low], (amount, *own));
                 (value, found[0])

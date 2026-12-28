@@ -772,11 +772,13 @@ impl Emitter<'_, '_> {
         Ok(format!(
             "{docs}/// `{path}`. It has no invariant, so any value will do.\n{attributes}{declaration}\n\n{check}\
              /// # Safety\n/// Only MIR may have the result, which owns what this did.\n#[inline]\n\
-             {inside}unsafe fn {name}__into_mir{generics}(it: {name}{generics}) -> mir::{ty} {{\n    match it {{\n{into}    }}\n}}\n\n\
+             {inside}unsafe fn {into_mir}{generics}(it: {name}{generics}) -> mir::{ty} {{\n    match it {{\n{into}    }}\n}}\n\n\
              /// # Safety\n/// The value has to be MIR's, which may not use it again.\n#[inline]\n\
-             {inside}unsafe fn {name}__from_mir{generics}(it: mir::{ty}) -> {name}{generics} {{\n    match {variant} {{\n{from}        \
+             {inside}unsafe fn {from_mir}{generics}(it: mir::{ty}) -> {name}{generics} {{\n    match {variant} {{\n{from}        \
              _ => rt::unreachable(),\n    }}\n}}\n\n",
-            inside = self.modules.inside()
+            inside = self.modules.inside(),
+            into_mir = self.converter(name, "into_mir"),
+            from_mir = self.converter(name, "from_mir"),
         ))
     }
 
@@ -811,8 +813,9 @@ impl Emitter<'_, '_> {
         }
         Ok(format!(
             "/// # Safety\n/// Only MIR may have the result, to read while the reference is there. It may not drop it.\n#[inline]\n\
-             {}unsafe fn {name}__ref_into_mir{generics}(it: &{name}{generics}) -> mir::{} {{\n    match it {{\n{arms}    }}\n}}\n\n",
+             {}unsafe fn {}{generics}(it: &{name}{generics}) -> mir::{} {{\n    match it {{\n{arms}    }}\n}}\n\n",
             self.modules.inside(),
+            self.converter(name, "ref_into_mir"),
             self.ty(id)?,
             generics = lifetimes(&shape.lifetimes),
         ))

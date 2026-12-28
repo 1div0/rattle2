@@ -3,6 +3,7 @@
 //! All of it becomes one module, in which only the names on a list stay public. So a shared library exports those alone, and nothing
 //! else of a static one can clash with a program's own. LLVM then drops what nothing uses.
 
+use crate::libcall::{self, Reach};
 use crate::python::Entry;
 use crate::system::{Part, import_library, linker, stand_ins};
 use crate::tools::{self, run_within, save};
@@ -117,14 +118,7 @@ impl Library<'_> {
         let mut modules = self.modules.clone();
         let exports = self.exports.clone();
         if modules.iter().any(|it| it.needs_wide) {
-            let mut wide = crate::target::wide(options)?;
-            // Keep helper ABI wrappers local to this library. Platform tests call target::wide
-            // directly when C itself needs the symbols.
-            wide.text = wide
-                .text
-                .replace("define linkonce_odr hidden ", "define internal ")
-                .replace("define hidden ", "define internal ");
-            modules.push(wide);
+            modules.push(libcall::module(options, Reach::Module)?);
         }
         let mut parts = Vec::new();
         for (index, own) in modules.iter().enumerate() {

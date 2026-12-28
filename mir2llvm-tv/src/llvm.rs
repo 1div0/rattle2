@@ -316,6 +316,8 @@ pub struct Global {
 #[derive(Debug, Default)]
 pub struct Module {
     pub is_arm: bool,
+    /// Whether `pdep` and `pext` move 64 bits at once.
+    pub has_bmi2: bool,
     pub functions: Vec<Function>,
     pub names: HashMap<String, usize>,
     pub globals: HashMap<String, Global>,
@@ -1107,9 +1109,14 @@ pub fn parse(text: &str) -> Result<Module> {
             for name in ["target-cpu", "target-features"] {
                 let prefix = format!(" \"{name}\"=\"");
                 if let Some(rest) = attributes.strip_prefix(&prefix) {
-                    let Some((_, rest)) = rest.split_once('"') else {
+                    let Some((value, rest)) = rest.split_once('"') else {
                         return Err(place("no rule for the attributes".into()));
                     };
+                    if name == "target-features" {
+                        // The last one counts.
+                        let last = value.split(',').rfind(|it| it.ends_with("bmi2"));
+                        module.has_bmi2 = last == Some("+bmi2");
+                    }
                     attributes = rest;
                 }
             }

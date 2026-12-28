@@ -9,17 +9,7 @@ use mir2llvm_tv::{
 fn bit_operations() {
     let mir = include_str!("../../mir2llvm/tests/bits.mir");
     let program = rattle_ir::parse::parse(mir).expect("MIR");
-    let exports = [
-        "rounds",
-        "schedule",
-        "deposit",
-        "extract_bits",
-        "product",
-        "wide",
-        "left",
-        "right",
-    ]
-    .map(String::from);
+    let exports: Vec<String> = program.functions.keys().cloned().collect();
     let request = Request {
         exports: &exports,
         ..Request::default()

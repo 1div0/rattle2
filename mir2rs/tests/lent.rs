@@ -90,13 +90,49 @@ fn main() {
 
 #[test]
 fn each_shape_is_read_where_it_is() {
+    runs("[\"c::f\"]", INTERFACE, MIR, MAIN);
+}
+
+/// What converts a type gets another name than an export, and than a type that isn't exported.
+#[test]
+fn a_converter_has_a_name_of_its_own() {
+    let (mut exports, mut interface, mut mir) =
+        (vec!["c::f".to_string()], String::new(), String::new());
+    let mut main = MAIN
+        .trim_end()
+        .strip_suffix('}')
+        .expect("its end")
+        .to_string();
+    let names = [
+        "T__into_mir",
+        "T__from_mir",
+        "T__ref_into_mir",
+        "T__ref_into_mir_",
+        "Inner__ref_into_mir",
+    ];
+    for (index, name) in names.into_iter().enumerate() {
+        exports.push(format!("c::{name}"));
+        interface += &format!("public_fn c::{name} {{\nresult \"u32\"\n}}\n");
+        mir += &format!("fn c::{name}() -> u32 {{ return {index}:u32 }}\n");
+        main += &format!("    assert_eq!({name}(), {index});\n");
+    }
+    runs(
+        &format!("{exports:?}"),
+        &(interface + INTERFACE),
+        &(mir + MIR),
+        &(main + "}\n"),
+    );
+}
+
+/// Builds a program of these exports, and runs it.
+fn runs(exports: &str, interface: &str, mir: &str, main: &str) {
     let folder = tempfile::tempdir().expect("a folder");
-    let manifest = "[rs]\nexports = [\"c::f\"]\n";
+    let manifest = format!("[rs]\nexports = {exports}\n");
     std::fs::write(folder.path().join("snek.toml"), manifest).expect("a file");
-    let package = rattle_fixtures::package("c", INTERFACE, MIR).expect("a package");
+    let package = rattle_fixtures::package("c", interface, mir).expect("a package");
     let files = mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None);
     for (name, text) in files.expect("a translation") {
-        let main = if name == "lib.rs" { MAIN } else { "" };
+        let main = if name == "lib.rs" { main } else { "" };
         if name == "api.rs" {
             assert!(
                 !text.contains("opaque") && !text.contains("core::ptr::read"),
