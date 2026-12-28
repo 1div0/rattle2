@@ -4,7 +4,7 @@
 
 Fix all verified P0/P1 soundness, compiler-panic, and web-binding refusal bugs in [`mir2wasmgc`](/mir2wasmgc) from [`#443`](https://github.com/kixel-ai/rattle2/pull/443), [`#485`](https://github.com/kixel-ai/rattle2/pull/485), [`#496`](https://github.com/kixel-ai/rattle2/pull/496), [`#499`](https://github.com/kixel-ai/rattle2/pull/499), and [`#508`](https://github.com/kixel-ai/rattle2/pull/508) so `mir2wasmgc` upholds `AGENTS.md`'s refusal rule ("never emit code that might be wrong") across every MIR construct and web export shape.
 
-Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (owned by [`/quest/m13/node-abi-and-js-floats.md`](/quest/m13/node-abi-and-js-floats.md)) or subtype-struct enums ([`/quest/m14/wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)).
+Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (done in [`#582`](https://github.com/kixel-ai/rattle2/pull/582)) or subtype-struct enums ([`/quest/m14/wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)).
 
 ## Plan
 
@@ -43,7 +43,3 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 ## Required
 
 - [Switch snek js from mir2wasmgc to mir2llvm's wasm32 target](/quest/m14/snek-js-on-mir2llvm.md) - retires this quest alongside `mir2wasmgc`
-
-## Related
-
-- [Fix mir2llvm Node-API cross-target ABI, unified JS MaybeNan/f32 validation, and Go/Swift kept-borrow FFI bugs](/quest/m13/node-abi-and-js-floats.md) - unifies `shared.mjs` float validation with `web.mjs`
