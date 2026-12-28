@@ -51,10 +51,12 @@ def export_compiler(export, compiler=Path("/stdlib/rattle")):
     export.mkdir(parents=True, exist_ok=True)
     source = Path(tempfile.mkdtemp(prefix="compiler-source-"))
     try:
-        subprocess.run(["cp", "-a", str(checkout), str(source / "rattle")], check=True)
+        subprocess.run(["cp", "-r", str(checkout), str(source / "rattle")], check=True)
+        # The cached source is read-only, and so is a copy of it.
+        subprocess.run(["chmod", "-R", "u+w", str(source / "rattle")], check=True)
         shutil.rmtree(source / "rattle/build", ignore_errors=True)
         for sibling in ("antt", "x86-model"):
-            subprocess.run(["cp", "-a", f"/rattle/{sibling}", str(source / sibling)], check=True)
+            (source / sibling).symlink_to(f"/rattle/{sibling}")
         generated = source / "rattle/build/compiler"
         (generated / "backend/abi/tables/listings/src").mkdir(parents=True)
         (generated / "proving/logic-hashes/src").mkdir(parents=True)

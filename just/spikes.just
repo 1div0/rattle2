@@ -14,6 +14,16 @@ stdlib:
     mkdir -p .tmp
     quest gate rattle/stdlib.sh .tmp/stdlib.tar.zst
 
+# On x86-64 Linux, write the MIR of the pinned compiler and our tools to `folder`, for `just stdlib-arm64` to compile from the same commit on an ARM64 host. Takes about 2 minutes.
+[group('spikes')]
+packages folder=".tmp/packages": toolchain
+    quest gate rattle/packages.sh {{ folder }}
+
+# On ARM64 Linux, compile what `just packages` wrote to .tmp/rattle-arm64, and build the bundle that `just toolchain` downloads there as .tmp/stdlib.tar.zst.
+[group('spikes')]
+stdlib-arm64 folder=".tmp/packages": toolchain
+    nix develop .#bootstrap --command quest gate --timeout 2h bash -euc 'rattle/bootstrap-arm64.sh "$1" .tmp/rattle-arm64; sum=$(sha256sum <.tmp/rattle-arm64); SNEK_BOOTSTRAP=$1 rattle/stdlib.sh .tmp/stdlib.tar.zst .tmp/rattle-arm64 "${sum%% *}"' - {{ folder }}
+
 # Prove rattle/wait with the pinned Rattle, and run its tests and its two-thread program.
 [group('spikes')]
 wait: toolchain

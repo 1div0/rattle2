@@ -46,7 +46,7 @@
         { pkgs, system, ... }:
         let
           inherit (pkgs) lib;
-          # Rattle and its sandbox run only on Linux, and `just ci` uses them only on x86-64.
+          # Rattle and its sandbox run only on Linux.
           inherit (pkgs.stdenv.hostPlatform) isLinux;
         in
         {

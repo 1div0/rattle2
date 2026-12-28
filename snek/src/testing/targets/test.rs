@@ -21,8 +21,7 @@ fn manifest() -> Manifest {
 fn manifest_without(left_out: &str) -> Manifest {
     let root: Root = toml::from_str(&format!(
         "targets = [\"host\", \"asan\", \"wasm32\", \"armv7\"]\nrepository = \"a/b\"\n[rattle]\ncommit = \"{COMMIT}\"\n\
-         compiler = \"{0}\"\n[rattle.stdlib]\nrelease = \"r\"\nsha256 = \"{0}\"\n[upstream]\n",
-        "0".repeat(64)
+         hosts = {{}}\n[upstream]\n"
     ))
     .unwrap();
     let entry = |text: &str| -> Entry { toml::from_str(text).unwrap() };

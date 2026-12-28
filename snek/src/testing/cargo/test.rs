@@ -14,10 +14,8 @@ fn workspace() -> Workspace {
       ],
       "resolve": {"nodes": []}
     }"#;
-    let zeros = "0".repeat(64);
     let root = toml::from_str(&format!(
-        "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\ncompiler = \"{zeros}\"\n\
-         [rattle.stdlib]\nrelease = \"r\"\nsha256 = \"{zeros}\"\n[upstream]\n",
+        "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream]\n",
         "0".repeat(40)
     ));
     let manifest = crate::manifest::Manifest::new(root.unwrap(), Vec::new()).unwrap();

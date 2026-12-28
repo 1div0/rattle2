@@ -3,7 +3,7 @@
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| `snek` alone proves a crate in [another repository](#in-another-repository), where none of our scripts are, and an edit of a script that is bundled in it reaches the keys of the proof | **Tested** on x86-64 Linux. The crate there is **proven** by Rattle, about its MIR |
+| `snek` alone proves a crate in [another repository](#in-another-repository), where none of our scripts are, and an edit of a script that is bundled in it reaches the keys of the proof | **Tested** on x86-64 and ARM64 Linux. The crate there is **proven** by Rattle, about its MIR |
 | [A package for crates.io](#a-proven-crate-on-cratesio) that `snek rs materialize` fills answers as Rattle's interpreter does, and builds without `snek` | **Tested**, [in detail](#a-proven-crate-on-cratesio). No proof covers the Rust in it |
 <!-- /proven -->
 
@@ -86,9 +86,27 @@ What is left are the sources that a run reads, and its notes for `just status`. 
 
 These are single runs. The MIR had the same bytes each time.
 
-`just toolchain` also [builds the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) on x86-64 Linux.
+`just toolchain` also [builds the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) on x86-64 Linux. On ARM64 Linux the Rust decides.
 
-**What you trust.** Besides what Rattle trusts, a verdict from `just prove` trusts our scripts, in place of Bazel, and the machine that proved the standard library. That is [pinned by its hash](../snek.toml), and `just stdlib` builds it again from source: Ubuntu and NixOS gave the same bytes. AnTT has accepted false statements from a stale cache, so every step of a proof starts without one. Only a trial keeps it, where no proof looks. You also trust whoever can write to your `~/.cache/snek`: a hash finds damage, not a lie. The native runner uses [the ledger in Rattle](../rattle/snek_ledger/README.md#the-ledger-in-rattle), [a check of its plans](../rattle/snek_plan/README.md#the-plan-in-rattle), [what it says of a crate](../rattle/snek_standing/README.md#the-standing-in-rattle) and [its schedule](../rattle/snek_schedule/README.md#the-schedule-in-rattle). The [Rust bootstrap](../snek/src/lib.rs) is **tested**. Its [tests](../snek/src/session/test.rs) let steps finish in any order, fail or lose their entry, and compare it with the plain rule. [Others](../rattle/test.sh) run Rattle, and check that a false contract, a failed theorem below a finished crate and a damaged cache each leave nothing proven.
+**What you trust.** Besides what Rattle trusts, a verdict from `just prove` trusts our scripts, in place of Bazel, and the machine that proved the standard library. That is [pinned by its hash](../snek.toml) for each host, and `just stdlib` builds it again from source: Ubuntu and NixOS gave the same bytes on x86-64. On ARM64 you also trust [another compiler and prebuilt tools](#the-arm64-bundle). AnTT has accepted false statements from a stale cache, so every step of a proof starts without one. Only a trial keeps it, where no proof looks. You also trust whoever can write to your `~/.cache/snek`: a hash finds damage, not a lie. The native runner uses [the ledger in Rattle](../rattle/snek_ledger/README.md#the-ledger-in-rattle), [a check of its plans](../rattle/snek_plan/README.md#the-plan-in-rattle), [what it says of a crate](../rattle/snek_standing/README.md#the-standing-in-rattle) and [its schedule](../rattle/snek_schedule/README.md#the-schedule-in-rattle). The [Rust bootstrap](../snek/src/lib.rs) is **tested**. Its [tests](../snek/src/session/test.rs) let steps finish in any order, fail or lose their entry, and compare it with the plain rule. [Others](../rattle/test.sh) run Rattle, and check that a false contract, a failed theorem below a finished crate and a damaged cache each leave nothing proven.
+
+### The ARM64 bundle
+
+ARM64 Linux proves as x86-64 does: `snek toolchain` gets one bundle, and `prove`, `check` and `mir --upload` need no Nix, `bwrap` or LLVM. AnTT checks the same obligations about the same MIR there, for Rattle's [one model of a host](https://github.com/kixel-ai/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/logic/linux/host/src/Host.antt), x86-64 Linux. What runs that check differs, and **no proof covers it**:
+
+- **The compiler** is of the pinned source, but [`mir2llvm`](mir2llvm.md) compiled its MIR, as Rattle has no backend for ARM64. Rust's compiler made AnTT, as on x86-64. [`bootstrap-arm64.sh`](../rattle/bootstrap-arm64.sh) links both into one static executable. It takes AnTT and its build script from [a commit of our fork](https://github.com/kixel-ai/rattle/pull/4) that changed only `rattle/bootstrap`. For speed it also links [mimalloc](../nix/shells/llvm.nix), which is C that the x86-64 compiler does without.
+- **Our tools** `mirtext`, `interpret` and `lines` are in that bundle too, compiled the same way, with `helpers.sha256`, which has the hash of each one's sources. After an edit of those sources, `snek` compiles them again, which needs `nix develop .#llvm`.
+- **The standard library** was proven again on ARM64, by that compiler.
+
+**Tested**, not proven: `just ci` on either host fails if a crate gives other MIR, answers, sources or lines than Git has. So a host that proves everything has compared all of them with the other's. [`snek.toml`](../snek.toml) pins the compiler and the bundle of each host. Each `sources.sha256` attests all of these, so both write the same bytes. What a host has proven is kept under the hashes of its own compiler and bundle alone, and never counts on another.
+
+**A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/rbsp/README.md) on either host.
+
+**The `main` of a program that we translate** runs only on x86-64 Linux, where `just mir` and `just ci` fail if it does. ARM64 prints the same MIR and runs only the interpreter.
+
+**Executables** of `just prove --executable`, `--unproved` and `--tests` and of `just bench` come from `mir2llvm` on ARM64, are only **tested**, and need `nix develop .#llvm`. `snek` compiles one as proven only if the MIR of its `main` has the bytes of the one that the verdict is about. It refuses a program that calls Linux in a way that [the hosted runtime](../mir2llvm/tests/hosted/README.md) lacks, such as the lockdown of `native_relay`.
+
+To make the bundle again, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit.
 
 ## How fast a crate is
 
@@ -202,7 +220,7 @@ cargo publish --allow-dirty   # or `release-plz release`, with `publish_allow_di
 
 ## MIR for hosts without Rattle
 
-Git has the SHA-256 hash of [each crate's package](#the-package-of-a-crate), and `~/.cache/snek/mir` has the package itself. [Beside it](../rattle/spike/mir/rpkg.sha256) are the hashes of the answers and the sources that came with that MIR, so files of two proofs, which a merge can leave side by side, are refused on every host and by every build. On x86-64 Linux, `just ci` proves what changed and fails if a hash or an answer differs from what Git has. `just mir` writes these files, for a named crate also those of each program that uses it and has the MIR of other sources, and `just upload` or `just mir --upload` uploads the package to `https://mir.moq.dev` (`SNEK_R2_ENDPOINT`, `SNEK_R2_BUCKET`, `SNEK_R2_ACCESS_KEY_ID`, and `SNEK_R2_SECRET_ACCESS_KEY`), where nothing is ever replaced. That is a normal part of a push, and as public as the branch: only a maintainer can delete it. `just ci` there also fails if the store lacks it. [The lines of a crate for a debugger](mir2llvm.md#lines-for-a-debugger) go the same way.
+Git has the SHA-256 hash of [each crate's package](#the-package-of-a-crate), and `~/.cache/snek/mir` has the package itself. [Beside it](../rattle/spike/mir/rpkg.sha256) are the hashes of the answers and the sources that came with that MIR, so files of two proofs, which a merge can leave side by side, are refused on every host and by every build. On x86-64 and ARM64 Linux, `just ci` proves what changed and fails if a hash or an answer differs from what Git has. `just mir` writes these files, for a named crate also those of each program that uses it and has the MIR of other sources, and `just upload` or `just mir --upload` uploads the package to `https://mir.moq.dev` (`SNEK_R2_ENDPOINT`, `SNEK_R2_BUCKET`, `SNEK_R2_ACCESS_KEY_ID`, and `SNEK_R2_SECRET_ACCESS_KEY`), where nothing is ever replaced. That is a normal part of a push, and as public as the branch: only a maintainer can delete it. `just ci` there also fails if the store lacks it. [The lines of a crate for a debugger](mir2llvm.md#lines-for-a-debugger) go the same way.
 
 Any other host gets the MIR with `just fetch`, which `just ci` runs, and refuses bytes with another hash and sources that changed since. It can then test the Rust, but nothing is `proven` there. A plain `cargo build` never uses the network: without the MIR, it fails and names these commands. Comparing against a pre-cutover commit (`--base`) reuses the current checkout's `mir_url`, so packages older than the backfilled set must be cached locally.
 
@@ -238,7 +256,7 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 
 - **Public downloads** use `curl` over HTTPS from `mir_url`. `snek fetch`, `snek toolchain` and `snek upload --check` need no GitHub login. Each MIR and line map is named by its SHA-256 before compression. The stdlib pin hashes the compressed archive.
 - **Publishing** checks public availability at `mir_url` with HEAD and creates missing keys in Cloudflare R2 using curl's `--aws-sigv4`. Set `SNEK_R2_ENDPOINT` to the HTTPS S3 endpoint, `SNEK_R2_BUCKET` to the bucket behind the public URL, and supply `SNEK_R2_ACCESS_KEY_ID` and `SNEK_R2_SECRET_ACCESS_KEY` only for writing.
-- **The pinned Rattle** is the one of this `snek`, as `mirtext` compiles with no other. `snek toolchain` gets `stdlib-<sha256>.tar.zst` from `mir_url` and checks each hash. A `[rattle]` in that file takes its place. Either way it is in each `sources.sha256`, so with a `snek` of another pin the MIR that Git has is of other sources, and `prove --check` and `fetch` say so.
+- **The pinned Rattle** is the one of this `snek`, as `mirtext` compiles with no other. `snek toolchain` gets `stdlib-<sha256>.tar.zst` from `mir_url` and checks each hash. A `[rattle]` in that file takes its place, with a `[rattle.hosts]` entry for each host that proves. Either way it is in each `sources.sha256`, so with a `snek` of another pin the MIR that Git has is of other sources, and `prove --check` and `fetch` say so.
 - **`record`** comes with `snek`, for each crate that has it in its `deps`. So do `ffi_runtime` and the `ffi_free`, `ffi_parked` and `history` around it for `snek ffi`, with `cpython`, `cpython_glue`, `cpython_raw` and `cpython_values` for Python, `jni_raw` for Kotlin, and `napi_raw` and `napi_values` for Node and React Native, which go to `.tmp/snek/runtime`. A repository's own goes first, and so does an `[external.record]`. A crate that you pin by `[external]` and whose repository has no `record` shares yours, or else the one of `snek`. If its repository has one, and yours use that of `snek`, `snek` says what to pin. Those of `snek` for `snek ffi` refuse one of the others that isn't.
 - **`snek ffi CRATE --lang c`** writes the C functions as Rattle to `rattle/CRATE_c`, as here. `snek prove --write CRATE_c` proves them, with the runtime, and `snek c CRATE_c` makes the library. That needs LLVM's `clang`, `opt` and their like on `PATH`, which no `snek` brings: `nix develop github:kixel-ai/rattle2#llvm` has them.
 - **`snek ffi CRATE --lang python`** writes the extension as Rattle to `rattle/CRATE_py` and `rattle/CRATE_pyraw`, and the package to `.tmp/ffi/CRATE/python`. `snek prove --write CRATE_py` proves it, and `snek c CRATE_py --python abi3` makes the extension.
@@ -250,9 +268,12 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 | Where | How to get it | What it does |
 | --- | --- | --- |
 | x86-64 Linux | The flake or [release archive](https://github.com/kixel-ai/rattle2/releases), with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
-| Other hosts | The flake on Unix, or a [release](https://github.com/kixel-ai/rattle2/releases) archive for ARM64 Linux, ARM64 macOS or x86-64 Windows | `fetch`, `rs`, `ffi`, `drift` and `status`. It refuses `prove` and `check` |
+| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). An executable needs LLVM's `clang`, `opt` and `llc` on `PATH` |
+| Other hosts | The flake on Unix, or a release archive for ARM64 macOS or x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
 
-What it bundles is an input of each step that sees it, so another `snek` proves a crate again only if that changed. [`standalone.sh`](../snek/tests/standalone.sh) tests all this in a new repository, and `just ci` runs it. [`release.yml`](../.github/workflows/release.yml) runs it with each archive on its own platform before it publishes any.
+`snek toolchain --can-prove` exits with 0 where it proves, and needs no repository.
+
+What it bundles is an input of each step that sees it, so another `snek` proves a crate again only if that changed. [`standalone.sh`](../snek/tests/standalone.sh) tests all this in a new repository, and `just ci` runs it. [`release.yml`](../.github/workflows/release.yml) runs it with each archive on its own platform before it publishes any, but without the proofs, which take more memory than those hosts have.
 
 ## The Rattle compiler
 

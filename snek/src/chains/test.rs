@@ -13,8 +13,9 @@ repository = "o/r"
 upstream = {}
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+[rattle.hosts.x86_64-linux]
 compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-stdlib = { release = "stdlib", sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa" }
+stdlib = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
 "#;
 
 fn settle(session: &Session<'_>, aim: &Aim) -> Standing {

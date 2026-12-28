@@ -87,6 +87,7 @@ toml = { version = "1", default-features = false, features = [
   "std",
   "serde",
   "parse",
+  "display",
 ] }
 
 # `snek` hashes and unpacks hundreds of megabytes on each run, which takes minutes without optimizations.

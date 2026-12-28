@@ -20,10 +20,6 @@ Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) f
   - **Proven:** 64-bit MIR of `rattle/sha256` (FIPS 180-4 equivalence; no timing/constant-time claim).
   - **Tested only:** differential parity of `rattle/sha256` and `mir2rs`/`mir2llvm` hardware SHA-NI/SHA2 paths against Rattle's MIR interpreter, `just parity`, and full `just ci` on both `azure-arm` and `azure-x64`.
 
-## Required
-
-- [/quest/m19/snek-multi-arch-proving](/quest/m19/snek-multi-arch-proving.md)
-
 ## Related
 
 - [Let the native runner decide by default](https://github.com/kixel-ai/rattle2/pull/470) - checks the compiler with parallel SHA-256 readers in `snek_runner`
