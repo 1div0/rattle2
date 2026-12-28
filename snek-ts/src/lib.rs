@@ -54,7 +54,7 @@ pub const SHARED: &str = include_str!("shared.mjs");
 
 /// The end of the declarations of every package, by which a program loads the API whatever it is made of.
 pub const LOAD: &str = "
-/** Loads the code beside this file. A package of the same crates has the same `Api`, native or WebAssembly. */
+/** Loads the code beside this file. */
 export declare function load(): Promise<Api>;
 ";
 
@@ -65,7 +65,7 @@ export type I64 = bigint & { readonly __i64: unique symbol };
 export type U128 = bigint & { readonly __u128: unique symbol };
 export type I128 = bigint & { readonly __i128: unique symbol };
 export interface Owned { [Symbol.dispose](): void }
-/** The binding validates raw offsets and sizes before returning exact, unsigned values. */
+/** Offsets and lengths count bytes. In snek js, lent usize and isize slices use four little-endian bytes per element. */
 export interface Region { readonly at: U53; readonly length: U53; readonly bytes: Uint8Array }
 export type Field = Owned | null | boolean | number | bigint;
 "#;

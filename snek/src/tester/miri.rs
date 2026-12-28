@@ -20,11 +20,8 @@ pub fn cargo(environment: &Environment, root: &Path, target: &Target) -> Result<
     let mut command = command(environment, OsStr::new("nix"), &target.environment);
     // mbx only knows the stable toolchain.
     let path = environment.get(OsStr::new("PATH"));
-    let folders = std::env::split_paths(path.context("there is no PATH")?);
-    let folders = folders.filter(|it| !it.to_string_lossy().contains("mbx"));
-    command
-        .env("PATH", std::env::join_paths(folders)?)
-        .env_remove("RUSTC_WRAPPER");
+    let path = crate::image::without_mbx(path.context("there is no PATH")?)?;
+    command.env("PATH", path).env_remove("RUSTC_WRAPPER");
     let mut shell = OsString::from(root);
     shell.push("#nightly");
     command
