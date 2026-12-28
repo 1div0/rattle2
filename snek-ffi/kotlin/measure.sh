@@ -20,11 +20,11 @@ esac
 nix develop .#default --command bash ffi/measure.sh >"$out/rust2.txt"
 cat "$out/rust2.txt"
 "${SNEK_BIN:-target/debug/snek}" ffi ffi --lang kotlin --out "$out" >/dev/null
-nix develop .#llvm --command "${SNEK_BIN:-target/debug/snek}" c rattle2_moq_kt "${target[@]}" --level 3 --out "$out/lib"
+nix develop .#llvm --command "${SNEK_BIN:-target/debug/snek}" c snek_moq_kt "${target[@]}" --level 3 --out "$out/lib"
 kotlinc "$out/compileOnly/FastNative.kt" -d "$out/annotations.jar"
 kotlinc -J-Xmx2g -cp "$out/annotations.jar" "$out"/kotlin/*.kt snek-ffi/kotlin/measure.kt -d "$out/tests.jar"
 if [ "${#target[@]}" != 0 ]; then
-	cp "$out/lib/android-x64/librattle2_moq_kt.so" "$out/"
+	cp "$out/lib/android-x64/libsnek_moq_kt.so" "$out/"
 	nix develop .#android --command snek-ffi/kotlin/android.sh "$out" MeasureKt
 else
 	java -Xcheck:jni -Djava.library.path="$out/lib" -cp "$out/tests.jar:$KOTLIN_STDLIB" MeasureKt

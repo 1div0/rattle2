@@ -20,16 +20,16 @@ pub struct Entry {
 
 unsafe extern "C" {
     #[total]
-    #[link_name = "rattle2_udp_setup"]
+    #[link_name = "snek_udp_setup"]
     pub safe fn setup(socket: i32, is_v6: bool, coalesces: bool) -> i32;
 
     #[total]
-    #[link_name = "rattle2_udp_send"]
+    #[link_name = "snek_udp_send"]
     pub safe fn send(socket: i32, is_v6: bool, entries: &[Entry], bytes: &[u8]) -> i32
         ensures { result ≤ℤ pos (length entries.now) };
 
     #[total]
-    #[link_name = "rattle2_udp_receive"]
+    #[link_name = "snek_udp_receive"]
     pub safe fn receive(socket: i32, entries: &mut [Entry], bytes: &mut [u8]) -> i32
         ensures count { result ≤ℤ pos (length entries.new) }
         ensures within {

@@ -38,7 +38,7 @@ fn main() {
             "`snek rs emit` failed with {status}: if this host lacks the MIR, run `snek fetch {name}`"
         ),
         Err(error) => panic!(
-            "can't run `snek`, which a Git checkout needs and the crate on crates.io doesn't: {error}. Install it from https://github.com/kixel-ai/rattle2"
+            "can't run `snek`, which a Git checkout needs and the crate on crates.io doesn't: {error}. Install it from https://github.com/kixel-ai/snek"
         ),
     }
 }

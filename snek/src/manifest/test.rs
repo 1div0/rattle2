@@ -3,7 +3,7 @@ use alloc::string::ToString;
 
 const ROOT: &str = r#"
 targets = ["host", "wasm32"]
-repository = "kixel-ai/rattle2"
+repository = "kixel-ai/snek"
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 [rattle.hosts.x86_64-linux]
@@ -305,7 +305,7 @@ fn only_a_commit_is_a_pin() {
     };
     // A script would run it.
     assert!(matches!(
-        changed("kixel-ai/rattle2", "--repo"),
+        changed("kixel-ai/snek", "--repo"),
         Error::BadWord(_)
     ));
     assert!(matches!(changed("e0c7a57", "main"), Error::BadCommit(_)));

@@ -45,7 +45,7 @@ concurrency:
 jobs:
   armv7:
     name: armv7
-    if: github.repository == 'kixel-ai/rattle2' && github.ref == 'refs/heads/main'
+    if: github.repository == 'kixel-ai/snek' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, public-aarch32]
     timeout-minutes: 60
     steps:

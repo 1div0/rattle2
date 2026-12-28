@@ -35,7 +35,7 @@ sed -i 's/^\[dependencies\]$/&\nopus_range = { path = "..\/opus_range" }/' kodec
 nix develop --command cargo metadata --format-version 1 >/dev/null
 # `swole` compares commits. This one stays in the copy.
 git add -A
-git -c user.name=rattle2 -c user.email=rattle2@localhost commit -q --no-verify -m "Use the translated range decoder"
+git -c user.name=snek -c user.email=snek@localhost commit -q --no-verify -m "Use the translated range decoder"
 
 case $mode in
 debug | release)

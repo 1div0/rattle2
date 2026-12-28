@@ -11,6 +11,6 @@ fn main() {
             .opt_level(2)
             .extra_warnings(true)
             .warnings_into_errors(true)
-            .compile("rattle2_udp");
+            .compile("snek_udp");
     }
 }

@@ -1,4 +1,4 @@
-# Developing rattle2
+# Developing snek
 
 ## Was it painful?
 
@@ -89,4 +89,4 @@ just bootstrap                  # build the compiler from source instead, which 
 just on azure-x64 bootstrap     # run one on a copy on another host, where its results stay
 ```
 
-Rattle is [pinned](../snek.toml) to one commit. For trusted proof steps, [`snek`](../snek/src/sandbox.rs) uses a fresh relative staging directory, read-only declared inputs and a cleared environment. It does not provide an OS mount namespace, so deliberate absolute host reads remain outside this boundary. [Our scripts](../rattle/sandbox.sh) use networkless `bwrap` for untrusted corpora. The compiler and standard library builds use a separate Nix root and can download dependencies. The shared pinned files stay in `~/.cache/rattle2`.
+Rattle is [pinned](../snek.toml) to one commit. For trusted proof steps, [`snek`](../snek/src/sandbox.rs) uses a fresh relative staging directory, read-only declared inputs and a cleared environment. It does not provide an OS mount namespace, so deliberate absolute host reads remain outside this boundary. [Our scripts](../rattle/sandbox.sh) use networkless `bwrap` for untrusted corpora. The compiler and standard library builds use a separate Nix root and can download dependencies. The shared pinned files stay in `~/.cache/snek/rattle`.
