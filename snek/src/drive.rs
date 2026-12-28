@@ -12,9 +12,12 @@ use crate::store::{Store, Trust, copy};
 #[cfg(feature = "llvm")]
 use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
+#[cfg(feature = "llvm")]
 use mir2llvm::{Lto, hosted::Allocator};
 use snek::Digest;
-use snek::plan::{HOSTED_JOINED, HOSTED_PROVEN, Kind, Step, StepId};
+#[cfg(feature = "llvm")]
+use snek::plan::{HOSTED_JOINED, HOSTED_PROVEN};
+use snek::plan::{Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
 use std::collections::BTreeMap;
 #[cfg(feature = "llvm")]

@@ -62,6 +62,20 @@ mod unix;
 mod upstream;
 mod wide;
 
+#[cfg(feature = "llvm")]
+fn hosted_codegen_config(hosted: bool) -> Result<(String, String, usize)> {
+    if hosted {
+        hosted_llvm::hosted_plan_config()
+    } else {
+        Ok(("system".to_owned(), String::new(), 1))
+    }
+}
+
+#[cfg(not(feature = "llvm"))]
+fn hosted_codegen_config(_hosted: bool) -> Result<(String, String, usize)> {
+    Ok(("system".to_owned(), String::new(), 1))
+}
+
 use anyhow::{Context, Result, bail, ensure};
 use chains::{Chain, Crates, Folders};
 use checked::Tree;
@@ -720,11 +734,7 @@ impl Host {
             let mut own = self.generated([it]).into_iter();
             own.all(|it| !failed.contains_key(it))
         });
-        let (allocator, allocator_digest, cgus) = if self.uses_hosted() {
-            hosted_llvm::hosted_plan_config()?
-        } else {
-            ("system".to_owned(), String::new(), 1)
-        };
+        let (allocator, allocator_digest, cgus) = hosted_codegen_config(self.uses_hosted())?;
         let (mut plan, mut wanted) = (
             Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
                 allocator,
@@ -940,11 +950,8 @@ impl Host {
         let (mut known, mut plan, mut folders) = (
             BTreeMap::new(),
             {
-                let (allocator, allocator_digest, cgus) = if self.uses_hosted() {
-                    hosted_llvm::hosted_plan_config()?
-                } else {
-                    ("system".to_owned(), String::new(), 1)
-                };
+                let (allocator, allocator_digest, cgus) =
+                    hosted_codegen_config(self.uses_hosted())?;
                 Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
                     allocator,
                     allocator_digest,
