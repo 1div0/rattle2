@@ -3,23 +3,6 @@
 version = 4
 
 [[package]]
-name = "aac_bits_spike"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
-name = "aac_dsp_spike"
-version = "0.0.0"
-dependencies = [
- "aac_dsp_spike",
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -290,14 +273,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fallible_collections"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "fanout"
 version = "0.0.0"
 dependencies = [
@@ -390,23 +365,6 @@ dependencies = [
  "r-efi",
  "rand_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "h264_cabac_spike"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
-name = "h264_mc_spike"
-version = "0.0.0"
-dependencies = [
- "h264_mc_spike",
- "mir2rs",
- "record",
 ]
 
 [[package]]
