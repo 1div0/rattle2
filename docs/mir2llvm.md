@@ -351,6 +351,12 @@ externally copies removed. The resulting 3.79x to 12.68x runtime penalties are
 why ThinLTO retains the copies as a pre-link inlining hint rather than dropping
 them speculatively.
 
+The direct ThinLTO control confirms that choice. With `SMALL = 0`, 64-CGU
+`moq_track` on the same ARM64 host used 188,705,079 instructions and 56,385,461
+cycles, with a 632,232-byte binary. The matched `SMALL = 64` row used
+171,624,793 instructions and 51,668,201 cycles, with a 773,560-byte binary.
+These are one-run controls with the benchmark's zero-round startup subtracted.
+
 - **All facts together gain about 1%** on the large crates, and 1% to 4% of the size. `mir2rs` already tells `rustc` what can't overflow.
 - On `wire_simd` they help ARM64 and hurt x86-64: fewer instructions, but 10% more cycles.
 - The `noalias` is untrue, and only shows what there would be to gain. It covers public functions, as only [the signatures in the package](proving.md#the-package-of-a-crate) name a `&mut`: 47 of 2,098 functions of `moq_track`, 4 of 82 of `wire_simd`, and none of the other two. [Every pointer of `mir2rs`](../rattle/moq_track/README.md#what-each-lever-is-worth) with it, as untrue, gained at most 4%, on tracks.
