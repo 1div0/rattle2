@@ -72,7 +72,11 @@ pub struct Description {
 pub struct Function {
     /// Its name in `mir/calls.txt`.
     pub call: String,
+    /// The path that callers have, which is that of the crate that re-exports it.
     pub export: String,
+    /// The path in MIR.
+    #[serde(skip)]
+    pub path: String,
     pub parameters: Vec<Parameter>,
     pub result: usize,
 }
@@ -385,7 +389,7 @@ fn quoted(name: &str) -> String {
 
 /// The function that JavaScript calls, which passes on what it gets.
 fn shell(emitter: &mut Emitter, function: &Function) -> Result<String> {
-    let path = &function.export;
+    let path = &function.path;
     let id = emitter.unit.program.function(path, &[])?;
     let MonoSignature { parameters, result } = emitter.unit.program[id].signature.clone()?;
     if parameters.len() != function.parameters.len() {
@@ -451,7 +455,7 @@ fn shell(emitter: &mut Emitter, function: &Function) -> Result<String> {
     let head = format!(
         "\ndefine {declared} @{symbol}({}) #0 \"wasm-export-name\"={}",
         own.join(", "),
-        quoted(path)
+        quoted(&function.export)
     );
     Ok(emitter.defined(&head, code))
 }
@@ -529,7 +533,8 @@ impl Describer<'_> {
         let owner = parts.next().and_then(|it| it.strip_prefix("impl-"));
         Ok(Function {
             call: owner.map_or(last.into(), |owner| format!("{owner}::{last}")),
-            export: own.path.clone(),
+            export: snek_ts::public_name(&own.path),
+            path: own.path.clone(),
             parameters,
             result: self.number(emitter, own.result.described.clone()?)?,
         })

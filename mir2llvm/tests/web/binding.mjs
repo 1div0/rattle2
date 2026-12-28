@@ -75,6 +75,13 @@ function disposal({ api, live, memory }) {
 	lease[Symbol.dispose]();
 	assert(live() === start, "a slice's elements are freed once");
 
+	// Callers have the path of the crate that re-exports a type, for its functions as for the type.
+	const store = api.slab.StreamSlab.new(8, 2);
+	assert(api.types.Option_slab_store_SliceRef !== undefined && api.slab_store === undefined, "one path for a type");
+	store[Symbol.dispose]();
+	api.call("slab::store::impl-StreamSlab::new", 8, 2)[Symbol.dispose]();
+	assert(live() === start, "a slab is freed");
+
 	// A view has the bytes themselves.
 	const bytes = Bytes.make(Uint8Array.of(1, 2, 3));
 	const view = api.view(bytes);

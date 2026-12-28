@@ -901,6 +901,12 @@ impl<'t> Emitter<'t> {
                 let name = self.static_name(self.unit.program.static_id(path)?);
                 let text = match offset {
                     0 => name,
+                    // Rattle counted it by its own layouts, and a part of a part may lie elsewhere even in a type of the same size.
+                    _ if self.options.target.is_wasm() => {
+                        return Err(format!(
+                            "no translation on wasm32 for an address {offset} bytes into the static {path}, which Rattle has only for 64 bits"
+                        ));
+                    }
                     _ => {
                         let word = word(self.options.target.width()).text();
                         let offset = self.count(*offset)?;

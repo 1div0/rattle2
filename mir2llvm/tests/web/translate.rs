@@ -180,6 +180,29 @@ fn a_constant_has_to_fit() {
     );
 }
 
+/// Rattle counts such an offset by the layouts of 64 bits. Here 16 would be the third slice, and not the second one.
+#[test]
+fn an_offset_into_a_static_is_refused() {
+    let into = |offset: u64, options: &Options| {
+        let mir = format!(
+            "fn t::f() -> non_null {{ let _0: non_null _0 = static_pointer t::KEPT return _0 }}
+             static t::KEPT: non_null {{ initial static t::NAMES {offset} }}
+             static t::NAMES: t2 {{ term t0 = u8 term t1 = core::slice::RefSlice<t0> term t2 = [t1; 3]
+                 initial repeat t2 3(construct t1.0(static t::BYTES 0, 1:usize)) }}
+             static t::BYTES: t1 {{ term t0 = u8 term t1 = [t0; 2] initial construct t1.0(1:u8, 2:u8) }}
+             type core::slice::RefSlice<t0> {{ variant(non_null, usize) }}"
+        );
+        of(&mir, options)
+    };
+    into(0, &options()).expect("its start");
+    into(16, &Options::default()).expect("64 bits have it");
+    let error = into(16, &options()).expect_err("an offset");
+    assert!(
+        error.contains("no translation on wasm32 for an address 16 bytes into the static t::NAMES"),
+        "{error}"
+    );
+}
+
 /// An arm that 32 bits never get to is refused like any other such constant, and not left out.
 #[test]
 fn what_a_switch_looks_for_has_to_fit() {

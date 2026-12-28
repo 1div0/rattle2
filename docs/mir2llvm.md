@@ -397,6 +397,7 @@ Rattle proves its library for 64 bits, and [can't for 32 yet](../rattle/stdlib32
 By the name of the construct, and of the function that has it:
 
 - A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](../rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
+- A static with an address inside of another static, but for its start. Rattle counts how far in it is by the layouts of 64 bits.
 - `Atomic<u64>` and `Atomic<i64>`, and `to_le_bytes` and its like of an `usize` or `isize`, which have 8 bytes.
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so a package reads the `.rt` files of its crates, by the hashes that the proof has of them, and refuses any `BITS` that isn't of a type with a fixed size. In the library only `{:p}` reads it, which is refused where a program can reach it.
 - Threads, `Wait`, `Wake`, `spin_loop`, `asm fn`, pages of memory and other calls of a system. A `Mutex` wakes others when it unlocks, so one is refused too.
