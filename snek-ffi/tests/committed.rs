@@ -6,6 +6,7 @@ mod by_language;
 #[path = "../replay/refused.rs"]
 mod refused;
 
+use snek_ffi::glue;
 use snek_ffi::go;
 use snek_ffi::lock::FILE;
 use snek_ffi::native;
@@ -182,118 +183,170 @@ fn all_names() -> Names {
 /// The functions that Rattle proves for C, CPython, JNI and Node-API are what `snek ffi` writes now, and no body has an `unsafe`: what each of the runtime's types
 /// promises then holds, whatever is written here. For Node-API it is two, which say how long what an import gives is there, as an import
 /// has no name for that.
+///
+/// Git has the small crates whole, for a review to read. Of the large ones it has only the hashes of what was proven.
 #[test]
 fn glue() {
     let names = all_names();
-    let c = [
-        "rattle/boundary",
-        "rattle/kept",
-        "rattle/lent",
-        "rattle/moq_wire",
-        "rattle/slab",
-        "ffi",
-        "snek-ffi/replay/sessions",
+    let all = [
+        ("rattle/boundary", &[Caller::C, Caller::Python][..], WHOLE),
+        ("rattle/kept", &[Caller::C, Caller::JavaScript], WHOLE),
+        ("rattle/lent", &[Caller::C], WHOLE),
+        (
+            "rattle/slab",
+            &[
+                Caller::C,
+                Caller::Python,
+                Caller::JavaScript,
+                Caller::Kotlin,
+            ],
+            WHOLE,
+        ),
+        ("rattle/waits", &[Caller::Python], WHOLE),
+        ("rattle/moq_auth", &[Caller::Kotlin], WHOLE),
+        ("rattle/moq_track", &[Caller::Kotlin], WHOLE),
+        ("snek-ffi/kotlin/gates", &[Caller::Kotlin], WHOLE),
+        (
+            "rattle/moq_wire",
+            &[
+                Caller::C,
+                Caller::Python,
+                Caller::JavaScript,
+                Caller::Kotlin,
+            ],
+            HASHES,
+        ),
+        ("ffi", &[Caller::C, Caller::Python, Caller::Kotlin], HASHES),
+        ("snek-ffi/replay/sessions", &[Caller::C], HASHES),
     ];
-    let python = [
-        "rattle/boundary",
-        "rattle/moq_wire",
-        "rattle/slab",
-        "rattle/waits",
-        "ffi",
-    ];
-    let kotlin = [
-        "ffi",
-        "rattle/slab",
-        "rattle/moq_auth",
-        "rattle/moq_wire",
-        "rattle/moq_track",
-        "snek-ffi/kotlin/gates",
-    ];
-    let all = (c.map(|it| (it, "c", Caller::C)).into_iter())
-        .chain(python.map(|it| (it, "python", Caller::Python)))
-        .chain(kotlin.map(|it| (it, "kotlin", Caller::Kotlin)))
-        .chain(
-            ["rattle/kept", "rattle/moq_wire", "rattle/slab"]
-                .map(|it| (it, "node", Caller::JavaScript)),
-        );
-    for (given, language, caller) in all {
-        let library = snek_ffi::read(&Path::new("..").join(given), caller)
-            .unwrap_or_else(|error| panic!("{error}"));
-        let (own, files) = match language {
-            "c" => (
-                snek_ffi::rattle::crate_of(&library.name),
-                snek_ffi::crossing(&library, &names),
-            ),
-            "node" => (
-                snek_ffi::rattle::node::crate_of(&library.name),
-                native::crossing(&library, &names),
-            ),
-            "kotlin" => (
-                snek_ffi::kotlin::crate_of(&library.name),
-                snek_ffi::kotlin::crossing(&library, &names),
-            ),
-            _ => (
-                snek_ffi::rattle::python::crate_of(&library.name),
-                python::crossing(&library, &names),
-            ),
-        };
-        let files = files.unwrap_or_else(|error| panic!("{error}"));
-        let mut folders = BTreeSet::new();
-        for (path, text) in &files {
-            let path = Path::new("../rattle").join(path);
-            let given = given.trim_start_matches("rattle/");
-            assert!(
-                fs::read_to_string(&path).is_ok_and(|it| it == *text),
-                "{} isn't what is written now: run `snek ffi {given} --lang {language}`, then `just mir --upload {own}`",
-                path.display(),
-            );
-            if path
-                .extension()
-                .is_some_and(|it| it == "rt" || it == "antt")
-            {
-                folders.insert(path.parent().expect("a folder").to_path_buf());
+    // Each takes seconds.
+    let marked = std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for (given, callers, is_whole) in all {
+            for caller in callers {
+                let names = &names;
+                let job = scope.spawn(move || glue_of(names, given, *caller, is_whole));
+                jobs.push((is_whole, job));
             }
         }
-        // Not a file that nothing writes any more either.
-        for it in folders
-            .iter()
-            .flat_map(|it| fs::read_dir(it).expect("a folder"))
-        {
-            let path = it.expect("an entry").path();
-            let is_written = |(it, _): &(String, String)| path == Path::new("../rattle").join(it);
-            assert!(
-                files.iter().any(is_written),
-                "{} is left over",
-                path.display()
-            );
-            // CPython's own functions, or Node-API's, take the place of these, and `mir2llvm` refuses what only they may call.
-            if path.file_name().is_some_and(|it| it == "models.rt") {
-                continue;
+        let mut marked = BTreeSet::new();
+        for (is_whole, job) in jobs {
+            let crates = job
+                .join()
+                .unwrap_or_else(|why| std::panic::resume_unwind(why));
+            if !is_whole {
+                marked.extend(crates);
             }
-            let text = fs::read_to_string(&path).expect("a source");
-            for (number, line) in text.lines().enumerate() {
-                let is_said = [
-                    "pub unsafe fn ",
-                    "#[unsafe(defines(",
-                    "unsafe extern \"Rattle\" {",
-                ]
-                .iter()
-                .any(|it| line.starts_with(it));
-                let code = line.split("//").next().unwrap_or_default();
-                // The declaration of an import has no body.
-                let is_said = is_said
-                    || (line.starts_with("    pub unsafe fn ") && line.ends_with(';'))
-                    || ["value(env, js)", "store(env, it)"]
-                        .iter()
-                        .any(|it| code.trim() == format!("unsafe {{ {own}_raw::{it} }}"));
+        }
+        marked
+    });
+    // A crate with the mark that isn't above would have no such test.
+    let mut found = BTreeSet::new();
+    for it in fs::read_dir("../rattle").expect("a folder") {
+        let it = it.expect("an entry");
+        let manifest = fs::read_to_string(it.path().join("snek.toml"));
+        if manifest.is_ok_and(|it| glue::is_marked(&it)) {
+            found.insert(it.file_name().into_string().expect("a name"));
+        }
+    }
+    assert_eq!(found, marked);
+}
+
+/// Compares the crates of one library for one caller with what Git has, and gives their names.
+fn glue_of(names: &Names, given: &str, caller: Caller, is_whole: bool) -> BTreeSet<String> {
+    let library = snek_ffi::read(&Path::new("..").join(given), caller)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let own = glue::crate_of(&library.name, caller);
+    let files = glue::crossing(&library, names, caller);
+    let mut files = files.unwrap_or_else(|error| panic!("{error}"));
+    let given = given.trim_start_matches("rattle/");
+    if !is_whole {
+        glue::mark(&mut files, given, caller);
+    }
+    let hint = format!(
+        "run `snek ffi {given} --lang {}`, then `just mir --upload {own}`",
+        caller.word()
+    );
+    for (path, text) in &files {
+        if is_whole || !glue::is_source(path) {
+            assert!(
+                fs::read_to_string(Path::new("../rattle").join(path)).is_ok_and(|it| it == *text),
+                "rattle/{path} isn't what is written now: {hint}",
+            );
+        }
+        if !glue::is_source(path) {
+            continue;
+        }
+        // CPython's own functions, or Node-API's, take the place of these, and `mir2llvm` refuses what only they may call.
+        if !path.ends_with("/models.rt") {
+            forges_nothing(&own, path, text);
+        }
+    }
+    let sources = Path::new("../rattle").join(&own).join("mir/sources.sha256");
+    let sources = fs::read_to_string(sources).expect("the hashes of what was proven");
+    let differ = glue::unattested(&files, &sources, "rattle");
+    assert!(
+        differ.is_empty(),
+        "the MIR of {own} is of other files than are written now: {hint}\n{differ:?}"
+    );
+    left_over(&files, is_whole);
+    let crates = files.iter().filter_map(|it| it.0.split('/').next());
+    crates.map(str::to_owned).collect()
+}
+
+/// What Git has of a crate.
+const WHOLE: bool = true;
+const HASHES: bool = false;
+
+/// Git has no file of these crates that nothing writes any more, or, unless it has them whole, any that Rattle sees.
+fn left_over(files: &snek_ffi::Files, is_whole: bool) {
+    let crates: BTreeSet<_> = files
+        .iter()
+        .filter_map(|it| it.0.split('/').next())
+        .collect();
+    for own in crates {
+        for part in ["src", "specs", "lemmas", "proofs"] {
+            let folder = Path::new("../rattle").join(own).join(part);
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            assert!(is_whole, "{} is generated", folder.display());
+            for it in entries {
+                let path = it.expect("an entry").path();
+                let is_written =
+                    |(it, _): &(String, String)| path == Path::new("../rattle").join(it);
                 assert!(
-                    is_said || !code.contains("unsafe"),
-                    "{}:{} may forge what the types promise",
-                    path.display(),
-                    number + 1
+                    files.iter().any(is_written),
+                    "{} is left over",
+                    path.display()
                 );
             }
         }
+    }
+}
+
+/// No body of this source has an `unsafe`.
+fn forges_nothing(own: &str, path: &str, text: &str) {
+    for (number, line) in text.lines().enumerate() {
+        let is_said = [
+            "pub unsafe fn ",
+            "#[unsafe(defines(",
+            "unsafe extern \"Rattle\" {",
+        ]
+        .iter()
+        .any(|it| line.starts_with(it));
+        let code = line.split("//").next().unwrap_or_default();
+        // The declaration of an import has no body.
+        let is_said = is_said
+            || (line.starts_with("    pub unsafe fn ") && line.ends_with(';'))
+            || ["value(env, js)", "store(env, it)"]
+                .iter()
+                .any(|it| code.trim() == format!("unsafe {{ {own}_raw::{it} }}"));
+        assert!(
+            is_said || !code.contains("unsafe"),
+            "{path}:{} may forge what the types promise",
+            number + 1
+        );
     }
 }
 

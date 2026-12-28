@@ -4,6 +4,7 @@
 //! all that it read. Only this host writes and believes that: nothing fetches or uploads it. It proves nothing new, and a run
 //! after any edit still checks each file in the cache against its hash.
 
+use crate::glue;
 use crate::repo::{walk, write};
 use crate::seen::Stamp;
 use crate::store::hash;
@@ -46,6 +47,8 @@ impl Tree {
             paths.insert(path.to_owned());
             Ok(())
         })?;
+        // This `snek` writes the rest of them from those and from the MIR that Git has the hashes of.
+        paths.extend(glue::read(repo, manifest));
         for foreign in manifest.crates().filter_map(|it| manifest.foreign(it)) {
             paths.extend(repo.listed_in(foreign.sources.iter().chain([&foreign.image]))?);
         }

@@ -26,6 +26,7 @@ mod elsewhere;
 mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
+mod glue;
 #[cfg(feature = "llvm")]
 mod hosted_llvm;
 mod http;
@@ -623,10 +624,22 @@ impl Host {
         Ok(standing.named(&list)?)
     }
 
+    /// The crates of these chains that Git doesn't have whole.
+    fn generated<'a>(&'a self, chains: impl IntoIterator<Item = &'a Chain>) -> BTreeSet<&'a str> {
+        let folders = chains.into_iter().flat_map(|it| &it.folders);
+        let ours = folders.filter_map(|it| self.crates().ours(it));
+        glue::among(&self.manifest, ours)
+    }
+
     /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict.
     fn without_images(&self, chains: Vec<Chain>) -> Result<(Vec<Chain>, Vec<Note>)> {
         let (mut known, mut kept, mut notes) = (BTreeMap::new(), Vec::new(), Vec::new());
         for chain in chains {
+            // What `snek ffi` writes needs none, and may not be there yet.
+            if !self.generated([&chain]).is_empty() {
+                kept.push(chain);
+                continue;
+            }
             let crates = self.read(&chain, &mut known)?;
             let is_program = crates
                 .last()
@@ -688,6 +701,15 @@ impl Host {
         } else {
             self.crates().chains(chosen, Folders::Each)?
         };
+        // What this host can't write again, as it lacks the MIR for that, is unknown here.
+        let failed = glue::try_write(&self.repo, &self.manifest, &self.generated(&chains));
+        for why in failed.values().collect::<BTreeSet<_>>() {
+            eprintln!("{why}");
+        }
+        let (chains, unknown): (Vec<_>, Vec<_>) = chains.into_iter().partition(|it| {
+            let mut own = self.generated([it]).into_iter();
+            own.all(|it| !failed.contains_key(it))
+        });
         let (mut plan, mut wanted) = (Plan::new().for_hosted(self.uses_hosted()), Vec::new());
         let (mut folders, reader) = (BTreeMap::new(), Reader::Look(&self.seen));
         let mut known = self.crates().read_all(&chains, reader)?;
@@ -772,6 +794,11 @@ impl Host {
                 lines.push(Line::new(folder, Some(target), settled));
             }
         }
+        if targets.contains(&Target::Mir) {
+            let unknown = unknown.iter().filter_map(|it| it.folders.last());
+            let unknown = unknown.filter_map(|it| Some(self.repo.path(self.crates().ours(it)?)));
+            lines.extend(unknown.map(|it| Line::new(it, Some(Target::Mir), Ok(Standing::Unknown))));
+        }
         Ok((lines, folders))
     }
 
@@ -835,7 +862,54 @@ impl Host {
         ))
     }
 
+    /// Runs these, and writes the crates among them that Git doesn't have whole.
+    ///
+    /// If the MIR that those are written from is what this run makes, they are proved after the rest.
     fn run(
+        &self,
+        chains: &[Chain],
+        mode: &Mode,
+        policy: Policy,
+        answers: Answers,
+    ) -> Result<(Outcome, BTreeMap<String, String>)> {
+        let generated = self.generated(chains);
+        let (after, first): (Vec<_>, Vec<_>) =
+            (chains.iter().cloned()).partition(|it| !self.generated([it]).is_empty());
+        let can_write = || glue::can_write(&self.repo, &self.manifest, &generated, &self.mirs);
+        let is_one = first.is_empty()
+            || match answers {
+                Answers::Skip => true,
+                // The check fails if the run makes other MIR than Git has the hashes of.
+                Answers::Check => can_write()?,
+                Answers::Write => generated.is_empty(),
+            };
+        if is_one {
+            glue::write_all(&self.repo, &self.manifest, &generated)?;
+            return self.run_at_once(chains, mode, policy, answers);
+        }
+        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers)?;
+        let written = match outcome.ok {
+            true => glue::write_all(&self.repo, &self.manifest, &generated),
+            false => Err(anyhow::anyhow!("they may depend on what failed")),
+        };
+        if let Err(why) = written {
+            outcome.ok = false;
+            outcome.notes.push(Note {
+                step: "snek ffi".to_owned(),
+                text: format!(
+                    "{} not proved: {why:#}\n",
+                    Vec::from_iter(generated).join(", ")
+                ),
+            });
+            return Ok((outcome, folders));
+        }
+        let (then, own) = self.run_at_once(&after, mode, policy, answers)?;
+        outcome.extend(then);
+        folders.extend(own);
+        Ok((outcome, folders))
+    }
+
+    fn run_at_once(
         &self,
         chains: &[Chain],
         mode: &Mode,
@@ -1009,7 +1083,7 @@ impl Host {
                 let source = self.store.file(*krate.files.get(path)?).ok()?;
                 fs::read_to_string(source).ok()
             });
-            report::move_outside(&mut report, &folders);
+            report::move_outside(&mut report, &self.shown(&folders));
             let log = report::log(&self.repo, &step.name(), &text)?;
             // A plan's crate with its tests has its own name.
             let tested = step.crate_name.strip_suffix("-tests");
@@ -1123,6 +1197,18 @@ impl Host {
             }
         }
         Ok((outcome, folders))
+    }
+
+    /// Where the user finds each crate, by its name.
+    fn shown(&self, folders: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let shown = |folder: &String| match self.repo.inside(folder) {
+            Some(it) if self.manifest.generated(it).is_some() => format!("{}/{it}", repo::GLUE),
+            _ => folder.clone(),
+        };
+        let folders = folders.iter();
+        folders
+            .map(|(name, it)| (name.clone(), shown(it)))
+            .collect()
     }
 
     /// Whether an aim's crate is proved with just those that its name brings.
@@ -1438,8 +1524,15 @@ fn committed(
 fn fetch(words: &[String]) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
-    let folders = kept(&manifest, words)?;
-    let (mut sources, mut stale) = (repo.sources()?, Vec::new());
+    let mut folders = kept(&manifest, words)?;
+    // Git doesn't have some of these whole, which are written from the MIR of others.
+    let mut given = BTreeSet::new();
+    for it in folders.iter().filter_map(|it| manifest.generated(it)) {
+        given.extend(glue::given(&repo, &manifest, it)?);
+    }
+    given.retain(|it| !folders.contains(it));
+    folders.extend(given);
+    let whole = |it: &&String| manifest.generated(it).is_none();
     for package in folders.iter().filter_map(|it| manifest.program_in(it)) {
         // Cargo would ignore these, or take them for the shared ones.
         for old in ["build.rs", "mir2rs.toml", "src/lib.rs"] {
@@ -1450,8 +1543,36 @@ fn fetch(words: &[String]) -> Result<()> {
             );
         }
     }
-    for folder in &folders {
-        if affected::is_stale(&repo, &manifest, &mut sources, folder)? {
+    ensure_fresh(&repo, &manifest, folders.iter().filter(whole))?;
+    let releases = Releases::of(manifest.root());
+    for kind in mir::Kind::ALL {
+        let named = committed(&repo, &manifest, &folders, kind)?;
+        let fetched = releases.fetch(&named, &Mirs::new(&cache()?, kind))?;
+        let shown = kind.shown();
+        if !fetched.is_empty() {
+            let names = fetched.join(" ");
+            println!("fetched the {shown} of {names}, which proves nothing here");
+        } else if !named.is_empty() {
+            println!("this host has the {shown} of all {}", named.len());
+        }
+    }
+    // With the crates that only those have below them.
+    let chains = folders.iter().filter_map(|it| manifest.chain(it));
+    let chains: Vec<_> = chains.flatten().collect();
+    let generated = glue::among(&manifest, chains.iter().map(String::as_str));
+    glue::write_all(&repo, &manifest, &generated)?;
+    ensure_fresh(&repo, &manifest, folders.iter().filter(|it| !whole(it)))
+}
+
+/// Refuses programs of which Git has the MIR of other sources than these.
+fn ensure_fresh<'a>(
+    repo: &Repo,
+    manifest: &Manifest,
+    folders: impl Iterator<Item = &'a String>,
+) -> Result<()> {
+    let (mut sources, mut stale) = (repo.sources()?, Vec::new());
+    for folder in folders {
+        if affected::is_stale(repo, manifest, &mut sources, folder)? {
             stale.extend(manifest.kept_in(folder));
         }
     }
@@ -1467,18 +1588,6 @@ fn fetch(words: &[String]) -> Result<()> {
         stale.is_empty(),
         "the MIR that Git has of {stale} is of other sources than these. On x86-64 or ARM64 Linux, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
     );
-    let releases = Releases::of(manifest.root());
-    for kind in mir::Kind::ALL {
-        let named = committed(&repo, &manifest, &folders, kind)?;
-        let fetched = releases.fetch(&named, &Mirs::new(&cache()?, kind))?;
-        let shown = kind.shown();
-        if !fetched.is_empty() {
-            let names = fetched.join(" ");
-            println!("fetched the {shown} of {names}, which proves nothing here");
-        } else if !named.is_empty() {
-            println!("this host has the {shown} of all {}", named.len());
-        }
-    }
     Ok(())
 }
 

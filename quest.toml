@@ -144,6 +144,8 @@ after = ["snek"]
 paths = [
   "*/Cargo.toml",
   "Cargo.*",
+  # The library of several crates whose glue `snek ffi` writes for this, as Git only has its hashes.
+  "ffi/library.toml",
   "flake.lock",
   "generated/*/Cargo.toml",
   "generated/moq_relay/tests/handoff.txt",
@@ -156,6 +158,10 @@ paths = [
   "rattle-lower/src/**",
   "rattle/**",
   "rust-toolchain.toml",
+  # What writes that glue.
+  "snek-ffi/Cargo.toml",
+  "snek-ffi/replay/sessions/library.toml",
+  "snek-ffi/src/**",
   "snek.toml",
   "snek/**",
   "flake.nix",
@@ -484,6 +490,11 @@ paths = [
   "rattle/**/snek.toml",
   "rattle/**/specs/**",
   "rattle/**/src/**",
+  # The hashes of the crates that `snek fetch` has `snek ffi` write to .tmp/ffi-glue.
+  "rattle/*_c/mir/sources.sha256",
+  "rattle/*_kt/mir/sources.sha256",
+  "rattle/*_node/mir/sources.sha256",
+  "rattle/*_py/mir/sources.sha256",
   "rattle/native_ffi/native_ffi.verdict.axioms",
   "rattle/snek_ledger/mir/**",
   "rattle/snek_plan/mir/**",
@@ -662,7 +673,7 @@ cargo test -p mir2llvm-tv --no-run
 nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv"'
 """
 
-# That each `api.json` is of its crate's MIR and the C functions in rattle/ are what `snek ffi` writes now, what a leaf call is, and the runtime of Python's glue.
+# That each `api.json` is of its crate's MIR and the glue in rattle/, or what Git has the hashes of, is what `snek ffi` writes now, what a leaf call is, and the runtime of Python's glue.
 [tests.snek-ffi]
 tier = "gate"
 paths = [
