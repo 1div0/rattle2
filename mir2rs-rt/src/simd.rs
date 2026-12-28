@@ -1322,6 +1322,23 @@ pub fn shift<S: Set, T: Lane, const N: usize>(
     }
 }
 
+/// Moves every lane by the same amount, modulo the lane's width.
+#[inline(always)]
+pub fn shift_scalar<S: Set, T: Lane, const N: usize>(
+    _: S,
+    is_left: bool,
+    a: [T; N],
+    amount: u32,
+    in_lane: impl Fn(T) -> T,
+) -> [T; N] {
+    let (size, bits) = (size_of::<[T; N]>(), 8 * size_of::<T>() as u32);
+    let amount = amount % bits;
+    match in_registers!(S, size, shift_in::<T, N>(is_left, &a, amount)) {
+        Some(it) => it,
+        None => core::array::from_fn(|i| in_lane(a[i])),
+    }
+}
+
 #[inline(always)]
 fn shift_in<R: Register, T: Lane, const N: usize>(
     is_left: bool,
