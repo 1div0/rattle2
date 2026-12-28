@@ -16,7 +16,7 @@ Decided 2026-12-28 (maintainer):
 Steps (land and measure each intervention one at a time):
 
 1. **Pin and extend benchmark attribution in [`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py):**
-   - Today [`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py#L99-L106) and [`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py#L182-L238) compile `mir2llvm` with `-relocation-model=pic`, link a separate `-fPIC` `runtime.o`, and call every function across C FFI, whereas `with_rattle` ([`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py#L153-L164)) builds one whole-program inlined binary. Per [`docs/mir2llvm.md`](/docs/mir2llvm.md#L146-L194), calling through C alone adds 28%–45% on `varint` (line 192).
+   - Today [`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py#L99-L106) and [`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py#L182-L238) compile `mir2llvm` with `-relocation-model=pic`, link a separate `-fPIC` `runtime.o`, and call every function across C FFI, whereas `with_rattle` ([`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py#L153-L164)) builds one whole-program inlined binary. Per [`docs/mir2llvm.md`](/docs/mir2llvm.md#what-it-builds) (lines 146–194), calling through C alone adds 28%–45% on `varint` (line 192).
    - Add a whole-program hosted `mir2llvm` variant to `bench.py` running the same `bench_<crate>` Rattle harness as Rattle `-O3` alongside the existing C-FFI variant, so C-ABI crossing overhead is measured separately from codegen, allocation, memory traffic, and startup.
    - Record pinned run metadata in `bench.py`'s output JSON/header: git commit, pinned `rattle` commit from `snek.toml`, LLVM version, exact `opt`/`llc`/`clang` flags, CPU/OS, and SHA-256 hashes of benchmark inputs.
 
@@ -31,7 +31,7 @@ Steps (land and measure each intervention one at a time):
    - Measure instructions, cycles, and `.text` size before and after across `x86-64` and `aarch64`.
 
 4. **Diagnose (and fix if in `mir2llvm`) the `h264_transform` `x86-64-v3` slowdown:**
-   - Per [`docs/mir2llvm.md`](/docs/mir2llvm.md#L153), [`docs/mir2llvm.md`](/docs/mir2llvm.md#L164), and [`docs/mir2llvm.md`](/docs/mir2llvm.md#L175), enabling `x86-64-v3` slows `h264_transform` by ~48% on `mir2llvm` (244–245 ns -> 361–362 ns, despite fewer instructions: 6,968 -> 5,624) **and** slows `mir2rs` as well (282–283 ns -> 388–389 ns through C; 250–260 ns -> 319–320 ns from Rust).
+   - Per [`docs/mir2llvm.md`](/docs/mir2llvm.md#what-it-builds) (lines 153, 164, 175), enabling `x86-64-v3` slows `h264_transform` by ~48% on `mir2llvm` (244–245 ns -> 361–362 ns, despite fewer instructions: 6,968 -> 5,624) **and** slows `mir2rs` as well (282–283 ns -> 388–389 ns through C; 250–260 ns -> 319–320 ns from Rust).
    - Disassemble the `x86-64` and `x86-64-v3` objects for [`rattle/h264_transform/src/vectors.rt`](/rattle/h264_transform/src/vectors.rt#L95-L153) (`forward` and `quant`) and profile with `perf stat`/`perf record` (e.g., store-forwarding stalls, AVX/SSE transitions, unaligned 256-bit vector loads/stores from [`mir2llvm/src/vector.rs`](/mir2llvm/src/vector.rs#L83-L122), or shuffle lowering) before assuming a split-store stall.
    - Compare `x86-64`, `x86-64-v3`, `aarch64`, and `wasm32`. If the root cause is in `mir2llvm`'s lowering, fix it with a targeted test and re-verify via `mir2llvm-tv`; if the root cause is shared LLVM/source codegen also affecting `mir2rs`, document the measured profile and file a focused follow-up issue instead of adding speculative workarounds.
 

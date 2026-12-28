@@ -9,7 +9,7 @@ Non-goals: emitting heuristic or unproven `noalias`/`inbounds` without `kixel-ai
 ## Plan
 
 Decided 2026-12-28 (maintainer):
-- ✅ Wait on `kixel-ai/rattle`'s `quest/m2/mir-export-opt-metadata.md` and `snek.toml` compiler pin bump rather than emitting heuristic/unproved `noalias` or `inbounds` in `mir2llvm` (rejected: inferring `noalias` from `&mut` signatures, which Rattle's borrow model allows ending before function return per [`docs/mir2llvm.md`](/docs/mir2llvm.md#L225-L226)).
+- ✅ Wait on `kixel-ai/rattle`'s `quest/m2/mir-export-opt-metadata.md` and `snek.toml` compiler pin bump rather than emitting heuristic/unproved `noalias` or `inbounds` in `mir2llvm` (rejected: inferring `noalias` from `&mut` signatures, which Rattle's borrow model allows ending before function return per [`docs/mir2llvm.md`](/docs/mir2llvm.md#what-llvm-is-told) lines 225–226).
 - ✅ Require explicit `mir2llvm-tv` translation-validation rules and safe fallback when metadata is absent, keeping each lever enabled by default only if pinned cross-target benchmarks (`x86-64`, `aarch64`, `wasm32`) show real wins without regressions (rejected: enabling metadata flags unconditionally or without TV coverage).
 - ✅ Keep `allockind`/`alloc-family` omitted from [`mir2llvm/src/emit.rs`](/mir2llvm/src/emit.rs#L154-L183) (soundness with `fallible_allocations`), and keep proven MIR claims strictly distinct from translation-validated (`mir2llvm-tv`) and tested LLVM codegen/performance claims.
 
@@ -17,7 +17,7 @@ Verified baseline on HEAD (avoid redoing existing lowering):
 - 1–2-scalar locals **already** stay in SSA registers or typed scalar allocas: [`mir2llvm/src/form.rs`](/mir2llvm/src/form.rs#L28) (`MOST_LEAVES = 2`) and [`mir2llvm/src/form.rs`](/mir2llvm/src/form.rs#L102-L156) keep 1–2-leaf types in leaves, [`mir2llvm/src/once.rs`](/mir2llvm/src/once.rs#L16-L27) keeps single-assignment locals in SSA registers, and [`mir2llvm/src/body.rs`](/mir2llvm/src/body.rs#L365-L378) allocates typed scalar allocas for multi-assignment 1–2-leaf locals. Only `>2`-leaf aggregates and multi-variant enums use `[N x i8]` allocas ([`mir2llvm/src/body.rs`](/mir2llvm/src/body.rs#L306-L311)).
 - GEPs currently omit `inbounds` in [`mir2llvm/src/value.rs`](/mir2llvm/src/value.rs#L27-L35) (`value::at`), [`mir2llvm/src/body.rs`](/mir2llvm/src/body.rs#L1429-L1444) (`step`), and [`mir2llvm/src/intrinsic.rs`](/mir2llvm/src/intrinsic.rs#L165-L184) (`Intrinsic::Offset`, `Intrinsic::WithAddr`).
 - [`mir2llvm-tv/src/lockstep.rs`](/mir2llvm-tv/src/lockstep.rs#L737) (loops), [`mir2llvm-tv/src/lockstep.rs`](/mir2llvm-tv/src/lockstep.rs#L1261) (bulk copy/compare), [`mir2llvm-tv/src/lockstep.rs`](/mir2llvm-tv/src/lockstep.rs#L1477) (calls), and [`mir2llvm-tv/src/lockstep.rs`](/mir2llvm-tv/src/lockstep.rs#L1718) (atomics/wait/wake) currently refuse `noalias` parameters.
-- Prior experiments in [`docs/mir2llvm.md`](/docs/mir2llvm.md#L195-L217) measured ≤1.5% instruction / ≤1.9% cycle gain from untrue `noalias` on x86-64 `moq_track` and a +0.4% cycle regression on ARM64 Linux `moq_track`, so real wins must be verified empirically per target before defaulting on.
+- Prior experiments in [`docs/mir2llvm.md`](/docs/mir2llvm.md#what-it-builds) (lines 195–217) measured ≤1.5% instruction / ≤1.9% cycle gain from untrue `noalias` on x86-64 `moq_track` and a +0.4% cycle regression on ARM64 Linux `moq_track`, so real wins must be verified empirically per target before defaulting on.
 
 Steps once `Waiting` clears:
 
