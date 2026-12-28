@@ -211,8 +211,9 @@ What each gave through `mir2rs`, in instructions on SSE2, beside the plainest Ra
 | `are_bytes` | For a proof that needs `< 256`. It runs nothing |
 | `select_unpredictable` | **No:** the same instructions as an `if` in the loop that we tried. `mir2rs` makes Rust's own of it, and Rattle's compiler an ordinary `if` for now. **Never for a secret:** [it is a hint](#secrets-stay-foreign) |
 | `asm fn` | **No, unless `Simd` can't say it.** The same loop was no faster by hand, needs a proof of its own, doesn't translate, and can't be in a program whose MIR we write. That rules out BMI2 and AVX-512 for our crates too, so we didn't time those |
+| `std::simd::sha256::{rounds, schedule}` | **Yes, for SHA-256:** each call computes four rounds or four schedule words with an exact FIPS 180-4 contract. Keep the state in `u32x8`, pass four schedule words plus their constants in `u32x4`, and use `u32x16` for the rolling schedule window |
 
-MIR also has `carryless_mul`, `bit_deposit`, `sha256_*`, `gather` and `masked_load`, which `core` doesn't expose. Nothing here waits for them: AES-GCM and SHA-256 are foreign, and no loop of ours reads from scattered places.
+MIR also has `carryless_mul`, `bit_deposit`, `gather` and `masked_load`. `core` exposes the first two families and `sha256_*` through safe contracts. `gather` and `masked_load` remain unavailable. The SHA-256 contracts establish FIPS 180-4 values, with no timing or constant-time claim.
 
 ### Secrets stay foreign
 
