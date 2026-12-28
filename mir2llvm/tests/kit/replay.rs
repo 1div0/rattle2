@@ -199,7 +199,14 @@ fn only_types(mir: &str) -> String {
     let mut is_function = false;
     for line in mir.lines() {
         is_function |= line.starts_with("pub unsafe fn ");
-        let is_of_function = ["pub static ", "///", "#[inline", "#[cold"];
+        let is_of_function = [
+            "pub static ",
+            "pub use self::",
+            "///",
+            "#[inline",
+            "#[cold",
+            "#[cfg(target_pointer_width",
+        ];
         if !is_function && !is_of_function.iter().any(|it| line.starts_with(it)) {
             let _ = writeln!(text, "{line}");
         }

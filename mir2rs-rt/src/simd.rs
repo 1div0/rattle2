@@ -544,7 +544,12 @@ mod arch {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_feature = "neon", not(mir2rs_scalar)))]
+#[cfg(all(
+    target_arch = "aarch64",
+    target_endian = "little",
+    target_feature = "neon",
+    not(mir2rs_scalar)
+))]
 mod arch {
     use super::{Kind, Kind::*, Op, Op::*, Register, Set};
     use core::arch::aarch64::*;
@@ -1035,7 +1040,11 @@ mod arch {
     mir2rs_scalar,
     not(any(
         all(target_arch = "x86_64", target_feature = "sse2"),
-        all(target_arch = "aarch64", target_feature = "neon"),
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon"
+        ),
         all(target_arch = "wasm32", target_feature = "simd128"),
     )),
 ))]
@@ -1441,7 +1450,7 @@ fn widened<R: Register, T: Lane, const N: usize>(
     let mut within = at % 16;
     // NEON's lookup gives 0 past the end of its table. The steps from bytes to 64 bits are seven instructions for every four
     // registers, and some CPUs run only two such at once.
-    if cfg!(target_arch = "aarch64") && T::KIND == U8 && size == 8 {
+    if cfg!(all(target_arch = "aarch64", target_endian = "little")) && T::KIND == U8 && size == 8 {
         let mut indices = [0xffu8; 16];
         (indices[0], indices[8]) = (within as u8, within as u8 + 1);
         return R::look_up(lanes, load(&indices, 0));
@@ -1745,8 +1754,14 @@ fn bits_in<R: Register, T: Lane, const N: usize>(lanes: &[T; N]) -> Option<u64> 
     let (size, mut bits, mut at) = (size_of::<[T; N]>(), 0, 0);
     // NEON needs seven instructions for it. In a general register, a multiplication moves the top bits of eight bytes
     // next to each other.
-    if cfg!(target_arch = "aarch64") && R::EXISTS && size_of::<T>() == 1 && N <= 8 {
-        const { assert!(!cfg!(target_arch = "aarch64") || R::BYTES == 16) };
+    if cfg!(all(target_arch = "aarch64", target_endian = "little"))
+        && R::EXISTS
+        && size_of::<T>() == 1
+        && N <= 8
+    {
+        const {
+            assert!(!cfg!(all(target_arch = "aarch64", target_endian = "little")) || R::BYTES == 16)
+        };
         let mut bytes = [0; 16];
         // SAFETY: it is as large as this register.
         unsafe { load::<R, T, N>(lanes, 0).store(bytes.as_mut_ptr()) };

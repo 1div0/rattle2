@@ -3,7 +3,7 @@
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_ir::types::{Result, Types};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The file with the hash of each source of a proof, by its path from the root of the repository.
 const SOURCES: &str = "mir/sources.sha256";
@@ -27,6 +27,7 @@ impl Source {
     pub fn read(folder: &Path, exports: Vec<String>) -> Result<Source> {
         let all = proof::read(&folder.join(SOURCES))?;
         let folder = std::path::absolute(folder).map_err(|it| it.to_string())?;
+        let commits = proof::store()?.with_file_name("git");
         let mut texts = Vec::new();
         for line in all.lines() {
             let (hash, path) = line
@@ -35,9 +36,7 @@ impl Source {
             if !path.ends_with(".rt") {
                 continue;
             }
-            let mut roots = folder.ancestors().map(|it| it.join(path));
-            let file = roots.find(|it| it.is_file());
-            let text = proof::read(&file.ok_or_else(|| format!("there is no {path}"))?)?;
+            let text = proof::read(&place(&folder, &commits, path)?)?;
             if proof::hash_of(text.as_bytes()) != hash {
                 return Err(format!("{path} isn't what the proof of its MIR read"));
             }
@@ -79,6 +78,25 @@ impl Source {
         first.exports.dedup();
         Ok(first)
     }
+}
+
+/// The file that a line of `sources.sha256` names: in the repository around this folder, or as `COMMIT:PATH` of another one, which `snek`
+/// keeps in `commits`. The caller compares its hash.
+pub(super) fn place(folder: &Path, commits: &Path, path: &str) -> Result<PathBuf> {
+    if let Some((commit, inside)) = path.split_once(':') {
+        let file = commits.join(commit).join(inside);
+        return if file.is_file() {
+            Ok(file)
+        } else {
+            Err(format!(
+                "this host lacks {path}, of another repository; `snek fetch --sources {}` gets it",
+                folder.file_name().unwrap_or_default().display()
+            ))
+        };
+    }
+    let mut roots = folder.ancestors().map(|it| it.join(path));
+    let file = roots.find(|it| it.is_file());
+    file.ok_or_else(|| format!("there is no {path}"))
 }
 
 /// Refuses what a crate's MIR doesn't show any more. Rattle's `usize::BITS` is 64, also with pointers of 32 bits, and MIR has only that
