@@ -71,3 +71,13 @@ fn a_catalog_without_a_section() {
         "{error}"
     );
 }
+
+#[test]
+fn the_embedded_catalog_is_read() {
+    let catalog = Catalog::read(CATALOG).expect("the embedded catalog");
+    for it in ["alloc", "core", "std"] {
+        assert!(catalog.crates.contains(it), "no crate {it}");
+    }
+    let known = "core::iter-step-integers-impl-Step-for-usize-greatest";
+    assert!(catalog.wide.contains(known), "no {known}");
+}

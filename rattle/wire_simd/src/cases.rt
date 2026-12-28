@@ -44,6 +44,23 @@ pub fn varints_cases(bytes: &[u8]) -> u64 {
     hash.0
 }
 
+/// The first 16 bytes are blended with samples of the 32 after them, each the higher byte first. Missing ones are zeros.
+pub fn blend_cases(bytes: &[u8]) -> u64 {
+    let mut row = [0u8; 16];
+    let mut samples = [0i16; 16];
+    for i in 0..16 {
+        if i < bytes.len() {
+            row[i] = bytes[i];
+        }
+        if 17 + 2 * i < bytes.len() {
+            samples[i] = i16::from_be_bytes([bytes[16 + 2 * i], bytes[17 + 2 * i]]);
+        }
+    }
+    let mut hash = Hash(bytes.len() as u64);
+    hash.all(&crate::blend(row, samples));
+    hash.0
+}
+
 /// The first four bytes are the key, and the rest are masked. Twice, which has to give them back.
 pub fn mask_cases(bytes: &[u8]) -> u64 {
     let mut hash = Hash(bytes.len() as u64);

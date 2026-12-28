@@ -71,6 +71,19 @@ pub fn reverse(bytes: &mut [u8]) {
     bytes.reverse();
 }
 
+/// Copies what fits to the front, and says how much that was. No language gets it: `mir2wasmgc/tests/web.mjs` lends it slices
+/// that overlap, which safe Rust can't.
+pub fn copied(to: &mut [u8], from: &[u8]) -> usize {
+    let mut count = 0;
+    for it in from.iter() {
+        if count < to.len() {
+            to[count] = *it;
+            count += 1;
+        }
+    }
+    count
+}
+
 trait Shape {
     fn area(&self) -> MaybeNan<f64>;
 
@@ -240,7 +253,10 @@ pub fn reverse_cases(bytes: &[u8]) -> u64 {
     let mut copy = Vec::new();
     copy.extend_from_slice(bytes);
     reverse(&mut copy);
-    copy.iter().fold(1, |hash: u64, it| hash.wrapping_mul(31).wrapping_add(*it as u64))
+    let mut front = [0; 8];
+    let count = copied(&mut front, &copy);
+    copy.extend_from_slice(&front);
+    copy.iter().fold(count as u64, |hash: u64, it| hash.wrapping_mul(31).wrapping_add(*it as u64))
 }
 
 pub(crate) fn number(bytes: &[u8], start: usize) -> u64 {

@@ -604,7 +604,7 @@ fn another_repository_gets_the_pins_and_the_crates_of_snek() {
     assert_eq!(root.rattle.commit, ours.rattle.commit);
     let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
     assert_eq!(hosts(root), hosts(ours));
-    assert_eq!(root.repository, "o/r");
+    assert_eq!(root.repository.as_deref(), Some("o/r"));
     assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
 
     let store = repo.root.join("cache");
@@ -805,4 +805,38 @@ fn compiler_and_helpers_require_the_host_executable_format() {
     elf[18] = 62;
     assert!(!matches_executable(&elf, "linux", "aarch64"));
     assert!(matches_executable(&elf, "linux", "x86_64"));
+}
+
+/// One with only crates of Cargo to release needs no `repository`, and still has the pins if it gets a crate of Rattle.
+#[test]
+fn a_repository_may_only_have_releases() {
+    let files = [
+        ("Cargo.toml", "[package]"),
+        ("rattle/p/snek.toml", USES_RECORD),
+        ("rattle/p/src/main.rt", "fn main() {}"),
+    ];
+    let (_folder, repo) = another("[release]\npolicy = { default = \"fix\" }", &files);
+    assert_eq!(Repo::above(&repo.folder("p")).unwrap().root, repo.root);
+    let manifest = repo.manifest().unwrap();
+    let (root, ours) = (manifest.root(), Repo::find().unwrap().manifest().unwrap());
+    let ours = ours.root();
+    assert_eq!(root.repository, None);
+    assert_eq!(root.rattle.commit, ours.rattle.commit);
+    let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
+    assert_eq!(hosts(root), hosts(ours));
+    assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
+
+    // Neither a crate's file nor what is no table can have one.
+    let crates = repo.folder("p").join("snek.toml");
+    write(&crates, b"[release]\n").unwrap();
+    let refused = Repo::above(&repo.folder("p")).err().unwrap().to_string();
+    assert!(
+        refused.contains("which only the repository's root"),
+        "{refused}"
+    );
+    assert!(repo.manifest().is_err());
+    // A repository in another's folder is its own.
+    fs::create_dir(repo.folder("p").join(".git")).unwrap();
+    let inner = Repo::above(&repo.folder("p").join("src")).unwrap();
+    assert_eq!(inner.root, repo.folder("p"));
 }

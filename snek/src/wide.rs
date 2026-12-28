@@ -5,8 +5,8 @@ use rattle_ir::syntax::Program;
 use rattle_lower::mono::effects::Wide;
 use std::collections::BTreeSet;
 
-/// What `just stdlib32` writes.
-pub const CATALOG: &str = "rattle/stdlib32/catalog.txt";
+/// What the pinned standard library has for 64 bits only. `docs/proving.md` says how it was found.
+pub const CATALOG: &str = include_str!("wide_catalog.txt");
 
 const CRATES: &str = "# Functions by crate, and whether";
 const WIDE: &str = "# Those that hold only at 64 bits";
