@@ -70,8 +70,6 @@ impl Sealed {
         sha256(frame(&[
             LAYOUT.as_bytes().to_vec(),
             self.commit.as_bytes().to_vec(),
-            self.worker_hash.to_vec(),
-            self.image_tools.to_vec(),
             self.source.to_vec(),
         ]))
     }

@@ -141,7 +141,9 @@ impl Store {
     /// Checks every cached step receipt and that each object it names remains present.
     /// This lightweight check protects the host-wide `checked/` shortcut.
     pub fn verify_steps(&self) -> Result<()> {
-        for (key, _) in collect::files(&self.root.join("steps"), "")? {
+        let files = collect::files(&self.root.join("steps"), "")?;
+        ensure!(!files.is_empty(), "the proof cache has no step receipts");
+        for (key, _) in files {
             let path = self.entry(key);
             let entry = Entry::parse(key, &fs::read(&path)?)
                 .with_context(|| format!("can't parse {}", path.display()))?;

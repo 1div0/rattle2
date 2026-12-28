@@ -5,6 +5,7 @@ use crate::plan::{From, Kind, Plan, Step, StepId};
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 #[cfg(test)]
@@ -22,6 +23,10 @@ pub struct Toolchain {
     pub stdlib: String,
     /// The pinned commit of Rattle's checkout, for the steps that see it.
     pub checkout: String,
+    /// The worker used for non-proof steps.
+    pub worker: Digest,
+    /// The host compiler versions used by image steps.
+    pub image_tools: Digest,
     /// What starts a step and brings back its outputs, with the tools that it sees.
     pub sandbox: Digest,
 }
@@ -34,12 +39,31 @@ impl Toolchain {
         } else {
             ""
         };
-        Digest::of_parts([
+        let mut parts = vec![
             b"snek 1".as_slice(),
             self.compiler.as_bytes(),
             self.stdlib.as_bytes(),
             checkout.as_bytes(),
             self.sandbox.as_bytes(),
+        ];
+        let direct_axioms = step.command.first().is_some_and(|it| it == "axioms");
+        if step.kind.proof().is_none() && !direct_axioms {
+            parts.push(self.worker.as_bytes());
+        }
+        if step.kind == crate::plan::Kind::Image {
+            parts.push(self.image_tools.as_bytes());
+        }
+        #[cfg(feature = "scale-stub")]
+        if std::env::args_os().nth(1).is_some_and(|it| it == "__scale") {
+            parts.push(b"scale-stub");
+        }
+        let sandbox = Digest::of_parts(parts);
+        Digest::of_parts([
+            b"snek 1".as_slice(),
+            self.compiler.as_bytes(),
+            self.stdlib.as_bytes(),
+            checkout.as_bytes(),
+            sandbox.as_bytes(),
         ])
     }
 }

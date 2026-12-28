@@ -55,6 +55,9 @@ def main():
 
         def run(snek, *words):
             start = time.monotonic()
+            # __scale is available only in builds with the non-default
+            # scale-stub feature. Its cache keys carry a scale marker and can
+            # never be reused as proof receipts.
             done = subprocess.run([snek.resolve(), "__scale", *words], env=environment, capture_output=True, text=True)
             if done.returncode != 0:
                 raise SystemExit(f"{snek} {' '.join(words)} failed: {done.stdout[-2000:]}{done.stderr[-2000:]}")

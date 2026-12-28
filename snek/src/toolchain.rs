@@ -69,10 +69,32 @@ fn check(pins: &Pins, folder: &Path) -> Result<()> {
 
 /// Puts a finished folder in its place, or finds that another run did.
 fn settle(from: &Path, to: &Path) -> Result<()> {
+    freeze(from)?;
     match fs::rename(from, to) {
         Err(_) if to.exists() => Ok(()),
         it => it.with_context(|| format!("can't put {} in place", to.display())),
     }
+}
+
+fn freeze(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                freeze(&entry.path())?;
+            } else if entry.file_type()?.is_file() {
+                let mode = entry.metadata()?.permissions().mode();
+                fs::set_permissions(
+                    entry.path(),
+                    fs::Permissions::from_mode(if mode & 0o111 != 0 { 0o555 } else { 0o444 }),
+                )?;
+            }
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o555))?;
+    }
+    Ok(())
 }
 
 fn key(pins: &Pins) -> String {

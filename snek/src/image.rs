@@ -1,7 +1,7 @@
 //! Link only the declared sources and the imported symbols staged with them.
 use crate::sandbox::{Work, finish, process, relative};
 use anyhow::{Context, Result, ensure};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod test;
@@ -42,6 +42,11 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     if let Some(value) = cargo_home {
         cmd.env("CARGO_HOME", value);
     }
+    if let Some(value) = std::env::var_os("RUSTUP_HOME")
+        .or_else(|| std::env::home_dir().map(|home| home.join(".rustup").into_os_string()))
+    {
+        cmd.env("RUSTUP_HOME", value);
+    }
     // The sandbox starts with a cleared environment. Pass only values needed
     // by the generic image toolchain, including proxy and TLS configuration.
     for name in [
@@ -61,6 +66,41 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
             cmd.env(name, value);
         }
     }
+    // Resolve any Cargo workspace before the script switches to its private
+    // vendored configuration. This keeps the image scripts offline while
+    // letting a cold host registry fetch the locked sources once.
+    if let Some(manifest) = find_manifest(&work.path("tests/image"))? {
+        let manifest = manifest.to_string_lossy().into_owned();
+        let mut fetch = work.command("cargo");
+        fetch.env_remove("CARGO_NET_OFFLINE").args([
+            "fetch",
+            "--locked",
+            "--manifest-path",
+            &manifest,
+        ]);
+        for name in [
+            "PATH",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ] {
+            if let Some((_, Some(value))) = cmd.get_envs().find(|(key, _)| *key == name) {
+                fetch.env(name, value);
+            }
+        }
+        let fetched = process::output(&mut fetch)?;
+        let mut fetched_text = String::new();
+        let fetched_code = finish(fetched, &mut fetched_text)?;
+        text.push_str(&fetched_text);
+        if fetched_code != 0 {
+            return Ok(fetched_code);
+        }
+    }
     let output = process::output(&mut cmd)?;
     let mut messages = String::new();
     let code = finish(output, &mut messages)?;
@@ -73,4 +113,31 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
         ensure!(file.is_file() && file.len() > 0, "{script} wrote no image");
     }
     Ok(code)
+}
+
+fn find_manifest(root: &Path) -> Result<Option<PathBuf>> {
+    fn deepest(root: &Path, best: &mut Option<PathBuf>) -> Result<()> {
+        if !root.is_dir() {
+            return Ok(());
+        }
+        for entry in std::fs::read_dir(root)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.file_name().is_some_and(|it| it == "Cargo.toml")
+                && best
+                    .as_ref()
+                    .is_none_or(|old| path.components().count() > old.components().count())
+            {
+                *best = Some(path.clone());
+            }
+            if entry.file_type()?.is_dir() {
+                deepest(&path, best)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut best = None;
+    deepest(root, &mut best)?;
+    Ok(best)
 }

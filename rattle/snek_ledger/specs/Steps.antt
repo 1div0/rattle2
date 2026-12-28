@@ -1,12 +1,14 @@
 -- What a ledger says of its steps.
 from Prim.Native.Nat use ℕ
-from Rattle.snek_key.types use request-Entry as Entry, request-Request as Request
+from Rattle.snek_key.types use request-Entry as Entry, request-Request as Request, request-TAG as TAG
 from Rattle.snek_ledger.specs.Commands use Text, is_same, proves, runs
+from Rattle.snek_key.specs.Requests use frame
+from Rattle.sha256.specs use sha256
 from Rattle.snek_ledger.types use
     Done, File, command-BODIES as BODIES, command-TYPING as TYPING, command-VERDICT as VERDICT, ledger-Input as Input, ledger-Ledger as Ledger,
     ledger-Source as Source, ledger-State as State, ledger-Step as Step, ledger-Toolchain as Toolchain, settle-Place as Place
 use Rattle.snek_ledger.types as types
-from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, not, true, ◌&&◌, ◌||◌
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, not, true, ◌&&◌, ◌||◌
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -48,10 +50,26 @@ abbrev pub read_all : List State → List Input → Option (List Entry)
 read_all _ [] = Some []
 read_all states (first ∷ rest) = put first.path (read states first) (read_all states rest)
 
+abbrev pub is_axioms : List Text → Bool
+is_axioms [] = false
+is_axioms (first ∷ _) = is_same first [ 97, 120, 105, 111, 109, 115 ]
+
+abbrev pub is_image : Step → Bool
+is_image step = step.is_foreign && eqb (length step.command) 1
+
+abbrev pub is_direct : Step → Bool
+is_direct step = proves true step.command || is_axioms step.command
+
+abbrev pub toolchain_digest : Toolchain → Step → List ℕ
+toolchain_digest tools step = sha256 (frame (
+    [ TAG, tools.compiler, tools.stdlib, cond step.has_checkout tools.checkout [], tools.sandbox ]
+    ++ cond (not (is_direct step)) [ tools.worker ] []
+    ++ cond (is_image step) [ tools.image_tools ] []))
+
 -- What a step is asked to do with these files.
 abbrev pub request : Toolchain → Step → List Entry → Request
 request tools step files = record {
-  compiler = tools.compiler; stdlib = tools.stdlib; checkout = cond step.has_checkout tools.checkout []; sandbox = tools.sandbox;
+  compiler = tools.compiler; stdlib = tools.stdlib; checkout = cond step.has_checkout tools.checkout []; sandbox = toolchain_digest tools step;
   command = step.command; outputs = step.outputs; files = files
 }
 

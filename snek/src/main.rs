@@ -494,7 +494,10 @@ impl Host {
         } else {
             None
         };
-        let sandbox = Sandbox::new(&caches, &pins, &store)?;
+        let need_image_tools = manifest
+            .crates()
+            .any(|folder| manifest.foreign(folder).is_some());
+        let sandbox = Sandbox::new_with_images(&caches, &pins, need_image_tools)?;
         let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
         let compiler = match (&runner, policy) {
@@ -512,6 +515,8 @@ impl Host {
             compiler,
             stdlib: pins.stdlib_hash.clone(),
             checkout: pins.commit.clone(),
+            worker: sandbox.worker_digest(),
+            image_tools: sandbox.image_tools_digest(),
             sandbox: sandbox.digest(),
         };
         Ok(Host {

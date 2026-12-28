@@ -8,11 +8,17 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <dirent.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 // Where the Rust interpreter worker finds the pipe of the cores.
 #define CORES 5
@@ -21,6 +27,61 @@
 static int stream(posix_spawn_file_actions_t *files, int32_t from, int to) {
 	return from < 0 ? posix_spawn_file_actions_addopen(files, to, "/dev/null", O_WRONLY, 0)
 			: posix_spawn_file_actions_adddup2(files, from, to);
+}
+
+// Freeze copied inputs while leaving the proof's output and scratch folders
+// writable. Symlinked stdlib and checkout trees are deliberately skipped, and
+// are made read-only when installed by snek. Directories stay writable because
+// Rattle may create a declared output beside an input, while every copied input
+// file itself is read-only.
+static int freeze_inputs(const char *root) {
+	DIR *dir = opendir(root);
+	if (dir == NULL) return errno;
+	struct dirent *entry;
+	int error = 0;
+	while ((entry = readdir(dir)) != NULL) {
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+		if (strcmp(entry->d_name, "tmp") == 0 || strcmp(entry->d_name, "home") == 0 ||
+		    strcmp(entry->d_name, "kept") == 0 || strcmp(entry->d_name, "proofs") == 0) continue;
+		char path[4096];
+		int size = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
+		if (size < 0 || (size_t)size >= sizeof(path)) { error = ENAMETOOLONG; break; }
+		struct stat status;
+		if (lstat(path, &status) != 0) { if (errno == ENOENT) continue; error = errno; break; }
+		if (S_ISLNK(status.st_mode)) continue;
+		if (S_ISDIR(status.st_mode)) {
+			error = freeze_inputs(path);
+			if (error == 0 && chmod(path, 0555) != 0) error = errno;
+		} else if (S_ISREG(status.st_mode) && chmod(path, status.st_mode & 0111 ? 0555 : 0444) != 0) {
+			error = errno;
+		}
+		if (error != 0) break;
+	}
+	closedir(dir);
+	if (error == 0 && chmod(root, 0555) != 0) error = errno;
+	return error;
+}
+
+static int thaw_inputs(const char *root) {
+	DIR *dir = opendir(root);
+	if (dir == NULL) return errno;
+	struct dirent *entry;
+	int error = 0;
+	while ((entry = readdir(dir)) != NULL) {
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+		char path[4096];
+		int size = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
+		if (size < 0 || (size_t)size >= sizeof(path)) { error = ENAMETOOLONG; break; }
+		struct stat status;
+		if (lstat(path, &status) != 0) { if (errno == ENOENT) continue; error = errno; break; }
+		if (S_ISLNK(status.st_mode)) continue;
+		if (S_ISDIR(status.st_mode)) error = thaw_inputs(path);
+		else if (S_ISREG(status.st_mode) && chmod(path, 0600) != 0) error = errno;
+		if (error != 0) break;
+	}
+	closedir(dir);
+	if (error == 0 && chmod(root, 0700) != 0) error = errno;
+	return error;
 }
 
 static int start(char **words, posix_spawn_file_actions_t *files, posix_spawnattr_t *how, int32_t out, int32_t errors,
@@ -43,6 +104,35 @@ static int start(char **words, posix_spawn_file_actions_t *files, posix_spawnatt
 	if (error == 0 && cwd != NULL) error = posix_spawn_file_actions_addchdir_np(files, cwd);
 	char *clean[] = {"PATH=/usr/bin:/bin", "HOME=home", "TMPDIR=tmp", "LANG=C.UTF-8", "TERM=dumb", NULL};
 	return error == 0 ? posix_spawnp(child, words[0], files, how, words, cwd == NULL ? environ : clean) : error;
+}
+
+// Direct proof commands need a parent-death signal. posix_spawn has no portable
+// hook for one, so use the small fork/exec path only for these commands. The
+// child performs only async-signal-safe setup before exec.
+static int32_t start_at_direct(char **words, int32_t out, int32_t errors, const char *cwd) {
+	pid_t parent = getpid();
+	pid_t child = fork();
+	if (child < 0) return -errno;
+	if (child == 0) {
+#ifdef __linux__
+		if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(127);
+#endif
+		if (setpgid(0, 0) != 0) _exit(127);
+		if (chdir(cwd) != 0) _exit(127);
+		if (dup2(open("/dev/null", O_RDONLY), STDIN_FILENO) < 0) _exit(127);
+		if (out < 0) {
+			int fd = open("/dev/null", O_WRONLY);
+			if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0) _exit(127);
+		} else if (dup2(out, STDOUT_FILENO) < 0) _exit(127);
+		if (errors < 0) {
+			int fd = open("/dev/null", O_WRONLY);
+			if (fd < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(127);
+		} else if (dup2(errors, STDERR_FILENO) < 0) _exit(127);
+		char *clean[] = {"PATH=/usr/bin:/bin", "HOME=home", "TMPDIR=tmp", "LANG=C.UTF-8", "TERM=dumb", NULL};
+		execvpe(words[0], words, clean);
+		_exit(127);
+	}
+	return child;
 }
 
 // Starts the program that the first word names, looked up in PATH. Each word ends with a NUL. A descriptor below 0 is none, which
@@ -117,11 +207,14 @@ int32_t snek_runner_spawn(const uint8_t *bytes, size_t length, int32_t out, int3
 
 int32_t snek_runner_spawn_at(const uint8_t *bytes, size_t length, const uint8_t *cwd_bytes, size_t cwd_length,
 					 int32_t out, int32_t errors, int32_t cores) {
+	(void)cores;
 	if (cwd_length == 0 || memchr(cwd_bytes, 0, cwd_length) != NULL) return -EINVAL;
 	char *cwd = malloc(cwd_length + 1);
 	if (cwd == NULL) return -ENOMEM;
 	memcpy(cwd, cwd_bytes, cwd_length);
 	cwd[cwd_length] = 0;
+	int frozen = freeze_inputs(cwd);
+	if (frozen != 0) { free(cwd); return -frozen; }
 	// Reuse the normal argument parser by copying the command into a NUL-terminated buffer.
 	if (length == 0) { free(cwd); return -EINVAL; }
 	uint8_t *copy = malloc(length);
@@ -134,18 +227,20 @@ int32_t snek_runner_spawn_at(const uint8_t *bytes, size_t length, const uint8_t 
 	if (words == NULL) { free(copy); free(cwd); return -ENOMEM; }
 	char *word = (char *)copy;
 	for (size_t i = 0; i < count; i++) { words[i] = word; word += strlen(word) + 1; }
-	pid_t child = 0;
-	posix_spawn_file_actions_t files;
-	int error = posix_spawn_file_actions_init(&files);
-	if (error == 0) {
-		posix_spawnattr_t how;
-		error = posix_spawnattr_init(&how);
-		if (error == 0) error = start(words, &files, &how, out, errors, cores, -1, cwd, &child);
-		posix_spawnattr_destroy(&how);
-	}
-	posix_spawn_file_actions_destroy(&files);
+	int32_t child = start_at_direct(words, out, errors, cwd);
 	free(words); free(copy); free(cwd);
-	return error != 0 ? -error : child;
+	return child;
+}
+
+int32_t snek_runner_thaw(const uint8_t *cwd_bytes, size_t cwd_length) {
+	if (cwd_length == 0 || memchr(cwd_bytes, 0, cwd_length) != NULL) return -EINVAL;
+	char *cwd = malloc(cwd_length + 1);
+	if (cwd == NULL) return -ENOMEM;
+	memcpy(cwd, cwd_bytes, cwd_length);
+	cwd[cwd_length] = 0;
+	int error = thaw_inputs(cwd);
+	free(cwd);
+	return error == 0 ? 0 : -error;
 }
 
 int32_t snek_runner_link(const uint8_t *from, size_t from_length, const uint8_t *to, size_t to_length) {
@@ -169,6 +264,23 @@ int32_t snek_runner_wait(int32_t process) {
 		if (errno != EINTR) {
 			return -errno;
 		}
+	}
+	return WIFEXITED(status) ? WEXITSTATUS(status) : 256 + WTERMSIG(status);
+}
+
+// Waits for a direct proof process while its private process group still has
+// the leader as a zombie. That lets the group be killed before the PID or PGID
+// can be reused by an unrelated process, and closes pipes held by descendants.
+int32_t snek_runner_wait_at(int32_t process) {
+	siginfo_t info;
+	if (process <= 0) return -EINVAL;
+	while (waitid(P_PID, process, &info, WEXITED | WNOWAIT) < 0) {
+		if (errno != EINTR) return -errno;
+	}
+	if (kill(-process, SIGKILL) < 0 && errno != ESRCH) return -errno;
+	int status = 0;
+	while (waitpid(process, &status, 0) < 0) {
+		if (errno != EINTR) return -errno;
 	}
 	return WIFEXITED(status) ? WEXITSTATUS(status) : 256 + WTERMSIG(status);
 }

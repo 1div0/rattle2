@@ -118,7 +118,7 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         }
     }
     let (gone, mut collected) = choose(held, &pins, limits, now);
-    let invalidates_checked = !gone.entries.is_empty();
+    let invalidates_checked = !gone.entries.is_empty() || !gone.objects.is_empty();
     // Like sandbox roots, installed tools expire by age. A zero step budget must still allow
     // the next proof to start. Count expired files in both real and dry runs.
     let mut discard = |meta: &fs::Metadata| {
@@ -192,15 +192,11 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
     if is_dry {
         return Ok(collected);
     }
-    // The entries go first, so that if this is killed, none is left that names a deleted object.
-    for key in gone.entries {
-        fs::remove_file(root.join("steps").join(key.to_string()))?;
-    }
     if invalidates_checked {
         let checked = root.join(crate::checked::FOLDER);
         if checked.is_dir() {
-            // The checked marker summarizes the complete step cache. Any
-            // receipt deletion makes every marker unsafe to reuse.
+            // Invalidate before deleting a receipt or object. If collection is
+            // interrupted, the next check cannot trust a stale marker.
             for entry in fs::read_dir(&checked)? {
                 let entry = entry?;
                 if entry.file_type()?.is_file() {
@@ -208,6 +204,10 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
                 }
             }
         }
+    }
+    // The entries go first, so that if this is killed, none is left that names a deleted object.
+    for key in gone.entries {
+        fs::remove_file(root.join("steps").join(key.to_string()))?;
     }
     for digest in gone.copies {
         fs::remove_file(unpacked.join(digest.to_string()))?;

@@ -10,7 +10,7 @@ use snek_plan::steps::{Planned, common, in_library, in_proofs, name, name_specs,
 /// Reports what is unproved, starting from AnTT's cache of the last trial. It writes nothing that another step could read.
 pub fn trial(it: &Crate, as_program: bool, logics: &Logic, made: &[Planned], only: &[Vec<u8>]) -> Draft {
     let mut draft = Draft::new();
-    say_all(&mut draft, &[&RATTLE, b"theorem", b"--output", &trial_of(it), b"--threads", b"12", b"--trial"]);
+    say_all(&mut draft, &[&RATTLE, b"theorem", b"--output", &trial_of(it), b"--threads", b"12", b"--trial", b"--untracked"]);
     if only.len() > 0 {
         'only: for prefix in only {
             option(&mut draft, b"--only", prefix);

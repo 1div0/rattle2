@@ -5,7 +5,7 @@ use crate::entry::hex;
 use crate::process;
 use sha256::sha256;
 use snek_key::request::{Digest, Entry};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Component;
@@ -90,10 +90,10 @@ impl Job {
             shared.check(it)?;
         }
         let said = format!("{}/said.{}", shared.scratch, self.id);
-        let errors = File::create(&said).map_err(|it| format!("can't write {said}: {it}"))?;
+        let mut errors = File::create(&said).map_err(|it| format!("can't write {said}: {it}"))?;
         let done = match &self.how {
             How::Sealed { words, lends_cores } => self.seal(words, *lends_cores, &errors, shared),
-            How::Direct { words, stdlib, checkout, has_checkout } => self.direct(words, stdlib, checkout, *has_checkout, &errors, shared),
+            How::Direct { words, stdlib, checkout, has_checkout } => self.direct(words, stdlib, checkout, *has_checkout, &mut errors, shared),
         };
         let text = bytes(&said)?;
         let shown = |why: String| format!("{why}: {}", String::from_utf8_lossy(&text));
@@ -104,7 +104,7 @@ impl Job {
         Ok(done)
     }
 
-    fn direct(&self, words: &[Vec<u8>], stdlib: &str, checkout: &str, has_checkout: bool, errors: &File, shared: &Arc<Shared>) -> Result<Done, String> {
+    fn direct(&self, words: &[Vec<u8>], stdlib: &str, checkout: &str, has_checkout: bool, errors: &mut File, shared: &Arc<Shared>) -> Result<Done, String> {
         let root = format!("{}/stage.{}", shared.scratch, self.id);
         for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
             fs::create_dir_all(format!("{root}/{name}")).map_err(|it| format!("can't stage {root}/{name}: {it}"))?;
@@ -127,7 +127,11 @@ impl Job {
         if has_checkout {
             link(checkout, &format!("{root}/rattle"))?;
         }
-        let status = process::run_at(words, &root, errors)?;
+        let status = if words.first().is_some_and(|it| it == b"axioms") {
+            self.axioms(words, &root, errors)?.status
+        } else {
+            process::run_at(words, &root, &*errors)?
+        };
         let mut done = Done { status: 0, outputs: Vec::new(), kept: None, text: Vec::new() };
         done.status = status;
         if let Some(path) = &self.kept {
@@ -144,6 +148,32 @@ impl Job {
         }
         let _ = fs::remove_dir_all(&root);
         Ok(done)
+    }
+
+    fn axioms(&self, words: &[Vec<u8>], root: &str, errors: &mut File) -> Result<Done, String> {
+        let [_, committed, list] = words else { return Err(String::from("invalid axioms command")); };
+        let committed = String::from_utf8(committed.clone()).map_err(|_| String::from("axiom path isn't UTF-8"))?;
+        let list = String::from_utf8(list.clone()).map_err(|_| String::from("axiom list path isn't UTF-8"))?;
+        safe_path(&committed)?;
+        safe_path(&list)?;
+        let committed_path = format!("{root}/{committed}");
+        let listed_path = format!("{root}/{list}");
+        let listed = fs::read_to_string(&listed_path).map_err(|it| format!("can't read {listed_path}: {it}"))?;
+        let expected = match fs::read_to_string(&committed_path) {
+            Ok(it) => it.split_inclusive('\n').filter(|it| !it.starts_with("    // Why: ")).collect::<String>(),
+            Err(it) if it.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(it) => return Err(format!("can't read {committed_path}: {it}")),
+        };
+        if listed == expected {
+            return Ok(Done { status: 0, outputs: Vec::new(), kept: None, text: Vec::new() });
+        }
+        let mut text = format!("error: the verdict rests on other axioms than this file has. Read each that is new, say why it holds, and test it\n --> {committed}:1:1\n");
+        let expected: BTreeSet<_> = expected.lines().collect();
+        let listed_lines: BTreeSet<_> = listed.lines().collect();
+        for line in listed_lines.difference(&expected) { text.push_str(&format!("> {line}\n")); }
+        for line in expected.difference(&listed_lines) { text.push_str(&format!("< {line}\n")); }
+        errors.write_all(text.as_bytes()).map_err(|it| format!("can't write axiom diagnostics: {it}"))?;
+        Ok(Done { status: 1, outputs: Vec::new(), kept: None, text: Vec::new() })
     }
 
     fn seal(&self, words: &[Vec<u8>], lends_cores: bool, errors: &File, shared: &Arc<Shared>) -> Result<Done, String> {

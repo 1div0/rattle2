@@ -4,6 +4,8 @@ use anyhow::{Result, ensure};
 
 use std::fs::File;
 use std::io::{Read, Write};
+#[cfg(not(unix))]
+use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -40,6 +42,8 @@ impl Cores {
             .create(cfg!(not(unix)))
             .open(&path)?;
         pipe.write_all(&vec![b'.'; count])?;
+        #[cfg(not(unix))]
+        pipe.seek(SeekFrom::Start(0))?;
         Ok(Cores {
             pipe,
             path,
@@ -52,10 +56,16 @@ impl Cores {
     }
 }
 pub fn using<T>(mut pipe: &File, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    #[cfg(not(unix))]
+    return run();
+    #[cfg(not(unix))]
+    pipe.seek(SeekFrom::Start(0))?;
     pipe.read_exact(&mut [0])?;
     struct Return<'a>(&'a File);
     impl Drop for Return<'_> {
         fn drop(&mut self) {
+            #[cfg(not(unix))]
+            let _ = self.0.seek(SeekFrom::End(0));
             let _ = self.0.write_all(b".");
         }
     }

@@ -4,19 +4,33 @@ mod Ledger ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, drop_next, same_or_not, take_next
-from Rattle.snek_key.types use request-Entry as Entry
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.snek_key.types use request-Entry as Entry, request-TAG as TAG
 use Rattle.snek_ledger.crate.needs as needs
 from Rattle.snek_ledger.specs.Commands use Text, is_same, proves
 from Rattle.snek_ledger.specs.Lemmas.Proofs use no_less
 from Rattle.snek_ledger.specs.Lemmas.Trees use at_last, at_pushed, read_there, same_some, shown, shown_by_key, still_at, was_asked
 from Rattle.snek_ledger.specs.Runs use Grounded, Run, Shown, any
-from Rattle.snek_ledger.specs.Steps use ahead, ask, at, find, found_in, put, read, read_all
+from Rattle.snek_ledger.specs.Steps use ahead, ask, at, find, found_in, is_axioms, is_direct, is_image, put, read, read_all, toolchain_digest
+from Rattle.snek_key.specs.Requests use frame
+from Rattle.sha256.specs use sha256
 from Rattle.snek_ledger.types use
     Done, Failed, Missing, Open, ledger-Input as Input, ledger-Ledger as Ledger, ledger-State as State
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, false, inl, inr, length, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌∷◌, ◌++◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, false, inl, inr, length, not, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌∷◌, ◌++◌
 from native.List use drop_of_length-le, get_elem?-eq-none, lengths, set, take, take_of_length-le
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ledger-impl-Toolchain-digest-returns {𝓁} : needs.ledger-impl-Toolchain-digest-returns-goal {𝓁}
+unfolding toolchain_digest frame is_direct is_axioms native.List.replicate
+ledger-impl-Toolchain-digest-returns known =
+    let digest = known.sha256.ensures.value in
+    let parts = [ TAG, known.args.self.now.compiler, known.args.self.now.stdlib,
+      cond known.args.step.now.has_checkout known.args.self.now.checkout [], known.args.self.now.sandbox ]
+      ++ cond (not (is_direct known.args.step.now)) [ known.args.self.now.worker ] []
+      ++ cond (is_image known.args.step.now) [ known.args.self.now.image_tools ] [] in
+    let same : known.deref-2.result.now ≡ parts = grind (equal_clones) in
+    digest ∙ ap sha256 (known.frame.ensures.value ∙ ap frame same)
 
 pub ledger-impl-Ledger-new-steps-preserved {𝓁} : needs.ledger-impl-Ledger-new-steps-preserved-goal {𝓁}
 ledger-impl-Ledger-new-steps-preserved known =
@@ -82,6 +96,10 @@ ledger-impl-Ledger-asked-returns-then-id-len known =
     let it = known.args.self.now in
     sym (ap (λ step. ask it.toolchain step (λ step. read_all it.states step.inputs))
       (get_elem?-eq-none it.steps omega))
+
+pub ledger-impl-Ledger-asked-returns {𝓁} : needs.ledger-impl-Ledger-asked-returns-goal {𝓁}
+unfolding toolchain_digest sha256 is_direct is_axioms native.List.replicate RattleSpecs.ThisTarget.usize_bits
+ledger-impl-Ledger-asked-returns known = grind_qf (known.digest.ensures.value)
 
 pub ledger-written-returns-then-id-len {𝓁} : needs.ledger-written-returns-then-id-len-goal {𝓁}
 ledger-written-returns-then-id-len known =

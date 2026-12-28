@@ -127,6 +127,8 @@ pub fn toolchain() -> Toolchain {
         compiler: file("rattle"),
         stdlib: "stdlib".to_owned(),
         checkout: "commit".to_owned(),
+        worker: file("worker"),
+        image_tools: file("image-tools"),
         sandbox: file("sandbox"),
     }
 }

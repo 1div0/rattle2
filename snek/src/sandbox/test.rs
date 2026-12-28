@@ -166,7 +166,7 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn inherited_group_timeout_kills_the_child() -> Result<()> {
     const OWNER: &str = "SNEK_TEST_INHERITED_TIMEOUT";

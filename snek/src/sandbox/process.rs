@@ -224,43 +224,10 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
     let status = thread::scope(|scope| {
         let a = scope.spawn(|| out.read_to_end(&mut stdout));
         let b = scope.spawn(|| err.read_to_end(&mut stderr));
-        let result = if let Some(limit) = limit {
-            let (send, receive) = std::sync::mpsc::channel();
-            scope.spawn(move || {
-                let _ = send.send(child.wait());
-            });
-            match receive.recv_timeout(limit) {
-                Ok(status) => status,
-                Err(_) => {
-                    // Kill before the waiter can reap the child. On Windows,
-                    // process groups are unavailable and the child must be
-                    // terminated explicitly.
-                    group.kill();
-                    // Wait for the owner thread to reap the leader before
-                    // disarming the guard. This closes the PID-reuse window.
-                    if receive.recv().is_err() {
-                        return Err(anyhow::anyhow!("the child waiter ended before reaping"));
-                    }
-                    // Keep a status so callers can report which test timed
-                    // out. The waiter thread still joins below.
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::process::ExitStatusExt;
-                        Ok(std::process::ExitStatus::from_raw(124 << 8))
-                    }
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::ExitStatusExt;
-                        Ok(std::process::ExitStatus::from_raw(124))
-                    }
-                }
-            }
-        } else {
-            child.wait()
-        };
-        if result.is_ok() {
-            group.reaped();
-        }
+        #[cfg(unix)]
+        let result = wait_unix(&mut child, &mut group, limit);
+        #[cfg(windows)]
+        let result = wait_windows(&mut child, &mut group, limit);
         a.join().map_err(|_| anyhow::anyhow!("reading stdout"))??;
         b.join().map_err(|_| anyhow::anyhow!("reading stderr"))??;
         anyhow::Ok(result?)
@@ -270,4 +237,114 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
         stdout,
         stderr,
     })
+}
+
+#[cfg(unix)]
+fn wait_unix(
+    child: &mut Child,
+    group: &mut Group,
+    limit: Option<std::time::Duration>,
+) -> Result<std::process::ExitStatus> {
+    use std::os::unix::process::ExitStatusExt;
+    let pid = child.id();
+    let (observed_send, observed_receive) = std::sync::mpsc::channel();
+    let (release_send, release_receive) = std::sync::mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let result = loop {
+                let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+                // SAFETY: `info` is writable storage and this waits for the
+                // child PID returned by `Command::spawn`.
+                let result = unsafe {
+                    libc::waitid(
+                        libc::P_PID,
+                        pid,
+                        info.as_mut_ptr(),
+                        libc::WEXITED | libc::WNOWAIT,
+                    )
+                };
+                if result == 0 {
+                    break Ok(());
+                }
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break Err(error);
+            };
+            let _ = observed_send.send(result);
+            let _ = release_receive.recv();
+        });
+        let observed = match limit {
+            Some(limit) => match observed_receive.recv_timeout(limit) {
+                Ok(result) => {
+                    result?;
+                    true
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    // The leader is either still running or is a zombie held
+                    // by the waitid thread. In both cases its owned descendants
+                    // can be killed before the PID is reaped.
+                    group.kill();
+                    observed_receive
+                        .recv()
+                        .context("the child waiter ended before observing it")??;
+                    false
+                }
+                Err(error) => return Err(error.into()),
+            },
+            None => {
+                observed_receive
+                    .recv()
+                    .context("the child waiter ended before observing it")??;
+                true
+            }
+        };
+        if observed {
+            group.kill();
+        }
+        let status = child.wait()?;
+        group.reaped();
+        let _ = release_send.send(());
+        if observed {
+            Ok(status)
+        } else {
+            Ok(std::process::ExitStatus::from_raw(124 << 8))
+        }
+    })
+}
+
+#[cfg(windows)]
+fn wait_windows(
+    child: &mut Child,
+    group: &mut Group,
+    limit: Option<std::time::Duration>,
+) -> Result<std::process::ExitStatus> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let id = child.id();
+    let status = thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = send.send(child.wait());
+        });
+        match limit {
+            Some(limit) => match receive.recv_timeout(limit) {
+                Ok(status) => status?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    group.kill();
+                    receive
+                        .recv()
+                        .context("the child waiter ended before reaping")??;
+                    use std::os::windows::process::ExitStatusExt;
+                    Ok(std::process::ExitStatus::from_raw(124))
+                }
+                Err(error) => return Err(error.into()),
+            },
+            None => receive
+                .recv()
+                .context("the child waiter ended before reaping")??,
+        }
+    })?;
+    let _ = id;
+    group.reaped();
+    Ok(status)
 }

@@ -291,8 +291,9 @@ fn job(schedule: &Schedule, run: &Run, id: usize, before: String) -> Result<Job,
         None => None,
     };
     let image = extra.links.as_deref().unwrap_or("-");
-    let direct = step.command.first().is_some_and(|it| it == b"stdlib/rattle")
-        && step.command.get(1).is_some_and(|it| matches!(it.as_slice(), b"contracts" | b"theorem" | b"typing" | b"verdict" | b"build" | b"axioms"))
+    let direct = step.command.first().is_some_and(|it| it == b"axioms" || it == b"stdlib/rattle")
+        && (step.command.first().is_some_and(|it| it == b"axioms")
+            || step.command.get(1).is_some_and(|it| matches!(it.as_slice(), b"interface" | b"bodies" | b"contracts" | b"theorem" | b"typing" | b"verdict" | b"build")))
         && !step.command.iter().any(|it| it == b"--trial");
     let how = if direct {
         How::Direct { words: step.command.clone(), stdlib: run.sealed.stdlib.clone(), checkout: run.sealed.checkout.clone(), has_checkout: step.has_checkout }

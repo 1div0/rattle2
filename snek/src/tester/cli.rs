@@ -34,10 +34,9 @@ impl Words {
     /// Fails before anything runs if this host can't run one of the targets.
     pub fn check(&self) -> Result<()> {
         if self.cargo.is_empty() {
-            choose(
-                &host(&inherited(), self.targets.iter().any(|it| it == "armv7"))?.0,
-                &self.targets,
-            )?;
+            let wants_armv7 =
+                self.targets.is_empty() || self.targets.iter().any(|it| it == "armv7");
+            choose(&host(&inherited(), wants_armv7)?.0, &self.targets)?;
         }
         Ok(())
     }
@@ -61,12 +60,15 @@ pub(super) fn host(environment: &Environment, wants_armv7: bool) -> Result<(Host
     let has_aarch32 = match (arch, os) {
         ("arm", "linux") => true,
         ("aarch64", "linux") if wants_armv7 => {
-            process::command(environment, OsStr::new("linux32"), &BTreeMap::new())
+            let status = process::command(environment, OsStr::new("linux32"), &BTreeMap::new())
                 .arg("true")
                 .output()
-                .context("can't probe AArch32 with linux32 true")?
-                .status
-                .success()
+                .map(|it| it.status.success());
+            match status {
+                Ok(it) => it,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error).context("can't probe AArch32 with linux32 true"),
+            }
         }
         _ => false,
     };

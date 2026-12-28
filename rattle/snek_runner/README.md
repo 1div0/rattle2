@@ -3,7 +3,7 @@
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| `snek_runner` has no undefined behavior | **Proven** by Rattle, about its MIR, given [two axioms](snek_runner.verdict.axioms) about its C |
+| `snek_runner` has no undefined behavior | **Proven** by Rattle, about its MIR, given [six axioms](snek_runner.verdict.axioms) about its C |
 | On x86-64 Linux [`snek_runner`](#the-runner-in-rattle) decides by default. It agrees with the Rust bootstrap on every crate here and rejects the invalid plans in [the tests](../../snek/src/runner/test.rs). On ARM64 Linux the Rust decides. `mir2llvm`'s build of the runner agrees with it there on `snek status` of each crate without foreign code, and rejects the same plans. It refuses the two with foreign code, whose verdicts take x86-64 Linux | **Tested**, [in detail](#the-runner-in-rattle) |
 <!-- /proven -->
 
@@ -15,7 +15,7 @@ Installed runners and saved `status` answers expire after `--cache-days` without
 
 The Rust `snek` still reads each `snek.toml`, plans the steps, keeps the files of the cache and prints. It gives its plan to the runner, which believes none of it. The runner reads and hashes the crates, finds in their bytes which declare foreign code, and checks each input of a step before the step reads it. Proof commands are staged in a fresh directory and execute `stdlib/rattle` directly with a cleared environment. Print, interpreter, test and image commands use the separately hashed Rust worker. The runner hashes what comes out, writes and reads the receipts, and settles each claim. If the plan claims what its steps can't show, both exit with 2. Rust replays the steps and stops on a different key or standing. The runner also decides why steps ran in `prove` and `check`. A later `explain` prints those recorded reasons, even if the files have changed since.
 
-**What is proven** is all that [the plan's check](../snek_plan/README.md#the-plan-in-rattle), [the schedule](../snek_schedule/README.md#the-schedule-in-rattle) and [the standing](../snek_standing/README.md#the-standing-in-rattle) say of their arguments, and that the runner's own code has no undefined behavior. Its verdict is `conditional` on [two axioms](snek_runner.verdict.axioms) about [its C](process.c), which starts a process and waits for it.
+**What is proven** is all that [the plan's check](../snek_plan/README.md#the-plan-in-rattle), [the schedule](../snek_schedule/README.md#the-schedule-in-rattle) and [the standing](../snek_standing/README.md#the-standing-in-rattle) say of their arguments, and that the runner's own code has no undefined behavior. Its verdict is `conditional` on [six axioms](snek_runner.verdict.axioms) about [its C](process.c), which stages, starts, tears down and waits for processes.
 
 **What is only tested** is all that lies between those crates and the machine: that the runner hands them the files as they are and says what they answer, its sandbox, its receipts and that C.
 
@@ -23,7 +23,7 @@ The Rust `snek` still reads each `snek.toml`, plans the steps, keeps the files o
 |---|---|
 | [A planner that lies](../../snek/src/runner/test.rs) about crates that Rattle proves | It omits a file, says that only the program has it, swaps a hash, hides an `extern`, passes a trial off as a proof, or plans before an edit. The runner says `Wrong` each time, or that the step failed. An undeclared foreign image script ends the run before any step |
 | `snek status --json` of every crate here | The same bytes from both |
-| [The C](process_test.c) | Each part of both axioms that one process can try, including the `__step` stdin handoff and process-group behavior, with AddressSanitizer |
+| [The C](process_test.c) | Each part of the six axioms that one process can try, including the `__step` stdin handoff, read-only staging, descendant teardown and process-group behavior, with AddressSanitizer |
 
 `just test-runner` also runs all of [`test.sh`](../test.sh) and [`test_external.sh`](../test_external.sh) with it.
 

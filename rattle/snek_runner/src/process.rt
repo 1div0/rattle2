@@ -43,6 +43,15 @@ fn wait_status(child: i32) -> Result<u8, String> {
     }
 }
 
+fn wait_status_at(child: i32) -> Result<u8, String> {
+    match foreign::wait_at(child) {
+        0 => Ok(0),
+        it if it < 0 => Err(format!("can't wait for it: error {}", 0 - it as i64)),
+        it if it >= 256 => Err(format!("signal {}", it - 256)),
+        it => u8::try_from(it).map_err(|_| format!("invalid exit status {it}")),
+    }
+}
+
 fn wait(child: i32) -> Result<(), String> {
     match foreign::wait(child) {
         0 => Ok(()),
@@ -59,7 +68,12 @@ pub fn run(words: &[Vec<u8>], to: &File) -> Result<(), String> {
 
 /// Runs a command directly from a fresh staging directory with a cleared environment.
 pub fn run_at(words: &[Vec<u8>], cwd: &str, to: &File) -> Result<u8, String> {
-    wait_status(start_at(words, cwd, to)?)
+    let status = wait_status_at(start_at(words, cwd, to)?);
+    let thaw = foreign::thaw(cwd.as_bytes());
+    if thaw != 0 {
+        return Err(format!("can't thaw {cwd}: error {}", 0 - thaw as i64));
+    }
+    status
 }
 
 /// Runs a program and gives its output to `read`, which may stop before its end. Returns that and how the program ended.

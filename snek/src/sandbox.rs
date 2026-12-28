@@ -61,13 +61,16 @@ struct Sealed {
 }
 impl Sealed {
     fn digest(&self) -> Digest {
-        Digest::of_parts([
+        let parts = vec![
             LAYOUT.as_bytes(),
             self.commit.as_bytes(),
-            self.worker.as_bytes(),
-            self.image_tools.as_bytes(),
             self.source.as_bytes(),
-        ])
+        ];
+        #[cfg(feature = "scale-stub")]
+        let scale = crate::scale().then_some(b"scale-stub".as_slice());
+        #[cfg(not(feature = "scale-stub"))]
+        let scale: Option<&[u8]> = None;
+        Digest::of_parts(parts.into_iter().chain(scale))
     }
 }
 
@@ -89,6 +92,10 @@ fn tool_version(program: &str, args: &[&str]) -> Result<Digest> {
 
 impl Sandbox {
     pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
+        Self::new_with_images(caches, pins, false)
+    }
+
+    pub fn new_with_images(caches: &Path, pins: &Pins, need_image_tools: bool) -> Result<Self> {
         let work_root = caches.join("rattle2/snek");
         fs::create_dir_all(&work_root)?;
         sweep_stale(&work_root)?;
@@ -99,12 +106,16 @@ impl Sandbox {
             .map(PathBuf::from)
             .unwrap_or(worker);
         let worker_hash = hash(&File::open(&worker)?)?;
-        // Foreign image scripts may invoke either compiler. Include both
-        // versions in the sandbox identity so an image is never reused after
-        // its host toolchain changes.
-        let cc = tool_version("cc", &["--version"])?;
-        let rustc = tool_version("rustc", &["-vV"])?;
-        let image_tools = Digest::of_parts([cc.as_bytes(), rustc.as_bytes()]);
+        // Foreign image scripts may invoke either compiler. Probe them only
+        // when this repository has an image plan, so ordinary proof and test
+        // runs work on hosts without a C or Rust compiler.
+        let image_tools = if need_image_tools {
+            let cc = tool_version("cc", &["--version"])?;
+            let rustc = tool_version("rustc", &["-vV"])?;
+            Digest::of_parts([cc.as_bytes(), rustc.as_bytes()])
+        } else {
+            Digest::of(&[])
+        };
         let source = SOURCE.parse().context("invalid sandbox source digest")?;
         let sealed = Sealed {
             stdlib: pins.stdlib.clone(),
@@ -141,6 +152,12 @@ impl Sandbox {
     }
     pub fn digest(&self) -> Digest {
         self.sealed.digest()
+    }
+    pub fn worker_digest(&self) -> Digest {
+        self.sealed.worker
+    }
+    pub fn image_tools_digest(&self) -> Digest {
+        self.sealed.image_tools
     }
     pub fn run(
         &self,
@@ -290,9 +307,9 @@ fn sweep_stale_locked(root: &Path) -> Result<()> {
 }
 
 pub struct Work<'a> {
+    _lock: File,
     dir: TempDir,
     commit: &'a str,
-    _lock: File,
 }
 impl Drop for Work<'_> {
     fn drop(&mut self) {
@@ -315,9 +332,9 @@ impl Sealed {
         let lock = crate::store::open_lock(dir.path().join(".lock"))?;
         lock.lock()?;
         let work = Work {
+            _lock: lock,
             dir,
             commit: &self.commit,
-            _lock: lock,
         };
         drop(gate);
         for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
@@ -349,35 +366,19 @@ impl Sealed {
                 freeze(&entry.path())?;
             }
         }
-        copy_tree(&self.stdlib, &work.path("stdlib"))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&self.stdlib, work.path("stdlib"))?;
         if has_checkout {
-            copy_tree(&self.checkout, &work.path("rattle"))?;
-        }
-        freeze(&work.path("stdlib"))?;
-        if has_checkout {
-            freeze(&work.path("rattle"))?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&self.checkout, work.path("rattle"))?;
         }
         mode(work.dir.path(), 0o555)?;
         Ok(work)
     }
-}
-
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    let metadata = fs::metadata(from)?;
-    if metadata.is_dir() {
-        fs::create_dir(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
-        }
-    } else if metadata.is_file() {
-        fs::copy(from, to)?;
-        #[cfg(unix)]
-        mode(to, metadata.permissions().mode() & 0o777)?;
-    } else {
-        bail!("{} is not a regular file or directory", from.display());
-    }
-    Ok(())
 }
 
 impl Work<'_> {

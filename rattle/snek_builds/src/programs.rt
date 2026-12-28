@@ -62,8 +62,8 @@ pub fn compile_tool(tool: Tool, tools: &Tools) -> Draft {
     let name = name_of_tool(tool);
     say_all(&mut draft, &[b"tool", name]);
     match tool {
-        Tool::MirText => read_all(&mut draft, &chosen(&tools.printing, b"ours/mirtext/", b"")),
-        Tool::Interpret => read_all(&mut draft, &chosen(&tools.printing, b"ours/interpret/", b"")),
+        Tool::MirText => read_all(&mut draft, &chosen(&tools.printing, b"ours/steps.py", b"ours/mirtext/")),
+        Tool::Interpret => read_all(&mut draft, &chosen(&tools.printing, b"ours/steps.py", b"ours/interpret/")),
         Tool::Join => read_all(&mut draft, &tools.joining),
         Tool::Lines => read_all(&mut draft, &tools.marking),
     }
@@ -146,7 +146,7 @@ pub fn marks(crates: &[Crate], functions: Digest, lines: usize, mirtext: usize) 
     let (marked, places) = (in_proofs(&last.name, b".marked.json"), in_proofs(&last.name, b".lines"));
     let mut draft = Draft::new();
     say_all(&mut draft, &[b"marks", b"SNEK_LINES_DIGEST"]);
-    draft.read(b"/functions", Source::File(functions));
+    draft.read(b"functions", Source::File(functions));
     read_tool(&mut draft, Tool::Lines, lines);
     read_tool(&mut draft, Tool::MirText, mirtext);
     'library: for name in in_order() {

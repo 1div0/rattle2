@@ -90,6 +90,7 @@ mod test {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn concurrent_interpreters_share_core_slots() {
         let cores = Cores::new(1).unwrap();

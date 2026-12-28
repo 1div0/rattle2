@@ -60,9 +60,14 @@ pub fn kill_process_group(pgid: i32, signal: Signal) -> io::Result<()> {
 pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
     // SAFETY: `kill` accepts any process id and signal number. No Rust references cross the FFI boundary.
     let result = unsafe { libc::kill(pid, signal.as_raw()) };
-    (result == 0)
-        .then_some(())
-        .ok_or_else(io::Error::last_os_error)
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = io::Error::last_os_error();
+        (error.raw_os_error() == Some(libc::ESRCH))
+            .then_some(())
+            .ok_or(error)
+    }
 }
 
 /// Kill a process and the descendants visible in its Linux process tree.
@@ -92,7 +97,17 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
             Err(error) => return Err(error),
         };
         for task in tasks {
-            let children = match fs::read_to_string(task?.path().join("children")) {
+            let task = match task {
+                Ok(task) => task,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(libc::ESRCH) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let children = match fs::read_to_string(task.path().join("children")) {
                 Ok(children) => children,
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound
@@ -124,4 +139,15 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
         }
     }
     first_error.map_or(Ok(()), Err)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod test {
+    use super::*;
+
+    #[test]
+    fn an_exited_tree_is_already_killed() {
+        assert!(kill_process_tree(i32::MAX, Signal::KILL).is_ok());
+        assert!(kill_process(i32::MAX, Signal::KILL).is_ok());
+    }
 }
