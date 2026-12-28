@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Focused checks for the release builder's fail-closed and reproducible parts."""
 
+import email
 import importlib.util
 import io
 import json
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from xml.etree import ElementTree
 import zipfile
 
 
@@ -22,6 +24,7 @@ assert SPEC and SPEC.loader
 PACKAGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACKAGE)
 COMMIT = "a" * 40
+ARGS = SimpleNamespace(name="demo", version="1.0.0", license="MIT OR Apache-2.0", repository="https://example.com/owner/demo")
 
 
 class PackageTests(unittest.TestCase):
@@ -93,7 +96,9 @@ class PackageTests(unittest.TestCase):
             root = Path(directory)
             source, mir = root / "source", root / "rpkg.sha256"
             source.mkdir()
-            (source / "Cargo.toml").write_text('[package]\nname = "demo"\nversion = "1.0.0"\n')
+            (source / "Cargo.toml").write_text(
+                '[package]\nname = "demo"\nversion = "1.0.0"\nlicense = "MIT"\nrepository = "https://example.com/owner/demo"\n'
+            )
             mir.write_text("mir")
             for abi in ("abi3", "abi3t"):
                 name = "linux-x64/libdemo_py.so"
@@ -116,7 +121,7 @@ class PackageTests(unittest.TestCase):
                 library = root / "libraries" / target / "libdemo_c.a"
                 library.parent.mkdir(parents=True)
                 library.write_text(target)
-            entries, targets = PACKAGE.xcframework(SimpleNamespace(name="demo"), root, root / "libraries")
+            entries, targets = PACKAGE.xcframework(ARGS, root, root / "libraries")
             self.assertEqual(targets, ["ios-arm64", "ios-simulator-arm64", "mac-arm64", "mac-x64"])
             slices = plistlib.loads(entries["Info.plist"])["AvailableLibraries"]
             self.assertEqual(len(slices), 3)
@@ -154,7 +159,7 @@ class PackageTests(unittest.TestCase):
             target.mkdir(parents=True)
             (target / "libdemo_py.dylib").write_bytes(b"native")
             out = root / "out"
-            args = SimpleNamespace(name="demo", version="1.0.0")
+            args = ARGS
             PACKAGE.wheel(
                 out,
                 args,
@@ -182,7 +187,7 @@ class PackageTests(unittest.TestCase):
             libraries.mkdir(parents=True)
             (libraries / "demo.node").write_bytes(b"addon")
             out = root / "out"
-            args = SimpleNamespace(name="demo", version="1.0.0")
+            args = ARGS
             PACKAGE.npm(
                 out,
                 args,
@@ -203,6 +208,79 @@ class PackageTests(unittest.TestCase):
             (binding / "index.mjs").write_text("export {};\n")
             with self.assertRaisesRegex(SystemExit, "doesn't load its addon"):
                 PACKAGE.npm(out, args, {}, root / "bindings", root / "libraries", False)
+
+    def test_license_and_repository_are_the_workspaces_if_the_crate_has_none(self):
+        workspace = '[workspace.package]\nlicense = "MIT"\nrepository = "https://example.com/owner/demo"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "demo").mkdir()
+            (root / "demo/Cargo.toml").write_text('[package]\nname = "demo"\nversion = "1.0.0"\nlicense.workspace = true\n')
+            # Without `tomllib`, as Python 3.9 has none.
+            for modules in ({}, {"tomllib": None}):
+                with self.subTest(modules=modules), mock.patch.dict(sys.modules, modules):
+                    (root / "Cargo.toml").write_text(workspace)
+                    facts = PACKAGE.cargo_facts(root / "demo")
+                    self.assertEqual((facts["license"], facts["repository"]), ("MIT", "https://example.com/owner/demo"))
+                    (root / "Cargo.toml").write_text('[workspace.package]\nlicense = "MIT"\n')
+                    with self.assertRaisesRegex(SystemExit, "has a repository"):
+                        PACKAGE.cargo_facts(root / "demo")
+
+    def test_each_npm_package_has_its_own_name_and_says_where_it_is_from(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = (HERE / "../../snek-ffi/src/native/node.mjs").read_text().replace("NAME", "demo")
+            for kind in ("node", "react-native", "web"):
+                (root / kind).mkdir()
+                (root / kind / "index.mjs").write_text(source)
+            (root / "react-native/package.json").write_text('{"name": "demo", "description": "its own"}')
+            for target in ("android-arm64", "android-x64", "ios-arm64", "ios-simulator-arm64"):
+                (root / "libraries" / target).mkdir(parents=True)
+                (root / "libraries" / target / "libdemo.a").write_bytes(b"archive")
+            names = {}
+            for kind in ("node", "react-native", "web"):
+                file = PACKAGE.npm(root, ARGS, {}, root, root / "libraries", kind == "react-native", kind == "web")
+                with tarfile.open(root / file) as value:
+                    package = json.load(value.extractfile("package/package.json"))
+                self.assertEqual(file, f"{package['name']}-1.0.0.tgz")
+                self.assertEqual(package["license"], ARGS.license)
+                self.assertEqual(package["repository"], {"type": "git", "url": "git+https://example.com/owner/demo.git"})
+                names[kind] = package["name"]
+            self.assertEqual(names, {"node": "demo", "react-native": "demo-react-native", "web": "demo-web"})
+
+    def test_pom_has_what_maven_central_asks_for(self):
+        pom = ElementTree.fromstring(PACKAGE.pom(ARGS, ""))
+        get = lambda path: [it.text for it in pom.findall(path, {"": "http://maven.apache.org/POM/4.0.0"})]
+        self.assertEqual(get("licenses/license/name"), ["MIT", "Apache-2.0"])
+        self.assertEqual(get("licenses/license/url")[1], "https://spdx.org/licenses/Apache-2.0.html")
+        self.assertEqual(get("scm/url"), [ARGS.repository])
+        self.assertEqual(get("developers/developer/organizationUrl"), ["https://example.com/owner"])
+        for path in ("name", "description", "url", "scm/connection"):
+            self.assertTrue(get(path)[0], path)
+
+    def test_sdist_says_the_same_as_a_wheel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "python/demo").mkdir(parents=True)
+            (root / "python/demo/__init__.py").write_text("")
+            (root / "libraries/abi3/linux-x64").mkdir(parents=True)
+            (root / "libraries/abi3/linux-x64/libdemo_py.so").write_bytes(b"native")
+            wheel = PACKAGE.wheel(root, ARGS, {}, root, root / "libraries/abi3/linux-x64", "cp311-abi3", "linux-x64")
+            with zipfile.ZipFile(root / wheel) as value:
+                metadata = value.read("demo-1.0.0.dist-info/METADATA")
+            with tarfile.open(root / PACKAGE.sdist(root, ARGS, {}, root, root / "libraries")) as value:
+                self.assertEqual(value.extractfile("demo-1.0.0/PKG-INFO").read(), metadata)
+            said = email.message_from_bytes(metadata)
+            self.assertEqual((said["Name"], said["Version"], said["License-Expression"]), ("demo", "1.0.0", ARGS.license))
+
+    def test_package_names_no_glue_of_another_language(self):
+        info = {"mir": {"demo": "1", "demo_c": "2", "demo_py": "3", "demo_node": "4"}}
+        for language, wanted in {
+            "go": ["demo", "demo_c"],
+            "python": ["demo", "demo_py"],
+            "react-native": ["demo", "demo_node"],
+            "web": ["demo"],
+        }.items():
+            self.assertEqual(list(PACKAGE.of_language(info, "demo", language)["mir"]), wanted)
 
 
 if __name__ == "__main__":

@@ -65,7 +65,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     );
     let commit = git(&repo.root, ["rev-parse", "HEAD"])?;
     let manifest = repo.manifest()?;
-    let (folder, _) = place(&repo, &manifest, program)?;
+    let (folder, is_several) = place(&repo, &manifest, program)?;
     let languages = if requested.is_empty() {
         LANGUAGES.to_vec()
     } else {
@@ -102,18 +102,21 @@ pub(super) fn run(request: Request) -> Result<()> {
     } else {
         std::env::current_dir()?.join(output)
     };
-    if output.exists() {
-        if !is_default_output {
-            ensure!(
-                output.is_dir() && output.read_dir()?.next().is_none(),
-                "--out {} must be an empty directory",
-                output.display()
-            );
-        } else {
-            fs::remove_dir_all(&output).with_context(|| output.display().to_string())?;
-        }
+    if !is_default_output && output.exists() {
+        ensure!(
+            output.is_dir() && output.read_dir()?.next().is_none(),
+            "--out {} must be an empty directory",
+            output.display()
+        );
     }
-    let bindings = output.join("bindings");
+    // All of it is made beside the output, which stays as it is if anything here fails.
+    let parent = output.parent().context("the output is a root")?;
+    fs::create_dir_all(parent).with_context(|| parent.display().to_string())?;
+    let staging = tempfile::Builder::new()
+        .prefix(".ffi-pack-")
+        .tempdir_in(parent)?;
+    let staged = staging.path().join("packed");
+    let bindings = staged.join("bindings");
     fs::create_dir_all(&bindings)
         .with_context(|| format!("create binding staging {}", bindings.display()))?;
 
@@ -153,10 +156,16 @@ pub(super) fn run(request: Request) -> Result<()> {
     }
 
     if languages.iter().any(|it| matches!(it, Language::Web)) {
-        build_web(&repo.root, &library.api.crates, &bindings.join("web"))?;
+        // The folder says what a library of several crates exports of each.
+        let crates = if is_several {
+            vec![program.to_owned()]
+        } else {
+            library.api.crates.clone()
+        };
+        build_web(&repo.root, &crates, &bindings.join("web"))?;
     }
 
-    let libraries = output.join("libraries");
+    let libraries = staged.join("libraries");
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
     let shell = llvm_shell(&repo.root)?;
@@ -170,7 +179,12 @@ pub(super) fn run(request: Request) -> Result<()> {
         &libraries,
     )?;
     if languages.iter().any(|it| matches!(it, Language::Kotlin)) {
-        build_kotlin(&bindings, &libraries.join("kotlin"), &repo.root)?;
+        build_kotlin(
+            &bindings,
+            &libraries.join("kotlin"),
+            &package_name,
+            &repo.root,
+        )?;
     }
 
     let rattle_commit = root_rattle_commit(&repo.root)?;
@@ -188,7 +202,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         .arg("--libraries")
         .arg(&libraries)
         .arg("--out")
-        .arg(&output)
+        .arg(&staged)
         .arg("--name")
         .arg(&package_name)
         .arg("--version")
@@ -213,6 +227,10 @@ pub(super) fn run(request: Request) -> Result<()> {
             String::from_utf8_lossy(&result.stderr)
         ));
     }
+    if output.exists() {
+        fs::remove_dir_all(&output).with_context(|| output.display().to_string())?;
+    }
+    fs::rename(&staged, &output).with_context(|| output.display().to_string())?;
     print!("{}", String::from_utf8_lossy(&result.stdout));
     println!(
         "packed {} {} at {}",
@@ -691,14 +709,15 @@ fn build_web(root: &Path, crates: &[String], out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_kotlin(bindings: &Path, libraries: &Path, root: &Path) -> Result<()> {
+fn build_kotlin(bindings: &Path, libraries: &Path, name: &str, root: &Path) -> Result<()> {
     fs::create_dir_all(libraries)?;
     let classes = libraries.join("classes.jar");
     let script = r#"
 set -eu
 fast="$3.fastnative.jar"
 kotlinc "$1" -d "$fast"
-kotlinc -classpath "$fast:$COROUTINES" "$2"/*.kt -d "$3"
+# The module names a file in META-INF, of which an Android app with two libraries can't have two.
+kotlinc -module-name "$4" -classpath "$fast:$COROUTINES" "$2"/*.kt -d "$3"
 rm -f "$fast"
 # What the JAR's POM asks for, from the names that Maven has these jars by.
 cd "$(dirname "$3")"
@@ -724,6 +743,7 @@ rm -r META-INF
         .arg(bindings.join("compileOnly/FastNative.kt"))
         .arg(bindings.join("kotlin"))
         .arg(&classes)
+        .arg(name)
         .current_dir(root)
         .output()
         .context("compile Kotlin bindings")?;

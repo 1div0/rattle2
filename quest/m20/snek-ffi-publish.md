@@ -36,6 +36,13 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
 - **Before the first upload of each:** an Android app loads the AAR, and an app on a phone or in a simulator runs the packed React Native package. [No test does either yet](/docs/snek-ffi.md#packing-a-release).
 - **Docs:** document `snek ffi publish` and `[release.ffi]` in [`docs/snek-ffi.md`](/docs/snek-ffi.md), stating clearly that Rattle's proof covers the MIR and that packaging, semver diffing, and publishing are **tested**.
 
+## Waiting
+
+- Maintainer: which Maven group do the JAR and the AAR of a library have? `snek ffi pack` writes `snek.ffi:NAME`, and nothing is published yet, so it changes in one line until the first upload. Maven Central asks for proof that we own the namespace, and `snek.ffi` is no domain of ours.
+  - `io.github.kixel-ai` (Recommended) - Central verifies it by the GitHub organization, with no domain to keep
+  - A group under a domain that we own - reads better, but needs a DNS record for as long as we publish
+  - Keep `snek.ffi` - only for a registry of our own, as Central refuses it
+
 ## Related
 
 - [Pack the bindings for every registry, reproducibly](/docs/snek-ffi.md#packing-a-release) - produces the packed FFI artifacts and embedded source-commit/version/MIR metadata that `snek ffi publish` verifies and uploads

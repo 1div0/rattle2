@@ -63,45 +63,62 @@ def files(root: Path) -> list[tuple[str, Path]]:
     )
 
 
-def cargo_facts(source: Path) -> dict[str, object]:
-    manifest = source / "Cargo.toml"
-    if not manifest.is_file():
-        fail(f"{manifest} does not exist")
+def cargo_tables(manifest: Path) -> dict[str, dict[str, object]]:
+    """The `[package]` and the `[workspace.package]` of a Cargo.toml."""
     try:
         import tomllib
     except ImportError:
         # The builder is also used on the macOS host that ships Python 3.9.  The package fields
         # we need are simple strings, so keep this fallback independent of a third-party TOML
         # module.
-        value = {"package": {}}
-        in_package = False
+        tables: dict[str, dict[str, object]] = {}
+        table = None
         for line in manifest.read_text().splitlines():
             stripped = line.strip()
             if stripped.startswith("["):
-                in_package = stripped == "[package]"
+                name = stripped.strip("[]")
+                table = tables.setdefault(name, {}) if name in ("package", "workspace.package") else None
                 continue
-            if not in_package or "=" not in stripped:
+            if table is None or "=" not in stripped:
                 continue
             key, raw = (part.strip() for part in stripped.split("=", 1))
             if raw.startswith('"') and raw.endswith('"'):
-                value["package"][key] = raw[1:-1]
-    else:
-        with manifest.open("rb") as stream:
-            value = tomllib.load(stream)
-    package = value.get("package")
-    if not isinstance(package, dict):
+                table[key] = raw[1:-1]
+        return tables
+    with manifest.open("rb") as stream:
+        value = tomllib.load(stream)
+    found = {"package": value.get("package"), "workspace.package": value.get("workspace", {}).get("package")}
+    return {name: table for name, table in found.items() if isinstance(table, dict)}
+
+
+def cargo_facts(source: Path) -> dict[str, str]:
+    manifest = source / "Cargo.toml"
+    if not manifest.is_file():
+        fail(f"{manifest} does not exist")
+    package = cargo_tables(manifest).get("package")
+    if package is None:
         fail(f"{manifest} has no [package] table")
     name = package.get("name")
     version = package.get("version")
     if not isinstance(name, str) or not isinstance(version, str):
         fail(f"{manifest} has no package name and version")
-    return {
-        "cargo_name": name,
-        "cargo_version": version,
-        "description": package.get("description"),
-        "license": package.get("license"),
-        "repository": package.get("repository"),
-    }
+    facts = {"cargo_name": name, "cargo_version": version}
+    # The crates that `snek rs` writes don't have these, which are then those of the workspace.
+    tables = [package]
+    for folder in [source, *source.resolve().parents]:
+        above = folder / "Cargo.toml"
+        workspace = cargo_tables(above).get("workspace.package") if above.is_file() else None
+        if workspace is not None:
+            tables.append(workspace)
+            break
+    for key in ("license", "repository"):
+        value = next((table[key] for table in tables if isinstance(table.get(key), str)), None)
+        if value is None:
+            fail(f"neither {manifest} nor its workspace has a {key}, which registries ask for")
+        facts[key] = value
+    if not re.fullmatch(r"https://[^/\s]+/[^/\s]+/[^/\s]+", facts["repository"]):
+        fail(f"the repository {facts['repository']} isn't an https://HOST/OWNER/NAME")
+    return facts
 
 
 def mir_hashes(requested: list[str]) -> dict[str, str]:
@@ -117,7 +134,7 @@ def mir_hashes(requested: list[str]) -> dict[str, str]:
     return dict(sorted(hashes.items()))
 
 
-def metadata(args: argparse.Namespace, facts: dict[str, object], hashes: dict[str, str]) -> dict[str, object]:
+def metadata(args: argparse.Namespace, facts: dict[str, str], hashes: dict[str, str]) -> dict[str, object]:
     return {
         "schema": 1,
         "name": args.name,
@@ -128,6 +145,16 @@ def metadata(args: argparse.Namespace, facts: dict[str, object], hashes: dict[st
         "rattle_commit": args.rattle_commit,
         "proof": "Rattle proves the MIR. Translation, native code, packaging layouts and generated bindings are tested.",
     }
+
+
+# How the crate of glue ends that the libraries of a language are of. The web's has none.
+GLUE = {"c": "c", "cpp": "c", "go": "c", "swift": "c", "python": "py", "kotlin": "kt", "node": "node", "react-native": "node"}
+
+
+def of_language(info: dict[str, object], name: str, language: str) -> dict[str, object]:
+    """Without the glue of other languages, so that a package has the same bytes whichever others are packed with it."""
+    others = {f"{name}_{glue}" for glue in GLUE.values()} - {f"{name}_{GLUE.get(language)}"}
+    return {**info, "mir": {crate: mir for crate, mir in info["mir"].items() if crate not in others}}
 
 
 def stamp(info: dict[str, object]) -> bytes:
@@ -279,6 +306,14 @@ PYTHON_PLATFORMS = {
 }
 
 
+def core_metadata(args: argparse.Namespace) -> bytes:
+    """The METADATA of a wheel and the PKG-INFO of an sdist, which PyPI wants to agree."""
+    return (
+        f"Metadata-Version: 2.4\nName: {args.name}\nVersion: {args.version}\nSummary: The functions of {args.name} for Python\n"
+        f"License-Expression: {args.license}\nProject-URL: Repository, {args.repository}\nRequires-Python: >=3.11\n"
+    ).encode()
+
+
 def wheel(
     out: Path,
     args: argparse.Namespace,
@@ -307,11 +342,7 @@ def wheel(
     extension_suffix = ".pyd" if extension.suffix == ".pyd" else ".so"
     entries[f"{package}/{extension_name}{extension_suffix}"] = extension.read_bytes()
     dist = f"{package}-{args.version}.dist-info"
-    entries[f"{dist}/METADATA"] = (
-        f"Metadata-Version: 2.4\nName: {args.name}\nDescription: The C functions of {args.name}\nVersion: {args.version}\n"
-        "Requires-Python: >=3.11\n"
-        "License-Expression: MIT OR Apache-2.0\n\n"
-    ).encode()
+    entries[f"{dist}/METADATA"] = core_metadata(args)
     entries[f"{dist}/WHEEL"] = (
         "Wheel-Version: 1.0\nGenerator: snek-ffi\nRoot-Is-Purelib: false\n"
         f"Tag: {abi}-{PYTHON_PLATFORMS[target]}\n"
@@ -349,11 +380,16 @@ def sdist(out: Path, args: argparse.Namespace, info: dict[str, object], binding:
     entries: dict[str, bytes] = {}
     for relative, path in files(binding / "python"):
         entries[f"{root}/{relative}"] = path.read_bytes()
+    entries[f"{root}/PKG-INFO"] = core_metadata(args)
+    # What the PKG-INFO says too, as a wheel of the sdist takes it from here. Older setuptools don't know such a `license`.
     entries[f"{root}/pyproject.toml"] = (
-        "[build-system]\nrequires = [\"setuptools>=68\"]\nbuild-backend = \"setuptools.build_meta\"\n\n"
+        "[build-system]\nrequires = [\"setuptools>=77\"]\nbuild-backend = \"setuptools.build_meta\"\n\n"
         "[project]\n"
         f"name = \"{args.name}\"\nversion = \"{args.version}\"\n"
-        "requires-python = \">=3.11\"\n"
+        f"description = \"The functions of {args.name} for Python\"\n"
+        f"license = \"{args.license}\"\n"
+        "requires-python = \">=3.11\"\n\n"
+        f"[project.urls]\nRepository = \"{args.repository}\"\n"
     ).encode()
     entries[f"{root}/setup.py"] = (
         "from pathlib import Path\n"
@@ -422,7 +458,8 @@ def go_module(out: Path, args: argparse.Namespace, info: dict[str, object], bind
     entries = directory_entries(binding / "go", "go/")
     if f"go/{package}/{package}.go" not in entries:
         fail(f"{binding} has no Go package {package}")
-    entries["go.mod"] = f"module {args.name}\n\ngo 1.23\n".encode()
+    # The first Go whose cgo takes the `noescape` and `nocallback` of `go::package`.
+    entries["go.mod"] = f"module {args.name}\n\ngo 1.24\n".encode()
     flags = ""
     targets = []
     for target, constraint in GO_TARGETS.items():
@@ -441,6 +478,24 @@ def go_module(out: Path, args: argparse.Namespace, info: dict[str, object], bind
     filename = f"{args.name}-{args.version}-go.tar.gz"
     tar_write(out / filename, entries)
     return filename
+
+
+def pom(args: argparse.Namespace, dependencies: str) -> bytes:
+    """With all that Maven Central asks for. The developer is the owner of the repository."""
+    host, owner, _ = args.repository.removeprefix("https://").split("/")
+    licenses = "".join(
+        f"<license><name>{it}</name><url>https://spdx.org/licenses/{it}.html</url></license>" for it in args.license.split(" OR ")
+    )
+    return (
+        '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>snek.ffi</groupId>'
+        f"<artifactId>{args.name}</artifactId><version>{args.version}</version>"
+        f"<name>{args.name}</name><description>The functions of {args.name} for Kotlin and Java</description><url>{args.repository}</url>"
+        f"<licenses>{licenses}</licenses>"
+        f"<developers><developer><id>{owner}</id><organization>{owner}</organization>"
+        f"<organizationUrl>https://{host}/{owner}</organizationUrl></developer></developers>"
+        f"<scm><connection>scm:git:{args.repository}.git</connection><url>{args.repository}</url></scm>"
+        f"<dependencies>{dependencies}</dependencies></project>\n"
+    ).encode()
 
 
 def jar(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path) -> str | None:
@@ -464,11 +519,7 @@ def jar(out: Path, args: argparse.Namespace, info: dict[str, object], binding: P
         f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version></dependency>"
         for group, artifact, version in needs
     )
-    entries[f"META-INF/maven/snek.ffi/{args.name}/pom.xml"] = (
-        '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>snek.ffi</groupId>'
-        f"<artifactId>{args.name}</artifactId><version>{args.version}</version>"
-        f"<dependencies>{dependencies}</dependencies></project>\n"
-    ).encode()
+    entries[f"META-INF/maven/snek.ffi/{args.name}/pom.xml"] = pom(args, dependencies)
     entries["META-INF/snek-ffi.json"] = package_info({**info, "targets": targets}, entries)
     filename = f"{args.name}-{args.version}-maven.jar"
     zip_write(out / filename, entries)
@@ -564,6 +615,11 @@ let package = Package(
     return name
 
 
+def npm_name(name: str, kind: str) -> str:
+    """Each its own, as npm has one archive for a name and version."""
+    return name.lower() + ("" if kind == "node" else f"-{kind}")
+
+
 def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path, react: bool, web: bool = False) -> str:
     root = binding / ("web" if web else ("react-native" if react else "node"))
     if not root.is_dir():
@@ -573,7 +629,19 @@ def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: P
     package_path = root / "package.json"
     if package_path.is_file():
         package_json = json.loads(package_path.read_text())
-    package_json.update({"name": str(args.name).lower(), "version": args.version, "type": "module"})
+    kind = "react-native" if react else "web" if web else "node"
+    name = npm_name(args.name, kind)
+    package_json.setdefault("description", f"The functions of {args.name} for {'the web' if web else 'Node'}")
+    package_json.update(
+        {
+            "name": name,
+            "version": args.version,
+            "type": "module",
+            "license": args.license,
+            # `npm publish --provenance` compares it with the repository that publishes.
+            "repository": {"type": "git", "url": f"git+{args.repository}.git"},
+        }
+    )
     if web:
         package_json.update({"main": "./index.mjs", "types": "./index.d.ts", "exports": {".": {"types": "./index.d.ts", "default": "./index.mjs"}}})
     elif not react:
@@ -612,9 +680,9 @@ def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: P
             if path.suffix == ".node":
                 entries[f"libs/{relative}"] = path.read_bytes()
     entries["snek-ffi.json"] = package_info(info if web else attested(info, libraries), entries)
-    name = f"{args.name}-{'react-native-' if react else 'web-' if web else ''}{args.version}.tgz"
-    tar_write(out / name, {f"package/{relative}": data for relative, data in entries.items()})
-    return name
+    filename = f"{name}-{args.version}.tgz"
+    tar_write(out / filename, {f"package/{relative}": data for relative, data in entries.items()})
+    return filename
 
 
 def react_native_libraries(args: argparse.Namespace, binding: Path, libraries: Path) -> dict[str, bytes]:
@@ -656,29 +724,63 @@ def aar(out: Path, args: argparse.Namespace, info: dict[str, object], libraries:
     return name
 
 
+# Refuses what the package has no library for, rather than link that of another system.
+CMAKE = r"""# Written by `snek ffi pack`.
+if(TARGET @NAME@)
+  return()
+endif()
+set(_snek_processor "${CMAKE_SYSTEM_PROCESSOR}")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+  set(_snek_processor "${CMAKE_OSX_ARCHITECTURES}")
+endif()
+if(ANDROID)
+  set(_snek_system android)
+elseif(WIN32)
+  set(_snek_system windows)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  string(TOLOWER "${CMAKE_OSX_SYSROOT}" _snek_sysroot)
+  if(_snek_sysroot MATCHES "iphonesimulator")
+    set(_snek_system ios-simulator)
+    # What clang then compiles for.
+    if(NOT _snek_processor)
+      set(_snek_processor "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+    endif()
+  else()
+    set(_snek_system ios)
+    if(NOT _snek_processor)
+      set(_snek_processor arm64)
+    endif()
+  endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(_snek_system mac)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(_snek_system linux)
+else()
+  set(_snek_system "${CMAKE_SYSTEM_NAME}")
+endif()
+if(_snek_processor MATCHES "^([Aa][Rr][Mm]64|aarch64)$")
+  set(_snek_processor arm64)
+elseif(_snek_processor MATCHES "^(x86_64|AMD64|amd64|x64)$")
+  set(_snek_processor x64)
+endif()
+get_filename_component(_snek_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(_snek_library "${_snek_root}/lib/${_snek_system}-${_snek_processor}/lib@NAME@_c.a")
+if(WIN32)
+  set(_snek_library "${_snek_root}/lib/${_snek_system}-${_snek_processor}/@NAME@_c.lib")
+endif()
+if(NOT EXISTS "${_snek_library}")
+  set(${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
+  set(${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE "@NAME@ has no library for ${_snek_system} on ${_snek_processor}")
+  return()
+endif()
+add_library(@NAME@ UNKNOWN IMPORTED)
+set_target_properties(@NAME@ PROPERTIES IMPORTED_LOCATION "${_snek_library}" INTERFACE_INCLUDE_DIRECTORIES "${_snek_root}/include")
+"""
+
+
 def c_support(args: argparse.Namespace) -> dict[str, bytes]:
     support = {}
-    cmake_name = args.name.replace("-", "_")
-    support[f"cmake/{args.name}Config.cmake"] = (
-        f"set(_snek_root \"${{CMAKE_CURRENT_LIST_DIR}}/..\")\n"
-        f"if(ANDROID)\n"
-        f"  if(CMAKE_ANDROID_ARCH_ABI STREQUAL \"arm64-v8a\")\n    set(_snek_target android-arm64)\n"
-        f"  else()\n    set(_snek_target android-x64)\n  endif()\n"
-        f"elseif(WIN32)\n"
-        f"  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"^(ARM64|aarch64)\")\n    set(_snek_target windows-arm64)\n"
-        f"  else()\n    set(_snek_target windows-x64)\n  endif()\n"
-        f"elseif(APPLE)\n"
-        f"  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"^(arm64|aarch64)\")\n    set(_snek_target mac-arm64)\n"
-        f"  else()\n    set(_snek_target mac-x64)\n  endif()\n"
-        f"else()\n"
-        f"  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"^(aarch64|arm64)\")\n    set(_snek_target linux-arm64)\n"
-        f"  else()\n    set(_snek_target linux-x64)\n  endif()\n"
-        f"endif()\n"
-        f"if(WIN32)\n  set(_snek_library \"${{_snek_root}}/lib/${{_snek_target}}/{args.name}_c.lib\")\n"
-        f"else()\n  set(_snek_library \"${{_snek_root}}/lib/${{_snek_target}}/lib{args.name}_c.a\")\nendif()\n"
-        f"add_library({cmake_name} UNKNOWN IMPORTED)\n"
-        f"set_target_properties({cmake_name} PROPERTIES IMPORTED_LOCATION \"${{_snek_library}}\" INTERFACE_INCLUDE_DIRECTORIES \"${{_snek_root}}/include\")\n"
-    ).encode()
+    support[f"cmake/{args.name}Config.cmake"] = CMAKE.replace("@NAME@", args.name).encode()
     for target in [*DESKTOP, "android-x64", "android-arm64", "ios-arm64", "ios-simulator-arm64"]:
         # By its path, as CMake's: `-l` would take the shared library beside it, which a program then has to find when it runs.
         library = f"{args.name}_c.lib" if target.startswith("windows-") else f"lib{args.name}_c.a"
@@ -709,12 +811,14 @@ def main() -> None:
     facts = cargo_facts(args.source)
     if facts["cargo_version"] != args.version:
         fail(f"Cargo.toml version {facts['cargo_version']} differs from requested {args.version}")
+    args.license, args.repository = facts["license"], facts["repository"]
     args.out.mkdir(parents=True, exist_ok=True)
     hashes = mir_hashes(args.mir)
-    info = metadata(args, facts, hashes)
+    all_info = metadata(args, facts, hashes)
     headers = args.bindings / "include"
     artifacts: list[str] = []
     for language in args.lang:
+        info = of_language(all_info, args.name, language)
         binding = args.bindings
         libraries = args.libraries / LIBRARIES.get(language, "web")
         if language == "python":
@@ -740,7 +844,7 @@ def main() -> None:
             artifacts.append(npm(args.out, args, info, binding, libraries, True))
         elif language == "web":
             artifacts.append(npm(args.out, args, info, binding, Path("/dev/null"), False, True))
-    final = dict(info)
+    final = dict(all_info)
     final["artifacts"] = sorted(artifacts)
     (args.out / "metadata.json").write_bytes(stamp(final))
     print(json.dumps(final, sort_keys=True))

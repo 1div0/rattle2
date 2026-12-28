@@ -16,42 +16,6 @@
 
 `snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [JavaScript](#node-and-react-native) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go, Python and Kotlin. Its TypeScript is rust2's, as Node's binding [refuses two of its functions](#node-and-react-native).
 
-## Packing a release
-
-`snek ffi pack CRATE` writes the packages of the eight native languages from the MIR of one clean checkout, and publishes nothing:
-
-```bash
-rattle/snek.sh ffi pack slab                                     # all eight, for every target, in .tmp/ffi-pack/slab/VERSION
-rattle/snek.sh ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
-rattle/snek.sh ffi pack slab --lang web                          # the npm package of what `snek js` writes
-just ffi-release slab                                            # pack it in two new checkouts, and compare the bytes
-just ffi-release-consume                                         # install those of `moq_wire`, and make the recorded calls
-```
-
-| Language | Package | Targets |
-|---|---|---|
-| Python | `cp311-abi3` and `cp315-abi3t` wheels, and an sdist that has their libraries | Linux, macOS and Windows |
-| Swift | One zip: a SwiftPM package around a static XCFramework | macOS, iOS and its simulator on ARM64 |
-| Kotlin and Java | A JAR that loads its own library, and an AAR | Linux, macOS and Windows, and Android |
-| C and C++ | An archive each, with files for CMake and `pkg-config` | All ten of `snek c` |
-| Go | A module that links the static library in it | Linux, macOS and Windows |
-| Node | An npm package | Linux, macOS and Android. Windows needs a list of Node-API's exports, which `snek c` doesn't write |
-| React Native | An npm package | iOS, its simulator on ARM64, and Android |
-
-- **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the commit of Rattle that proved it, the targets, and the hash of each file.
-- **What it refuses:** a checkout with changes, a crate without committed MIR, bindings of other MIR, and a library that isn't the one it built of this commit and MIR. For C, C++, Go and Swift, it also refuses a library that lacks a function of the header.
-- **A break needs an incompatible version.** It compares what the crate exports to C with the `api.json` of the last release: the highest `NAME-ffi-vVERSION` tag below this commit, or `--baseline COMMIT`. Without either, there is nothing to break. If that release has no `api.json`, it counts as a break. This is so whichever native languages are packed.
-- **Any host packs all of it**, also the XCFramework, as no step needs Xcode.
-
-| Claim | How we know |
-|---|---|
-| The crate's MIR and that of its glue have what [their sections](catalog.md) say | **Proven** by Rattle. No proof covers what LLVM makes of it, the bindings in each language, or anything of a package |
-| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host and for React Native. Both checkouts are on one host. That an ARM64 Mac and x86-64 Linux give the same bytes of all of `slab`'s was **tested once**, on 2026-12-27 |
-| Each package works with nothing of this checkout | **Tested** by [`consume.sh`](../ffi/release/consume.sh): it installs those of `moq_wire`, and makes the calls that Rattle's interpreter recorded, from C, C++, Go, Python 3.11, 3.15 and 3.15 without a GIL, the sdist, Kotlin on HotSpot, Node, Bun and the web's in Node. Only for the host's own system, and Swift's only on a Mac |
-| React Native's package has each library where its CMake and its XCFramework name it | **Tested** there. `just ci` builds no app of it |
-| The iOS and Windows libraries, and the AAR, work once installed | Not tested |
-| It refuses a stale library, a missing symbol and a timestamp in an archive | **Tested** by [`test_package.py`](../ffi/release/test_package.py), and the version of a break by [a test of `snek`](../snek/src/ffi/pack/test.rs) |
-
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
 just mir slab_c                      # prove those. Git has the result, so no later step needs Rattle
@@ -216,6 +180,49 @@ Only what a program can do to a lender by hand differs:
 
 The runtime's part is **proven**: [who has the value and its lender](../rattle/ffi_runtime/README.md#who-may-use-a-handle), and that a value which a call uses isn't disposed of. What the engines, `native.mjs` and the compiled addon do is only **tested**, [in detail](#node-and-react-native).
 
+## Packing a release
+
+`snek ffi pack CRATE` writes the packages of the eight native languages from the MIR of one clean checkout, and publishes nothing:
+
+```bash
+rattle/snek.sh ffi pack slab                                     # all eight, for every target, in .tmp/ffi-pack/slab/VERSION
+rattle/snek.sh ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
+rattle/snek.sh ffi pack slab --lang web                          # the npm package of what `snek js` writes
+just ffi-release slab                                            # pack it in two new checkouts, and compare the bytes
+just ffi-release-consume                                         # install those of `moq_wire`, and make the recorded calls
+```
+
+| Language | Package | Targets |
+|---|---|---|
+| Python | `cp311-abi3` and `cp315-abi3t` wheels, and an sdist that has their libraries | Linux, macOS and Windows |
+| Swift | One zip: a SwiftPM package around a static XCFramework | macOS, iOS and its simulator on ARM64 |
+| Kotlin and Java | A JAR that loads its own library, and an AAR | Linux, macOS and Windows, and Android |
+| C and C++ | An archive each, with files for CMake and `pkg-config` | All ten of `snek c` |
+| Go | A module that links the static library in it | Linux, macOS and Windows |
+| Node | The npm package `NAME` | Linux, macOS and Android. Windows needs a list of Node-API's exports, which `snek c` doesn't write |
+| React Native | The npm package `NAME-react-native` | iOS, its simulator on ARM64, and Android |
+| The web, by `--lang web` | The npm package `NAME-web`, of what `snek js` writes | Any with WebAssembly GC |
+
+- **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the commit of Rattle that proved it, the targets, and the hash of each file.
+- **What it refuses:** a checkout with changes, a crate without committed MIR, bindings of other MIR, and a library that isn't the one it built of this commit and MIR. For C, C++, Go and Swift, it also refuses a library that lacks a function of the header.
+- **A break needs an incompatible version.** It compares what the crate exports to C with the `api.json` of the last release: the highest `NAME-ffi-vVERSION` tag below this commit, or `--baseline COMMIT`. Without either, there is nothing to break. If that release has no `api.json`, it counts as a break. This is so whichever native languages are packed.
+- **The license and the repository** in the metadata for npm, PyPI and Maven are those of the crate's `Cargo.toml`, or else of its workspace. Without them it packs nothing.
+- **CMake** gets an error for a system or a processor that the package has no library for, and never another's. A build for iOS gets iOS's, or its simulator's by `CMAKE_OSX_SYSROOT`.
+- **Go 1.24** is the oldest that takes the module, as its cgo is the first with `noescape` and `nocallback`.
+- **The web's package of [several crates](#a-library-of-several-crates)** exports what `library.toml` picks of each, as `snek js FOLDER` does.
+- **A pack that fails** leaves the output folder as it was.
+- **Any host packs all of it**, also the XCFramework, as no step needs Xcode.
+
+| Claim | How we know |
+|---|---|
+| The crate's MIR and that of its glue have what [their sections](catalog.md) say | **Proven** by Rattle. No proof covers what LLVM makes of it, the bindings in each language, or anything of a package |
+| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host and for React Native. Both checkouts are on one host. That an ARM64 Mac and x86-64 Linux give the same bytes of all of `slab`'s was **tested once**, on 2026-12-27 |
+| Each package works with nothing of this checkout | **Tested** by [`consume.sh`](../ffi/release/consume.sh): it installs those of `moq_wire`, and makes the calls that Rattle's interpreter recorded, from C, C++, Go, Python 3.11, 3.15 and 3.15 without a GIL, the sdist, Kotlin on HotSpot, Node, Bun and the web's in Node. Only for the host's own system, and Swift's only on a Mac |
+| React Native's package has each library where its CMake and its XCFramework name it | **Tested** there. `just ci` builds no app of it |
+| CMake picks the library of each system | **Tested** by `consume.sh`, which sets the variables that a toolchain of that system would, and links only the host's |
+| The iOS and Windows libraries, and the AAR, work once installed | Not tested |
+| It refuses a stale library, a missing symbol and a timestamp in an archive, and its metadata has the license and the repository | **Tested** by [`test_package.py`](../ffi/release/test_package.py), and the version of a break by [a test of `snek`](../snek/src/ffi/pack/test.rs). Nothing was uploaded to a registry |
+
 ## A library of several crates
 
 A `library.toml` lists proven crates and what the library exports of each. [`ffi`'s](../ffi/library.toml) has `moq_wire`, `slab`, `moq_auth` and `moq_mux_core`:
@@ -240,6 +247,7 @@ rattle2_moq_wire_read(version, kind, chunk, &read, &read_error, &status);       
 ```
 
 - **A name has the library and the module in front**: `rattle2_moq_slab_Cache` in C, `rattle2_moq::slab_Cache` in C++ and `rattle2moq.SlabCache` in Go. What has no name in Rattle, such as `rattle2_moq_Bytes`, is the library's, and all crates share it.
+- **JavaScript has each crate below its own name**, `api.moq_wire` and not `api.wire`, in Node's and React Native's package and in the web's.
 - **One program.** `snek ffi` [joins](../rattle-ir/src/join.rs) the crates' interfaces, and refuses two that differ under one path, as if two versions of a crate were proven. The crate that it writes uses all of the listed ones, so Rattle proves them together, and what two of them use is there once.
 - **A type belongs to the crate that declares it.** `moq_session` and `moq_ietf_session` both name streams by `session_edge::Stream`. If a library lists all three, `session_edge` has it, and a stream of one session goes into a function of the other. `session_edge` needs no proof of its own for that.
 - **Refused, by name:**
@@ -416,7 +424,7 @@ rattle/snek.sh c slab_node --name slab --react-native --target ios-arm64 --targe
 ```
 
 ```ts
-import { load } from "slab"; // or the package of `snek js`, or the one for React Native
+import { load } from "slab"; // or once packed "slab-web", of `snek js`, or "slab-react-native"
 const api = await load();
 const { Cache } = api.slab;
 using cache = Cache.new(65536, 64, 1n << 20n); // dropped at the end of the block. A `u64` is a `bigint`, and a `u32` a `number`

@@ -81,6 +81,8 @@ use_cpp() {
 		project(consumer CXX)
 		set(CMAKE_CXX_STANDARD 23)
 		find_package(moq_wire CONFIG REQUIRED)
+		# As a dependency's config may too.
+		find_package(moq_wire CONFIG REQUIRED)
 		find_package(Threads REQUIRED)
 		add_executable(calls calls.cpp)
 		target_link_libraries(calls moq_wire Threads::Threads)
@@ -88,7 +90,72 @@ use_cpp() {
 	nixpkgs cmake -S . -B build -Dmoq_wire_DIR="$PWD/package/cmake"
 	nixpkgs cmake --build build
 	timeout 120 build/calls "$answers"
-	echo "C++ agrees"
+
+	# Which library each system gets, of a package that has all of them, or none and an error. No toolchain of theirs is here, so
+	# this sets what each would.
+	local it
+	mkdir systems
+	cp -r package/cmake systems/
+	for it in {linux,mac,ios,ios-simulator,android}-arm64 {linux,mac,android}-x64; do
+		install -D /dev/null "systems/lib/$it/libmoq_wire_c.a"
+	done
+	for it in windows-arm64 windows-x64; do install -D /dev/null "systems/lib/$it/moq_wire_c.lib"; done
+	cat >systems/CMakeLists.txt <<-'END'
+		cmake_minimum_required(VERSION 3.25)
+		project(systems NONE)
+		# In a scope of its own, as a target is.
+		function(check wanted)
+		  foreach(it APPLE WIN32 ANDROID CMAKE_OSX_ARCHITECTURES CMAKE_OSX_SYSROOT CMAKE_SYSTEM_NAME CMAKE_SYSTEM_PROCESSOR)
+		    set(${it} "")
+		  endforeach()
+		  set(CMAKE_HOST_SYSTEM_PROCESSOR arm64)
+		  foreach(it ${ARGN})
+		    string(REGEX MATCH "^([^=]+)=(.*)$" _ "${it}")
+		    string(REPLACE "," ";" value "${CMAKE_MATCH_2}")
+		    set(${CMAKE_MATCH_1} "${value}")
+		  endforeach()
+		  set(moq_wire_DIR "${CMAKE_SOURCE_DIR}/cmake")
+		  find_package(moq_wire CONFIG QUIET)
+		  set(got none)
+		  if(moq_wire_FOUND)
+		    get_target_property(got moq_wire IMPORTED_LOCATION)
+		    cmake_path(GET got PARENT_PATH got)
+		    cmake_path(GET got FILENAME got)
+		  endif()
+		  if(NOT got STREQUAL wanted)
+		    message(FATAL_ERROR "${ARGN} got ${got}, not ${wanted}")
+		  endif()
+		endfunction()
+		file(STRINGS systems.txt systems)
+		set(at 0)
+		foreach(line ${systems})
+		  separate_arguments(line)
+		  # Each has a folder of its own, as an imported target is there for the rest of one.
+		  math(EXPR at "${at} + 1")
+		  file(WRITE "${CMAKE_BINARY_DIR}/of/${at}/CMakeLists.txt" "check(${line})")
+		  add_subdirectory("${CMAKE_BINARY_DIR}/of/${at}" "${CMAKE_BINARY_DIR}/in/${at}")
+		endforeach()
+	END
+	cat >systems/systems.txt <<-'END'
+		ios-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=/X/iPhoneOS27.2.sdk
+		ios-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=iphoneos CMAKE_OSX_ARCHITECTURES=arm64
+		ios-simulator-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=/X/iPhoneSimulator27.2.sdk
+		ios-simulator-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=iphonesimulator CMAKE_OSX_ARCHITECTURES=arm64
+		none APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=iphonesimulator CMAKE_OSX_ARCHITECTURES=x86_64
+		none APPLE=1 CMAKE_SYSTEM_NAME=tvOS CMAKE_SYSTEM_PROCESSOR=arm64
+		mac-arm64 APPLE=1 CMAKE_SYSTEM_NAME=Darwin CMAKE_SYSTEM_PROCESSOR=arm64
+		mac-x64 APPLE=1 CMAKE_SYSTEM_NAME=Darwin CMAKE_SYSTEM_PROCESSOR=arm64 CMAKE_OSX_ARCHITECTURES=x86_64
+		none APPLE=1 CMAKE_SYSTEM_NAME=Darwin CMAKE_SYSTEM_PROCESSOR=arm64 CMAKE_OSX_ARCHITECTURES=arm64,x86_64
+		linux-arm64 CMAKE_SYSTEM_NAME=Linux CMAKE_SYSTEM_PROCESSOR=aarch64
+		linux-x64 CMAKE_SYSTEM_NAME=Linux CMAKE_SYSTEM_PROCESSOR=x86_64
+		none CMAKE_SYSTEM_NAME=Linux CMAKE_SYSTEM_PROCESSOR=riscv64
+		android-arm64 ANDROID=1 CMAKE_SYSTEM_NAME=Android CMAKE_SYSTEM_PROCESSOR=aarch64
+		android-x64 ANDROID=1 CMAKE_SYSTEM_NAME=Android CMAKE_SYSTEM_PROCESSOR=x86_64
+		windows-arm64 WIN32=1 CMAKE_SYSTEM_NAME=Windows CMAKE_SYSTEM_PROCESSOR=ARM64
+		windows-x64 WIN32=1 CMAKE_SYSTEM_NAME=Windows CMAKE_SYSTEM_PROCESSOR=AMD64
+	END
+	nixpkgs cmake -S systems -B systems/build
+	echo "C++ agrees, and CMake picks the library of each system"
 }
 # shellcheck disable=SC2329
 use_go() {
@@ -189,12 +256,12 @@ use_web() {
 	cp "$repo"/mir2wasmgc/tests/{web,replay}.mjs .
 	cat >calls.mjs <<-'END'
 		import { readFile } from "node:fs/promises";
-		import { load } from "moq_wire";
+		import { load } from "moq_wire-web";
 		import { replay } from "./replay.mjs";
 		import { Web } from "./web.mjs";
 
 		const text = (path) => readFile(path, "utf8");
-		const table = JSON.parse(await text("node_modules/moq_wire/index.json"));
+		const table = JSON.parse(await text("node_modules/moq_wire-web/index.json"));
 		// The package has none of the crate's test functions, of which the interpreter recorded calls too.
 		const exported = new Set(table.functions.map((it) => it.call));
 		const has = (line) => line === "" || !line.includes('"call"') || exported.has(JSON.parse(line).call);
@@ -210,6 +277,7 @@ use_react_native() {
 	local it
 	tar -xzf "$packed"/moq_wire-react-native-*.tgz
 	cd package
+	grep -Fq '"name":"moq_wire-react-native"' package.json
 	for it in arm64-v8a:android-arm64 x86_64:android-x64; do
 		grep -F "\"${it%:*}\"" -A 1 android/CMakeLists.txt | grep -Fq "set(target ${it#*:})"
 		test -s "libs/${it#*:}/libmoq_wire.a"

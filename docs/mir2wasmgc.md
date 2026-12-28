@@ -18,6 +18,8 @@ just js moq_auth moq_route --out .tmp/web
 
 By default `snek js` omits the functions in `[rs].interpreted` and, when there is no `[js]`, the exports under `cases::`. Pass `--include-tests` to build the full replay package. Filtering happens before linking, so the harnesses bring no extra types or functions into production unless the remaining exports use them.
 
+`just js FOLDER` builds the [library of several crates](snek-ffi.md#a-library-of-several-crates) in that folder, with only the exports that its `library.toml` picks.
+
 Deploy or roll back the whole directory so `index.wasm`, `index.json`, `index.mjs`, `shared.mjs`, `index.d.ts` and `index.d.mts` come from one trusted build. `load()` of [`index.mjs`](../mir2wasmgc/web.mjs) gets the files beside it, as the [native packages](snek-ffi.md#node-and-react-native) of the same crates do. Or pass `instantiate` the bytes of `index.wasm` and the **text** of `index.json`. TypeScript's NodeNext resolver uses `index.d.mts` for that import. The JSON describes each export by full MIR path, its parameters and result by type number, and the fields and variants of each type. The moved `slab_store` functions retain their historical `slab::store` facade paths. The raw Wasm exports include unchecked constructors for its own use.
 
 - `call(path, ...args)` takes numbers, bigints for 64 and 128 bits, booleans, `null` for unit, and handles. `make(type, tag, ...fields)` takes fields in declaration order, with an empty tag for a struct. `split(handle)` consumes a value and gives its tag and fields. Only the crate can construct a type with private fields or an invariant.
