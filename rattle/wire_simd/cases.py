@@ -1,6 +1,6 @@
 """Prints the inputs that the interpreter and the translation both run, each as a line of hexadecimal.
 
-Both functions of `cases.rt` read every line: as the room for values and varints, and as a key and what it masks."""
+Each function of `cases.rt` reads every line: as the room for values and varints, as a key and what it masks, and as a row and samples."""
 
 import random
 
@@ -48,4 +48,10 @@ for length in range(70):
     if length % 32 in (0, 1, 15, 16, 17, 31):
         print("mask_cases", line, "keep")
 print(random.randbytes(4 + 160).hex())
+# As a row to blend with samples: any, which are mostly no bytes, and those at and around both ends of a byte.
+for low, high in ((-32768, 32767), (-3, 3), (252, 258), (0, 255)):
+    samples = b"".join(random.randint(low, high).to_bytes(2, signed=True) for _ in range(16))
+    line = (random.randbytes(16) + samples).hex()
+    print(line)
+    print("blend_cases", line, "keep")
 print()

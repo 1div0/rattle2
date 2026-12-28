@@ -20,7 +20,6 @@ shell = [
   "nix/fmt.nix",
   "nix/hermes.nix",
   "nix/pythons.nix",
-  "nix/rattle-root.nix",
   "nix/shells/android.nix",
   "nix/shells/bench.nix",
   "nix/shells/go.nix",
@@ -198,7 +197,7 @@ if rattle/snek.sh toolchain --can-prove; then
     handoff
     # The Rust decides here, and the runner has to say the same of each crate without a [foreign]. It refuses the others, as no
     # verdict is about their x86-64 executables here.
-    own=$(git ls-files 'rattle/**/snek.toml' ':!rattle/corpus' ':!rattle/stdlib32' | xargs grep -L '^\\[foreign\\]' | xargs -n1 dirname)
+    own=$(git ls-files 'rattle/**/snek.toml' ':!rattle/corpus' | xargs grep -L '^\\[foreign\\]' | xargs -n1 dirname)
     rattle/snek.sh status --json $own > .tmp/rust.json
     SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json $own | diff .tmp/rust.json -
     # The runner also has to refuse the plans of a planner that lies.
@@ -347,6 +346,7 @@ paths = [
   "rattle/snek_schedule/**",
   "rattle/snek_standing/**",
   "rattle/spike/**",
+  "rattle/wire_simd/mir/**",
   "record/**",
   "rust-toolchain.toml",
   "snek-ffi/*/Cargo.toml",
@@ -941,8 +941,6 @@ paths = [
   "rattle-lower/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
-  "rattle/h264_mc_spike/mir/**",
-  "rattle/h264_mc_spike/snek.toml",
   "rattle/kuic_base/mir/**",
   "rattle/kuic_base/snek.toml",
   "rattle/collections/mir/**",
@@ -1205,7 +1203,6 @@ paths = [
   "rust-toolchain.toml",
   "snek-ffi/**",
   "snek-ts/**",
-  "nix/rattle-root.nix",
   "nix/shells/kotlin.nix",
   "snek.toml",
   "snek/**",

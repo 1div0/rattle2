@@ -1,10 +1,6 @@
 # Keep this root limited to the runtime libraries seen by the sandbox. Do not add curl, git or Cargo here.
+{ pkgs }:
 {
-  pkgs,
-  lib,
-  isLinux,
-}:
-lib.optionalAttrs isLinux {
   rattle-root =
     let
       usr = pkgs.buildEnv {
