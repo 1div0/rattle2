@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod pack;
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Language {
     /// The C functions, as Rattle in `rattle/CRATE_c`, and their header
@@ -32,6 +34,8 @@ enum Language {
     Node,
     /// The package of a TurboModule for React Native, with the API that `snek js` gives, and the same Rattle as for `node`
     ReactNative,
+    /// The WebAssembly package that `snek js` writes, for npm consumers
+    Web,
 }
 
 impl Language {
@@ -41,6 +45,7 @@ impl Language {
             Language::Python => Caller::Python,
             Language::Kotlin => Caller::Kotlin,
             Language::Node | Language::ReactNative => Caller::JavaScript,
+            Language::Web => Caller::JavaScript,
         }
     }
 }
@@ -48,10 +53,10 @@ impl Language {
 #[derive(Args)]
 pub struct Task {
     /// A proven crate, or the folder of a library of several, which has a library.toml
-    #[arg(value_name = "CRATE")]
-    program: String,
+    #[arg(value_name = "CRATE", num_args = 1..)]
+    programs: Vec<String>,
     /// What to write bindings for
-    #[arg(long, value_delimiter = ',', required = true)]
+    #[arg(long, value_delimiter = ',')]
     lang: Vec<Language>,
     /// Write all of it there, instead of what is Rattle to rattle/ and the rest to .tmp/ffi/CRATE
     #[arg(long, value_name = "FOLDER")]
@@ -66,12 +71,27 @@ pub struct Task {
 }
 
 pub fn run(task: Task) -> Result<()> {
+    if task.programs.first().is_some_and(|it| it == "pack") {
+        let [_, program] = task.programs.as_slice() else {
+            bail!("snek ffi pack CRATE");
+        };
+        return pack::run(program, task.lang, task.out);
+    }
+    let [program] = task.programs.as_slice() else {
+        bail!("snek ffi CRATE --lang LANGUAGE");
+    };
+    if task.lang.is_empty() {
+        bail!("snek ffi {program} needs --lang");
+    }
+    if task.lang.iter().any(|it| matches!(it, Language::Web)) {
+        bail!("web is packed by `snek ffi pack`; use `snek ffi pack {program} --lang web`");
+    }
     let repo = Repo::find()?;
-    let several = repo.root.join(&task.program);
+    let several = repo.root.join(program);
     let is_several = several.join(snek_ffi::MANIFEST).exists();
     let manifest = repo.manifest()?;
-    let folder = match (is_several, manifest.folder(&task.program)) {
-        (true, Ok(_)) => bail!("both a crate and a library are called {}", task.program),
+    let folder = match (is_several, manifest.folder(program)) {
+        (true, Ok(_)) => bail!("both a crate and a library are called {program}"),
         (true, Err(_)) => several,
         (false, it) => repo.folder(it?),
     };
@@ -80,11 +100,16 @@ pub fn run(task: Task) -> Result<()> {
         Some(out) => out.join(&repo.crates_dir),
         None => repo.root.join(&repo.crates_dir),
     };
-    let out = (task.out).unwrap_or_else(|| repo.root.join(".tmp/ffi").join(&task.program));
+    let out = (task.out).unwrap_or_else(|| repo.root.join(".tmp/ffi").join(program));
     let lock = folder.join(snek_ffi::lock::FILE);
     // A crate for Python or JavaScript alone need not be representable by value in C. A lock always describes C.
     let locked = (task.lock || lock.exists()).then_some(Caller::C);
-    let callers = task.lang.iter().map(|it| it.caller()).chain(locked);
+    let callers = task
+        .lang
+        .iter()
+        .filter(|it| !matches!(it, Language::Web))
+        .map(|it| it.caller())
+        .chain(locked);
     let mut libraries = BTreeMap::new();
     for caller in callers.collect::<BTreeSet<_>>() {
         let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
@@ -166,6 +191,7 @@ pub fn run(task: Task) -> Result<()> {
                 forget(&glue, &own, &files)?;
                 write(&glue, Ok(files))?;
             }
+            Language::Web => bail!("web is packed by `snek ffi pack`"),
         }
     }
     // Last, so that a run that fails leaves it as it was.

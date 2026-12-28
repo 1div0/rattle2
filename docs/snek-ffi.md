@@ -16,6 +16,22 @@
 
 `snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [JavaScript](#node-and-react-native) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `rattle2-moq`'s does for C, C++, Go, Python and Kotlin. Its TypeScript is rust2's, as Node's binding [refuses two of its functions](#node-and-react-native).
 
+## Packing a release
+
+`snek ffi pack CRATE` materializes all eight native language packages from one checkout. It builds
+the committed C, Python, Kotlin and Node Rattle crates for every target that `snek c` supports,
+then writes the C and C++ archives, Go module, Python `abi3` and `abi3t` wheels plus sdist, Swift
+XCFramework and SwiftPM manifest, Kotlin JAR and Android AAR, and Node and React Native npm
+tarballs. Use `--lang` with a comma-separated subset while developing. `--out` selects the
+artifact directory.
+
+Each artifact contains `snek-ffi.json`. It names the package version, source commit, every MIR
+digest, and the pinned Rattle commit. Archives use a fixed timestamp and sorted entries, so two
+clean checkouts of one commit have identical bytes. The builder refuses a missing committed MIR,
+a stale native attestation, a missing exported symbol, or a timestamped archive. Consumers and
+the generated bindings are **tested**. Rattle's **proof** covers the MIR only, and does not cover
+translation, LLVM output, packaging, or registry behavior.
+
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
 just mir slab_c                      # prove those. Git has the result, so no later step needs Rattle
