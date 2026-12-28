@@ -248,7 +248,6 @@ fn wait_unix(
     use std::os::unix::process::ExitStatusExt;
     let pid = child.id();
     let (observed_send, observed_receive) = std::sync::mpsc::channel();
-    let (release_send, release_receive) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(move || {
             let result = loop {
@@ -273,7 +272,6 @@ fn wait_unix(
                 break Err(error);
             };
             let _ = observed_send.send(result);
-            let _ = release_receive.recv();
         });
         let observed = match limit {
             Some(limit) => match observed_receive.recv_timeout(limit) {
@@ -305,7 +303,6 @@ fn wait_unix(
         }
         let status = child.wait()?;
         group.reaped();
-        let _ = release_send.send(());
         if observed {
             Ok(status)
         } else {
