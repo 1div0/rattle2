@@ -1,8 +1,9 @@
 // run.mjs bench.mjs JSON
 //
-// Times what `run.py` made in this engine. JSON is `{ glue, crates, micro }`: where the glue is, for each crate the module of each
-// kind, the folder with its cases and their functions, and the module of micro.wat. The modules of a crate take turns, and each
-// number is the least of a few samples, since whatever else the host does only adds to one. All have to give the same.
+// Times what `run.py` made in this engine. JSON is `{ glue, crates, micro, packages }`: where the glue is, for each crate the
+// module of each kind, the folder with its cases and their functions, the module of micro.wat, and the folders of whole packages. The
+// modules of a crate take turns, and each number is the least of a few samples, since whatever else the host does only adds to one.
+// All have to give the same.
 
 import { Values } from "../tests/replay.mjs";
 
@@ -37,6 +38,17 @@ export function timed(runs) {
 	return best;
 }
 
+/** What `mir2llvm`'s modules lend from: more than any case has, as their allocator is what grows their memory. */
+const ROOM = 4 << 20;
+
+/** The exports of a module of `mir2llvm`'s by their paths and by the last name of each, and what a `Lender` needs. */
+export function named({ memory, allocate, ...exports }, room) {
+	const at = allocate(room, 16);
+	if (at === 0) throw new Error("no room");
+	const paths = Object.entries(exports).filter(([path]) => path.includes("::"));
+	return { ...exports, ...Object.fromEntries(paths.map(([path, it]) => [path.split("::").at(-1), it])), memory, allocate, heap: { value: at } };
+}
+
 /** A module of one kind, and how to call a function of it with bytes that JavaScript has. */
 async function opened(kind, file, host, Lender) {
 	if (kind === "moq/js") {
@@ -51,7 +63,8 @@ async function opened(kind, file, host, Lender) {
 			throw new Error(`${name} was called`);
 		};
 	}
-	const own = (await WebAssembly.instantiate(module, imports)).exports;
+	let own = (await WebAssembly.instantiate(module, imports)).exports;
+	if (own.allocate !== undefined) own = named(own, ROOM);
 	// Rust's allocator has no page that it didn't ask for itself.
 	const heap = own.heap ?? { value: own.memory.grow(2) * 0x10000 };
 	const lender = new Lender({ memory: own.memory, heap });
@@ -104,7 +117,24 @@ async function comb(all, host, files) {
 	const [runs, checks] = [{}, []];
 	for (const [kind, { own }] of Object.entries(all)) {
 		let samples;
-		if (own.run !== undefined) {
+		if (own.allocate !== undefined) {
+			// Results go to the address that comes first. A `Filter` has 12 bytes, a `Fade` 32, and an `Option<Comb>` starts with its `Comb`.
+			const [old, next, fade, it] = [12, 12, 32, 40].map((size) => own.allocate(size, 4));
+			const at = own.allocate(4 * (START + COUNT + 120), 4);
+			samples = new Float32Array(own.memory.buffer, at, START + COUNT);
+			new Float32Array(own.memory.buffer, at + 4 * samples.length, 120).set(weights);
+			const window = own.allocate(8, 4);
+			new Uint32Array(own.memory.buffer, window, 2).set([at + 4 * samples.length, 120]);
+			const tapset = own.allocate(1, 1);
+			for (const [to, period, gain, kind] of [[old, 100, 0.5, 0], [next, 150, 0.25, 1]]) {
+				new Uint8Array(own.memory.buffer)[tapset] = kind;
+				own.filter(to, period, gain, tapset);
+			}
+			own.fade(fade, old, next, window);
+			own.comb(it, fade, START, COUNT);
+			const result = own.allocate(1, 1);
+			runs[kind] = () => own.filter_in_place(result, at, START + COUNT, it);
+		} else if (own.run !== undefined) {
 			const at = own.memory.grow(1) * 0x10000;
 			samples = new Float32Array(own.memory.buffer, at, START + COUNT);
 			new Float32Array(own.memory.buffer, at + 4 * samples.length, 120).set(weights);
@@ -212,6 +242,16 @@ async function collections(all, host, files) {
 	for (const name of ["Numbers", "Pairs", "Names"]) {
 		const makes = {};
 		for (const [kind, { own }] of Object.entries(all)) {
+			if (own.allocate !== undefined) {
+				// More than the largest of these maps has.
+				const at = own.allocate(64, 8);
+				const path = `collections::maps::impl-${name}::`;
+				makes[kind] = () => {
+					own[`${path}new`](at);
+					return (step) => own[path + step](at, ...args(step));
+				};
+				continue;
+			}
 			const description = JSON.parse(await host.text(`${files[kind]}.json`));
 			const values = new Values(own, description);
 			const { result } = description.functions.find((it) => it.export === `${name}_new`);
@@ -238,10 +278,53 @@ async function collections(all, host, files) {
 	return found;
 }
 
+/** Each request goes through a whole package as a program would call it, and leaves nothing behind. */
+const REQUESTS = {
+	"claims of a token": ({ moq_auth, types }) => {
+		const { String: text, Vec_String: Vec, Result_unit_moq_auth_decide_Refused: Result } = types;
+		const list = (...all) => Vec.make(all.map((it) => text.make(it)));
+		const claims = moq_auth.Claims.make({ root: text.make("demo"), publish: list("camera/front", "screen"), subscribe: list("") });
+		return Result.split(moq_auth.Claims.validate(claims)).tag;
+	},
+	"read a GROUP": ({ moq_coding, moq_lite, moq_wire, types, made }) => {
+		const result = moq_wire.read(moq_coding.Version.make("Lite07", {}), moq_wire.Kind.make("Group", {}), made);
+		const { fields } = types.Result_moq_wire_messages_Read_moq_wire_messages_ReadError.split(result);
+		const { message } = moq_wire.Read.split(fields._0).fields;
+		const { subscribe, key, frame_start } = moq_lite.Group.split(moq_wire.Message.split(message).fields._0).fields;
+		return `${subscribe} ${key} ${frame_start}`;
+	},
+};
+
+/** The nanoseconds of each request by each package, whose handles go one by one or, with `arena`, all at once. */
+async function requests(packages, host) {
+	const found = {};
+	for (const [name, crate, answer] of [["claims of a token", "moq_auth", "Ok"], ["read a GROUP", "moq_wire", "7 900 3"]]) {
+		const runs = {};
+		for (const [kind, folder] of Object.entries(packages[crate])) {
+			const { instantiate } = await host.load(folder + "/index.mjs");
+			const open = async () => {
+				const own = await instantiate(await host.bytes(folder + "/index.wasm"), await host.text(folder + "/index.json"));
+				if (crate !== "moq_wire") return own;
+				const made = own.reserve(5);
+				made.bytes.set([4, 7, 0x83, 0x84, 3]);
+				return { ...own, made };
+			};
+			const own = await open();
+			runs[kind] = () => REQUESTS[name](own);
+			if (own.arena === undefined) continue;
+			const other = await open();
+			runs[`${kind}, arena`] = () => other.arena(() => REQUESTS[name](other));
+		}
+		same(name, [[answer], ...Object.values(runs).map((it) => [it()])]);
+		found[name] = timed(runs);
+	}
+	return found;
+}
+
 export async function main([json], host) {
-	const { glue, crates, micro: file } = JSON.parse(json);
+	const { glue, crates, micro: file, packages } = JSON.parse(json);
 	const { Lender } = await host.load(glue);
-	const found = { micro: await micro(file, host, Lender) };
+	const found = { micro: await micro(file, host, Lender), requests: await requests(packages, host) };
 	for (const [name, { files, ...rest }] of Object.entries(crates)) {
 		const all = {};
 		for (const [kind, file] of Object.entries(files)) all[kind] = await opened(kind, file, host, Lender);

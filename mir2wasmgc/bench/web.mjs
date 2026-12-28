@@ -1,7 +1,8 @@
 // run.mjs web.mjs JSON
 //
 // Times MoQ's receive and publish loops through real streams and, in Chromium, real WebCodecs objects. JSON is `{ glue, mode, js,
-// wire, mux, read }`: where the glue is, what to do, and the files of moq-headers.ts, of frames.mir, of `next_unit` and of `messages::read`.
+// wire, mux, read, llvm, rust }`: where the glue is, what to do, and the files of moq-headers.ts, and by mir2wasmgc of frames.mir, of
+// `next_unit` and of `messages::read`. The last two are the package of `mir2llvm` and the module of `mir2rs` that have all of these.
 //
 // `mode` is `time`, or `heap` for the same work between two full collections, whose `--trace-gc` lines run.py reads. Each workload
 // first has every variant give the bytes that it should, or this throws. The variants of a workload take turns.
@@ -9,8 +10,11 @@
 // - `none` has no codec: it knows each header already.
 // - `js` reads and writes a header with the handwritten varints of `moq/js`. It has no part in `control` and `scan`.
 // - `whole` lends mir2wasmgc all bytes, `header` only those of a header, and `linear` has each payload in the module's memory.
+//   `llvm whole` and so on do the same with mir2llvm's module, and `rust whole` and so on with mir2rs's.
 // - `+ transfer` gives an `EncodedVideoChunk` each buffer that the loop has made, and `+ byob` reads into one buffer again and again.
 // - `+ reuse` copies each chunk of a stream to one buffer of JavaScript's, in the very loop that `linear` has for the module's memory.
+
+import { named } from "./bench.mjs";
 
 const hasCodecs = typeof EncodedVideoChunk !== "undefined";
 /** Two varints of 9 bytes. */
@@ -115,6 +119,15 @@ function header(own, lender) {
 		putFrame: write("put_frame"),
 		putDatagram: write("put_datagram"),
 	};
+}
+
+/** What `each` makes of the modules that have a memory of their own, by the names of their variants. */
+function others(all, each) {
+	const found = {};
+	for (const [kind, it] of Object.entries(all)) {
+		for (const [name, own] of Object.entries(each(it))) found[`${kind} ${name}`] = own;
+	}
+	return found;
 }
 
 /** Lends each chunk of a stream once, for all headers in it. */
@@ -377,7 +390,7 @@ const flat = (all) => joined(all.flatMap(([time, data]) => [new TextEncoder().en
 
 const byLoop = { receive, receiveInPlace, publish, publishWhole, datagrams, control };
 
-function receiving(size, count, { js: own, gc, lender, region }) {
+function receiving(size, count, { js: own, gc, lender, region, linears }) {
 	const { frames, heads, chunks } = framed(size, count);
 	const isAudio = size === AUDIO;
 	const again = new Uint8Array(region.length);
@@ -387,6 +400,8 @@ function receiving(size, count, { js: own, gc, lender, region }) {
 	};
 	const inPlace = (codec, room = () => again) => (keep) =>
 		byLoop.receiveInPlace({ stream: source(chunks), codec, room, take: taker(isAudio, keep) });
+	const inModule = ({ gc, region }) =>
+		inPlace({ frame: (_, at, end) => say(gc.frame(region.at + at, Math.min(HEAD, end - at))) }, () => region.bytes);
 	const all = {
 		none: one(none(heads)),
 		js: one(js(own)),
@@ -397,7 +412,12 @@ function receiving(size, count, { js: own, gc, lender, region }) {
 		"none + reuse": inPlace(none(heads)),
 		"js + reuse": inPlace(js(own)),
 		"header + reuse": inPlace(header(gc, lender)),
-		linear: inPlace({ frame: (_, at, end) => say(gc.frame(region.at + at, Math.min(HEAD, end - at))) }, () => region.bytes),
+		linear: inModule({ gc, region }),
+		...others(linears, (it) => ({
+			whole: one(whole(it.gc, it.lender)),
+			header: one(header(it.gc, it.lender)),
+			linear: inModule(it),
+		})),
 	};
 	if (hasCodecs && size > 1_200) {
 		all["js + transfer"] = one(js(own), { isGiven: true });
@@ -406,27 +426,31 @@ function receiving(size, count, { js: own, gc, lender, region }) {
 	return { all, count, size, wanted: flat(frames.map((it) => [it.time, it.data])), kept: flat };
 }
 
-function publishing(size, count, { js: own, gc, lender, region }) {
+function publishing(size, count, { js: own, gc, lender, region, linears }) {
 	const { frames, heads, wire } = framed(size, count);
 	const chunks = frames.map((it) => encoded(size === AUDIO, it.time, it.data));
 	const out = new Uint8Array(HEAD + size);
 	const one = (put, room = () => out) => (keep) => publish({ stream: drain(keep), chunks, put, room });
-	const all = {
-		none: one(none(heads).putFrame),
-		js: one(js(own).putFrame),
+	const by = ({ gc, lender, region }) => ({
 		whole: (keep) => publishWhole({ stream: drain(keep), chunks, own: gc, lender, name: "put_frame" }),
 		header: one(header(gc, lender).putFrame),
 		linear: one((_, first, second) => Number(gc.put_frame(region.at, HEAD, BigInt(first), BigInt(second), region.at, 0)), () => region.bytes),
+	});
+	const all = {
+		none: one(none(heads).putFrame),
+		js: one(js(own).putFrame),
+		...by({ gc, lender, region }),
+		...others(linears, by),
 	};
 	return { all, count, size, wanted: wire, kept: joined };
 }
 
-function datagramsIn(count, { js: own, gc, lender, region }) {
+function datagramsIn(count, { js: own, gc, lender, region, linears }) {
 	const frames = Array.from({ length: count }, (_, it) => [(it + 1) * 3000, content(DATAGRAM, it)]);
 	const heads = frames.map(([time]) => [3, time, Uint8Array.from([0, 3, ...varint(time)])]);
 	const chunks = frames.map(([, data], it) => joined([heads[it][2], data]));
 	const one = (codec) => (keep) => datagrams({ stream: source(chunks), codec, take: taker(true, keep) });
-	const linear = async (keep) => {
+	const linear = ({ gc, region }) => async (keep) => {
 		const [reader, take] = [source(chunks).getReader(), taker(true, keep)];
 		for (;;) {
 			const { value, done } = await reader.read();
@@ -437,29 +461,35 @@ function datagramsIn(count, { js: own, gc, lender, region }) {
 			take(found.second, bytes.subarray(found.offset, value.length), false);
 		}
 	};
-	const all = { none: one(none(heads)), js: one(js(own)), whole: one(whole(gc, lender)), header: one(header(gc, lender)), linear };
+	const by = (it) => ({ whole: one(whole(it.gc, it.lender)), header: one(header(it.gc, it.lender)), linear: linear(it) });
+	const all = { none: one(none(heads)), js: one(js(own)), ...by({ gc, lender, region }), ...others(linears, by) };
 	return { all, count, size: DATAGRAM, wanted: flat(frames), kept: flat };
 }
 
-function datagramsOut(count, { js: own, gc, lender, region }) {
+function datagramsOut(count, { js: own, gc, lender, region, linears }) {
 	const frames = Array.from({ length: count }, (_, it) => [(it + 1) * 3000, content(DATAGRAM, it)]);
 	const heads = frames.map(([time]) => [3, time, Uint8Array.from([0, 3, ...varint(time)])]);
 	const chunks = frames.map(([time, data]) => encoded(true, time, data));
 	const out = new Uint8Array(DATAGRAM_HEAD + DATAGRAM);
 	const one = (put, room = () => out) => (keep) => publish({ stream: drain(keep), chunks, put, room, isDatagram: true });
-	const put = (_, first, second) => Number(gc.put_datagram(region.at, DATAGRAM_HEAD, BigInt(first), BigInt(second), region.at, 0));
+	const put = ({ gc, region }) => (_, first, second) =>
+		Number(gc.put_datagram(region.at, DATAGRAM_HEAD, BigInt(first), BigInt(second), region.at, 0));
+	const by = (it) => ({
+		whole: (keep) => publishWhole({ stream: drain(keep), chunks, own: it.gc, lender: it.lender, name: "put_datagram" }),
+		header: one(header(it.gc, it.lender).putDatagram),
+		linear: one(put(it), () => it.region.bytes),
+	});
 	const all = {
 		none: one(none(heads).putDatagram),
 		js: one(js(own).putDatagram),
-		whole: (keep) => publishWhole({ stream: drain(keep), chunks, own: gc, lender, name: "put_datagram" }),
-		header: one(header(gc, lender).putDatagram),
-		linear: one(put, () => region.bytes),
+		...by({ gc, lender, region }),
+		...others(linears, by),
 	};
 	const wanted = joined(frames.flatMap(([, data], it) => [heads[it][2], data]));
 	return { all, count, size: DATAGRAM, wanted, kept: joined };
 }
 
-function controlling(size, each, count, { gc, lender, region }) {
+function controlling(size, each, count, { gc, lender, region, linears }) {
 	const [kind, message] = MESSAGES[size];
 	const chunk = joined(Array(each).fill(message));
 	const chunks = Array(count / each).fill(chunk);
@@ -467,11 +497,7 @@ function controlling(size, each, count, { gc, lender, region }) {
 	const one = (enter, turn) => (keep) => control({ from: source(chunks), to: drain(keep), enter, turn, count: size });
 	const half = region.length / 2;
 	let [from, to] = [0, 0];
-	const all = {
-		none: one(
-			(value) => (out.set(value), (written) => out.subarray(0, written)),
-			() => [size, size],
-		),
+	const by = ({ gc, lender, region }) => ({
 		whole: one(
 			(value) => {
 				from = lender.lend(value);
@@ -489,12 +515,20 @@ function controlling(size, each, count, { gc, lender, region }) {
 			(value) => (region.bytes.set(value), (written) => region.bytes.subarray(half, half + written)),
 			(value, at, written) => gc.turn(region.at + half + written, half - written, kind, region.at + at, value.length - at),
 		),
+	});
+	const all = {
+		none: one(
+			(value) => (out.set(value), (written) => out.subarray(0, written)),
+			() => [size, size],
+		),
+		...by({ gc, lender, region }),
+		...others(linears, by),
 	};
 	return { all, count, size, wanted: joined(chunks), kept: joined };
 }
 
 /** Looks for the units of a frame, of which it has 4. */
-function scanning(size, count, { muxGc, muxLender, muxRegion }) {
+function scanning(size, count, { muxGc, muxLender, muxRegion, linears }) {
 	const data = content(size, 1);
 	for (let it = 0; it < 4; it++) data.set([0, 0, 0, 1], (size / 4) * it);
 	const chunk = encoded(false, 0, data);
@@ -521,17 +555,17 @@ function scanning(size, count, { muxGc, muxLender, muxRegion }) {
 		return Number(it[1]) === 1 ? [Number(it[2]), Number(it[3])] : null;
 	};
 	let at = 0;
-	const lent = one(
-		() => (at = muxLender.lend(buffer)),
-		(start, rest) => span(muxGc.next_unit(at + start, rest, 1)),
-		() => muxLender.end(),
+	const lent = ({ gc, lender }) => one(
+		() => (at = lender.lend(buffer)),
+		(start, rest) => span(gc.next_unit(at + start, rest, 1)),
+		() => lender.end(),
 	);
-	const linear = async (keep) => {
+	const linear = ({ gc, region }) => async (keep) => {
 		for (let it = 0; it < count; it++) {
-			copyTo(chunk, muxRegion.bytes.subarray(0, size));
+			copyTo(chunk, region.bytes.subarray(0, size));
 			const all = [];
 			for (let at = 0; ; ) {
-				const unit = span(muxGc.next_unit(muxRegion.at + at, size - at, 1));
+				const unit = span(gc.next_unit(region.at + at, size - at, 1));
 				if (unit === null) break;
 				all.push(at + unit[0], at + unit[1]);
 				at += unit[1];
@@ -544,7 +578,9 @@ function scanning(size, count, { muxGc, muxLender, muxRegion }) {
 		keep?.push(Uint8Array.from(units.flatMap((it) => [it >> 16, it >> 8, it])));
 	};
 	const wanted = Uint8Array.from(units.flatMap((it) => [it >> 16, it >> 8, it]));
-	return { all: { none: known, whole: lent, linear }, count, size, wanted, kept: joined };
+	const by = (it) => ({ whole: lent(it), linear: linear(it) });
+	const all = { none: known, ...by({ gc: muxGc, lender: muxLender, region: muxRegion }), ...others(linears, by) };
+	return { all, count, size, wanted, kept: joined };
 }
 
 function workloads(own) {
@@ -660,7 +696,7 @@ function copies({ region }) {
 }
 
 /** `messages::read` of a GROUP, which gives the fields of every message there is, beside a call that gives three numbers. */
-function results({ readGc, readLender, gc, lender }) {
+function results({ readGc, readLender, gc, lender, linears }) {
 	const bytes = Uint8Array.from([4, 7, 0x83, 0x84, 3]);
 	// The seventh version is moq-lite-07, and the first kind a GROUP.
 	const runs = {
@@ -674,11 +710,26 @@ function results({ readGc, readLender, gc, lender }) {
 			lender.end();
 			return it;
 		},
+		...others(linears, ({ gc, lender }) => ({
+			// Five numbers of the memory, where all fields are.
+			"message, in place": () => {
+				const it = gc.read(6, 0, lender.lend(bytes), bytes.length);
+				lender.end();
+				return it;
+			},
+			"three numbers": () => {
+				const it = gc.frame(lender.lend(bytes), bytes.length);
+				lender.end();
+				return it;
+			},
+		})),
 	};
 	const counts = Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, run().length]));
 	// It has the variants of the result and of the message first, and then a GROUP's fields.
-	const it = runs["gc, all messages"]().slice(0, 5).map(Number);
-	if (it.join() !== "0,0,7,900,3") throw new Error(`the message is ${it}`);
+	for (const name of Object.keys(runs).filter((it) => it.includes("message"))) {
+		const it = runs[name]().slice(0, 5).map(Number);
+		if (it.join() !== "0,0,7,900,3") throw new Error(`${name} is ${it}`);
+	}
 	return { counts, times: spun(runs) };
 }
 
@@ -686,8 +737,80 @@ async function opened(file, host) {
 	return (await WebAssembly.instantiate(await host.bytes(file))).instance.exports;
 }
 
+/** What a module with a memory of its own lends from: `region` and as much as a loop lends at once. Its allocator grows the rest. */
+const LINEAR = 8 << 20;
+
+/** The functions of such a module, which give their numbers as mir2wasmgc's do. Their results go to the address that comes first. */
+function numbered(raw, allocate) {
+	const { memory } = raw;
+	const [to, version, kind] = [allocate(128, 8), allocate(1, 1), allocate(1, 1)];
+	let view = new DataView(memory.buffer);
+	const seen = () => {
+		if (view.buffer !== memory.buffer) view = new DataView(memory.buffer);
+		return view;
+	};
+	const long = (it, at) => it.getBigUint64(to + at, true);
+	const word = (it, at) => it.getUint32(to + at, true);
+	const head = (it) => [long(it, 0), long(it, 8), word(it, 16)];
+	return {
+		memory,
+		put_frame: raw.put_frame,
+		put_datagram: raw.put_datagram,
+		frame: (at, count) => (raw.frame(to, at, count), head(seen())),
+		datagram: (at, count) => (raw.datagram(to, at, count), head(seen())),
+		turn: (...all) => {
+			raw.turn(to, ...all);
+			const it = seen();
+			return [word(it, 0), word(it, 4)];
+		},
+		// `Result<Option<Span>, NalError>`, whose error is the tag 2.
+		next_unit: (at, count, isLast) => {
+			raw.next_unit(to, at, count, isLast);
+			const it = seen();
+			const tag = word(it, 0);
+			return [Number(tag === 2), tag, word(it, 4), word(it, 8)];
+		},
+		// The error's tag is 255, and a GROUP has its three fields from the offset 8 on.
+		read: (first, second, at, count) => {
+			// `mir2rs`'s takes both as they are.
+			if (raw.allocate === undefined) raw.read(to, first, second, at, count);
+			else {
+				seen().setUint8(version, first);
+				view.setUint8(kind, second);
+				raw.read(to, version, kind, at, count);
+			}
+			const it = seen();
+			const tag = it.getUint8(to);
+			return [Number(tag === 255), tag, long(it, 8), long(it, 16), long(it, 24)];
+		},
+	};
+}
+
+async function linear(file, host, Lender, count) {
+	const module = await WebAssembly.compile(await host.bytes(file));
+	const imports = {};
+	for (const { module: from, name } of WebAssembly.Module.imports(module)) {
+		(imports[from] ??= {})[name] = () => {
+			throw new Error(`${name} was called`);
+		};
+	}
+	const { exports } = await WebAssembly.instantiate(module, imports);
+	let own;
+	if (exports.allocate !== undefined) own = named(exports, LINEAR);
+	else {
+		// Rust's allocator has no page that it didn't ask for itself.
+		const paths = Object.entries(exports).map(([path, it]) => [path.split("::").at(-1), it]);
+		own = { ...Object.fromEntries(paths), heap: { value: exports.memory.grow(LINEAR / 65536) * 65536 } };
+	}
+	let start = own.heap.value;
+	const allocate = own.allocate ?? (() => (start += 128) - 128);
+	const gc = numbered(own, allocate);
+	const lender = new Lender({ memory: own.memory, heap: { value: start } });
+	return { gc, lender, region: lender.reserve(count), live: own.live };
+}
+
 export async function main([json], host) {
-	const { glue, mode, js, wire, mux, read } = JSON.parse(json);
+	const { glue, mode, js, wire, mux, read, llvm, rust } = JSON.parse(json);
 	const { Lender } = await host.load(glue);
 	const [gc, muxGc, readGc] = [await opened(wire, host), await opened(mux, host), await opened(read, host)];
 	const own = { js: await host.load(js), gc, muxGc, readGc };
@@ -695,10 +818,16 @@ export async function main([json], host) {
 	const [lender, muxLender, readLender] = [gc, muxGc, readGc].map((it) => new Lender(it));
 	// A receiver has room for what is left of a frame and for the next chunk.
 	const [region, muxRegion] = [lender.reserve(2 * most + 65536), muxLender.reserve(most)];
-	Object.assign(own, { lender, muxLender, readLender, region, muxRegion });
+	const [ofLlvm, ofRust] = await Promise.all([`${llvm}/index.wasm`, rust].map((it) => linear(it, host, Lender, region.length)));
+	const linears = { llvm: ofLlvm, rust: ofRust };
+	Object.assign(own, { lender, muxLender, readLender, region, muxRegion, linears });
 	const isolated = globalThis.crossOriginIsolated ?? null;
 	const all = workloads(own);
 	for (const [name, it] of Object.entries(all)) await check(name, it);
+	// A loop that leaves something behind would take a view of the memory away in the middle of its next run.
+	const before = ofLlvm.live();
+	for (const it of Object.values(all)) await it.all["llvm linear"]();
+	if (ofLlvm.live() !== before) throw new Error(`${ofLlvm.live() - before} blocks are left`);
 	if (mode === "check") return { isolated, checked: Object.keys(all).length };
 	const found = {};
 	if (mode === "heap") {

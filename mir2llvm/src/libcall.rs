@@ -53,12 +53,14 @@ pub fn module(options: &Options, reach: Reach) -> Result<Module> {
     for (name, path) in NAMES.iter().zip(&exports) {
         wrappers += &emitter.libcall(name, path, reach)?;
     }
-    // Nothing in LLVM's IR calls them, only the code that it makes of that.
-    let used = NAMES.map(|it| format!("ptr @{it}")).join(", ");
-    wrappers += &format!(
-        "\n@llvm.used = appending global [{} x ptr] [{used}], section \"llvm.metadata\"\n",
-        NAMES.len()
-    );
+    // Nothing in LLVM's IR calls them, only the code that it makes of that. A module of WebAssembly's keeps just those that it calls.
+    if !options.target.is_wasm() {
+        let used = NAMES.map(|it| format!("ptr @{it}")).join(", ");
+        wrappers += &format!(
+            "\n@llvm.used = appending global [{} x ptr] [{used}], section \"llvm.metadata\"\n",
+            NAMES.len()
+        );
+    }
     let mut module = emitter.whole(&wrappers)?;
     // It has them itself.
     module.needs_wide = false;
@@ -109,6 +111,8 @@ impl Emitter<'_> {
                 "linkonce_odr hidden",
                 " comdat",
             ),
+            // Without `@llvm.used`, only a strong definition stays until it is linked.
+            Reach::Image if target.is_wasm() => (String::new(), "hidden", ""),
             Reach::Image => (String::new(), "linkonce_odr hidden", ""),
         };
         let head = format!(

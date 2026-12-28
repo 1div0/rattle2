@@ -5,16 +5,18 @@
 
 use crate::abi;
 use crate::body;
-use crate::code::{Code, Scalar, literal};
+use crate::code::{Code, Kind, Scalar, literal, narrowed, word};
 use crate::debug::{Debug, quoted};
 use crate::form::Form;
 use crate::value::{self, Value};
 use crate::{Module, Options, Request, Scalarized, symbol};
 use rattle_ir::interface;
-use rattle_ir::syntax::{Constant, Inline};
+use rattle_ir::layout::Width;
+use rattle_ir::syntax::{Constant, Function, Inline};
 use rattle_ir::types::{Environment, Id, Result, Type, Types, lookup, pick};
 use rattle_lower::export::{self, ExportSchema};
 use rattle_lower::lines::{Lines, Written};
+use rattle_lower::mono::effects::Wide;
 use rattle_lower::mono::{
     self, ConstantTarget, DispatchArm, DispatchId, FuncKind, HeapOp, Item, LoweredUnit,
     MonoDispatch, MonoFuncId, MonoSignature, Purpose, RuntimeHook, StaticId, ThreadLocalId,
@@ -27,6 +29,17 @@ use std::rc::Rc;
 
 /// What a thread of Rattle's drops as it ends. A thread of C's wouldn't.
 pub(crate) const DROPPED_AT_EXIT: &str = "os::thread_local::REGISTERED";
+/// The methods of `usize` and `isize` whose arrays have 8 bytes at any width.
+const COUNTS_BYTES: [&str; 6] = [
+    "to_le_bytes",
+    "to_be_bytes",
+    "to_ne_bytes",
+    "from_le_bytes",
+    "from_be_bytes",
+    "from_ne_bytes",
+];
+/// The only function of Rattle's library that reads `usize::BITS`. `web::check_text` looks for it in the crates' own.
+const SHOWS_ADDRESS: &str = "std::fmt::pointers::show_address";
 /// The most bytes that a static may have, as each is written out.
 const MOST_STATIC: u64 = 1 << 26;
 
@@ -52,6 +65,8 @@ pub struct Emitter<'t> {
     firsts: HashMap<&'t str, MonoFuncId>,
     /// What the code so far names of ours.
     pub uses: RefCell<BTreeSet<Symbol>>,
+    /// What says which functions need 64 bits, for a target that has 32.
+    wide: Option<Wide<'t>>,
 }
 
 /// Something of ours that code can name.
@@ -159,6 +174,17 @@ declare i32 @mir2llvm_compare_bytes(ptr, ptr, i64) nofree nounwind willreturn me
 declare i32 @memcmp(ptr, ptr, i64) nounwind
 ";
 
+/// What `wasm32.c` has of these. There is no other thread to wait for, and no system to write to.
+pub(crate) const WASM32_DECLARATIONS: &str = "
+declare noalias ptr @mir2llvm_allocate(i32, i32 allocalign) nounwind allocsize(0)
+declare noalias ptr @mir2llvm_allocate_zeroed(i32, i32 allocalign) nounwind allocsize(0)
+declare ptr @mir2llvm_reallocate(ptr, i32, i32, i32) nounwind
+declare void @mir2llvm_deallocate(ptr, i32, i32) nounwind
+declare void @mir2llvm_abort() noreturn nounwind cold
+declare i32 @mir2llvm_compare_bytes(ptr, ptr, i32) nofree nounwind willreturn memory(argmem: read)
+declare i32 @memcmp(ptr, ptr, i32) nounwind
+";
+
 /// The end of a path as a name for LLVM.
 fn short(path: &str) -> String {
     let end = path.rsplit("::").next().unwrap_or(path);
@@ -200,6 +226,10 @@ impl<'t> Emitter<'t> {
             scalarized: BTreeSet::new(),
             firsts,
             uses: RefCell::default(),
+            wide: match options.target.width() {
+                Width::Bits32 => Some(Wide::new(unit.program.source)),
+                Width::Bits64 => None,
+            },
         }
     }
 
@@ -254,7 +284,10 @@ impl<'t> Emitter<'t> {
             target.triple()
         );
         text.extend(items);
-        text += DECLARATIONS;
+        text += match target.is_wasm() {
+            true => WASM32_DECLARATIONS,
+            false => DECLARATIONS,
+        };
         if self.is_hosted {
             crate::hosted::declarations(&mut text);
         }
@@ -276,6 +309,9 @@ impl<'t> Emitter<'t> {
         }
         if !self.options.features.is_empty() {
             let _ = write!(text, " \"target-features\"=\"{}\"", self.options.features);
+        }
+        if self.options.is_small {
+            text += " minsize optsize";
         }
         if self.options.is_sanitized {
             text += " sanitize_address";
@@ -361,6 +397,7 @@ impl<'t> Emitter<'t> {
     fn function_text(&mut self, id: MonoFuncId) -> Result<Definition> {
         let own = &self.unit.program[id];
         let path = own.path;
+        self.check_width(path, own.source)?;
         let MonoSignature { parameters, result } = own.signature.as_ref().map_err(Clone::clone)?;
         let result = *result;
         let signature = self.signature(parameters, result)?;
@@ -382,8 +419,9 @@ impl<'t> Emitter<'t> {
                 " alwaysinline"
             }
             None => "",
-            Some(Inline::Always) => " alwaysinline",
-            Some(Inline::Hint) => " inlinehint",
+            // For the smallest module LLVM may refuse, as many callers would each have a copy. `mir2rs` does the same.
+            Some(Inline::Always) if !self.options.is_small => " alwaysinline",
+            Some(Inline::Always | Inline::Hint) => " inlinehint",
             Some(Inline::Never) => " noinline",
         };
         let cold = if hint.is_cold { " cold" } else { "" };
@@ -443,6 +481,33 @@ impl<'t> Emitter<'t> {
         format!("{head} {}", code.body())
     }
 
+    /// Refuses what holds only where a `usize` has 64 bits, for a target that has fewer.
+    fn check_width(&self, path: &str, source: &Function) -> Result<()> {
+        let Some(wide) = &self.wide else {
+            return Ok(());
+        };
+        if wide.needs_64_bits(source) {
+            return Err("no translation on wasm32 for what Rattle proves only with 64 bits: a `usize` or `isize` constant that 32 bits don't hold, or an atomic of 64 bits".into());
+        }
+        // These say 64 bits or 8 bytes also in Rattle's own proof for 32, so no constant shows it.
+        if path == SHOWS_ADDRESS {
+            return Err("no translation on wasm32 for `{:p}`, which takes its width from `usize::BITS`, that Rattle's `core` has as 64".into());
+        }
+        let method = path.strip_prefix("core::num::").and_then(|it| {
+            let (of, name) = it.rsplit_once("::")?;
+            let owner = of.rsplit("::").next()?.strip_prefix("impl-")?;
+            let owner = owner.split('-').next()?;
+            (matches!(owner, "usize" | "isize") && COUNTS_BYTES.contains(&name))
+                .then_some((owner, name))
+        });
+        match method {
+            Some((owner, name)) => Err(format!(
+                "no translation on wasm32 for `{owner}::{name}`, which has 8 bytes in Rattle's `core`"
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn allocator_text(
         &mut self,
         mut code: Code<'t>,
@@ -461,29 +526,32 @@ impl<'t> Emitter<'t> {
                 .split_first()
                 .is_some_and(|(first, rest)| first == "non_null" && rest == expected)
         };
+        let word = code.word().text();
         let (size, align, call) = match operation {
             HeapOp::Allocate if has(&["usize", "usize"]) => (
                 "%a1",
                 "%a2",
-                "call ptr @mir2llvm_allocate(i64 %a1, i64 %a2)",
+                format!("call ptr @mir2llvm_allocate({word} %a1, {word} %a2)"),
             ),
             HeapOp::AllocateZeroed if has(&["usize", "usize"]) => (
                 "%a1",
                 "%a2",
-                "call ptr @mir2llvm_allocate_zeroed(i64 %a1, i64 %a2)",
+                format!("call ptr @mir2llvm_allocate_zeroed({word} %a1, {word} %a2)"),
             ),
             // The runtime itself handles both sizes of this one, also if they are 0.
             HeapOp::Reallocate if has(&["raw_pointer", "usize", "usize", "usize"]) => (
                 "1",
                 "%a4",
-                "call ptr @mir2llvm_reallocate(ptr %a1, i64 %a2, i64 %a3, i64 %a4)",
+                format!(
+                    "call ptr @mir2llvm_reallocate(ptr %a1, {word} %a2, {word} %a3, {word} %a4)"
+                ),
             ),
             HeapOp::Deallocate if has(&["raw_pointer", "usize", "usize"]) => {
-                let is_empty = code.value(format_args!("icmp eq i64 %a2, 0"));
+                let is_empty = code.value(format_args!("icmp eq {word} %a2, 0"));
                 code.line(format_args!("br i1 {is_empty}, label %end, label %some"));
                 code.starts("some".into());
                 code.line(format_args!(
-                    "call void @mir2llvm_deallocate(ptr %a1, i64 %a2, i64 %a3)"
+                    "call void @mir2llvm_deallocate(ptr %a1, {word} %a2, {word} %a3)"
                 ));
                 code.goes_to("end");
                 code.starts("end".into());
@@ -507,7 +575,7 @@ impl<'t> Emitter<'t> {
         if self.layout(error)?.size != 0 {
             return Err("the allocator's error has a size".into());
         }
-        body::allocated(self, code, known, [size, align, call], result)
+        body::allocated(self, code, known, [size, align, &call], result)
     }
 
     // ---- Exports
@@ -588,7 +656,9 @@ impl<'t> Emitter<'t> {
                 | Type::RawPointer
                 | Type::NonNull
         );
-        let scalar = Scalar::of(self.types, ty).filter(|it| is_plain && it.bits() <= 64)?;
+        let scalar = self
+            .scalar_of(ty)
+            .filter(|it| is_plain && it.bits() <= 64)?;
         let extension = match abi::extension(self.options.target, scalar.kind) {
             "" => String::new(),
             it => format!("{it} "),
@@ -608,8 +678,9 @@ impl<'t> Emitter<'t> {
     /// The table with this number, which nothing but its address and its first word tells from another.
     pub fn table_text(&self, id: VTableId, linkage: &str) -> Result<String> {
         let (number, layout) = (id.index(), self.layout(self.unit.program[id].ty)?);
+        let word = word(self.options.target.width()).text();
         Ok(format!(
-            "@table.{number} = {linkage} constant {{ i32, i64, i64 }} {{ i32 {number}, i64 {}, i64 {} }}\n",
+            "@table.{number} = {linkage} constant {{ i32, {word}, {word} }} {{ i32 {number}, {word} {}, {word} {} }}\n",
             layout.size, layout.align
         ))
     }
@@ -636,7 +707,8 @@ impl<'t> Emitter<'t> {
         let arms = arms.as_ref().map_err(Clone::clone)?;
         let name = format!("dyn {}", dispatch.trait_name);
         let mut code = self.code(&format!("dyn{number}"), &name, None);
-        let id = code.value(format_args!("load i32, ptr %table, align 8"));
+        let align = code.width().bytes();
+        let id = code.value(format_args!("load i32, ptr %table, align {align}"));
         let mut cases = String::new();
         for (table, _) in arms {
             let table = table.index();
@@ -698,7 +770,7 @@ impl<'t> Emitter<'t> {
     /// The value of a witness's constant, which isn't one of a table.
     pub fn constant(&mut self, code: &mut Code, target: ConstantTarget) -> Result<Value> {
         let id = match target {
-            ConstantTarget::Number(number) => return Ok(Value::one(number.to_string())),
+            ConstantTarget::Number(number) => return Ok(Value::one(self.count(number)?)),
             ConstantTarget::Static(id) => id,
             ConstantTarget::Dispatch(_) => return Err("a table's constant is in another".into()),
         };
@@ -742,18 +814,24 @@ impl<'t> Emitter<'t> {
         };
         let initial = &self.unit.program.source.statics[own.path].initial;
         self.initial(initial, &own.environment, 0, &mut image)?;
+        let text = image.text(self.options.target.width().bytes());
         Ok(Definition {
             before: format!("{} = ", self.static_name(id)),
-            after: format!(" global {}, align {}\n", image.text(), layout.align),
+            after: format!(" global {text}, align {}\n", layout.align),
         })
     }
 
     fn thread_local_text(&mut self, id: ThreadLocalId) -> Result<Definition> {
         let layout = self.layout(self.unit.program[id].ty.clone()?)?;
+        // WebAssembly has one thread here, so its own are the module's.
+        let how = match self.options.target.is_wasm() {
+            true => "",
+            false => "thread_local ",
+        };
         Ok(Definition {
             before: format!("{} = ", self.thread_local_name(id)),
             after: format!(
-                " thread_local global [{} x i8] zeroinitializer, align {}\n",
+                " {how}global [{} x i8] zeroinitializer, align {}\n",
                 layout.size, layout.align
             ),
         })
@@ -772,9 +850,14 @@ impl<'t> Emitter<'t> {
             Constant::Scalar(bits, ty) => {
                 let ty = self.types.resolve(*ty, environment)?;
                 let layout = self.layout(ty)?;
-                match Scalar::of(self.types, ty) {
+                match self.scalar_of(ty) {
                     Some(scalar) if scalar.lanes.is_none() => {
-                        literal(scalar.stored(), *bits)?;
+                        let bits = self.narrowed(ty, *bits)?;
+                        let stored = match scalar.kind {
+                            Kind::Pointer => word(self.options.target.width()),
+                            _ => scalar.stored(),
+                        };
+                        literal(stored, bits)?;
                         image.put(at, &bits.to_le_bytes()[..layout.size as usize])?;
                     }
                     _ if *bits == 0
@@ -795,7 +878,7 @@ impl<'t> Emitter<'t> {
                 for (index, field) in fields.iter().enumerate() {
                     let (own, offset) = parts.get(index).ok_or("a constant has no such field")?;
                     let found = self.initial(field, environment, at + offset, image)?;
-                    if !self.types.are_same(&[found], &[own]) {
+                    if !self.are_same(found, own) {
                         return Err("a constant's field has another type".into());
                     }
                 }
@@ -843,12 +926,48 @@ impl<'t> Emitter<'t> {
                 let name = self.static_name(self.unit.program.static_id(path)?);
                 let text = match offset {
                     0 => name,
-                    _ => format!("getelementptr (i8, ptr {name}, i64 {offset})"),
+                    // Rattle counted it by its own layouts, and a part of a part may lie elsewhere even in a type of the same size.
+                    _ if self.options.target.is_wasm() => {
+                        return Err(format!(
+                            "no translation on wasm32 for an address {offset} bytes into the static {path}, which Rattle has only for 64 bits"
+                        ));
+                    }
+                    _ => {
+                        let word = word(self.options.target.width()).text();
+                        let offset = self.count(*offset)?;
+                        format!("getelementptr (i8, ptr {name}, {word} {offset})")
+                    }
                 };
                 image.pointers.insert(at, text);
                 pointer
             }
         })
+    }
+
+    /// The bits of a constant of this type at the target's width.
+    pub fn narrowed(&self, ty: Id, bits: u128) -> Result<u128> {
+        let is_signed = match self.types.get(ty) {
+            Type::Usize => false,
+            Type::Isize => true,
+            _ => return Ok(bits),
+        };
+        narrowed(bits, is_signed, self.options.target.width())
+    }
+
+    /// A `usize` that only the type table has, such as a const argument.
+    pub fn count(&self, number: u64) -> Result<String> {
+        let width = self.options.target.width();
+        Ok(narrowed(number.into(), false, width)?.to_string())
+    }
+
+    /// Whether these are the same types. A pointer that isn't null is a pointer. Rattle takes `usize` for `u64`, which they are only
+    /// with 64 bits.
+    pub fn are_same(&self, left: Id, right: Id) -> bool {
+        let is_pointer = |it: Id| matches!(self.types.get(it), Type::RawPointer | Type::NonNull);
+        match self.options.target.width() {
+            Width::Bits64 => self.types.are_same(&[left], &[right]),
+            Width::Bits32 => left == right || is_pointer(left) && is_pointer(right),
+        }
     }
 
     /// The offset, the size and the number of a variant's tag, if it has one.
@@ -927,7 +1046,7 @@ impl Image {
     }
 
     /// Its type, and its value.
-    fn text(&self) -> String {
+    fn text(&self, pointer: u64) -> String {
         let (mut types, mut values) = (Vec::new(), Vec::new());
         let mut add = |bytes: &[u8]| {
             if bytes.is_empty() {
@@ -959,7 +1078,7 @@ impl Image {
         for (at, name) in ends {
             add(&self.bytes[done.min(at)..at]);
             order.push((at > done, Some(name)));
-            done = at + 8;
+            done = at + pointer as usize;
         }
         add(&self.bytes[done.min(self.bytes.len())..]);
         let mut bytes = types.into_iter().zip(values);
