@@ -95,15 +95,16 @@ def run(folder, target, work):
         subprocess.run([*sign, image], check=True)
     subprocess.run([*sign, "--entitlements", entitlements, app], check=True)
     report = work / "launch.json"
-    subprocess.run([*CTL, "device", "install", "app", "--device", device, app], check=True)
     try:
+        subprocess.run([*CTL, "device", "install", "app", "--device", device, app], check=True,
+                       timeout=max(1, end - time.monotonic()))
         subprocess.run([*CTL, "device", "process", "launch", "--device", device, "--console",
                         "--json-output", report, bundle], check=True, timeout=max(1, end - time.monotonic()))
         result = json.loads(report.read_text())["result"]["terminationResult"]
         if result.get("exitCode") != 0:
             sys.exit(f"iPhone test app failed: {result}")
     finally:
-        subprocess.run([*CTL, "device", "uninstall", "app", "--device", device, bundle], check=True)
+        subprocess.run([*CTL, "device", "uninstall", "app", "--device", device, bundle], check=True, timeout=100)
 
 
 if __name__ == "__main__":

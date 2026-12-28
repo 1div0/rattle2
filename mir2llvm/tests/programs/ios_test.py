@@ -48,6 +48,7 @@ class Ios(unittest.TestCase):
         home = mock.patch.object(Path, "home", return_value=self.home)
         home.start()
         self.addCleanup(home.stop)
+        self.install = lambda: None
         self.launch = lambda report: report.write_text('{"result": {"terminationResult": {"exitCode": 0}}}')
 
     def output(self, command, text=False):
@@ -62,6 +63,8 @@ class Ios(unittest.TestCase):
 
     def start(self, command, check, timeout=None):
         self.ran.append(([str(it) for it in command], timeout))
+        if "install" in command:
+            self.install()
         if "launch" in command:
             self.launch(command[command.index("--json-output") + 1])
 
@@ -95,18 +98,18 @@ class Ios(unittest.TestCase):
         (folder / "programs.txt").write_text("")
         ios.run(folder, "arm64-apple-ios16.0.0", work)
 
-    def check_uninstalled(self):
-        command, _ = self.ran[-1]
-        launch, timeout = self.ran[-2]
-        self.assertIn("launch", launch)
+    def check_uninstalled(self, after):
+        (last, timeout), (command, limit) = self.ran[-2:]
+        self.assertIn(after, last)
         self.assertIn("uninstall", command)
-        self.assertEqual(command[-1], launch[-1])
+        self.assertRegex(command[-1], "^ai.kixel.mir2llvm.test-")
+        self.assertTrue(900 < timeout <= ios.LIMIT, timeout)
         # `ALL` in platforms.rs has it killed after 1200 seconds.
-        self.assertTrue(900 < timeout <= ios.LIMIT <= 1100, timeout)
+        self.assertLessEqual(ios.LIMIT + limit, 1100)
 
     def test_signs_and_uninstalls(self):
         self.run_app()
-        self.check_uninstalled()
+        self.check_uninstalled("launch")
         signed = [it for it, _ in self.ran if "/usr/bin/codesign" in it]
         self.assertEqual({it[it.index("--sign") + 1] for it in signed}, {PRINTS[2]})
 
@@ -117,7 +120,16 @@ class Ios(unittest.TestCase):
         self.launch = launch
         with self.assertRaises(subprocess.TimeoutExpired):
             self.run_app()
-        self.check_uninstalled()
+        self.check_uninstalled("launch")
+
+    def test_uninstalls_what_was_half_installed(self):
+        def install():
+            raise subprocess.TimeoutExpired("devicectl", 1)
+
+        self.install = install
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.run_app()
+        self.check_uninstalled("install")
 
 
 if __name__ == "__main__":
