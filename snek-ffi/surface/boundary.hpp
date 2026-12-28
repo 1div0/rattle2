@@ -447,6 +447,7 @@ void halve(::boundary::Vec_Acked &acks);
 [[nodiscard]] ::boundary::Event turned(::boundary::Event &&event);
 uint64_t unused(::boundary::Vec_Acked_ref acks);
 uint64_t weight(::boundary::Event &&event);
+uint64_t direct_cases(::boundary::Bytes_ref bytes);
 uint64_t hash(::boundary::Bytes_ref bytes);
 [[nodiscard]] ::boundary::Journal joined(::std::optional<::boundary::Journal> &&first, ::std::optional<::boundary::Journal_ref> second);
 uint64_t owned_cases(::boundary::Bytes_ref bytes);

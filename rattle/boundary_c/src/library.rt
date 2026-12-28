@@ -25,7 +25,7 @@ const _: () = if size_of::<Hold>() != 4 * 8 || align_of::<Hold>() != 8 { abort()
 pub unsafe fn boundary_contract() -> u64
     requires { ⊤ }
 {
-    0xef9732b2ec812a79
+    0xbc38b8d1fa8d062d
 }
 
 pub unsafe fn boundary_status_message(status: i32) -> *const u8
