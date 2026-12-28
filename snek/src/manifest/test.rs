@@ -114,7 +114,7 @@ fn a_library_for_c_is_kept_beside_the_packages() {
 }
 
 #[test]
-fn a_program_just_for_wasmgc_is_kept_too() {
+fn a_program_just_for_web_is_kept_too() {
     let js = "[js]\nexports = { \"b::f\" = \"f\" }\ncalls = \"b::calls\"";
     let manifest = of(&[("b", js), ("d", "[rs]\nexports = []")]).unwrap();
     let kept: Vec<_> = manifest.kept().collect();

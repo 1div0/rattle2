@@ -1,5 +1,5 @@
 //! What `mir2rs` translates of MoQ's cores, with exports that JavaScript can call on raw memory. `run.py` compares them with
-//! `mir2wasmgc`'s.
+//! the web backend's.
 
 macro_rules! export {
     ($crate_:ident: $($name:ident)*) => {$(
@@ -41,7 +41,7 @@ export!(moq_json: frames_cases window_cases);
 #[cfg(feature = "moq_msf")]
 export!(moq_msf: inits_cases tracks_cases values_cases);
 
-/// The filter that `comb` of `bench.mjs` has `mir2wasmgc`'s module make.
+/// The filter that `comb` of `bench.mjs` has the web backend's module make.
 ///
 /// # Safety
 ///
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn run(samples: *mut f32, weights: *const f32, at: usize, 
         .into()
 }
 
-/// The same to other memory. Nothing calls this: it is here since `mir2wasmgc`'s module has it too, for their sizes.
+/// The same to other memory. Nothing calls this: it is here since the web backend's module has it too, for their sizes.
 ///
 /// # Safety
 ///

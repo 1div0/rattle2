@@ -1392,3 +1392,168 @@ pub fn write(version: Version, message: Message) -> Result<Vec<u8>, EncodeError>
 pub fn read(version: Version, kind: Kind, bytes: &[u8]) -> Result<Read, ReadError> {
     decode(version, kind, bytes).map_err(read_error)
 }
+
+/// The result of reading one message with its concrete type.
+#[derive(Clone, Drop, PartialEq, Eq, Debug, Hash)]
+pub struct GroupRead {
+    pub message: Group,
+    pub consumed: usize,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug, Hash)]
+pub struct DatagramRead {
+    pub message: Datagram,
+    pub consumed: usize,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Hash, Debug)]
+pub struct SetupRead {
+    pub message: Setup,
+    pub consumed: usize,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug, Hash)]
+pub struct AnnounceRead {
+    pub message: Announce,
+    pub consumed: usize,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug, Hash)]
+pub struct SubscribeRead {
+    pub message: Subscribe,
+    pub consumed: usize,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug, Hash)]
+pub struct TracksRead {
+    pub message: Tracks,
+    pub consumed: usize,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq, Debug, Hash)]
+pub struct GoawayRead {
+    pub message: String,
+    pub consumed: usize,
+}
+
+/// Reads a GROUP without making callers construct the generic message enum.
+pub fn read_group(version: Version, bytes: &[u8]) -> Result<GroupRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let message = message::decode(&mut r, version).map_err(read_error)?;
+    Ok(GroupRead { message, consumed: r.position() })
+}
+
+/// Reads a DATAGRAM without making callers construct the generic message enum.
+pub fn read_datagram(version: Version, bytes: &[u8]) -> Result<DatagramRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let it = wire::Datagram::decode(&mut r, version).map_err(|it| read_error(DecodeError::complete(it)))?;
+    Ok(DatagramRead {
+        message: Datagram {
+            subscribe: it.subscribe,
+            sequence: it.sequence,
+            timestamp: it.timestamp,
+            payload: it.payload.to_vec(),
+        },
+        consumed: r.position(),
+    })
+}
+
+/// Reads a SETUP without making callers construct the generic message enum.
+pub fn read_setup(version: Version, bytes: &[u8]) -> Result<SetupRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let message = Setup::read(message::decode(&mut r, version).map_err(read_error)?);
+    Ok(SetupRead { message, consumed: r.position() })
+}
+
+/// Reads an ANNOUNCE without making callers construct the generic message enum.
+pub fn read_announce(version: Version, bytes: &[u8]) -> Result<AnnounceRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let message = Announce::read(wire::AnnounceBroadcast::decode(&mut r, version).map_err(read_error)?);
+    Ok(AnnounceRead { message, consumed: r.position() })
+}
+
+/// Reads a SUBSCRIBE without making callers construct the generic message enum.
+pub fn read_subscribe(version: Version, bytes: &[u8]) -> Result<SubscribeRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let message = Subscribe::read(message::decode(&mut r, version).map_err(read_error)?);
+    Ok(SubscribeRead { message, consumed: r.position() })
+}
+
+/// Reads TRACKS without making callers construct the generic message enum.
+pub fn read_tracks(version: Version, bytes: &[u8]) -> Result<TracksRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let it = message::decode::<wire::Tracks>(&mut r, version).map_err(read_error)?;
+    let message = Tracks {
+        broadcast: it.broadcast.as_str().to_string(),
+        identity: Identity::read(it.identity),
+        node: NodeName::read_option(it.node),
+    };
+    Ok(TracksRead { message, consumed: r.position() })
+}
+
+/// Reads GOAWAY without making callers construct the generic message enum.
+pub fn read_goaway(version: Version, bytes: &[u8]) -> Result<GoawayRead, ReadError> {
+    let mut r = Decoder::new(bytes, version.form());
+    let it = message::decode::<wire::Goaway>(&mut r, version).map_err(read_error)?;
+    Ok(GoawayRead { message: it.uri.to_string(), consumed: r.position() })
+}
+
+/// Writes a GROUP without making callers construct the generic message enum.
+pub fn write_group(version: Version, message: Group) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    message::encode(&message, &mut w, version)?;
+    Ok(w.finish())
+}
+
+/// Writes a DATAGRAM without making callers construct the generic message enum.
+pub fn write_datagram(version: Version, message: Datagram) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    wire::Datagram {
+        subscribe: message.subscribe,
+        sequence: message.sequence,
+        timestamp: message.timestamp,
+        payload: message.payload.as_slice(),
+    }
+    .encode(&mut w, version)?;
+    Ok(w.finish())
+}
+
+/// Writes a SETUP without making callers construct the generic message enum.
+pub fn write_setup(version: Version, message: Setup) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    message::encode(&message.wire()?, &mut w, version)?;
+    Ok(w.finish())
+}
+
+/// Writes an ANNOUNCE without making callers construct the generic message enum.
+pub fn write_announce(version: Version, message: Announce) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    message.wire()?.encode(&mut w, version)?;
+    Ok(w.finish())
+}
+
+/// Writes a SUBSCRIBE without making callers construct the generic message enum.
+pub fn write_subscribe(version: Version, message: Subscribe) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    message::encode(&message.wire()?, &mut w, version)?;
+    Ok(w.finish())
+}
+
+/// Writes TRACKS without making callers construct the generic message enum.
+pub fn write_tracks(version: Version, message: Tracks) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    let message = wire::Tracks {
+        broadcast: path(&message.broadcast)?,
+        identity: Identity::wire(&message.identity)?,
+        node: NodeName::wire_option(message.node)?,
+    };
+    message::encode(&message, &mut w, version)?;
+    Ok(w.finish())
+}
+
+/// Writes GOAWAY without making callers construct the generic message enum.
+pub fn write_goaway(version: Version, uri: String) -> Result<Vec<u8>, EncodeError> {
+    let mut w = Encoder::new(Vec::new(), version.form());
+    message::encode(&wire::Goaway { uri: uri.as_str() }, &mut w, version)?;
+    Ok(w.finish())
+}

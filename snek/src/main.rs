@@ -31,7 +31,7 @@ mod glue;
 mod hosted_llvm;
 mod http;
 mod image;
-#[cfg(feature = "wasmgc")]
+#[cfg(feature = "llvm")]
 mod js;
 mod lines;
 mod lookup;
@@ -344,8 +344,8 @@ enum Task {
         #[command(subcommand)]
         task: rs::Task,
     },
-    /// Compile proven crates into one WebAssembly GC package. The translation and glue are only tested.
-    #[cfg(feature = "wasmgc")]
+    /// Compile proven crates into one wasm32 web package. The translation and glue are only tested.
+    #[cfg(feature = "llvm")]
     Js(js::Task),
     /// Write bindings and the Rattle functions that C or CPython calls
     ///
@@ -956,6 +956,14 @@ impl Host {
                         ensure!(
                             !own.is_empty() || answers == Answers::Write,
                             "{}/{} has no input of {function}. Give it a line `{short} INPUT`, or run `snek record {}`",
+                            self.repo.path(folder),
+                            cases::PATH,
+                            name_of(folder)
+                        );
+                        // The test that replays these in Miri fails if it gets none.
+                        ensure!(
+                            cases::has_miri(&cases, short) || answers == Answers::Write,
+                            "{}/{} has no Miri case of {function}. End a cheap `{short}` line with ` miri`, or run `snek record {}`",
                             self.repo.path(folder),
                             cases::PATH,
                             name_of(folder)
@@ -1852,7 +1860,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         #[cfg(feature = "rs")]
         Task::Rs { task } => rs::run(task, limits).map(|()| ExitCode::SUCCESS),
-        #[cfg(feature = "wasmgc")]
+        #[cfg(feature = "llvm")]
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),
