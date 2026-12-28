@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Compares what `mir2wasmgc` writes with the WebAssembly of `mir2llvm` and `mir2rs`, and the handwritten JavaScript of `moq/js`: how
+"""Compares what the web backend writes with the WebAssembly of `mir2llvm` and `mir2rs`, and the handwritten JavaScript of `moq/js`: how
 large each is, gzipped with its glue, and how fast in Node, Bun and headless Chromium. It also says what a copy of bytes into a module
 costs, and what requests take through the whole packages of the first two.
 
 With `web`, it instead times MoQ's receive and publish loops through the engines' streams and Chromium's WebCodecs, with each way to
 give a module a payload. `web.mjs` has the loops.
 
-Either takes a few minutes once all is built, and leaves the numbers in `.tmp/gc-bench/found.json` or `web.json`. `just gc-bench`
+Either takes a few minutes once all is built, and leaves the numbers in `.tmp/web-bench/found.json` or `web.json`. `just web-bench`
 gets LLVM and `wasm-opt` first. The first refuses to time anything that doesn't give what Rattle's interpreter gave, `wasm-opt`'s output too,
 and the second what gives other bytes than it should."""
 
@@ -24,54 +24,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-OUT = REPO / ".tmp/gc-bench"
-TESTS = REPO / "mir2wasmgc/tests/run"
+OUT = REPO / ".tmp/web-bench"
+TESTS = REPO / "mir2llvm/tests/run"
 ENGINES = {
     "Node": ["node", TESTS / "run.mjs"],
     "Bun": ["bun", TESTS / "run.mjs"],
     "Chromium": ["node", TESTS / "browser.mjs"],
 }
-# The functions that take bytes and give a number, of which the modules of all kinds here have just these.
-CASES = {
-    "varint": ["value", "rest", "size", "written"],
-    "moq_auth": [f"{it}_cases" for it in "claims text grant wire lease".split()],
-    "moq_wire": [
-        f"{it}_cases"
-        for it in "lite ietf message clock ledger paths times codes objects options ranges requests adverts sessions announces".split()
-    ],
-    "moq_route": [f"{it}_cases" for it in "mesh hub drain tree moved".split()],
-    "moq_mux_core": [f"{it}_cases" for it in "annexb av1 fmp4 times".split()],
-    "slab": [f"{it}_cases" for it in "cache store".split()],
-    "moq_track": [f"{it}_cases" for it in "ahead asked datagram heads late moves engine quiet cache wanted".split()],
-    "qmux": [f"{it}_cases" for it in "pair wire".split()],
-    "moq_json": [f"{it}_cases" for it in "frames window".split()],
-    "moq_msf": [f"{it}_cases" for it in "inits tracks values".split()],
-}
-FEATURES = "gc reference-types simd bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
-# V1 omits destructors that only free memory. Both versions can go through wasm-opt.
-KINDS = {
-    "gc V0": ("v0", None),
-    "gc V1": ("v1", None),
-    "gc V0 -Oz": ("v0", "-Oz"),
-    "gc V0 -O3": ("v0", "-O3"),
-    "gc V1 -Oz": ("v1", "-Oz"),
-    "gc V1 -O3": ("v1", "-O3"),
-    "llvm -Oz": ("llvm", "-Oz"),
-    "llvm -O3": ("llvm", "-O3"),
-}
-TIMED = ["gc V0", "gc V1", "gc V1 -Oz", "gc V1 -O3", "llvm -Oz", "llvm -O3"]
-# Whole packages of the exports that `snek js` gives a crate by default, or of these.
-WIRE = "moq_wire::messages::"
-PACKAGES = {
-    "moq_auth": ("moq_auth", []),
-    "moq_wire": ("moq_wire", []),
-    "moq_wire, read": ("moq_wire", [WIRE + "read"]),
-    "moq_wire, read and write": ("moq_wire", [WIRE + "read", WIRE + "write"]),
-    "moq_route": ("moq_route", []),
-    "moq_track": ("moq_track", []),
-    "qmux": ("qmux", []),
-}
-
+# Binaryen features used for the benchmark module.
+FEATURES = "gc reference-types bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
 
 def example(name):
     return REPO / os.environ.get("CARGO_TARGET_DIR", "target") / "release/examples" / name
@@ -86,93 +47,106 @@ def optimize(source, level, path):
     return path
 
 
-def paths(crate):
-    """The exports that all kinds have, by their paths. A leaf of a crate isn't in its Rust."""
-    if crate == "collections":
-        text = (REPO / "rattle/collections/snek.toml").read_text()
-        return [it for it in sorted(set(text.split('"'))) if it.startswith("collections::maps::")]
-    names = CASES.get(crate, [])
-    exports = tomllib.loads((REPO / "rattle" / crate / "snek.toml").read_text())["rs"]["exports"] if names else []
-    return [next(path for path in exports if path.rsplit("::", 1)[1] == it) for it in names]
-
-
-def is_fresh(module, name, crate):
-    """Whether this example made it of what the crate has now. The name of each file says what else went in, but for `paths`."""
-    made = [example(name), Path(__file__), REPO / "rattle" / crate / "mir/rpkg.sha256", REPO / "rattle" / crate / "snek.toml"]
-    return module.exists() and module.stat().st_mtime > max(it.stat().st_mtime for it in made)
-
-
-def llvm_package(crate, folder, level, exports=()):
-    """The package that `mir2llvm` makes of these exports, or of all."""
-    module = folder / "index.wasm"
-    if is_fresh(module, "web", crate):
-        return module
-    flags = [flag for it in exports for flag in ("--export", it)]
-    run(example("web"), folder, f"rattle/{crate}", *(["--size"] if level == "-Oz" else []), *flags, cwd=REPO)
-    return module
-
-
-def translate(crate, kind, is_whole=False):
-    """A module, which has all of a crate's exports if `is_whole`. That of `comb` or of a map also says how to call it."""
-    version, level = KINDS[kind]
-    path = OUT / f"{crate}-{'whole-' if is_whole else ''}{kind.replace(' ', '')}.wasm"
-    exports = [] if is_whole else paths(crate)
-    if version == "llvm":
-        return llvm_package(crate, path.with_suffix(""), level, exports)
-    if is_fresh(path, "translate", crate):
-        return path
-    flags = ["opt"] if version == "v1" else []
-    flags += [f"only={it}" for it in exports]
-    if crate in ("comb", "collections") and not is_whole:
-        flags.append("described")
-    made = path.with_suffix(".tmp")
-    run(example("translate"), REPO / "rattle" / crate, made, *flags)
-    if "described" in flags:
-        made.with_name(made.name + ".json").rename(path.with_name(path.name + ".json"))
-    if level is not None:
-        optimize(made, level, made)
-    # A run that was stopped leaves no module that seems done.
-    return made.rename(path)
-
-
 def moq_js(name):
-    """Bundles what a benchmark calls of `moq/js`'s handwritten varints."""
+    """Bundle the handwritten JavaScript helper used by the benchmark."""
     found = OUT / f"moq-{name}.js"
     run("bun", "build", "--minify", "--format=esm", "--target=browser", f"--outfile={found}", HERE / f"moq-{name}.ts")
     return found
 
+# What the default benchmark calls of each translated crate.
+CASES = {
+    "varint": ["value", "rest", "size", "written"],
+    "moq_auth": [f"{it}_cases" for it in "claims text grant wire lease".split()],
+    "moq_wire": [f"{it}_cases" for it in "lite ietf message clock ledger paths times codes objects options ranges requests adverts sessions announces".split()],
+    "moq_route": [f"{it}_cases" for it in "mesh hub drain tree moved".split()],
+    "moq_mux_core": [f"{it}_cases" for it in "annexb av1 fmp4 times".split()],
+    "slab": [f"{it}_cases" for it in "cache store".split()],
+    "moq_track": [f"{it}_cases" for it in "ahead asked datagram heads late moves engine quiet cache wanted".split()],
+    "qmux": [f"{it}_cases" for it in "pair wire".split()],
+    "moq_json": [f"{it}_cases" for it in "frames window".split()],
+    "moq_msf": [f"{it}_cases" for it in "inits tracks values".split()],
+}
+KINDS = {"llvm -Oz": ("llvm", "-Oz"), "llvm -O3": ("llvm", "-O3")}
+TIMED = list(KINDS)
+WIRE = "moq_wire::messages::"
+PACKAGES = {
+    "moq_auth": ("moq_auth", []),
+    "moq_wire": ("moq_wire", []),
+    "moq_wire, read": ("moq_wire", [WIRE + "read"]),
+    "moq_wire, read and write": ("moq_wire", [WIRE + "read", WIRE + "write"]),
+    "moq_wire, per-message": ("moq_wire", [WIRE + it for it in (
+        "read_group", "write_group", "read_datagram", "write_datagram", "read_setup", "write_setup",
+        "read_announce", "write_announce", "read_subscribe", "write_subscribe", "read_tracks", "write_tracks",
+        "read_goaway", "write_goaway",
+    )]),
+    "moq_route": ("moq_route", []),
+    "moq_track": ("moq_track", []),
+    "qmux": ("qmux", []),
+}
+
+def package_exports(crate):
+    """The exports of `snek js` without `--include-tests`."""
+    rs = tomllib.loads((REPO / "rattle" / crate / "snek.toml").read_text())["rs"]
+    interpreted = set(rs.get("interpreted", []))
+    return [path for path in rs["exports"] if path not in interpreted and "::cases::" not in path]
+
+def paths(crate):
+    if crate == "collections":
+        text = (REPO / "rattle/collections/snek.toml").read_text()
+        return [it for it in sorted(set(text.split('"'))) if it.startswith("collections::maps::")]
+    names = CASES.get(crate, [])
+    if not names:
+        return []
+    exports = tomllib.loads((REPO / "rattle" / crate / "snek.toml").read_text())["rs"]["exports"]
+    return [next(path for path in exports if path.rsplit("::", 1)[1] == it) for it in names]
+
+def is_fresh(module, name, crate):
+    made = [example(name), Path(__file__), REPO / "rattle" / crate / "mir/rpkg.sha256", REPO / "rattle" / crate / "snek.toml"]
+    return module.exists() and module.stat().st_mtime > max(it.stat().st_mtime for it in made)
+
+def llvm_package(crate, folder, level, exports=()):
+    module = folder / "index.wasm"
+    if is_fresh(module, "web", crate):
+        return module
+    flags = [flag for it in exports for flag in ("--export", it)]
+    run(example("web"), folder, f"rattle/{crate}", *( ["--size"] if level == "-Oz" else []), *flags, cwd=REPO)
+    return module
+
+def translate(crate, kind, is_whole=False):
+    _, level = KINDS[kind]
+    path = OUT / f"{crate}-{'whole-' if is_whole else ''}{kind.replace(' ', '')}.wasm"
+    exports = [] if is_whole else paths(crate)
+    folder = path.with_suffix("")
+    llvm_package(crate, folder, level, exports)
+    return path if path.exists() else folder / "index.wasm"
 
 def wire_sizes():
-    """The packages of `moq_wire` with all of its exports, with just `read`, and with `write` too."""
     sizes = {}
     for name, exports in (("all", []), ("read", ["read"]), ("both", ["read", "write"])):
         folder = OUT / f"wire-{name}"
-        run(example("translate"), REPO / "rattle/moq_wire", folder, "package", *(f"only=moq_wire::messages::{it}" for it in exports))
-        files = [folder / f"index.{ext}" for ext in ("wasm", "mjs", "json")]
+        flags = [flag for it in exports for flag in ("--export", f"moq_wire::messages::{it}")]
+        run(example("web"), folder, "rattle/moq_wire", *( ["--size"] if exports else []), *flags, cwd=REPO)
+        files = [folder / file for file in ("index.wasm", "index.mjs", "index.json", "shared.mjs")]
         sizes[name] = {"wasm": gzipped(files[0]), "runtime": gzipped(*files)}
     return sizes
 
-
 def package_sizes(name):
-    """What a page loads of one package by each translator, and where that is. Both have the same exports."""
     crate, exports = PACKAGES[name]
+    if not exports:
+        exports = package_exports(crate)
     folder = OUT / "packages" / name.replace(", ", "-").replace(" ", "-")
-    folders = {it: folder / it.replace(" ", "") for it in ("gc", "llvm -Oz", "llvm -O3")}
+    folders = {it: folder / it.replace(" ", "") for it in ("llvm -Oz", "llvm -O3")}
     folder.mkdir(parents=True, exist_ok=True)
-    run(example("translate"), REPO / "rattle" / crate, folders["gc"], "package", *(f"only={it}" for it in exports))
-    own = [it["export"] for it in json.loads((folders["gc"] / "index.json").read_text())["functions"]]
     for level in ("-Oz", "-O3"):
-        llvm_package(crate, folders[f"llvm {level}"], level, own)
+        llvm_package(crate, folders[f"llvm {level}"], level, exports)
     found = {}
     for kind, it in folders.items():
         files = [it / file for file in ("index.wasm", "index.mjs", "index.json", "shared.mjs")]
-        found[kind] = {"folder": str(it), "exports": len(own), "wasm": gzipped(files[0]), "runtime": gzipped(*files)}
+        found[kind] = {"folder": str(it), "exports": len(json.loads((it / "index.json").read_text())["functions"]), "wasm": gzipped(files[0]), "runtime": gzipped(*files)}
     return found
 
-
 def rust(crate, profile):
-    """The WebAssembly that rustc makes of `mir2rs`'s Rust, and what `wasm-opt` makes of that."""
-    target = REPO / f".tmp/gc-bench-target/{crate}-{profile}"
+    target = REPO / f".tmp/web-bench-target/{crate}-{profile}"
     command = ["cargo", "build", "-q", "--manifest-path", HERE / "Cargo.toml", "--target", "wasm32-wasip1", "--locked"]
     run(*command, "--profile", profile, "--features", crate, env=os.environ | {"CARGO_TARGET_DIR": str(target)})
     level = {"release": "-O3", "small": "-Oz"}[profile]
@@ -189,21 +163,6 @@ COLLECTION = re.compile(r"\] +(\d+) ms: .*?([\d.]+) \([\d.]+\) -> ([\d.]+) \([\d
 
 def web_files():
     """The modules that `web.mjs` times, and `moq/js`'s varints."""
-    with_frames = f"with={HERE / 'frames.mir'}"
-    # What has each function, and the flags for `translate`.
-    wanted = {
-        "wire": ("moq_wire", [with_frames, *(f"only={it}" for it in FRAMES)]),
-        "mux": ("moq_mux_core", ["only=moq_mux_core::annexb::next_unit"]),
-        "read": ("moq_wire", ["only=moq_wire::messages::read"]),
-    }
-
-    def one(name):
-        crate, flags = wanted[name]
-        module = OUT / f"web-{name}.wasm"
-        run(example("translate"), REPO / "rattle" / crate, module, "opt", *flags)
-        optimize(module, "-O3", module)
-        return str(module)
-
     def frames():
         """The same functions by `mir2llvm` and by `mir2rs`, whose Rust takes a while."""
         folder, module = OUT / "frames", OUT / "frames/rust.wasm"
@@ -215,7 +174,10 @@ def web_files():
 
     with ThreadPoolExecutor() as pool:
         more = pool.submit(frames)
-        return {"js": str(moq_js("headers")), **dict(zip(wanted, pool.map(one, wanted))), **more.result()}
+        found = more.result()
+    # `frames` joins the frame helpers, `next_unit` and `messages::read` into one package.
+    module = str(Path(found["llvm"]) / "index.wasm")
+    return {"js": str(moq_js("headers")), "wire": module, "mux": module, "read": module, **found}
 
 
 def heaps(text):
@@ -251,7 +213,7 @@ def middle(all):
 
 
 def web():
-    argument = {"glue": str(HERE.parent / "glue.mjs"), **web_files()}
+    argument = {"glue": str(HERE / "glue.mjs"), **web_files()}
 
     def times(engine):
         text = json.dumps(argument | {"mode": "time"})
@@ -327,88 +289,56 @@ def mean(all):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["web"]):
+    arguments = sys.argv[1:]
+    if arguments not in ([], ["web"]):
         raise SystemExit("run.py [web]")
     OUT.mkdir(parents=True, exist_ok=True)
-    run("cargo", "build", "-q", "--release", "-p", "mir2wasmgc", "-p", "mir2llvm", "--examples", cwd=REPO)
-    if sys.argv[1:] == ["web"]:
+    run("cargo", "build", "-q", "--release", "-p", "mir2llvm", "--examples", cwd=REPO)
+    if arguments == ["web"]:
         return web()
-    glue = OUT / "glue.js"
-    run("bun", "build", "--minify", "--format=esm", f"--outfile={glue}", HERE.parent / "glue.mjs")
+    glue = HERE / "glue.mjs"
     micro = OUT / "micro.wasm"
     run("wasm-as", *(f"--enable-{it}" for it in FEATURES), HERE / "micro.wat", "-o", micro)
     crates = ["comb", *CASES]
     with ThreadPoolExecutor(8) as pool:
-        ours = {(crate, kind): pool.submit(translate, crate, kind) for crate in crates for kind in KINDS}
-        ours |= {("collections", kind): pool.submit(translate, "collections", kind) for kind in TIMED}
+        ours = {(crate, kind): pool.submit(translate, crate, kind) for crate in [*crates, "collections"] for kind in KINDS}
         whole = {(crate, kind): pool.submit(translate, crate, kind, True) for crate in crates for kind in KINDS}
         packages = {it: pool.submit(package_sizes, it) for it in PACKAGES}
         moq = pool.submit(moq_js, "varint")
         natives = {(crate, it): pool.submit(rust, crate, it) for crate in crates for it in ("release", "small")}
-        ours, whole, natives = ({key: it.result() for key, it in all.items()} for all in (ours, whole, natives))
-        moq = moq.result()
+        ours = {key: it.result() for key, it in ours.items()}
+        whole = {key: it.result() for key, it in whole.items()}
+        natives = {key: it.result() for key, it in natives.items()}
         packages = {name: it.result() for name, it in packages.items()}
-
+        moq = moq.result()
     wire = wire_sizes()
-
-    # With what puts bytes into a module. That of Rust needs the same, and JavaScript nothing.
     sizes = {}
     for crate in crates:
         own = sizes[crate] = {}
-        if crate == "varint":
-            own["moq/js"] = {"same exports": gzipped(moq), "all": gzipped(moq)}
+        if crate == "varint": own["moq/js"] = {"same exports": gzipped(moq), "all": gzipped(moq)}
         for profile, name in (("small", "rust -Oz"), ("release", "rust -O3")):
             own[name] = {"same exports": gzipped(natives[crate, profile], glue)}
         for kind in KINDS:
-            # A module of `comb` for the clock has more than its exports.
             some = whole if crate == "comb" else ours
             own[kind] = {"same exports": gzipped(some[crate, kind], glue), "all": gzipped(whole[crate, kind], glue)}
-    print(f"bytes, gzipped with {gzipped(glue)} of glue: of the same exports, and of all")
+    print("bytes, gzipped with glue", gzipped(glue))
     for crate, own in sizes.items():
-        for kind, it in own.items():
-            print(f"  {crate:9} {kind:12} {it['same exports']:8} {it.get('all', ''):8}")
-    print("moq_wire packages, gzipped Wasm and all three runtime files:", wire)
-    print("packages: exports, gzipped Wasm, and all four runtime files")
+        for kind, it in own.items(): print(f"  {crate:16} {kind:12} {it['same exports']:8} {it.get('all', ''):8}")
+    print("moq_wire packages", wire)
     for name, kinds in packages.items():
-        for kind, it in kinds.items():
-            print(f"  {name:25} {kind:9} {it['exports']:3} {it['wasm']:8} {it['runtime']:8}")
-
+        for kind, it in kinds.items(): print(f"  {name:25} {kind:9} {it['exports']:3} {it['wasm']:8} {it['runtime']:8}")
     work = {}
     for crate in [*crates, "collections"]:
         files = {"moq/js": moq} if crate == "varint" else {}
-        if crate != "collections":
-            files |= {"rust -O3": natives[crate, "release"], "rust -Oz": natives[crate, "small"]}
+        if crate != "collections": files |= {"rust -O3": natives[crate, "release"], "rust -Oz": natives[crate, "small"]}
         files |= {kind: ours[crate, kind] for kind in TIMED}
-        files = {kind: str(it) for kind, it in files.items()}
-        work[crate] = {"files": files, "mir": str(REPO / "rattle" / crate / "mir"), "functions": CASES.get(crate, [])}
-    argument = json.dumps({"glue": str(glue), "crates": work, "micro": str(micro),
-                           "packages": {name: {kind: it["folder"] for kind, it in packages[name].items()} for name in ("moq_auth", "moq_wire")}})
-    print("load average", *os.getloadavg(), flush=True)
+        work[crate] = {"files": {kind: str(it) for kind, it in files.items()}, "mir": str(REPO / "rattle" / crate / "mir"), "functions": CASES.get(crate, [])}
+    argument = json.dumps({"glue": str(glue), "crates": work, "micro": str(micro), "packages": {name: {kind: it["folder"] for kind, it in packages[name].items()} for name in ("moq_auth", "moq_wire")}})
     with ThreadPoolExecutor() as pool:
-        all_ = {engine: pool.submit(run, *command, HERE / "bench.mjs", argument) for engine, command in ENGINES.items()}
-        times = {engine: json.loads(it.result()) for engine, it in all_.items()}
-    print("load average", *os.getloadavg())
+        times = {engine: json.loads(it.result()) for engine, it in {engine: pool.submit(run, *command, HERE / "bench.mjs", argument) for engine, command in ENGINES.items()}.items()}
     (OUT / "found.json").write_text(json.dumps({"sizes": sizes, "times": times, "wire": wire, "packages": packages}, indent=1))
-
     for engine, found in times.items():
-        print(f"{engine}: nanoseconds, and for moq the geometric mean of each function's time beside mir2rs's")
-        micro_, requests = found.pop("micro"), found.pop("requests")
-        for crate, functions in found.items():
-            if crate not in ("comb", "varint", "collections"):
-                kinds = next(iter(functions.values()))["given"]
-                for kind in kinds:
-                    total = sum(it["given"][kind] for it in functions.values()) / 1e6
-                    beside = mean([it["given"][kind] / it["given"]["rust -O3"] for it in functions.values()])
-                    print(f"  {crate:11} {'every fifth':16} {kind:12} {total:9.2f} ms {beside:6.2f}x")
-                continue
-            for function, ways in functions.items():
-                for way, kinds in ways.items():
-                    print(f"  {crate:11} {function:16} {way:6}", *(f"{kind} {it:.1f}" for kind, it in kinds.items()), sep="  ")
-        for length, copies in micro_["copies"].items():
-            print(f"  {length:>6} bytes ", *(f"{way} {it:.1f}" for way, it in copies.items()), sep="  ")
-        for name, ways in requests.items():
-            print(f"  {name:24}", *(f"{way} {it:.0f}" for way, it in ways.items()), sep="  ")
-        print("  a read of a struct", *(f"{way} {it:.2f}" for way, it in micro_["casts"].items()), sep="  ")
+        print(engine, "micro", found["micro"]["copies"], "requests", found["requests"])
 
 
 if __name__ == "__main__":

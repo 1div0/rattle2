@@ -485,6 +485,15 @@ SNEK_API(napi_is_arraybuffer)(SNEK_NAME(jsi)::World *world, const facebook::jsi:
 	});
 }
 
+// JSI has no ArrayBuffer detach operation, so every ArrayBuffer it exposes is attached.
+SNEK_API(napi_is_detached_arraybuffer)(SNEK_NAME(jsi)::World *world, const facebook::jsi::Value *, bool *out) noexcept {
+	SNEK_USE;
+	return guard(world, [&](jsi::Runtime &) {
+		*out = false;
+		return ok;
+	});
+}
+
 // Only of all of the buffer, as `copied` asks for it.
 SNEK_API(napi_create_typedarray)(SNEK_NAME(jsi)::World *world, ::std::int32_t type, ::std::size_t, const facebook::jsi::Value *buffer,
                                  ::std::size_t offset, const facebook::jsi::Value **out) noexcept {

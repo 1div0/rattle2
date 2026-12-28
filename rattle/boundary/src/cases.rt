@@ -71,7 +71,7 @@ pub fn reverse(bytes: &mut [u8]) {
     bytes.reverse();
 }
 
-/// Copies what fits to the front, and says how much that was. No language gets it: `mir2wasmgc/tests/web.mjs` lends it slices
+/// Copies what fits to the front, and says how much that was. No language gets it: `mir2llvm` web tests lend it slices
 /// that overlap, which safe Rust can't.
 pub fn copied(to: &mut [u8], from: &[u8]) -> usize {
     let mut count = 0;

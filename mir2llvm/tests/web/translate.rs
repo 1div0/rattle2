@@ -434,12 +434,8 @@ fn what_javascript_could_break_is_refused() {
     let number = "parameter x \"&mut u32\"\nresult \"()\"";
     let unit = "fn t::f(_0: non_null) -> unit { return 0:unit }";
     refused(number, unit, "`&mut u32`");
-    // In a WasmGC package and a native one each element has 8 bytes, and here it would have 4.
-    for (path, written) in [
-        ("RefSlice", "&[usize]"),
-        ("RefSlice", "&[isize]"),
-        ("MutSlice", "&mut [usize]"),
-    ] {
+    // A bool slice has no JavaScript representation with the module's byte-level lending API.
+    for (path, written) in [("RefSlice", "&[bool]"), ("MutSlice", "&mut [bool]")] {
         let element = written.trim_matches(|it: char| !it.is_ascii_lowercase());
         let element = element.rsplit('[').next().expect("a name");
         let mir = format!(
@@ -448,6 +444,23 @@ fn what_javascript_could_break_is_refused() {
         );
         let signature = format!("parameter x \"{written}\"\nresult \"()\"");
         refused(&signature, &mir, &format!("no web binding for `{written}`"));
+    }
+}
+
+#[test]
+fn usize_slices_are_lent_in_wasm32_memory() {
+    for (path, written) in [("RefSlice", "&[usize]"), ("MutSlice", "&mut [isize]")] {
+        let element = written.trim_matches(|it: char| !it.is_ascii_lowercase());
+        let element = element.rsplit('[').next().expect("a name");
+        let mir = format!(
+            "fn t::f(_0: t1) -> unit {{ term t0 = {element} term t1 = core::slice::{path}<t0> return 0:unit }}
+             type core::slice::{path}<t0> {{ variant(non_null, usize) }}"
+        );
+        let interface =
+            format!("public_fn t::f {{\nparameter x \"{written}\"\nresult \"()\"\n}}\n");
+        let package = rattle_fixtures::package("t", &interface, &mir).expect("a package");
+        let source = Source::new(package, vec!["t::f".into()], &[]).expect("a source");
+        web::translate(&source, &options()).expect("a wasm32 lent word slice");
     }
 }
 

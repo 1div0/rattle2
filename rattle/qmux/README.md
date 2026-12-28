@@ -55,4 +55,4 @@ No proof about one endpoint says that two go on, so `klaw` also has to find two 
 - To take back credit that a writer didn't use, ours builds the map of all such grants again, where `kuic` edits it in place. Both walk all of it. What a stream received is one `Vec`, so its growth now and then moves all that is queued in that stream.
 - What only QUIC needs isn't there, as retransmission, limits on the rate, and to quiesce. [QUIC's streams](../kuic_streams/README.md#quic-streams) have it.
 
-The [web benchmarks](../../docs/mir2wasmgc.md#straight-to-webassembly-gc) compare recorded QMux scripts in WasmGC and Rust wasm32. They also check and time scalar varints against `moq/js`.
+The [web benchmarks](../../docs/mir2llvm.md#for-the-web) compare recorded QMux scripts in wasm32 and Rust wasm32. They also check and time scalar varints against `moq/js`.

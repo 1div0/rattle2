@@ -123,6 +123,7 @@ name = "mir2rs"
 version = "0.0.0"
 dependencies = [
  "rattle-ir",
+ "rattle-lower",
  "serde",
  "toml",
 ]
@@ -209,6 +210,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "rattle-lower"
+version = "0.0.0"
+dependencies = [
+ "rattle-ir",
+ "serde",
+ "toml",
 ]
 
 [[package]]
