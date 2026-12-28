@@ -487,6 +487,11 @@ fn check_proof(step: &Step, may_assume: bool) -> Result<(), LedgerRejection> {
     }
 }
 
+/// Whether a step runs a recognized proof command, with the options allowed for its role.
+pub(crate) fn is_proof_command(step: &Step, may_assume: bool) -> bool {
+    check_proof(step, may_assume).is_ok()
+}
+
 /// Refuses a claim unless its steps are only those of a proof, with the last ones of each crate, and with all that those read. One that takes
 /// axioms may have those of its foreign code too.
 fn rests_on_proofs(session: &Session<'_>, aim: &Aim) -> Result<(), LedgerRejection> {

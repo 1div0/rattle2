@@ -47,10 +47,10 @@ impl Toolchain {
             self.sandbox.as_bytes(),
         ];
         let direct_axioms = step.command.first().is_some_and(|it| it == "axioms");
-        if step.kind.proof().is_none() && !direct_axioms {
+        if !crate::ledger::is_proof_command(step, true) && !direct_axioms {
             parts.push(self.worker.as_bytes());
         }
-        if step.kind == crate::plan::Kind::Image {
+        if step.kind.serves_foreign() && step.command.len() == 1 {
             parts.push(self.image_tools.as_bytes());
         }
         #[cfg(feature = "scale-stub")]
