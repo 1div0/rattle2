@@ -112,6 +112,9 @@ pub(super) fn run_cargo(words: &Words) -> Result<ExitCode> {
     if let Some(it) = target.cpu {
         cargo.env("QEMU_CPU", it);
     }
+    if target.name == "asan" {
+        super::environment::probe_asan(&environment, &target.environment)?;
+    }
     process::leave_no_cores()?;
     // What comes after `--` is for the tests.
     let own = words.cargo.iter().take_while(|it| *it != "--");

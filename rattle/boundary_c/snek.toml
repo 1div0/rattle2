@@ -101,6 +101,7 @@ borrows = [
 "boundary_c::functions::boundary_deposit" = "boundary_deposit"
 "boundary_c::functions::boundary_deposit_cases" = "boundary_deposit_cases"
 "boundary_c::functions::boundary_digit_cases" = "boundary_digit_cases"
+"boundary_c::functions::boundary_direct_cases" = "boundary_direct_cases"
 "boundary_c::functions::boundary_encode" = "boundary_encode"
 "boundary_c::functions::boundary_extended" = "boundary_extended"
 "boundary_c::functions::boundary_first_digit" = "boundary_first_digit"

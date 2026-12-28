@@ -10,10 +10,33 @@ use alloc::{format, vec};
 #[cfg(test)]
 mod test;
 
-/// `loom` switches stacks, which AddressSanitizer takes for an overflow on ARM64 Linux, and not on a Mac. This is a model
-/// without our code.
+/// `loom` switches stacks, which AddressSanitizer takes for an overflow on ARM64 Linux and macOS. These are models without our
+/// code, and the surrounding crate tests still run.
+pub fn skip_reason(
+    target: &str,
+    name: &str,
+    test: &str,
+    is_arm_linux: bool,
+) -> Option<&'static str> {
+    if is_arm_linux && (target, name, test) == ("asan", "fanout", "wakes") {
+        Some("loom's stack switching is an AddressSanitizer false positive on ARM64 Linux")
+    } else if !is_arm_linux
+        && cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        && matches!(
+            (target, name, test),
+            ("asan", "fanout", "wakes") | ("asan", "lock_free", "swaps")
+        )
+    {
+        Some(
+            "loom's stack switching reports a stack-buffer-overflow under ARM64 macOS AddressSanitizer",
+        )
+    } else {
+        None
+    }
+}
+
 pub fn is_skipped(target: &str, name: &str, test: &str, is_arm_linux: bool) -> bool {
-    is_arm_linux && (target, name, test) == ("asan", "fanout", "wakes")
+    skip_reason(target, name, test, is_arm_linux).is_some()
 }
 
 /// Whether something failed that no test is about, such as a full disk.

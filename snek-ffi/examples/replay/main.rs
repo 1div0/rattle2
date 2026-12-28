@@ -132,9 +132,9 @@ fn of_crate(
         let names: Vec<String> = names.collect();
         // Each of what no language gets, `LATER` and the drop of a `Loan`.
         let count = match language {
-            "go" => 25,
-            "python" => 28,
-            _ => 19,
+            "go" => 45,
+            "python" => 48,
+            _ => 39,
         };
         leave_out(&mut one, count, |_, name| names.iter().any(|it| it == name))?;
     }

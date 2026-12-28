@@ -19,6 +19,9 @@ from pathlib import Path
 from threading import Lock
 from time import monotonic
 
+sys.path.insert(0, "/ours/corpus")
+from helpers import check_native
+
 RATTLE = "/stdlib/rattle"
 # The crates of the bundle, which has their interfaces.
 BUNDLED = ["core", "os", "access", "heap", "global", "alloc", "std"]
@@ -357,6 +360,11 @@ def timed(make, *words):
 
 def main():
     jobs, count = map(int, sys.argv[1:3])
+    # /proofs stays read-only under the sandbox's lock for this run.
+    check_native(Path("/proofs/join"))
+    check_native(Path("/proofs/mirtext"))
+    if count:
+        check_native(Path("/proofs/random_program"))
     OUT.mkdir()
     # A program waits for its own seeds, so those have threads of their own.
     with ThreadPoolExecutor(jobs) as pool, ThreadPoolExecutor(jobs) as seeds:

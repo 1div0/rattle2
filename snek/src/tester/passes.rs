@@ -44,6 +44,8 @@ pub struct Passes {
     is_off: bool,
     /// The hash of the tools, and each setting that Cargo and rustc read from the environment and outside the repository.
     host: Digest,
+    /// The resolved C compiler, which the Darwin ASan target uses as its linker without making it global to every target.
+    clang: Vec<u8>,
     /// Miri's version and what else says how it runs the tests, where a target needs it.
     miri: Vec<Vec<u8>>,
     profiles: std::collections::BTreeMap<String, Vec<u8>>,
@@ -63,6 +65,7 @@ impl Passes {
             Some(it) => fs::canonicalize(&it).unwrap_or(it).into_os_string(),
             None => "".into(),
         };
+        let clang = path(which(environment, "clang")).into_encoded_bytes();
         let tools = TOOLS.map(|it| path(which(environment, it)).into_encoded_bytes());
         let home = match environment.get(OsStr::new("CARGO_HOME")) {
             Some(it) if !it.is_empty() => PathBuf::from(it),
@@ -90,6 +93,7 @@ impl Passes {
             folder,
             is_off,
             host,
+            clang,
             miri,
             profiles,
         })
@@ -100,6 +104,9 @@ impl Passes {
         let mut parts = vec![target.settings().into_bytes()];
         if target.tool == Tool::Miri {
             parts.extend(self.miri.iter().cloned());
+        }
+        if target.name == "asan" && target.environment.get("CC").is_some_and(|it| it == "clang") {
+            parts.push(self.clang.clone());
         }
         parts
     }
