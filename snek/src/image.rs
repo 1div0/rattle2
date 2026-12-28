@@ -79,12 +79,7 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     // Resolve any Cargo workspace before the script switches to its private
     // vendored configuration. This keeps the image scripts offline while
     // letting a cold host registry fetch the locked sources once.
-    let manifest = find_manifest(&work.path("tests/image"), &work.path(script))?.or_else(|| {
-        // The native image script uses this workspace even when the staged
-        // test fixture does not include a Cargo manifest.
-        (program == "native_ffi").then(|| PathBuf::from("tests/image/native/image/Cargo.toml"))
-    });
-    if let Some(manifest) = manifest {
+    if let Some(manifest) = find_manifest(&work.path("tests/image"), &work.path(script))? {
         let manifest = manifest.to_string_lossy().into_owned();
         let mut fetch = work.command("cargo");
         fetch.env_remove("CARGO_NET_OFFLINE").args([

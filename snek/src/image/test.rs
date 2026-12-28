@@ -87,9 +87,18 @@ fn link_skips_the_mbx_shim_and_leaves_no_work_directory() -> Result<()> {
     }
     let script = root.join("image.sh");
     fs::write(&script, "set -eu\ncargo build\necho image >\"$1\"\n")?;
+    let manifest = root.join("Cargo.toml");
+    fs::write(
+        &manifest,
+        "[package]\nname = \"image\"\nversion = \"0.0.0\"\n",
+    )?;
 
     let sealed = crate::sandbox::test::sealed(&root)?;
-    let work = sealed.stage(vec![("image.sh", script)], Some("native_ffi"), false)?;
+    let work = sealed.stage(
+        vec![("image.sh", script), ("native/image/Cargo.toml", manifest)],
+        Some("native_ffi"),
+        false,
+    )?;
     let mut text = String::new();
     let code = link(&work, "native_ffi", "tests/image/image.sh", &mut text)?;
     assert_eq!(code, 0, "{text}");

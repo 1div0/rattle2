@@ -61,7 +61,9 @@ pub struct Group {
     inherited: bool,
     armed: bool,
     #[cfg(windows)]
-    handle: *mut std::ffi::c_void,
+    // Raw handles are pointers, so store the owned handle as an integer to
+    // keep Group Send and Sync for the scoped wait thread.
+    handle: isize,
 }
 impl Group {
     /// The child was reaped by its owner. Never signal this PID again because
@@ -87,7 +89,7 @@ impl Group {
             kill_process_group(self.id, Signal::KILL)
         };
         #[cfg(windows)]
-        let _ = terminate(self.id);
+        let _ = terminate(self.handle);
     }
 }
 impl Drop for Group {
@@ -101,12 +103,12 @@ impl Drop for Group {
 }
 
 #[cfg(windows)]
-fn terminate(handle: *mut std::ffi::c_void) -> io::Result<()> {
+fn terminate(handle: isize) -> io::Result<()> {
     // SAFETY: the handle is opened for the one child process we own and is
     // borrowed only while the Child remains alive. Keeping this handle avoids
     // reopening a recycled PID during timeout teardown.
     unsafe {
-        let result = TerminateProcess(handle, 1);
+        let result = TerminateProcess(handle as *mut std::ffi::c_void, 1);
         if result == 0 {
             Err(io::Error::last_os_error())
         } else {
@@ -181,7 +183,7 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     #[cfg(windows)]
     let handle = {
         use std::os::windows::io::AsRawHandle;
-        child.as_raw_handle()
+        child.as_raw_handle() as isize
     };
     groups.insert((id, inherited));
     Ok((
@@ -219,7 +221,7 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
     let mut err = child.stderr.take().context("no stderr")?;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let status = thread::scope(|scope| {
+    let status = thread::scope(|scope| -> Result<std::process::ExitStatus> {
         let a = scope.spawn(|| out.read_to_end(&mut stdout));
         let b = scope.spawn(|| err.read_to_end(&mut stderr));
         #[cfg(unix)]
