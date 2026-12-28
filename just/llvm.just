@@ -31,6 +31,16 @@ tv-unit *args:
     cargo test -p mir2llvm-tv --no-run
     nix develop .#tv --command quest gate cargo test -p mir2llvm-tv "$@"
 
+# Run the deterministic differential MIR fuzzer. On Linux, `--tier2` also stages the pinned Rattle
+# helpers used by the .rt -> mirtext -> interpret oracle. Pass `--seeds N --minutes M` for a larger
+# reproducible campaign, and choose `--tier1` or `--tier2` explicitly.
+[group('test')]
+[positional-arguments]
+fuzz-mir *args:
+    if [ "$(uname -s)" = Linux ]; then rattle/corpus/stage.sh corpus; rattle/sandbox.sh --offline --proofs python3 -I /ours/steps.py interpret; fi
+    cargo build -q -p mir2llvm-fuzz
+    nix develop .#tv --command quest gate "${CARGO_TARGET_DIR:-target}/debug/mir2llvm-fuzz" {{ args }}
+
 # Make a shared and a static library that C calls of these crates, which have a `[c]` in their snek.toml, from their MIR and with no Rust. It goes to .tmp/c, and `just fetch` gets the MIR. `--target windows-x64` makes it for another system than this host's, and `--target all` for each.
 [group('ffi')]
 c +arguments:

@@ -293,6 +293,61 @@ paths = [
 after = ["mir"]
 run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/clippy" cargo clippy --workspace --all-targets -- -D warnings'
 
+# Differential fuzzing is a bounded test of the translators, LLVM lowering and semantic models.
+# Rattle's proof still ends at MIR. One fixed seed keeps this gate below 15 seconds of CPU.
+[tests.mir2llvm-fuzz]
+tier = "gate"
+phase = "fast"
+paths = [
+  "Cargo.*",
+  "just/llvm.just",
+  "mir2llvm-fuzz/**",
+  "mir2llvm/src/**",
+  "mir2llvm-tv/**",
+  "mir2rs/**",
+  "mir2rs-rt/**",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "quest.toml",
+]
+run = '''
+cargo build -q -p mir2llvm-fuzz
+nix develop .#tv --command quest gate "${CARGO_TARGET_DIR:-target}/debug/mir2llvm-fuzz" --tier1 --seeds 1 --minutes 0
+'''
+
+# The .rt tier needs Linux's pinned Rattle bundle and its interpreter helper. The shell guard makes
+# this a no-op on macOS while retaining the path-scoped invalidation there for the cross-platform tier.
+# Two deterministic seeds are kept below 20 seconds of CPU on Linux.
+[tests.mir2llvm-fuzz-rt]
+tier = "gate"
+phase = "fast"
+paths = [
+  "Cargo.*",
+  "just/llvm.just",
+  "mir2llvm-fuzz/**",
+  "mir2llvm/src/**",
+  "mir2llvm-tv/**",
+  "mir2rs/**",
+  "mir2rs-rt/**",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "rattle/interpret/**",
+  "rattle/interpret.sh",
+  "rattle/mirtext/**",
+  "rattle/steps.py",
+  "rattle/corpus/join/**",
+  "snek.toml",
+  "quest.toml",
+]
+run = '''
+if [ "$(uname -s)" = Linux ]; then
+  rattle/corpus/stage.sh corpus
+  rattle/sandbox.sh --offline --proofs python3 -I /ours/steps.py interpret
+  cargo build -q -p mir2llvm-fuzz
+  nix develop .#tv --command quest gate "${CARGO_TARGET_DIR:-target}/debug/mir2llvm-fuzz" --tier2 --seeds 2 --minutes 0
+fi
+'''
+
 # The crates that no generated one is below, with `role = "tool"` in package metadata, and `crates` tests all others.
 [tests.tools]
 tier = "gate"

@@ -90,6 +90,14 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 
 `just mir2rs-corpus` runs Rattle's `language`, `library` and `programs` tests through `mir2rs`, and random programs from its generator, 15 for each of 21 topics. `rustc` compiles each with debug assertions. Its status and all it writes have to be what [Rattle's interpreter](../rattle/corpus/answers.py) gives with three seeds. This is **tested**, and proves nothing: the programs are compiled without their proofs.
 
+## Differential MIR fuzzing
+
+`just fuzz-mir --tier1 --seeds N --minutes M` generates deterministic `.mir` batches and compares checked `mir2llvm` at `-O0` with sanitized execution, optimized `mir2llvm` with `Facts::ALL`, `mir2rs`, and `mir2llvm-tv`. The generator returns initialized scalar values and canonicalized floating-point bits, so the byte comparisons do not depend on padding or NaN payload choices. A failing batch is reduced by the built-in delta shrinker and leaves the minimized MIR beside the failure report.
+
+On Linux, `just fuzz-mir --tier2 --seeds N --minutes M` also generates one deterministic `.rt` crate, builds it with pinned Rattle using `--unproved`, joins its MIR, slices it with `mirtext`, and uses `rattle/interpret` as the oracle. The same slice inputs are checked through `mir2llvm` at `-O0` and `-O3`, `mir2rs`, and `mir2llvm-tv`. The fixed path-scoped CI gates use one small Tier 1 batch and two Tier 2 seeds. Larger runs are useful for finding failures in `mirtext`, LLVM optimization and code generation, and the translation-validity models.
+
+Both fuzzers are **tests only**. Rattle's proof covers its pinned MIR. The generator, `mirtext`, `mir2llvm`, `mir2rs`, `mir2llvm-tv`, LLVM's `opt` and `llc`, the C harness, and the interpreter helper remain outside that proof boundary.
+
 | | Programs | The same | Refused by name | Skipped | Wrong |
 |---|---|---|---|---|---|
 | `language` | 157 | 133 | 24 | | 0 |

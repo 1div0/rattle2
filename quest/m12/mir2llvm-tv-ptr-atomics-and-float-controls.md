@@ -35,7 +35,6 @@ Implementation steps:
 ## Related
 
 - [Lower Order::Relaxed and ordered fences in mir2llvm, mir2rs, and mir2llvm-tv](/quest/m21/lower-relaxed-atomics-and-fences.md) - touches atomic ordering rules in `lockstep.rs`
-- [Add two-tier differential MIR fuzzer across interpreter, mir2llvm -O0/-O3, mir2rs, and mir2llvm-tv](/quest/m12/mir2llvm-differential-fuzzer.md) - exercises IEEE-754 float edge cases differentially against Rattle's interpreter
 
 ## Hosts
 
