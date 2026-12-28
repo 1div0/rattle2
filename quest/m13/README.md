@@ -30,7 +30,7 @@ Paths are those of rust2's [`4c9ccf9e`](https://github.com/kixel-ai/rust2/tree/4
 | `ffi/swift` | Ported to [`swift.rs`](/snek-ffi/src/swift.rs) for `moq_wire` and `slab`. Dart and C# (deleted from rust2 on 2026-12-11) are dropped unless requested |
 | `ffi/node`, and React Native, deleted that day too | Ported to [`native.rs`](/snek-ffi/src/native.rs), as [one addon in Rattle](/docs/snek-ffi.md#node-and-react-native) for both |
 | `ffi/release`, `ffi/pack` | Planned for [the packager](/quest/m13/ffi-release.md) (and published by [`snek ffi publish`](/quest/m20/snek-ffi-publish.md)) |
-| `release/` (`rust2-release`) | Planned for [m20](/quest/m20/README.md): lean core (`plan`, `bump`, `publish`, cached `cargo-semver-checks`, `policy` ceilings) moves to `snek-release`; GitHub PR bot (`run`/`verify`) dropped for now |
+| `release/` (`rust2-release`) | Lean core (`plan`, `bump`, `publish`, cached `cargo-semver-checks`, `policy` ceilings) now lives in `snek-release`; GitHub PR bot (`run`/`verify`) was dropped for now |
 | `bench/ffi`, `ffi/tests`, `ffi/fixtures` | Each language's quest takes the tests and measurements that apply to a Rattle crate |
 | `nightly/extract` | Dropped. Rattle's interface (`.rpkg.zst`) replaces it |
 | `nightly/ts` | Dropped for the wasm32 web backend ([m14](/quest/m14/README.md)) |

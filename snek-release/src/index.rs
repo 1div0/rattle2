@@ -22,6 +22,8 @@ pub struct Index {
     source: Source,
     /// The `dl` template from the index's `config.json`.
     dl: String,
+    /// The registry API from the index's `config.json`, when it publishes archives.
+    api: Option<String>,
 }
 
 enum Source {
@@ -82,6 +84,8 @@ impl Entry {
 #[derive(Deserialize)]
 struct Config {
     dl: String,
+    #[serde(default)]
+    api: Option<String>,
 }
 
 impl Index {
@@ -104,6 +108,7 @@ impl Index {
         let mut index = Index {
             source,
             dl: String::new(),
+            api: None,
         };
         let config = index
             .read("config.json")?
@@ -111,7 +116,12 @@ impl Index {
         let config: Config = serde_json::from_slice(&config)
             .with_context(|| format!("parsing {location}'s config.json"))?;
         index.dl = config.dl;
+        index.api = config.api;
         Ok(index)
+    }
+
+    pub fn api(&self) -> Option<&str> {
+        self.api.as_deref()
     }
 
     /// The index's URL, unless it is a directory.

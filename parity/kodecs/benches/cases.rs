@@ -4,22 +4,22 @@
 mod cases;
 
 use cases::Case;
-use parity_kodecs::run::Target;
-use parity_kodecs::{h265, rtmp};
+use parity_kodecs::h265;
 use swole::bench;
 
 fn all() -> Vec<Case> {
-    let h265 = include_str!("../../../rattle/kodecs_h265/mir/cases.txt");
-    let rtmp = include_str!("../../../rattle/kodecs_rtmp_wire/mir/cases.txt");
-    let of = |name: &'static str, recorded: &'static str, targets: &'static [Target]| {
-        let targets = targets.iter().filter(|it| it.recorded > 0);
-        targets.flat_map(move |it| {
+    let recorded = include_str!("../../../rattle/kodecs_h265/mir/cases.txt");
+    let targets = h265::TARGETS.iter().filter(|it| it.recorded > 0);
+    targets
+        .flat_map(|it| {
             let inputs = cases::of(recorded, it.name);
-            cases::pair(&format!("{name}/{}", it.name), inputs, it.real, it.ours)
+            cases::pair(
+                &format!("kodecs_h265/{}", it.name),
+                inputs,
+                it.real,
+                it.ours,
+            )
         })
-    };
-    let h265 = of("kodecs_h265", h265, h265::TARGETS);
-    h265.chain(of("kodecs_rtmp_wire", rtmp, rtmp::TARGETS))
         .collect()
 }
 

@@ -62,8 +62,8 @@ Edit the rows between `<!-- proven -->` marks in the [source pages](../README.md
 | [A track that is offered and taken](../rattle/moq_ietf_session/README.md#namespaces-and-offered-tracks) comes whole from where it was resumed | **Tested**, and with `moq-net` only where it subscribes |
 | [kodecs' H.264 parser and its Opus range decoder](../rattle/kodecs_h264/README.md#h264-and-opus), `kodecs_h264` and `opus_range`, never panic, overflow or read out of bounds, whatever the bytes, and always end | **Proven** by Rattle, about their MIR |
 | They read the same as kodecs' own | **Tested**, [in detail](../rattle/kodecs_h264/README.md#h264-and-opus) |
-| [kodecs' H.265 and RTMP parsers](../rattle/kodecs_h265/README.md#kodecs-parsers), `kodecs_h265` and `kodecs_rtmp_wire`, never panic, overflow or read out of bounds, whatever the bytes, and always end | **Proven** by Rattle, about their MIR |
-| They read the same as kodecs' own | **Tested**, [in detail](../rattle/kodecs_h265/README.md#kodecs-parsers) |
+| [kodecs' H.265 parser](../rattle/kodecs_h265/README.md#kodecs-h265-parser), `kodecs_h265`, never panics, overflows or reads out of bounds, whatever the bytes, and always ends | **Proven** by Rattle, about its MIR |
+| It reads the same as kodecs' own | **Tested**, [in detail](../rattle/kodecs_h265/README.md#kodecs-h265-parser) |
 | [`kongest`](../rattle/kongest/README.md#kongest), our port of moq's congestion control, never panics, overflows or reads out of bounds | **Proven** by Rattle, about its 64-bit MIR, [in detail](../rattle/kongest/README.md#kongest) |
 | [`kuic_base`](../rattle/kuic_base/README.md#quic-base), QUIC's varints and range sets, reads back what it writes, and holds the numbers that its operations say | **Proven** by Rattle, about its MIR, [in detail](../rattle/kuic_base/README.md#quic-base) |
 | `kuic_base` answers as moq's own `kuic` does | **Tested**, [in detail](../rattle/kuic_base/README.md#quic-base) |
