@@ -1,5 +1,4 @@
-# Not a member of the root's workspace: only `just parity kodecs_h264 opus_range` needs kodecs' repository, which `snek` gets. It isn't
-# part of `parity/kodecs` either, since that has an older commit of the same crates.
+# Not a member of the root's workspace: only `just parity kodecs_h264 opus_range` needs kodecs' repository, which `snek` gets.
 [workspace]
 
 [package]

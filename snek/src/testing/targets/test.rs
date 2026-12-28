@@ -142,7 +142,6 @@ fn few_crates_run_on_32_bits_and_the_others_have_to_build() {
         "moq_mux_core",
         "moq_mux_fmp4",
         "moq_wire",
-        "rbsp",
         "slab",
         "wire_simd",
     ];

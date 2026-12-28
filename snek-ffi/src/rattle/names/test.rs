@@ -86,3 +86,16 @@ fn a_program_alone_is_refused() {
     std::fs::remove_dir_all(folder).expect("it is there");
     assert!(refused.is_err_and(|it| it.contains("is no library")));
 }
+
+/// Not every host has its source, so nothing says how others name what is in it.
+#[test]
+fn a_crate_of_another_repository_is_only_noted() {
+    let mut all = names(&[
+        ("below/src/lib.rt", ""),
+        ("own/src/lib.rt", "pub use other::One;\npub struct Two;"),
+    ]);
+    all.add_outside("other");
+    assert!(all.is_outside("other::One") && !all.is_outside("own::other"));
+    assert_eq!(all.public("other::a::One"), None);
+    assert_eq!(all.public("own::Two").as_deref(), Some("own::Two"));
+}

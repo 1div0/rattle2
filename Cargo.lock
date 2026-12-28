@@ -510,14 +510,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kodecs_h265"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "kuic_base"
 version = "0.0.0"
 dependencies = [
@@ -1270,19 +1262,6 @@ dependencies = [
  "rust2-std",
  "serde_json",
  "slab",
- "swole",
-]
-
-[[package]]
-name = "rbsp"
-version = "0.0.0"
-dependencies = [
- "kodecs_h264",
- "memchr",
- "mir2rs",
- "moq_mux_core",
- "rbsp",
- "record",
  "swole",
 ]
 
