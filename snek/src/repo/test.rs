@@ -434,9 +434,8 @@ fn each_host_gets_its_own_pins() {
     let error = pins(&without, "x86_64", "linux").unwrap_err().to_string();
     assert!(error.ends_with("which has none"), "{error}");
     // What only reads the libraries takes those.
-    for (arch, os) in [("x86_64", "windows")] {
-        assert_eq!(pins(&root, arch, os).unwrap(), intel);
-    }
+    let (arch, os) = ("x86_64", "windows");
+    assert_eq!(pins(&root, arch, os).unwrap(), intel);
 }
 
 /// What each `[oracle]` names is here.
