@@ -135,6 +135,10 @@ fn only_its_own_refusal_counts() {
 #[test]
 fn one_model_is_left_out_on_one_host() {
     assert!(is_skipped("asan", "fanout", "wakes", true));
-    assert!(!is_skipped("asan", "fanout", "wakes", false));
+    assert_eq!(
+        is_skipped("asan", "fanout", "wakes", false),
+        cfg!(all(target_os = "macos", target_arch = "aarch64"))
+    );
     assert!(!is_skipped("asan", "fanout", "model", true));
+    assert!(is_skipped("asan", "lock_free", "swaps", true));
 }
