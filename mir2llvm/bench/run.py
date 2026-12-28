@@ -289,7 +289,7 @@ def main():
     run("wasm-as", *(f"--enable-{it}" for it in FEATURES), HERE / "micro.wat", "-o", micro)
     crates = ["comb", *CASES]
     with ThreadPoolExecutor(8) as pool:
-        ours = {(crate, kind): pool.submit(translate, crate, kind) for crate in crates for kind in KINDS}
+        ours = {(crate, kind): pool.submit(translate, crate, kind) for crate in [*crates, "collections"] for kind in KINDS}
         whole = {(crate, kind): pool.submit(translate, crate, kind, True) for crate in crates for kind in KINDS}
         packages = {it: pool.submit(package_sizes, it) for it in PACKAGES}
         moq = pool.submit(moq_js, "varint")
