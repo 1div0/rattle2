@@ -127,6 +127,107 @@ fn a_handle_of_javascript_that_is_not_sync() {
     }
 }
 
+/// The addon of these, or why there is none.
+fn addon(objects: Vec<Object>, functions: Vec<Function>) -> Result<Files> {
+    written(objects, functions, |abi, sources, names| {
+        let native = crate::native::Native::new(abi.api, sources)?;
+        node::files(abi, &native, sources, names, false)
+    })
+}
+
+/// JavaScript may change or detach its own memory, so what the result keeps is a handle's. Its use of that ends with the value.
+#[test]
+fn a_value_that_borrows_in_javascript() {
+    let methods = vec![
+        method("left", Receiver::Ref, &[], COUNT),
+        method("next", Receiver::Mut, &[], COUNT),
+        method("into_left", Receiver::Owned, &[], COUNT),
+    ];
+    let objects = vec![borrowing(true, methods), bytes_of()];
+    let files = addon(objects, keeps(Type::Object(0)).into()).expect("the addon");
+    let find = |path: &str| {
+        let found = files.iter().find(|it| it.0 == path);
+        found.unwrap_or_else(|| panic!("no {path}")).1.clone()
+    };
+    let raw = find("c_node_raw/src/lib.rt");
+    assert!(raw.contains("c_Own(Kept<u8, c_Own_rest>),"), "{raw}");
+    let values = find("c_node/src/values.rt");
+    assert!(
+        values.contains("Some(Value::c_Own(it)) => it.dispose(),"),
+        "{values}"
+    );
+    // Nothing here lends JavaScript a list, but what is kept is still a `Packed`.
+    let proofs = find("c_node/proofs/Invariants.antt");
+    assert!(
+        proofs.contains("ffi_runtime-cross-Packed-is_parametric"),
+        "{proofs}"
+    );
+    let made = find("c_node/src/functions.rt");
+    assert!(made.contains("= shared_Vec_u8(env, o0,"), "{made}");
+    assert!(!made.contains("bytes(env, o0"), "{made}");
+    let source = find("c_node/src/of_own.rt");
+    for (name, begins, ends) in [
+        ("left", "= shared_c_Own(", "own.end();"),
+        ("next", "= taken_c_Own(", "it.put_back();"),
+        ("into_left", "= taken_c_Own(", "own.finish();"),
+    ] {
+        let at = source.find(&format!("_{name}<'s>(")).expect(name);
+        let text = source[at..].split("\n}\n").next().expect(name);
+        let call = text.find(&format!("c::Own::{name}(")).expect("the call");
+        assert!(text[..call].contains(begins), "{text}");
+        assert!(text[call..].contains(ends), "{text}");
+    }
+}
+
+/// Both packages refuse by name what no handle can have, before any glue is written.
+#[test]
+fn values_that_borrow_and_javascript_refuses() {
+    let why = |own: Object, functions: Vec<Function>| {
+        addon(vec![own, bytes_of()], functions).expect_err("it has none")
+    };
+    let run = |params: &[Type], ok: Type| vec![function(&["c", "run"], params, ok)];
+    let own = || borrowing(true, vec![]);
+    let of = || Type::Object(0);
+    let changed = || Type::Ref(Mutability::Mut, Box::new(of()));
+    let optional = || Type::Option(Box::new(of()));
+    for functions in [
+        run(&[optional()], COUNT),
+        run(&[Type::Tuple(vec![of(), COUNT])], COUNT),
+        run(&[], optional()),
+        run(&[], Type::Tuple(vec![COUNT, of()])),
+    ] {
+        let error = why(own(), functions);
+        assert!(error.contains("borrows inside another value"), "{error}");
+    }
+    let mut fails = run(&[], of());
+    fails[0].err = Some(COUNT);
+    let error = why(own(), fails);
+    assert!(error.contains("borrows inside another value"), "{error}");
+    let error = why(own(), run(&[changed(), changed()], COUNT));
+    assert!(error.contains("changes two values that borrow"), "{error}");
+    let [mut gives] = keeps(of());
+    gives.params.push(Param {
+        name: "p1".into(),
+        ty: changed(),
+    });
+    let error = why(own(), vec![gives]);
+    assert!(error.contains("and gives another borrow"), "{error}");
+    let lends = Function {
+        loans: vec![Some(Arg::Param(0))],
+        ..function(&["c", "run"], &[changed()], borrow(Type::Slice(1)))
+    };
+    let error = why(own(), vec![lends]);
+    assert!(error.contains("and gives another borrow"), "{error}");
+    let error = why(borrowing(false, vec![]), run(&[borrow(of())], COUNT));
+    assert!(error.contains("isn't `Sync`"), "{error}");
+    let two = Object {
+        lifetimes: 2,
+        ..own()
+    };
+    let error = why(two, run(&[borrow(of())], COUNT));
+    assert!(error.contains("more than one lifetime"), "{error}");
+}
+
 /// It names exactly these, in its `use`, its types and its proofs, and what only a `Single` needs only with that.
 #[track_caller]
 fn has(text: Option<String>, wanted: &[&str]) {
