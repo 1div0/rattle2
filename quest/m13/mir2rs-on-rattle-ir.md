@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once `m9/graduate` finishes Slice #1 `crates.io` graduation, migrate [`mir2rs`](/mir2rs) onto `rattle-ir`'s frozen width-independent `MonoProgram`, three-target `LayoutTable` (`Narrow4`, `Narrow8`, `Wide`), structural IR deduplication, `EffectTable`, and `ExportSchema` — deleting `mir2rs`'s duplicated monomorphizer, full-emitter `tables` retry loop (`mir2rs/src/emit.rs`), text-rewriting item deduplication in `mir2rs/src/fold.rs` (keeping only Rust-specific statement line maps and AVX2 clone dispatch), and `mir2rs/src/api.rs`, and severing `snek-ffi`'s `Cargo.toml` dependency on `mir2rs` so all three backends (`mir2rs`, `mir2llvm`, `snek-ffi`) are thin stateless emitters over `&LoweredUnit`.
+Migrate [`mir2rs`](/mir2rs) onto `rattle-ir`'s frozen width-independent `MonoProgram`, three-target `LayoutTable` (`Narrow4`, `Narrow8`, `Wide`), structural IR deduplication, `EffectTable`, and `ExportSchema` — deleting `mir2rs`'s duplicated monomorphizer, full-emitter `tables` retry loop (`mir2rs/src/emit.rs`), text-rewriting item deduplication in `mir2rs/src/fold.rs` (keeping only Rust-specific statement line maps and AVX2 clone dispatch), and `mir2rs/src/api.rs`, and severing `snek-ffi`'s `Cargo.toml` dependency on `mir2rs` so all three backends (`mir2rs`, `mir2llvm`, `snek-ffi`) are thin stateless emitters over `&LoweredUnit`.
 
 Non-goals: changing the public Rust API generated for any crate, relaxing 32-bit checked-arithmetic safety, or degrading `wasm32` size or AVX2/native benchmark performance.
 
@@ -25,9 +25,6 @@ Decided 2026-12-25: ✅ hold off on migrating `mir2rs`'s middle-end onto `rattle
   - Run full `just ci` (`host`, `asan`, `wasm32`, `armv7`, `simd`, `avx2`, `snek-ffi`, `snek-ffi-c`, `snek-ffi-libraries`, `snek-ffi-python`), `just miri`, `just mir2rs-corpus`, and `mir2rs/tests/refuse.rs`, verifying byte-identical `api.json` locks.
   - Run `just size` (`moq_wire`, `moq_route`, `rangemap`, `wait`, `slab`) and `just rs-bench` confirming zero `wasm32` bundle-size or instruction-count regressions.
 
-## Required
-
-- [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - waits until Slice #1 `m9/graduate` settles `crates.io` materialization before refactoring `mir2rs`
 
 ## Hosts
 

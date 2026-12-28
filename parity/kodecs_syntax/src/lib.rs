@@ -2,7 +2,7 @@
 
 pub mod h264;
 pub mod opus;
-#[path = "../../kodecs/src/run.rs"]
+#[path = "../../run.rs"]
 pub mod run;
 #[path = "../../words.rs"]
 mod words;
