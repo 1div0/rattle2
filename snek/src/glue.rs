@@ -8,7 +8,7 @@ use crate::mir::{self, Mirs};
 use crate::parallel;
 use crate::repo::{PARTS, Repo, Written};
 use anyhow::{Context, Result, bail};
-use snek::manifest::{Generated, Manifest};
+use snek::manifest::{Generated, Manifest, name_of};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
@@ -142,11 +142,15 @@ fn write(repo: &Repo, manifest: &Manifest, it: &Generated, folders: &[&str]) -> 
             own.insert(inside.to_owned(), text.clone());
         } else if fs::read_to_string(repo.folder(path)).ok().as_ref() != Some(text) {
             // The rest of `snek` already goes by what Git has.
+            // With the crates that it is for, whose MIR may be new too and not uploaded yet.
+            let given = given(repo, manifest, it)?;
+            let given: Vec<_> = given.iter().map(|it| name_of(it)).collect();
             bail!(
-                "{} isn't what `snek ffi` writes now. Run `snek ffi {} --lang {}`, and then `snek prove --write --affected --upload {folder}`",
+                "{} isn't what `snek ffi` writes now. Run `snek ffi {} --lang {}`, and then `snek prove --write --affected --upload {}`",
                 repo.path(path),
                 it.from,
-                it.lang.word()
+                it.lang.word(),
+                given.join(" ")
             );
         }
     }

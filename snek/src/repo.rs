@@ -216,6 +216,10 @@ impl Repo {
     /// Takes this for all that Rattle sees of the crate in this folder, and writes it to [`Repo::glue`] too.
     pub fn set_written(&self, folder: &str, files: Written) -> Result<()> {
         let place = self.glue(folder);
+        // Two runs in this checkout that write the same would delete each other's temporary files.
+        fs::create_dir_all(place.parent().context("a crate has a folder")?)?;
+        let lock = crate::store::open_lock(place.with_extension("lock"))?;
+        lock.lock()?;
         let mut old = Vec::new();
         for path in crate::mir::files(&place)? {
             // Each by its own name: an empty path would have what is below it start at the root of this host.
@@ -227,12 +231,7 @@ impl Repo {
             })?;
         }
         for it in old {
-            // Another run in this checkout writes the same, and may be first.
-            if let Err(error) = fs::remove_file(&it)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(error).with_context(|| format!("can't delete {}", it.display()));
-            }
+            fs::remove_file(&it).with_context(|| format!("can't delete {}", it.display()))?;
         }
         for (path, text) in &files {
             let path = place.join(path);

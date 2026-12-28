@@ -873,6 +873,32 @@ fn what_snek_ffi_writes_is_as_good_as_a_file() {
     assert!(refused.starts_with("delete rattle/p/src"), "{refused}");
 }
 
+/// Runs in one checkout may write the same crate at once, such as `snek fetch` and `snek prove` of `just ci`.
+#[test]
+fn two_runs_write_the_same_glue() {
+    let (_folder, repo) = program();
+    let files = |text: &str| -> Written {
+        let paths = (0..40).map(|it| format!("src/{it}.rt"));
+        paths.map(|it| (it, text.to_owned())).collect()
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                // Another text each time, so that each round writes all of them.
+                for round in 0..20 {
+                    repo.set_written("p", files(&round.to_string())).unwrap();
+                }
+            });
+        }
+    });
+    let mut found = 0;
+    for file in fs::read_dir(repo.glue("p").join("src")).unwrap() {
+        assert_eq!(fs::read_to_string(file.unwrap().path()).unwrap(), "19");
+        found += 1;
+    }
+    assert_eq!(found, 40);
+}
+
 /// One with only crates of Cargo to release needs no `repository`, and still has the pins if it gets a crate of Rattle.
 #[test]
 fn a_repository_may_only_have_releases() {

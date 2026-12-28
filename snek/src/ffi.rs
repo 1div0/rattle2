@@ -91,13 +91,14 @@ pub fn run(task: Task) -> Result<()> {
     {
         check(&lock, library)?;
     }
-    let mut differ = Vec::new();
+    let mut differ = BTreeSet::new();
     for lang in task.lang {
         let library = read(lang.caller())?;
-        // C++, Go and Swift call what C does. This comes first, as it may refuse the library.
-        let crossing = match lang {
-            Language::Cpp | Language::Go | Language::Swift => None,
-            _ => {
+        // C++, Go and Swift call what C does, so only a check needs that of them. This comes first, as it may refuse the library.
+        let has_own = !matches!(lang, Language::Cpp | Language::Go | Language::Swift);
+        let crossing = match has_own || task.check {
+            false => None,
+            true => {
                 let names = names(&repo, &manifest, library)?;
                 let files = glue::crossing(library, &names, lang.caller());
                 Some(files.map_err(|it| anyhow!(it))?)
@@ -138,6 +139,9 @@ pub fn run(task: Task) -> Result<()> {
         if task.check {
             differ.extend(differing(&repo, &manifest, &own, lang.caller(), &files)?);
         }
+        if !has_own {
+            continue;
+        }
         match &task.out {
             Some(out) => {
                 let to = out.join(&repo.crates_dir);
@@ -151,7 +155,7 @@ pub fn run(task: Task) -> Result<()> {
         differ.is_empty(),
         "the MIR that Git has is of something else than `snek ffi` writes now. Run `snek ffi {}` without --out for each language, and then prove these:\n{}",
         task.program,
-        differ.join("\n")
+        Vec::from_iter(differ).join("\n")
     );
     // Last, so that a run that fails leaves it as it was.
     if task.lock {

@@ -885,9 +885,8 @@ impl Host {
         let can_write = || glue::can_write(&self.repo, &self.manifest, &generated, &self.mirs);
         let is_one = first.is_empty()
             || match answers {
-                Answers::Skip => true,
-                // The check fails if the run makes other MIR than Git has the hashes of.
-                Answers::Check => can_write()?,
+                // The check fails if the run makes other MIR than Git has the hashes of. Without the MIR, the rest runs still.
+                Answers::Skip | Answers::Check => can_write()?,
                 Answers::Write => generated.is_empty(),
             };
         if is_one {
