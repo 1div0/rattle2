@@ -372,14 +372,17 @@ export async function main([folder]: string[], host: Json) {
 		return api.split(api.moq_mux_core.Timestamp.ticks(take("self"), take("to"))).fields[0];
 	}, ({ args }) => functions["mux.Timestamp.ticks"](args));
 	measure("fragment", fragments, ({ args, it }) => {
-		return api.arena(() => {
-			const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
-				it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
-			const track = api.duplicate(web.objects.get(String(it.args.track.on)));
+		const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
+			it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
+		const track = api.duplicate(web.objects.get(String(it.args.track.on)));
+		try {
 			const result = api.moq_mux_core.fragment_frames(api.copy(args.data), shown, track);
+			result?.[Symbol.dispose]?.();
+			return null;
+		} finally {
 			api.end();
-			return result;
-		});
+			track?.[Symbol.dispose]?.();
+		}
 	}, ({ args }) => frames(args));
 	const times = await timings();
 	for (const handle of new Set(web.objects.values())) handle?.[Symbol.dispose]?.();
