@@ -372,8 +372,6 @@ fn name_of(op: Float) -> &'static str {
         Float::Convert => "f_convert",
         Float::ToUnsigned => "f_to_unsigned",
         Float::ToSigned => "f_to_signed",
-        Float::FitsUnsigned => "f_fits_unsigned",
-        Float::FitsSigned => "f_fits_signed",
     }
 }
 
