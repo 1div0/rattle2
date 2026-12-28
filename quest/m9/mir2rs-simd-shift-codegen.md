@@ -40,7 +40,7 @@ Steps:
    - **Tested only:** `mir2rs` lowering, `mir2rs-rt/src/simd.rs`, and generated Rust/native/`wasm32` code.
    - Extend [`mir2rs/tests/sets.rs`](/mir2rs/tests/sets.rs) with native assembly and `wasm32 +simd128` codegen regression tests covering 16-lane (`u16x16` / `i16x16`) and 32-lane (`u8x32`) constant-splat, runtime-splat, loop-hoisted splat, and variable per-lane shifts under both `Goal::Speed` and `Goal::Size`.
    - Extend [`mir2rs-rt/src/test/simd.rs`](/mir2rs-rt/src/test/simd.rs#L202-L238) with `simd::shift_scalar` parity tests across all sets, lane types, and widths (including out-of-range shift amounts modulo lane width).
-   - Run `just size`, `just rs-bench` (`h264_transform`, `wire_simd`, and `h264_mc_spike` if still present), and `just ci`.
+   - Run `just size`, `just rs-bench` (`h264_transform` and `wire_simd`), and `just ci`.
 
 ## Closes
 

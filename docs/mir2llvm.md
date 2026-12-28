@@ -78,7 +78,7 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 | It sees a mistake | **Tested** on [21 small modules](../mir2llvm-tv/tests/controls.rs) with one thing wrong each: `<=` for `<`, an element past the end, another field, a swapped lane, `nsw` where it wraps, `exact` where there is a rest, a `!range` without the last tag, `noalias` on equal pointers, a loop that starts or steps wrong, a lost store, a lost `align 1`, a tag that is aligned to less than its size, a `memcpy` between places that may overlap, a table without its padding, a call of another function for a copy, `noalias` on what a `memcmp` reads, C's `memcmp` of what may be no bytes, a `memcpy` of a place to itself, and a rounding that the thread chooses. The solvers have to give numbers for which it goes wrong |
 | Its own terms and layouts are right | **Tested**, on [random terms](../mir2llvm-tv/tests/terms.rs) by both solvers, and on [random types](../mir2llvm-tv/tests/layouts.rs) beside `rattle-ir`'s layouts, which share no code with these |
 
-**It validates all 19,967 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and three [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
+**It validates all 20,395 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and three [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
 
 - **Nine exports of `boundary` have no LLVM**, as `mir2llvm` refuses them: they take a closure from C or use one of Rust's stand-ins.
 - **141 functions and statics are never reached.** Nothing that was validated calls or names them where MIR lets it get to, mostly in a branch that a generic's arguments rule out. So nothing is said of what is in them.
@@ -387,7 +387,7 @@ An arena isn't faster for small requests: [neither below](#beside-mir2wasmgc-and
 
 ### At 32 bits
 
-Rattle proves its library for 64 bits, and [can't for 32 yet](../rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
+Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
 
 - **Each `.strict` operator, division, shift and cast is tested, and traps** in place of an overflow. The text has no `nsw`, `nuw`, `nneg`, `inbounds`, `!range` or `llvm.assume`, and `Options` refuses facts. Traps of the checks that the 64-bit proof covers never happen.
 - **Sizes and offsets are [`rattle-lower`'s](../rattle-lower) for 32 bits**, for types, statics, and constants that `size_of` gives.
@@ -396,7 +396,7 @@ Rattle proves its library for 64 bits, and [can't for 32 yet](../rattle/stdlib32
 
 By the name of the construct, and of the function that has it:
 
-- A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](../rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
+- A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
 - A static with an address inside of another static, but for its start. Rattle counts how far in it is by the layouts of 64 bits.
 - `Atomic<u64>` and `Atomic<i64>`, and `to_le_bytes` and its like of an `usize` or `isize`, which have 8 bytes.
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so a package reads the `.rt` files of its crates, by the hashes that the proof has of them, and refuses any `BITS` that isn't of a type with a fixed size. In the library only `{:p}` reads it, which is refused where a program can reach it.

@@ -1,6 +1,6 @@
 //! The calls in `mir/calls.txt`. The tests in `generated/wire_simd` compile this same file as Rust.
 
-use crate::{Read, mask, read_varints, scalar_mask, scalar_read_varints};
+use crate::{Read, blend, mask, read_varints, scalar_mask, scalar_read_varints};
 use record::{Log, Show, call, shown};
 
 struct Here;
@@ -29,5 +29,9 @@ pub fn script() -> String {
     let mut short = [1, 2, 3];
     call!(log, mask(&mut short, 0xffeeddcc); short);
     call!(log, scalar_mask(&mut short, 0xffeeddcc); short);
+
+    // Below a byte, both of its ends, above it, and what is between them.
+    let samples = [-32768, -1, 0, 1, 127, 128, 254, 255, 256, 32767, 100, 101, -300, 300, 7, 8];
+    call!(log, blend([0, 255, 1, 1, 128, 128, 255, 255, 0, 0, 101, 101, 9, 10, 0, 0], samples));
     log.into_text()
 }

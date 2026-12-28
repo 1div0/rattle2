@@ -533,24 +533,18 @@ fn a_thread_local() {
 /// Two objects of one call, a borrow that ended, and slices that overlap.
 #[test]
 fn aliases() {
-    let mut journal = Crate::read(&source("boundary")).expect("its MIR").exports;
-    journal.retain(|it| {
+    let folder = source("boundary");
+    let mut exports = Crate::read(&folder).expect("its MIR").exports;
+    exports.retain(|it| {
         it.contains("impl-Journal::")
             && ["new", "push", "append", "bytes", "finish"].contains(&kit::end(it))
     });
-    let journal = Source::read(&source("boundary"), journal).expect("its sources");
-    let mut motion = Crate::read(&source("h264_mc_spike"))
-        .expect("its MIR")
-        .exports;
-    motion.retain(|it| kit::end(it) == "scalar_chroma");
-    let motion = Source::read(&source("h264_mc_spike"), motion).expect("its sources");
+    // No language gets this one, which borrows a slice to change and another to read.
+    exports.push("boundary::cases::copied".into());
+    let boundary = Source::read(&folder, exports).expect("its sources");
     let out = tempfile::tempdir().expect("a folder");
-    build(
-        &Source::join(vec![journal, motion]).expect("one program"),
-        Level::Speed,
-        out.path(),
-    );
-    let given = json!({ "run": "shared", "folder": out.path(), "motion": source("h264_mc_spike") });
+    build(&boundary, Level::Speed, out.path());
+    let given = json!({ "run": "shared", "folder": out.path(), "borrows": true });
     for seen in everywhere(&Engine::ALL, &given) {
         assert_eq!(seen, json!(true));
     }

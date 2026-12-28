@@ -61,8 +61,10 @@ pub struct Root {
     /// Where a crate's Rust is tested, unless its own file says.
     #[serde(default = "host_only")]
     pub targets: Vec<Runner>,
-    /// The repository on GitHub that owns these crates.
-    pub repository: String,
+    /// The repository on GitHub that owns these crates. One with only crates of Cargo to release needs none.
+    pub repository: Option<String>,
+    /// How `snek release` plans and bumps the crates of Cargo, which reads it itself.
+    pub release: Option<toml::Value>,
     /// Public HTTPS base for MIR, line maps and the pinned standard library.
     pub mir_url: Option<String>,
     /// What proves all crates.
@@ -757,7 +759,7 @@ impl Oracle {
 
 impl Root {
     fn check(&self) -> Result<(), Error> {
-        check_word(&self.repository)?;
+        self.repository.as_deref().map_or(Ok(()), check_word)?;
         check_path("the root", &self.crates_dir)?;
         check_word(&self.crates_dir)?;
         check_commit(&self.rattle.commit)?;

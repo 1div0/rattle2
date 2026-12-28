@@ -1,5 +1,5 @@
 //! What `mir2rs` translates of MoQ's cores, with exports that JavaScript can call on raw memory. `run.py` compares them with
-//! `mir2wasmgc`'s. `rattle/mir2wasm/bench` has those of `varint` and `comb`.
+//! `mir2wasmgc`'s.
 
 macro_rules! export {
     ($crate_:ident: $($name:ident)*) => {$(
@@ -13,6 +13,9 @@ macro_rules! export {
         }
     )*};
 }
+
+#[cfg(feature = "varint")]
+export!(varint: value rest size written);
 
 #[cfg(feature = "moq_auth")]
 export!(moq_auth: claims_cases text_cases grant_cases wire_cases lease_cases);
@@ -37,3 +40,64 @@ export!(qmux: pair_cases wire_cases);
 export!(moq_json: frames_cases window_cases);
 #[cfg(feature = "moq_msf")]
 export!(moq_msf: inits_cases tracks_cases values_cases);
+
+/// The filter that `comb` of `bench.mjs` has `mir2wasmgc`'s module make.
+///
+/// # Safety
+///
+/// 120 weights have to be there.
+#[cfg(feature = "comb")]
+unsafe fn made<'a>(weights: *const f32, at: usize, n: usize) -> Option<comb::Comb<'a>> {
+    use comb::{Tapset, Window, comb, fade, filter};
+
+    // SAFETY: the caller has put them there.
+    let weights = unsafe { std::slice::from_raw_parts(weights, 120) };
+    let old = filter(100, 0.5, Tapset::try_from(0).ok()?);
+    let new = filter(150, 0.25, Tapset::try_from(1).ok()?);
+    comb(fade(old, new, Some(Window::try_from(weights).ok()?)), at, n)
+}
+
+/// Filters `at + n` samples in place.
+///
+/// # Safety
+///
+/// The samples have to be there, and 120 weights, which don't overlap.
+#[cfg(feature = "comb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn run(samples: *mut f32, weights: *const f32, at: usize, n: usize) -> u32 {
+    // SAFETY: the caller has put these there, and they don't overlap.
+    let (comb, samples) = unsafe {
+        (
+            made(weights, at, n),
+            std::slice::from_raw_parts_mut(samples, at + n),
+        )
+    };
+    comb.is_some_and(|it| comb::filter_in_place(samples, it).is_ok())
+        .into()
+}
+
+/// The same to other memory. Nothing calls this: it is here since `mir2wasmgc`'s module has it too, for their sizes.
+///
+/// # Safety
+///
+/// As for `run`, with room for `n` samples at `out`.
+#[cfg(feature = "comb")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn run_into(
+    samples: *const f32,
+    weights: *const f32,
+    at: usize,
+    n: usize,
+    out: *mut f32,
+) -> u32 {
+    // SAFETY: the caller has put these there, and they don't overlap.
+    let (comb, samples, out) = unsafe {
+        (
+            made(weights, at, n),
+            std::slice::from_raw_parts(samples, at + n),
+            std::slice::from_raw_parts_mut(out, n),
+        )
+    };
+    comb.is_some_and(|it| comb::filter_into(samples, it, out).is_ok())
+        .into()
+}

@@ -16,7 +16,7 @@ pub enum Inspect {
     /// Those are the ones with a `usize` or `isize` constant that a word of 32 bits cannot hold as it stands, or with an atomic of
     /// 64 bits. It fails if those of the standard library are not the ones that the catalog lists for it.
     Wide {
-        /// What `just stdlib32` found of the library, in place of what this repository has.
+        /// What another Rattle's library has for 64 bits only, in place of the pinned one's.
         #[arg(long, value_name = "FILE")]
         catalog: Option<PathBuf>,
         #[arg(value_name = "CRATE")]
@@ -36,10 +36,12 @@ pub(crate) fn mir(program: String, functions: Vec<String>) -> Result<ExitCode> {
 pub(crate) fn wide(catalog: Option<PathBuf>, programs: Vec<String>) -> Result<ExitCode> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
-    let catalog = catalog.unwrap_or_else(|| repo.root.join(wide::CATALOG));
-    let text = fs::read_to_string(&catalog)
-        .with_context(|| format!("can't read {}", catalog.display()))?;
-    let catalog = wide::Catalog::read(&text)?;
+    let catalog = match catalog {
+        Some(file) => wide::Catalog::read(
+            &fs::read_to_string(&file).with_context(|| format!("can't read {}", file.display()))?,
+        )?,
+        None => wide::Catalog::read(wide::CATALOG)?,
+    };
     let programs = match programs.is_empty() {
         true => manifest.programs().map(|it| it.0.to_owned()).collect(),
         false => programs,
