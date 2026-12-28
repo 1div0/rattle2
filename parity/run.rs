@@ -1,5 +1,5 @@
 //! Compares a function of kodecs with ours on random inputs, and records what kodecs answers. `parity/kodecs_syntax` has this
-//! module too.
+//! module.
 
 use std::collections::BTreeMap;
 

@@ -7,7 +7,7 @@
 | They read the same as kodecs' own | **Tested**, [in detail](#h264-and-opus) |
 <!-- /proven -->
 
-What both decoders read first of a stranger's bits, from kodecs at [`17f1035`](https://github.com/moq-dev/kodecs/tree/17f1035e79815a7bc54e1acd9493c00362af6ce7). [`kodecs_h264`](src) is all that `kodecs-h264` parses before a slice's macroblocks: NAL units, parameter sets and slice headers. [`opus_range`](../opus_range/src/decoder.rt) is the decoder of `kodecs-opus`'s range coder. The rest of both decoders stays in Rust, and is not proven. H.264 and H.265 share [one reader of bits](../rbsp/src).
+What both decoders read first of a stranger's bits, from kodecs at [`17f1035`](https://github.com/moq-dev/kodecs/tree/17f1035e79815a7bc54e1acd9493c00362af6ce7). [`kodecs_h264`](src) is all that `kodecs-h264` parses before a slice's macroblocks: NAL units, parameter sets and slice headers. [`opus_range`](../opus_range/src/decoder.rt) is the decoder of `kodecs-opus`'s range coder. The rest of both decoders stays in Rust, and is not proven. H.264 and H.265 share [one reader of bits](https://github.com/moq-dev/kodecs/tree/b1bdd46b74bd151ac62ec91a73fdcd7dbb747470/rattle/rbsp/src), which is kodecs' own `rbsp`.
 
 | Claim | How we know |
 |---|---|

@@ -65,6 +65,11 @@ impl Writer<'_> {
 
     /// How this crate names what a source has at this path.
     pub(super) fn public(&self, path: &str) -> Result<String> {
+        if self.names.is_outside(path) {
+            return Err(format!(
+                "{path} is of an `[external]` crate, which `snek ffi` doesn't read, so no export can have it"
+            ));
+        }
         let found = self.names.public(path);
         let found = found.ok_or(format!(
             "no crate exports {path}, which others can't name then"
