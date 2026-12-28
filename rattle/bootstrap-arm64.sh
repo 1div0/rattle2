@@ -1,50 +1,44 @@
 #!/usr/bin/env bash
-# bootstrap-arm64.sh MIR_JSON ANTT_SHIMS OUTPUT [RATTLE_SOURCE]
+# bootstrap-arm64.sh PACKAGES OUTPUT
 #
-# Builds the unverified, native ARM64 compiler from a hosted MIR package. The
-# MIR package is produced by bootstrap/export-compiler-mir.sh and the hosted
-# JSON wrapper by rattle/hosted_mir. Keeping those inputs explicit makes the
-# self-hosting and cross-architecture parity checks reproducible.
+# Builds the native ARM64 compiler, which no proof covers, as one static executable that needs no library or loader of the host.
+# PACKAGES is the folder that `packages.sh` wrote, of which this reads `rattle.hosted.json` and `antt.shims`.
+# Run it in `nix develop .#bootstrap`, inside the general shell.
 set -euo pipefail
 
-[ $# -ge 3 ] && [ $# -le 4 ] || {
-	echo "usage: $0 MIR_JSON ANTT_SHIMS OUTPUT [RATTLE_SOURCE]" >&2
-	exit 2
+[ $# = 2 ] || {
+	echo "usage: $0 PACKAGES OUTPUT" >&2; exit 2
 }
 [ "$(uname -m)" = aarch64 ] || {
 	echo "error: this bootstrap must run on aarch64" >&2; exit 1
 }
+bootstrap=$(realpath "$1")
+output=$(realpath -m "$2")
+: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 
-mir=$(realpath "$1")
-shims=$(realpath "$2")
-output=$(realpath "$3")
-rattle=${4:-${RATTLE_SOURCE:-$HOME/work/rattle}}
-[ -f "$mir" ] || {
-	echo "error: no hosted MIR package $mir" >&2; exit 1
-}
-[ -f "$shims" ] || {
-	echo "error: no Rust shim source $shims" >&2; exit 1
-}
-[ -d "$rattle/rattle" ] || {
-	echo "error: no Rattle source at $rattle" >&2; exit 1
-}
-
-repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$(dirname "$0")/.."
+pins=$(rattle/snek.sh pins)
+eval "$pins"
+commit=$RATTLE_COMMIT
+if [ "$commit" = 3237c1496bb7566637d2bacf51c67d8c984d4e56 ]; then
+	# That one can't build AnTT for another host. This is the first commit of our fork that can. It has the same AnTT and compiler,
+	# and changes only files in rattle/bootstrap.
+	commit=5991bed5f8ea7dbf5cb5dea052c291dd6ac75ae9
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/rattle-arm64.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-static=$work/libantt.a
+git init -q "$work/source"
+git -C "$work/source" fetch -q --depth 1 https://github.com/kixel-ai/rattle "$commit"
+git -C "$work/source" checkout -q FETCH_HEAD
+target=aarch64-unknown-linux-musl
+(cd "$work/source/rattle" && TARGET=$target bootstrap/build-static.sh "$bootstrap/antt.shims" "$work/libantt.a") >&2
 
-# The fork's script uses stable Rust and the host target. It intentionally does
-# not use the x86-64 bootstrap memory shim.
-(cd "$rattle/rattle" && TARGET=aarch64-unknown-linux-gnu bootstrap/build-static.sh "$shims" "$static")
-
-cargo build --manifest-path "$repo/Cargo.toml" -p mir2llvm --example hosted
-driver=${CARGO_TARGET_DIR:-$repo/target}/debug/examples/hosted
-[ -x "$driver" ] || {
-	echo "error: cargo did not build $driver" >&2; exit 1
-}
-jobs=${JOBS:-$(nproc)}
-"$driver" "$mir" rattle::main "$jobs" "$output" "$static"
-
+cargo build --release -p mir2llvm --example hosted
+# Rust's standard library unwinds with this.
+unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
+# As 64 modules, whatever the host has, since their number changes the bytes.
+"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" "$bootstrap/rattle.hosted.json" rattle::main \
+	64 "$output" "$work/libantt.a" "$unwind"
+llvm-strip --strip-debug "$output"
+rattle/static.sh "$output"
 sha256sum "$output"
-echo "$output was built from $mir with $jobs parallel LLVM codegen units" >&2

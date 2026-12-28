@@ -280,7 +280,7 @@ At `-O3` LLVM puts the last three into one, and `llvm-symbolizer` shows each wit
 
 **A line is right or isn't there.** What nobody wrote, such as `c_abi_nth`, says that it has none. That goes for 19% to 28% of the instructions of `c_abi`'s library with its runtime.
 
-**Where lines come from.** MIR has none, so `just lines CRATE` finds them by [the marks](proving.md#how-fast-a-crate-is) of `just rs-inspect`. That runs Rattle's compiler, so only x86-64 Linux can. Git has their hash in [`lines.sha256`](../rattle/spike/lines.sha256), below those of the MIR and of the sources that they are of, and other hosts [get them as they do the MIR](proving.md#mir-for-hosts-without-rattle). `--debug` refuses those of another MIR or other sources, also if only a comment changed. For a crate that has them, `just mir` finds them again, and so does `just ci` on x86-64 Linux, which fails if they differ. `spike` and `c_abi_models` have them.
+**Where lines come from.** MIR has none, so `just lines CRATE` finds them by [the marks](proving.md#how-fast-a-crate-is) of `just rs-inspect`. That runs Rattle's compiler, so only x86-64 and ARM64 Linux can. Git has their hash in [`lines.sha256`](../rattle/spike/lines.sha256), below those of the MIR and of the sources that they are of, and other hosts [get them as they do the MIR](proving.md#mir-for-hosts-without-rattle). `--debug` refuses those of another MIR or other sources, also if only a comment changed. For a crate that has them, `just mir` finds them again, and so does `just ci` on those hosts, which fails if they differ. `spike` and `c_abi_models` have them.
 
 | Target | What users get | What stays with you | How the two belong together |
 |---|---|---|---|

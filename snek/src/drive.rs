@@ -13,7 +13,7 @@ use crate::store::{Store, Trust, copy};
 use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
 use snek::Digest;
-use snek::plan::{Kind, Step, StepId};
+use snek::plan::{HOSTED_JOINED, HOSTED_PROVEN, Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
 use std::collections::BTreeMap;
 #[cfg(feature = "llvm")]
@@ -25,6 +25,9 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::Instant;
 use tempfile::NamedTempFile;
+
+#[cfg(all(test, feature = "llvm"))]
+mod test;
 
 /// How many of the heaviest steps may run at once, as in `rattle/steps.py`. The largest theorems take 8 GB.
 pub const JOBS: usize = 5;
@@ -220,6 +223,18 @@ pub fn pack(path: &Path, kept: &mut File) -> Result<()> {
     })
 }
 
+/// The input whose path ends with this, if there is one. Two could hide that a build compiles other MIR than was proven.
+#[cfg(feature = "llvm")]
+fn only<'a>(inputs: &'a Outputs, extension: &str) -> Result<Option<&'a Digest>> {
+    let mut found = inputs.iter().filter(|it| it.0.ends_with(extension));
+    let first = found.next().map(|it| it.1);
+    ensure!(
+        found.next().is_none(),
+        "a hosted build has more than one input that ends with {extension}"
+    );
+    Ok(first)
+}
+
 fn try_execute(
     step: &Step,
     resolved: &Resolved,
@@ -254,16 +269,26 @@ fn try_execute(
             let hosted = context.hosted.context(
                 "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
             )?;
-            ensure!(
-                resolved.inputs.len() == 1,
-                "a hosted build needs exactly one MIR package input"
-            );
-            let package = resolved
-                .inputs
-                .values()
-                .next()
-                .context("a hosted build has no MIR package input")?;
-            let package = fs::read(context.store.file(*package)?)?;
+            let is_compared = |path: &str| {
+                [HOSTED_JOINED, HOSTED_PROVEN]
+                    .iter()
+                    .any(|it| path.ends_with(it))
+            };
+            let read =
+                |digest: &Digest| Ok::<_, anyhow::Error>(fs::read(context.store.file(*digest)?)?);
+            let compared =
+                |extension: &str| only(&resolved.inputs, extension)?.map(read).transpose();
+            hosted_llvm::check_proven(
+                entry,
+                compared(HOSTED_JOINED)?.as_deref(),
+                compared(HOSTED_PROVEN)?.as_deref(),
+                proven,
+            )?;
+            let mut packages = resolved.inputs.iter().filter(|it| !is_compared(it.0));
+            let (Some((_, package)), None) = (packages.next(), packages.next()) else {
+                bail!("a hosted build needs exactly one MIR package to compile")
+            };
+            let package = read(package)?;
             let executable = hosted.build(
                 &package,
                 entry,

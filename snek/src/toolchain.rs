@@ -14,15 +14,15 @@ use std::process::Command;
 #[cfg(test)]
 mod test;
 
-/// The repository with Rattle's source.
-const SOURCE: &str = "https://github.com/anthropics/rattle";
+/// Our fork, which has the source of every commit that we pin.
+const SOURCE: &str = "https://github.com/kixel-ai/rattle";
 
 /// Whether the pinned Rattle is here.
 pub fn is_here(pins: &Pins) -> bool {
     pins.checkout.exists() && pins.stdlib.exists()
 }
 
-/// Gets the pinned Rattle, unless it is here: Anthropic's source, and our bundle of the compiler and its proven standard library.
+/// Gets the pinned Rattle, unless it is here: its source, and our bundle of this host's compiler and its proven standard library.
 /// Each has to have its pinned hash. What is in place never changes, and others may use it.
 pub fn fetch(pins: &Pins) -> Result<()> {
     if is_here(pins) {

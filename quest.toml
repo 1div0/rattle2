@@ -136,8 +136,8 @@ after = ["snek", "mir"]
 cache = false
 run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --check'
 
-# What proves our crates. Rattle runs only on x86-64 Linux, and a step whose inputs passed on this host, in any checkout, doesn't run
-# again. Other hosts can only check that these files belong together.
+# What proves our crates, on x86-64 and ARM64 Linux. A step whose inputs passed on this host, in any checkout, doesn't run again.
+# Other hosts can only check that these files belong together.
 [tests.prove]
 tier = "gate"
 after = ["snek"]
@@ -165,27 +165,51 @@ paths = [
 cache = false
 run = """
 export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-if [ "$(uname -sm)" = "Linux x86_64" ]; then
+if rattle/snek.sh toolchain --can-prove; then
   rattle/snek.sh toolchain
   rattle/zlib/check.sh
-  rattle/snek.sh prove --check
+  # Elsewhere, an edit of one of our tools has `mir2llvm` compile it again, with the LLVM of its shell.
+  if [ "$(uname -m)" = x86_64 ]; then
+    rattle/snek.sh prove --check
+  else
+    nix develop .#llvm --command rattle/snek.sh prove --check
+  fi
   # Compare the native search with the same transcript as moq_relay/tests/handoff.rs.
-  rattle/snek.sh prove --executable native_klaw_handoff native_klaw_lifecycle
-  .tmp/proofs/native_klaw_handoff > .tmp/handoff.txt
-  diff -u generated/moq_relay/tests/handoff.txt .tmp/handoff.txt
-  .tmp/proofs/native_klaw_lifecycle > .tmp/lifecycle.txt
-  grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
-  # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
-  rattle/test_runner.sh
+  handoff() {
+    .tmp/proofs/native_klaw_handoff > .tmp/handoff.txt
+    diff -u generated/moq_relay/tests/handoff.txt .tmp/handoff.txt
+  }
+  if [ "$(uname -m)" = x86_64 ]; then
+    rattle/snek.sh prove --executable native_klaw_handoff native_klaw_lifecycle
+    handoff
+    .tmp/proofs/native_klaw_lifecycle > .tmp/lifecycle.txt
+    grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
+    # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
+    rattle/test_runner.sh
+  else
+    # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.
+    nix develop .#llvm --command rattle/snek.sh prove --executable native_klaw_handoff snek_runner
+    handoff
+    # The Rust decides here, and the runner has to say the same of each crate without a [foreign]. It refuses the others, as no
+    # verdict is about their x86-64 executables here.
+    own=$(git ls-files 'rattle/**/snek.toml' ':!rattle/corpus' ':!rattle/stdlib32' | xargs grep -L '^\\[foreign\\]' | xargs -n1 dirname)
+    rattle/snek.sh status --json $own > .tmp/rust.json
+    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json $own | diff .tmp/rust.json -
+    # The runner also has to refuse the plans of a planner that lies.
+    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" SNEK_WORKER="$SNEK_BIN" cargo test -q -p snek --bin snek runner:: -- --ignored
+    # One that fails must fail this too, or the Rust was compared with itself.
+    if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
+  fi
 else
   rattle/snek.sh fetch
 fi
 """
 
-# That `snek` alone does it in a repository with none of our scripts, where it proves a crate on x86-64 Linux and translates it.
+# That `snek` alone does it in a repository with none of our scripts, where it proves a crate if this host can, and translates it.
 [tests.standalone]
 tier = "gate"
-after = ["mir"]
+# It has no LLVM, so on ARM64 it takes the tools that the proofs compiled again after an edit.
+after = ["mir", "prove"]
 # As above, and other hosts translate what the releases have.
 cache = false
 run = """
@@ -1301,6 +1325,7 @@ paths = [
   "rattle/**/src/lib.rt",
   "rattle/*_node/**",
   "rattle/*_node_raw/**",
+  "rattle/kept/mir/**",
   "rattle/moq_wire/mir/**",
   "rattle/slab/mir/**",
   "rattle/sha256/**",

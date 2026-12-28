@@ -110,6 +110,30 @@ fn hosted_runner_plain_proof_does_not_build_an_executable() {
     );
 }
 
+/// Its image can't be linked there, so nothing claims a verdict or its axioms.
+#[test]
+fn a_hosted_plan_proves_a_foreign_program_and_builds_none() {
+    let add = |executable| {
+        let mut it = program("native_ffi");
+        it.is_foreign = true;
+        let mut plan = Plan::new().for_hosted(true);
+        let mode = Mode::HostedLinked { executable };
+        let added = plan.add(&stacked(&[it]), &mode, &logic(), &tools(), None);
+        added.map(|()| plan)
+    };
+    let plan = add(None).unwrap();
+    let kinds: Vec<_> = plan.steps().map(|(_, step)| step.kind).collect();
+    assert!(kinds.contains(&Kind::Theorem) && kinds.contains(&Kind::Typing));
+    let is_native = |it: &Kind| matches!(it, Kind::Image | Kind::Verdict | Kind::Build);
+    assert!(!kinds.iter().any(is_native), "{kinds:?}");
+    let claims: Vec<_> = plan.aims().iter().map(|it| &it.claim).collect();
+    let [Claim::Conditional { axioms: None, .. }] = claims[..] else {
+        panic!("{claims:?}");
+    };
+    let refused = add(Some(Level::Default)).unwrap_err().to_string();
+    assert!(refused.contains("hosted mir2llvm refuses"), "{refused}");
+}
+
 #[test]
 fn a_verdict_takes_only_the_axioms_that_it_was_given() {
     let axioms = |mode: &Mode| {
@@ -303,14 +327,28 @@ fn hosted_executable_depends_on_the_mir_package() {
         .find(|(_, it)| it.command.first().map(String::as_str) == Some(HOSTED_BUILD))
         .map(|(_, it)| it)
         .unwrap();
-    let package = plan
-        .steps()
-        .find(|(_, it)| it.outputs == ["proofs/b.hosted.json"])
-        .unwrap();
-    assert_eq!(
-        build.inputs.get("proofs/b.hosted.json"),
-        Some(&From::Step(package.0))
-    );
+    let made = |output: &str| plan.steps().find(|(_, it)| it.outputs == [output]).unwrap();
+    // What it compiles has what only a process calls. The proven MIR hasn't, so it compares `main` of both.
+    let printed = [
+        (".hosted.json", "proofs/b.whole", Some(DESTROY)),
+        (HOSTED_JOINED, "proofs/b.whole", None),
+        (HOSTED_PROVEN, "proofs/b.mir", None),
+    ];
+    assert_eq!(build.inputs.len(), printed.len());
+    for (extension, from, more) in printed {
+        let path = format!("proofs/b{extension}");
+        let (id, step) = made(&path);
+        assert_eq!(build.inputs[&path], From::Step(id));
+        let roots: Vec<_> = ["b::main"].into_iter().chain(more).collect();
+        assert_eq!(
+            step.command[..3],
+            words(["hosted-mirtext", "program", from])
+        );
+        assert_eq!(step.command[3..], roots);
+        assert_eq!(step.inputs[from], From::Step(made(from).0));
+    }
+    assert_eq!(made("proofs/b.mir").1.kind, Kind::Verdict);
+    assert!(made("proofs/b.whole").1.inputs.contains_key("proofs/b.rtb"));
     assert_eq!(build.outputs, ["proofs/b"]);
 }
 
