@@ -141,11 +141,32 @@ impl Walk<'_, '_> {
         self.given(state, fact)
     }
 
+    /// What Rattle's proof says of a strict operator, by which the program never faults there. The proof is for 64 bits. With fewer an
+    /// operator on a `usize` may have no result, so there this takes only what holds anyway.
+    fn proved(&mut self, state: &mut State, fact: T, what: &dyn Fn() -> String) -> Step<()> {
+        if self.m.terms.word() == 64 {
+            return self.given(state, fact);
+        }
+        match self.m.terms.is_true(fact) || state.known.contains(&fact) {
+            true => Ok(()),
+            false => Err(format!(
+                "no rule at 32 bits for {}, which may have no result",
+                what()
+            )
+            .into()),
+        }
+    }
+
+    fn proved_not(&mut self, state: &mut State, it: T, what: &dyn Fn() -> String) -> Step<()> {
+        let fact = self.m.terms.not(it);
+        self.proved(state, fact, what)
+    }
+
     /// A value that nothing is known of, as a call gives one. The name is for a counterexample.
     pub fn any_value(&mut self, state: &mut State, ty: Id, name: String) -> Step<Value> {
         let space = self.m.terms.space();
         self.m.values.insert(space, name);
-        let start = self.m.terms.number(0);
+        let start = self.m.terms.zero();
         let size = self.shape(ty)?.size;
         self.decode(state, ty, Rope::slice(space, start, 0, size))
     }
@@ -172,11 +193,8 @@ impl Walk<'_, '_> {
     fn constant(&mut self, bits: u128, ty: Id) -> Step<Value> {
         let wrong = format!("{bits} isn't a {}", self.m.types.name(ty));
         if let Some(scalar) = self.m.scalar(ty) {
-            let width = scalar.width();
-            if bits & !mask(width) != 0 {
-                return Err(wrong.into());
-            }
-            return Ok(Value::Scalar(self.m.terms.constant(bits, width)));
+            let bits = self.m.narrow(bits, ty)?;
+            return Ok(Value::Scalar(self.m.terms.constant(bits, scalar.width())));
         }
         match self.m.types.get(ty) {
             Type::Unit | Type::MaybeUninit(_) if bits == 0 => {
@@ -268,7 +286,7 @@ impl Walk<'_, '_> {
                     Ok(Rope::slice(space, base, offset, size))
                 })?;
                 if let Some((pointer, size)) = read {
-                    self.touches(state, None, pointer, size);
+                    self.touches(state, None, pointer, size)?;
                     // A tag among a struct's valid numbers may be aligned to less than its size.
                     let shape = self.shape(place.ty)?;
                     let is_aligned = shape.align >= size && shape.tag.0.is_multiple_of(size);
@@ -286,19 +304,19 @@ impl Walk<'_, '_> {
             Rvalue::SizeOf(ty) => {
                 let ty = self.resolve(*ty)?;
                 let size = self.shape(ty)?.size;
-                Value::Scalar(self.m.terms.number(size))
+                Value::Scalar(self.m.terms.number(size)?)
             }
             Rvalue::AlignOf(ty) => {
                 let ty = self.resolve(*ty)?;
                 let align = self.shape(ty)?.align;
-                Value::Scalar(self.m.terms.number(align))
+                Value::Scalar(self.m.terms.number(align)?)
             }
             Rvalue::SizeFrom(generic) => Value::Scalar(self.measure(state, generic, true)?),
             Rvalue::AlignFrom(generic) => Value::Scalar(self.measure(state, generic, false)?),
             Rvalue::ConstValue(term) => {
                 let number = lookup(&self.environment, *term)?;
                 let number = self.m.types.number(number)?;
-                Value::Scalar(self.m.terms.number(number))
+                Value::Scalar(self.m.terms.number(number)?)
             }
             Rvalue::IsSame(a, b) => {
                 self.m.compares_tables = true;
@@ -342,8 +360,9 @@ impl Walk<'_, '_> {
     /// The number at an offset of a table, which never changes.
     pub fn table_field(&mut self, state: &mut State, table: T, at: i64, size: u64) -> Step<T> {
         let space = self.m.tables_space();
-        self.touches(state, Some(space), table, 24);
-        self.given_aligned(state, table, 8)?;
+        let word = self.m.llvm.target.pointer_bytes();
+        self.touches(state, Some(space), table, 3 * word)?;
+        self.given_aligned(state, table, word)?;
         let (base, offset) = self.m.terms.split_address(table);
         let it = self.m.terms.load(space, base, offset + at, size);
         self.mark(state, it);
@@ -355,11 +374,13 @@ impl Walk<'_, '_> {
             Witness::Known(ty) => {
                 let shape = self.shape(ty)?;
                 let it = if is_size { shape.size } else { shape.align };
-                self.m.terms.number(it)
+                self.m.terms.number(it)?
             }
             // A witness's first part is its own type.
             Witness::Table(it, Some(0)) => {
-                self.table_field(state, it, if is_size { 8 } else { 16 }, 8)?
+                let word = self.m.llvm.target.pointer_bytes();
+                let at = if is_size { word } else { 2 * word };
+                self.table_field(state, it, at as i64, word)?
             }
             Witness::Table(..) => return Err("the size of another part of a table".into()),
         })
@@ -386,8 +407,7 @@ impl Walk<'_, '_> {
         if !place.is_unaligned {
             self.given_aligned(state, place.pointer, shape.align)?;
         }
-        self.touches(state, None, place.pointer, shape.size);
-        Ok(())
+        self.touches(state, None, place.pointer, shape.size)
     }
 
     /// Loads a constant of a known witness.
@@ -399,7 +419,7 @@ impl Walk<'_, '_> {
         index: usize,
     ) -> Step<Value> {
         match self.m.types.constant(witness, trait_name, index)? {
-            Held::Number(it) => Ok(Value::Scalar(self.m.terms.number(it))),
+            Held::Number(it) => Ok(Value::Scalar(self.m.terms.number(it)?)),
             Held::Static(path) => {
                 let (pointer, ty) = self.statics(state, &path)?;
                 let place = Address {
@@ -593,7 +613,7 @@ impl Walk<'_, '_> {
                     else {
                         return Err("an element of no array".into());
                     };
-                    let count = self.m.terms.number(count);
+                    let count = self.m.terms.number(count)?;
                     let is_inside = self.m.terms.less(false, index, count);
                     self.given(state, is_inside)?;
                     at.ty = element;
@@ -673,7 +693,7 @@ impl Walk<'_, '_> {
             (Kind::Bool | Kind::Unsigned | Kind::Signed, Unary::Not) => self.m.terms.not(a),
             (Kind::Signed, Unary::Neg) => {
                 let overflows = self.m.terms.overflows(Arithmetic::Sub, true, zero, a);
-                self.given_not(state, overflows)?;
+                self.proved_not(state, overflows, &|| format!("`{op:?}`"))?;
                 self.m.terms.sub(zero, a)
             }
             (Kind::Signed, Unary::Abs(mode)) => {
@@ -681,7 +701,7 @@ impl Walk<'_, '_> {
                 let is_least = self.m.terms.equal(a, least);
                 match mode {
                     Mode::Strict => {
-                        self.given_not(state, is_least)?;
+                        self.proved_not(state, is_least, &|| format!("`{op:?}`"))?;
                         self.m.terms.absolute(a)
                     }
                     Mode::Wrapping => self.m.terms.absolute(a),
@@ -823,7 +843,7 @@ impl Walk<'_, '_> {
             match mode {
                 Mode::Strict => {
                     let overflows = self.m.terms.overflows(how, is_signed, a, b);
-                    self.given_not(state, overflows)?;
+                    self.proved_not(state, overflows, &|| format!("`{op:?}`"))?;
                 }
                 Mode::Wrapping => {}
                 Mode::Saturating => return Ok(self.m.terms.saturating(how, is_signed, a, b)),
@@ -838,7 +858,9 @@ impl Walk<'_, '_> {
         Ok(match op {
             Binary::Div(mode) | Binary::Rem(mode) => {
                 let is_rem = matches!(op, Binary::Rem(_));
-                self.given_not_zero(state, b)?;
+                let zero = self.m.terms.constant(0, width);
+                let is_zero = self.m.terms.equal(b, zero);
+                self.proved_not(state, is_zero, &|| format!("`{op:?}`"))?;
                 let how = match (is_rem, is_signed) {
                     (false, false) => Op::UDiv,
                     (false, true) => Op::SDiv,
@@ -852,7 +874,7 @@ impl Walk<'_, '_> {
                     }
                     Mode::Strict => {
                         let fits = self.m.terms.quotient_fits(a, b);
-                        self.given(state, fits)?;
+                        self.proved(state, fits, &|| format!("`{op:?}`"))?;
                         self.m.terms.binary(how, a, b)
                     }
                     // Only a quotient by -1 can be out of range, and that is the opposite.
@@ -891,7 +913,7 @@ impl Walk<'_, '_> {
                     Mode::Strict => {
                         let end = self.m.terms.constant(width.into(), self.m.terms.width(b));
                         let is_inside = self.m.terms.less(false, b, end);
-                        self.given(state, is_inside)?;
+                        self.proved(state, is_inside, &|| format!("`{op:?}`"))?;
                         // It is the same number at the other width.
                         let end = self.m.terms.constant(width.into(), width);
                         let is_inside = self.m.terms.less(false, amount, end);
@@ -980,30 +1002,31 @@ impl Walk<'_, '_> {
             }
             Cast::Exact if is_integer(from) && is_integer(to) => {
                 let sign = self.m.terms.extract(a, own - 1, 1);
+                let what = || format!("the cast `{cast:?}` from {from:?} to {to:?}");
                 // The number has to be one of both types.
                 match (from.is_signed(), to.is_signed()) {
                     (false, false) if own > width => {
                         let fits = self.m.terms.fits(a, false, width);
-                        self.given(state, fits)?;
+                        self.proved(state, fits, &what)?;
                     }
                     (true, true) if own > width => {
                         let fits = self.m.terms.fits(a, true, width);
-                        self.given(state, fits)?;
+                        self.proved(state, fits, &what)?;
                     }
                     (true, false) => {
-                        self.given_not(state, sign)?;
+                        self.proved_not(state, sign, &what)?;
                         if own > width {
                             let fits = self.m.terms.fits(a, false, width);
-                            self.given(state, fits)?;
+                            self.proved(state, fits, &what)?;
                         }
                     }
                     (false, true) if own >= width => {
                         let top = self.m.terms.extract(a, width - 1, 1);
-                        self.given_not(state, top)?;
+                        self.proved_not(state, top, &what)?;
                         if own > width {
                             for is_signed in [false, true] {
                                 let fits = self.m.terms.fits(a, is_signed, width);
-                                self.given(state, fits)?;
+                                self.proved(state, fits, &what)?;
                             }
                         }
                     }
@@ -1017,7 +1040,9 @@ impl Walk<'_, '_> {
                     false => (Float::ToUnsigned, Float::FitsUnsigned),
                 };
                 let fits = self.m.fits_float(fits, a, width);
-                self.given(state, fits)?;
+                self.proved(state, fits, &|| {
+                    format!("the cast `{cast:?}` from {from:?} to {to:?}")
+                })?;
                 self.m.terms.float(op, vec![a], width)
             }
             Cast::Saturating if is_integer(from) && is_integer(to) => self.clamp(from, to, a),
@@ -1261,6 +1286,10 @@ impl Walk<'_, '_> {
                 };
                 let (bytes, _) = self.operand_bytes(state, it)?;
                 if self.shape(from)?.size != self.shape(to)?.size {
+                    // The proof that nothing gets there is for 64 bits alone.
+                    if self.m.terms.word() == 32 {
+                        self.stops(state, "mir2llvm_abort", "a `transmute` between two sizes")?;
+                    }
                     return Err(Stop::Dead);
                 }
                 Some(self.decode(state, to, bytes)?)
@@ -1334,7 +1363,7 @@ impl Walk<'_, '_> {
                 let (width, own) = (self.scalar(ty)?.width(), self.scalar(own)?);
                 let end = self.m.terms.constant(width.into(), own.width());
                 let is_inside = self.m.terms.less(false, amount, end);
-                self.given(state, is_inside)?;
+                self.proved(state, is_inside, &|| format!("`{intrinsic:?}`"))?;
                 let amount = self.amount(own, width, amount);
                 let is_left = *intrinsic == Intrinsic::FunnelShl;
                 word(self.m.terms.funnel(is_left, high, low, amount))

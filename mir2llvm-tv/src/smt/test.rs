@@ -10,7 +10,7 @@ fn names(count: usize) -> Vec<String> {
 
 /// `text` has as many unknowns as this, and none stands for a term.
 fn asks(text: &str, unknowns: usize) -> Question {
-    let mut terms = Terms::default();
+    let mut terms = Terms::new(64);
     Question {
         text: text.into(),
         unknowns: (0..unknowns).map(|_| terms.variable(8)).collect(),
