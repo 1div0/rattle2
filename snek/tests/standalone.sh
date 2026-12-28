@@ -69,6 +69,7 @@ says 'none of these ports any file'
 # `snek js` resolves a source named by an external commit and still reads the bundled `record` crate.
 rev=$(git -C "$ours" rev-parse origin/main)
 rm -r rattle/slab_store
+cp rattle/slab/mir/sources.sha256 "$work/slab.sources.sha256"
 cat >>snek.toml <<TOML
 
 [external.slab_store]
@@ -91,6 +92,7 @@ path.write_text("\n".join(lines) + "\n")
 PYTHON
 run js slab --out "$work/js"
 [ -s "$work/js/index.wasm" ] || fail "snek js wrote no external package"
+cp "$work/slab.sources.sha256" rattle/slab/mir/sources.sha256
 
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.
