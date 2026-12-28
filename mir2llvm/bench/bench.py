@@ -2,19 +2,27 @@
 """bench.py (run | compile) [--runs N] [CRATE...]
 
 Compares `mir2llvm` with `mir2rs` through `rustc`, and on x86-64 Linux with Rattle's own compiler at -O3, on one program
-for each crate, `bench_CRATE`. `just llvm-bench` runs it, with `emit` built for release.
+for each crate, `bench_CRATE`. `just llvm-bench` runs it, with `emit` and `hosted` built for release.
+
+Where Rattle's compiler runs, which is Linux, that program is also one whole of MIR, which `mir2llvm` compiles as `examples/hosted.rs`
+does. It crosses to C only for its runtime, as Rattle's own. The other builds of ours call each function through C. No proof covers
+the program around the crate, and all builds have to print the same.
 
 `run` counts what a round of the program takes, less what it takes with no rounds: instructions and cycles, which a busy
-host changes little, and the time of the processor, with the range of all runs. `compile` does the same for each step from
-MIR to an object, from nothing and after an edit."""
+host changes little, and the time of the processor, with the range of all runs. `run.json` also has what no rounds take. `compile` does the same for each step from
+MIR to an object, from nothing and after an edit. Each file of results says what it is of: the commits, the tools and what they were
+given, the host, and the hash of each input."""
 
+import hashlib
 import json
 import os
+import platform
 import re
 import resource
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,7 +33,12 @@ PART = sys.argv[1] if len(sys.argv) > 1 else ""
 OUT = ROOT / ".tmp/mir2llvm-bench" / PART
 MAC = sys.platform == "darwin"
 X64 = os.uname().machine == "x86_64"
-EMIT = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/examples/emit"
+EXAMPLES = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).absolute() / "release/examples"
+EMIT = EXAMPLES / "emit"
+HOSTED = EXAMPLES / "hosted"
+# Each writes what it was given to the file that `LOG` names, and runs the real one.
+TOOLS = OUT / "tools"
+LOG = "MIR2LLVM_BENCH_LOG"
 # About as many rounds as take 0.1 seconds, and what the program gets.
 CRATES = {
     "spike": ["200"],
@@ -44,11 +57,56 @@ FACTS = {
 }
 
 
+# The environment of what this thread runs, if it isn't ours.
+LOCAL = threading.local()
+
+
 def output(*command, **options):
-    done = subprocess.run([str(it) for it in command], capture_output=True, text=True, cwd=ROOT, **options)
+    env = getattr(LOCAL, "env", None)
+    done = subprocess.run([str(it) for it in command], capture_output=True, text=True, cwd=ROOT, env=env, **options)
     if done.returncode:
         sys.exit(f"{command}: {done.returncode}\n{done.stdout[-2000:]}{done.stderr[-4000:]}")
     return done.stdout
+
+
+def logged():
+    """Puts a program before each tool on the path that writes down its arguments."""
+    shutil.rmtree(TOOLS, ignore_errors=True)
+    TOOLS.mkdir(parents=True)
+    for name in ("clang", "llc", "llvm-link", "opt", "rustc"):
+        tool = TOOLS / name
+        real = shutil.which(name) or sys.exit(f"there is no {name}")
+        tool.write_text(f"""#!/bin/sh
+[ -z "${{{LOG}:-}}" ] || echo "{name} $*" >>"${LOG}"
+exec {real} "$@"
+""")
+        tool.chmod(0o755)
+    os.environ["PATH"] = f"{TOOLS}:{os.environ['PATH']}"
+
+
+def hashes(paths):
+    """The SHA-256 of each file there is."""
+    return {str(it.relative_to(ROOT)): hashlib.sha256(it.read_bytes()).hexdigest() for it in paths if it}
+
+
+def subject():
+    """What all results of this run are of."""
+    changed = output("git", "status", "--porcelain", "--untracked-files=no").splitlines()
+    if MAC:
+        cpu = output("sysctl", "-n", "machdep.cpu.brand_string").strip()
+    else:
+        found = {it["field"]: it["data"] for it in json.loads(output("lscpu", "-J"))["lscpu"]}
+        cpu = found.get("Model name:", "unknown")
+    return {
+        "commit": output("git", "rev-parse", "HEAD").strip(),
+        "changed": changed,
+        "rattle": tomllib.loads((ROOT / "snek.toml").read_text())["rattle"]["commit"],
+        "llvm": re.search(r"LLVM version (\S+)", output("opt", "--version"))[1],
+        "clang": output("clang", "--version").splitlines()[0],
+        "rustc": output("rustc", "--version").strip(),
+        "cpu": cpu,
+        "os": platform.platform(),
+    }
 
 
 def pinned():
@@ -189,7 +247,38 @@ def prepare(crate, options=()):
     return folder, [source, "--target", target, *(word for it in exports for word in ("--export", it))]
 
 
-def variants(crate, folder, options, cpu):
+def package(crate, folder):
+    """The MIR of the whole benchmark, as `snek` gives it to `mir2llvm` for a program with no proof."""
+    into = folder / "package"
+    shutil.rmtree(into, ignore_errors=True)
+    folders = sources(crate)
+    binds, script = [], []
+    library = [f"--library-crates {','.join(LIBRARY)}"]
+    known = [f"/stdlib/crates/{it}" for it in ("core", "std")]
+    for it in folders:
+        root = "main" if it == folders[-1] else "lib"
+        # A crate's name as Rattle has it, which is also its file's.
+        own = f"/proofs/{it.name}"
+        sees = [f"--interface {path}.rti --codegen-interface {path}.rtc" for path in known]
+        words = " ".join([f"--crate-name {it.name}", *library, *sees, f"/crates/{it.name}/src/{root}.rt"])
+        script.append(f"/stdlib/rattle interface --output {own}.rti --codegen-output {own}.rtc {words}")
+        script.append(f"/stdlib/rattle bodies --output {own}.rtb {words}")
+        binds += ["--ro-bind", it, f"/crates/{it.name}"]
+        known.append(own)
+    program = folders[-1].name
+    bodies = [f"/stdlib/crates/{it}.rtb" for it in LIBRARY] + [f"/proofs/{it.name}.rtb" for it in folders]
+    tools = "/stdlib"
+    if X64:
+        # Only the library for ARM64 comes with these two.
+        tools = "/tools"
+        binds += ["--ro-bind", ROOT / ".tmp/proofs", tools]
+    script.append(f"{tools}/join /tmp/all {program} {' '.join(bodies)}")
+    script.append(f"{tools}/mirtext program /tmp/all {program}::main os::thread_local::destroy_all >/proofs/program.json")
+    output(*sandbox("--proofs-in", into, *binds), "bash", "-euc", "\n".join(script))
+    return into / "program.json"
+
+
+def variants(crate, folder, options, cpu, whole):
     """What builds each of ours and of `mir2rs`'s, and gives its program and the object of the C functions."""
     suffix = f" {cpu}" if cpu else ""
     target = [f"-Ctarget-cpu={cpu}"] if cpu else []
@@ -224,35 +313,56 @@ def variants(crate, folder, options, cpu):
         shutil.copy(folder / "bench.rs", into)
         return calls(into, *(f"-Clink-arg={it}" for it in (result, folder / "runtime.o", "-lm"))), result
 
+    def hosted():
+        into = place("mir2llvm, whole")
+        words = ["--facts", "all", "--level", "3", *(["--cpu", cpu] if cpu else [])]
+        output(HOSTED, *words, "--program", whole, f"bench_{crate}::main", "1", into / "bench")
+        # The runtime and what starts the program are in it too.
+        return into / "bench", into / "bench"
+
     # What each kind of fact does alone doesn't depend on the processor.
     names = ["none", "all"] if cpu else list(FACTS)
     both = {f"`mir2rs`{suffix}": rust, f"`mir2rs` as C{suffix}": exports}
-    return both | {f"`mir2llvm`, {it}{suffix}": lambda it=it: ours(it) for it in names}
+    both |= {f"`mir2llvm`, {it}{suffix}": lambda it=it: ours(it) for it in names}
+    return both | ({f"`mir2llvm`, whole{suffix}": hosted} if whole else {})
 
 
 def run(crates, runs):
     rows = []
     for crate in crates:
         folder, options = prepare(crate)
+        whole = None if MAC else package(crate, folder)
         source = ROOT / "mir2llvm/src/runtime.c"
         # Nix's `clang` adds a stack protector, which neither compiler here does.
         flags = ["-O2", "-std=c23", "-fPIC", "-ffunction-sections", "-fno-stack-protector"]
         output("clang", *flags, "-c", source, "-o", folder / "runtime.o")
         builds = {}
         for cpu in ["", "x86-64-v3"] if X64 else [""]:
-            builds |= variants(crate, folder, options, cpu)
+            builds |= variants(crate, folder, options, cpu, whole)
         if X64 and not MAC:
             inside, build = with_rattle(crate, folder / "rattle")
             builds["Rattle x86-64-v3"] = lambda: (output(*inside, *build), (folder / "rattle/rattle", None))[1]
+        commands = {}
+
+        def build(name):
+            log = folder / f"{re.sub(r'\W+', '-', name)}.log"
+            log.unlink(missing_ok=True)
+            LOCAL.env = os.environ | {LOG: str(log)}
+            made = builds[name]()
+            commands[name] = log.read_text().splitlines() if log.exists() else []
+            return made
+
         with ThreadPoolExecutor(4) as pool:
-            programs = dict(zip(builds, pool.map(lambda it: it(), builds.values())))
+            programs = dict(zip(builds, pool.map(build, builds)))
         # The recorded cases, for a program that reads some.
         has_cases = "stdin" in (folder / "bench.rs").read_text()
         cases = folder / "inputs.txt" if has_cases else None
         if has_cases:
             # It gives each input to each function, whichever has it as a case.
-            rows = (ROOT / f"rattle/{crate}/mir/cases.txt").read_text().splitlines()
-            cases.write_text("".join(f"{it}\n" for it in dict.fromkeys(row.split(" ")[1] for row in rows)))
+            lines = (ROOT / f"rattle/{crate}/mir/cases.txt").read_text().splitlines()
+            cases.write_text("".join(f"{it}\n" for it in dict.fromkeys(line.split(" ")[1] for line in lines)))
+        inputs = [cases, whole, ROOT / f"rattle/{crate}/mir/rpkg.sha256", source, ROOT / "mir2llvm/src/hosted.c"]
+        inputs += sorted((ROOT / f"mir2llvm/bench/bench_{crate}/src").glob("*.rt"))
         rounds = CRATES[crate]
         answers = {}
         inside = {name: () for name in programs}
@@ -274,8 +384,10 @@ def run(crates, runs):
             most = max(it[2] for it in found[name]) - empty[2]
             count = int(rounds[0])
             row = dict(crate=crate, name=name, text=result and text_of(result), instructions=least[0] / count)
-            rows.append(row | dict(cycles=least[1] / count, least=least[2] / count, most=most / count))
-            print(show(rows[-1]), flush=True)
+            row |= dict(cycles=least[1] / count, least=least[2] / count, most=most / count)
+            row |= dict(rounds=rounds, startup=empty, commands=commands[name], inputs=hashes(inputs))
+            rows.append(row)
+            print(show(row), flush=True)
     return rows
 
 
@@ -303,6 +415,7 @@ def compile_all(crates, runs):
     rows = []
     for crate in crates:
         folder, options = prepare(crate)
+        whole = None if MAC else package(crate, folder)
         mirs = [folder / "first.mir", folder / "edited.mir"]
         mirs[0].write_text(output("rattle/snek.sh", "inspect", "mir", crate))
         mirs[1].write_text(edited(mirs[0].read_text()))
@@ -344,19 +457,24 @@ def compile_all(crates, runs):
                             output(*to_rust, mirs[1])
 
                         steps[step] = many(runs, *command, before=back)
-                rows.append(cost(crate, f"{name}, {when}" if "debug" in name else name, steps))
+                given = [first, *(command for _, command in then)]
+                rows.append(cost(crate, f"{name}, {when}" if "debug" in name else name, steps, given, mirs))
+        if whole:
+            build = [HOSTED, "--facts", "all", "--level", "3", "--program", whole, f"bench_{crate}::main", "1", folder / "timed-whole"]
+            rows.append(cost(crate, "mir2llvm -O3, whole and linked", {"all": many(runs, *build)}, [build], [whole]))
         if X64 and not MAC:
             inside, build = with_rattle(crate, folder / "rattle")
-            rows.append(cost(crate, "Rattle -O3, from source", {"all": many(runs, *build, inside=inside)}))
+            rows.append(cost(crate, "Rattle -O3, from source", {"all": many(runs, *build, inside=inside)}, [build], []))
     return rows
 
 
-def cost(crate, name, steps):
+def cost(crate, name, steps, commands, inputs):
     """Billions of instructions and milliseconds of the processor, for each step and together."""
     total = [sum(it) for it in zip(*steps.values())]
     parts = ", ".join(f"{step} {numbers[2] / 1e6:,.0f}" for step, numbers in steps.items())
     text = f"{total[0] / 1e9:,.2f} | {total[2] / 1e6:,.0f}–{total[3] / 1e6:,.0f} | {parts}"
     row = dict(crate=crate, name=name, steps=text, numbers=steps)
+    row |= dict(commands=[[str(it) for it in command] for command in commands], inputs=hashes(inputs))
     print(show(row), flush=True)
     return row
 
@@ -371,13 +489,21 @@ def main():
     if not words or words[0] not in ("run", "compile") or any(it not in CRATES for it in words[1:]):
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
+    of = subject()
+    print("\n".join(f"{name}: {it}" for name, it in of.items()), end="\n\n")
+    if words[0] == "run":
+        logged()
+    if X64 and not MAC:
+        # `package` runs these, which Rattle compiles.
+        for it in ("mirtext", "corpus"):
+            output("rattle/sandbox.sh", "--offline", "--proofs", "python3", "-I", "/ours/steps.py", it)
     head = {
         "run": "| Crate | Compiler | Bytes of code | Instructions | Cycles | ns |\n|---|---|---:|---:|---:|---:|",
         "compile": "| Crate | Compiler | 10⁹ instructions | CPU ms | Each step |\n|---|---|---:|---:|---|",
     }
     print(head[words[0]])
     rows = {"run": run, "compile": compile_all}[words[0]](words[1:] or list(CRATES), runs)
-    (OUT / f"{words[0]}.json").write_text(json.dumps(rows, indent=1))
+    (OUT / f"{words[0]}.json").write_text(json.dumps({"subject": of, "rows": rows}, indent=1))
 
 
 main()
