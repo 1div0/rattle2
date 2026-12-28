@@ -9,8 +9,10 @@ set -euo pipefail
 	echo "usage: $0 PACKAGES OUTPUT" >&2; exit 2
 }
 case "$(uname -s):$(uname -m)" in
-Linux:aarch64|Darwin:arm64) ;;
-*) echo "error: this bootstrap must run on ARM64 Linux or macOS" >&2; exit 1 ;;
+Linux:aarch64 | Darwin:arm64) ;;
+*)
+	echo "error: this bootstrap must run on ARM64 Linux or macOS" >&2; exit 1
+	;;
 esac
 bootstrap=$(realpath "$1")
 output=$(realpath -m "$2")
@@ -21,7 +23,9 @@ Linux)
 	: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 	link_args=(--musl "$MIR2LLVM_MUSL")
 	;;
-*) echo "error: unsupported host $(uname -s)" >&2; exit 1 ;;
+*)
+	echo "error: unsupported host $(uname -s)" >&2; exit 1
+	;;
 esac
 
 cd "$(dirname "$0")/.."

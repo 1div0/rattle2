@@ -122,7 +122,7 @@ Darwin:arm64)
 		exit 1
 	}
 	;;
-Linux:x86_64|Linux:aarch64)
+Linux:x86_64 | Linux:aarch64)
 	expected_machine=0
 	case "$(uname -m)" in
 	x86_64) expected_machine=62 ;;
@@ -166,7 +166,7 @@ if [ "$native" = 1 ]; then
 		fi
 	done
 	tar --create --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --mtime=@0 stdlib' |
-	zstd -3 -T0 -q -f -o "$output"
+		zstd -3 -T0 -q -f -o "$output"
 else
 	rattle/sandbox.sh --offline --empty-home --bind "$work/bundle" /bundle bash -euo pipefail -c '
 	cd /bundle
@@ -177,6 +177,6 @@ else
 		fi
 	done
 	tar --create --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --mtime=@0 stdlib' |
-	zstd -3 -T0 -q -f -o "$output"
+		zstd -3 -T0 -q -f -o "$output"
 fi
 sha256sum "$output"

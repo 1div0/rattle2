@@ -40,16 +40,3 @@ Implementation steps:
 - aarch64
 - linux - cross-checks byte-for-byte MIR and `sources.sha256` parity against Linux
 
-## Validation
-
-- Built the native `aarch64-darwin` compiler and helper bundle. The compiler digest is `f7acf0052a696dcfcc8e7755cbcff4a3afcb01a8f44cb4c2e2a7a7a96187341c`, the bundle digest is `7b5c5440af648db38b748edbdeb99500246f3451dc3f21fa45deac242f1f5755`, and the public object downloaded byte-identically.
-- `snek upload --check`, `snek toolchain --can-prove`, `cargo fmt --check`, shell syntax checks, and Python compilation passed.
-- ARM64 Linux `snek prove --check` ran 238 steps and reused 2,776. x86-64 Linux ran with `SNEK_RUNNER=rust` and reused 3,114 steps. The committed `sources.sha256`, `rpkg.sha256`, `lines.sha256`, and `cases.txt` files matched byte-for-byte across Darwin, ARM64 Linux, and x86-64 Linux.
-- The gated standalone check passed on `mini`, including the staged sandbox-digest and printer-digest mutations. Darwin re-signs each mutated Mach-O copy ad hoc so macOS can execute the test binary. The check ran outside Nix with no `bwrap`, `clang`, `opt`, or `llc` available on `PATH`.
-- The interrupted local `just ci` process had exited without a captured result. It remains to be rerun under `quest gate`.
-
-Rattle proves the pinned 64-bit MIR and its AnTT obligations. The translator, hosted LLVM lowering and linking, interpreter parity, self-hosting loop, cross-host byte parity, staged macOS execution, and standalone no-Nix/no-bwrap/no-LLVM checks are tests of this repository's translation and tooling.
-
-## Models
-
-Size: M

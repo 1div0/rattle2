@@ -18,7 +18,15 @@ in
 {
   # `mir2llvm` writes text for just this LLVM, which has the version of rustc's own. `just llvm` and `just llvm-bench` use this shell.
   llvm = pkgs.mkShellNoCC {
-    packages = [ tools pkgs.python3 ] ++ lib.optionals isLinux [ pkgs.perf ] ++ lib.optionals (!isLinux) [ pkgs.gnutar pkgs.zstd ];
+    packages = [
+      tools
+      pkgs.python3
+    ]
+    ++ lib.optionals isLinux [ pkgs.perf ]
+    ++ lib.optionals (!isLinux) [
+      pkgs.gnutar
+      pkgs.zstd
+    ];
     inherit MIR2LLVM_CLANG;
   };
 }
