@@ -46,6 +46,15 @@ fn stops::has_room(_0: non_null, _1: usize) -> bool {
         otherwise => { return 0:bool }
     }
 }
+fn stops::has_huge(_0: non_null) -> bool {
+    let _1: bool
+    _1 = call "stops::has_room"(_0, 4611686018427387904:usize)
+    cond _1 { return 1:bool } else {}
+    _1 = call "stops::has_zeros"(_0, 4611686018427387904:usize)
+    cond _1 { return 1:bool } else {}
+    _1 = call "stops::has_page"(_0, 4611686018427387904:usize)
+    return _1
+}
 fn stops::has_page(_0: non_null, _1: usize) -> bool {
     term t0 = raw_pointer
     term t1 = core::alloc::AllocError

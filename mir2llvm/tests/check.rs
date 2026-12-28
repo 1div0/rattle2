@@ -1390,6 +1390,7 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
         room("has_room"),
         room("has_zeros"),
         room("has_page"),
+        "public_fn stops::has_huge {\nparameter heap \"&u8\"\nresult \"bool\"\n}\n".to_string(),
         "public_type stops::Lent {\nfield \"a\" \"u8\" private\n}\n".to_string(),
     ];
     let interface = rattle_fixtures::interface("stops", &text.concat())?;
@@ -1402,6 +1403,7 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
         "has_room",
         "has_zeros",
         "has_page",
+        "has_huge",
     ];
     let binding = Binding {
         exports: names

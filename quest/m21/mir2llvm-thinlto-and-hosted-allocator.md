@@ -24,7 +24,7 @@ Steps (land and measure ThinLTO and the hosted allocator independently):
 
 2. **Opt-in fast allocator for standalone hosted executables only:**
    - [`mir2llvm/src/runtime.c`](/mir2llvm/src/runtime.c#L1-L85) forwards `mir2llvm_allocate*`, `mir2llvm_deallocate`, and `mir2llvm_reallocate` to libc `malloc`/`calloc`/`realloc`/`free`/`posix_memalign`. [`mir2llvm/examples/hosted.rs`](/mir2llvm/examples/hosted.rs#L4-L5) and [`mir2llvm/examples/hosted.rs`](/mir2llvm/examples/hosted.rs#L62-L76) already link a custom `lib/malloc.o` under `--musl ROOT`, while [`snek/src/hosted_llvm.rs`](/snek/src/hosted_llvm.rs#L364-L396) always links host `libc` `malloc`. Per [`docs/mir2llvm.md`](/docs/mir2llvm.md#what-it-builds) (line 193), `mimalloc` cut 7% of instructions on `moq_wire` when measured on **`mir2rs`** (unmeasured so far on `mir2llvm` hosted builds).
-   - Using the whole-program attribution harness from [`/quest/m21/mir2llvm-bench-lto-pic-avx2.md`](/quest/m21/mir2llvm-bench-lto-pic-avx2.md), benchmark `mimalloc` vs Rattle's `library/heap` vs system `malloc` on `moq_wire`, `moq_track`, and hosted `rattle` self-compilation (measuring instructions, cycles, wall time, RSS, and binary size).
+   - Using the whole-program attribution harness of [`mir2llvm/bench/bench.py`](/mir2llvm/bench/bench.py), benchmark `mimalloc` vs Rattle's `library/heap` vs system `malloc` on `moq_wire`, `moq_track`, and hosted `rattle` self-compilation (measuring instructions, cycles, wall time, RSS, and binary size).
    - Expose an explicit opt-in allocator option for standalone hosted executables (`snek` hosted builds and `mir2llvm/examples/hosted.rs`), keyed in `Builder::build`'s cache key ([`snek/src/hosted_llvm.rs`](/snek/src/hosted_llvm.rs#L283-L295)). Keep shared FFI libraries built by [`mir2llvm/src/library.rs`](/mir2llvm/src/library.rs) strictly on host `malloc`, and fail loudly if an incompatible flag combination is requested (such as custom allocator + `--asan`).
    - Test `fallible_allocations` (including the unused-huge-allocation elision test under ThinLTO + opt-in allocator), over-aligned allocations (`align > 16`), zeroed allocations, and `realloc` growth/shrink paths under the opt-in allocator.
 
@@ -33,9 +33,6 @@ Steps (land and measure ThinLTO and the hosted allocator independently):
    - **Validated:** `just tv` (`mir2llvm-tv`) stays green on all validated functions (pre-`opt` IR semantics unchanged).
    - **Tested only:** Record pinned before/after numbers for 1, 4, and 64 CGUs (with and without ThinLTO) and for each hosted allocator option across `x86-64` and `aarch64` Linux (runtime, compile wall time, peak RSS, and binary size), confirm zero regressions on `wasm32` (`just llvm-web` + `.wasm` size) and shared-library FFI builds, run hosted fixture tests, the ThinLTO `fallible_allocations` test, and `just ci`, and update [`docs/mir2llvm.md`](/docs/mir2llvm.md).
 
-## Required
-
-- [Attribute mir2llvm runtime gaps, optimize linked runtime.c, drop standalone PIC, and diagnose h264_transform AVX2](/quest/m21/mir2llvm-bench-lto-pic-avx2.md) - establishes pinned whole-program benchmark attribution and baseline post-link `runtime.c` optimization
 
 ## Related
 

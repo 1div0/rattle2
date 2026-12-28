@@ -20,6 +20,7 @@ uint32_t right(uint32_t high, uint32_t low, int32_t amount);
 bool has_room(const void *heap, size_t size);
 bool has_zeros(const void *heap, size_t size);
 bool has_page(const void *heap, size_t size);
+bool has_huge(const void *heap);
 
 static int works(void) {
   const uint32_t items[4] = {0};
@@ -36,6 +37,8 @@ static int works(void) {
   // The runtime itself refuses that size. It asks C for this one, which no system has either.
   const size_t huge = (size_t)1 << 62;
   if (has_room(items, huge) || has_zeros(items, huge) || has_page(items, huge)) return 7;
+  // LLVM sees more of a size that the MIR itself has.
+  if (has_huge(items)) return 8;
   if (!has_room(items, 8) || !has_zeros(items, 8) || !has_page(items, 4096)) return 6;
   return 0;
 }
