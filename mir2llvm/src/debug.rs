@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 /// The number of the first node, after those that a module has anyway.
-const FIRST: usize = 2;
+const FIRST: usize = 4;
 /// What stands for the file of code that nobody wrote. It is no path.
 const NO_FILE: &str = "mir2llvm";
 

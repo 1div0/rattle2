@@ -436,3 +436,44 @@ fn values_that_borrow_and_are_refused() {
     let error = why(own, vec![]);
     assert!(error.contains("more than one lifetime"), "{error}");
 }
+
+#[test]
+fn composite_handle_inputs_stage_before_move() {
+    let run = function(
+        &["c", "run"],
+        &[
+            Type::Tuple(vec![Type::Object(0), COUNT]),
+            Type::Option(Box::new(Type::Object(0))),
+        ],
+        COUNT,
+    );
+    let files = addon(vec![object(Form::Hidden, true, vec![])], vec![run]).expect("composite glue");
+    let types = files
+        .iter()
+        .find(|it| it.0 == "c_node/src/types.rt")
+        .unwrap();
+    assert!(types.1.contains("pub fn taken_tuple_"), "{}", types.1);
+    assert!(types.1.contains("pub fn taken_Option_"), "{}", types.1);
+    let functions = files
+        .iter()
+        .find(|it| it.0 == "c_node/src/functions.rt")
+        .unwrap();
+    assert!(functions.1.contains("taken_tuple_"), "{}", functions.1);
+    assert!(functions.1.contains("taken_Option_"), "{}", functions.1);
+}
+
+#[test]
+fn composite_list_items_stage_before_move() {
+    let item = Type::Tuple(vec![Type::Object(0), COUNT]);
+    let mut list = object(Form::List(item), true, vec![]);
+    list.path = vec!["c".into(), "Items".into()];
+    let make = function(&["c", "make"], &[], Type::Object(1));
+    let files = addon(vec![object(Form::Hidden, true, vec![]), list], vec![make])
+        .expect("composite list glue");
+    let types = files
+        .iter()
+        .find(|it| it.0 == "c_node/src/types.rt")
+        .unwrap();
+    assert!(types.1.contains("TakenList_tuple_"), "{}", types.1);
+    assert!(types.1.contains("taken_tuple_"), "{}", types.1);
+}

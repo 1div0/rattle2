@@ -16,40 +16,18 @@ trap 'rm -rf "$work"' EXIT
 # The pinned native binary drains the worker list. Our atexit hook also drains the main thread's list.
 cat "$fixture/expected.txt" >"$work/expected"
 echo 'drop 1' >>"$work/expected"
-cargo build -q -p mir2llvm --example emit --example hosted
+cargo build -q -p mir2llvm --example hosted
 for mode in release asan; do
-	passes='default<O2>'
+	options=()
 	if [[ $mode == asan ]]; then
-		passes+=,asan
+		options+=(--asan)
 	fi
-	if [[ $mode == asan ]]; then
-		"${CARGO_TARGET_DIR:-target}/debug/examples/emit" --target "$target" --mir .tmp/hosted.json \
-			--hosted hosted::main --asan >"$work/hosted.ll"
-	else
-		"${CARGO_TARGET_DIR:-target}/debug/examples/emit" --target "$target" --mir .tmp/hosted.json \
-			--hosted hosted::main >"$work/hosted.ll"
-	fi
-	grep -q 'call ptr @mir2llvm_allocate(' "$work/hosted.ll"
-	opt -passes="$passes" "$work/hosted.ll" -o "$work/hosted.bc"
-	llc -O2 -relocation-model=pic -filetype=obj "$work/hosted.bc" -o "$work/hosted.o"
-	if [[ $mode == asan ]]; then
-		clang -std=c23 -O2 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined \
-			-fno-sanitize-recover=all "$work/hosted.o" mir2llvm/src/{runtime,hosted}.c -lm -o "$work/hosted"
-	else
-		clang -std=c23 -O2 -Wall -Wextra -Werror -pthread "$work/hosted.o" \
-			mir2llvm/src/{runtime,hosted}.c -lm -o "$work/hosted"
-	fi
-	mkdir "$work/$mode"
-	(cd "$work/$mode" && HOSTED=a=b ../hosted 'two words') >"$work/output"
-	diff -u "$work/expected" "$work/output"
-	echo "$target $mode passed"
-	if [[ $mode == asan ]]; then
-		"${CARGO_TARGET_DIR:-target}/debug/examples/hosted" --asan --program .tmp/hosted.json hosted::main 4 "$work/parallel"
-	else
-		"${CARGO_TARGET_DIR:-target}/debug/examples/hosted" --program .tmp/hosted.json hosted::main 4 "$work/parallel"
-	fi
-	mkdir "$work/$mode-units"
-	(cd "$work/$mode-units" && HOSTED=a=b ../parallel 'two words') >"$work/output"
-	diff -u "$work/expected" "$work/output"
-	echo "$target $mode parallel passed"
+	# LLVM optimizes a single unit with the runtime, but not with AddressSanitizer.
+	for units in 1 4; do
+		"${CARGO_TARGET_DIR:-target}/debug/examples/hosted" "${options[@]}" --program .tmp/hosted.json hosted::main "$units" "$work/hosted"
+		mkdir "$work/$mode-$units"
+		(cd "$work/$mode-$units" && HOSTED=a=b ../hosted 'two words') >"$work/output"
+		diff -u "$work/expected" "$work/output"
+		echo "$target $mode passed with $units units"
+	done
 done

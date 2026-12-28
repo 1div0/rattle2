@@ -2,6 +2,9 @@ deps = ["rbsp"]
 
 # The Rust that `snek rs` makes of its MIR, for bootstrapping.
 [rs]
+targets = ["host", "asan", "wasm32", "armv7", "simd"]
+# Pick AVX2 and FMA at the shared start-code scanner.
+avx2 = "leaves"
 # What safe Rust can call.
 exports = [
   "kodecs_h264::parser::impl-Parser::new",

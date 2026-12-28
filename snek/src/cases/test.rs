@@ -37,6 +37,15 @@ fn a_file_is_read_and_written_as_it_was() {
 }
 
 #[test]
+fn a_function_without_a_miri_case_is_seen() {
+    let cases = read(TEXT).unwrap();
+    assert!(has_miri(&cases, "f_cases"));
+    // Another function's mark doesn't count, nor does one's whose name only starts so.
+    assert!(!has_miri(&cases, "g_cases"));
+    assert!(!has_miri(&cases, "f"));
+}
+
+#[test]
 fn the_interpreter_answers_what_no_original_did() {
     let mut cases = read(TEXT).unwrap();
     answer(

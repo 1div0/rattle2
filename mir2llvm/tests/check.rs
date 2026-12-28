@@ -15,6 +15,7 @@ use kit::replay::{self, SUBJECTS, Subject};
 use kit::tools::Runtimes;
 use kit::{Crate, Foreign, caller, cases, lines, packaged, shims, tools};
 use mir2llvm::library::{self, Built, Library};
+use mir2llvm::node::Host;
 use mir2llvm::python::{Abi, Entry};
 use mir2llvm::{Binding, Facts, Module, Options, Request, Target, units};
 use rattle_ir::interface::Interface;
@@ -145,6 +146,12 @@ fn check() -> Result<()> {
             name: "hosted".into(),
             run: Box::new(hosted::check),
         });
+        for level in [0, 1, 3] {
+            jobs.push(Job {
+                name: format!("stops-hosted-O{level}"),
+                run: Box::new(move |folder| hosted::stops(folder, level)),
+            });
+        }
     }
     if has(&parts, "shims") || has(&parts, "gate") {
         jobs.extend(rust_jobs(&rust, &runtimes));
@@ -425,6 +432,12 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
             run: Box::new(move |folder| stops(folder, &variant, runtimes)),
         });
     }
+    for level in [0, 1, 3] {
+        jobs.push(Job {
+            name: format!("stops-library-O{level}"),
+            run: Box::new(move |folder| linked_stops(folder, level)),
+        });
+    }
     for level in [0, 3] {
         jobs.push(Job {
             name: format!("pointers-O{level}"),
@@ -461,6 +474,12 @@ fn foreign<'t>(root: &'t Path, runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         name: "crossings".into(),
         run: Box::new(|folder| crossings(folder, runtimes)),
     }];
+    for target in Target::ALL {
+        jobs.push(Job {
+            name: format!("node-abi-{}", target.name()),
+            run: Box::new(move |folder| node_abi(root, folder, target)),
+        });
+    }
     for variant in [tested(), all()] {
         jobs.push(Job {
             name: format!("c_abi-{}", variant.name),
@@ -938,7 +957,7 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
 
     let mut defined = BTreeMap::new();
     for line in module.text.lines().filter(|it| it.starts_with("define ")) {
-        if let Some((name, signature)) = own_signature(line) {
+        if let Some((name, signature)) = own_signature(line, "mir2llvm_py_") {
             defined.insert(name, signature);
         }
     }
@@ -947,7 +966,7 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
         if line.starts_with("define ") {
             continue;
         }
-        let Some((name, signature)) = own_signature(line) else {
+        let Some((name, signature)) = own_signature(line, "mir2llvm_py_") else {
             continue;
         };
         let own = defined
@@ -1025,9 +1044,79 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
     Ok(format!(" ({} functions)", called.len()))
 }
 
+/// Makes the Node-API addon for every target and checks every helper declaration, call and definition against one another.
+fn node_abi(root: &Path, folder: &Path, target: Target) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let own = root.join("rattle/slab_node");
+    let mut foreign = kit::foreign(&own)?;
+    let addon = foreign.node.take().ok_or("slab_node has no [c.node]")?;
+    let Package { program, interface } = proof::package(&own)?;
+    let options = Options {
+        target,
+        facts: Facts::ALL,
+        ..Options::default()
+    };
+    let request = Request {
+        binding: Some(&foreign.binding),
+        interface: Some(&interface),
+        ..Request::default()
+    };
+    let mut module = mir2llvm::translate(&program, &request, &options)?;
+    let before = module.text.clone();
+    addon.add(
+        &mut module,
+        target,
+        &foreign.binding,
+        &interface,
+        Host::Process,
+    )?;
+    let text = tools::save(folder.join("node.ll"), &module.text)?;
+    tools::run(&mut mir2llvm::tools::passes(
+        "verify",
+        &text,
+        &folder.join("node.bc"),
+    ))?;
+
+    let mut defined = BTreeMap::new();
+    for line in module.text.lines().filter(|it| it.starts_with("define ")) {
+        if let Some((name, signature)) = own_signature(line, "mir2llvm_node_") {
+            defined.insert(name, signature);
+        }
+    }
+    let mut called = BTreeSet::new();
+    for line in before.lines().chain(module.text.lines()) {
+        if line.starts_with("define ") {
+            continue;
+        }
+        let Some((name, signature)) = own_signature(line, "mir2llvm_node_") else {
+            continue;
+        };
+        let own = defined
+            .get(&name)
+            .ok_or(format!("nothing defines {name} for {}", target.name()))?;
+        if *own != signature {
+            return Err(format!(
+                "{}: {name} is {own:?}, and `{line}` has {signature:?}",
+                target.name()
+            ));
+        }
+        called.insert(name);
+    }
+    for name in ["boolean", "get_boolean", "bigint", "get_bigint", "bytes"] {
+        if !defined.contains_key(&format!("mir2llvm_node_{name}")) {
+            return Err(format!(
+                "{} defines no Node-API {name} helper",
+                target.name()
+            ));
+        }
+    }
+    Ok(format!(" ({} helpers)", called.len()))
+}
+
 /// The result and the parameters of the `mir2llvm_py_NAME` that a line declares, defines or calls, with all attributes and no names.
-fn own_signature(line: &str) -> Option<(String, Vec<String>)> {
-    let (before, after) = line.split_once("@mir2llvm_py_")?;
+fn own_signature(line: &str, prefix: &str) -> Option<(String, Vec<String>)> {
+    let marker = format!("@{prefix}");
+    let (before, after) = line.split_once(&marker)?;
     let (name, rest) = after.split_once('(')?;
     let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
     if !name.chars().all(is_plain) {
@@ -1067,7 +1156,7 @@ fn own_signature(line: &str) -> Option<(String, Vec<String>)> {
         }
         all.push(words.join(" "));
     }
-    Some((format!("mir2llvm_py_{name}"), all))
+    Some((format!("{prefix}{name}"), all))
 }
 
 /// Loads AddressSanitizer before a program that wasn't built with it.
@@ -1277,10 +1366,8 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
     tools::run(&mut Command::new(&program)).map(|_| ())
 }
 
-/// Runs what `stops.c` has to say about `stops.mir`: what C may not pass ends the process, and an allocation that can't work fails.
-fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String> {
-    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
-    let options = &variant.options;
+/// Has this do something with what C can call of `stops.mir`.
+fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     let lent = |name: &str, ty: &str| {
         format!(
             "public_fn stops::{name} {{\nparameter it \"{ty}\" \"stops::Lent\"\nresult \"usize\"\n}}\n"
@@ -1304,6 +1391,8 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
         shift("right", "i32"),
         room("has_room"),
         room("has_zeros"),
+        room("has_page"),
+        "public_fn stops::has_huge {\nparameter heap \"&u8\"\nresult \"bool\"\n}\n".to_string(),
         "public_type stops::Lent {\nfield \"a\" \"u8\" private\n}\n".to_string(),
     ];
     let interface = rattle_fixtures::interface("stops", &text.concat())?;
@@ -1315,6 +1404,8 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
         "right",
         "has_room",
         "has_zeros",
+        "has_page",
+        "has_huge",
     ];
     let binding = Binding {
         exports: names
@@ -1328,8 +1419,15 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
         interface: Some(&interface),
         ..Request::default()
     };
+    then(&request)
+}
+
+/// Runs what `stops.c` has to say about `stops.mir`: what C may not pass ends the process, and an allocation that can't work fails.
+fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let options = &variant.options;
     let module = folder.join("module.ll");
-    let text = kit::translate(include_str!("stops.mir"), &request, options)?;
+    let text = with_stops(|it| kit::translate(include_str!("stops.mir"), it, options))?;
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
     let (source, program) = (folder.join("stops.c"), folder.join("stops"));
     std::fs::write(&source, include_str!("stops.c")).map_err(|it| it.to_string())?;
@@ -1343,7 +1441,9 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
         .arg(tools::object(&module, variant.level, options)?);
     clang.arg(runtimes.get(options.target, options.is_sanitized)?);
     tools::run(clang.arg("-o").arg(&program))?;
-    tools::run(&mut Command::new(&program))?;
+    // It ends the process otherwise, where C gives a null.
+    let is_quiet = ("ASAN_OPTIONS", "allocator_may_return_null=1");
+    tools::run(Command::new(&program).env(is_quiet.0, is_quiet.1))?;
     let mut cases = vec![("slice", ""), ("lent", ""), ("passed", "")];
     if options.is_checked {
         let shifts = ["left", "left-wide", "right", "right-negative"];
@@ -1357,6 +1457,41 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
         }
     }
     Ok(format!(" ({} stop)", cases.len()))
+}
+
+/// The same allocations through a library, in which LLVM optimizes our module and the runtime as one.
+fn linked_stops(folder: &Path, level: u32) -> Result<String> {
+    let options = Options {
+        target: tools::host(),
+        facts: Facts::ALL,
+        ..Options::default()
+    };
+    let (module, exports) = with_stops(|it| {
+        let program = rattle_ir::parse::parse(include_str!("stops.mir"))?;
+        let exports = it.binding.map(|it| it.exports.values().cloned().collect());
+        Ok((
+            mir2llvm::translate(&program, it, &options)?,
+            exports.unwrap_or_default(),
+        ))
+    })?;
+    let library = Library {
+        name: "stops",
+        root: folder,
+        modules: vec![module],
+        sources: Vec::new(),
+        exports,
+        host: BTreeSet::new(),
+        may_take: BTreeSet::new(),
+        dlls: BTreeMap::new(),
+        level,
+        limit: tools::LIMIT,
+    };
+    let built = library.build(&options, folder)?;
+    let source = tools::save(folder.join("stops.c"), include_str!("stops.c"))?;
+    for (kind, program) in programs(&source, &built, folder, &options)? {
+        tools::run(&mut Command::new(&program)).map_err(|it| format!("{kind}: {it}"))?;
+    }
+    Ok(String::new())
 }
 
 /// Compares each atomic on an address with what Rattle's interpreter gave for the same MIR. No source of Rattle makes one, so it was run on
