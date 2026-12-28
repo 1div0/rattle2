@@ -545,7 +545,7 @@ fn build_kotlin(bindings: &Path, libraries: &Path, root: &Path) -> Result<()> {
     fs::create_dir_all(libraries)?;
     let classes = libraries.join("classes.jar");
     let result = Command::new("nix")
-        .args(["develop", ".#android", "--command", "kotlinc"])
+        .args(["develop", ".#kotlin", "--command", "kotlinc"])
         .arg(bindings.join("compileOnly/FastNative.kt"))
         .arg(bindings.join("kotlin/Bindings.kt"))
         .arg("-d")
