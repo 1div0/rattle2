@@ -321,13 +321,34 @@ impl<'p> Module<'p> {
         self.opened.push(table);
     }
 
+    /// Rattle takes `usize` for `u64`, which they are only with 64 bits.
     fn are_same(&mut self, a: Id, b: Id) -> bool {
-        let is_pointer = |it: Id| matches!(self.types.get(it), Type::RawPointer | Type::NonNull);
-        // Rattle takes `usize` for `u64`, which they are only with 64 bits.
         a == b
-            || is_pointer(a) && is_pointer(b)
-            || self.llvm.target.pointer_bits() == 64
-                && self.types.in_rattle(a) == self.types.in_rattle(b)
+            || self.are_same_in_rattle(a, b)
+                && (self.llvm.target.pointer_bits() == 64 || self.is_pointer(a))
+    }
+
+    fn are_same_in_rattle(&mut self, a: Id, b: Id) -> bool {
+        a == b
+            || self.is_pointer(a) && self.is_pointer(b)
+            || self.types.in_rattle(a) == self.types.in_rattle(b)
+    }
+
+    fn is_pointer(&self, it: Id) -> bool {
+        matches!(self.types.get(it), Type::RawPointer | Type::NonNull)
+    }
+
+    /// Refuses a call of this function with other types than its own.
+    pub fn takes(&mut self, path: &str, arguments: &[Id], types: &[Id], result: Id) -> Result<()> {
+        let (own, own_result) = self.types_of(path, arguments)?;
+        let mut pairs = own.iter().copied().zip(types.iter().copied());
+        match own.len() == types.len()
+            && self.are_same(own_result, result)
+            && pairs.all(|(a, b)| self.are_same(a, b))
+        {
+            true => Ok(()),
+            false => Err(format!("a call of {path} has other types than it")),
+        }
     }
 
     // ---- The whole module
@@ -553,14 +574,15 @@ impl<'p> Module<'p> {
                         let mut seen = HashSet::new();
                         arms::fits(&mut self.types, &mut seen, &body.body, &environment)
                     }
-                    // A call with other types would be undefined.
+                    // A call with types that Rattle tells apart would be undefined.
                     Way::Dispatch(Purpose::Call(index, more, types, result)) => {
                         let (path, arguments) =
                             self.types.method(witness, &it.trait_name, *index, more)?;
                         let (own, own_result) = self.types_of(&path, &arguments)?;
+                        let mut pairs = own.iter().copied().zip(types.iter().copied());
                         own.len() == types.len()
-                            && self.are_same(own_result, *result)
-                            && own.iter().zip(types).all(|(a, b)| self.are_same(*a, *b))
+                            && self.are_same_in_rattle(own_result, *result)
+                            && pairs.all(|(a, b)| self.are_same_in_rattle(a, b))
                     }
                     Way::Dispatch(_) => true,
                 };

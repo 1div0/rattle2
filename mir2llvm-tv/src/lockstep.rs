@@ -453,18 +453,29 @@ impl<'m, 'p> Walk<'m, 'p> {
                 return Ok(None);
             }
             Statement::Abort => {
-                let line = self.next(&mut state)?;
-                return match &line.does {
-                    Instruction::Call {
-                        callee: Llvm::Global(name, 0),
-                        ..
-                    } if name == "mir2llvm_abort" => Ok(None),
-                    _ => self.differs(line, "an abort"),
-                };
+                self.stops(&mut state, "mir2llvm_abort", "an abort")?;
+                return Ok(None);
+            }
+            // The proof that nothing gets there is for 64 bits alone.
+            Statement::Unreachable if self.m.terms.word() == 32 => {
+                self.stops(&mut state, "llvm.trap", "`unreachable`")?;
+                return Ok(None);
             }
             Statement::Unreachable => return Ok(None),
         }
         Ok(Some(state))
+    }
+
+    /// LLVM's next line has to be a call of this, which never returns.
+    pub fn stops(&mut self, state: &mut State, by: &str, expected: &str) -> Step<()> {
+        let line = self.next(state)?;
+        match &line.does {
+            Instruction::Call {
+                callee: Llvm::Global(name, 0),
+                ..
+            } if name == by => Ok(()),
+            _ => self.differs(line, expected),
+        }
     }
 
     fn differs<A>(&self, line: &Line, expected: &str) -> Step<A> {
@@ -1039,14 +1050,7 @@ impl<'m, 'p> Walk<'m, 'p> {
     pub fn is_abort(&mut self, state: &State, label: &str) -> Step<()> {
         let mut within = state.clone();
         self.goes_to(&mut within, label)?;
-        let line = self.next(&mut within)?;
-        match &line.does {
-            Instruction::Call {
-                callee: Llvm::Global(name, 0),
-                ..
-            } if name == "mir2llvm_abort" => {}
-            _ => return self.differs(line, "an abort"),
-        }
+        self.stops(&mut within, "mir2llvm_abort", "an abort")?;
         self.m.here.at = Some(state.at);
         Ok(())
     }
@@ -1336,6 +1340,18 @@ impl<'m, 'p> Walk<'m, 'p> {
         values: &[(Value, Id)],
         result: Id,
     ) -> Step<Value> {
+        let types: Vec<Id> = values.iter().map(|it| it.1).collect();
+        match &callee {
+            Err(Symbol::Function(path, arguments)) => {
+                self.m.takes(path, arguments, &types, result)?;
+            }
+            Err(_) => {}
+            // Rattle takes `usize` for `u64`, and nothing here says which of them the callee has.
+            Ok(_) if self.m.terms.word() == 32 => {
+                return Err("no rule at 32 bits for a call by a pointer".into());
+            }
+            Ok(_) => {}
+        }
         let line = self.next(state)?;
         let Instruction::Call {
             is_fast: true,

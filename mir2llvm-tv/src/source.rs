@@ -1286,6 +1286,10 @@ impl Walk<'_, '_> {
                 };
                 let (bytes, _) = self.operand_bytes(state, it)?;
                 if self.shape(from)?.size != self.shape(to)?.size {
+                    // The proof that nothing gets there is for 64 bits alone.
+                    if self.m.terms.word() == 32 {
+                        self.stops(state, "mir2llvm_abort", "a `transmute` between two sizes")?;
+                    }
                     return Err(Stop::Dead);
                 }
                 Some(self.decode(state, to, bytes)?)

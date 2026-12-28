@@ -499,13 +499,14 @@ Here the binding is nearly all of the time, and both have much the same one.
 
 ### What `mir2llvm-tv` lacks for 32 bits
 
-[`mir2llvm-tv`](#each-function-against-its-mir) reads a module for wasm32, with addresses, layouts and `usize` of 32 bits, and validates a function whose operators all have a result there. [Its tests](../mir2llvm-tv/tests/wasm32.rs) do that on small modules, right and wrong ones. **The gate runs it on no web package, so none of their functions is validated.** It refuses by name:
+[`mir2llvm-tv`](#each-function-against-its-mir) reads a module for wasm32, with addresses, layouts and `usize` of 32 bits, and validates a function in which `mir2llvm` tests no operator. [Its tests](../mir2llvm-tv/tests/wasm32.rs) do that on small modules, right and wrong ones. **The gate runs it on no web package, so none of their functions is validated.** It refuses by name:
 
 1. **A strict operator that may have no result at 32 bits**, as Rattle's proof is about 64. Two things are to show for it: where it has a result, both sides do the same, and where it has none, LLVM traps. For a `u32` or a `u64` the 64-bit proof already says that the trap isn't reached, but the checker doesn't use that yet.
 2. **A branch to `llvm.trap`**, the one block that all checks of a function share, which MIR has no counterpart of.
-3. **`report`**, system calls, and an `usize` or `isize` constant past 32 bits.
+3. **A call by a pointer, or of a function whose types are only the same with 64 bits**, as Rattle takes `usize` for `u64`.
+4. **`report`**, system calls, and an `usize` or `isize` constant past 32 bits.
 
-It takes for granted that an index is in its array and that memory is where MIR reads or writes it. Rattle proves both for 64 bits alone.
+Where MIR has `unreachable` or a `transmute` between two sizes, LLVM has to trap or abort. It takes for granted that MIR faults at no index, access of memory or value. Rattle proves that for 64 bits alone.
 
 There are no facts to validate, as the text has none. What JavaScript calls, the runtime, LLVM and `wasm-opt` would stay only tested, as [C's crossing](#each-function-against-its-mir) does. [An issue](https://github.com/kixel-ai/rattle2/issues/569) has this list.
 

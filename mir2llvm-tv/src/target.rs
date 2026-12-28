@@ -524,6 +524,11 @@ impl<'p> Walk<'_, 'p> {
             {
                 return Err("a branch to `llvm.trap`, which tests an operator at 32 bits".into());
             }
+            // It never returns, so MIR has to stop there too.
+            Instruction::Call {
+                callee: Operand::Global(name, 0),
+                ..
+            } if name == "llvm.trap" => return Ok(false),
             // Its text is empty, so it changes nothing. That is only hidden from the optimizer.
             Instruction::Hide(_) => {}
             Instruction::Call {

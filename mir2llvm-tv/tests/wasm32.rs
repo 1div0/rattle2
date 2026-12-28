@@ -339,3 +339,69 @@ fn a_module_of_another_width() {
         assert!(why.contains("no rule for the line"), "{why}");
     }
 }
+
+/// Rattle takes `usize` for `u64`, so its proof lets a call have one for the other.
+#[test]
+fn calls_with_types_of_another_width() {
+    let callee = "fn t::g(_0: u64) -> u64 { return _0 }";
+    let mir = |own: &str| {
+        format!("fn t::f(_0: {own}) -> u64 {{ let _1: u64 _1 = call t::g(_0) return _1 }} {callee}")
+    };
+    validates(&mir("u64"));
+    let odd = mir("usize");
+    refuses(&odd, &translate(&odd), "a call of t::g has other types");
+    let mir = "fn t::f(_0: raw_pointer, _1: u64) -> u64 { let _2: u64 _2 = call indirect _0(_1) return _2 }";
+    refuses(mir, &translate(mir), "a call by a pointer");
+}
+
+const METHOD: &str = "fn t::f(_0: bool, _1: u64) -> u64 {
+   term t0 = impl \"t::One\" term t1 = impl \"t::Two\"
+   let _2: non_null let _3: u64
+   cond _0 { _2 = table_pointer t0 } else { _2 = table_pointer t1 }
+   _3 = call method table(_2).t::Trait.0(_1)
+   return _3
+ }
+ fn t::one(_0: u64) -> u64 { return _0 }
+ fn t::two(_0: u64) -> u64 { _0 = add.wrapping u64 _0, 1:u64 return _0 }
+ impl \"t::One\" { trait t::Trait term t0 = usize part t0 method t::one }
+ impl \"t::Two\" { trait t::Trait term t0 = u64 part t0 method t::two }";
+
+#[test]
+fn a_method_with_types_of_another_width() {
+    let module = validates(METHOD);
+    let odd = METHOD.replace("fn t::two(_0: u64)", "fn t::two(_0: usize)");
+    let odd = odd.replace("_0 = add.wrapping u64 _0, 1:u64 return _0", "return 1:u64");
+    refuses(&odd, &translate(&odd), "a call of t::two has other types");
+    // Without its case, the same is no less than with 64 bits.
+    let case = module
+        .lines()
+        .find(|it| it.trim_start().starts_with("switch "))
+        .expect("a switch");
+    let last = case.rfind(" i32 ").expect("a case");
+    let less = format!("{} ]", &case[..last]);
+    let all = verdicts(&odd, &module.replace(case, &less));
+    assert!(
+        all.iter().any(|it| it
+            .findings
+            .iter()
+            .any(|it| it.why.contains("has no case for the table"))),
+        "{all:?}\n{less}"
+    );
+}
+
+/// The proof that nothing gets there is for 64 bits alone.
+#[test]
+fn what_is_never_reached_with_64_bits() {
+    catches(
+        "fn t::f(_0: bool) -> u32 { cond _0 { return 1:u32 } else { unreachable } }",
+        "call void @llvm.trap()",
+        "ret i32 2",
+        "MIR does `unreachable` next",
+    );
+    catches(
+        "fn t::f(_0: u64) -> usize { let _1: usize _1 = intrinsic transmute<u64, usize>(_0) return _1 }",
+        "call void @mir2llvm_abort()",
+        "ret i32 2",
+        "MIR does a `transmute` between two sizes next",
+    );
+}

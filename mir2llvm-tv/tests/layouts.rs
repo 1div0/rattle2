@@ -172,7 +172,8 @@ fn what_is_too_large() {
     }
 }
 
-/// No object has more bytes than an `isize` counts, and that is another number for each width.
+/// No object has more bytes than an `isize` counts, and that is another number for each width. `rattle-ir` has one limit of 2^46 for
+/// both, so here the two readings differ, and what is too large for 32 bits is refused by this one alone.
 #[test]
 fn what_is_too_large_for_32_bits() {
     let text = "type t::Most { term t0 = [u8; 2147483647] variant(t0) }
@@ -189,6 +190,14 @@ fn what_is_too_large_for_32_bits() {
         for (width, size) in [Width::Bits32, Width::Bits64].into_iter().zip(sizes) {
             let own = Layouts::new(width.bytes()).of(&mut types, id);
             assert_eq!(own.ok().map(|it| it.size), size, "{width:?} {name}");
+            let other = types.layout(id, width).expect("it is below 2^46");
+            let words = name == "t::Words" && width == Width::Bits32;
+            let expected = if words {
+                2147483648
+            } else {
+                sizes[1].unwrap_or(0)
+            };
+            assert_eq!(other.size, expected, "{width:?} {name}");
         }
     }
 }
