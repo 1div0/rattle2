@@ -7,7 +7,7 @@ Once `moq-dev/moq` owns `moq_auth` (and its `moq`-owned foundations `kio`, `path
 ## Plan
 
 Decided 2026-12-27 (maintainer, `/quest-plan`):
-- ✅ Split [`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) so `rs/moq-auth` (Rust-only via `snek rs`) graduates immediately once `snek-v0.2.0` and `kodecs#539` land, without waiting on `js/auth` or `mir2wasmgc` (rejected: keeping `rs/moq-auth` coupled to `js/auth` on `mir2wasmgc`).
+- ✅ Split [`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) so `rs/moq-auth` (Rust-only via `snek rs`) graduates immediately once `snek-v0.2.0` and `kodecs#539` land, without waiting on `js/auth` or the former WebAssembly GC backend (rejected: keeping `rs/moq-auth` coupled to `js/auth` on that backend).
 
 Decided 2026-12-25:
 - ✅ Graduate `moq_auth` second (Vertical Slice #2, after `kodecs_h265` proves the Rust + `crates.io` workflow) (rejected: starting with `moq_auth` first; keeping `rust2-wasm` for `js/auth`).

@@ -167,6 +167,35 @@ fn moq_msf() {
 }
 
 #[test]
+fn moq_jitter_usize_slice_width() {
+    // The full replay also reaches float rounding, which wasm32 deliberately refuses.
+    // Build the exported method itself and assert that its lent &[usize] ABI uses the
+    // four-byte wasm32 layout.
+    let folder = source("moq_jitter");
+    let source = Source::read(
+        &folder,
+        vec!["moq_jitter::jitter::impl-Jitter::expect".to_owned()],
+    )
+    .expect("its sources");
+    let out = tempfile::tempdir().expect("a folder");
+    build(&source, Level::Size, out.path());
+    let description: Value = serde_json::from_str(
+        &fs::read_to_string(out.path().join("index.json")).expect("its description"),
+    )
+    .expect("its description JSON");
+    let function = description["functions"]
+        .as_array()
+        .expect("functions")
+        .iter()
+        .find(|it| it["export"] == "moq_jitter::jitter::impl-Jitter::expect")
+        .expect("expect export");
+    let lent = function["parameters"][1]["lent"]
+        .as_u64()
+        .expect("lent slice");
+    assert_eq!(description["memories"][lent as usize]["linear"], 4);
+}
+
+#[test]
 fn moq_mux_core() {
     agrees("moq_mux_core", None);
 }

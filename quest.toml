@@ -668,6 +668,8 @@ paths = [
   "rattle/mir2llvm_wide/snek.toml",
   "rattle/moq_auth/mir/**",
   "rattle/moq_auth/snek.toml",
+  "rattle/moq_jitter/mir/**",
+  "rattle/moq_jitter/snek.toml",
   "rattle/moq_json/mir/**",
   "rattle/moq_json/snek.toml",
   "rattle/moq_msf/mir/**",

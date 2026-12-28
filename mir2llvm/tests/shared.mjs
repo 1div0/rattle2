@@ -127,16 +127,17 @@ function encodeLent(types, memories, of, json) {
 	const stride = memory.linear;
 	const bytes = new Uint8Array(json.length * stride);
 	const view = new DataView(bytes.buffer);
-	json.forEach((value, index) => putElement(view, index * stride, element, value));
+	json.forEach((value, index) => putElement(view, index * stride, element, value, stride));
 	return bytes;
 }
 
-function putElement(view, at, type, value) {
+function putElement(view, at, type, value, stride = type.integer?.[0] / 8) {
 	if (type.integer) {
 		const [bits, signed] = type.integer;
 		if (bits === 8) return signed ? view.setInt8(at, Number(value)) : view.setUint8(at, Number(value));
 		if (bits === 16) return signed ? view.setInt16(at, Number(value), true) : view.setUint16(at, Number(value), true);
 		if (bits === 32) return signed ? view.setInt32(at, Number(value), true) : view.setUint32(at, Number(value), true);
+		if (bits === 64 && stride === 4) return signed ? view.setInt32(at, Number(value), true) : view.setUint32(at, Number(value), true);
 		return signed ? view.setBigInt64(at, BigInt(value), true) : view.setBigUint64(at, BigInt(value), true);
 	}
 	if (type === "single") return view.setFloat32(at, Number(value), true);
@@ -152,15 +153,16 @@ function decodeLent(types, memories, of, bytes, wanted) {
 	if (element.integer?.[0] === 8 && !element.integer[1]) return hexOf(bytes);
 	const stride = memory.linear;
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	return Array.from({ length: bytes.byteLength / stride }, (_, index) => getElement(view, index * stride, element));
+	return Array.from({ length: bytes.byteLength / stride }, (_, index) => getElement(view, index * stride, element, stride));
 }
 
-function getElement(view, at, type) {
+function getElement(view, at, type, stride = type.integer?.[0] / 8) {
 	if (type.integer) {
 		const [bits, signed] = type.integer;
 		if (bits === 8) return signed ? view.getInt8(at) : view.getUint8(at);
 		if (bits === 16) return signed ? view.getInt16(at, true) : view.getUint16(at, true);
 		if (bits === 32) return signed ? view.getInt32(at, true) : view.getUint32(at, true);
+		if (bits === 64 && stride === 4) return String(signed ? view.getInt32(at, true) : view.getUint32(at, true));
 		return String(signed ? view.getBigInt64(at, true) : view.getBigUint64(at, true));
 	}
 	if (type === "single") return view.getFloat32(at, true);
@@ -367,7 +369,7 @@ async function instantiateAndCheckWidths(folder, wasm, json, host) {
 		const target = api.region(128 + stride * 9, stride * 3);
 		surrounding.bytes.fill(0xcc);
 		const view = new DataView(target.bytes.buffer, target.bytes.byteOffset, target.bytes.byteLength);
-		values[name].forEach((value, index) => putElement(view, index * stride, name === "f64" ? "double" : { integer: [stride * 8, false] }, value));
+		values[name].forEach((value, index) => putElement(view, index * stride, name === "f64" ? "double" : { integer: [stride * 8, false] }, value, stride));
 		const before = surrounding.bytes.slice();
 		assert(api.call(name, target) === 3, `${name} element count and value`);
 		assertEqual(surrounding.bytes, before, `${name} immutable canaries`);

@@ -94,7 +94,9 @@ pub struct Parameter {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Memory {
     pub of: usize,
-    /// The bytes from one to the next, if it has any.
+    /// The bytes from one element to the next, if it has any. A slice of
+    /// `usize` or `isize` has four bytes per element on wasm32, even though
+    /// its MIR integer is 64 bits.
     pub linear: Option<u64>,
 }
 
@@ -152,7 +154,8 @@ pub enum Is {
 pub struct Layout {
     pub size: u64,
     pub align: u64,
-    /// It is an `usize` or an `isize`, and so has only 32 bits in memory and in a call.
+    /// It is an `usize` or an `isize`, and so has 32 bits in memory and in a
+    /// call on wasm32. Slices use four bytes per element for these types.
     #[serde(skip_serializing_if = "is_false")]
     pub word: bool,
     /// The offsets of a list's address, capacity and length, or of a slice's address and length.

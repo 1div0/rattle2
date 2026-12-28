@@ -15,6 +15,7 @@ deps = [
 handles = ["ffi_runtime::call::Hold", "ffi_runtime::node::Node"]
 pointers = [
   "moq_wire_c::types::moq_wire_Announce",
+  "moq_wire_c::types::moq_wire_AnnounceRead",
   "moq_wire_c::types::moq_wire_AnnounceRequest",
   "moq_wire_c::types::moq_wire_AuthError",
   "moq_wire_c::types::moq_wire_AuthOk",
@@ -24,6 +25,7 @@ pointers = [
   "moq_wire_c::types::moq_wire_Client",
   "moq_wire_c::types::moq_wire_Datagram",
   "moq_wire_c::types::moq_wire_DatagramBody",
+  "moq_wire_c::types::moq_wire_DatagramRead",
   "moq_wire_c::types::moq_wire_Datagrams",
   "moq_wire_c::types::moq_wire_DatagramsResponse",
   "moq_wire_c::types::moq_wire_Decoded",
@@ -40,6 +42,7 @@ pointers = [
   "moq_wire_c::types::moq_wire_FetchObject",
   "moq_wire_c::types::moq_wire_FetchOk",
   "moq_wire_c::types::moq_wire_FetchType",
+  "moq_wire_c::types::moq_wire_GoawayRead",
   "moq_wire_c::types::moq_wire_Identity",
   "moq_wire_c::types::moq_wire_Interest",
   "moq_wire_c::types::moq_wire_Message",
@@ -58,9 +61,11 @@ pointers = [
   "moq_wire_c::types::moq_wire_Route",
   "moq_wire_c::types::moq_wire_Server",
   "moq_wire_c::types::moq_wire_Setup",
+  "moq_wire_c::types::moq_wire_SetupRead",
   "moq_wire_c::types::moq_wire_String",
   "moq_wire_c::types::moq_wire_Subscribe",
   "moq_wire_c::types::moq_wire_SubscribeNamespace",
+  "moq_wire_c::types::moq_wire_SubscribeRead",
   "moq_wire_c::types::moq_wire_SubscribeResponse",
   "moq_wire_c::types::moq_wire_SubscribeTracks",
   "moq_wire_c::types::moq_wire_SubscribeUpdate",
@@ -72,6 +77,7 @@ pointers = [
   "moq_wire_c::types::moq_wire_TrackStatusOk",
   "moq_wire_c::types::moq_wire_Tracks",
   "moq_wire_c::types::moq_wire_TracksEvent",
+  "moq_wire_c::types::moq_wire_TracksRead",
   "moq_wire_c::types::moq_wire_Value",
   "moq_wire_c::types::moq_wire_Vec_Interest",
   "moq_wire_c::types::moq_wire_Vec_Property",
@@ -82,6 +88,7 @@ pointers = [
   "moq_wire_c::types::moq_wire_Vec_u64",
 ]
 borrows = [
+  "moq_wire_c::types::moq_wire_AnnounceRead_ref",
   "moq_wire_c::types::moq_wire_AnnounceRequest_ref",
   "moq_wire_c::types::moq_wire_Announce_ref",
   "moq_wire_c::types::moq_wire_AuthError_ref",
@@ -92,6 +99,7 @@ borrows = [
   "moq_wire_c::types::moq_wire_Claim_ref",
   "moq_wire_c::types::moq_wire_Client_ref",
   "moq_wire_c::types::moq_wire_DatagramBody_ref",
+  "moq_wire_c::types::moq_wire_DatagramRead_ref",
   "moq_wire_c::types::moq_wire_Datagram_ref",
   "moq_wire_c::types::moq_wire_DatagramsResponse_ref",
   "moq_wire_c::types::moq_wire_Datagrams_ref",
@@ -109,6 +117,7 @@ borrows = [
   "moq_wire_c::types::moq_wire_FetchOk_ref",
   "moq_wire_c::types::moq_wire_FetchType_ref",
   "moq_wire_c::types::moq_wire_Fetch_ref",
+  "moq_wire_c::types::moq_wire_GoawayRead_ref",
   "moq_wire_c::types::moq_wire_Identity_ref",
   "moq_wire_c::types::moq_wire_Interest_ref",
   "moq_wire_c::types::moq_wire_Message_ref",
@@ -126,9 +135,11 @@ borrows = [
   "moq_wire_c::types::moq_wire_RequestError_ref",
   "moq_wire_c::types::moq_wire_Route_ref",
   "moq_wire_c::types::moq_wire_Server_ref",
+  "moq_wire_c::types::moq_wire_SetupRead_ref",
   "moq_wire_c::types::moq_wire_Setup_ref",
   "moq_wire_c::types::moq_wire_String_ref",
   "moq_wire_c::types::moq_wire_SubscribeNamespace_ref",
+  "moq_wire_c::types::moq_wire_SubscribeRead_ref",
   "moq_wire_c::types::moq_wire_SubscribeResponse_ref",
   "moq_wire_c::types::moq_wire_SubscribeTracks_ref",
   "moq_wire_c::types::moq_wire_SubscribeUpdate_ref",
@@ -140,6 +151,7 @@ borrows = [
   "moq_wire_c::types::moq_wire_TrackStatus_ref",
   "moq_wire_c::types::moq_wire_Track_ref",
   "moq_wire_c::types::moq_wire_TracksEvent_ref",
+  "moq_wire_c::types::moq_wire_TracksRead_ref",
   "moq_wire_c::types::moq_wire_Tracks_ref",
   "moq_wire_c::types::moq_wire_Value_ref",
   "moq_wire_c::types::moq_wire_Vec_Interest_ref",
@@ -182,7 +194,14 @@ borrows = [
 "moq_wire_c::functions::moq_wire_ranges" = "moq_wire_ranges"
 "moq_wire_c::functions::moq_wire_ranges_cases" = "moq_wire_ranges_cases"
 "moq_wire_c::functions::moq_wire_read" = "moq_wire_read"
+"moq_wire_c::functions::moq_wire_read_announce" = "moq_wire_read_announce"
+"moq_wire_c::functions::moq_wire_read_datagram" = "moq_wire_read_datagram"
 "moq_wire_c::functions::moq_wire_read_draft" = "moq_wire_read_draft"
+"moq_wire_c::functions::moq_wire_read_goaway" = "moq_wire_read_goaway"
+"moq_wire_c::functions::moq_wire_read_group" = "moq_wire_read_group"
+"moq_wire_c::functions::moq_wire_read_setup" = "moq_wire_read_setup"
+"moq_wire_c::functions::moq_wire_read_subscribe" = "moq_wire_read_subscribe"
+"moq_wire_c::functions::moq_wire_read_tracks" = "moq_wire_read_tracks"
 "moq_wire_c::functions::moq_wire_relative_path" = "moq_wire_relative_path"
 "moq_wire_c::functions::moq_wire_requests" = "moq_wire_requests"
 "moq_wire_c::functions::moq_wire_requests_cases" = "moq_wire_requests_cases"
@@ -193,7 +212,14 @@ borrows = [
 "moq_wire_c::functions::moq_wire_times" = "moq_wire_times"
 "moq_wire_c::functions::moq_wire_times_cases" = "moq_wire_times_cases"
 "moq_wire_c::functions::moq_wire_write" = "moq_wire_write"
+"moq_wire_c::functions::moq_wire_write_announce" = "moq_wire_write_announce"
+"moq_wire_c::functions::moq_wire_write_datagram" = "moq_wire_write_datagram"
 "moq_wire_c::functions::moq_wire_write_draft" = "moq_wire_write_draft"
+"moq_wire_c::functions::moq_wire_write_goaway" = "moq_wire_write_goaway"
+"moq_wire_c::functions::moq_wire_write_group" = "moq_wire_write_group"
+"moq_wire_c::functions::moq_wire_write_setup" = "moq_wire_write_setup"
+"moq_wire_c::functions::moq_wire_write_subscribe" = "moq_wire_write_subscribe"
+"moq_wire_c::functions::moq_wire_write_tracks" = "moq_wire_write_tracks"
 "moq_wire_c::library::moq_wire_contract" = "moq_wire_contract"
 "moq_wire_c::library::moq_wire_hold" = "moq_wire_hold"
 "moq_wire_c::library::moq_wire_release" = "moq_wire_release"
@@ -268,6 +294,15 @@ borrows = [
 "moq_wire_c::of_announce_ok::moq_wire_AnnounceOk_debug" = "moq_wire_AnnounceOk_debug"
 "moq_wire_c::of_announce_ok::moq_wire_AnnounceOk_eq" = "moq_wire_AnnounceOk_eq"
 "moq_wire_c::of_announce_ok::moq_wire_AnnounceOk_hash" = "moq_wire_AnnounceOk_hash"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_clone" = "moq_wire_AnnounceRead_clone"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_debug" = "moq_wire_AnnounceRead_debug"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_eq" = "moq_wire_AnnounceRead_eq"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_free" = "moq_wire_AnnounceRead_free"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_from_fields" = "moq_wire_AnnounceRead_from_fields"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_get_consumed" = "moq_wire_AnnounceRead_get_consumed"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_get_message" = "moq_wire_AnnounceRead_get_message"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_hash" = "moq_wire_AnnounceRead_hash"
+"moq_wire_c::of_announce_read::moq_wire_AnnounceRead_into_fields" = "moq_wire_AnnounceRead_into_fields"
 "moq_wire_c::of_announce_request::moq_wire_AnnounceRequest_clone" = "moq_wire_AnnounceRequest_clone"
 "moq_wire_c::of_announce_request::moq_wire_AnnounceRequest_debug" = "moq_wire_AnnounceRequest_debug"
 "moq_wire_c::of_announce_request::moq_wire_AnnounceRequest_eq" = "moq_wire_AnnounceRequest_eq"
@@ -371,6 +406,15 @@ borrows = [
 "moq_wire_c::of_datagram_body::moq_wire_DatagramBody_new_payload" = "moq_wire_DatagramBody_new_payload"
 "moq_wire_c::of_datagram_body::moq_wire_DatagramBody_new_status" = "moq_wire_DatagramBody_new_status"
 "moq_wire_c::of_datagram_body::moq_wire_DatagramBody_which" = "moq_wire_DatagramBody_which"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_clone" = "moq_wire_DatagramRead_clone"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_debug" = "moq_wire_DatagramRead_debug"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_eq" = "moq_wire_DatagramRead_eq"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_free" = "moq_wire_DatagramRead_free"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_from_fields" = "moq_wire_DatagramRead_from_fields"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_get_consumed" = "moq_wire_DatagramRead_get_consumed"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_get_message" = "moq_wire_DatagramRead_get_message"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_hash" = "moq_wire_DatagramRead_hash"
+"moq_wire_c::of_datagram_read::moq_wire_DatagramRead_into_fields" = "moq_wire_DatagramRead_into_fields"
 "moq_wire_c::of_datagrams::moq_wire_Datagrams_clone" = "moq_wire_Datagrams_clone"
 "moq_wire_c::of_datagrams::moq_wire_Datagrams_debug" = "moq_wire_Datagrams_debug"
 "moq_wire_c::of_datagrams::moq_wire_Datagrams_eq" = "moq_wire_Datagrams_eq"
@@ -684,6 +728,15 @@ borrows = [
 "moq_wire_c::of_filter::moq_wire_Filter_debug" = "moq_wire_Filter_debug"
 "moq_wire_c::of_filter::moq_wire_Filter_eq" = "moq_wire_Filter_eq"
 "moq_wire_c::of_filter::moq_wire_Filter_hash" = "moq_wire_Filter_hash"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_clone" = "moq_wire_GoawayRead_clone"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_debug" = "moq_wire_GoawayRead_debug"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_eq" = "moq_wire_GoawayRead_eq"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_free" = "moq_wire_GoawayRead_free"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_from_fields" = "moq_wire_GoawayRead_from_fields"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_get_consumed" = "moq_wire_GoawayRead_get_consumed"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_get_message" = "moq_wire_GoawayRead_get_message"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_hash" = "moq_wire_GoawayRead_hash"
+"moq_wire_c::of_goaway_read::moq_wire_GoawayRead_into_fields" = "moq_wire_GoawayRead_into_fields"
 "moq_wire_c::of_group::moq_wire_Group_debug" = "moq_wire_Group_debug"
 "moq_wire_c::of_group::moq_wire_Group_eq" = "moq_wire_Group_eq"
 "moq_wire_c::of_group::moq_wire_Group_hash" = "moq_wire_Group_hash"
@@ -696,6 +749,9 @@ borrows = [
 "moq_wire_c::of_group_order::moq_wire_GroupOrder_debug" = "moq_wire_GroupOrder_debug"
 "moq_wire_c::of_group_order::moq_wire_GroupOrder_eq" = "moq_wire_GroupOrder_eq"
 "moq_wire_c::of_group_order::moq_wire_GroupOrder_hash" = "moq_wire_GroupOrder_hash"
+"moq_wire_c::of_group_read::moq_wire_GroupRead_debug" = "moq_wire_GroupRead_debug"
+"moq_wire_c::of_group_read::moq_wire_GroupRead_eq" = "moq_wire_GroupRead_eq"
+"moq_wire_c::of_group_read::moq_wire_GroupRead_hash" = "moq_wire_GroupRead_hash"
 "moq_wire_c::of_groups::moq_wire_Groups_debug" = "moq_wire_Groups_debug"
 "moq_wire_c::of_groups::moq_wire_Groups_eq" = "moq_wire_Groups_eq"
 "moq_wire_c::of_groups::moq_wire_Groups_hash" = "moq_wire_Groups_hash"
@@ -1034,6 +1090,15 @@ borrows = [
 "moq_wire_c::of_setup::moq_wire_Setup_get_track_resync" = "moq_wire_Setup_get_track_resync"
 "moq_wire_c::of_setup::moq_wire_Setup_hash" = "moq_wire_Setup_hash"
 "moq_wire_c::of_setup::moq_wire_Setup_into_fields" = "moq_wire_Setup_into_fields"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_clone" = "moq_wire_SetupRead_clone"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_debug" = "moq_wire_SetupRead_debug"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_eq" = "moq_wire_SetupRead_eq"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_free" = "moq_wire_SetupRead_free"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_from_fields" = "moq_wire_SetupRead_from_fields"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_get_consumed" = "moq_wire_SetupRead_get_consumed"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_get_message" = "moq_wire_SetupRead_get_message"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_hash" = "moq_wire_SetupRead_hash"
+"moq_wire_c::of_setup_read::moq_wire_SetupRead_into_fields" = "moq_wire_SetupRead_into_fields"
 "moq_wire_c::of_string::moq_wire_String_as_ref" = "moq_wire_String_as_ref"
 "moq_wire_c::of_string::moq_wire_String_clone" = "moq_wire_String_clone"
 "moq_wire_c::of_string::moq_wire_String_eq" = "moq_wire_String_eq"
@@ -1079,6 +1144,15 @@ borrows = [
 "moq_wire_c::of_subscribe_old::moq_wire_SubscribeOld_debug" = "moq_wire_SubscribeOld_debug"
 "moq_wire_c::of_subscribe_old::moq_wire_SubscribeOld_eq" = "moq_wire_SubscribeOld_eq"
 "moq_wire_c::of_subscribe_old::moq_wire_SubscribeOld_hash" = "moq_wire_SubscribeOld_hash"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_clone" = "moq_wire_SubscribeRead_clone"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_debug" = "moq_wire_SubscribeRead_debug"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_eq" = "moq_wire_SubscribeRead_eq"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_free" = "moq_wire_SubscribeRead_free"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_from_fields" = "moq_wire_SubscribeRead_from_fields"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_get_consumed" = "moq_wire_SubscribeRead_get_consumed"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_get_message" = "moq_wire_SubscribeRead_get_message"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_hash" = "moq_wire_SubscribeRead_hash"
+"moq_wire_c::of_subscribe_read::moq_wire_SubscribeRead_into_fields" = "moq_wire_SubscribeRead_into_fields"
 "moq_wire_c::of_subscribe_response::moq_wire_SubscribeResponse_clone" = "moq_wire_SubscribeResponse_clone"
 "moq_wire_c::of_subscribe_response::moq_wire_SubscribeResponse_debug" = "moq_wire_SubscribeResponse_debug"
 "moq_wire_c::of_subscribe_response::moq_wire_SubscribeResponse_eq" = "moq_wire_SubscribeResponse_eq"
@@ -1222,6 +1296,15 @@ borrows = [
 "moq_wire_c::of_tracks_event::moq_wire_TracksEvent_new_removed" = "moq_wire_TracksEvent_new_removed"
 "moq_wire_c::of_tracks_event::moq_wire_TracksEvent_new_synced" = "moq_wire_TracksEvent_new_synced"
 "moq_wire_c::of_tracks_event::moq_wire_TracksEvent_which" = "moq_wire_TracksEvent_which"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_clone" = "moq_wire_TracksRead_clone"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_debug" = "moq_wire_TracksRead_debug"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_eq" = "moq_wire_TracksRead_eq"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_free" = "moq_wire_TracksRead_free"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_from_fields" = "moq_wire_TracksRead_from_fields"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_get_consumed" = "moq_wire_TracksRead_get_consumed"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_get_message" = "moq_wire_TracksRead_get_message"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_hash" = "moq_wire_TracksRead_hash"
+"moq_wire_c::of_tracks_read::moq_wire_TracksRead_into_fields" = "moq_wire_TracksRead_into_fields"
 "moq_wire_c::of_value::moq_wire_Value_clone" = "moq_wire_Value_clone"
 "moq_wire_c::of_value::moq_wire_Value_debug" = "moq_wire_Value_debug"
 "moq_wire_c::of_value::moq_wire_Value_eq" = "moq_wire_Value_eq"

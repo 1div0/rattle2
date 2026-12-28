@@ -388,7 +388,7 @@ An arena isn't faster for small requests: [neither below](#beside-mir2rs) gains 
 Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
 
 - **Each `.strict` operator, division, shift and cast is tested, and traps** in place of an overflow. The text has no `nsw`, `nuw`, `nneg`, `inbounds`, `!range` or `llvm.assume`, and `Options` refuses facts. Traps of the checks that the 64-bit proof covers never happen.
-- **Sizes and offsets are [`rattle-lower`'s](../rattle-lower) for 32 bits**, for types, statics, and constants that `size_of` gives.
+- **Sizes and offsets are [`rattle-lower`'s](../rattle-lower) for 32 bits**, for types, statics, and constants that `size_of` gives. A lent `usize` or `isize` slice therefore has a four-byte stride, and JavaScript must fill it with `Uint32Array` or `Int32Array`-width values.
 
 #### What it refuses at 32 bits
 
@@ -400,7 +400,7 @@ By the name of the construct, and of the function that has it:
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so a package reads the `.rt` files of its crates, by the hashes that the proof has of them, and refuses any `BITS` that isn't of a type with a fixed size. In the library only `{:p}` reads it, which is refused where a program can reach it.
 - Threads, `Wait`, `Wake`, `spin_loop`, `asm fn`, pages of memory and other calls of a system. A `Mutex` wakes others when it unlocks, so one is refused too.
 - A float's remainder, `mul_add`, and casts from floats to 128 bits, for which the runtime has no code.
-- What JavaScript could break: an export with a `requires`, a returned reference, a `&mut` to a number, and a callback. Also a slice of `usize` or `isize`, as `moq_jitter`'s `expect` takes: a region for a WasmGC package has 8 bytes for each, which would be two here.
+- What JavaScript could break: an export with a `requires`, a returned reference, a `&mut` to a number, and a callback. A slice of `usize` or `isize` is accepted with four bytes per element in wasm32 linear memory, as `moq_jitter`'s `expect` takes. These are 32-bit words even though their MIR integer type is 64 bits.
 
 #### What no error shows on wasm32
 
@@ -410,7 +410,7 @@ By the name of the construct, and of the function that has it:
 
 ### Beside `mir2rs`
 
-`just gc-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
+`just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
 
 **Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. the former WebAssembly GC backend has one kind, which `wasm-opt -O3` made:
 
@@ -424,7 +424,7 @@ By the name of the construct, and of the function that has it:
 | `moq_track` | 73 | 165,355 / 176,014 | 98,072 / 110,776 | 145,309 / 158,013 | 37% |
 | `qmux` | 52 | 149,936 / 160,473 | 82,735 / 95,325 | 115,469 / 128,059 | 41% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,204 bytes of Wasm and 58,205 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The maintainer decision for this cutover is to keep the generic exports for compatibility and defer per-message wrappers to a follow-up.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,204 bytes of Wasm and 58,205 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. The generic exports remain for compatibility.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the 415 bytes of JavaScript that lend a slice. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
