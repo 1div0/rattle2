@@ -115,13 +115,6 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
         assert not cache.exists()
     objects[path] = data
 
-    if sys.platform != "linux":
-        # There is no pinned Rattle for this host.
-        config.write_text(base + f'[rattle]\ncommit = "{"0" * 40}"\nhosts = {{}}\n')
-        run("toolchain", error="no pinned Rattle")
-        server.shutdown()
-        sys.exit()
-
     # A tiny toolchain whose archive digest covers the compressed bytes.
     # Its four-byte compiler cannot build a runner. The standalone test uses the real one.
     environment["SNEK_RUNNER"] = "rust"
@@ -132,6 +125,9 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
         archive.addfile(info, io.BytesIO(b"tool"))
     bundle = packed(tar.getvalue())
     commit = "0" * 40
+    config.write_text(base + f'[rattle]\ncommit = "{commit}"\nhosts = {{}}\n')
+    run("toolchain", error="which has none")
+    # A host that can't prove, such as macOS, takes the bundle of x86-64 Linux.
     config.write_text(base + f'[rattle]\ncommit = "{commit}"\n' + "".join(
         f'[rattle.hosts.{host}]\ncompiler = "{sha(b"tool")}"\nstdlib = "{sha(bundle)}"\n'
         for host in ["aarch64-linux", "x86_64-linux"]))

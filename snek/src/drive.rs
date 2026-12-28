@@ -26,6 +26,9 @@ use std::thread;
 use std::time::Instant;
 use tempfile::NamedTempFile;
 
+#[cfg(all(test, feature = "llvm"))]
+mod test;
+
 /// How many of the heaviest steps may run at once, as in `rattle/steps.py`. The largest theorems take 8 GB.
 pub const JOBS: usize = 5;
 
@@ -220,6 +223,18 @@ pub fn pack(path: &Path, kept: &mut File) -> Result<()> {
     })
 }
 
+/// The input whose path ends with this, if there is one. Two could hide that a build compiles other MIR than was proven.
+#[cfg(feature = "llvm")]
+fn only<'a>(inputs: &'a Outputs, extension: &str) -> Result<Option<&'a Digest>> {
+    let mut found = inputs.iter().filter(|it| it.0.ends_with(extension));
+    let first = found.next().map(|it| it.1);
+    ensure!(
+        found.next().is_none(),
+        "a hosted build has more than one input that ends with {extension}"
+    );
+    Ok(first)
+}
+
 fn try_execute(
     step: &Step,
     resolved: &Resolved,
@@ -261,10 +276,8 @@ fn try_execute(
             };
             let read =
                 |digest: &Digest| Ok::<_, anyhow::Error>(fs::read(context.store.file(*digest)?)?);
-            let compared = |extension: &str| {
-                let found = resolved.inputs.iter().find(|it| it.0.ends_with(extension));
-                found.map(|it| read(it.1)).transpose()
-            };
+            let compared =
+                |extension: &str| only(&resolved.inputs, extension)?.map(read).transpose();
             hosted_llvm::check_proven(
                 entry,
                 compared(HOSTED_JOINED)?.as_deref(),

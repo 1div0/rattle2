@@ -105,3 +105,106 @@ fn a_hosted_proof_without_a_verdict_records_the_program_and_retires_its_outputs(
     assert_eq!(fs::read_dir(out.path())?.count(), 1);
     Ok(())
 }
+
+/// The image that a verdict is about can't be made there, and whoever names the crate has to hear that as well.
+#[cfg(feature = "llvm")]
+#[test]
+fn a_hosted_proof_of_named_foreign_code_says_what_it_leaves_unchecked() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let (root, caches) = (folder.path().join("repo"), folder.path().join("caches"));
+    for (path, text) in [
+        (
+            "snek.toml",
+            r#"
+targets = ["host"]
+repository = "o/r"
+upstream = {}
+[rattle]
+commit = "0000000000000000000000000000000000000000"
+hosts = {}
+"#,
+        ),
+        ("rattle/plain/snek.toml", ""),
+        ("rattle/plain/src/main.rt", "fn main() {}"),
+        (
+            "rattle/calls/snek.toml",
+            r#"
+[foreign]
+image = "image.sh"
+sources = ["native.c"]
+axioms = "calls.axioms"
+stack = 4096
+"#,
+        ),
+        ("rattle/calls/src/main.rt", "fn main() {}"),
+        ("rattle/calls/calls.axioms", ""),
+        ("image.sh", ""),
+        ("native.c", ""),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().context("it is in a folder")?)?;
+        fs::write(path, text)?;
+    }
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&root)
+        .status()?;
+    assert!(made.success());
+    let repo = Repo::at(root)?;
+    let pins = repo::Pins {
+        commit: "0".repeat(40),
+        compiler: snek::Digest::of(b"compiler"),
+        stdlib_hash: "0".repeat(64),
+        mir_url: None,
+        stdlib: caches.join("stdlib"),
+        checkout: caches.join("src"),
+        shell: String::new(),
+    };
+    fs::create_dir_all(&pins.stdlib)?;
+    fs::create_dir_all(&pins.checkout)?;
+    let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+    let sandbox = Sandbox::new(&caches, &pins, &store)?;
+    let host = Host {
+        manifest: repo.manifest()?,
+        externals: Externals::default(),
+        mirs: Mirs::new(&caches.join("snek"), mir::Kind::Mir),
+        lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
+        logic: Logic::default(),
+        tools: Tools::default(),
+        out: repo.root.join(".tmp/proofs"),
+        seen: repo.seen(),
+        repo,
+        store,
+        runner: None,
+        toolchain: Toolchain {
+            compiler: pins.compiler,
+            stdlib: pins.stdlib_hash.clone(),
+            checkout: pins.commit.clone(),
+            sandbox: sandbox.digest(),
+        },
+        sandbox,
+        hosted: Some(hosted_llvm::Builder::of_arm64(caches.join("hosted"))),
+    };
+    let mode = Mode::Prove { executable: None };
+    let noted = |chains: &[Chain]| -> Result<Vec<String>> {
+        // No step can run, as what a run says of its crates doesn't need one.
+        let (outcome, _) = host.run(chains, &mode, Policy::OnlyLook, Answers::Skip)?;
+        let notes = outcome.notes.into_iter();
+        Ok(notes
+            .filter(|it| it.text.starts_with("its axioms aren't checked here"))
+            .map(|it| it.step)
+            .collect())
+    };
+    let named = |name: &str| {
+        host.crates()
+            .chains(&[name.to_owned()], Folders::Each)
+            .and_then(|it| noted(&it))
+    };
+    assert_eq!(named("calls")?, ["calls"]);
+    assert!(named("plain")?.is_empty());
+    // A run of all says it once.
+    let (all, left_out) = host.without_images(host.all()?)?;
+    assert!(left_out.is_empty());
+    assert_eq!(noted(&all)?, ["calls"]);
+    Ok(())
+}

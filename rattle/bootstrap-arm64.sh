@@ -16,10 +16,15 @@ bootstrap=$(realpath "$1")
 output=$(realpath -m "$2")
 : "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 
-# The first commit of our fork that can build AnTT for another host. It has the same AnTT and compiler as the pinned one, and
-# changes only files in rattle/bootstrap.
-commit=5991bed5f8ea7dbf5cb5dea052c291dd6ac75ae9
 cd "$(dirname "$0")/.."
+pins=$(rattle/snek.sh pins)
+eval "$pins"
+commit=$RATTLE_COMMIT
+if [ "$commit" = 3237c1496bb7566637d2bacf51c67d8c984d4e56 ]; then
+	# That one can't build AnTT for another host. This is the first commit of our fork that can. It has the same AnTT and compiler,
+	# and changes only files in rattle/bootstrap.
+	commit=5991bed5f8ea7dbf5cb5dea052c291dd6ac75ae9
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/rattle-arm64.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/source"

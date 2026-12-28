@@ -429,6 +429,10 @@ fn each_host_gets_its_own_pins() {
         error.contains("no pinned Rattle for aarch64-linux") && error.contains("has x86_64-linux"),
         "{error}"
     );
+    let mut without = root.clone();
+    without.rattle.hosts.clear();
+    let error = pins(&without, "x86_64", "linux").unwrap_err().to_string();
+    assert!(error.ends_with("which has none"), "{error}");
     // What only reads the libraries takes those.
     for (arch, os) in [("aarch64", "macos"), ("x86_64", "windows")] {
         assert_eq!(pins(&root, arch, os).unwrap(), intel);

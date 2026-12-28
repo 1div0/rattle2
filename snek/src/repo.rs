@@ -192,10 +192,14 @@ impl Repo {
         let own = rattle.hosts.get(&host);
         let own = own.with_context(|| {
             let known: Vec<_> = rattle.hosts.keys().map(|it| it.as_str()).collect();
-            format!(
-                "there is no pinned Rattle for {} in `[rattle.hosts]` of snek.toml, which has {}",
-                host.as_str(),
+            let known = if known.is_empty() {
+                "none".to_owned()
+            } else {
                 known.join(" and ")
+            };
+            format!(
+                "there is no pinned Rattle for {} in `[rattle.hosts]` of snek.toml, which has {known}",
+                host.as_str()
             )
         })?;
         let cache = caches.join("rattle2").join(&rattle.commit);

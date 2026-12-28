@@ -15,7 +15,8 @@ skipped = ["corpus", "stdlib32"]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 
 # For each host, the compiler of that commit, and the bundle of it with its logic and standard library, checked and proven there.
-# `just stdlib` built both bundles. Each `sources.sha256` attests all of these, so every host writes the same one.
+# `just stdlib` builds the x86-64 bundle, and `just packages` and then `just stdlib-arm64` the ARM64 one. Each `sources.sha256`
+# attests all of these, so every host writes the same one.
 #
 # `just bootstrap` built this compiler, and others got the same file: https://github.com/anthropics/rattle/issues/13
 [rattle.hosts.x86_64-linux]

@@ -257,6 +257,15 @@ impl Builder {
         })
     }
 
+    /// One for ARM64 Linux on any host, for tests that compile nothing.
+    #[cfg(test)]
+    pub(crate) fn of_arm64(cache: PathBuf) -> Self {
+        Self {
+            target: Target::LinuxArm64,
+            cache,
+        }
+    }
+
     /// Compiles a hosted package and returns its executable. A matching cache entry uses no LLVM.
     pub(crate) fn build(
         &self,

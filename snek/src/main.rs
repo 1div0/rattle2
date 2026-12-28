@@ -623,8 +623,7 @@ impl Host {
         Ok(standing.named(&list)?)
     }
 
-    /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict. A note also names
-    /// each that says which, where this host can't make the image that its verdict is about.
+    /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict.
     fn without_images(&self, chains: Vec<Chain>) -> Result<(Vec<Chain>, Vec<Note>)> {
         let (mut known, mut kept, mut notes) = (BTreeMap::new(), Vec::new(), Vec::new());
         for chain in chains {
@@ -644,14 +643,6 @@ impl Host {
                         step: last.name().to_owned(),
                         text: why.to_owned(),
                     });
-                }
-                Some(last) if self.uses_hosted() && self.declared(&chain).is_some() => {
-                    let why = "its axioms aren't checked here: that takes its executable, on x86-64 Linux\n";
-                    notes.push(Note {
-                        step: last.name().to_owned(),
-                        text: why.to_owned(),
-                    });
-                    kept.push(chain);
                 }
                 _ => kept.push(chain),
             }
@@ -861,7 +852,7 @@ impl Host {
             .then(|| self.repo.sources())
             .transpose()?;
         let mut befores = Vec::new();
-        let mut asks = Asks::default();
+        let (mut asks, mut notes) = (Asks::default(), Vec::new());
         for chain in chains {
             // Before the crates are read, so that an edit after this shows below.
             let printing = match (&chain.program, &mut sources) {
@@ -919,6 +910,14 @@ impl Host {
                 }
                 _ => mode.clone(),
             };
+            if let (Mode::HostedLinked { .. }, Some(last)) = (&own, crates.last()) {
+                let why =
+                    "its axioms aren't checked here: that takes its executable, on x86-64 Linux\n";
+                notes.push(Note {
+                    step: last.name().to_owned(),
+                    text: why.to_owned(),
+                });
+            }
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
@@ -948,7 +947,7 @@ impl Host {
             reused: 0,
             crates: Vec::new(),
             failures: Vec::new(),
-            notes: Vec::new(),
+            notes,
             wrote: Vec::new(),
             deleted: Vec::new(),
             differs: Vec::new(),
