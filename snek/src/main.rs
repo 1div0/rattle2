@@ -306,8 +306,12 @@ enum Task {
     },
     /// Get the pinned Rattle and its proven standard library, and bootstrap the native runner on x86-64 Linux
     ///
-    /// That is 450 MB over public HTTPS. Only x86-64 Linux runs them.
-    Toolchain,
+    /// That is 450 MB over public HTTPS. x86-64 and ARM64 Linux prove with them.
+    Toolchain {
+        /// Get nothing, and exit with 0 if this `snek` proves on this host, or with 1 if not. This needs no repository
+        #[arg(long)]
+        can_prove: bool,
+    },
     /// Print the pins of Rattle for a shell to evaluate, or the commit of one, such as moq.wire
     Pins { name: Option<String> },
     /// Test the Rust of our crates, and those that use it, on this host, on others that it can be, and with sanitizers
@@ -468,8 +472,8 @@ impl Host {
     /// The same for steps with this policy. With `OnlyLook`, none can run.
     fn with(repo: Repo, policy: Policy) -> Result<Self> {
         ensure!(
-            can_host(),
-            "this host cannot run Rattle or hosted mir2llvm programs"
+            can_prove(),
+            "this `snek` can't run the pinned Rattle on this host. x86-64 and ARM64 Linux can, the latter with the `llvm` feature"
         );
         let manifest = repo.manifest()?;
         let caches = caches()?;
@@ -586,8 +590,7 @@ impl Host {
             return Ok((Mode::Prove { executable }, Vec::new()));
         };
         let (foreign, missing) = self.repo.foreign(folder, it, &self.store, reader)?;
-        if self.uses_hosted() && folder == "snek_runner" {
-            drop(foreign);
+        if self.uses_hosted() {
             return Ok((Mode::HostedLinked { executable }, missing));
         }
         Ok((Mode::Linked(foreign), missing))
@@ -638,19 +641,14 @@ impl Host {
             match crates.last() {
                 Some(last)
                     if is_program
-                        && (self.uses_hosted()
-                            && self.declared(&chain).is_some()
-                            && last.name() != "snek_runner"
-                            || !self.uses_hosted() && self.declared(&chain).is_none())
-                        && (self.uses_hosted() || self.need_image(&crates)?) =>
+                        && self.declared(&chain).is_none()
+                        && self.need_image(&crates)? =>
                 {
+                    let why =
+                        "not proved: it calls foreign code, and its snek.toml has no [foreign]\n";
                     notes.push(Note {
                         step: last.name().to_owned(),
-                    text: if self.uses_hosted() {
-                        "not tested: hosted mir2llvm refuses this foreign image on this host\n".to_owned()
-                    } else {
-                        "not proved: it calls foreign code, and its snek.toml has no [foreign]\n".to_owned()
-                    },
+                        text: why.to_owned(),
                     });
                 }
                 _ => kept.push(chain),
@@ -721,15 +719,6 @@ impl Host {
                     },
                     _ => continue,
                 };
-                if self.uses_hosted()
-                    && (matches!(mode, Mode::Foreign | Mode::Joined { .. })
-                        || matches!(mode, Mode::Linked(_) | Mode::HostedLinked { .. })
-                            && last.name() != "snek_runner")
-                {
-                    // Hosted mir2llvm has no general foreign-image ABI. The runner is the one
-                    // supported exception because its process imports have a hosted C runtime.
-                    continue;
-                }
                 let tests;
                 let inputs = if mode == Mode::Tests
                     && let Some(folder) = chain.folders.last().and_then(|it| self.crates().ours(it))
@@ -870,7 +859,7 @@ impl Host {
             .then(|| self.repo.sources())
             .transpose()?;
         let mut befores = Vec::new();
-        let mut asks = Asks::default();
+        let (mut asks, mut notes) = (Asks::default(), Vec::new());
         for chain in chains {
             // Before the crates are read, so that an edit after this shows below.
             let printing = match (&chain.program, &mut sources) {
@@ -928,6 +917,14 @@ impl Host {
                 }
                 _ => mode.clone(),
             };
+            if let (Mode::HostedLinked { .. }, Some(last)) = (&own, crates.last()) {
+                let why =
+                    "its axioms aren't checked here: that takes its executable, on x86-64 Linux\n";
+                notes.push(Note {
+                    step: last.name().to_owned(),
+                    text: why.to_owned(),
+                });
+            }
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
@@ -957,7 +954,7 @@ impl Host {
             reused: 0,
             crates: Vec::new(),
             failures: Vec::new(),
-            notes: Vec::new(),
+            notes,
             wrote: Vec::new(),
             deleted: Vec::new(),
             differs: Vec::new(),
@@ -1361,24 +1358,24 @@ fn parallel<T: Sync, R: Send>(all: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R
     done.into_iter().map(|it| it.1).collect()
 }
 
-/// Whether Rattle runs on this host.
-const fn can_prove() -> bool {
+/// Whether Rattle's own backend makes the executables of this host, and not `mir2llvm`.
+const fn is_native() -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
 }
 
-/// Whether this host can run the sandbox and one of the supported executable backends.
-const fn can_host() -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+/// Whether Rattle proves on this host, for which there is a pinned compiler.
+const fn can_prove() -> bool {
+    is_native()
         || cfg!(all(
             feature = "llvm",
-            any(target_os = "linux", target_os = "macos"),
+            target_os = "linux",
             target_arch = "aarch64"
         ))
 }
 
 /// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
 pub(crate) fn ensure_host_compiler_arch(path: &std::path::Path) -> Result<()> {
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if is_native() {
         return Ok(());
     }
     repo::ensure_host_arch("pinned Rattle compiler", path)
@@ -1475,7 +1472,7 @@ fn fetch(words: &[String]) -> Result<()> {
     };
     ensure!(
         stale.is_empty(),
-        "the MIR that Git has of {stale} is of other sources than these. On x86-64 Linux, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
+        "the MIR that Git has of {stale} is of other sources than these. On x86-64 or ARM64 Linux, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
     );
     let releases = Releases::of(manifest.root());
     for kind in mir::Kind::ALL {
@@ -1691,7 +1688,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             cmd::inspect::wide(catalog, programs)
         }
         Task::List { program } => cmd::host::list(program),
-        Task::Toolchain => cmd::host::toolchain(),
+        Task::Toolchain { can_prove: true } => Ok(ExitCode::from(u8::from(!can_prove()))),
+        Task::Toolchain { can_prove: false } => cmd::host::toolchain(),
         Task::Pins { name } => cmd::host::pins(name),
         #[cfg(all(unix, feature = "rs"))]
         Task::Test(words) => {

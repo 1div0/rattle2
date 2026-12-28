@@ -63,6 +63,8 @@ pub(super) fn find(
             fs::copy(path, to)?;
             Ok(Some((hash(to)?, Vec::new())))
         }
+        // Elsewhere the Rust decides, unless one that `mir2llvm` built is named, and `snek toolchain` installs none.
+        None if !crate::is_native() => Ok(None),
         None => {
             let dir = store.runner(key(pins, sandbox))?;
             loaded(&dir, Some(to)).map(Some).with_context(|| format!(
@@ -128,7 +130,8 @@ fn states(pins: &Pins) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn install(pins: &Pins) -> Result<()> {
-    if !crate::can_prove() || std::env::var_os("SNEK_RUNNER").is_some_and(|it| !it.is_empty()) {
+    // Elsewhere the Rust decides.
+    if !crate::is_native() || std::env::var_os("SNEK_RUNNER").is_some_and(|it| !it.is_empty()) {
         return Ok(());
     }
     let store = Store::open(&cache()?, SystemTime::now())?;

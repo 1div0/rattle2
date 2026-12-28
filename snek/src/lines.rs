@@ -1,6 +1,6 @@
 //! `snek lines`: where each statement of a program is written, which its MIR doesn't say.
 //!
-//! A compiler that marks its MIR (`rattle/lines`) says so, and that is Rattle's own, which runs only on x86-64 Linux. So the
+//! A compiler that marks its MIR (`rattle/lines`) says so, and that is Rattle's own, which runs only where `snek` proves. So the
 //! releases have the lines of the programs whose libraries other hosts make with debug information, and Git their hashes. No proof
 //! covers them.
 

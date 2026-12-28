@@ -4,16 +4,6 @@ use snek::explain::Was;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
-#[test]
-fn toml_basic_strings_escape_values_toml_cannot_print_literally() {
-    let text = format!("skipped = [{}]", toml_basic_string("cafe\u{301}\n"));
-    let table: toml::Table = toml::from_str(&text).unwrap();
-    assert_eq!(
-        table["skipped"].as_array().unwrap()[0].as_str(),
-        Some("cafe\u{301}\n")
-    );
-}
-
 fn checkout() -> (TempDir, Repo, Store) {
     let folder = TempDir::new().unwrap();
     let root = fs::canonicalize(folder.path()).unwrap();
@@ -182,8 +172,12 @@ repository = "o/r"
 upstream = {}
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+[rattle.hosts.x86_64-linux]
 compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-stdlib = { release = "stdlib", sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa" }
+stdlib = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
+[rattle.hosts.aarch64-linux]
+compiler = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+stdlib = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 "#;
 
 /// A program and what it uses, in a repository of Git's.
@@ -260,6 +254,10 @@ fn the_sources_are_all_that_the_mir_comes_from() {
     // The programs are those of `snek`, whatever the repository has in their place.
     assert!(!before.contains("rattle/print.sh"));
 
+    let (rest, hosts) = ROOT.split_once("[rattle.hosts.x86_64-linux]").unwrap();
+    let (intel, arm) = hosts.split_once("[rattle.hosts.aarch64-linux]").unwrap();
+    let reordered =
+        format!("{rest}[rattle.hosts.aarch64-linux]{arm}[rattle.hosts.x86_64-linux]{intel}");
     // What the MIR and the answers depend on, and what they don't.
     for (file, text, is_same) in [
         ("rattle/a/proofs/lib/f.antt", "module g", false),
@@ -281,6 +279,25 @@ fn the_sources_are_all_that_the_mir_comes_from() {
         ("rattle/other/src/lib.rt", "fn g() {}", true),
         ("rattle/p/inner/src/lib.rt", "fn g() {}", true),
         ("snek.toml", &ROOT.replace("3237c149", "4237c149"), false),
+        // The binaries of either host, whichever this one is, but not the order that the file has them in.
+        ("snek.toml", &ROOT.replace("f33002fb", "e33002fb"), false),
+        ("snek.toml", &ROOT.replace("ed0eff63", "dd0eff63"), false),
+        (
+            "snek.toml",
+            &ROOT.replace(&"a".repeat(64), &"c".repeat(64)),
+            false,
+        ),
+        (
+            "snek.toml",
+            &ROOT.replace(&"b".repeat(64), &"c".repeat(64)),
+            false,
+        ),
+        (
+            "snek.toml",
+            ROOT.split_once("[rattle.hosts.aarch64").unwrap().0,
+            false,
+        ),
+        ("snek.toml", &reordered, true),
         ("snek.toml", &ROOT.replace("o/r", "o/s"), true),
     ] {
         let path = repo.root.join(file);
@@ -332,6 +349,35 @@ fn a_commit_from_before_the_key_skips_what_is_skipped_now() {
     assert!(there.crates().eq(repo.manifest().unwrap().crates()));
 }
 
+/// So `--base` still compares with the commits from when only x86-64 Linux proved.
+#[test]
+fn an_older_commit_has_the_pins_of_x86_64_linux() {
+    let old = r#"
+targets = ["host"]
+repository = "o/r"
+upstream = {}
+[rattle]
+commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+[rattle.stdlib]
+release = "stdlib-3237c149"
+sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
+"#;
+    let now: toml::Table = toml::from_str(ROOT).unwrap();
+    let mut root = toml::from_str(old).unwrap();
+    adapt(&mut root, now.clone()).unwrap();
+    let there: Root = toml::from_str(&root.to_string()).unwrap();
+    let shell =
+        |root: &Root| Repo::pins_for(root, Path::new("/c"), "x86_64", "linux").map(|it| it.shell);
+    let ours = toml::from_str(ROOT).unwrap();
+    assert_eq!(shell(&there).unwrap(), shell(&ours).unwrap());
+    assert!(Repo::pins_for(&there, Path::new("/c"), "aarch64", "linux").is_err());
+    // One of now stays as it is.
+    let mut same = now.clone();
+    adapt(&mut same, now.clone()).unwrap();
+    assert_eq!(same, now);
+}
+
 #[test]
 fn a_crate_can_be_named_as_a_part() {
     let folder = tempfile::tempdir().unwrap();
@@ -353,12 +399,44 @@ fn a_crate_can_be_named_as_a_part() {
 #[test]
 fn the_shell_gets_the_pins() {
     let root: Root = toml::from_str(ROOT).unwrap();
-    let pins = Repo::pins(&root, Path::new("/home/it's/$HOME")).unwrap();
+    let caches = Path::new("/home/it's/$HOME");
+    let pins = Repo::pins_for(&root, caches, "x86_64", "linux").unwrap();
     let script = format!("{}echo \"$RATTLE_CACHE\"; echo \"$STDLIB\"", pins.shell);
     let said = output(Command::new("bash").args(["-euc", &script])).unwrap();
     let cache = format!("/home/it's/$HOME/rattle2/{}", root.rattle.commit);
     assert_eq!(pins.checkout, Path::new(&cache).join("src"));
     assert_eq!(said, format!("{cache}\n{}\n", pins.stdlib.display()));
+}
+
+#[test]
+fn each_host_gets_its_own_pins() {
+    let root: Root = toml::from_str(ROOT).unwrap();
+    let pins = |root: &Root, arch: &str, os: &str| {
+        let pins = Repo::pins_for(root, Path::new("/cache"), arch, os);
+        pins.map(|it| (it.compiler.to_string(), it.stdlib_hash))
+    };
+    let arm = pins(&root, "aarch64", "linux").unwrap();
+    assert_eq!(arm, ("a".repeat(64), "b".repeat(64)));
+    let intel = pins(&root, "x86_64", "linux").unwrap();
+    assert!(intel.0.starts_with("f33002fb") && intel.1.starts_with("ed0eff63"));
+
+    let mut only_intel = root.clone();
+    only_intel.rattle.hosts.remove(&Host::Arm64Linux);
+    let error = pins(&only_intel, "aarch64", "linux")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no pinned Rattle for aarch64-linux") && error.contains("has x86_64-linux"),
+        "{error}"
+    );
+    let mut without = root.clone();
+    without.rattle.hosts.clear();
+    let error = pins(&without, "x86_64", "linux").unwrap_err().to_string();
+    assert!(error.ends_with("which has none"), "{error}");
+    // What only reads the libraries takes those.
+    for (arch, os) in [("aarch64", "macos"), ("x86_64", "windows")] {
+        assert_eq!(pins(&root, arch, os).unwrap(), intel);
+    }
 }
 
 /// What each `[oracle]` names is here.
@@ -524,9 +602,8 @@ fn another_repository_gets_the_pins_and_the_crates_of_snek() {
     let (root, ours) = (manifest.root(), Repo::find().unwrap().manifest().unwrap());
     let ours = ours.root();
     assert_eq!(root.rattle.commit, ours.rattle.commit);
-    assert_eq!(root.rattle.stdlib.sha256, ours.rattle.stdlib.sha256);
-    // The standard library is in our releases, and the MIR in its own.
-    assert_eq!(root.stdlib_repository(), ours.repository.as_deref());
+    let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
+    assert_eq!(hosts(root), hosts(ours));
     assert_eq!(root.repository.as_deref(), Some("o/r"));
     assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
 
@@ -745,8 +822,8 @@ fn a_repository_may_only_have_releases() {
     let ours = ours.root();
     assert_eq!(root.repository, None);
     assert_eq!(root.rattle.commit, ours.rattle.commit);
-    assert_eq!(root.rattle.stdlib.sha256, ours.rattle.stdlib.sha256);
-    assert_eq!(root.stdlib_repository(), ours.repository.as_deref());
+    let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
+    assert_eq!(hosts(root), hosts(ours));
     assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
 
     // Neither a crate's file nor what is no table can have one.

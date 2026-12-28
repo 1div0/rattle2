@@ -86,12 +86,10 @@ impl Fixture {
             .pins
             .iter()
             .map(|it| format!("{} = \"{}\"\n", it.0, it.1));
-        let digest = "0".repeat(64);
         format!(
-            "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\ncompiler = \"{digest}\"\n\
-             stdlib = {{ release = \"r\", sha256 = \"{digest}\" }}\n[upstream.moq]\nurl = {}\n[upstream.moq.pins]\n{}",
+            "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream.moq]\nurl = {}\n[upstream.moq.pins]\n{}",
             "0".repeat(40),
-            crate::repo::toml_basic_string(self.upstream().to_str().unwrap()),
+            toml::Value::from(self.upstream().to_str().unwrap()),
             pins.collect::<String>()
         )
     }

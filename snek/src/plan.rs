@@ -31,6 +31,13 @@ const THREADS: &str = "12";
 pub const MEASURED: &str = "proofs/measured";
 /// Marker for a host-side build through `mir2llvm`, followed by the hosted entry path.
 pub const HOSTED_BUILD: &str = "__snek_hosted_llvm_build";
+/// The end of the name of the MIR of `main` alone, from the joined bodies that such a build compiles.
+pub const HOSTED_JOINED: &str = ".joined.json";
+/// That of the same in a verdict. A build that is said to be of proven MIR needs these two to be the same. Its other input is the
+/// package that it compiles.
+pub const HOSTED_PROVEN: &str = ".proven.json";
+/// What a thread of a hosted program calls at its end, which its `main` never reaches.
+const DESTROY: &str = "os::thread_local::destroy_all";
 /// Invalidates hosted executable steps when their lowering or emitter changes.
 const HOSTED_BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 /// Where a step has the result of linking the foreign code.
@@ -136,9 +143,10 @@ pub enum Mode {
     Foreign,
     /// Link the foreign code of the last one, a program, and prove it, given just the axioms that are committed.
     Linked(Foreign),
-    /// Link the hosted runner's foreign contracts, optionally building its hosted executable.
+    /// Prove a program with foreign code where its image can't be linked: the theorem and the types of each crate under the foreign
+    /// contracts, and no verdict.
     HostedLinked {
-        /// How to compile the runner, if an executable was explicitly requested.
+        /// How to compile it, if an executable was explicitly requested. Only `snek_runner` can be.
         executable: Option<Level>,
     },
     /// Add the last one to its image, which is the result of that link.
@@ -828,13 +836,13 @@ impl Plan {
         if let Some(it) = libraries.iter().find(|it| !it.has("src/lib.rt")) {
             return Err(Error::ProgramBelow(it.folder.clone()));
         }
-        if self.hosted
-            && matches!(
-                mode,
-                Mode::Foreign | Mode::Linked(_) | Mode::HostedLinked { .. } | Mode::Joined { .. }
-            )
-            && name != "snek_runner"
-        {
+        let is_refused = match mode {
+            Mode::Foreign | Mode::Linked(_) | Mode::Joined { .. } => true,
+            // Only its process imports have a hosted C runtime.
+            Mode::HostedLinked { executable } => executable.is_some() && name != "snek_runner",
+            _ => false,
+        };
+        if self.hosted && is_refused {
             return Err(Error::Unsupported(
                 "hosted mir2llvm refuses foreign code and native images on this host".to_owned(),
             ));
@@ -1202,22 +1210,7 @@ impl Plan {
         };
 
         let path = own.file("mir");
-        let join = self.join_tool(tools);
-        let mut command = words(["hosted-join", &own.name]);
-        command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
-        let mut draft = Draft {
-            kind: Kind::Build,
-            crate_name: own.name.clone(),
-            command,
-            inputs: BTreeMap::new(),
-        };
-        draft.reads(Some(join), "proofs/join".to_owned());
-        for it in below.iter().chain([own]) {
-            draft
-                .add(vec![it.file("rtb")])
-                .reads(it.bodies, it.file("rtb"));
-        }
-        let mir = self.push(draft.done(vec![path.clone()]));
+        let mir = self.joined(own, below, &path, tools);
         let expansion_step = self.expansion(last, own, below);
         let expansion = own.file("expansion");
         let package = format!("proofs/{}.hosted.json", own.stem);
@@ -1254,11 +1247,7 @@ impl Plan {
                 inputs.insert(interface, From::Step(step));
             }
         }
-        command.extend([
-            "--".to_owned(),
-            entry.clone(),
-            "os::thread_local::destroy_all".to_owned(),
-        ]);
+        command.extend(["--".to_owned(), entry.clone(), DESTROY.to_owned()]);
         let step = self.push(Step {
             kind: Kind::Build,
             crate_name: own.stem.clone(),
@@ -1641,12 +1630,12 @@ impl Plan {
                 .flatten()
                 .map(ToOwned::to_owned)
                 .collect();
-                let package = self.hosted_package(mir, &path, &entry, &own.stem, tools);
+                let package = self.hosted_package((mir, &path), &own, below, tools);
                 let step = Step {
                     kind: Kind::Build,
                     crate_name: own.stem.clone(),
                     command,
-                    inputs: [(package.1.clone(), From::Step(package.0))].into(),
+                    inputs: package,
                     outputs: vec![executable.clone()],
                     has_checkout: false,
                     kept: None,
@@ -1865,37 +1854,64 @@ impl Plan {
             .collect()
     }
 
-    /// Converts Rattle's binary MIR verdict into the JSON package consumed by mir2llvm.
+    /// Joins the bodies of a program and of all below it, which also has what only its process calls. No proof covers this.
+    fn joined(&mut self, own: &Planned, below: &[Planned], path: &str, tools: &Tools) -> StepId {
+        let join = self.join_tool(tools);
+        let mut command = words(["hosted-join", &own.name]);
+        command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
+        let mut draft = Draft {
+            kind: Kind::Build,
+            crate_name: own.name.clone(),
+            command,
+            inputs: BTreeMap::new(),
+        };
+        draft.reads(Some(join), "proofs/join".to_owned());
+        for it in below.iter().chain([own]) {
+            draft
+                .add(vec![it.file("rtb")])
+                .reads(it.bodies, it.file("rtb"));
+        }
+        self.push(draft.done(vec![path.to_owned()]))
+    }
+
+    /// What `mir2llvm` compiles a proven program from. A verdict's MIR has only what `main` reaches, and not what a thread calls at
+    /// its end. So the package is of the joined bodies, and with it are `main` of both, which the build requires to be the same.
     fn hosted_package(
         &mut self,
-        mir: StepId,
-        path: &str,
-        entry: &str,
-        crate_name: &str,
+        (mir, path): (StepId, &str),
+        own: &Planned,
+        below: &[Planned],
         tools: &Tools,
-    ) -> (StepId, String) {
+    ) -> BTreeMap<String, From> {
+        let whole = format!("proofs/{}.whole", own.stem);
+        let joined = self.joined(own, below, &whole, tools);
         let mirtext = self.tool("mirtext", tools);
-        let output = format!("proofs/{crate_name}.hosted.json");
-        let step = Step {
-            kind: Kind::Build,
-            crate_name: crate_name.to_owned(),
-            command: words([
-                "hosted-mirtext",
-                "program",
-                path,
-                entry,
-                "os::thread_local::destroy_all",
-            ]),
-            inputs: [
-                (path.to_owned(), From::Step(mir)),
-                ("proofs/mirtext".to_owned(), From::Step(mirtext)),
-            ]
-            .into(),
-            outputs: vec![output.clone()],
-            has_checkout: false,
-            kept: None,
+        let entry = format!("{}::main", own.name);
+        let printed = [
+            (".hosted.json", joined, &*whole, Some(DESTROY)),
+            (HOSTED_JOINED, joined, &*whole, None),
+            (HOSTED_PROVEN, mir, path, None),
+        ];
+        let print = |(extension, step, path, more): (&str, StepId, &str, Option<&str>)| {
+            let output = format!("proofs/{}{extension}", own.stem);
+            let mut command = words(["hosted-mirtext", "program", path, &entry]);
+            command.extend(more.map(str::to_owned));
+            let step = self.push(Step {
+                kind: Kind::Build,
+                crate_name: own.stem.clone(),
+                command,
+                inputs: [
+                    (path.to_owned(), From::Step(step)),
+                    ("proofs/mirtext".to_owned(), From::Step(mirtext)),
+                ]
+                .into(),
+                outputs: vec![output.clone()],
+                has_checkout: false,
+                kept: None,
+            });
+            (output, From::Step(step))
         };
-        (self.push(step), output)
+        printed.map(print).into()
     }
 
     /// Compiles rattle/corpus/join, which no proof covers either.
@@ -1995,12 +2011,12 @@ impl Plan {
             let package = format!("{executable}.mir");
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
             let entry = format!("{}::main", runner.name);
-            let package = self.hosted_package(mir, &package, &entry, &runner.stem, tools);
+            let package = self.hosted_package((mir, &package), &runner, &below, tools);
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
                 command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
-                inputs: [(package.1, From::Step(package.0))].into(),
+                inputs: package,
                 outputs: vec![executable.clone()],
                 has_checkout: false,
                 kept: None,

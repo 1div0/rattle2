@@ -6,7 +6,7 @@ use snek::answers::Wanted;
 use snek::cases::{self, Case};
 use snek::explain::Record;
 use snek::ledger::Target;
-use snek::manifest::{self, Entry, Manifest, Root};
+use snek::manifest::{self, Entry, Host, Manifest, Root};
 use snek::modules::{declares_foreign, of_program};
 use snek::plan::{Crate, Foreign, Logic, Tools};
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,7 +30,7 @@ pub struct Repo {
     pub crates_dir: String,
 }
 
-/// The Rattle that all is proved with, from the root's `snek.toml` or as `snek` brings it, and where `snek toolchain` puts it.
+/// The Rattle that this host proves with, from the root's `snek.toml` or as `snek` brings it, and where `snek toolchain` puts it.
 pub struct Pins {
     pub commit: String,
     pub compiler: Digest,
@@ -115,32 +115,6 @@ pub fn output(command: &mut Command) -> Result<String> {
         );
     }
     Ok(String::from_utf8(done.stdout)?)
-}
-
-pub(crate) fn toml_basic_string(value: &str) -> String {
-    let mut escaped = String::from('"');
-    for character in value.chars() {
-        match character {
-            '\u{08}' => escaped.push_str("\\b"),
-            '\t' => escaped.push_str("\\t"),
-            '\n' => escaped.push_str("\\n"),
-            '\u{0C}' => escaped.push_str("\\f"),
-            '\r' => escaped.push_str("\\r"),
-            '"' => escaped.push_str("\\\""),
-            '\\' => escaped.push_str("\\\\"),
-            character if character.is_control() => {
-                let code = u32::from(character);
-                if code <= 0xFFFF {
-                    escaped.push_str(&format!("\\u{code:04X}"));
-                } else {
-                    escaped.push_str(&format!("\\U{code:08X}"));
-                }
-            }
-            character => escaped.push(character),
-        }
-    }
-    escaped.push('"');
-    escaped
 }
 
 /// Match the native relative path to its slash-separated name in the manifest.
@@ -228,25 +202,45 @@ impl Repo {
         path.strip_prefix(&self.crates_dir)?.strip_prefix('/')
     }
 
-    /// The pins, for the caches in this folder.
+    /// The pins for this host, for the caches in this folder. One that can't prove reads the libraries of x86-64 Linux, such as for
+    /// `snek lookup`, and never runs what is there.
     pub fn pins(root: &Root, caches: &Path) -> Result<Pins> {
-        let (rattle, stdlib) = (&root.rattle, &root.rattle.stdlib);
+        let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
+        Self::pins_for(root, caches, arch, os)
+    }
+
+    fn pins_for(root: &Root, caches: &Path, arch: &str, os: &str) -> Result<Pins> {
+        let rattle = &root.rattle;
+        let host = Host::of(arch, os).unwrap_or(Host::X64Linux);
+        let own = rattle.hosts.get(&host);
+        let own = own.with_context(|| {
+            let known: Vec<_> = rattle.hosts.keys().map(|it| it.as_str()).collect();
+            let known = if known.is_empty() {
+                "none".to_owned()
+            } else {
+                known.join(" and ")
+            };
+            format!(
+                "there is no pinned Rattle for {} in `[rattle.hosts]` of snek.toml, which has {known}",
+                host.as_str()
+            )
+        })?;
         let cache = caches.join("rattle2").join(&rattle.commit);
-        let stdlib_folder = cache.join(format!("stdlib-{}", stdlib.sha256));
+        let stdlib_folder = cache.join(format!("stdlib-{}", own.stdlib));
         let quoted = |it: &Path| {
             let it = it.to_str().context("the cache's folder isn't UTF-8")?;
             Ok::<_, anyhow::Error>(format!("'{}'", it.replace('\'', "'\\''")))
         };
         let shell = [
             ("RATTLE_COMMIT", rattle.commit.clone()),
-            ("RATTLE_SHA256", rattle.compiler.to_string()),
+            ("RATTLE_SHA256", own.compiler.to_string()),
             ("RATTLE_CACHE", quoted(&cache)?),
             ("STDLIB", quoted(&stdlib_folder)?),
         ];
         Ok(Pins {
             commit: rattle.commit.clone(),
-            compiler: rattle.compiler,
-            stdlib_hash: stdlib.sha256.to_string(),
+            compiler: own.compiler,
+            stdlib_hash: own.stdlib.to_string(),
             mir_url: root.mir_url.clone(),
             stdlib: stdlib_folder,
             checkout: cache.join("src"),
@@ -272,11 +266,7 @@ impl Repo {
         let mut own: toml::Table = read_toml(&file)?;
         if !own.contains_key("rattle") {
             let mut ours: toml::Table = toml::from_str(bundle::text("snek.toml")?)?;
-            let repository = ours.remove("repository").context("ours has one")?;
-            let mut rattle = ours.remove("rattle").context("ours has one")?;
-            let stdlib = rattle.get_mut("stdlib").and_then(toml::Value::as_table_mut);
-            let stdlib = stdlib.context("ours has one")?;
-            stdlib.entry("repository").or_insert(repository);
+            let rattle = ours.remove("rattle").context("ours has one")?;
             own.insert("rattle".to_owned(), rattle);
         }
         if let Some(url) = own.get("mir_url").and_then(toml::Value::as_str) {
@@ -538,29 +528,10 @@ impl Tree {
             folder.path().join("snek.toml").exists(),
             "{commit} is from before each crate had a snek.toml"
         );
-        // One from before that key has the folders of now, and nothing said that they are skipped.
         let file = folder.path().join("snek.toml");
-        if !read_toml::<toml::Table>(&file)?.contains_key("skipped")
-            && let Some(skipped) =
-                read_toml::<toml::Table>(&repo.root.join("snek.toml"))?.get("skipped")
-        {
-            let skipped = skipped
-                .as_array()
-                .context("the root skipped setting isn't an array")?
-                .iter()
-                .map(|it| {
-                    it.as_str()
-                        .map(toml_basic_string)
-                        .context("the root skipped setting contains a non-string")
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let text = format!(
-                "skipped = [{}]\n{}",
-                skipped.join(", "),
-                fs::read_to_string(&file)?
-            );
-            fs::write(&file, text)?;
-        }
+        let mut root: toml::Table = read_toml(&file)?;
+        adapt(&mut root, read_toml(&repo.root.join("snek.toml"))?)?;
+        fs::write(&file, root.to_string())?;
         Ok(Tree { commit, folder })
     }
 
@@ -568,6 +539,28 @@ impl Tree {
     pub fn repo(&self) -> Result<Repo> {
         Repo::at(self.folder.path().to_owned())
     }
+}
+
+/// Gives the root `snek.toml` of an older commit the keys of now, as nobody can add them there.
+fn adapt(root: &mut toml::Table, now: toml::Table) -> Result<()> {
+    // One from before that key has the folders of now, and nothing said that they are skipped.
+    if let Some(skipped) = now.get("skipped") {
+        root.entry("skipped").or_insert_with(|| skipped.clone());
+    }
+    // One from before other hosts proved has the pins of x86-64 Linux alone.
+    if let Some(rattle) = root.get_mut("rattle").and_then(toml::Value::as_table_mut)
+        && let Some(compiler) = rattle.remove("compiler")
+    {
+        let bundle = rattle.remove("stdlib").context("it pins no stdlib")?;
+        let stdlib = bundle.get("sha256").context("its stdlib has no sha256")?;
+        let own = toml::Table::from_iter([
+            ("compiler".to_owned(), compiler),
+            ("stdlib".to_owned(), stdlib.clone()),
+        ]);
+        let hosts = toml::Table::from_iter([(Host::X64Linux.as_str().to_owned(), own.into())]);
+        rattle.insert("hosts".to_owned(), hosts.into());
+    }
+    Ok(())
 }
 
 /// The files behind each program of one manifest, each hashed once.
@@ -745,11 +738,12 @@ pub fn is_of_cargo(part: &str) -> bool {
 /// What the manifests say that decides a program's MIR and answers, and nothing of the rest.
 fn settings(manifest: &Manifest, chain: &[String], folder: &str) -> Digest {
     let rattle = &manifest.root().rattle;
-    let mut parts = vec![
-        rattle.commit.clone(),
-        rattle.compiler.to_string(),
-        rattle.stdlib.sha256.to_string(),
-    ];
+    // Those of every host, so that each of them writes the same.
+    let mut parts = vec![rattle.commit.clone(), rattle.hosts.len().to_string()];
+    for (host, it) in &rattle.hosts {
+        parts.push(host.as_str().to_owned());
+        parts.extend([it.compiler, it.stdlib].map(|it| it.to_string()));
+    }
     for it in chain {
         parts.push(it.clone());
         if it == folder {
@@ -892,7 +886,7 @@ pub fn tools(pins: &Pins, store: &Store) -> Result<Tools> {
     let mut stale_helpers = BTreeMap::new();
     let mut hosted_tooling = BTreeMap::new();
     let mut hosted_packages = BTreeMap::new();
-    let hosted = !cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let hosted = !crate::is_native();
     let mut attested = BTreeMap::new();
     if hosted {
         let manifest = pins.stdlib.join("helpers.sha256");

@@ -2,7 +2,7 @@
 # hosted.sh [--check]
 #
 # Writes the MIR of rattle/hosted/example and the source of its shims to mir2llvm/tests/shims, whose tests need no Rattle. With
-# --check, it fails if they aren't what is there. Rattle's compiler only runs on x86-64 Linux.
+# --check, it fails if they aren't what is there. It runs our tools as Rattle compiles them, which is only for x86-64 Linux.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
