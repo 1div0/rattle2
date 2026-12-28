@@ -48,6 +48,7 @@ fn checkout() -> (TempDir, PathBuf) {
         ("mir2rs/src/config.rs", ""),
         ("mir2rs/src/lib.rs", ""),
         ("rattle-ir/src/proof.rs", ""),
+        ("rattle-lower/src/library.rs", ""),
         ("rattle/low/snek.toml", "[rs]\nexports = []\n"),
         ("rattle/low/mir/calls.txt", "1"),
         ("README.md", ""),
@@ -220,6 +221,7 @@ fn all_that_a_test_depends_on_is_in_its_key() {
         "app/src/new.rs",
         "generated/low/src/lib.rs",
         "generated/build.rs",
+        "rattle-lower/src/library.rs",
         "rattle/low/mir/calls.txt",
     ] {
         fs::write(root.join(file), "// changed").unwrap();
