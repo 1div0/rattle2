@@ -670,11 +670,33 @@ fn leases(runs: &Path) -> Result<(Vec<Lease>, Vec<Lease>)> {
 }
 
 /// Deletes the folders of runs that ended without doing so.
+fn thaw(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Ok(());
+    }
+    set_mode(path, 0o700)?;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            thaw(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn sweep(runs: &Path, dead: Vec<Lease>) {
     for it in dead {
-        if it.folder.parent() == Some(runs) {
-            let _ = fs::remove_dir_all(it.folder);
+        let removed = if it.folder.parent() == Some(runs) {
+            match thaw(&it.folder).and_then(|()| fs::remove_dir_all(&it.folder)) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                Err(_) => false,
+            }
+        } else {
+            true
+        };
+        if removed {
+            let _ = fs::remove_file(it.lock);
         }
-        let _ = fs::remove_file(it.lock);
     }
 }

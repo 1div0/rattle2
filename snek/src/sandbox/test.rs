@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn missing_image_tools_have_a_stable_digest() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("missing-image-tool");
+    let program = program.to_string_lossy();
+    assert_eq!(
+        tool_version(&program, &[]).unwrap(),
+        Digest::of_parts([b"missing".as_slice(), program.as_bytes()])
+    );
+}
+
+#[test]
 fn relative_paths_reject_absolute_and_parent_escape() {
     assert!(relative("proofs/input").is_ok());
     assert!(relative("/proofs/input").is_err());

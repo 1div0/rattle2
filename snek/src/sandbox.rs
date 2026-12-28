@@ -84,10 +84,18 @@ impl Sealed {
 }
 
 fn tool_version(program: &str, args: &[&str]) -> Result<Digest> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .with_context(|| format!("can't run {program} for image cache key"))?;
+    let output = match Command::new(program).args(args).output() {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Digest::of_parts([
+                b"missing".as_slice(),
+                program.as_bytes(),
+            ]));
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("can't run {program} for image cache key"));
+        }
+    };
     ensure!(
         output.status.success(),
         "{program} failed while reading its version: {}",

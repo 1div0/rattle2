@@ -60,6 +60,8 @@ pub struct Group {
     id: i32,
     inherited: bool,
     armed: bool,
+    #[cfg(windows)]
+    handle: *mut std::ffi::c_void,
 }
 impl Group {
     /// The child was reaped by its owner. Never signal this PID again because
@@ -99,36 +101,25 @@ impl Drop for Group {
 }
 
 #[cfg(windows)]
-fn terminate(id: i32) -> io::Result<()> {
+fn terminate(handle: *mut std::ffi::c_void) -> io::Result<()> {
     // SAFETY: the handle is opened for the one child process we own and is
-    // closed on every successful or failed path.
+    // borrowed only while the Child remains alive. Keeping this handle avoids
+    // reopening a recycled PID during timeout teardown.
     unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, 0, id as u32);
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
         let result = TerminateProcess(handle, 1);
-        let error = if result == 0 {
-            Some(io::Error::last_os_error())
+        if result == 0 {
+            Err(io::Error::last_os_error())
         } else {
-            None
-        };
-        CloseHandle(handle);
-        error.map_or(Ok(()), Err)
+            Ok(())
+        }
     }
 }
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn OpenProcess(access: u32, inherit: i32, id: u32) -> *mut std::ffi::c_void;
     fn TerminateProcess(handle: *mut std::ffi::c_void, code: u32) -> i32;
-    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
 }
-#[cfg(windows)]
-const PROCESS_TERMINATE: u32 = 0x0001;
-#[cfg(windows)]
-const SYNCHRONIZE: u32 = 0x0010_0000;
 
 #[cfg(unix)]
 fn kill_inherited(pid: i32) -> std::io::Result<()> {
@@ -187,6 +178,11 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     let inherited = inherited_process_group();
     #[cfg(not(unix))]
     let inherited = false;
+    #[cfg(windows)]
+    let handle = {
+        use std::os::windows::io::AsRawHandle;
+        child.as_raw_handle()
+    };
     groups.insert((id, inherited));
     Ok((
         child,
@@ -194,6 +190,8 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
             id,
             inherited,
             armed: true,
+            #[cfg(windows)]
+            handle,
         },
     ))
 }
@@ -318,14 +316,13 @@ fn wait_windows(
     limit: Option<std::time::Duration>,
 ) -> Result<std::process::ExitStatus> {
     let (send, receive) = std::sync::mpsc::channel();
-    let id = child.id();
     let status = thread::scope(|scope| {
         scope.spawn(|| {
             let _ = send.send(child.wait());
         });
         match limit {
             Some(limit) => match receive.recv_timeout(limit) {
-                Ok(status) => status?,
+                Ok(status) => Ok(status?),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     group.kill();
                     receive
@@ -336,12 +333,11 @@ fn wait_windows(
                 }
                 Err(error) => return Err(error.into()),
             },
-            None => receive
+            None => Ok(receive
                 .recv()
-                .context("the child waiter ended before reaping")??,
+                .context("the child waiter ended before reaping")??),
         }
     })?;
-    let _ = id;
     group.reaped();
     Ok(status)
 }

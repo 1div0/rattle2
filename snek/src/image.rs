@@ -69,7 +69,7 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     // Resolve any Cargo workspace before the script switches to its private
     // vendored configuration. This keeps the image scripts offline while
     // letting a cold host registry fetch the locked sources once.
-    if let Some(manifest) = find_manifest(&work.path("tests/image"))? {
+    if let Some(manifest) = find_manifest(&work.path("tests/image"), &work.path(script))? {
         let manifest = manifest.to_string_lossy().into_owned();
         let mut fetch = work.command("cargo");
         fetch.env_remove("CARGO_NET_OFFLINE").args([
@@ -115,29 +115,49 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     Ok(code)
 }
 
-fn find_manifest(root: &Path) -> Result<Option<PathBuf>> {
-    fn deepest(root: &Path, best: &mut Option<PathBuf>) -> Result<()> {
+fn find_manifest(root: &Path, script: &Path) -> Result<Option<PathBuf>> {
+    fn collect(root: &Path, manifests: &mut Vec<PathBuf>) -> Result<()> {
         if !root.is_dir() {
             return Ok(());
         }
         for entry in std::fs::read_dir(root)? {
             let entry = entry?;
             let path = entry.path();
-            if path.file_name().is_some_and(|it| it == "Cargo.toml")
-                && best
-                    .as_ref()
-                    .is_none_or(|old| path.components().count() > old.components().count())
-            {
-                *best = Some(path.clone());
+            if path.file_name().is_some_and(|it| it == "Cargo.toml") {
+                manifests.push(path.clone());
             }
             if entry.file_type()?.is_dir() {
-                deepest(&path, best)?;
+                collect(&path, manifests)?;
             }
         }
         Ok(())
     }
 
-    let mut best = None;
-    deepest(root, &mut best)?;
-    Ok(best)
+    let mut manifests = Vec::new();
+    collect(root, &mut manifests)?;
+    manifests.sort();
+    let script = std::fs::read_to_string(script)?;
+    let words = script.split_whitespace().map(|word| {
+        word.trim_matches(|character| matches!(character, '"' | '\'' | '(' | ')' | ';'))
+    });
+    // Image scripts may contain several Cargo workspaces. Prefer the manifest
+    // that the script actually names, such as native/image rather than the
+    // deeper native/bench/image workspace staged beside it.
+    if let Some(manifest) = manifests.iter().find(|path| {
+        let Ok(relative) = path.strip_prefix(root) else {
+            return false;
+        };
+        let relative = relative
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        words.clone().any(|word| {
+            word == relative.as_str()
+                || (relative.contains('/') && word.ends_with(&format!("/{relative}")))
+        })
+    }) {
+        return Ok(Some(manifest.clone()));
+    }
+    Ok(manifests
+        .into_iter()
+        .max_by_key(|path| path.components().count()))
 }

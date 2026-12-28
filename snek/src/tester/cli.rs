@@ -31,12 +31,15 @@ impl Words {
         self.targets.iter().any(|it| it == INTERPRETER)
     }
 
+    /// Whether this run needs the AArch32 personality probe on AArch64 Linux.
+    pub fn wants_armv7(&self) -> bool {
+        self.targets.is_empty() || self.targets.iter().any(|it| it == "armv7")
+    }
+
     /// Fails before anything runs if this host can't run one of the targets.
     pub fn check(&self) -> Result<()> {
         if self.cargo.is_empty() {
-            let wants_armv7 =
-                self.targets.is_empty() || self.targets.iter().any(|it| it == "armv7");
-            choose(&host(&inherited(), wants_armv7)?.0, &self.targets)?;
+            choose(&host(&inherited(), self.wants_armv7())?.0, &self.targets)?;
         }
         Ok(())
     }

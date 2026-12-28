@@ -31,18 +31,39 @@ static int stream(posix_spawn_file_actions_t *files, int32_t from, int to) {
 
 // Freeze copied inputs while leaving the proof's output and scratch folders
 // writable. Symlinked stdlib and checkout trees are deliberately skipped, and
-// are made read-only when installed by snek. Directories stay writable because
-// Rattle may create a declared output beside an input, while every copied input
-// file itself is read-only.
-static int freeze_inputs(const char *root) {
+// are made read-only when installed by snek. Top-level proofs stays writable
+// because Rattle may create a declared output beside an input, while every
+// copied input file itself is read-only.
+static int freeze_proof_files(const char *root) {
 	DIR *dir = opendir(root);
 	if (dir == NULL) return errno;
 	struct dirent *entry;
 	int error = 0;
 	while ((entry = readdir(dir)) != NULL) {
 		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-		if (strcmp(entry->d_name, "tmp") == 0 || strcmp(entry->d_name, "home") == 0 ||
-		    strcmp(entry->d_name, "kept") == 0 || strcmp(entry->d_name, "proofs") == 0) continue;
+		char path[4096];
+		int size = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
+		if (size < 0 || (size_t)size >= sizeof(path)) { error = ENAMETOOLONG; break; }
+		struct stat status;
+		if (lstat(path, &status) != 0) { if (errno == ENOENT) continue; error = errno; break; }
+		if (S_ISLNK(status.st_mode)) continue;
+		if (S_ISDIR(status.st_mode)) error = freeze_proof_files(path);
+		else if (S_ISREG(status.st_mode) && chmod(path, status.st_mode & 0111 ? 0555 : 0444) != 0) error = errno;
+		if (error != 0) break;
+	}
+	closedir(dir);
+	return error;
+}
+
+static int freeze_inputs_inner(const char *root, int top) {
+	DIR *dir = opendir(root);
+	if (dir == NULL) return errno;
+	struct dirent *entry;
+	int error = 0;
+	while ((entry = readdir(dir)) != NULL) {
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+		if (top && (strcmp(entry->d_name, "tmp") == 0 || strcmp(entry->d_name, "home") == 0 ||
+		            strcmp(entry->d_name, "kept") == 0)) continue;
 		char path[4096];
 		int size = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
 		if (size < 0 || (size_t)size >= sizeof(path)) { error = ENAMETOOLONG; break; }
@@ -50,8 +71,13 @@ static int freeze_inputs(const char *root) {
 		if (lstat(path, &status) != 0) { if (errno == ENOENT) continue; error = errno; break; }
 		if (S_ISLNK(status.st_mode)) continue;
 		if (S_ISDIR(status.st_mode)) {
-			error = freeze_inputs(path);
-			if (error == 0 && chmod(path, 0555) != 0) error = errno;
+			if (top && strcmp(entry->d_name, "proofs") == 0) {
+				error = freeze_proof_files(path);
+				if (error == 0 && chmod(path, (status.st_mode & 0777) | 0700) != 0) error = errno;
+			} else {
+				error = freeze_inputs_inner(path, 0);
+				if (error == 0 && chmod(path, 0555) != 0) error = errno;
+			}
 		} else if (S_ISREG(status.st_mode) && chmod(path, status.st_mode & 0111 ? 0555 : 0444) != 0) {
 			error = errno;
 		}
@@ -60,6 +86,11 @@ static int freeze_inputs(const char *root) {
 	closedir(dir);
 	if (error == 0 && chmod(root, 0555) != 0) error = errno;
 	return error;
+}
+
+static int freeze_inputs(const char *root) {
+	/* The root itself is immutable, while top-level proofs remains writable. */
+	return freeze_inputs_inner(root, 1);
 }
 
 static int thaw_inputs(const char *root) {
