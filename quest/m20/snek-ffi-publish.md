@@ -33,6 +33,7 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
   - Phase-gate refusal on an exported Rattle `Interface` break and an `api.json` C-ABI/shape break in `fix` and `additive` phases, while unexported internal `pub` changes only emit notes.
   - Refusal of stale or mismatched-commit/MIR packed artifacts.
   - `--dry-run` validation, idempotent skip of already-published versions, and exact CLI / destination-repo commits and tags per language target (`c`, `cpp`, `go`, `swift`, `python`, `kotlin`, `node`, `react-native`, `web`).
+- **Before the first upload of each:** an Android app loads the AAR, and an app on a phone or in a simulator runs the packed React Native package. [No test does either yet](/docs/snek-ffi.md#packing-a-release).
 - **Docs:** document `snek ffi publish` and `[release.ffi]` in [`docs/snek-ffi.md`](/docs/snek-ffi.md), stating clearly that Rattle's proof covers the MIR and that packaging, semver diffing, and publishing are **tested**.
 
 ## Related
