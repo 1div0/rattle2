@@ -36,25 +36,27 @@ fn relative_paths_reject_absolute_and_parent_escape() {
     assert!(relative("proofs/a/../b").is_err());
 }
 
-// A concurrent fork can inherit a writable descriptor while we stage a
-// script, making the immediately following exec fail with ETXTBSY on Linux.
-// Run these steps in a process where no other tests are spawning children.
+// A concurrent fork can inherit a lock past drop or a writable descriptor
+// that makes exec fail with ETXTBSY on Linux. Run these steps in a process
+// where no other tests are spawning children.
 #[cfg(unix)]
 #[test]
-fn staged_executables() -> Result<()> {
-    const OWNER: &str = "SNEK_TEST_STAGED_EXECUTABLES";
+fn staged_work() -> Result<()> {
+    const OWNER: &str = "SNEK_TEST_STAGED_WORK";
     if std::env::var_os(OWNER).is_some() {
         staging_hides_siblings_and_freezes_inputs()?;
+        legacy_work_needs_age_and_an_idle_or_missing_lock()?;
+        failed_removal_keeps_the_lock_for_the_next_sweep()?;
         hosted_steps_use_staged_tools_and_scratch_outputs()?;
         #[cfg(target_os = "linux")]
         expected_panics_require_the_backend_signal_and_message()?;
         return Ok(());
     }
     let status = Command::new(std::env::current_exe()?)
-        .args(["--exact", "sandbox::test::staged_executables"])
+        .args(["--exact", "sandbox::test::staged_work"])
         .env(OWNER, "1")
         .status()?;
-    ensure!(status.success(), "staged executable tests failed: {status}");
+    ensure!(status.success(), "staged work tests failed: {status}");
     Ok(())
 }
 
@@ -84,6 +86,11 @@ fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
     fs::write(&source, "input")?;
     fs::write(root.path().join("sibling.rt"), "undeclared\n")?;
     let input = "crates/example/src/main.rt";
+    assert!(
+        sealed
+            .stage(vec![(".lock", source.clone())], None, false)
+            .is_err()
+    );
     let work = sealed.stage(vec![(input, source.clone())], None, true)?;
     let result = work.run(&["stdlib/rattle".into()], &[], None, None, None, None)?;
     assert_eq!(result.status, 7, "{}", result.text);
@@ -116,11 +123,16 @@ fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
     for name in ["stdlib", "rattle"] {
         assert!(work.path(name).is_dir());
     }
-    let path = work.dir.path().to_owned();
-    sweep_stale(root.path())?;
+    let path = work.dir.clone();
+    let lock = path.with_added_extension("lock");
+    assert!(lock.is_file());
+    assert!(!path.join(".lock").exists());
+    sweep_stale(root.path(), Duration::ZERO)?;
     assert!(path.exists());
+    assert!(lock.is_file());
     drop(work);
     assert!(!path.exists());
+    assert!(!lock.exists());
     thaw(root.path())?;
     Ok(())
 }
@@ -129,6 +141,61 @@ fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
 fn root_user() -> bool {
     // SAFETY: geteuid takes no arguments.
     unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(unix)]
+fn legacy_work_needs_age_and_an_idle_or_missing_lock() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let lockless = root.path().join("work.1.lockless");
+    let legacy = root.path().join("work.2.legacy");
+    fs::create_dir_all(lockless.join("home"))?;
+    fs::write(lockless.join("home/leftover"), "partial")?;
+    fs::create_dir(&legacy)?;
+    let lock = File::create_new(legacy.join(".lock"))?;
+    sweep_stale(root.path(), LEGACY_GRACE)?;
+    assert!(lockless.join("home/leftover").is_file());
+    assert!(legacy.is_dir());
+
+    lock.lock()?;
+    for dir in [&lockless, &legacy] {
+        File::open(dir)?.set_modified(std::time::SystemTime::UNIX_EPOCH)?;
+    }
+    sweep_stale(root.path(), LEGACY_GRACE)?;
+    assert!(!lockless.exists());
+    assert!(legacy.is_dir());
+    drop(lock);
+    sweep_stale(root.path(), LEGACY_GRACE)?;
+    assert!(!legacy.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+fn failed_removal_keeps_the_lock_for_the_next_sweep() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let sealed = sealed(root.path())?;
+    let work = sealed.stage(Vec::new(), None, false)?;
+    let dir = work.dir.clone();
+    let lock = dir.with_added_extension("lock");
+    // Make remove_dir_all fail even as root, then restore the frozen tree.
+    let saved = root.path().join("saved");
+    fs::rename(&dir, &saved)?;
+    fs::write(&dir, "not a directory")?;
+    drop(work);
+    assert!(lock.is_file());
+
+    let orphan = root.path().join("work.3.orphan.lock");
+    File::create_new(&orphan)?;
+    sweep_stale(root.path(), LEGACY_GRACE)?;
+    assert!(!orphan.exists());
+    assert!(lock.is_file());
+    assert!(dir.is_file());
+
+    fs::remove_file(&dir)?;
+    fs::rename(saved, &dir)?;
+    sweep_stale(root.path(), LEGACY_GRACE)?;
+    assert!(!dir.exists());
+    assert!(!lock.exists());
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -182,15 +249,15 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
     assert_eq!(child.wait()?.code(), Some(128 + libc::SIGTERM));
     assert_eq!(out.read_to_end(&mut Vec::new())?, 0);
-    let workdirs = || -> Result<usize> {
+    let work_entries = || -> Result<usize> {
         Ok(fs::read_dir(root.path())?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("work."))
             .count())
     };
-    assert_eq!(workdirs()?, 1);
-    sweep_stale(root.path())?;
-    assert_eq!(workdirs()?, 0);
+    assert_eq!(work_entries()?, 2); // The directory and its sibling lock.
+    sweep_stale(root.path(), LEGACY_GRACE)?;
+    assert_eq!(work_entries()?, 0);
     Ok(())
 }
 
