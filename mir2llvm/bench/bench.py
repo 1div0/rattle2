@@ -169,7 +169,17 @@ def measure(*command, stdin=None, inside=()):
         sys.exit(f"{command}: {done.returncode}\n{done.stderr[-4000:]}")
     if MAC:
         found = {name: int(it) for it, name in re.findall(r"(\d+)  (instructions retired|cycles elapsed)", done.stderr)}
-        rss = int(re.search(r"maximum resident set size \(kbytes\): (\d+)", done.stderr)[1]) * 1024
+        # BSD time reports bytes as `N  maximum resident set size`; GNU time
+        # reports KiB with the label after the number. Keep the benchmark's
+        # RSS unit as bytes on both paths.
+        match = re.search(r"maximum resident set size \(kbytes\):\s*(\d+)", done.stderr)
+        if match is not None:
+            rss = int(match[1]) * 1024
+        else:
+            match = re.search(r"^\s*(\d+)\s+maximum resident set size\s*$", done.stderr, re.MULTILINE)
+            if match is None:
+                raise RuntimeError("time did not report maximum resident set size")
+            rss = int(match[1])
         return [found["instructions retired"], found["cycles elapsed"], elapsed, rss], done.stdout
     lines = [json.loads(it) for it in done.stderr.splitlines() if it.startswith("{")]
     instructions, cycles, _clock = [float(it["counter-value"]) for it in lines]

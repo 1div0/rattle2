@@ -18,20 +18,34 @@ let
   # The hosted runtime allocation fixture uses the same pinned mimalloc object
   # as the bootstrap shell. It is a test input, never a default application
   # allocator.
-  mimalloc = if isLinux then pkgs.runCommand "mir2llvm-mimalloc" { } ''
-    mkdir -p "$out"
-    ${MIR2LLVM_CLANG} -target ${cpu}-unknown-linux-musl -O3 -std=c17 -DNDEBUG -DMI_MALLOC_OVERRIDE -fno-builtin-malloc \
-      -nostdlibinc -isystem ${lib.getDev pkgs.musl}/include -I ${pkgs.mimalloc.src}/include \
-      -c ${pkgs.mimalloc.src}/src/static.c -o "$out/malloc.o"
-  '' else null;
+  mimalloc =
+    if isLinux then
+      pkgs.runCommand "mir2llvm-mimalloc" { } ''
+        mkdir -p "$out"
+        ${MIR2LLVM_CLANG} -target ${cpu}-unknown-linux-musl -O3 -std=c17 -DNDEBUG -DMI_MALLOC_OVERRIDE -fno-builtin-malloc \
+          -nostdlibinc -isystem ${lib.getDev pkgs.musl}/include -I ${pkgs.mimalloc.src}/include \
+          -c ${pkgs.mimalloc.src}/src/static.c -o "$out/malloc.o"
+      ''
+    else
+      null;
 in
 {
   # `mir2llvm` writes text for just this LLVM, which has the version of rustc's own. `just llvm` and `just llvm-bench` use this shell.
-  llvm = pkgs.mkShellNoCC {
-    packages = [ tools ] ++ lib.optionals isLinux [ pkgs.perf pkgs.time ];
-    inherit MIR2LLVM_CLANG;
-    MIR2LLVM_TEST_ALLOCATOR = lib.optionalString isLinux "${mimalloc}/malloc.o";
-  };
+  llvm = pkgs.mkShellNoCC (
+    {
+      packages = [
+        tools
+      ]
+      ++ lib.optionals isLinux [
+        pkgs.perf
+        pkgs.time
+      ];
+      inherit MIR2LLVM_CLANG;
+    }
+    // lib.optionalAttrs isLinux {
+      MIR2LLVM_TEST_ALLOCATOR = "${mimalloc}/malloc.o";
+    }
+  );
 }
 // lib.optionalAttrs isLinux {
   # What `rattle/stdlib.sh` builds the ARM64 compiler and its tools with, so that they run on any Linux. It is for use in the general
