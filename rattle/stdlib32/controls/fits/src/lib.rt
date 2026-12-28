@@ -1,4 +1,0 @@
-#[total]
-pub fn blocks(count: u16) -> usize {
-    count as usize * 0xffff
-}

@@ -5,6 +5,8 @@
 #![never_panics]
 #![total]
 
+ghost { from std.List use zip_with };
+
 mod calls;
 mod cases;
 mod scalar;
@@ -48,6 +50,14 @@ pub fn mask(bytes: &mut [u8], key: u32)
     vectors::mask(bytes, key)
 }
 
+/// The mean of each byte with a sample that is first clamped to a byte, rounded up, as a video decoder blends two predictions.
+/// No wire has it: it is here for `mir2rs/tests/sets.rs`, which wants one instruction for the clamp and one for the mean.
+pub fn blend(bytes: [u8; 16], samples: [i16; 16]) -> [u8; 16]
+    ensures { result ≡ zip_with specs.blended bytes samples }
+{
+    vectors::blend(bytes, samples)
+}
+
 /// `read_varints`, one at a time.
 pub fn scalar_read_varints(bytes: &[u8], values: &mut [u64]) -> Read
     ensures { specs.ReadsAll bytes.now values.old values.new result.count result.used }
@@ -74,5 +84,5 @@ fn recorded() {
 #[unconfined]
 fn main() -> u8 {
     recorded();
-    if cases::varints_cases(&[1, 2, 3, 4]) == cases::mask_cases(&[1, 2, 3, 4, 5, 6]) { 1 } else { 0 }
+    if cases::varints_cases(&[1, 2, 3, 4]) ^ cases::blend_cases(&[7]) == cases::mask_cases(&[1, 2, 3, 4, 5, 6]) { 1 } else { 0 }
 }

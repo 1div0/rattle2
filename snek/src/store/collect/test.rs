@@ -404,8 +404,11 @@ fn a_killed_run_pins_nothing() {
         .unwrap();
     child.stderr.as_mut().unwrap().read_exact(&mut [0]).unwrap();
     let alive = collect(root.path(), NOTHING, day(99), false);
+    // `wait` closes it otherwise, and on macOS the child can then still end by itself, which deletes its folder.
+    let stdin = child.stdin.take();
     child.kill().unwrap();
     child.wait().unwrap();
+    drop(stdin);
     assert_eq!(alive.unwrap().entries, 0);
     assert_eq!(count(&root), (1, 1));
     assert_eq!(fs::read_dir(root.path().join("runs")).unwrap().count(), 2);
@@ -718,5 +721,56 @@ fn mir_and_lines_that_nothing_needed_for_long_go() {
         mirs.add(b"new").unwrap();
         collect(root.path(), days(30), SystemTime::now(), false).unwrap();
         assert_eq!((old.exists(), used.exists()), (false, true));
+    }
+}
+
+/// What `snek release` keeps obeys both limits, whether or not a run ever opened the cache.
+#[test]
+fn releases_go_by_age_and_then_by_size() {
+    for has_runs in [false, true] {
+        let root = TempDir::new().unwrap();
+        if has_runs {
+            drop(open(&root, 0));
+        }
+        let kept = || {
+            let mut names = Vec::new();
+            for folder in RELEASES {
+                for file in fs::read_dir(root.path().join(folder)).unwrap() {
+                    names.push(file.unwrap().file_name().into_string().unwrap());
+                }
+            }
+            names.retain(|name| name != "stray");
+            names.sort();
+            names
+        };
+        // The folders share the limit, and the order of their names says nothing.
+        let files = [
+            (RELEASES[0], "d.json", 1),
+            (RELEASES[1], "c.crate", 2),
+            (RELEASES[0], "b.json", 3),
+            (RELEASES[1], "a.crate", 4),
+        ];
+        for (folder, name, at) in files {
+            fs::create_dir_all(root.path().join(folder)).unwrap();
+            let path = root.path().join(folder).join(name);
+            fs::write(&path, [0; 10]).unwrap();
+            let file = fs::File::options().append(true).open(path).unwrap();
+            file.set_modified(day(at)).unwrap();
+        }
+        // It wrote no folder there, which counts for nothing and stops nothing.
+        for folder in RELEASES {
+            fs::create_dir(root.path().join(folder).join("stray")).unwrap();
+        }
+        let limits = |age, size| Limits { size, ..days(age) };
+        assert_eq!(tidy(&root, limits(9, 40), 5).copies, 0);
+        let would = collect(root.path(), limits(3, 40), day(5), true).unwrap();
+        assert_eq!((would.copies, would.freed, would.left), (1, 10, 30));
+        assert_eq!(kept().len(), 4);
+        assert_eq!(tidy(&root, limits(3, 40), 5), would);
+        assert_eq!(kept(), ["a.crate", "b.json", "c.crate"]);
+        let done = tidy(&root, limits(9, 19), 5);
+        assert_eq!((done.copies, done.freed, done.left), (2, 20, 10));
+        assert_eq!(kept(), ["a.crate"]);
+        assert_eq!(tidy(&root, limits(9, 0), 5).left, 0);
     }
 }
