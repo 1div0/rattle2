@@ -127,7 +127,7 @@ pub(super) fn tests(
     };
     // Rattle traps with SIGILL on x86. mir2llvm_abort calls abort() (SIGABRT).
     let panic_status = if hosted { 134 } else { 132 };
-    let tests = fs::read_to_string(work.path(list))?;
+    let tests = fs::read_to_string(work.path(relative(list)?))?;
     let (mut passed, mut failed) = (0u64, 0u64);
     let mut report_text = String::new();
     if tests.trim().is_empty() {
@@ -179,7 +179,7 @@ fn time(work: &Work<'_>, program: usize, entry: usize, passes: u64) -> Result<(u
     ])
     .stdout(File::create(work.path("tmp/total"))?);
     let start = Instant::now();
-    let (child, _group) = process::spawn(&mut cmd)?;
+    let (child, mut group) = process::spawn(&mut cmd)?;
     let mut status = 0;
     let mut used = std::mem::MaybeUninit::uninit();
     let pid = i32::try_from(child.id())?;
@@ -200,6 +200,7 @@ fn time(work: &Work<'_>, program: usize, entry: usize, passes: u64) -> Result<(u
     );
     // SAFETY: wait4 returned the requested PID and filled the usage record.
     let used = unsafe { used.assume_init() };
+    group.reaped();
     let ns = |t: libc::timeval| {
         (t.tv_sec as u128)
             .saturating_mul(1_000_000_000)

@@ -3,7 +3,7 @@
 use crate::{
     cores::Cores,
     repo::Pins,
-    store::{Hashing, Store, copy},
+    store::{Hashing, Store, copy, hash},
 };
 use anyhow::{Context, Result, bail, ensure};
 use snek::{
@@ -33,8 +33,12 @@ mod tool;
 pub(crate) mod worker;
 
 const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
-const CODE: &str = concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST"));
-
+// This marker is embedded in the executable so a copied worker cannot hide a
+// change to the sandbox implementation from the cache key.
+#[used]
+static SOURCE_MARKER: &[u8] =
+    concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST")).as_bytes();
+const SOURCE: &str = env!("SNEK_SANDBOX_DIGEST");
 pub struct Done {
     pub status: u8,
     pub outputs: Outputs,
@@ -51,16 +55,36 @@ struct Sealed {
     checkout: PathBuf,
     commit: String,
     work_root: PathBuf,
-    code: &'static str,
+    worker: Digest,
+    image_tools: Digest,
+    source: Digest,
 }
 impl Sealed {
     fn digest(&self) -> Digest {
         Digest::of_parts([
             LAYOUT.as_bytes(),
             self.commit.as_bytes(),
-            self.code.as_bytes(),
+            self.worker.as_bytes(),
+            self.image_tools.as_bytes(),
+            self.source.as_bytes(),
         ])
     }
+}
+
+fn tool_version(program: &str, args: &[&str]) -> Result<Digest> {
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .with_context(|| format!("can't run {program} for image cache key"))?;
+    ensure!(
+        output.status.success(),
+        "{program} failed while reading its version: {}",
+        code(&output)
+    );
+    Ok(Digest::of_parts([
+        output.stdout.as_slice(),
+        output.stderr.as_slice(),
+    ]))
 }
 
 impl Sandbox {
@@ -68,33 +92,39 @@ impl Sandbox {
         let work_root = caches.join("rattle2/snek");
         fs::create_dir_all(&work_root)?;
         sweep_stale(&work_root)?;
-        let sealed = Sealed {
-            stdlib: pins.stdlib.clone(),
-            checkout: pins.checkout.clone(),
-            commit: pins.commit.clone(),
-            work_root,
-            code: if crate::scale() {
-                "scale stub (no proof)"
-            } else {
-                CODE
-            },
-        };
-        for folder in [&sealed.stdlib, &sealed.checkout] {
-            ensure!(folder.is_dir(), "missing {}", folder.display());
-            freeze(folder)?;
-        }
         let worker = std::env::current_exe()?;
         // Unit tests run inside libtest, which has no __step entry point.
         #[cfg(test)]
         let worker = std::env::var_os("SNEK_WORKER")
             .map(PathBuf::from)
             .unwrap_or(worker);
+        let worker_hash = hash(&File::open(&worker)?)?;
+        // Foreign image scripts may invoke either compiler. Include both
+        // versions in the sandbox identity so an image is never reused after
+        // its host toolchain changes.
+        let cc = tool_version("cc", &["--version"])?;
+        let rustc = tool_version("rustc", &["-vV"])?;
+        let image_tools = Digest::of_parts([cc.as_bytes(), rustc.as_bytes()]);
+        let source = SOURCE.parse().context("invalid sandbox source digest")?;
+        let sealed = Sealed {
+            stdlib: pins.stdlib.clone(),
+            checkout: pins.checkout.clone(),
+            commit: pins.commit.clone(),
+            work_root,
+            worker: worker_hash,
+            image_tools,
+            source,
+        };
+        for folder in [&sealed.stdlib, &sealed.checkout] {
+            ensure!(folder.is_dir(), "missing {}", folder.display());
+        }
         let places = vec![
             pins.stdlib.clone().into(),
             pins.stdlib_hash.clone().into(),
             pins.checkout.clone().into(),
             pins.commit.clone().into(),
-            sealed.code.into(),
+            image_tools.to_string().into(),
+            source.to_string().into(),
             worker.into(),
         ];
         Ok(Self {
@@ -226,6 +256,12 @@ fn thaw(path: &Path) -> io::Result<()> {
 }
 
 fn sweep_stale(root: &Path) -> Result<()> {
+    let gate = crate::store::open_lock(root.join(".gate"))?;
+    gate.lock()?;
+    sweep_stale_locked(root)
+}
+
+fn sweep_stale_locked(root: &Path) -> Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("work.")
@@ -241,6 +277,9 @@ fn sweep_stale(root: &Path) -> Result<()> {
         if lock.try_lock().is_err() {
             continue;
         }
+        // Windows refuses to remove a directory while its lock handle is
+        // open. The gate still excludes concurrent staging and sweeping.
+        drop(lock);
         if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
             && e.kind() != io::ErrorKind::NotFound
         {
@@ -268,6 +307,8 @@ impl Sealed {
         image: Option<&str>,
         has_checkout: bool,
     ) -> Result<Work<'_>> {
+        let gate = crate::store::open_lock(self.work_root.join(".gate"))?;
+        gate.lock()?;
         let dir = tempfile::Builder::new()
             .prefix(&format!("work.{}.", std::process::id()))
             .tempdir_in(&self.work_root)?;
@@ -278,6 +319,7 @@ impl Sealed {
             commit: &self.commit,
             _lock: lock,
         };
+        drop(gate);
         for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
             fs::create_dir(work.path(name))?;
         }
@@ -307,16 +349,35 @@ impl Sealed {
                 freeze(&entry.path())?;
             }
         }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
-            if has_checkout {
-                std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
-            }
+        copy_tree(&self.stdlib, &work.path("stdlib"))?;
+        if has_checkout {
+            copy_tree(&self.checkout, &work.path("rattle"))?;
+        }
+        freeze(&work.path("stdlib"))?;
+        if has_checkout {
+            freeze(&work.path("rattle"))?;
         }
         mode(work.dir.path(), 0o555)?;
         Ok(work)
     }
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let metadata = fs::metadata(from)?;
+    if metadata.is_dir() {
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if metadata.is_file() {
+        fs::copy(from, to)?;
+        #[cfg(unix)]
+        mode(to, metadata.permissions().mode() & 0o777)?;
+    } else {
+        bail!("{} is not a regular file or directory", from.display());
+    }
+    Ok(())
 }
 
 impl Work<'_> {

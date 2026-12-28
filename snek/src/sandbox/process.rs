@@ -26,14 +26,7 @@ pub fn inherit_process_group() {
 
 #[cfg(unix)]
 fn inherited_process_group() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        INHERIT_GROUP.load(Ordering::Acquire)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
+    INHERIT_GROUP.load(Ordering::Acquire)
 }
 
 #[cfg(unix)]
@@ -66,22 +59,76 @@ fn watch() -> Result<()> {
 pub struct Group {
     id: i32,
     inherited: bool,
+    armed: bool,
 }
-impl Drop for Group {
-    fn drop(&mut self) {
-        let mut groups = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
+impl Group {
+    /// The child was reaped by its owner. Never signal this PID again because
+    /// it may already belong to an unrelated process.
+    pub fn reaped(&mut self) {
+        if self.armed {
+            let mut groups = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
+            groups.remove(&(self.id, self.inherited));
+            self.armed = false;
+        }
+    }
+
+    /// Kill the owned group while the leader is still running. The caller
+    /// waits for the leader before calling [`Group::reaped`].
+    pub(crate) fn kill(&self) {
         #[cfg(unix)]
         let _ = if self.inherited {
             // The native runner owns the inherited group. Killing it here
-            // would also kill the worker and runner, so stop this child's
-            // entire tree instead.
+            // would also kill the worker and runner, so stop this child's tree
+            // instead.
             kill_inherited(self.id)
         } else {
             kill_process_group(self.id, Signal::KILL)
         };
-        groups.remove(&(self.id, self.inherited));
+        #[cfg(windows)]
+        let _ = terminate(self.id);
     }
 }
+impl Drop for Group {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.kill();
+        self.reaped();
+    }
+}
+
+#[cfg(windows)]
+fn terminate(id: i32) -> io::Result<()> {
+    // SAFETY: the handle is opened for the one child process we own and is
+    // closed on every successful or failed path.
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, 0, id as u32);
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let result = TerminateProcess(handle, 1);
+        let error = if result == 0 {
+            Some(io::Error::last_os_error())
+        } else {
+            None
+        };
+        CloseHandle(handle);
+        error.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, id: u32) -> *mut std::ffi::c_void;
+    fn TerminateProcess(handle: *mut std::ffi::c_void, code: u32) -> i32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+}
+#[cfg(windows)]
+const PROCESS_TERMINATE: u32 = 0x0001;
+#[cfg(windows)]
+const SYNCHRONIZE: u32 = 0x0010_0000;
 
 #[cfg(unix)]
 fn kill_inherited(pid: i32) -> std::io::Result<()> {
@@ -141,7 +188,14 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     #[cfg(not(unix))]
     let inherited = false;
     groups.insert((id, inherited));
-    Ok((child, Group { id, inherited }))
+    Ok((
+        child,
+        Group {
+            id,
+            inherited,
+            armed: true,
+        },
+    ))
 }
 
 pub fn output(cmd: &mut Command) -> Result<Output> {
@@ -162,7 +216,7 @@ pub(super) fn test_output_with_limit(
 }
 
 fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Output> {
-    let (mut child, group) = spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    let (mut child, mut group) = spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let mut out = child.stdout.take().context("no stdout")?;
     let mut err = child.stderr.take().context("no stderr")?;
     let mut stdout = Vec::new();
@@ -178,10 +232,17 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
             match receive.recv_timeout(limit) {
                 Ok(status) => status,
                 Err(_) => {
-                    // Dropping the guard below kills the child. It also kills
-                    // descendants for an owned group or the inherited command
-                    // tree. Keep a status so callers can report which test
-                    // timed out.
+                    // Kill before the waiter can reap the child. On Windows,
+                    // process groups are unavailable and the child must be
+                    // terminated explicitly.
+                    group.kill();
+                    // Wait for the owner thread to reap the leader before
+                    // disarming the guard. This closes the PID-reuse window.
+                    if receive.recv().is_err() {
+                        return Err(anyhow::anyhow!("the child waiter ended before reaping"));
+                    }
+                    // Keep a status so callers can report which test timed
+                    // out. The waiter thread still joins below.
                     #[cfg(unix)]
                     {
                         use std::os::unix::process::ExitStatusExt;
@@ -197,7 +258,9 @@ fn capture(cmd: &mut Command, limit: Option<std::time::Duration>) -> Result<Outp
         } else {
             child.wait()
         };
-        drop(group);
+        if result.is_ok() {
+            group.reaped();
+        }
         a.join().map_err(|_| anyhow::anyhow!("reading stdout"))??;
         b.join().map_err(|_| anyhow::anyhow!("reading stderr"))??;
         anyhow::Ok(result?)

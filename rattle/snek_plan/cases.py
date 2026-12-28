@@ -51,20 +51,6 @@ class Plan:
         inputs = {path: number(self.wrote[path]) for path in reads}
         inputs = {path: b"\1" + it for path, it in inputs.items()}
         inputs |= {f"crates/{one.name}/{path}": b"\0" + digest for path, digest, _ in files}
-        # Rattle reopens source files that a contracts, theorem or typing
-        # producer recorded. Keep the generator's inputs in lockstep with
-        # `snek_plan::covers::expanded`, including the tracked `.rti`/`.rtc`
-        # interfaces inherited through a producer step.
-        if kind in {"contracts", "theorem", "typing", "verdict"}:
-            for path, source in list(inputs.items()):
-                if not source.startswith(b"\1"):
-                    continue
-                parent = self.steps[int.from_bytes(source[1:], "little")]
-                if parent[1][1] not in {"contracts", "theorem", "typing"}:
-                    continue
-                for inherited, origin in parent[2].items():
-                    if origin.startswith(b"\0") or inherited.endswith((".rti", ".rtc")):
-                        inputs.setdefault(inherited, origin)
         command = ["stdlib/rattle", kind, "--output", outputs[0], *words]
         self.steps.append([int(one.name[1:]), command, inputs, outputs, False])
         self.wrote |= {path: len(self.steps) - 1 for path in outputs}

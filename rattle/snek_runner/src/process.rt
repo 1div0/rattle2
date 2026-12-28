@@ -28,6 +28,21 @@ fn start(words: &[Vec<u8>], output: i32, errors: &File, cores: &Option<File>) ->
     if child <= 0 { Err(format!("can't start {}: error {}", name(words), 0 - child as i64)) } else { Ok(child) }
 }
 
+fn start_at(words: &[Vec<u8>], cwd: &str, errors: &File) -> Result<i32, String> {
+    let cores = -1;
+    let child = foreign::spawn_at(&joined(words)?, cwd.as_bytes(), -1, errors.as_raw_fd(), cores);
+    if child <= 0 { Err(format!("can't start {}: error {}", name(words), 0 - child as i64)) } else { Ok(child) }
+}
+
+fn wait_status(child: i32) -> Result<u8, String> {
+    match foreign::wait(child) {
+        0 => Ok(0),
+        it if it < 0 => Err(format!("can't wait for it: error {}", 0 - it as i64)),
+        it if it >= 256 => Err(format!("signal {}", it - 256)),
+        it => u8::try_from(it).map_err(|_| format!("invalid exit status {it}")),
+    }
+}
+
 fn wait(child: i32) -> Result<(), String> {
     match foreign::wait(child) {
         0 => Ok(()),
@@ -40,6 +55,11 @@ fn wait(child: i32) -> Result<(), String> {
 /// Runs a program whose output and errors both go to this file. The error is how it ended, if that wasn't well.
 pub fn run(words: &[Vec<u8>], to: &File) -> Result<(), String> {
     wait(start(words, to.as_raw_fd(), to, &None)?)
+}
+
+/// Runs a command directly from a fresh staging directory with a cleared environment.
+pub fn run_at(words: &[Vec<u8>], cwd: &str, to: &File) -> Result<u8, String> {
+    wait_status(start_at(words, cwd, to)?)
 }
 
 /// Runs a program and gives its output to `read`, which may stop before its end. Returns that and how the program ended.

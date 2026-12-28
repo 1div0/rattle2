@@ -1,6 +1,6 @@
 -- What `proven` comes to: for each file that the crates have now, a process finished that read it as it is and proved.
 from Prim.Native.Nat use ℕ, suc, zero
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, has_some, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
 from Rattle.snek_key.types use request-Entry as Entry
 from Rattle.snek_ledger.specs.Commands use Text
 from Rattle.snek_ledger.specs.Lemmas.Trees use same_some
@@ -14,21 +14,20 @@ use Rattle.snek_ledger.types as ledger
 from Rattle.snek_plan.specs.Crates use is_in, is_there
 from Rattle.snek_plan.specs.Lemmas.Reading use
     Only, StepOf, a_theorem, a_theorem_of_program, its_contracts, reads_only_its_own, see_keeps, see_reads
-from Rattle.snek_plan.specs.Plans use AreLibraries, Covers, Is, IsLibrary, inherited
+from Rattle.snek_plan.specs.Plans use AreLibraries, Covers, Is, IsLibrary
 from Rattle.snek_plan.specs.Steps use at_path, contracts, name_specs, see, theorem, theorem_of_program
 from Rattle.snek_plan.types use
     Lemmas, Proofs, Specs, Src, covers-Subject as Subject, crates-Crate as Crate, crates-File as CrateFile, crates-Logic as Logic,
     crates-Part as Part, draft-Draft as Draft, steps-Planned as Planned
 from RattleGenerated.Prelude use Bool, Option, Some, eqb, false, true, ◌&&◌, ◌<◌, ◌≤◌
 from native.List use length
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub direct : {steps : List Step} {needs : List ℕ} {id : ℕ} {wanted : Draft} (is : Is steps needs id wanted)
     → (x : Input) → Has wanted.inputs x → Has is.step.inputs x
-direct {steps} {wanted = wanted} is x there =
-    is.all_inputs x (there.0, at_front wanted.inputs (inherited steps wanted.inputs []) there.0 (at_bound wanted.inputs there.0 there.1) ∙ there.1)
+direct is x there = is.no_less x there
 
 -- A file that a crate has for its proof.
 pub data IsSource (path : Text) : Type 0 where
@@ -182,26 +181,11 @@ nothing_is_stale h it aim of mir covers proven i one file is there present insid
     record {
       id = read.id; wanted = read.wanted; kind = read.kind; is = read.is; verdict = verdict;
       command = sym (ap (λ it. it.command) same) ∙ read.is.command;
-      read = read_ours (at_path one file.path) file.digest verdict.read (subst (λ it. Has it.inputs (input one file)) same (direct read.is (input one file) read.there))
+      read = read_ours (at_path one file.path) file.digest verdict.read (subst (λ it. Has it.inputs (input one file)) same (read.is.no_less (input one file) read.there))
     }
 
--- Every source is either the crate's own current file or a tracked input of a declared proof dependency.
-split_inputs : (a b : List Input) (x : Input) → Has (a ++ b) x → Has a x ⊎ Has b x
-split_inputs [] b x there = inr there
-split_inputs (_ ∷ rest) b x (zero, is) = inl (0, is)
-split_inputs (_ ∷ rest) b x (suc i, is) = elim (split_inputs rest b x (i, is)) [
-  | inl (j, there) ↦ inl (suc j, there)
-  | inr there ↦ inr there
-  ]
-
+-- And a step that the plan has for a crate reads no other file of ours: each is one of the crate's, by its path and as it is now.
 nothing_else_is_read : {steps : List Step} {needs : List ℕ} {id : ℕ} {logics : Logic} {made : List Planned} {one : Crate}
     {as_program : Bool} {wanted : Draft}
-    → StepOf logics made one as_program wanted → (is : Is steps needs id wanted)
-    → (x : Input) (digest : Text) → Has is.step.inputs x → x.source ≡ File digest
-    → ((file : CrateFile) × Has one.files file × (is_there as_program file ≡ true) × (x.path ≡ at_path one file.path) × (file.digest ≡ digest))
-      ⊎ Has (inherited steps wanted.inputs []) x
-nothing_else_is_read {steps} {wanted = wanted} kind is x digest there source =
-    elim (split_inputs wanted.inputs (inherited steps wanted.inputs []) x (is.no_more x there)) [
-    | inl own ↦ inl (reads_only_its_own kind x digest own source)
-    | inr tracked ↦ inr tracked
-    ]
+    → StepOf logics made one as_program wanted → (is : Is steps needs id wanted) → Only one as_program is.step.inputs
+nothing_else_is_read kind is x digest there source = reads_only_its_own kind x digest (is.no_more x there) source

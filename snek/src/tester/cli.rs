@@ -34,7 +34,10 @@ impl Words {
     /// Fails before anything runs if this host can't run one of the targets.
     pub fn check(&self) -> Result<()> {
         if self.cargo.is_empty() {
-            choose(&host(&inherited())?.0, &self.targets)?;
+            choose(
+                &host(&inherited(), self.targets.iter().any(|it| it == "armv7"))?.0,
+                &self.targets,
+            )?;
         }
         Ok(())
     }
@@ -46,7 +49,7 @@ impl Words {
 }
 
 /// This host, and what its rustc says of itself.
-pub(super) fn host(environment: &Environment) -> Result<(Host, String)> {
+pub(super) fn host(environment: &Environment, wants_armv7: bool) -> Result<(Host, String)> {
     let mut rustc = process::command(environment, OsStr::new("rustc"), &BTreeMap::new());
     let said = rustc.arg("-vV").output().context("can't start rustc")?;
     ensure!(said.status.success(), "rustc doesn't say its version");
@@ -57,7 +60,7 @@ pub(super) fn host(environment: &Environment) -> Result<(Host, String)> {
     // On ARM64, Linux rejects a 32-bit personality when it can't execute AArch32 programs.
     let has_aarch32 = match (arch, os) {
         ("arm", "linux") => true,
-        ("aarch64", "linux") => {
+        ("aarch64", "linux") if wants_armv7 => {
             process::command(environment, OsStr::new("linux32"), &BTreeMap::new())
                 .arg("true")
                 .output()
@@ -83,7 +86,7 @@ pub(super) fn run_cargo(words: &Words) -> Result<ExitCode> {
         bail!("say with one --target how Cargo runs");
     };
     let environment = inherited();
-    let host = host(&environment)?.0;
+    let host = host(&environment, name == "armv7")?.0;
     let target = named(&host, name)?;
     let mut cargo = match target.tool {
         Tool::Cargo => process::command(&environment, OsStr::new("cargo"), &target.environment),

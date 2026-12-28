@@ -13,9 +13,9 @@ Decided 2026-12-26 (maintainer, `/quest-plan`):
 - ✅ Unblock `moq-dev/moq` Rattle setup ([`moq-dev/moq#14480`](https://github.com/moq-dev/moq/issues/14480)) in parallel with `moq-dev/kodecs#642` / [`#679`](https://github.com/moq-dev/kodecs/issues/679) as soon as `snek-v0.2.0` ships (rejected: keeping `moq` waiting sequentially on `kodecs#539`).
 
 Decided 2026-12-27 (maintainer, `/quest-plan`):
-- ✅ Gate `snek-v0.2.0` on [`/quest/m9/snek-staged-runner-hardening.md`](/quest/m9/snek-staged-runner-hardening.md) and defer [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) until after `snek-v0.2.0` and the first shadow-port graduations (`retire-kodecs-h265` + `retire-moq-auth`), so `azure-arm` proving unblocks `moq-dev/kodecs` and `moq-dev/moq` without a rename bottleneck (rejected: keeping the repo rename in front of `v0.2.0`).
+- ✅ Gate `snek-v0.2.0` on [PR #580](https://github.com/kixel-ai/rattle2/pull/580) and defer [`/quest/m19/rename-rattle2-to-snek.md`](/quest/m19/rename-rattle2-to-snek.md) until after `snek-v0.2.0` and the first shadow-port graduations (`retire-kodecs-h265` + `retire-moq-auth`), so `azure-arm` proving unblocks `moq-dev/kodecs` and `moq-dev/moq` without a rename bottleneck (rejected: keeping the repo rename in front of `v0.2.0`).
 
-Steps once [`/quest/m9/snek-staged-runner-hardening.md`](/quest/m9/snek-staged-runner-hardening.md) is merged on `main`:
+Steps once [PR #580](https://github.com/kixel-ai/rattle2/pull/580) is merged on `main`:
 
 - Trigger `gh workflow run release.yml --ref main -f version=0.2.0` and wait for all four build jobs (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-windows`, each verified by `snek/tests/standalone.sh`) and the `publish` job to succeed.
 - Verify `gh release view snek-v0.2.0` lists all four `snek-<platform>.tar.gz` archives + `SHA256SUMS`, verify `gh attestation verify` passes, and verify the pre-compiled `aarch64-linux` and `x86_64-linux` `stdlib-<sha>.tar.zst` bundles fetch cleanly from `https://mir.moq.dev`.
@@ -23,11 +23,7 @@ Steps once [`/quest/m9/snek-staged-runner-hardening.md`](/quest/m9/snek-staged-r
 
 ## Waiting
 
-- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after [`/quest/m9/snek-staged-runner-hardening.md`](/quest/m9/snek-staged-runner-hardening.md) lands on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
-
-## Required
-
-- [Harden snek staged runner, snek_runner trust boundary, process teardown, and release gates](/quest/m9/snek-staged-runner-hardening.md)
+- Maintainer (action): trigger `gh workflow run release.yml --ref main -f version=0.2.0` after [PR #580](https://github.com/kixel-ai/rattle2/pull/580) lands on `main`, and verify `gh release view snek-v0.2.0` and `gh attestation verify` pass.
 
 ## Related
 

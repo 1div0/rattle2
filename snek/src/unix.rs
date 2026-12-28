@@ -46,9 +46,14 @@ pub fn kill_process_group(pgid: i32, signal: Signal) -> io::Result<()> {
     })?;
     // SAFETY: `kill` accepts any process-group id and signal number. No Rust references cross the FFI boundary.
     let result = unsafe { libc::kill(group, signal.as_raw()) };
-    (result == 0)
-        .then_some(())
-        .ok_or_else(io::Error::last_os_error)
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = io::Error::last_os_error();
+        (error.raw_os_error() == Some(libc::ESRCH))
+            .then_some(())
+            .ok_or(error)
+    }
 }
 
 /// Send a signal to one process. Signal 0 checks whether it still exists.
@@ -78,13 +83,23 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
         order.push(pid);
         let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
             Ok(tasks) => tasks,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(libc::ESRCH) =>
+            {
+                continue;
+            }
             Err(error) => return Err(error),
         };
         for task in tasks {
             let children = match fs::read_to_string(task?.path().join("children")) {
                 Ok(children) => children,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(libc::ESRCH) =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
             for child in children.split_ascii_whitespace() {

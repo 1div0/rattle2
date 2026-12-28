@@ -138,6 +138,24 @@ fn slot<T: Default>(slots: &Slots<T>, digest: Digest) -> Arc<Mutex<T>> {
 }
 
 impl Store {
+    /// Checks every cached step receipt and that each object it names remains present.
+    /// This lightweight check protects the host-wide `checked/` shortcut.
+    pub fn verify_steps(&self) -> Result<()> {
+        for (key, _) in collect::files(&self.root.join("steps"), "")? {
+            let path = self.entry(key);
+            let entry = Entry::parse(key, &fs::read(&path)?)
+                .with_context(|| format!("can't parse {}", path.display()))?;
+            for object in entry.objects() {
+                ensure!(
+                    self.object(object).is_file(),
+                    "{} names missing object {object}",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Opens the cache in this folder for a run that starts now, and deletes what runs that were killed left.
     pub fn open(root: &Path, now: SystemTime) -> Result<Self> {
         let runs = root.join("runs");

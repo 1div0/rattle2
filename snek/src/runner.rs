@@ -291,14 +291,24 @@ impl Asks {
 /// A process of the runner, which only has to be told what to do.
 struct Started {
     child: Child,
-    _group: crate::sandbox::process::Group,
+    group: crate::sandbox::process::Group,
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
-        // One that is over already stays so.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Reap first when it has already exited. Signalling a reaped PID can
+        // hit an unrelated process after the kernel reuses that number.
+        match self.child.try_wait() {
+            Ok(Some(_)) => self.group.reaped(),
+            Ok(None) | Err(_) => {
+                // Kill the owned group before waiting so descendants cannot
+                // outlive the leader, then disarm only after it is reaped.
+                self.group.kill();
+                if self.child.wait().is_ok() {
+                    self.group.reaped();
+                }
+            }
+        }
     }
 }
 
@@ -390,10 +400,7 @@ impl Program {
             .stdout(Stdio::piped());
         let (child, group) = crate::sandbox::process::spawn(&mut command)
             .with_context(|| format!("can't start {}", self.path.display()))?;
-        let mut child = Started {
-            child,
-            _group: group,
-        };
+        let mut child = Started { child, group };
         write(child.child.stdin.as_mut().context("no stdin")?, &self.host)?;
         Ok(child)
     }
@@ -636,6 +643,7 @@ impl Runner<'_> {
         let (mut told, verdicts) =
             self.talk(&mut child.child, session, toolchain, &request, &mut record)?;
         let status = child.child.wait()?;
+        child.group.reaped();
         // A wrong plan ends it with 2, and `refuse_wrong` says which claim that is about.
         ensure!(
             status.success() || verdicts.0.contains(&Verdict::Wrong),

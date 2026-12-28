@@ -24,7 +24,7 @@ static int stream(posix_spawn_file_actions_t *files, int32_t from, int to) {
 }
 
 static int start(char **words, posix_spawn_file_actions_t *files, posix_spawnattr_t *how, int32_t out, int32_t errors,
-		 int32_t cores, int input, pid_t *child) {
+                 int32_t cores, int input, const char *cwd, pid_t *child) {
 	// Rattle's start ignores SIGPIPE, which a child would inherit.
 	sigset_t all, none;
 	sigfillset(&all);
@@ -40,7 +40,9 @@ static int start(char **words, posix_spawn_file_actions_t *files, posix_spawnatt
 	if (error == 0) error = stream(files, out, 1);
 	if (error == 0) error = stream(files, errors, 2);
 	if (error == 0 && cores >= 0) error = posix_spawn_file_actions_adddup2(files, cores, CORES);
-	return error == 0 ? posix_spawnp(child, words[0], files, how, words, environ) : error;
+	if (error == 0 && cwd != NULL) error = posix_spawn_file_actions_addchdir_np(files, cwd);
+	char *clean[] = {"PATH=/usr/bin:/bin", "HOME=home", "TMPDIR=tmp", "LANG=C.UTF-8", "TERM=dumb", NULL};
+	return error == 0 ? posix_spawnp(child, words[0], files, how, words, cwd == NULL ? environ : clean) : error;
 }
 
 // Starts the program that the first word names, looked up in PATH. Each word ends with a NUL. A descriptor below 0 is none, which
@@ -103,7 +105,7 @@ int32_t snek_runner_spawn(const uint8_t *bytes, size_t length, int32_t out, int3
 		posix_spawnattr_t how;
 		error = posix_spawnattr_init(&how);
 		if (error == 0) {
-			error = start(words, &files, &how, out, errors, cores, input, &child);
+			error = start(words, &files, &how, out, errors, cores, input, NULL, &child);
 			posix_spawnattr_destroy(&how);
 		}
 		posix_spawn_file_actions_destroy(&files);
@@ -111,6 +113,49 @@ int32_t snek_runner_spawn(const uint8_t *bytes, size_t length, int32_t out, int3
 	if (input >= 0) close(input);
 	free(words);
 	return error != 0 ? -error : child;
+}
+
+int32_t snek_runner_spawn_at(const uint8_t *bytes, size_t length, const uint8_t *cwd_bytes, size_t cwd_length,
+					 int32_t out, int32_t errors, int32_t cores) {
+	if (cwd_length == 0 || memchr(cwd_bytes, 0, cwd_length) != NULL) return -EINVAL;
+	char *cwd = malloc(cwd_length + 1);
+	if (cwd == NULL) return -ENOMEM;
+	memcpy(cwd, cwd_bytes, cwd_length);
+	cwd[cwd_length] = 0;
+	// Reuse the normal argument parser by copying the command into a NUL-terminated buffer.
+	if (length == 0) { free(cwd); return -EINVAL; }
+	uint8_t *copy = malloc(length);
+	if (copy == NULL) { free(cwd); return -ENOMEM; }
+	memcpy(copy, bytes, length);
+	size_t count = 0;
+	for (size_t i = 0; i < length; i++) count += copy[i] == 0;
+	if (count == 0 || copy[length - 1] != 0) { free(copy); free(cwd); return -EINVAL; }
+	char **words = calloc(count + 1, sizeof(char *));
+	if (words == NULL) { free(copy); free(cwd); return -ENOMEM; }
+	char *word = (char *)copy;
+	for (size_t i = 0; i < count; i++) { words[i] = word; word += strlen(word) + 1; }
+	pid_t child = 0;
+	posix_spawn_file_actions_t files;
+	int error = posix_spawn_file_actions_init(&files);
+	if (error == 0) {
+		posix_spawnattr_t how;
+		error = posix_spawnattr_init(&how);
+		if (error == 0) error = start(words, &files, &how, out, errors, cores, -1, cwd, &child);
+		posix_spawnattr_destroy(&how);
+	}
+	posix_spawn_file_actions_destroy(&files);
+	free(words); free(copy); free(cwd);
+	return error != 0 ? -error : child;
+}
+
+int32_t snek_runner_link(const uint8_t *from, size_t from_length, const uint8_t *to, size_t to_length) {
+	char *a = malloc(from_length + 1), *b = malloc(to_length + 1);
+	if (a == NULL || b == NULL) { free(a); free(b); return -ENOMEM; }
+	memcpy(a, from, from_length); a[from_length] = 0;
+	memcpy(b, to, to_length); b[to_length] = 0;
+	int error = symlink(a, b) == 0 ? 0 : errno;
+	free(a); free(b);
+	return error == 0 ? 0 : -error;
 }
 
 // Waits for a process that this one started. Returns the status that it exited with, or 256 and the signal that ended it, or a

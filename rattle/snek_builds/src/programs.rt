@@ -59,17 +59,11 @@ pub fn path_of_tool(tool: Tool) -> Vec<u8> {
 /// Compiles it.
 pub fn compile_tool(tool: Tool, tools: &Tools) -> Draft {
     let mut draft = Draft::new();
-    let script: &[u8] = match tool {
-        Tool::MirText => b"cd /rattle/rattle && exec python3 -I /ours/steps.py mirtext",
-        Tool::Interpret => b"cd /rattle/rattle && exec python3 -I /ours/steps.py interpret",
-        // `steps.py corpus` makes Rattle's generator of random programs too, which nothing here needs.
-        Tool::Join => b"cd /rattle/rattle && exec python3 -Ic 'import sys; sys.path.insert(0, \"/ours\"); import steps; steps.make_on_compiler(\"join\", \"/ours/corpus/join/src/main.rt\")'",
-        Tool::Lines => b"cd /rattle/rattle && exec python3 -I /ours/lines/make.py",
-    };
-    say_all(&mut draft, &[b"bash", b"-euc", script]);
+    let name = name_of_tool(tool);
+    say_all(&mut draft, &[b"tool", name]);
     match tool {
-        Tool::MirText => read_all(&mut draft, &chosen(&tools.printing, b"/ours/steps.py", b"/ours/mirtext/")),
-        Tool::Interpret => read_all(&mut draft, &chosen(&tools.printing, b"/ours/steps.py", b"/ours/interpret/")),
+        Tool::MirText => read_all(&mut draft, &chosen(&tools.printing, b"ours/mirtext/", b"")),
+        Tool::Interpret => read_all(&mut draft, &chosen(&tools.printing, b"ours/interpret/", b"")),
         Tool::Join => read_all(&mut draft, &tools.joining),
         Tool::Lines => read_all(&mut draft, &tools.marking),
     }
@@ -130,13 +124,9 @@ fn entry_of(it: &Crate) -> Vec<u8> {
 /// Prints the MIR of the function with this path and of all that it calls, with no proof.
 pub fn entry(it: &Crate, made: &[Planned], path: &[u8], joiner: usize, mirtext: usize) -> Draft {
     let printed = entry_of(it);
-    let script = all(&[
-        b"/proofs/join /tmp/whole \"$1\" \"${@:3}\" && /proofs/mirtext program /tmp/whole \"$2\" >",
-        &printed,
-    ]);
-    let mut draft = bash(&script, b"entry");
-    say_all(&mut draft, &[&it.name, path]);
-    crate::foreign::library_bodies(&mut draft);
+    let mut draft = Draft::new();
+    say_all(&mut draft, &[b"entry", &it.name, path]);
+    for name in in_order() { draft.say(&all(&[b"stdlib/crates/", name, b".rtb"])); }
     read_tool(&mut draft, Tool::Join, joiner);
     read_tool(&mut draft, Tool::MirText, mirtext);
     'crates: for other in made {
@@ -154,18 +144,13 @@ pub fn marks(crates: &[Crate], functions: Digest, lines: usize, mirtext: usize) 
         return Draft::new();
     };
     let (marked, places) = (in_proofs(&last.name, b".marked.json"), in_proofs(&last.name, b".lines"));
-    let script = all(&[
-        b"/proofs/lines /tmp/marked ",
-        &places,
-        b" \"$@\" && mapfile -t functions </functions && /proofs/mirtext program /tmp/marked \"${functions[@]}\" >",
-        &marked,
-    ]);
-    let mut draft = bash(&script, b"marks");
+    let mut draft = Draft::new();
+    say_all(&mut draft, &[b"marks", b"SNEK_LINES_DIGEST"]);
     draft.read(b"/functions", Source::File(functions));
     read_tool(&mut draft, Tool::Lines, lines);
     read_tool(&mut draft, Tool::MirText, mirtext);
     'library: for name in in_order() {
-        say_all(&mut draft, &[name, &all(&[b"/rattle/rattle/library/", name, b"/src/lib.rt"])]);
+        say_all(&mut draft, &[name, &all(&[b"rattle/rattle/library/", name, b"/src/lib.rt"])]);
     }
     'crates: for i in 0..crates.len() {
         let it = &crates[i];
@@ -215,7 +200,9 @@ pub fn print(crates: &[Crate], folders: &[&[u8]], made: &[Planned], wanted: &Wan
         return Draft::new();
     };
     let printed = printed_of(it);
-    let mut draft = bash(&all(&[b"bash /ours/print.sh \"$@\" >", &printed]), b"print");
+    let mut draft = Draft::new();
+    draft.say(b"print");
+    draft.say(b"SNEK_PRINT_DIGEST");
     match folders.split_last() {
         Some((last, others)) => say_all(&mut draft, &[*last, &join(others, b" ")]),
         None => {}
@@ -232,7 +219,6 @@ pub fn print(crates: &[Crate], folders: &[&[u8]], made: &[Planned], wanted: &Wan
             see_ours(&mut draft, &crates[i], i + 1 == crates.len(), folders[i]);
         }
     }
-    read_if(&mut draft, b"/ours/print.sh", &tools.printing);
     read_step(&mut draft, &in_proofs(&it.name, b".mir"), of.mir);
     read_step(&mut draft, &in_proofs(&it.name, b""), of.executable);
     read_step(&mut draft, &in_proofs(&it.name, b".rti"), of.interface);
@@ -288,10 +274,8 @@ pub fn answers_of(it: &Crate, function: &[u8], is_calls: bool) -> Vec<u8> {
 /// answers as they were. One that makes its own calls has no cases.
 pub fn answers(it: &Crate, function: &[u8], output: &[u8], has_cases: bool, cases: Digest, printed: usize, interpret: usize, tools: &Tools) -> Draft {
     let slice = slice_of(it, function);
-    let given: &[u8] = if has_cases { b" /proofs/cases.txt" } else { b"" };
-    let mut draft = bash(&all(&[b"bash /ours/interpret.sh \"$@\"", given, b" >", output]), b"interpret");
-    say_all(&mut draft, &[&slice, function]);
-    read_if(&mut draft, b"/ours/interpret.sh", &tools.printing);
+    let mut draft = Draft::new();
+    say_all(&mut draft, &[b"answers", b"SNEK_INTERPRET_DIGEST", &slice, function]);
     if has_cases {
         draft.read(b"/proofs/cases.txt", Source::File(cases));
     }

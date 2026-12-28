@@ -79,7 +79,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         return cli::run_cargo(words);
     }
     let mut environment = inherited();
-    let (host, rustc) = cli::host(&environment)?;
+    let (host, rustc) = cli::host(&environment, words.targets.iter().any(|it| it == "armv7"))?;
     let chosen = choose(&host, &words.targets)?;
     let repo = Repo::find()?;
     let cpus = thread::available_parallelism()?.get();

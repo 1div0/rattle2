@@ -6,6 +6,7 @@
 
 #define CHECK(it) ((it) ? (void)0 : (printf("%d: %s\n", __LINE__, #it), exit(1)))
 #define SPAWN(words, out, errors, cores) snek_runner_spawn((const uint8_t *)(words), sizeof(words) - 1, out, errors, cores)
+#define SPAWN_AT(words, cwd, out, errors, cores) snek_runner_spawn_at((const uint8_t *)(words), sizeof(words) - 1, (const uint8_t *)(cwd), sizeof(cwd) - 1, out, errors, cores)
 
 // What the shell exits with for this script.
 #define RUN(script) snek_runner_wait(SPAWN("sh\0-c\0" script "\0", -1, 2, -1))
@@ -41,6 +42,16 @@ int main(int argc, char **argv) {
 	// A child stays in the runner's group, so the parent can interrupt the
 	// worker and all of its descendants together.
 	CHECK(snek_runner_wait(SPAWN("/proc/self/exe\0__group\0", -1, 2, -1)) == 0);
+	char folder[] = "/tmp/snek-runner-XXXXXX";
+	CHECK(mkdtemp(folder) != NULL);
+	CHECK(snek_runner_wait(SPAWN_AT("/proc/self/exe\0__group\0", folder, -1, 2, -1)) == 0);
+	char link[sizeof(folder) + 8];
+	snprintf(link, sizeof(link), "%s/link", folder);
+	CHECK(snek_runner_link((const uint8_t *)"target", 6, (const uint8_t *)link, strlen(link)) == 0);
+	char target[16] = {0};
+	CHECK(readlink(link, target, sizeof(target) - 1) == 6 && strcmp(target, "target") == 0);
+	unlink(link);
+	rmdir(folder);
 
 	// As Rattle's start leaves them.
 	signal(SIGPIPE, SIG_IGN);

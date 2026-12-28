@@ -34,7 +34,11 @@ impl Cores {
                 std::io::Error::last_os_error()
             );
         }
-        let mut pipe = File::options().read(true).write(true).open(&path)?;
+        let mut pipe = File::options()
+            .read(true)
+            .write(true)
+            .create(cfg!(not(unix)))
+            .open(&path)?;
         pipe.write_all(&vec![b'.'; count])?;
         Ok(Cores {
             pipe,
@@ -49,7 +53,13 @@ impl Cores {
 }
 pub fn using<T>(mut pipe: &File, run: impl FnOnce() -> Result<T>) -> Result<T> {
     pipe.read_exact(&mut [0])?;
+    struct Return<'a>(&'a File);
+    impl Drop for Return<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.write_all(b".");
+        }
+    }
+    let _return = Return(pipe);
     let result = run();
-    pipe.write_all(b".")?;
     result
 }

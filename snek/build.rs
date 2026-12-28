@@ -86,6 +86,7 @@ fn main() -> io::Result<()> {
                 "snek/src/sandbox/run.rs",
                 "snek/src/image.rs",
                 "snek/src/cores.rs",
+                "snek/src/unix.rs",
             ][..],
         ),
         ("SNEK_PRINT_DIGEST", &["snek/src/sandbox/print.rs"][..]),

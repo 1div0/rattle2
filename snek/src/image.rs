@@ -33,50 +33,23 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     if let Some(path) = std::env::var_os("PATH") {
         cmd.env("PATH", path);
     }
-    if program == "native_ffi" {
-        // Cargo vendor reads the local registry before the script switches
-        // CARGO_HOME to its private, vendored configuration.
-        let cargo_home = std::env::var_os("CARGO_HOME")
-            .or_else(|| std::env::home_dir().map(|home| home.join(".cargo").into_os_string()));
-        if let Some(value) = cargo_home {
-            cmd.env("CARGO_HOME", value);
-        }
-        for name in ["LIBURING_INCLUDE", "LIBURING_LIB", "RUSTUP_HOME"] {
-            if let Some(value) = std::env::var_os(name) {
-                cmd.env(name, value);
-            }
-        }
-        if std::env::var_os("RUSTUP_HOME").is_none()
-            && let Some(home) = std::env::var_os("HOME")
-        {
-            cmd.env("RUSTUP_HOME", PathBuf::from(home).join(".rustup"));
-        }
-        // Resolve the lockfile and registry before the actual link runs
-        // offline. This is the only foreign-image phase allowed network.
-        let mut fetch = work.command("cargo");
-        fetch.env_remove("CARGO_NET_OFFLINE").args([
-            "fetch",
-            "--locked",
-            "--manifest-path",
-            "tests/image/native/image/Cargo.toml",
-        ]);
-        for name in [
-            "PATH",
-            "CARGO_HOME",
-            "LIBURING_INCLUDE",
-            "LIBURING_LIB",
-            "RUSTUP_HOME",
-        ] {
-            if let Some((_, Some(value))) = cmd.get_envs().find(|(key, _)| *key == name) {
-                fetch.env(name, value);
-            }
-        }
-        let fetched = process::output(&mut fetch)?;
-        let mut fetched_text = String::new();
-        let fetched_code = finish(fetched, &mut fetched_text)?;
-        text.push_str(&fetched_text);
-        if fetched_code != 0 {
-            return Ok(fetched_code);
+    // The sandbox starts with a cleared environment. Pass only values needed
+    // by the generic image toolchain, including proxy and TLS configuration.
+    for name in [
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "LIBURING_INCLUDE",
+        "LIBURING_LIB",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CARGO_NET_GIT_FETCH_WITH_CLI",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
         }
     }
     let output = process::output(&mut cmd)?;

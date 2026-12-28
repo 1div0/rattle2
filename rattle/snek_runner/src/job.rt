@@ -8,6 +8,7 @@ use snek_key::request::{Digest, Entry};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Component;
 use std::sync::{Arc, Mutex};
 
 /// Far more than any header takes.
@@ -52,13 +53,14 @@ impl Shared {
 pub enum How {
     /// With these words, which start its sandbox.
     Sealed { words: Vec<Vec<u8>>, lends_cores: bool },
-
+    /// A pinned Rattle proof, staged and executed directly by this runner.
+    Direct { words: Vec<Vec<u8>>, stdlib: String, checkout: String, has_checkout: bool },
 }
 
 /// All that a thread needs of a step.
 pub struct Job {
     pub id: usize,
-    pub inputs: Vec<Digest>,
+    pub inputs: Vec<(Digest, Vec<u8>)>,
     pub outputs: Vec<Vec<u8>>,
     /// The folder that comes back even if the command fails.
     pub kept: Option<Vec<u8>>,
@@ -84,19 +86,63 @@ pub struct Done {
 impl Job {
     /// Runs it. An error is the sandbox's own, and says nothing about the step.
     pub fn run(self, shared: &Arc<Shared>) -> Result<Done, String> {
-        for it in &self.inputs {
+        for (it, _) in &self.inputs {
             shared.check(it)?;
         }
         let said = format!("{}/said.{}", shared.scratch, self.id);
         let errors = File::create(&said).map_err(|it| format!("can't write {said}: {it}"))?;
-        let How::Sealed { words, lends_cores } = &self.how;
-        let done = self.seal(words, *lends_cores, &errors, shared);
+        let done = match &self.how {
+            How::Sealed { words, lends_cores } => self.seal(words, *lends_cores, &errors, shared),
+            How::Direct { words, stdlib, checkout, has_checkout } => self.direct(words, stdlib, checkout, *has_checkout, &errors, shared),
+        };
         let text = bytes(&said)?;
         let shown = |why: String| format!("{why}: {}", String::from_utf8_lossy(&text));
         let mut done = done.map_err(shown)?;
         // Without it, the folder only has one file more until the run ends.
         let _ = fs::remove_file(&said);
         done.text = text;
+        Ok(done)
+    }
+
+    fn direct(&self, words: &[Vec<u8>], stdlib: &str, checkout: &str, has_checkout: bool, errors: &File, shared: &Arc<Shared>) -> Result<Done, String> {
+        let root = format!("{}/stage.{}", shared.scratch, self.id);
+        for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
+            fs::create_dir_all(format!("{root}/{name}")).map_err(|it| format!("can't stage {root}/{name}: {it}"))?;
+        }
+        for (digest, path) in &self.inputs {
+            shared.check(digest)?;
+            let path = String::from_utf8(path.clone()).map_err(|_| String::from("a staged path isn't UTF-8"))?;
+            safe_path(&path)?;
+            let place = format!("{root}/{path}");
+            if let Some(parent) = std::path::Path::new(&place).parent() {
+                fs::create_dir_all(parent).map_err(|it| format!("can't make staged input: {it}"))?;
+            }
+            let bytes = fs::read(shared.place(digest)).map_err(|it| format!("can't read input: {it}"))?;
+            if fs::symlink_metadata(&place).is_ok() {
+                return Err(format!("staged input is duplicated: {path}"));
+            }
+            File::create(place).and_then(|mut it| it.write_all(&bytes)).map_err(|it| format!("can't stage input: {it}"))?;
+        }
+        link(stdlib, &format!("{root}/stdlib"))?;
+        if has_checkout {
+            link(checkout, &format!("{root}/rattle"))?;
+        }
+        let status = process::run_at(words, &root, errors)?;
+        let mut done = Done { status: 0, outputs: Vec::new(), kept: None, text: Vec::new() };
+        done.status = status;
+        if let Some(path) = &self.kept {
+            let place = format!("{}/kept.{}", shared.scratch, self.id);
+            copy_out(&root, path, &place)?;
+            done.kept = Some(place);
+        }
+        if status == 0 {
+            for (i, path) in self.outputs.iter().enumerate() {
+                let place = format!("{}/made.{}.{i}", shared.scratch, self.id);
+                let bytes = copy_out(&root, path, &place)?;
+                done.outputs.push(Made { path: path.clone(), digest: sha256(bytes), place });
+            }
+        }
+        let _ = fs::remove_dir_all(&root);
         Ok(done)
     }
 
@@ -143,6 +189,31 @@ impl Job {
     }
 
 
+}
+
+fn copy_out(root: &str, path: &[u8], place: &str) -> Result<Vec<u8>, String> {
+    let path = String::from_utf8(path.to_vec()).map_err(|_| String::from("a staged path isn't UTF-8"))?;
+    safe_path(&path)?;
+    let bytes = fs::read(format!("{root}/{path}")).map_err(|it| format!("can't read staged {path}: {it}"))?;
+    File::create(place).and_then(|mut it| it.write_all(&bytes)).map_err(|it| format!("can't write {place}: {it}"))?;
+    Ok(bytes)
+}
+
+fn safe_path(path: &str) -> Result<(), String> {
+    if path.is_empty() || path == "stdlib" || path == "rattle" || path.starts_with("stdlib/") || path.starts_with("rattle/") {
+        return Err(format!("unsafe staged path {path}"));
+    }
+    for component in std::path::Path::new(path).components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(format!("unsafe staged path {path}"));
+        }
+    }
+    Ok(())
+}
+
+fn link(from: &str, to: &str) -> Result<(), String> {
+    let result = crate::foreign::link(from.as_bytes(), to.as_bytes());
+    if result == 0 { Ok(()) } else { Err(format!("can't stage link {to}: error {}", 0 - result as i64)) }
 }
 
 fn misplaced(header: &str) -> String {

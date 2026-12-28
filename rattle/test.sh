@@ -405,14 +405,14 @@ says "$checked"
 sed -i '1i // A comment.' "$double"
 prove || fail "a comment"
 says 'test_double.theorem'
-says 'test_program.theorem'
-says 'test_program.mir'
+silent 'test_program.theorem'
+silent 'test_program.mir'
 status explain
 says 'ran test_double.theorem: changed: rattle/test_double/src/lib.rt'
 
 sed -i 's/x as u64 \* 2/2 * (x as u64)/' "$double"
 prove || fail "another body for the same contract"
-says 'test_program.theorem'
+silent 'test_program.theorem'
 says 'test_program.mir'
 
 sed -i 's/result ≡ 2 \* x/result ≡ x * 2/' "$double"
