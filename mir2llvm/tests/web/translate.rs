@@ -109,6 +109,34 @@ fn each_strict_operator_is_checked() {
     assert!(!text.contains("label %trap"), "{text}");
 }
 
+/// The helpers are linked as an object of their own, from which a module takes only what it calls.
+#[test]
+fn a_wide_helper_stays_only_where_it_is_called() {
+    let options = Options {
+        is_small: true,
+        ..options()
+    };
+    let module = mir2llvm::wide(&options).expect("the helpers");
+    assert!(!module.needs_wide);
+    let text = module.text;
+    let shown: Vec<_> = text
+        .lines()
+        .filter(|it| it.starts_with("define ") && !it.starts_with("define internal fastcc "))
+        .collect();
+    assert_eq!(shown.len(), 10, "{shown:?}");
+    for it in shown {
+        assert!(it.starts_with("define hidden "), "{it}");
+        assert!(it.contains(") #0 "), "{it}");
+    }
+    assert!(
+        text.contains("define hidden i128 @__udivti3(i128 %a0, i128 %a1)"),
+        "{text}"
+    );
+    for it in ["@llvm.used", "linkonce_odr", "comdat"] {
+        assert!(!text.contains(it), "{it}: {text}");
+    }
+}
+
 /// Many callers would each have a copy of what always goes inline, which made `moq_route` larger by half.
 #[test]
 fn the_smallest_module_may_refuse_to_inline() {

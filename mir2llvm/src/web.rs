@@ -364,23 +364,17 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
     }
     let mut description = describer.description;
 
-    let mut written = String::new();
+    let module = emitter.whole(&shells)?;
     description.arena = true;
     for &it in &unit.program.items {
-        written += &emitter.write(it)?;
         description.arena &= match it {
             Item::Static(id) => !emitter.has_cell(unit.program[id].ty.clone()?)?,
             Item::ThreadLocal(_) => false,
             Item::Function(_) | Item::Dispatch(_) => true,
         };
     }
-    emitter.check_whole()?;
-    let mut tables = String::new();
-    for (id, _) in unit.program.tables() {
-        tables += &emitter.table_text(id, "internal")?;
-    }
     Ok(Web {
-        module: emitter.module([&tables, &written, &shells]),
+        module,
         description,
     })
 }

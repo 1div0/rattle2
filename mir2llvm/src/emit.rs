@@ -76,6 +76,18 @@ pub enum Symbol {
     Table(VTableId),
 }
 
+/// An item's text, but for its linkage. Which units use an item is known only once all of them are written.
+pub struct Definition {
+    before: String,
+    after: String,
+}
+
+impl Definition {
+    pub fn linked(&self, linkage: &str) -> String {
+        format!("{}{linkage}{}", self.before, self.after)
+    }
+}
+
 /// Lowers the program from the exports on, without the types that only C knows.
 pub fn lowered<'t>(
     mut types: Types<'t>,
@@ -137,20 +149,11 @@ pub fn emit(
 ) -> Result<Module> {
     let unit = &lowered(types, request, main)?;
     let mut emitter = Emitter::new(unit, request, options, main.is_some());
-    let exports = emitter.exports(request)?;
-    let mut written = String::new();
-    for &it in &unit.program.items {
-        written += &emitter.write(it)?;
-    }
-    emitter.check_whole()?;
+    let mut exports = emitter.exports(request)?;
     if let Some(path) = main {
-        written += &emitter.hosted_entry(path)?;
+        exports += &emitter.hosted_entry(path)?;
     }
-    let mut tables = String::new();
-    for (id, _) in unit.program.tables() {
-        tables += &emitter.table_text(id, "internal")?;
-    }
-    Ok(emitter.module([&tables, &written, &exports]))
+    emitter.whole(&exports)
 }
 
 /// What `runtime.c` has. Its own attributes are facts about that file. Those of the allocator say that a block is new,
@@ -246,6 +249,21 @@ impl<'t> Emitter<'t> {
         Ok(exports)
     }
 
+    /// The one module of a program, with these functions for C.
+    pub fn whole(&mut self, exports: &str) -> Result<Module> {
+        let unit = self.unit;
+        let mut written = String::new();
+        for &it in &unit.program.items {
+            written += &self.write(it)?.linked("internal");
+        }
+        self.check_whole()?;
+        let mut tables = String::new();
+        for (id, _) in unit.program.tables() {
+            tables += &self.table_text(id, "internal")?;
+        }
+        Ok(self.module([&tables, &written, exports]))
+    }
+
     /// Refuses what no one item shows.
     pub fn check_whole(&self) -> Result<()> {
         self.unit.program.compares.clone()?;
@@ -306,7 +324,7 @@ impl<'t> Emitter<'t> {
         text
     }
 
-    pub fn write(&mut self, item: Item) -> Result<String> {
+    pub fn write(&mut self, item: Item) -> Result<Definition> {
         let program = &self.unit.program;
         match item {
             Item::Function(id) => {
@@ -348,9 +366,11 @@ impl<'t> Emitter<'t> {
         if self.debug.is_none() {
             return format!("f{number}.{}", short(path));
         }
+        // C may have a name without a `::`, such as `main` or `write`, and may call it or have it from us.
+        let root = if path.contains("::") { "" } else { "::" };
         match self.firsts.get(path) == Some(&id) {
-            true => quoted(path),
-            false => quoted(&format!("{path}.{number}")),
+            true => quoted(&format!("{root}{path}")),
+            false => quoted(&format!("{root}{path}.{number}")),
         }
     }
 
@@ -374,7 +394,7 @@ impl<'t> Emitter<'t> {
         })
     }
 
-    fn function_text(&mut self, id: MonoFuncId) -> Result<String> {
+    fn function_text(&mut self, id: MonoFuncId) -> Result<Definition> {
         let own = &self.unit.program[id];
         let path = own.path;
         self.check_width(path, own.source)?;
@@ -406,8 +426,8 @@ impl<'t> Emitter<'t> {
         };
         let cold = if hint.is_cold { " cold" } else { "" };
         let symbol = self.internal(id);
-        let start = format!(
-            "\n; {path}\ndefine internal fastcc {} @{symbol}({}) #0{inline}{cold}",
+        let head = format!(
+            " fastcc {} @{symbol}({}) #0{inline}{cold}",
             signature.result,
             names.join(", ")
         );
@@ -441,7 +461,10 @@ impl<'t> Emitter<'t> {
             }
             FuncKind::Body => body::text(self, code, own, written, parameters, result)?,
         };
-        Ok(self.defined(&start, code))
+        Ok(Definition {
+            before: format!("\n; {path}\ndefine "),
+            after: self.defined(&head, code),
+        })
     }
 
     /// Starts the code of a function with this name in LLVM's text, and this one for debuggers. One that nobody wrote is `written`
@@ -676,7 +699,7 @@ impl<'t> Emitter<'t> {
         }
     }
 
-    fn dispatch_text(&mut self, id: DispatchId) -> Result<String> {
+    fn dispatch_text(&mut self, id: DispatchId) -> Result<Definition> {
         let MonoDispatch { dispatch, arms } = &self.unit.program[id];
         let number = id.index();
         let (parameters, result) = self.dispatched(id);
@@ -734,12 +757,14 @@ impl<'t> Emitter<'t> {
             names.push(format!("{it} %a{index}"));
         }
         let head = format!(
-            "\n; a `dyn` of {}\ndefine internal fastcc {} @dyn{number}({}) #0",
-            dispatch.trait_name,
+            " fastcc {} @dyn{number}({}) #0",
             signature.result,
             names.join(", ")
         );
-        Ok(self.defined(&head, code))
+        Ok(Definition {
+            before: format!("\n; a `dyn` of {}\ndefine ", dispatch.trait_name),
+            after: self.defined(&head, code),
+        })
     }
 
     /// The value of a witness's constant, which isn't one of a table.
@@ -777,7 +802,7 @@ impl<'t> Emitter<'t> {
 
     /// Any thread may write to a static if Rattle proved that it can, so each is a variable. LLVM finds those that nothing
     /// writes to.
-    fn static_text(&mut self, id: StaticId) -> Result<String> {
+    fn static_text(&mut self, id: StaticId) -> Result<Definition> {
         let own = &self.unit.program[id];
         let layout = self.layout(own.ty.clone()?)?;
         if layout.size > MOST_STATIC {
@@ -789,27 +814,27 @@ impl<'t> Emitter<'t> {
         };
         let initial = &self.unit.program.source.statics[own.path].initial;
         self.initial(initial, &own.environment, 0, &mut image)?;
-        Ok(format!(
-            "{} = internal global {}, align {}\n",
-            self.static_name(id),
-            image.text(self.options.target.width().bytes()),
-            layout.align
-        ))
+        let text = image.text(self.options.target.width().bytes());
+        Ok(Definition {
+            before: format!("{} = ", self.static_name(id)),
+            after: format!(" global {text}, align {}\n", layout.align),
+        })
     }
 
-    fn thread_local_text(&mut self, id: ThreadLocalId) -> Result<String> {
+    fn thread_local_text(&mut self, id: ThreadLocalId) -> Result<Definition> {
         let layout = self.layout(self.unit.program[id].ty.clone()?)?;
         // WebAssembly has one thread here, so its own are the module's.
         let how = match self.options.target.is_wasm() {
             true => "",
             false => "thread_local ",
         };
-        Ok(format!(
-            "{} = internal {how}global [{} x i8] zeroinitializer, align {}\n",
-            self.thread_local_name(id),
-            layout.size,
-            layout.align
-        ))
+        Ok(Definition {
+            before: format!("{} = ", self.thread_local_name(id)),
+            after: format!(
+                " {how}global [{} x i8] zeroinitializer, align {}\n",
+                layout.size, layout.align
+            ),
+        })
     }
 
     /// Writes a constant into a static's bytes at this offset, and gives its type.
