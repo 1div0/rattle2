@@ -14,6 +14,7 @@ use crate::external::{self, Bump};
 use crate::git;
 use crate::grouping::{self, Flow};
 use crate::index::{self, Index};
+use crate::rattle;
 use crate::scope::Scope;
 use crate::solve::{self, Input, Level};
 use crate::workspace::{Ceiling, Crate, PathDependency, Workspace};
@@ -83,6 +84,9 @@ pub struct CratePlan {
     pub breaks: Vec<Finding>,
     /// Each compatible addition `next` makes to `published`'s API, from the same sources.
     pub additions: Vec<Finding>,
+    /// Informational Rattle interface notes, including skipped baselines and unexported changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Commits touching the crate since `published`, newest first.
     pub commits: Vec<Commit>,
     /// The `[release.policy]` ceiling on it.
@@ -135,8 +139,39 @@ fn kind(published: Option<&Version>, next: &Version) -> Kind {
 type Found = (Vec<index::Entry>, Changes);
 
 /// Plan the workspace at `manifest` against `index`.
+#[derive(Clone, Copy, Default)]
+struct PlanOptions {
+    all_checks: bool,
+    policy: bool,
+    max: Option<Ceiling>,
+}
+
 pub fn plan(manifest: Option<&Path>, index: &Index, scope: &Scope, checks: Checks) -> Result<Plan> {
-    plan_workspace(&Workspace::load(manifest)?, index, None, scope, checks)
+    with_options(manifest, index, scope, checks, false, true, None)
+}
+
+/// Plan with the command's fail-fast controls.
+pub fn with_options(
+    manifest: Option<&Path>,
+    index: &Index,
+    scope: &Scope,
+    checks: Checks,
+    all_checks: bool,
+    policy: bool,
+    max: Option<Ceiling>,
+) -> Result<Plan> {
+    plan_workspace_options(
+        &Workspace::load(manifest)?,
+        index,
+        None,
+        scope,
+        checks,
+        PlanOptions {
+            all_checks,
+            policy,
+            max,
+        },
+    )
 }
 
 /// Plan the workspace at `manifest` as promoting `rev` would leave it: a trial merge of `rev`
@@ -175,6 +210,28 @@ pub fn plan_workspace(
     trial: Option<&str>,
     scope: &Scope,
     checks: Checks,
+) -> Result<Plan> {
+    plan_workspace_options(
+        workspace,
+        index,
+        trial,
+        scope,
+        checks,
+        PlanOptions {
+            all_checks: false,
+            policy: true,
+            max: None,
+        },
+    )
+}
+
+fn plan_workspace_options(
+    workspace: &Workspace,
+    index: &Index,
+    trial: Option<&str>,
+    scope: &Scope,
+    checks: Checks,
+    options: PlanOptions,
 ) -> Result<Plan> {
     let toplevel = std::process::Command::new("git")
         .arg("-C")
@@ -333,6 +390,72 @@ pub fn plan_workspace(
         message,
         items: Vec::new(),
     };
+    let published_versions: BTreeMap<String, Version> = published
+        .iter()
+        .map(|(name, entry)| (name.clone(), entry.vers.clone()))
+        .collect();
+    let planned_crates: Vec<&Crate> = crates
+        .iter()
+        .zip(&planned)
+        .filter_map(|(krate, planned)| (*planned).then_some(*krate))
+        .collect();
+    let rattle_reports = rattle::check(workspace, &planned_crates, &published_versions)
+        .context("checking Rattle interfaces")?;
+    let mut rattle_notes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut rattle_breaking = vec![false; inputs.len()];
+    for (name, report) in rattle_reports {
+        rattle_notes.insert(name.clone(), report.notes);
+        let Some(i) = inputs.iter().position(|input| input.name == name) else {
+            continue;
+        };
+        for finding in report.breaks {
+            rattle_breaking[i] = true;
+            inputs[i]
+                .floors
+                .push((Level::Breaking, "Rattle interface compatibility".into()));
+            breaks[i].push(finding);
+        }
+        for finding in report.additions {
+            inputs[i]
+                .floors
+                .push((Level::Additive, "Rattle interface added".into()));
+            additions[i].push(finding);
+        }
+    }
+    if !options.all_checks && rattle_breaking.iter().any(|it| *it) {
+        let outputs = solve::solve(&inputs);
+        for (i, breaking) in rattle_breaking.iter().enumerate() {
+            if !breaking {
+                continue;
+            }
+            let ceiling = [
+                options
+                    .policy
+                    .then_some(workspace.ceiling(&inputs[i].name))
+                    .flatten(),
+                options.max,
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            if let Some(ceiling) = ceiling.filter(|ceiling| outputs[i].level > ceiling.level()) {
+                bail!(
+                    "{} {} -> {} is {}, above its {ceiling} ceiling: Rattle interface compatibility",
+                    inputs[i].name,
+                    inputs[i]
+                        .published
+                        .as_ref()
+                        .map_or_else(|| "-".to_owned(), ToString::to_string),
+                    outputs[i].next,
+                    outputs[i].level,
+                );
+            }
+        }
+    }
+    // Rust-side checks consume generated files. Keep materialization scoped to this operation so
+    // a plan never dirties the caller's checkout. The Rattle interface check above remains the
+    // first compatibility gate and can fail before invoking the translator.
+    let _materialized = rattle::materialize(workspace)?;
     if let Some(command) = &workspace.config.check {
         for (package, finding) in external::run(command, &workspace.root, &workspace.target_dir)? {
             ensure!(
@@ -471,6 +594,7 @@ pub fn plan_workspace(
                     }
                     Source::Feature => "feature compatibility".into(),
                     Source::PublicDependency => "public dependency moved".into(),
+                    Source::RattleInterface => "Rattle interface compatibility".into(),
                     Source::External | Source::Library | Source::Rustdoc => {
                         unreachable!("the API checks report no {:?} break", found.source)
                     }
@@ -484,6 +608,7 @@ pub fn plan_workspace(
                     }
                     Source::Rustdoc => "API added".into(),
                     Source::Feature => "feature added".into(),
+                    Source::RattleInterface => "Rattle interface added".into(),
                     Source::PublicDependency | Source::External | Source::Library => {
                         unreachable!("the API checks report no {:?} addition", found.source)
                     }
@@ -553,6 +678,7 @@ pub fn plan_workspace(
         .zip(checked)
         .zip(&planned)
     {
+        let name = input.name.clone();
         if entries.is_empty() {
             bootstrap.push(input.name.clone());
         }
@@ -592,7 +718,7 @@ pub fn plan_workspace(
             published: published.map(Version::to_string),
             current: input.current.to_string(),
             next: output.next.to_string(),
-            name: input.name,
+            name,
             group: input.group,
             reasons: output.reasons,
             changed_files: changes.files,
@@ -610,6 +736,7 @@ pub fn plan_workspace(
             api_checked,
             breaks,
             additions,
+            notes: rattle_notes.remove(&input.name).unwrap_or_default(),
             commits: changes.commits,
         });
     }

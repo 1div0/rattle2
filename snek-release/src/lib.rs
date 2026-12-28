@@ -18,6 +18,8 @@ mod grouping;
 mod index;
 mod order;
 mod plan;
+mod publish;
+mod rattle;
 mod rustdoc;
 mod scope;
 mod solve;
@@ -59,6 +61,9 @@ pub enum Command {
         /// their release
         #[arg(long, value_name = "REV", conflicts_with = "package")]
         changed: Option<String>,
+        /// Continue to Rust-side checks after a Rattle interface ceiling violation.
+        #[arg(long)]
+        all_checks: bool,
     },
     /// Apply the plan to the manifests and Cargo.lock, run `post-bump`, and package each crate to publish
     Bump {
@@ -67,6 +72,29 @@ pub enum Command {
         /// Bump only this unblocked release unit of the plan
         #[arg(long, value_name = "SLUG")]
         unit: Option<String>,
+    },
+    /// Publish a checked release batch, then tag and create GitHub Releases.
+    Publish {
+        #[command(flatten)]
+        at: At,
+        /// Release commit, defaulting to HEAD.
+        #[arg(long, value_name = "REV")]
+        commit: Option<String>,
+        /// Crates to publish as NAME@VERSION. With none, derive the batch from the release plan.
+        #[arg(value_name = "NAME@VERSION")]
+        batch: Vec<String>,
+        /// Upload this prebuilt .crate archive instead of invoking cargo publish.
+        #[arg(long, value_name = "FILE")]
+        archive: Option<PathBuf>,
+        /// Check and print the batch without uploading, tagging, or creating releases.
+        #[arg(long)]
+        dry_run: bool,
+        /// Ignore [release.policy], while still enforcing --max.
+        #[arg(long)]
+        no_check: bool,
+        /// Lower the release ceiling.
+        #[arg(long, value_name = "LEVEL")]
+        max: Option<workspace::Ceiling>,
     },
 }
 
@@ -106,6 +134,7 @@ impl Command {
                 candidate,
                 package,
                 changed,
+                all_checks,
             } => {
                 let scope = match changed {
                     Some(rev) => scope::Scope::Changed(rev),
@@ -116,7 +145,9 @@ impl Command {
                 let manifest = at.manifest_path.as_deref();
                 let plan = match &candidate {
                     Some(rev) => plan::candidate(manifest, &index, rev, &scope, checks)?,
-                    None => plan::plan(manifest, &index, &scope, checks)?,
+                    None => plan::with_options(
+                        manifest, &index, &scope, checks, all_checks, !no_check, max,
+                    )?,
                 };
                 at.print(&plan)?;
                 if let Err(over) = plan.check(!no_check, max) {
@@ -128,6 +159,28 @@ impl Command {
                 let index = index::Index::new(&at.index)?;
                 let manifest = at.manifest_path.as_deref();
                 at.print(&bump::bump(manifest, &index, unit.as_deref(), checks)?)?;
+            }
+            Command::Publish {
+                at,
+                commit,
+                batch,
+                archive,
+                dry_run,
+                no_check,
+                max,
+            } => {
+                let index = index::Index::new(&at.index)?;
+                let manifest = at.manifest_path.as_deref();
+                publish::publish(publish::Options {
+                    manifest,
+                    index: &index,
+                    commit: commit.as_deref(),
+                    batch: &batch,
+                    archive: archive.as_deref(),
+                    dry_run,
+                    no_check,
+                    max,
+                })?;
             }
         }
         Ok(ExitCode::SUCCESS)

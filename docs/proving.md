@@ -289,9 +289,27 @@ snek release plan --changed origin/main  # only what this branch can move, for a
 snek release plan --package NAME         # the same for one crate
 snek release plan --candidate REV        # as merging REV would leave it
 snek release bump                        # edit the manifests and Cargo.lock, and package each crate against the others
+snek release publish                     # publish the checked batch, then tag and release it
+snek release publish --dry-run           # show the dependency order without side effects
 ```
 
 A change is a `fix`, `additive` or `breaking`, by what `cargo-semver-checks`, rustdoc, the features and a `!` in a commit say. Cargo's rules turn that into a version: on `0.x` a break takes a minor and an addition a patch. `plan` exits with 1 if a crate is over its ceiling, and with 2 if it can't tell. `cargo-semver-checks` has to be on `PATH`, as it is in `nix develop`.
+
+Rattle-backed packages get a fast input-side interface diff before rustdoc. It verifies the
+committed `mir/rpkg.sha256` and `sources.sha256`, compares the package from the last
+`<crate>-v<version>` tag, and scopes gating findings to `[rs].exports`. Changes outside those
+exports remain notes. A missing or older baseline is reported and the Rust-side check continues.
+Use `--all-checks` when a Rattle ceiling failure should still collect the Rust findings.
+
+`bump` and `publish` materialize generated Rust in an isolated release operation and remove files
+they created when the operation ends. `bump` stages packages in dependency order so a batch can
+verify against sibling versions before any upload. `publish` uses `cargo publish --locked`, waits
+for sparse-index visibility, pushes `<crate>-v<version>` tags only after visibility, and creates
+the corresponding GitHub Releases. A prebuilt archive can be supplied with `--archive FILE
+NAME@VERSION`. Re-running the command resumes indexed and tagged steps.
+
+Rattle proves the MIR only. Interface comparison, semver classification, materialization,
+packaging, offline verification and publishing are **tested**.
 
 All configuration is the `[release]` of the `snek.toml` at the repository's root, which then needs no `repository`. One in a crate's `snek.toml` is refused, and so is `[workspace.metadata.release]` in `Cargo.toml`.
 

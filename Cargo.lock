@@ -1661,14 +1661,17 @@ dependencies = [
  "anyhow",
  "clap",
  "flate2",
+ "rattle-ir",
  "semver",
  "serde",
  "serde_json",
  "sha2",
+ "snek-semver",
  "tar",
  "tempfile",
  "toml",
  "toml_edit",
+ "zstd",
 ]
 
 [[package]]

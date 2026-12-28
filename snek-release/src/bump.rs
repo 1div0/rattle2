@@ -14,6 +14,7 @@ use crate::api::Checks;
 use crate::git;
 use crate::index::{self, Entry, Index};
 use crate::plan::{self, CratePlan, Plan};
+use crate::rattle;
 use crate::scope::Scope;
 use crate::workspace::{PathDependency, Workspace};
 
@@ -225,6 +226,9 @@ fn package(
         &staged,
         publish_url(index),
     )?;
+    // Cargo publishes generated Rust. Keep it out of the caller's checkout after this batch,
+    // including when packaging or verification fails.
+    let _materialized = rattle::materialize(workspace)?;
     let cargo_package = |name: &str| -> Result<()> {
         // The bump itself is uncommitted, hence `--allow-dirty`.
         let mut cargo = command(workspace, "cargo")?;
