@@ -288,6 +288,7 @@ pub enum Instruction {
     Phi(Ty, Vec<(Operand, String)>),
     Call {
         is_fast: bool,
+        result_attributes: Vec<Attribute>,
         result: Ty,
         callee: Operand,
         arguments: Vec<Argument>,
@@ -308,6 +309,7 @@ pub enum Instruction {
 pub struct Argument {
     pub value: Typed,
     pub align: u64,
+    pub attributes: Vec<Attribute>,
 }
 
 #[derive(Clone, Debug)]
@@ -324,6 +326,20 @@ pub struct Parameter {
     pub register: usize,
     pub noalias: bool,
     pub extension: Option<String>,
+    /// ABI attributes that affect how a boundary value is passed.  These are
+    /// deliberately represented independently from `mir2llvm`'s ABI code so
+    /// this reader remains an independent check of the emitted text.
+    pub attributes: Vec<Attribute>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attribute {
+    SRet(u64),
+    ByVal(u64),
+    Align(u64),
+    AlignStack(u64),
+    ZeroExt,
+    SignExt,
 }
 
 #[derive(Debug)]
@@ -336,9 +352,19 @@ pub struct Function {
     pub parameters: Vec<Parameter>,
     pub result: Ty,
     pub extension: Option<String>,
+    pub attributes: Vec<Attribute>,
     pub registers: usize,
     pub blocks: Vec<Vec<Line>>,
     pub labels: HashMap<String, usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Declaration {
+    pub name: String,
+    pub result: Ty,
+    pub result_attributes: Vec<Attribute>,
+    pub parameters: Vec<Parameter>,
+    pub attributes: Vec<String>,
 }
 
 /// A part of a global's first bytes.
@@ -366,6 +392,7 @@ pub struct Module {
     /// Whether `pdep` and `pext` move 64 bits at once.
     pub has_bmi2: bool,
     pub functions: Vec<Function>,
+    pub declarations: Vec<Declaration>,
     pub names: HashMap<String, usize>,
     pub globals: HashMap<String, Global>,
 }
@@ -425,7 +452,13 @@ fn lex(line: &str) -> Result<Vec<Token>> {
             b';' => break,
             sigil @ (b'%' | b'@' | b'!' | b'#') => {
                 at += 1;
-                let name = take(&mut at);
+                let name = if sigil == b'@' && bytes.get(at) == Some(&b'"') {
+                    let (text, next) = quoted(bytes, at + 1)?;
+                    at = next;
+                    String::from_utf8(text).map_err(|it| it.to_string())?
+                } else {
+                    take(&mut at)
+                };
                 tokens.push(match sigil {
                     b'%' => Token::Register(name),
                     b'@' => Token::Global(name),
@@ -529,6 +562,52 @@ impl Reader<'_> {
     fn register(&mut self, name: &str) -> usize {
         let next = self.registers.len();
         *self.registers.entry(name.into()).or_insert(next)
+    }
+
+    fn attributes(&mut self) -> Result<Vec<Attribute>> {
+        let mut all = Vec::new();
+        while let Some(Token::Word(word)) = self.peek().cloned() {
+            let attribute = match word.as_str() {
+                "zeroext" => {
+                    self.at += 1;
+                    Attribute::ZeroExt
+                }
+                "signext" => {
+                    self.at += 1;
+                    Attribute::SignExt
+                }
+                "byval" | "sret" => {
+                    self.at += 1;
+                    self.wants("(")?;
+                    self.wants("[")?;
+                    let bytes = self.count()?;
+                    self.wants("x")?;
+                    self.wants("i8")?;
+                    self.wants("]")?;
+                    self.wants(")")?;
+                    if word == "byval" {
+                        Attribute::ByVal(bytes)
+                    } else {
+                        Attribute::SRet(bytes)
+                    }
+                }
+                "align" => {
+                    self.at += 1;
+                    let value = self.count()?;
+                    Attribute::Align(value)
+                }
+                "alignstack" => {
+                    self.at += 1;
+                    self.wants("(")?;
+                    let value = self.count()?;
+                    self.wants(")")?;
+                    Attribute::AlignStack(value)
+                }
+                _ => break,
+            };
+            all.push(attribute);
+        }
+        Ok(all)
     }
 
     fn label(&mut self) -> Result<String> {
@@ -1002,6 +1081,10 @@ impl Reader<'_> {
 
     fn call(&mut self) -> Result<Instruction> {
         let is_fast = self.takes("fastcc");
+        let result_attributes = self.attributes()?;
+        if is_fast && !result_attributes.is_empty() {
+            return Err("a fastcc call has an ABI attribute".into());
+        }
         let result = self.ty()?;
         if self.takes("asm") {
             self.wants("sideeffect")?;
@@ -1022,32 +1105,44 @@ impl Reader<'_> {
             _ => "",
         };
         // Whatever else an argument may say has no rule.
-        let copies = name.starts_with("llvm.mem");
         let is_of_c = !is_fast && !name.starts_with("llvm.");
         self.wants("(")?;
         let mut arguments = Vec::new();
         while !self.takes(")") {
             let ty = self.ty()?;
-            let mut align = 1;
-            if copies && self.takes("align") {
-                align = self.count()?;
-                if !align.is_power_of_two() {
-                    return Err(format!("the alignment {align}"));
-                }
+            let attributes = self.attributes()?;
+            if is_fast && !attributes.is_empty() {
+                return Err("a fastcc call has an ABI attribute".into());
+            }
+            let align = attributes
+                .iter()
+                .find_map(|it| match it {
+                    Attribute::Align(value) => Some(*value),
+                    _ => None,
+                })
+                .unwrap_or(1);
+            if !align.is_power_of_two() {
+                return Err(format!("the alignment {align}"));
             }
             // The runtime is C's, and reads more than the bit.
-            if is_of_c && ty == Ty::Int(1) {
-                self.wants("zeroext")?;
+            if is_of_c
+                && ty == Ty::Int(1)
+                && !attributes.iter().any(|it| matches!(it, Attribute::ZeroExt))
+            {
+                return Err("a C boolean argument has no zeroext".into());
             }
             let value = self.operand(&ty)?;
             arguments.push(Argument {
                 value: (ty, value),
                 align,
+                attributes,
             });
             self.takes(",");
         }
+        self.takes("nounwind");
         Ok(Instruction::Call {
             is_fast,
+            result_attributes,
             result,
             callee,
             arguments,
@@ -1181,6 +1276,36 @@ pub fn parse(text: &str) -> Result<Module> {
             if module.names.insert(name.clone(), next).is_some() {
                 return Err(format!("two functions are called {name}"));
             }
+        } else if line.starts_with("declare ") {
+            let declaration = declaration(line, target).map_err(place)?;
+            if matches!(
+                declaration.name.as_str(),
+                "mir2llvm_allocate"
+                    | "mir2llvm_allocate_zeroed"
+                    | "mir2llvm_reallocate"
+                    | "mir2llvm_deallocate"
+                    | "mir2llvm_abort"
+                    | "mir2llvm_holds"
+                    | "mir2llvm_wait"
+                    | "mir2llvm_wake"
+                    | "mir2llvm_write"
+                    | "mir2llvm_compare_bytes"
+                    | "memcmp"
+            ) && !target.declarations().contains(&line)
+            {
+                return Err(place(format!(
+                    "no rule for the line: runtime declaration {} differs from mir2llvm's declaration",
+                    declaration.name
+                )));
+            }
+            if module
+                .declarations
+                .iter()
+                .any(|it| it.name == declaration.name)
+            {
+                return Err(format!("two declarations are called {}", declaration.name));
+            }
+            module.declarations.push(declaration);
         } else if line.starts_with('@') {
             let (name, it) = global(line, target).map_err(place)?;
             if module.globals.insert(name.clone(), it).is_some() {
@@ -1230,11 +1355,8 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
     };
     let is_internal = reader.takes("internal");
     let is_fast = reader.takes("fastcc");
-    let extension = |reader: &mut Reader| {
-        let mut all = ["zeroext", "signext"].into_iter();
-        all.find(|it| reader.takes(it)).map(String::from)
-    };
-    let own = extension(&mut reader);
+    let result_attributes = reader.attributes()?;
+    let own = extension(&result_attributes);
     let result = reader.ty()?;
     let Token::Global(name) = reader.next()? else {
         return Err("a function has no name".into());
@@ -1244,9 +1366,16 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
     while !reader.takes(")") {
         let ty = reader.ty()?;
         let noalias = reader.takes("noalias");
-        let extension = extension(&mut reader);
+        let attributes = reader.attributes()?;
+        let extension = extension(&attributes);
+        if extension.is_some() && !matches!(ty, Ty::Int(1 | 8 | 16)) {
+            return Err("a scalar extension has another width".into());
+        }
         let Token::Register(it) = reader.next()? else {
-            return Err("no rule for a parameter's attribute".into());
+            return Err(format!(
+                "no rule for a parameter's attribute {:?}",
+                reader.tokens.get(reader.at.saturating_sub(1))
+            ));
         };
         let register = reader.register(&it);
         parameters.push(Parameter {
@@ -1254,8 +1383,12 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
             register,
             noalias,
             extension,
+            attributes,
         });
         reader.takes(",");
+    }
+    if is_fast && parameters.iter().any(|it| it.extension.is_some()) {
+        return Err("a fastcc parameter is extended".into());
     }
     if !reader.metadata("0") {
         return Err("a function has other attributes".into());
@@ -1265,6 +1398,23 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
         reader.takes(it);
     }
     reader.takes("cold");
+    match reader.peek().cloned() {
+        Some(Token::Text(key)) => {
+            if key != b"wasm-export-name" {
+                return Err(format!(
+                    "no rule for function attribute {:?}",
+                    String::from_utf8_lossy(&key)
+                ));
+            }
+            reader.at += 1;
+            reader.wants("=")?;
+            if !matches!(reader.next()?, Token::Text(_)) {
+                return Err("a wasm export name is not text".into());
+            }
+        }
+        Some(Token::Mark('{')) | None => {}
+        Some(token) => return Err(format!("no rule for function attribute {token:?}")),
+    }
     reader.wants("{")?;
     reader.ends()?;
     let function = Function {
@@ -1275,11 +1425,97 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
         parameters,
         result,
         extension: own,
+        attributes: result_attributes,
         registers: 0,
         blocks: Vec::new(),
         labels: HashMap::new(),
     };
     Ok((function, registers))
+}
+
+fn extension(attributes: &[Attribute]) -> Option<String> {
+    attributes.iter().find_map(|it| match it {
+        Attribute::ZeroExt => Some("zeroext".to_string()),
+        Attribute::SignExt => Some("signext".to_string()),
+        _ => None,
+    })
+}
+
+fn declaration(line: &str, target: Target) -> Result<Declaration> {
+    let mut registers = HashMap::new();
+    let mut reader = Reader {
+        target,
+        tokens: lex(line)?,
+        at: 1,
+        registers: &mut registers,
+    };
+    // `noalias` is a result attribute on the allocator declarations.  It has
+    // no boundary payload, so the independent reader only records the ABI
+    // attributes that affect the type or call.
+    reader.takes("noalias");
+    let result_attributes = reader.attributes()?;
+    let result = reader.ty()?;
+    let Token::Global(name) = reader.next()? else {
+        return Err("a declaration has no name".into());
+    };
+    reader.wants("(")?;
+    let mut parameters = Vec::new();
+    while !reader.takes(")") {
+        let ty = reader.ty()?;
+        let noalias = reader.takes("noalias");
+        reader.takes("allocalign");
+        let attributes = reader.attributes()?;
+        let extension = extension(&attributes);
+        let register = parameters.len();
+        parameters.push(Parameter {
+            ty,
+            register,
+            noalias,
+            extension,
+            attributes,
+        });
+        if !reader.takes(",") && !matches!(reader.peek(), Some(Token::Mark(')'))) {
+            return Err(format!(
+                "no rule for a declaration parameter attribute {:?}",
+                reader.peek()
+            ));
+        }
+    }
+    let mut trailing = Vec::new();
+    while let Some(token) = reader.peek().cloned() {
+        match token {
+            Token::Word(word) if word == "allocsize" => {
+                reader.at += 1;
+                reader.wants("(")?;
+                reader.count()?;
+                while reader.takes(",") {
+                    reader.count()?;
+                }
+                reader.wants(")")?;
+                trailing.push(word);
+            }
+            Token::Word(word)
+                if matches!(
+                    word.as_str(),
+                    "nounwind" | "noreturn" | "cold" | "nofree" | "willreturn" | "allocalign"
+                ) =>
+            {
+                reader.at += 1;
+                trailing.push(word);
+            }
+            Token::Word(word) => {
+                return Err(format!("no rule for declaration attribute `{word}`"));
+            }
+            _ => return Err(format!("no rule after declaration {name}: {token:?}")),
+        }
+    }
+    Ok(Declaration {
+        name,
+        result,
+        result_attributes,
+        parameters,
+        attributes: trailing,
+    })
 }
 
 fn body<'l>(

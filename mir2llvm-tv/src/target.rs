@@ -530,6 +530,7 @@ impl<'p> Walk<'_, 'p> {
                 arguments,
                 result,
                 is_fast: false,
+                ..
             } if name.starts_with("llvm.")
                 || name == "memcmp"
                 || name == "mir2llvm_compare_bytes" =>

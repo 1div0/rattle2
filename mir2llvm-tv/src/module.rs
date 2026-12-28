@@ -14,6 +14,7 @@ use crate::walk::{
     Here, Notes, Object, Obligation, Owner, Place, Private, Reg, State, Step, Stop, Value, Walk,
     failed,
 };
+use mir2llvm::web::Description;
 use rattle_ir::arms;
 use rattle_ir::syntax::{Constant, Opened, Ty};
 use rattle_ir::types::{Environment, HEAP, Id, Result, Type, Types, lookup, pick};
@@ -178,10 +179,52 @@ impl<'p> Module<'p> {
     }
 
     pub fn named(&mut self, name: &str) -> Result<T> {
-        if !self.llvm.names.contains_key(name) && !self.llvm.globals.contains_key(name) {
+        if !self.llvm.names.contains_key(name)
+            && !self.llvm.globals.contains_key(name)
+            && !self.is_declaration(name)
+        {
             return Err(format!("LLVM's module has no {name}"));
         }
         Ok(self.number(Symbol::Named(name.into())))
+    }
+
+    pub fn is_declaration(&self, name: &str) -> bool {
+        self.llvm.declarations.iter().any(|it| it.name == name)
+            || matches!(
+                name,
+                "mir2llvm_allocate"
+                    | "mir2llvm_allocate_zeroed"
+                    | "mir2llvm_reallocate"
+                    | "mir2llvm_deallocate"
+                    | "mir2llvm_abort"
+                    | "mir2llvm_holds"
+                    | "mir2llvm_wait"
+                    | "mir2llvm_wake"
+                    | "mir2llvm_write"
+                    | "mir2llvm_compare_bytes"
+                    | "memcmp"
+            )
+    }
+
+    fn is_runtime(&self, name: &str) -> bool {
+        matches!(
+            name,
+            "mir2llvm_allocate"
+                | "mir2llvm_allocate_zeroed"
+                | "mir2llvm_reallocate"
+                | "mir2llvm_deallocate"
+                | "mir2llvm_abort"
+                | "mir2llvm_holds"
+                | "mir2llvm_wait"
+                | "mir2llvm_wake"
+                | "mir2llvm_write"
+                | "mir2llvm_compare_bytes"
+                | "memcmp"
+        )
+    }
+
+    pub fn declaration(&self, name: &str) -> Option<&'p llvm::Declaration> {
+        self.llvm.declarations.iter().find(|it| it.name == name)
     }
 
     /// From now on this name is for this, and somebody has to check that.
@@ -485,6 +528,669 @@ impl<'p> Module<'p> {
         reports
     }
 
+    /// Checks the wasm32 shells emitted by `web::emit`, then follows every
+    /// fastcc function they reach with the same lockstep checker used for
+    /// ordinary exports.  The shell check is intentionally structural and
+    /// independent of `mir2llvm::web`'s emitter.
+    pub fn check_web(&mut self, exports: &[String], description: &Description) -> Vec<Report> {
+        let mut reports = Vec::new();
+        let mut done = HashSet::new();
+        for path in exports {
+            let name = format!("web {path}");
+            let outcome = self.web_export(path, &name, description);
+            self.reports(
+                &mut reports,
+                name.clone(),
+                format!("the web export {path}"),
+                outcome,
+            );
+            done.insert(name);
+        }
+        for code in &self.llvm.functions {
+            if let Some(path) = code.name.strip_prefix("drop ") {
+                let outcome = self.web_drop(path, &code.name);
+                self.reports(
+                    &mut reports,
+                    code.name.clone(),
+                    format!("the web drop {path}"),
+                    outcome,
+                );
+                done.insert(code.name.clone());
+            }
+        }
+        self.finish(reports, done)
+    }
+
+    /// Checks C `Binding` shells.  The wrapper itself is checked against the
+    /// generated fastcc target, including the ABI attributes and boundary
+    /// guards.  Its target is then sent through the ordinary MIR lockstep
+    /// walk, so every reachable internal function remains covered.
+    pub fn check_c(&mut self, exports: &[String]) -> Vec<Report> {
+        let mut reports = Vec::new();
+        let mut done = HashSet::new();
+        for path in exports {
+            let name = self
+                .llvm
+                .functions
+                .iter()
+                .find(|it| it.path.as_deref() == Some(path) && !it.is_fast && !it.is_internal)
+                .map(|it| it.name.clone())
+                .unwrap_or_else(|| mir2llvm::symbol(path));
+            let outcome = self.c_export(path, &name);
+            self.reports(
+                &mut reports,
+                name.clone(),
+                format!("the C export {path}"),
+                outcome,
+            );
+            done.insert(name);
+        }
+        self.finish(reports, done)
+    }
+
+    fn finish(&mut self, mut reports: Vec<Report>, mut done: HashSet<String>) -> Vec<Report> {
+        let mut later: Vec<(Symbol, String)> = Vec::new();
+        loop {
+            let mut has_progress = false;
+            while let Some((symbol, name)) = self.queue.pop_front() {
+                let outcome = self.item(&symbol, &name);
+                if let Err(Stop::Later(_)) = outcome {
+                    self.here = Here::default();
+                    self.obligations.clear();
+                    later.push((symbol, name));
+                    continue;
+                }
+                has_progress = true;
+                let path = self.path(&symbol);
+                self.reports(&mut reports, name.clone(), path, outcome);
+                done.insert(name);
+            }
+            if later.is_empty() {
+                break;
+            }
+            if !has_progress {
+                for (symbol, name) in std::mem::take(&mut later) {
+                    let path = self.path(&symbol);
+                    let why = "it asks for a table that no function names".to_string();
+                    self.reports(
+                        &mut reports,
+                        name.clone(),
+                        path.clone(),
+                        Err(Stop::Refused(why.clone())),
+                    );
+                    done.insert(name);
+                }
+                continue;
+            }
+            self.queue.extend(std::mem::take(&mut later));
+        }
+        let tables = self.all_tables();
+        self.reports(
+            &mut reports,
+            "tables".into(),
+            "which tables each `dyn` can have".into(),
+            tables,
+        );
+        if self.llvm.target.pointer_bits() != 64 {
+            let pointers = self.all_pointers();
+            self.reports(
+                &mut reports,
+                "pointers".into(),
+                "which functions each call by a pointer can have".into(),
+                pointers,
+            );
+        }
+        let is_all = reports
+            .iter()
+            .all(|it| matches!(it.outcome, Outcome::Checked));
+        let functions = self.llvm.functions.iter();
+        let functions = functions.map(|it| (&it.name, it.path.clone(), it.is_internal));
+        let globals = self.llvm.globals.iter();
+        let globals = globals.map(|(name, _)| (name, None, true));
+        for (name, path, is_internal) in functions.chain(globals) {
+            if done.contains(name) {
+                continue;
+            }
+            let outcome = match (is_internal, is_all) {
+                (false, _) => {
+                    Outcome::Failed("anyone can call it, and it isn't an export".into(), None)
+                }
+                (true, true) => Outcome::Unreached,
+                (true, false) => {
+                    Outcome::Refused("only what wasn't checked leads to it".into(), None)
+                }
+            };
+            reports.push(Report {
+                name: name.clone(),
+                path: path.unwrap_or_else(|| name.split('.').skip(1).collect()),
+                outcome,
+                obligations: Vec::new(),
+            });
+        }
+        reports.sort_by(|a, b| a.name.cmp(&b.name));
+        reports
+    }
+
+    fn web_drop(&mut self, path: &str, name: &str) -> Step<()> {
+        let code = self.code(name)?;
+        if code.is_fast
+            || code.is_internal
+            || code.result != Type_::Void
+            || code.parameters.len() != 1
+        {
+            return failed("a web drop has another ABI");
+        }
+        let parameter = &code.parameters[0];
+        if parameter.ty != Type_::Pointer || parameter.noalias || !parameter.attributes.is_empty() {
+            return failed("a web drop has another parameter ABI");
+        }
+        let target = self
+            .llvm
+            .functions
+            .iter()
+            .find(|it| it.path.as_deref() == Some(path) && it.is_fast && it.is_internal)
+            .ok_or_else(|| Stop::Failed(format!("the web drop has no fastcc target for {path}")))?;
+        let calls: Vec<_> = code
+            .blocks
+            .iter()
+            .flatten()
+            .filter_map(|line| match &line.does {
+                Instruction::Call {
+                    is_fast: true,
+                    callee: Llvm::Global(callee, 0),
+                    arguments,
+                    result,
+                    ..
+                } if callee == &target.name => Some((arguments, result)),
+                _ => None,
+            })
+            .collect();
+        if calls.len() != 1
+            || calls[0].1 != &target.result
+            || calls[0].0.len() != target.parameters.len()
+        {
+            return failed("a web drop has another fastcc call");
+        }
+        self.bind(&Symbol::Function(path.into(), Vec::new()), &target.name)?;
+        Ok(())
+    }
+
+    fn web_export(&mut self, path: &str, name: &str, description: &Description) -> Step<()> {
+        let code = self.code(name)?;
+        if code.is_fast || code.is_internal {
+            return failed("a web export has another calling convention");
+        }
+        let function = description
+            .functions
+            .iter()
+            .find(|it| it.path == path)
+            .ok_or_else(|| Stop::Failed(format!("web description has no function {path}")))?;
+        let (types, result) = self.types_of(path, &[])?;
+        if types.len() != function.parameters.len() {
+            return failed("a web export has another number of parameters");
+        }
+        let mut expected: Vec<(Type_, Option<&str>)> = Vec::new();
+        if self.types.get(result) != &Type::Unit && self.by_value(result).is_none() {
+            expected.push((Type_::Pointer, None));
+        }
+        for (ty, described) in types.iter().zip(&function.parameters) {
+            if described.lent.is_some() {
+                expected.extend([(Type_::Pointer, None), (Type_::Int(32), None)]);
+            } else if let Some((own, extension)) = self.by_value(*ty) {
+                expected.push((own, extension));
+            } else {
+                expected.push((Type_::Pointer, None));
+            }
+        }
+        let mut parameters = code.parameters.iter();
+        for (ty, extension) in &expected {
+            let Some(parameter) = parameters.next() else {
+                return failed("a web export has too few parameters");
+            };
+            if parameter.ty != *ty
+                || parameter.noalias
+                || parameter.extension.as_deref() != *extension
+                || parameter
+                    .attributes
+                    .iter()
+                    .any(|it| !matches!(it, llvm::Attribute::ZeroExt | llvm::Attribute::SignExt))
+            {
+                return failed("a web export parameter has another ABI");
+            }
+        }
+        let result_type = self.by_value(result);
+        if code.result
+            != result_type
+                .as_ref()
+                .map(|it| it.0.clone())
+                .unwrap_or(Type_::Void)
+            || code.extension.as_deref() != result_type.as_ref().and_then(|it| it.1)
+        {
+            return failed("a web export has another result ABI");
+        }
+        if parameters.next().is_some() {
+            return failed("a web export has too many parameters");
+        }
+        let target = self
+            .llvm
+            .functions
+            .iter()
+            .find(|it| it.path.as_deref() == Some(path) && it.is_fast && it.is_internal)
+            .ok_or_else(|| {
+                Stop::Failed(format!("the web export has no fastcc target for {path}"))
+            })?;
+        let mut calls = Vec::new();
+        for block in &code.blocks {
+            for line in block {
+                if let Instruction::Call {
+                    is_fast: true,
+                    callee: Llvm::Global(callee, 0),
+                    arguments,
+                    result,
+                    ..
+                } = &line.does
+                {
+                    if callee != &target.name {
+                        return failed("a web export calls another fastcc function");
+                    }
+                    if *result != target.result || arguments.len() != target.parameters.len() {
+                        return failed("a web export call has another signature");
+                    }
+                    calls.push(line);
+                }
+            }
+        }
+        if calls.len() != 1 {
+            return failed("a web export has another number of fastcc calls");
+        }
+        self.bind(&Symbol::Function(path.into(), Vec::new()), &target.name)?;
+        Ok(())
+    }
+
+    fn c_export(&mut self, path: &str, name: &str) -> Step<()> {
+        let code = self.code(name)?;
+        if code.is_fast || code.is_internal {
+            return failed("a C export has another calling convention");
+        }
+        let (types, result) = self.types_of(path, &[])?;
+        let target = self
+            .llvm
+            .functions
+            .iter()
+            .find(|it| it.path.as_deref() == Some(path) && it.is_fast && it.is_internal)
+            .ok_or_else(|| Stop::Failed(format!("the C export has no fastcc target for {path}")))?;
+        self.check_c_attributes(code, &types, result)?;
+        self.check_c_call(code, target)?;
+        self.check_c_marshal(code, &types)?;
+        self.check_c_guards(code, &types)?;
+        self.check_c_result(code, target, result)?;
+        self.bind(&Symbol::Function(path.into(), Vec::new()), &target.name)?;
+        Ok(())
+    }
+
+    fn import(&self, code: &Function) -> Step<()> {
+        let calls: Vec<_> = code
+            .blocks
+            .iter()
+            .flatten()
+            .filter_map(|line| match &line.does {
+                Instruction::Call {
+                    is_fast: false,
+                    callee: Llvm::Global(name, 0),
+                    result,
+                    result_attributes,
+                    arguments,
+                } if self.declaration(name).is_some() && !self.is_runtime(name) => {
+                    Some((name, result, result_attributes, arguments))
+                }
+                _ => None,
+            })
+            .collect();
+        if calls.len() != 1 {
+            return failed("an import shim has another number of external calls");
+        }
+        let (name, result, result_attributes, arguments) = calls[0];
+        if let Some(declaration) = self.declaration(name) {
+            if declaration.result != *result
+                || declaration.result_attributes != *result_attributes
+                || declaration.parameters.len() != arguments.len()
+            {
+                return failed("an import shim disagrees with its C declaration");
+            }
+            if declaration
+                .parameters
+                .iter()
+                .zip(arguments)
+                .any(|(parameter, argument)| {
+                    parameter.ty != argument.value.0 || parameter.attributes != argument.attributes
+                })
+            {
+                return failed("an import shim has another C parameter type");
+            }
+        }
+        let returns = code
+            .blocks
+            .iter()
+            .flatten()
+            .filter(|line| matches!(line.does, Instruction::Return(_)));
+        if returns.count() != 1 {
+            return failed("an import shim has no single return");
+        }
+        Ok(())
+    }
+
+    fn check_c_attributes(&mut self, code: &Function, types: &[Id], result: Id) -> Step<()> {
+        let result_shape = self.shape(result)?;
+        let has_sret = code
+            .parameters
+            .iter()
+            .flat_map(|it| &it.attributes)
+            .any(|it| matches!(it, llvm::Attribute::SRet(_)));
+        // The x86-64 and AAPCS64 C conventions return small aggregates in
+        // registers.  Larger aggregates use the caller-provided result slot.
+        let needs_sret = self.types.get(result) != &Type::Unit && result_shape.size > 16;
+        if has_sret != needs_sret {
+            return failed("a C aggregate result has the wrong sret convention");
+        }
+        if has_sret {
+            let right = code.parameters.iter().any(|it| {
+                it.attributes.iter().any(|attribute| {
+                    matches!(attribute, llvm::Attribute::SRet(bytes) if *bytes == result_shape.size)
+                })
+            });
+            if !right {
+                return failed("a C export's sret size disagrees with its MIR result");
+            }
+        }
+        for parameter in &code.parameters {
+            for attribute in &parameter.attributes {
+                match attribute {
+                    llvm::Attribute::SRet(bytes) | llvm::Attribute::ByVal(bytes) => {
+                        if *bytes == 0 || parameter.ty != Type_::Pointer {
+                            return failed("a C export has an invalid aggregate attribute");
+                        }
+                    }
+                    llvm::Attribute::Align(align) if !align.is_power_of_two() || *align > 8 => {
+                        return failed("a C export has an invalid alignment attribute");
+                    }
+                    llvm::Attribute::AlignStack(align) if *align != 8 => {
+                        return failed("a C export has an invalid stack alignment attribute");
+                    }
+                    llvm::Attribute::ZeroExt | llvm::Attribute::SignExt
+                        if !matches!(parameter.ty, Type_::Int(1 | 8 | 16)) =>
+                    {
+                        return failed("a C export extends a non-scalar parameter");
+                    }
+                    llvm::Attribute::ZeroExt | llvm::Attribute::SignExt => {}
+                    _ => {}
+                }
+            }
+            if let Some(llvm::Attribute::SRet(bytes)) = parameter
+                .attributes
+                .iter()
+                .find(|it| matches!(it, llvm::Attribute::SRet(_)))
+            {
+                let align = parameter.attributes.iter().find_map(|it| match it {
+                    llvm::Attribute::Align(align) => Some(*align),
+                    _ => None,
+                });
+                if *bytes != result_shape.size || align != Some(result_shape.align) {
+                    return failed(
+                        "a C export's sret size or alignment disagrees with its MIR result",
+                    );
+                }
+            }
+            if parameter
+                .attributes
+                .iter()
+                .any(|it| matches!(it, llvm::Attribute::ByVal(_)))
+                && !parameter
+                    .attributes
+                    .iter()
+                    .any(|it| matches!(it, llvm::Attribute::Align(8)))
+            {
+                return failed("a C export's byval argument has another alignment");
+            }
+        }
+        // Narrow scalar parameters are the one place where the C wrapper has
+        // a caller-visible extension.  Match each scalar MIR parameter in
+        // order, leaving aggregate and slice parameters to the call signature.
+        let mut next = 0;
+        for &ty in types {
+            let Some((register, extension)) = self.by_value(ty) else {
+                continue;
+            };
+            let Some(parameter) = code.parameters[next..].iter().find(|it| it.ty == register)
+            else {
+                continue;
+            };
+            if parameter.extension.as_deref() != extension {
+                return failed("a C export has a wrong scalar extension");
+            }
+            next += 1;
+        }
+        Ok(())
+    }
+
+    fn check_c_call(&self, code: &Function, target: &Function) -> Step<()> {
+        let mut calls = Vec::new();
+        for line in code.blocks.iter().flatten() {
+            if let Instruction::Call {
+                is_fast: true,
+                callee: Llvm::Global(callee, 0),
+                result,
+                arguments,
+                ..
+            } = &line.does
+            {
+                if callee != &target.name {
+                    return failed("a C export calls another fastcc function");
+                }
+                if *result != target.result || arguments.len() != target.parameters.len() {
+                    return failed("a C export call has another signature");
+                }
+                if arguments.iter().any(|it| !it.attributes.is_empty()) {
+                    return failed("a C export call has ABI attributes");
+                }
+                if arguments
+                    .iter()
+                    .zip(&target.parameters)
+                    .any(|(argument, parameter)| argument.value.0 != parameter.ty)
+                {
+                    return failed("a C export call has another parameter type");
+                }
+                calls.push(line);
+            }
+        }
+        if calls.len() != 1 {
+            return failed("a C export has another number of fastcc calls");
+        }
+        Ok(())
+    }
+
+    /// Checks the byte windows that a C shell uses when it opens an aggregate
+    /// passed by copy.  The checker derives field ranges from MIR's type table
+    /// and the independent layout calculator, then checks each constant GEP
+    /// followed by a load in the shell.  This catches a field or tag read from
+    /// a neighbouring aggregate slot, including a wrong `sret` layout.
+    fn check_c_marshal(&mut self, code: &Function, types: &[Id]) -> Step<()> {
+        let mut pointers: HashMap<usize, (Vec<Id>, u64)> = HashMap::new();
+        for parameter in &code.parameters {
+            let Some(llvm::Attribute::ByVal(bytes)) = parameter
+                .attributes
+                .iter()
+                .find(|it| matches!(it, llvm::Attribute::ByVal(_)))
+            else {
+                continue;
+            };
+            let candidates = types
+                .iter()
+                .copied()
+                .filter(|ty| {
+                    self.by_value(*ty).is_none()
+                        && self.shape(*ty).is_ok_and(|shape| shape.size == *bytes)
+                })
+                .collect();
+            pointers.insert(parameter.register, (candidates, 0));
+        }
+        for block in &code.blocks {
+            for line in block {
+                match &line.does {
+                    Instruction::Step(_, Llvm::Register(base), (_, Llvm::Number(offset)))
+                        if pointers.contains_key(base) =>
+                    {
+                        let (types, at) = pointers[base].clone();
+                        let Some(result) = line.result else {
+                            return failed("a C aggregate GEP has no result");
+                        };
+                        pointers.insert(result, (types, at.saturating_add(*offset as u64)));
+                    }
+                    Instruction::Load {
+                        ty,
+                        from: Llvm::Register(pointer),
+                        ..
+                    } if pointers.contains_key(pointer) => {
+                        let (aggregates, at) = &pointers[pointer];
+                        let mut valid = aggregates.is_empty();
+                        for aggregate in aggregates {
+                            if self.aggregate_window(*aggregate, *at, ty)? {
+                                valid = true;
+                                break;
+                            }
+                        }
+                        if !valid {
+                            return failed("a C aggregate load has another field offset");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn aggregate_window(&mut self, aggregate: Id, at: u64, ty: &Type_) -> Result<bool> {
+        let bytes = llvm::stored_bytes(ty, self.llvm.target)?;
+        let ranges = self.aggregate_ranges(aggregate, 0, 0)?;
+        Ok(ranges.is_empty()
+            || ranges
+                .iter()
+                .any(|(offset, size)| *offset == at && bytes >= *size))
+    }
+
+    fn aggregate_ranges(&mut self, id: Id, base: u64, depth: usize) -> Result<Vec<(u64, u64)>> {
+        if depth > 16 {
+            return Ok(Vec::new());
+        }
+        let shape = self.shape(id)?;
+        let Type::Named(path, arguments) = self.types.get(id).clone() else {
+            return Ok(vec![(base, shape.size)]);
+        };
+        let variants = self.types.variants(&path, &arguments)?;
+        let mut ranges = Vec::new();
+        if shape.tag.1 > 0 {
+            ranges.push((base + shape.tag.0, shape.tag.1));
+        }
+        for (fields, offsets) in variants.iter().zip(&shape.offsets) {
+            for (&field, &offset) in fields.iter().zip(offsets) {
+                let nested = match self.types.get(field).clone() {
+                    Type::Named(name, arguments) => self
+                        .types
+                        .variants(&name, &arguments)
+                        .is_ok_and(|it| !it.is_empty()),
+                    _ => false,
+                };
+                if nested {
+                    ranges.extend(self.aggregate_ranges(field, base + offset, depth + 1)?);
+                } else {
+                    ranges.push((base + offset, self.shape(field)?.size));
+                }
+            }
+        }
+        Ok(ranges)
+    }
+
+    fn check_c_guards(&self, code: &Function, types: &[Id]) -> Step<()> {
+        let mut has_abort = false;
+        let mut has_branch = false;
+        let mut has_null_test = false;
+        let mut has_nonzero_test = false;
+        let mut has_guard_and = false;
+        let mut has_null_substitution = false;
+        let mut has_variant_switch = false;
+        for block in &code.blocks {
+            for line in block {
+                match &line.does {
+                    Instruction::Call {
+                        callee: Llvm::Global(name, 0),
+                        ..
+                    } if name == "mir2llvm_abort" => has_abort = true,
+                    Instruction::Branch(..) => has_branch = true,
+                    Instruction::Compare(llvm::Compare::Eq, Type_::Pointer, _, Llvm::Number(0))
+                    | Instruction::Compare(llvm::Compare::Eq, Type_::Pointer, Llvm::Number(0), _) => {
+                        has_null_test = true
+                    }
+                    Instruction::Compare(llvm::Compare::Ne, Type_::Int(64), _, Llvm::Number(0))
+                    | Instruction::Compare(llvm::Compare::Ne, Type_::Int(64), Llvm::Number(0), _) => {
+                        has_nonzero_test = true
+                    }
+                    Instruction::Binary(llvm::Integer::And, _, Type_::Int(1), _, _) => {
+                        has_guard_and = true
+                    }
+                    Instruction::Switch(..) => has_variant_switch = true,
+                    _ => {}
+                }
+                if line.text.contains("inttoptr (i64 ") && line.text.contains(" to ptr") {
+                    has_null_substitution = true;
+                }
+            }
+        }
+        // Only the MIR slice types use a pointer/length pair.  Handles and
+        // opaque pointers have the same surface registers but intentionally
+        // have no null-plus-length rule.
+        let has_slice = types.iter().any(|ty| {
+            let name = self.types.name(*ty);
+            name.starts_with("core::slice::RefSlice<")
+                || name.starts_with("core::slice::MutSlice<")
+                || name.starts_with("core::str::RefStr<")
+        });
+        if has_slice
+            && (!has_abort
+                || !has_branch
+                || !has_null_test
+                || !has_nonzero_test
+                || !has_guard_and
+                || !has_null_substitution)
+        {
+            return failed("a C slice is missing its null and nonzero-length guard");
+        }
+        if has_variant_switch && !has_abort {
+            return failed("a C enum check has no abort path");
+        }
+        Ok(())
+    }
+
+    fn check_c_result(&self, code: &Function, target: &Function, result: Id) -> Step<()> {
+        let plain = self.by_value(result).map(|it| it.0.clone());
+        if let Some(plain) = plain {
+            if code.result != plain {
+                return failed("a C export has another scalar result");
+            }
+        } else if code.result != Type_::Void && code.result != target.result {
+            return failed("a C aggregate export has another result");
+        }
+        if target.result == Type_::Void
+            && code
+                .blocks
+                .iter()
+                .flat_map(|it| it.iter())
+                .any(|it| matches!(it.does, Instruction::Return(Some(_))))
+        {
+            return failed("a C void result returns a value");
+        }
+        Ok(())
+    }
+
     fn reports(&mut self, all: &mut Vec<Report>, name: String, path: String, outcome: Step<()>) {
         let here = std::mem::take(&mut self.here);
         let place = here.place(here.at);
@@ -534,6 +1240,18 @@ impl<'p> Module<'p> {
                 }
                 if path == HAS_KEPT {
                     return is_no(code);
+                }
+                if code.blocks.iter().flatten().any(|line| {
+                    matches!(
+                        &line.does,
+                        Instruction::Call {
+                            is_fast: false,
+                            callee: Llvm::Global(name, 0),
+                            ..
+                        } if self.declaration(name).is_some() && !self.is_runtime(name)
+                    )
+                }) {
+                    return self.import(code);
                 }
                 lockstep::check(self, code, path, arguments)
             }

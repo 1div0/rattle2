@@ -30,8 +30,28 @@ exports = ["wide::floats", "wide::rounds", "wide::signed", "wide::unsigned"]
 
 ["rattle/mir2llvm_wide"]
 
+["rattle/c_abi_models"]
+c = true
+
+["rattle/slab_c"]
+c = true
+unreached = ["LEDGER", "core::mem::swapping::swap_bytes"]
+
 ["rattle/boundary"]
+web = true
+exports = [
+  "boundary::cases::zoo",
+  "boundary::cases::vectors",
+  "boundary::cases::count_cases",
+  "boundary::cases::digit_cases",
+  "boundary::cases::mask_cases",
+  "boundary::cases::remaining_cases",
+  "boundary::cases::reverse_cases",
+  "boundary::crossing::crossing_cases",
+  "boundary::parcels::parcels_cases",
+]
 untranslated = [
+  "boundary::crossing::after_mut",
   "boundary::aliases::asked",
   "boundary::cases::count_if",
   "boundary::cases::remaining",
@@ -55,6 +75,19 @@ unreached = [
 
 ["rattle/boundary".wasm32]
 untranslated = [
+  "boundary::values::impl-Message::push",
+  "boundary::values::impl-Message::number",
+  "boundary::values::impl-Message::new",
+  "boundary::values::impl-Message::into_parts",
+  "boundary::values::scaled",
+  "boundary::owned::impl-Reader-a::rest",
+  "boundary::owned::impl-Reader-a::next",
+  "boundary::owned::longer",
+  "boundary::aliases::longest",
+  "boundary::owned::joined",
+  "boundary::direct::row_mut",
+  "boundary::crossing::after_mut",
+  "boundary::crossing::halve",
   "boundary::aliases::asked",
   "boundary::cases::count_if",
   "boundary::cases::deposit",
@@ -71,6 +104,28 @@ untranslated = [
   "boundary::values::piped",
   "boundary::values::sent",
   "boundary::values::values_cases",
+
+  "boundary::crossing::part",
+  "boundary::direct::advance",
+  "boundary::direct::checksum",
+  "boundary::direct::clipped",
+  "boundary::direct::first_nonzero",
+  "boundary::direct::louder",
+  "boundary::direct::mirrored",
+  "boundary::direct::negated",
+  "boundary::direct::picked",
+  "boundary::direct::reduced",
+  "boundary::direct::strides_number",
+  "boundary::direct::with_step",
+  "boundary::direct::impl-Window::number",
+  "boundary::direct::impl-Window::shift",
+  "boundary::owned::impl-Loan::new",
+  "boundary::owned::impl-Loan::notes",
+  "boundary::owned::impl-Shared::new",
+  "boundary::owned::impl-Shared::again",
+  "boundary::owned::impl-Shared::add",
+  "boundary::values::impl-Shelf::note",
+  "boundary::values::last_mut",
 ]
 unreached = [
   "LEDGER",
@@ -110,6 +165,7 @@ unreached = [
 ]
 
 ["rattle/moq_auth"]
+web = true
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -132,6 +188,7 @@ unreached = ["LEDGER"]
 unreached = ["LEDGER", "core::num::overflow::impl-Overflow-for-usize::overflow"]
 
 ["rattle/moq_wire"]
+web = true
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",

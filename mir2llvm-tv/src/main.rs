@@ -30,6 +30,14 @@ struct Entry {
     untranslated: Vec<String>,
     /// MIR's paths by what they are, if that isn't validated.
     others: BTreeSet<(Kind, String)>,
+    mode: Mode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Plain,
+    C,
+    Web,
 }
 
 impl Entry {
@@ -44,8 +52,25 @@ impl Entry {
             exports: Vec::new(),
             untranslated: Vec::new(),
             others: BTreeSet::new(),
+            mode: if own
+                .get("web")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false)
+            {
+                Mode::Web
+            } else if own.get("c").and_then(toml::Value::as_bool).unwrap_or(false) {
+                Mode::C
+            } else {
+                Mode::Plain
+            },
         };
         for (key, names) in own {
+            if key == "web" || key == "c" {
+                if names.as_bool() != Some(true) {
+                    return Err(format!("{path}: {key} must be true"));
+                }
+                continue;
+            }
             let names: Option<Vec<String>> = names
                 .as_array()
                 .and_then(|it| it.iter().map(|it| it.as_str().map(String::from)).collect());
@@ -84,14 +109,31 @@ fn entries(root: &Path) -> Result<Vec<Entry>> {
             Some(toml::Value::Table(it)) => it,
             Some(_) => return Err(format!("{path}: wasm32 is no table")),
         };
+        if let Some(marker) = own.get("web").or_else(|| own.get("c")) {
+            wasm.insert(
+                if own.contains_key("web") { "web" } else { "c" }.into(),
+                marker.clone(),
+            );
+        }
         // A file has the same for each.
         if let Some(it) = own.get("exports")
             && wasm.insert("exports".into(), it.clone()).is_some()
         {
             return Err(format!("{path}: wasm32 has the same exports"));
         }
-        entries.push(Entry::read(&path, Target::LinuxX64, &own)?);
-        entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
+        let x64 = Entry::read(&path, Target::LinuxX64, &own)?;
+        let wasm_entry = Entry::read(&path, Target::Wasm32, &wasm)?;
+        let is_web = own
+            .get("web")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false);
+        let is_c = own.get("c").and_then(toml::Value::as_bool).unwrap_or(false);
+        if !is_web {
+            entries.push(x64);
+        }
+        if !is_c {
+            entries.push(wasm_entry);
+        }
     }
     Ok(entries)
 }
@@ -205,7 +247,14 @@ fn run() -> Result<bool> {
     let walk = |entry: &Entry| {
         let path = root.join(&entry.path);
         let subject = match path.is_dir() {
-            true => Subject::of_crate(&path, entry.target, &entry.untranslated)?,
+            true => match entry.mode {
+                Mode::Web => {
+                    Subject::of_web_crate_exports(&path, &entry.untranslated, &entry.exports)?
+                }
+                Mode::Plain | Mode::C => {
+                    Subject::of_crate(&path, entry.target, &entry.untranslated)?
+                }
+            },
             false => Subject::of_file(&path, entry.target, entry.exports.clone())?,
         };
         subject.walk()

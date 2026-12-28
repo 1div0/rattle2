@@ -41,7 +41,6 @@ Implementation steps:
 ## Related
 
 - [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - sibling `m12` quest extending targets and `units.rs`
-- [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) - sibling `m12` quest covering `[c]` and `web` shims
 - [Add two-tier differential MIR fuzzer across interpreter, mir2llvm -O0/-O3, mir2rs, and mir2llvm-tv](/quest/m12/mir2llvm-differential-fuzzer.md) - complementary differential oracle
 - [Retire Wave 1 shadow ports](/quest/m14/retire-wave1/README.md) - Wave 1 crates (`moq_json`, `moq_msf`, `moq_mux_core`, `moq_jitter`, `qmux`) graduate to `moq-dev/moq` and validate there via `snek tv`
 
