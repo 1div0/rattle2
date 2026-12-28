@@ -4,8 +4,10 @@ import { TurboModuleRegistry } from "react-native";
 import { utf8 } from "slab/engine.js";
 import * as slab from "slab";
 import * as moq_wire from "moq_wire";
+import * as kept from "kept";
 import slabTable from "slab/index.json";
 import wireTable from "moq_wire/index.json";
+import keptTable from "kept/index.json";
 import cases from "./cases.json";
 import * as consumer from "./consumer.mjs";
 import { suite } from "./suite.mjs";
@@ -19,19 +21,24 @@ globalThis.TextDecoder ??= class {
 
 // `read` gives the text of one of a crate's files. `elsewhere` calls a function on another thread, which only host.cpp can.
 export async function run({ read, collect, elsewhere, only }) {
-	const raw = {};
-	TurboModuleRegistry.getEnforcing("SnekSlab").install(raw);
+	const raw = { slab: {}, kept: {} };
+	TurboModuleRegistry.getEnforcing("SnekSlab").install(raw.slab);
+	TurboModuleRegistry.getEnforcing("SnekKept").install(raw.kept);
 	const packages = {
 		slab: { load: slab.load, table: slabTable, cases: cases.slab },
 		moq_wire: { load: moq_wire.load, table: wireTable, cases: cases.moq_wire },
 	};
-	const lines = await suite({ packages, raw, read, collect, consumer, only });
+	const lines = await suite({ packages, kept: { load: kept.load, table: keptTable }, raw, read, collect, consumer, only });
 	if (!only || only === "misuse") {
 		decoder();
 		if (elsewhere) {
-			await threads(raw, elsewhere);
+			await threads(raw.slab, elsewhere);
 			lines.push("threads: refused");
 		}
+	}
+	if (elsewhere && (!only || only === "kept")) {
+		await borrowed(raw.kept, elsewhere);
+		lines.push("threads: refused, and each borrow stands");
 	}
 	return lines;
 }
@@ -75,14 +82,37 @@ async function threads(raw, elsewhere) {
 		() => raw["Cache::used"](own),
 		() => raw["::free"](own),
 	];
-	for (const use of uses) {
-		try {
-			elsewhere(use);
-		} catch (error) {
-			if (error.message.includes("another thread")) continue;
-			throw error;
-		}
-		throw new Error(`another thread did ${use}`);
-	}
+	for (const use of uses) refused(use, elsewhere);
 	if (raw["Cache::used"](own) !== 0n) throw new Error("a refused call did something");
+	if (api.slab.Cache.used(cache) !== 0n) throw new Error("a refused disposal took the handle");
+}
+
+function refused(use, elsewhere) {
+	try {
+		elsewhere(use);
+	} catch (error) {
+		if (error.message.includes("another thread")) return;
+		throw error;
+	}
+	throw new Error(`another thread did ${use}`);
+}
+
+// Another thread neither reads nor ends a borrow, nor what lends it.
+async function borrowed(raw, elsewhere) {
+	const api = await kept.load();
+	const { Page, Reader, sum } = api.kept;
+	const page = Page.new(api.view(new Uint8Array([1, 2])));
+	const reader = Page.reader(page);
+	const own = raw["Page::reader"](raw["Page::new"](new Uint8Array([3])));
+	const uses = [
+		() => Reader.next(reader),
+		() => sum(reader),
+		() => reader[Symbol.dispose](),
+		() => page[Symbol.dispose](),
+		() => raw["Reader::next"](own),
+		() => raw["::free"](own),
+	];
+	for (const use of uses) refused(use, elsewhere);
+	if (raw["Reader::next"](own) !== 3 || sum(reader) !== 3n) throw new Error("a refused call did something");
+	Page.push(page, 3);
 }

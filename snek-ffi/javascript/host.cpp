@@ -6,7 +6,7 @@
 // - `elsewhere(run)`, which calls `run` on another thread while this one waits, and gives what it gave or throws what it threw.
 // - `now()`, in milliseconds.
 //
-// It has to set `globalThis.done` before its promises run out. Both libraries are in one program, whose names may not clash.
+// It has to set `globalThis.done` before its promises run out. All libraries are in one program, whose names may not clash.
 
 #include <chrono>
 #include <cstdio>
@@ -23,6 +23,7 @@
 #include <jsi/instrumentation.h>
 #include <jsi/jsi.h>
 
+#include "kept_jsi.h"
 #include "moq_wire_jsi.h"
 #include "slab_jsi.h"
 
@@ -97,6 +98,7 @@ bool run(const ::std::string &name, const ::std::string &source, int count, char
 		return gave;
 	});
 	jsi::Object modules(rt);
+	module(rt, modules, "SnekKept", kept_jsi::install);
 	module(rt, modules, "SnekSlab", slab_jsi::install);
 	module(rt, modules, "SnekMoqWire", moq_wire_jsi::install);
 	global.setProperty(rt, "modules", modules);

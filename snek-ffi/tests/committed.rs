@@ -212,7 +212,10 @@ fn glue() {
     let all = (c.map(|it| (it, "c", Caller::C)).into_iter())
         .chain(python.map(|it| (it, "python", Caller::Python)))
         .chain(kotlin.map(|it| (it, "kotlin", Caller::Kotlin)))
-        .chain(["rattle/moq_wire", "rattle/slab"].map(|it| (it, "node", Caller::JavaScript)));
+        .chain(
+            ["rattle/kept", "rattle/moq_wire", "rattle/slab"]
+                .map(|it| (it, "node", Caller::JavaScript)),
+        );
     for (given, language, caller) in all {
         let library = snek_ffi::read(&Path::new("..").join(given), caller)
             .unwrap_or_else(|error| panic!("{error}"));

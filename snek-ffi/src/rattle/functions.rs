@@ -17,6 +17,18 @@ pub(super) struct Lending {
     pub object: usize,
 }
 
+/// What the glue of one language has around a call with a value that borrows.
+pub(super) struct Around<'a> {
+    /// The name that the `join_` and `split_` of a type end in.
+    pub class: &'a dyn Fn(usize) -> Result<String>,
+    /// What gives up a call that was refused, for the reason `why`.
+    pub fail: &'a str,
+    /// What gives a new value of these `Parts`.
+    pub give: &'a dyn Fn(&str, &str) -> String,
+    /// What ends the use of the handle of an argument, if there is one around its value.
+    pub end: &'a dyn Fn(&str) -> String,
+}
+
 /// Ends the use of each argument but one.
 pub(super) fn ends(out: &mut String, passes: &[Pass], without: Option<usize>) {
     for (n, it) in passes.iter().enumerate() {
@@ -677,8 +689,9 @@ impl Writer<'_> {
     }
 
     /// The call of a function that gives a value which borrows, and its new handle. It is none for any other.
-    fn keeping(
+    pub(super) fn keeping(
         &self,
+        around: &Around,
         function: &Function,
         owner: Option<&Type>,
         args: &[(Arg, Type)],
@@ -696,10 +709,8 @@ impl Writer<'_> {
         if args.iter().any(|it| changes(&it.1)) {
             return Err("it changes a value that borrows, and gives another that does".into());
         }
-        let class = self.abi.object(i);
-        let made = |parts: &str| {
-            format!("    Some({class} {{ handle: call::handle(retained::Kept::new({parts})) }})\n")
-        };
+        let class = (around.class)(i)?;
+        let made = |parts: &str| (around.give)(&class, parts);
         let mut out = String::new();
         let from = match (function.keeps(), &function.access) {
             (Some(it), _) => it,
@@ -732,18 +743,19 @@ impl Writer<'_> {
         out += &lend_for(args, passes, at, &split, (false, false), &then)?;
         let _ = write!(
             out,
-            "    let made = match made {{\n        Err(why) => {{\n            refused(c_status, why);\n            return None;\n        }}\n        Ok(it) => it,\n    }};\n{}",
+            "    let made = match made {{\n        Err(why) => {{\n            {}\n        }}\n        Ok(it) => it,\n    }};\n{}",
+            around.fail,
             made("made")
         );
         Ok(Some(out))
     }
 
     /// The call of a function that changes a value which borrows, up to what it gave, or none for any other.
-    fn changing(
+    pub(super) fn changing(
         &self,
+        around: &Around,
         function: &Function,
         owner: Option<&Type>,
-        nothing: &str,
         args: &[(Arg, Type)],
         passes: &[Pass],
     ) -> Result<Option<String>> {
@@ -760,7 +772,7 @@ impl Writer<'_> {
         if function.slots().any(|it| it.1.is_some()) || self.borrowing(&function.ok).is_some() {
             return Err("it changes a value that borrows, and gives another borrow".into());
         }
-        let class = self.abi.object(i);
+        let class = (around.class)(i)?;
         let name = match arg {
             Arg::Param(n) => format!("a{n}"),
             _ => "own".into(),
@@ -786,9 +798,11 @@ impl Writer<'_> {
         let _ = write!(
             out,
             "    let changed = match changed {{\n        Err(why) => Err(why),\n        Ok(it) => {{\n            it.put_back();\n            \
-             match given {{ None => Err(ffi_runtime::gate::Status::Moved), Some(it) => Ok(it) }}\n        }}\n    }};\n    \
-             h{name}.end();\n    let given = match changed {{\n        Err(why) => {{\n            refused(c_status, why);\n            {nothing}\n        }}\n        \
-             Ok(it) => it,\n    }};\n"
+             match given {{ None => Err(ffi_runtime::gate::Status::Moved), Some(it) => Ok(it) }}\n        }}\n    }};\n{}    \
+             let given = match changed {{\n        Err(why) => {{\n            {}\n        }}\n        \
+             Ok(it) => it,\n    }};\n",
+            (around.end)(&name),
+            around.fail
         );
         Ok(Some(out))
     }
@@ -825,11 +839,21 @@ impl Writer<'_> {
         passes: &[Pass],
     ) -> Result<String> {
         let mut out = String::new();
-        if let Some(body) = self.keeping(function, owner, args, passes)? {
+        let nothing = format!("return {};", self.nothing(&sig.ret)?);
+        let around = Around {
+            class: &|i| Ok(self.abi.object(i)),
+            fail: &format!("refused(c_status, why);\n            {nothing}"),
+            give: &|class, parts| {
+                format!(
+                    "    Some({class} {{ handle: call::handle(retained::Kept::new({parts})) }})\n"
+                )
+            },
+            end: &|name| format!("    h{name}.end();\n"),
+        };
+        if let Some(body) = self.keeping(&around, function, owner, args, passes)? {
             return Ok(body);
         }
-        let nothing = format!("return {};", self.nothing(&sig.ret)?);
-        if let Some(body) = self.changing(function, owner, &nothing, args, passes)? {
+        if let Some(body) = self.changing(&around, function, owner, args, passes)? {
             return Ok(body + &self.give(function, sig, "given")?);
         }
         let Some(lending) = self.lending(function, owner, args, passes)? else {

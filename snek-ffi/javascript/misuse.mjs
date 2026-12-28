@@ -1,10 +1,10 @@
 // What no recorded call has, in each engine: wrong values, handles that are gone, threads, and collections.
 
-function ok(is, what) {
+export function ok(is, what) {
 	if (!is) throw new Error(what);
 }
 
-function refuses(run, type, why) {
+export function refuses(run, type, why) {
 	let gave;
 	try {
 		gave = run();
@@ -15,7 +15,7 @@ function refuses(run, type, why) {
 	throw new Error(`accepted, though ${why}: ${gave}`);
 }
 
-const hex = (bytes) => Array.from(bytes, (it) => it.toString(16).padStart(2, "0")).join("");
+export const hex = (bytes) => Array.from(bytes, (it) => it.toString(16).padStart(2, "0")).join("");
 const some = (api, option) => {
 	const { tag, fields } = api.split(option);
 	ok(tag === "Some", "None");
@@ -30,7 +30,7 @@ export function misuse({ slab, moq_wire, raw, table, collect }) {
 	bytes(slab);
 	native(raw);
 	collections(slab, raw, collect);
-	garbage(raw, table);
+	garbage(raw, table, (n) => raw["StreamSlab::new"](n, 1));
 }
 
 // Beyond 2^53 a `number` has no exact value, so none crosses as one.
@@ -183,8 +183,9 @@ function collections(slab, raw, collect) {
 	ok(slab.types.Slice_u8.bytes(lent).every((it) => it === 3), "a borrow outlived its bytes");
 }
 
-// Calls each native function with values of the right types, but for some: it may refuse those or not, but nothing else.
-function garbage(raw, { functions, types }) {
+// Calls each native function with values of the right types, but for some: it may refuse those or not, but nothing else. `within` calls one
+// too, in the middle of another call.
+export function garbage(raw, { functions, types }, within) {
 	let seed = 1;
 	const below = (n) => {
 		seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -201,13 +202,15 @@ function garbage(raw, { functions, types }) {
 	const right = (of) => {
 		const { is } = types[of];
 		if (is.integer) return is.integer[0] > 32 ? BigInt(below(100)) : below(65);
+		// No function of a crate's has to give the bytes that another takes.
+		if (types[is.vec]?.is.integer?.[0] === 8 && !below(4)) keep(of, raw[types[of].handle.make](new Uint8Array(below(20))));
 		return is.lent !== undefined ? new Uint8Array(below(20)) : handles[of].length ? one(handles[of]) : undefined;
 	};
 	const wrong = () => {
 		if (below(4)) return below(2) ? one(whatever) : one(one(handles));
 		const made = Array.from({ length: below(4) }, wrong);
 		// Reading it runs code, which calls the library in the middle of a call.
-		return Object.defineProperty(made, "0", { get: () => raw["StreamSlab::new"](8, 1) });
+		return Object.defineProperty(made, "0", { get: () => within(8) });
 	};
 	const calls = functions.filter((it) => !it.export.endsWith("_cases"));
 	const others = Object.keys(raw).filter((it) => it.startsWith("::"));

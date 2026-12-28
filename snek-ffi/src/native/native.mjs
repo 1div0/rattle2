@@ -37,7 +37,8 @@ export function bindNative(native, { functions, types, bindings }) {
 		return known;
 	}
 	const owns = reaches((of) => types[of].handle !== null && !types[of].is_plain && !isLent(of));
-	const lends = reaches(isLent);
+	// A value that borrows owns its use of the lender too, which only `::free` or a move ends.
+	const lends = reaches((of) => isLent(of) || types[of].is_kept);
 
 	// What a handle has is private to it, and so are the handles of each `load`. A `WeakMap` would have the garbage collector go over all.
 	// React Native's Babel preset may make a private field a plain property, which can't change once the handle is frozen: so what it has
@@ -56,9 +57,9 @@ export function bindNative(native, { functions, types, bindings }) {
 		[Symbol.dispose]() {
 			const item = Handle.get(this);
 			if (!item) return;
-			const { of, raw } = item;
+			// It throws while something borrows the value, which stays as it was then.
+			free(item.of, item.raw);
 			Handle.end(this);
-			free(of, raw);
 		}
 	}
 	class View {
@@ -184,6 +185,7 @@ export function bindNative(native, { functions, types, bindings }) {
 		const { handle } = types[of] ?? {};
 		const variant = shapes[of]?.find((it) => it.name === tag);
 		if (!variant && !shapes[of]) throw new TypeError("opaque type");
+		if (handle && !handle.make) throw new TypeError("only a function makes a value that borrows");
 		if (!variant || variant.members.length !== fields.length) throw new TypeError("wrong variant or arity");
 		const input = inputs();
 		const whole = close(of, tag, variant.members.map((member, i) => input.take(member.of, fields[i])));
