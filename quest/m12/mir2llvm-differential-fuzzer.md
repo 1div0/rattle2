@@ -28,6 +28,7 @@ Implementation steps:
      - Composite layouts: nested structs, multi-variant enums with niches and unaligned tags, `[T; N]` arrays, `MaybeUninit`/padding bytes, `Storage` stack locals with aliasing pointers (`load`/`store`/`unaligned`), bulk `copy`/`copy_nonoverlapping`/`fill`/`compare_bytes`.
      - Control flow & polymorphism: bounded loops (`exit`), dense/sparse `switch`, `dyn` trait tables (`with_witness`, `table_pointer`, `size_from`/`align_from`, `is_same`), indirect function pointers.
      - Floats (`f32`/`f64`, NaN/subnormal/`-0.0`/rounding/casts) and `Simd` vectors (lane ops, shuffles, swizzles, bitmasks, folds).
+     - **Deterministic outputs only:** because MIR leaves NaN payload bits and padding/`MaybeUninit` bytes unspecified (so `-O0`, `-O3`, `mir2rs`, and `interpret` may validly return different NaN bit patterns or padding bytes), every generated function in both Tier 1 and Tier 2 MUST canonicalize floats (`Unary::Canonical` / explicit NaN normalization) before hashing or returning their bits and MUST only output initialized scalar/packed-byte values (never raw struct padding or `MaybeUninit` bytes).
    - Compile each generated batch into **one** combined module per seed batch (amortizing `opt`/`llc`/`rustc` startup cost so 100–200 generated functions compile and execute in a few seconds instead of spawning LLVM per function!).
    - Cross-check every function:
      - `mir2llvm-tv` must return `Validated` (catching `mir2llvm` and `mir2llvm-tv` mismatches).
@@ -42,13 +43,13 @@ Implementation steps:
 
 3. **Cheap, deterministic CI gates ([`quest.toml`](/quest.toml), [`just/llvm.just`](/just/llvm.just), [`docs/testing.md`](/docs/testing.md)):**
    - Add `[tests.mir2llvm-fuzz]` (`tier = "gate"`, path-scoped to `mir2llvm/src/**`, `mir2llvm-tv/**`, `mir2rs/src/**`, `rattle-ir/**`, `rattle-lower/**`, and the fuzzer itself): runs a fixed small deterministic Tier 1 seed batch targeted at **`<= 10–15s` CPU** (batched into 1–2 LLVM compilations).
-   - Add `[tests.mir2llvm-fuzz-rt]` (Linux-only path-scoped gate watching `rattle/mirtext/**`, `rattle-ir/**`, `mir2llvm/src/**`, and the Tier 2 generator): runs a fixed small deterministic Tier 2 `.rt` batch against `rattle/interpret` targeted at **`<= 15–20s` CPU**.
+   - Add `[tests.mir2llvm-fuzz-rt]` (Linux-only path-scoped gate watching `rattle/mirtext/**`, `rattle/interpret/**`, `rattle-ir/**`, `rattle-lower/**`, `mir2llvm/src/**`, `mir2llvm-tv/**`, `mir2rs/**`, `mir2rs-rt/**`, `snek.toml`, and the Tier 2 generator so every oracle, backend, and pinned Rattle bump invalidates the cache): runs a fixed small deterministic Tier 2 `.rt` batch against `rattle/interpret` targeted at **`<= 15–20s` CPU**.
    - Document clearly in [`docs/testing.md`](/docs/testing.md) and [`docs/mir2llvm.md`](/docs/mir2llvm.md) that differential fuzzing is **testing** (strengthening confidence in `mirtext`, `opt -O3`, `llc`, and `mir2llvm-tv` models), never a formal proof.
 
 ## Related
 
-- [Add bit-exact IEEE-754 float validation and raw-pointer atomic fetch rules to mir2llvm-tv](/quest/m12/mir2llvm-tv-floats-and-ptr-atomics.md) - complements Tier 1/2 float & atomic fuzzing with SMT checking
-- [Validate AArch64, CPU feature matrices, and multi-unit splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - covers multi-target and multi-CGU validation
+- [Validate raw-pointer atomic fetch and add UF float negative controls in mir2llvm-tv](/quest/m12/mir2llvm-tv-ptr-atomics-and-float-controls.md) - complements Tier 1/2 float & atomic fuzzing with SMT checking
+- [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - covers multi-target and multi-CGU validation
 - [Expand mir2llvm-tv shipping crate coverage and add optional snek tv CLI](/quest/m12/mir2llvm-tv-shipping-coverage-and-snek-tv.md) - real-crate coverage beside synthetic fuzzing
 
 ## Hosts

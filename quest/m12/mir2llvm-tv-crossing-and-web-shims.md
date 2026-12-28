@@ -20,7 +20,7 @@ Implementation steps:
 1. **Independent `Binding` / C-ABI wrapper validator (`mir2llvm-tv`):**
    - Extend [`mir2llvm-tv/src/llvm.rs`](/mir2llvm-tv/src/llvm.rs) to parse the exact LLVM parameter/return attributes emitted by `crossing.rs`/`abi.rs` (`sret([N x i8])`, `align N`, `alignstack(8)`, `byval`, `zeroext`, `signext`, external C import declarations from `[c.imports]`). Refuse unrecognized attributes by name.
    - Implement an independent C-crossing checker in `mir2llvm-tv` (without importing `mir2llvm/src/abi.rs` or `crossing.rs`) that checks each `[c.exports]` wrapper against the crate's `Interface`, `Binding`, and MIR signature:
-     - **Slice/borrow entry guards:** prove via SMT that a null pointer with nonzero length (or misaligned non-null slice/reference where required) always branches to `mir2llvm_abort` before calling the internal `fastcc` function, and valid non-null/empty slices never spuriously abort.
+     - **Slice/borrow and variant entry guards:** prove via SMT that (a) a null slice pointer with nonzero length always branches to `mir2llvm_abort` before calling the internal `fastcc` function, (b) a null slice pointer with zero length substitutes `inttoptr (i64 align to ptr)` without aborting ([`mir2llvm/src/crossing.rs:906-914`](/mir2llvm/src/crossing.rs#L906-L914)), (c) valid non-null slices pass through untouched (alignment of non-null C pointers/slices is the C caller's contract, not a runtime check), and (d) invalid enum tags in entering parameters abort via `check_variants`.
      - **Value marshaling:** prove that struct/aggregate register parts, `sret` buffers, `values` byte arrays, `Option`/enum tags, and lent pointer/borrow temporaries pass identical bytes to the internal `fastcc` callee and return identical bytes to the C caller.
      - **C imports (`[c.imports]`):** verify each import shim converts internal `fastcc` arguments to the declared external C signature and returns the result faithfully.
    - Validate [`rattle/c_abi_models`](/rattle/c_abi_models/snek.toml) and [`rattle/slab_c`](/rattle/slab_c/snek.toml) (which exercises `handles`, `pointers`, `borrows`, `[c.values]`, and pulls in `ffi_runtime`), checking all reachable internal functions as well.
@@ -41,7 +41,7 @@ Implementation steps:
 
 ## Related
 
-- [Validate AArch64, CPU feature matrices, and multi-unit splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - sibling `m12` quest extending target triples and scalar-extension rules
+- [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - sibling `m12` quest extending target triples and scalar-extension rules
 - [Expand mir2llvm-tv shipping crate coverage and add optional snek tv CLI](/quest/m12/mir2llvm-tv-shipping-coverage-and-snek-tv.md) - sibling `m12` quest exposing `snek tv` for external crates
 
 ## Hosts
