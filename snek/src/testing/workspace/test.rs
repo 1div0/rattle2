@@ -69,10 +69,8 @@ const FILES: [&str; 33] = [
 ];
 
 fn workspace() -> Workspace {
-    let zeros = "0".repeat(64);
     let root: Root = toml::from_str(&format!(
-        "targets = [\"host\"]\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\ncompiler = \"{zeros}\"\n\
-         [rattle.stdlib]\nrelease = \"r\"\nsha256 = \"{zeros}\"\n\
+        "targets = [\"host\"]\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n\
          [upstream.moq]\nurl = \"u\"\n[upstream.moq.pins]\nall = \"{0}\"\n",
         "0".repeat(40)
     ))
@@ -179,9 +177,8 @@ fn a_member_elsewhere_is_refused() {
     let metadata = serde_json::from_str(&metadata).unwrap();
     let manifest = Manifest::new(
         toml::from_str(&format!(
-            "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\ncompiler = \"{1}\"\n[rattle.stdlib]\nrelease = \"r\"\nsha256 = \"{1}\"\n[upstream]\n",
-            "0".repeat(40),
-            "0".repeat(64)
+            "targets = []\nrepository = \"a/b\"\n[rattle]\ncommit = \"{}\"\nhosts = {{}}\n[upstream]\n",
+            "0".repeat(40)
         ))
         .unwrap(),
         Vec::new(),
