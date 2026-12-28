@@ -2,6 +2,16 @@
 
 /// The files of a crate that exports `c::f`, with this MIR.
 fn crate_of(interface: &str, mir: &str, avx2: bool) -> Result<[(&'static str, String); 6], String> {
+    crate_of_goal(interface, mir, avx2, mir2rs::Goal::Speed)
+}
+
+/// The files of a crate for one optimizer goal, with the fixture's package interface.
+fn crate_of_goal(
+    interface: &str,
+    mir: &str,
+    avx2: bool,
+    goal: mir2rs::Goal,
+) -> Result<[(&'static str, String); 6], String> {
     let folder = tempfile::tempdir().expect("a folder");
     let write = |name: &str, text: &str| {
         std::fs::write(folder.path().join(name), text).expect("a file");
@@ -11,7 +21,7 @@ fn crate_of(interface: &str, mir: &str, avx2: bool) -> Result<[(&'static str, St
         &format!("[rs]\nexports = [\"c::f\"]\navx2 = {avx2}\n"),
     );
     let package = rattle_fixtures::package("c", interface, mir)?;
-    mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None)
+    mir2rs::generate(folder.path(), package, goal, None)
 }
 
 fn file<'a>(files: &'a [(&'static str, String); 6], name: &str) -> &'a str {
@@ -265,5 +275,67 @@ fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
     // Nothing else there has a least or a greatest lane.
     for it in replaced {
         assert!(!has(it), "it still has {it}");
+    }
+}
+
+/// Uniform shifts stay a register operation for both optimizer goals on native SIMD targets.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[test]
+fn uniform_shifts_are_register_operations_for_speed_and_size() {
+    let interface = "public_fn c::f {\nparameter x \"u16\"\nresult \"[u16; 16]\"\n}\n";
+    let mir = r#"
+        fn c::f(_0: u16) -> t1 {
+            term t0 = simd [u16; 16] term t1 = [u16; 16]
+            let _1: t0 let _2: t0 let _3: t1
+            _1 = vector each_lane _0
+            _2 = vector each_lane shr.wrapping u16 _1, 1:u16
+            _3 = vector to_array _2
+            return _3
+        }
+    "#;
+    for goal in [mir2rs::Goal::Speed, mir2rs::Goal::Size] {
+        let files = crate_of_goal(interface, mir, false, goal).expect("a translation");
+        let source = file(&files, "mir.rs");
+        assert!(
+            source.contains("simd::shift_scalar(SET, false"),
+            "{goal:?}: {source}"
+        );
+        assert!(!source.contains("amounts.iter().all"), "{goal:?}: {source}");
+
+        let folder = tempfile::tempdir().expect("a folder");
+        for (name, text) in &files {
+            std::fs::write(folder.path().join(name), text).expect("a file");
+        }
+        let output = std::process::Command::new("rustc")
+            .args([
+                "--edition",
+                "2024",
+                "-O",
+                "--crate-type",
+                "lib",
+                "--emit",
+                "asm=lib.s",
+                "lib.rs",
+            ])
+            .current_dir(folder.path())
+            .output()
+            .expect("rustc starts");
+        assert!(
+            output.status.success(),
+            "{goal:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let assembly = std::fs::read_to_string(folder.path().join("lib.s")).expect("assembly");
+        let expected = if cfg!(target_arch = "x86_64") {
+            ["psrlw", "vpsrlw"].as_slice()
+        } else {
+            ["ushr"].as_slice()
+        };
+        assert!(
+            assembly
+                .lines()
+                .any(|line| expected.iter().any(|it| line.contains(it))),
+            "{goal:?}: no native shift in {assembly}"
+        );
     }
 }

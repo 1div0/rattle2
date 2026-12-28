@@ -277,13 +277,7 @@ impl Emitter<'_, '_> {
             });
         let inline = match hint.inline {
             None => "",
-            Some(Inline::Always) if self.goal == Goal::Speed || is_shift_wrapper => {
-                if self.goal == Goal::Speed {
-                    fold::INLINE_ALWAYS
-                } else {
-                    "#[inline]\n"
-                }
-            }
+            Some(Inline::Always) if self.goal == Goal::Speed => fold::INLINE_ALWAYS,
             Some(Inline::Hint) if self.goal == Goal::Speed && is_shift_wrapper => {
                 fold::INLINE_ALWAYS
             }

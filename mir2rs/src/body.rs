@@ -3,7 +3,7 @@
 use crate::arms;
 use crate::emit::{Dispatch, Emitter, Method, Purpose, number};
 use crate::fold;
-use crate::fuse::{Fused, Reader, Splat, Steps};
+use crate::fuse::{Argument, Fused, Reader, Splat, Steps};
 use crate::ops::{self, Scalar};
 use crate::syntax::*;
 use crate::types::{Environment, Id, Result, Type, lookup};
@@ -154,6 +154,47 @@ fn ends(statements: &[Statement]) -> bool {
     )
 }
 
+/// Locals that any statement in this tree writes, including statements in nested control flow.
+fn written_locals(statements: &[Statement]) -> BTreeSet<usize> {
+    let mut written = BTreeSet::new();
+    fn visit(statements: &[Statement], written: &mut BTreeSet<usize>) {
+        for statement in statements {
+            match statement {
+                Statement::Assign(local, _)
+                | Statement::Bulk(local, ..)
+                | Statement::Vector(local, _)
+                | Statement::Call(local, ..)
+                | Statement::ReadConstant(local, ..) => {
+                    written.insert(*local);
+                }
+                Statement::Storage(local, _, body) => {
+                    written.insert(*local);
+                    visit(body, written);
+                }
+                Statement::WithWitness(opened) => visit(&opened.body, written),
+                Statement::Cond(_, on_true, on_false) => {
+                    visit(on_true, written);
+                    visit(on_false, written);
+                }
+                Statement::Switch(_, arms, otherwise) => {
+                    for (_, body) in arms {
+                        visit(body, written);
+                    }
+                    visit(otherwise, written);
+                }
+                Statement::Block(body) | Statement::Loop(body) => visit(body, written),
+                Statement::Store(..)
+                | Statement::Exit(_)
+                | Statement::Return(_)
+                | Statement::Abort
+                | Statement::Unreachable => {}
+            }
+        }
+    }
+    visit(statements, &mut written);
+    written
+}
+
 impl Body<'_, '_, '_> {
     /// Rattle aborts on entry if a term has no value or a local no layout. We refuse the program instead.
     fn check_terms(&self) -> Result<()> {
@@ -204,10 +245,13 @@ impl Body<'_, '_, '_> {
         // Another branch may have come before this one in the text, but not as it runs.
         self.steps.clear();
         let outer_splats = self.splats.clone();
+        let written = written_locals(statements);
+        self.invalidate_splats(&written);
         self.statements(statements)?;
         self.depth -= 1;
         // A branch or a block may not run, so values discovered only inside it cannot be assumed afterwards. A loop uses
         // `inner_loop` below when an outer, loop-hoisted splat is deliberately useful inside its body.
+        self.invalidate_splats(&written);
         self.splats
             .retain(|local, source| outer_splats.get(local) == Some(source));
         Ok(())
@@ -216,9 +260,19 @@ impl Body<'_, '_, '_> {
     fn inner_loop(&mut self, statements: &[Statement]) -> Result<()> {
         self.depth += 1;
         self.steps.clear();
+        let written = written_locals(statements);
+        self.invalidate_splats(&written);
         self.statements(statements)?;
         self.depth -= 1;
+        self.invalidate_splats(&written);
         Ok(())
+    }
+
+    fn invalidate_splats(&mut self, written: &BTreeSet<usize>) {
+        self.splats.retain(|local, splat| {
+            !written.contains(local)
+                && !matches!(splat, Splat::Local(source) if written.contains(source))
+        });
     }
 
     fn statements(&mut self, statements: &[Statement]) -> Result<()> {
@@ -291,6 +345,9 @@ impl Body<'_, '_, '_> {
         let written_any = match statement {
             Statement::Assign(local, _) | Statement::Vector(local, _) => Some(*local),
             Statement::Call(local, ..) => Some(*local),
+            Statement::Bulk(local, ..)
+            | Statement::ReadConstant(local, ..)
+            | Statement::Storage(local, ..) => Some(*local),
             _ => None,
         };
         if let Some(local) = written_any {
@@ -311,10 +368,10 @@ impl Body<'_, '_, '_> {
             (Some(local), Some(fused)) => self.fused(local, &fused)?,
             _ => false,
         };
-        let is_shift = if let (Some(step), Statement::Call(local, _, operands)) = (&step, statement)
-            && let Some(op) = Steps::shift(step)
+        let is_shift = if let (Some(step), Statement::Call(local, _, _)) = (&step, statement)
+            && let Some((op, arguments)) = Steps::shift(step)
         {
-            self.shift_call(*local, op, operands)?
+            self.shift_call(*local, op, arguments)?
         } else {
             false
         };
@@ -326,18 +383,7 @@ impl Body<'_, '_, '_> {
                 let splat = step
                     .as_ref()
                     .and_then(Steps::splat)
-                    .filter(|splat| match splat {
-                        Splat::Constant(_) => true,
-                        Splat::Local(source)
-                            if !matches!(
-                                self.emitter.types.get(self.locals[*source]),
-                                Type::Simd(..)
-                            ) =>
-                        {
-                            true
-                        }
-                        Splat::Local(_) => false,
-                    });
+                    .and_then(|splat| self.known_splat(splat));
                 if matches!(self.emitter.types.get(self.locals[local]), Type::Simd(..))
                     && let Some(splat) = splat
                 {
@@ -380,20 +426,30 @@ impl Body<'_, '_, '_> {
         Ok(true)
     }
 
-    fn shift_call(&mut self, local: usize, op: Binary, operands: &[Operand]) -> Result<bool> {
-        let [a, b] = operands else {
-            return Ok(false);
-        };
+    fn shift_call(&mut self, local: usize, op: Binary, arguments: [Argument; 2]) -> Result<bool> {
         let own = self.local(local)?;
         let Type::Simd(lane, count) = *self.emitter.types.get(own) else {
             return Ok(false);
         };
-        let ((a_lanes, left), (_, right)) = (self.lanes_of(a, count)?, self.lanes_of(b, count)?);
+        let Some(number) = (match self.emitter.types.get(lane) {
+            Type::Int(number) => Some(*number),
+            _ => None,
+        }) else {
+            return Ok(false);
+        };
+        if self.registers_hold(lane).is_err() {
+            return Ok(false);
+        }
+        let [a, b] = arguments.map(|argument| match argument {
+            Argument::Local(local) => Operand::Copy(local),
+            Argument::Constant(bits) => Operand::Constant(bits, Ty::Int(number)),
+        });
+        let ((a_lanes, left), (_, right)) = (self.lanes_of(&a, count)?, self.lanes_of(&b, count)?);
         if left != self.scalar(lane)? || left != right || !matches!(left, Scalar::Number(_)) {
             return Ok(false);
         }
         let is_left = matches!(op, Binary::Shl(_));
-        let Some((amount, _)) = self.scalar_shift_amount(b, count)? else {
+        let Some((amount, _)) = self.scalar_shift_amount(&b, count)? else {
             return Ok(false);
         };
         let step = ops::binary(op, left, right, "a", &amount)?;
@@ -923,6 +979,22 @@ impl Body<'_, '_, '_> {
                 }
             }
             _ => Ok(Some((value, self.scalar(ty)?))),
+        }
+    }
+
+    fn known_splat(&self, splat: Splat) -> Option<Splat> {
+        match splat {
+            Splat::Constant(_) => Some(splat),
+            Splat::Local(source)
+                if !matches!(self.emitter.types.get(self.locals[source]), Type::Simd(..)) =>
+            {
+                Some(splat)
+            }
+            Splat::Local(source) => self
+                .splats
+                .get(&source)
+                .copied()
+                .and_then(|splat| self.known_splat(splat)),
         }
     }
 

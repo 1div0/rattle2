@@ -21,7 +21,7 @@ enum Action {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Argument {
+pub(crate) enum Argument {
     Local(usize),
     Constant(u128),
 }
@@ -80,11 +80,14 @@ impl Steps {
         }
     }
 
-    /// The wrapping shift represented by this step, if any.
-    pub fn shift(step: &Step) -> Option<Binary> {
+    /// The wrapping shift represented by this step and its resolved operands, if any.
+    pub fn shift(step: &Step) -> Option<(Binary, [Argument; 2])> {
         match step.action {
             Action::Binary(op @ (Binary::Shl(Mode::Wrapping) | Binary::Shr(Mode::Wrapping)), _) => {
-                Some(op)
+                let [a, b] = step.arguments.as_slice() else {
+                    return None;
+                };
+                Some((op, [*a, *b]))
             }
             _ => None,
         }

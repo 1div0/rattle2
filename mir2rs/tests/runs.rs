@@ -987,20 +987,95 @@ fn loop_hoisted_splats_use_scalar_runtime_path() {
     let mir = r#"
         fn f(_0: t0, _1: u16) -> t0 {
             term t0 = simd [u16; 16]
-            let _2: t0 let _3: t0 let _4: bool
+            let _2: t0 let _3: t0 let _4: t0 let _5: bool
             _2 = vector each_lane _1
-            _4 = 1:bool
+            _5 = 1:bool
             block {
                 loop {
-                    _3 = vector each_lane shr.wrapping u16 _0, _2
-                    cond _4 { exit 1 }
+                    _3 = _2
+                    _4 = vector each_lane shr.wrapping u16 _0, _3
+                    cond _5 { exit 1 }
                 }
             }
-            return _3
+            return _4
         }
     "#;
     let text = translate(mir, &["f".to_string()]).expect("a translation");
     assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+}
+
+#[test]
+fn splat_shift_calls_preserve_operands_and_values() {
+    let mir = r#"
+        fn looped(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16] term t1 = u32 term t2 = bool
+            let _2: t0 let _3: t0 let _4: t1 let _5: t2
+            _2 = vector each_lane _1
+            _4 = 0:u32
+            block {
+                loop {
+                    _3 = vector each_lane shr.wrapping u16 _0, _2
+                    _1 = add.wrapping u16 _1, 1:u16
+                    _4 = add.wrapping u32 _4, 1:u32
+                    _5 = eq u32 _4, 2:u32
+                    cond _5 { exit 1 }
+                }
+            }
+            return _3
+        }
+        fn blocked(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16] term t1 = bool
+            let _2: t0 let _3: t0 let _4: t1
+            _2 = vector each_lane _1
+            _4 = 1:bool
+            block {
+                _1 = 5:u16
+                cond _4 { exit 0 }
+                _2 = vector each_lane _1
+            }
+            _3 = vector each_lane shr.wrapping u16 _0, _2
+            return _3
+        }
+        fn swapped(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _1, _0
+            return _2
+        }
+        fn call_swapped(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = vector each_lane _1
+            _3 = call swapped(_0, _2)
+            return _3
+        }
+        fn ignored(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, 3:u16
+            return _2
+        }
+        fn call_ignored(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = vector each_lane _1
+            _3 = call ignored(_0, _2)
+            return _3
+        }
+    "#;
+    let main = r#"
+        let input = mir::V0([8u16; 16]);
+        println!("{} {} {} {}", mir::looped(input, 1).0[0], mir::blocked(input, 1).0[0],
+            mir::call_swapped(input, 1).0[0], mir::call_ignored(input, 1).0[0]);
+    "#;
+    assert_eq!(
+        run(
+            mir,
+            &["looped", "blocked", "call_swapped", "call_ignored"],
+            main
+        ),
+        "4 4 0 1\n"
+    );
 }
 
 #[test]
