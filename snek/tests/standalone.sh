@@ -126,7 +126,7 @@ says 'c_abi_raw::is_odd'
 unset RATTLE2_NO_CACHE
 run prove --check
 run prove --check
-says '0 steps ran'
+says 'nothing changed since this host checked all of this'
 ln -s ../../../snek.toml proofs/rt/c_abi_models/LICENSE
 run prove --check
 if grep -qF 'nothing changed since' "$work/log"; then fail "a link took a pass"; fi

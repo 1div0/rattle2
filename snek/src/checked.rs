@@ -26,9 +26,6 @@ pub const FOLDER: &str = "checked";
 /// otherwise, by days, and finds what a disk lost.
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The program that runs, also if a build replaced its file since it started.
-const OWN: &str = "/proc/self/exe";
-
 /// All that decides what such a run shows.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Tree {
@@ -54,13 +51,15 @@ impl Tree {
         }
 
         let toolchain = &host.toolchain;
+        // Linux exposes the running executable at /proc/self/exe. `current_exe` is the portable equivalent on macOS.
+        let own = std::env::current_exe().context("can't locate the running snek")?;
         let mut parts: Vec<Vec<u8>> = vec![
             b"snek checked 2".to_vec(),
             host.runner
                 .as_ref()
                 .map(|it| it.digest.as_bytes().to_vec())
                 .unwrap_or_default(),
-            hash(&File::open(OWN).context("can't read the running snek")?)?
+            hash(&File::open(&own).context("can't read the running snek")?)?
                 .as_bytes()
                 .to_vec(),
             toolchain.compiler.as_bytes().to_vec(),
