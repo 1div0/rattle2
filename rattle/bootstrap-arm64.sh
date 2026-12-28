@@ -22,22 +22,17 @@ repo=$(realpath "$(dirname "$0")/..")
 
 set_deterministic_uuid() {
 	local file=$1
-	local seed=$2
-	python3 - "$file" "$seed" <<'PY'
+	python3 - "$file" <<'PY'
 import hashlib
 import struct
 import sys
 
-path, seed = sys.argv[1:]
+path = sys.argv[1]
 data = bytearray(open(path, "rb").read())
 if data[:4] != b"\xcf\xfa\xed\xfe":
     raise SystemExit(f"error: {path} is not a little-endian 64-bit Mach-O")
 ncmds = struct.unpack_from("<I", data, 16)[0]
 offset = 32
-uuid = hashlib.sha256(seed.encode()).digest()[:16]
-uuid = bytearray(uuid)
-uuid[6] = (uuid[6] & 0x0f) | 0x40
-uuid[8] = (uuid[8] & 0x3f) | 0x80
 for _ in range(ncmds):
     if offset + 8 > len(data):
         raise SystemExit(f"error: {path} has a truncated Mach-O load command")
@@ -47,7 +42,12 @@ for _ in range(ncmds):
     if command == 0x1b:
         if size < 24:
             raise SystemExit(f"error: {path} has a short LC_UUID command")
-        data[offset + 8:offset + 24] = uuid
+        uuid_offset = offset + 8
+        data[uuid_offset:uuid_offset + 16] = b"\0" * 16
+        uuid = bytearray(hashlib.sha256(data).digest()[:16])
+        uuid[6] = (uuid[6] & 0x0f) | 0x40
+        uuid[8] = (uuid[8] & 0x3f) | 0x80
+        data[uuid_offset:uuid_offset + 16] = uuid
         open(path, "wb").write(data)
         break
     offset += size
@@ -81,8 +81,8 @@ pins=$(rattle/snek.sh pins)
 eval "$pins"
 commit=$RATTLE_COMMIT
 if [ "$commit" = 3237c1496bb7566637d2bacf51c67d8c984d4e56 ]; then
-	# That one can't build AnTT for another host. This fork commit adds the Darwin Mach-O static bootstrap and LC_UUID while keeping
-	# AnTT and the compiler sources unchanged.
+	# That one can't build AnTT for another host. Fork commit 3956803f0f04276b4a9d2f5acd49ad5a40f0605e adds the Darwin Mach-O
+	# static bootstrap and LC_UUID, changes AnTT's build-id/cache identity, and differs under rattle/compiler and rattle/library.
 	commit=3956803f0f04276b4a9d2f5acd49ad5a40f0605e
 fi
 case "$(uname -s)" in
@@ -122,7 +122,7 @@ llvm-strip --strip-debug "$output"
 if [ "$(uname -s)" = Linux ]; then
 	rattle/static.sh "$output"
 else
-	set_deterministic_uuid "$output" "rattle:$commit:$target"
+	set_deterministic_uuid "$output"
 	codesign --force --sign - --identifier rattle-darwin --timestamp=none "$output" >/dev/null
 	if LC_ALL=C grep -aqE '/(Users|nix/store)/' "$output"; then
 		echo "error: the Darwin compiler contains a builder path" >&2

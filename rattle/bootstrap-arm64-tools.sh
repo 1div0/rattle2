@@ -20,22 +20,17 @@ repo=$(realpath "$(dirname "$0")/..")
 
 set_deterministic_uuid() {
 	local file=$1
-	local seed=$2
-	python3 - "$file" "$seed" <<'PY'
+	python3 - "$file" <<'PY'
 import hashlib
 import struct
 import sys
 
-path, seed = sys.argv[1:]
+path = sys.argv[1]
 data = bytearray(open(path, "rb").read())
 if data[:4] != b"\xcf\xfa\xed\xfe":
     raise SystemExit(f"error: {path} is not a little-endian 64-bit Mach-O")
 ncmds = struct.unpack_from("<I", data, 16)[0]
 offset = 32
-uuid = hashlib.sha256(seed.encode()).digest()[:16]
-uuid = bytearray(uuid)
-uuid[6] = (uuid[6] & 0x0f) | 0x40
-uuid[8] = (uuid[8] & 0x3f) | 0x80
 for _ in range(ncmds):
     if offset + 8 > len(data):
         raise SystemExit(f"error: {path} has a truncated Mach-O load command")
@@ -45,7 +40,12 @@ for _ in range(ncmds):
     if command == 0x1b:
         if size < 24:
             raise SystemExit(f"error: {path} has a short LC_UUID command")
-        data[offset + 8:offset + 24] = uuid
+        uuid_offset = offset + 8
+        data[uuid_offset:uuid_offset + 16] = b"\0" * 16
+        uuid = bytearray(hashlib.sha256(data).digest()[:16])
+        uuid[6] = (uuid[6] & 0x0f) | 0x40
+        uuid[8] = (uuid[8] & 0x3f) | 0x80
+        data[uuid_offset:uuid_offset + 16] = uuid
         open(path, "wb").write(data)
         break
     offset += size
@@ -81,7 +81,7 @@ for tool in join hosted_mir mirtext interpret lines; do
 	if [ "$(uname -s)" = Linux ]; then
 		rattle/static.sh "$output/$tool"
 	else
-		set_deterministic_uuid "$output/$tool" "tool:$(sha256sum "$output/$tool.hosted.json" | awk '{print $1}'):$tool"
+		set_deterministic_uuid "$output/$tool"
 		codesign --force --sign - --identifier "rattle-$tool" --timestamp=none "$output/$tool" >/dev/null
 		if LC_ALL=C grep -aqE '/(Users|nix/store)/' "$output/$tool"; then
 			echo "error: the Darwin tool contains a builder path: $tool" >&2
