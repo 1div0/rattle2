@@ -214,12 +214,14 @@ fn is_plain(surface: &Surface) -> bool {
         || matches!(surface, Surface::Float(_) | Surface::MaybeNan(_))
 }
 
-/// Whether it is a slice of numbers or a `str`, which a caller lends by its address and length.
+/// Whether it is a slice of numbers or a `str`, which a caller lends by its address and length. Not of an `usize` or `isize`, as each
+/// has 8 bytes in the regions of the other packages, and the same bytes would be other numbers here.
 fn is_lent(surface: &Surface) -> bool {
     match surface {
         Surface::Str { .. } => true,
         Surface::Slice { element, .. } => {
-            is_plain(element) && !matches!(&**element, Surface::Scalar(name) if name == "bool")
+            let is_other = |name: &str| ["bool", "usize", "isize"].contains(&name);
+            is_plain(element) && !matches!(&**element, Surface::Scalar(name) if is_other(name))
         }
         _ => false,
     }

@@ -406,6 +406,21 @@ fn what_javascript_could_break_is_refused() {
     let number = "parameter x \"&mut u32\"\nresult \"()\"";
     let unit = "fn t::f(_0: non_null) -> unit { return 0:unit }";
     refused(number, unit, "`&mut u32`");
+    // In a WasmGC package and a native one each element has 8 bytes, and here it would have 4.
+    for (path, written) in [
+        ("RefSlice", "&[usize]"),
+        ("RefSlice", "&[isize]"),
+        ("MutSlice", "&mut [usize]"),
+    ] {
+        let element = written.trim_matches(|it: char| !it.is_ascii_lowercase());
+        let element = element.rsplit('[').next().expect("a name");
+        let mir = format!(
+            "fn t::f(_0: t1) -> unit {{ term t0 = {element} term t1 = core::slice::{path}<t0> return 0:unit }}
+             type core::slice::{path}<t0> {{ variant(non_null, usize) }}"
+        );
+        let signature = format!("parameter x \"{written}\"\nresult \"()\"");
+        refused(&signature, &mir, &format!("no web binding for `{written}`"));
+    }
 }
 
 /// The same of a crate that has one of each, and names what within the program has no translation.

@@ -402,7 +402,7 @@ By the name of the construct, and of the function that has it:
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so a package reads the `.rt` files of its crates, by the hashes that the proof has of them, and refuses any `BITS` that isn't of a type with a fixed size. In the library only `{:p}` reads it, which is refused where a program can reach it.
 - Threads, `Wait`, `Wake`, `spin_loop`, `asm fn`, pages of memory and other calls of a system. A `Mutex` wakes others when it unlocks, so one is refused too.
 - A float's remainder, `mul_add`, and casts from floats to 128 bits, for which the runtime has no code.
-- What JavaScript could break: an export with a `requires`, a returned reference, a `&mut` to a number, and a callback.
+- What JavaScript could break: an export with a `requires`, a returned reference, a `&mut` to a number, and a callback. Also a slice of `usize` or `isize`, as `moq_jitter`'s `expect` takes: a region for a WasmGC package has 8 bytes for each, which would be two here.
 
 #### What no error shows on wasm32
 
