@@ -63,7 +63,7 @@ mod upstream;
 mod wide;
 
 #[cfg(feature = "llvm")]
-fn hosted_codegen_config(hosted: bool) -> Result<(String, String, usize)> {
+pub(crate) fn hosted_codegen_config(hosted: bool) -> Result<(String, String, usize)> {
     if hosted {
         hosted_llvm::hosted_plan_config()
     } else {
@@ -72,7 +72,7 @@ fn hosted_codegen_config(hosted: bool) -> Result<(String, String, usize)> {
 }
 
 #[cfg(not(feature = "llvm"))]
-fn hosted_codegen_config(_hosted: bool) -> Result<(String, String, usize)> {
+pub(crate) fn hosted_codegen_config(_hosted: bool) -> Result<(String, String, usize)> {
     Ok(("system".to_owned(), String::new(), 1))
 }
 
