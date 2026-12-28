@@ -371,6 +371,9 @@ fn uniform_shifts_are_register_operations_for_speed_and_size() {
         let assembly = std::fs::read_to_string(folder.path().join("lib.s")).expect("assembly");
         let expected = if cfg!(target_arch = "x86_64") {
             ["psrlw", "vpsrlw"].as_slice()
+        } else if cfg!(all(target_arch = "aarch64", target_vendor = "apple")) {
+            // Apple LLVM spells a right shift by a negated count as `ushl`.
+            ["ushr", "ushl"].as_slice()
         } else {
             ["ushr"].as_slice()
         };
