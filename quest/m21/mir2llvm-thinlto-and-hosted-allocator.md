@@ -33,7 +33,6 @@ Steps (land and measure ThinLTO and the hosted allocator independently):
    - **Validated:** `just tv` (`mir2llvm-tv`) stays green on all validated functions (pre-`opt` IR semantics unchanged).
    - **Tested only:** Record pinned before/after numbers for 1, 4, and 64 CGUs (with and without ThinLTO) and for each hosted allocator option across `x86-64` and `aarch64` Linux (runtime, compile wall time, peak RSS, and binary size), confirm zero regressions on `wasm32` (`just llvm-web` + `.wasm` size) and shared-library FFI builds, run hosted fixture tests, the ThinLTO `fallible_allocations` test, and `just ci`, and update [`docs/mir2llvm.md`](/docs/mir2llvm.md).
 
-
 ## Related
 
 - [mir2llvm: close 8%-39% runtime gap vs Rattle O3](https://github.com/kixel-ai/rattle2/issues/595) - parent tracking issue
