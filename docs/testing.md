@@ -19,7 +19,7 @@
 | armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
 | aarch64 Linux, by hand, in debug | | All | | |
 
-`just ci` runs all locally runnable columns but the last. Miri needs a nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 and ARM64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](../rattle/boundary/mir/rpkg.sha256), and [each crate's build](../generated/build.rs) translates the MIR with that hash, which other hosts [fetch](proving.md#mir-for-hosts-without-rattle).
+`just ci` runs all locally runnable columns but the last. Miri needs a nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux, ARM64 Linux and ARM64 macOS it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](../rattle/boundary/mir/rpkg.sha256), and [each crate's build](../generated/build.rs) translates the MIR with that hash, which other hosts [fetch](proving.md#mir-for-hosts-without-rattle).
 
 `snek test` runs these targets. **It doesn't try again what passed before on the same host with the same Rust, tests, tools and flags.** So an edit of one crate tests that crate and those that use it, and one of `mir2rs` those whose Rust it changes. An edit of [the code that decides what passes](../snek/src/tester/passes.rs) tests all again.
 
@@ -45,7 +45,7 @@ Each program that Rattle's interpreter runs has one file of cases, such as [`moq
 lite_cases 010700 31 oracle miri
 ```
 
-- **`oracle`** says that the answer is the original's, such as moq-net's. `just record moq_wire` writes it, and nothing else may. `just mir` has the interpreter answer the same input, and fails if it says anything else. `just ci` does so too on x86-64 and ARM64 Linux.
+- **`oracle`** says that the answer is the original's, such as moq-net's. `just record moq_wire` writes it, and nothing else may. `just mir` has the interpreter answer the same input, and fails if it says anything else. `just ci` does so too on x86-64 Linux, ARM64 Linux and ARM64 macOS.
 - **Without it**, the answer is the interpreter's own, which `just mir` writes and `just ci` checks. Hosts without Rattle replay both kinds.
 - **A name that no function of the interpreter has**, such as `stream` in [`kodecs_h264`](../rattle/kodecs_h264/mir/cases.txt), is of cases that only the original answered, for [a test by hand](../generated/kodecs_h264/tests/kodecs.rs). What would take the interpreter hours has a name that ends in `_long`.
 
