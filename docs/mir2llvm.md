@@ -330,7 +330,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 **This is the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2rs):
 
-- **24% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
+- **23% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
 - **1.6 to 5.1 times as fast** on the recorded cases of MoQ's five larger cores at `-Oz`, and 2.5 to 8.4 at `-O3`, which is as fast as `mir2rs` through `rustc`.
 - **It takes what the former WebAssembly GC backend refuses:** `HashMap`, `dyn`, function pointers and all operators on `i128` and `u128` but casts from floats. Nothing has to infer what a pointer leads to, or replace a function of Rattle's library.
 - **One translator to keep, for native code and the web.** `mir2llvm-tv` [checks what it writes for both](#what-is-validated-for-wasm32).

@@ -214,7 +214,7 @@ def middle(all):
 
 
 def web():
-    argument = {"glue": str(HERE / "bench.mjs"), **web_files()}
+    argument = {"glue": str(HERE / "glue.mjs"), **web_files()}
 
     def times(engine):
         text = json.dumps(argument | {"mode": "time"})
