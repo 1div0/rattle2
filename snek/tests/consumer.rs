@@ -382,8 +382,9 @@ fn a_build_takes_only_rust_that_is_not_stale() {
 
 #[test]
 #[cfg(feature = "rs")]
-fn kodecs_h265_is_the_same_in_a_checkout_and_in_a_package() {
-    Consumer::new("kodecs_h265", &["rbsp"], &["stream_cases"]).both_ways();
+/// It uses `rbsp`, which is of another repository, and needs none of its files.
+fn kodecs_h264_is_the_same_in_a_checkout_and_in_a_package() {
+    Consumer::new("kodecs_h264", &[], &["stream_cases"]).both_ways();
 }
 
 #[test]
@@ -403,7 +404,7 @@ fn moq_auth_is_the_same_in_a_checkout_and_in_a_package() {
 #[test]
 #[cfg(feature = "rs")]
 fn an_avx2_package_is_warning_free_without_workspace_cfgs() {
-    let it = Consumer::new("rbsp", &[], &[]);
+    let it = Consumer::new("wire_simd", &["kuic_varint", "record"], &[]);
     it.snek(&["rs", "materialize"], true);
     it.materialized_checks();
 }
@@ -412,7 +413,7 @@ fn an_avx2_package_is_warning_free_without_workspace_cfgs() {
 #[test]
 #[cfg(feature = "rs")]
 fn a_package_that_is_not_whole_is_refused() {
-    let it = Consumer::new("kodecs_h265", &["rbsp"], &["stream_cases"]);
+    let it = Consumer::new("kodecs_h264", &[], &["stream_cases"]);
     let (package, generated) = (it.package(), it.package().join("src/generated"));
     it.snek(&["rs", "materialize"], true);
     it.snek(&["rs", "materialize"], true);
@@ -458,7 +459,7 @@ fn a_package_that_is_not_whole_is_refused() {
 #[test]
 #[cfg(feature = "rs")]
 fn the_cache_has_what_the_same_inputs_made() {
-    let it = Consumer::new("kodecs_h265", &["rbsp"], &["stream_cases"]);
+    let it = Consumer::new("kodecs_h264", &[], &["stream_cases"]);
     let cache = it.folder.path().join("cache");
     let hash = fs::read_to_string(it.package().join("mir/rpkg.sha256")).unwrap();
     let mir = format!("snek/mir/{}.rpkg.zst", &hash[..64]);
@@ -497,12 +498,12 @@ fn the_cache_has_what_the_same_inputs_made() {
     }
     emit(&["--size"], true);
     assert_eq!(read(), small);
-    let lacks = "which `snek fetch kodecs_h265` gets";
-    let said = emit(&["--export", "kodecs_h265::cases::stream_cases"], false);
+    let lacks = "which `snek fetch kodecs_h264` gets";
+    let said = emit(&["--export", "kodecs_h264::cases::stream_cases"], false);
     assert!(said.contains(lacks), "{said}");
     let manifest = it.package().join("snek.toml");
     let text = fs::read_to_string(&manifest).unwrap();
-    let fewer = text.replace("  \"kodecs_h265::parser::impl-Parser::vps\",\n", "");
+    let fewer = text.replace("  \"kodecs_h264::parser::impl-Parser::sps\",\n", "");
     assert_ne!(text, fewer);
     fs::write(&manifest, fewer).unwrap();
     let said = emit(&[], false);
@@ -512,5 +513,5 @@ fn the_cache_has_what_the_same_inputs_made() {
     let mut build = Command::new("cargo");
     let build = build.arg("check").env("XDG_CACHE_HOME", &cache);
     let said = it.run(build, false);
-    assert!(said.contains("run `snek fetch kodecs_h265`"), "{said}");
+    assert!(said.contains("run `snek fetch kodecs_h264`"), "{said}");
 }

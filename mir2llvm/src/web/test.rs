@@ -1,4 +1,5 @@
 use super::RUNTIME;
+use super::source::place;
 use crate::emit::WASM32_DECLARATIONS;
 
 /// The runtime defines just what a module's text says that it can call. `wasm-ld` compares the types.
@@ -17,4 +18,27 @@ fn the_runtime_has_what_a_module_declares() {
         assert!(RUNTIME.lines().any(is_defined), "wasm32.c has no {name}");
     }
     assert_eq!(count, 7);
+}
+
+/// A source of another repository is read from its commit, never from a file of ours, and is never left out.
+#[test]
+fn a_source_of_another_repository_is_in_its_commit() {
+    let root = tempfile::tempdir().expect("a folder");
+    let (folder, commits) = (root.path().join("rattle/own"), root.path().join("git"));
+    let other = commits.join("c0/rattle/other/src");
+    for it in [&folder.join("src"), &other] {
+        std::fs::create_dir_all(it).expect("a folder");
+        std::fs::write(it.join("lib.rt"), "").expect("a file");
+    }
+    let place = |path: &str| place(&folder, &commits, path);
+    let own = place("rattle/own/src/lib.rt").expect("ours");
+    assert_eq!(own, folder.join("src/lib.rt"));
+    let theirs = place("c0:rattle/other/src/lib.rt").expect("theirs");
+    assert_eq!(theirs, other.join("lib.rt"));
+    let error = place("c1:rattle/own/src/lib.rt").expect_err("another commit");
+    assert!(
+        error.contains("`snek fetch --sources own` gets it"),
+        "{error}"
+    );
+    assert!(place("rattle/other/src/lib.rt").is_err());
 }

@@ -7,7 +7,7 @@
 | `av1_sequence` reads the same as moq-mux | **Tested**, [in detail](#av1s-sequence-header) |
 <!-- /proven -->
 
-[`av1_sequence`](src) reads an `OBU_SEQUENCE_HEADER` into a plain struct with all of its fields, as moq-mux does with `scuffle-av1`. It shares [its reader of bits](../rbsp/src) with H.264 and H.265.
+[`av1_sequence`](src) reads an `OBU_SEQUENCE_HEADER` into a plain struct with all of its fields, as moq-mux does with `scuffle-av1`. It shares [its reader of bits](https://github.com/moq-dev/kodecs/tree/b1bdd46b74bd151ac62ec91a73fdcd7dbb747470/rattle/rbsp/src), kodecs' `rbsp`, with H.264 and H.265.
 
 | Claim | How we know |
 |---|---|
