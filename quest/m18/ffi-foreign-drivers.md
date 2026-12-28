@@ -23,7 +23,7 @@ Decided 2026-12-25: ✅ drop `moq` `0.23/ffi-exporter.md` (`rust2-ffi`) and buil
 
 ## Required
 
-- [Pack the bindings for every registry, reproducibly](/quest/m13/ffi-release.md) - provides multi-platform library linking and packaging
+- [Pack the bindings for every registry, reproducibly](/docs/snek-ffi.md#packing-a-release) - provides multi-platform library linking and packaging
 
 ## Related
 
