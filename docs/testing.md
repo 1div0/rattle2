@@ -129,7 +129,10 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 - **When they differ**, it takes parts out for as long as it still fails, and writes what is left to `.tmp/fuzz`, with the command that does it again. Fix the bug, and add that program to the tests of the crate that had it.
 - **How long**: `--seeds N` for so many programs, `--minutes M` for so much time, `--start SEED` for the first seed, and `--functions N` for how many functions each has. `just ci` runs one small program of each tier, with a fixed seed.
 
-It found no wrong code from `mir2llvm` or `mir2rs` so far. It found five kinds of right code that `mir2llvm-tv` called wrong or never got done with, all fixed. Those that a small case shows have [tests](../mir2llvm-tv/tests).
+It found no wrong answer of `mir2llvm` or `mir2rs` so far. What it did find is fixed, each with a test:
+
+- **LLVM 23 aborts without optimizations** on a signed saturating sum of 128 bits in a block that a branch on `x <= x` leaves out. Both `mir2llvm` and a debug build of `mir2rs` hit it, and now write such sums another way.
+- **`mir2llvm-tv` called right code wrong**, or never got done with it: a loop on wasm32 that would trap with its first number, a swizzle by a known index or of one number, and a byte at an index that LLVM and MIR have in two forms.
 
 ## Programs that others wrote
 

@@ -735,3 +735,40 @@ fn a_swizzle_of_one_number() {
     );
     validates(&mir);
 }
+
+/// `mir2llvm-fuzz` found it: LLVM has the number of the variant from its tag, so the index is another term than MIR's. Only a solver
+/// sees that both lead to the same byte, which is set, and it has to know which tags there are.
+#[test]
+fn a_byte_at_an_index_that_has_two_forms() {
+    let mir = "type t::S { variant() variant(i32) discriminants [-85, -79] tag i64 align 8 }
+        fn t::f(_0: bool, _1: u8, _2: u32, _3: i32) -> u8 {
+           term t0 = t::S term t1 = [u8; 64] term t2 = maybe_uninit t1
+           let _4: t0 let _5: t0 let _6: t0 let _7: non_null let _8: u32 let _9: usize let _10: usize let _11: non_null let _12: non_null let _13: unit let _14: u8
+           _5 = construct t0.0() _4 = _5
+           cond _0 { _6 = construct t0.0() _4 = _6 }
+           with_storage _7: t0 {
+             store *(_7: t0) = _4
+             _8 = variant_at *(_7: t0)
+           }
+           _8 = bit_xor u32 _8, _2
+           _8 = bit_and u32 _8, 63:u32
+           _9 = cast u32 -> usize _8
+           _8 = bit_and u32 _2, 31:u32
+           _10 = cast u32 -> usize _8
+           with_storage _11: t2 {
+             _13 = bulk fill_bytes(_11, _1, 64:usize)
+             _12 = address_of *(_11: t1)[_10]
+             store *(_12: i32).unaligned = _3
+             _14 = load *(_11: t1)[_9]
+           }
+           _14 = bit_xor u8 _14, _1
+           return _14
+         }";
+    validates(mir);
+    catches(
+        mir,
+        "= icmp eq i64 %v8, 18446744073709551537",
+        "= icmp eq i64 %v8, 18446744073709551531",
+        "the result",
+    );
+}

@@ -379,8 +379,16 @@ fn name_of(op: Float) -> &'static str {
 /// Whether the goal follows from the facts, of which it takes those that say something of the goal's unknowns.
 pub fn question(terms: &Terms, facts: &[T], goal: T) -> Question {
     let mut left: Vec<(T, Vec<T>)> = facts.iter().map(|&it| (it, unknowns(terms, it))).collect();
-    let own = unknowns(terms, goal);
+    let mut own = unknowns(terms, goal);
     let loads = same_places(terms, &own);
+    // Whether two addresses are the same depends on what the facts say of their unknowns.
+    for it in loads.iter().flat_map(|&(one, other)| [one, other]) {
+        if let Node::Load(_, address, _) = terms.node(it) {
+            own.extend(unknowns(terms, *address));
+        }
+    }
+    own.sort_unstable();
+    own.dedup();
     let atoms = left
         .iter()
         .flat_map(|it| &it.1)
