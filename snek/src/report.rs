@@ -122,6 +122,22 @@ pub struct Outcome {
     pub outdated: BTreeSet<String>,
 }
 
+impl Outcome {
+    /// Adds what came of a second run after this one.
+    pub fn extend(&mut self, then: Outcome) {
+        self.ok &= then.ok;
+        self.ran.extend(then.ran);
+        self.reused = self.reused.saturating_add(then.reused);
+        self.crates.extend(then.crates);
+        self.failures.extend(then.failures);
+        self.notes.extend(then.notes);
+        self.wrote.extend(then.wrote);
+        self.deleted.extend(then.deleted);
+        self.differs.extend(then.differs);
+        self.outdated.extend(then.outdated);
+    }
+}
+
 /// Where the sandbox's `/crates/NAME` is for the user.
 pub fn outside(path: &str, folders: &BTreeMap<String, String>) -> String {
     let inside = path

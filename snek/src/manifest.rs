@@ -234,9 +234,48 @@ pub struct Entry {
     pub foreign: Option<Foreign>,
     /// What it is a port of, if it is one.
     pub oracle: Option<Oracle>,
+    /// What `snek ffi` writes all that Rattle sees of it from, if Git doesn't have that.
+    pub generated: Option<Generated>,
     /// Whether the repository has no such crate, and `snek` brings it.
     #[serde(skip)]
     pub is_brought: bool,
+}
+
+/// What writes a crate of which Git has only the `snek.toml`, the `imports.axioms`, and in `mir/` the hashes of what was proven.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Generated {
+    /// The crate that it is the glue of, or the folder in the checkout of a library of several.
+    pub from: String,
+    /// What calls it.
+    pub lang: Glue,
+}
+
+/// A language that calls Rattle through a crate of its own, by its name for `snek ffi --lang`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Glue {
+    /// C, and all that goes through it.
+    C,
+    /// CPython.
+    Python,
+    /// Node-API and React Native.
+    Node,
+    /// The JVM.
+    Kotlin,
+}
+
+impl Glue {
+    /// That name.
+    pub fn word(self) -> &'static str {
+        match self {
+            Glue::C => "c",
+            Glue::Python => "python",
+            Glue::Node => "node",
+            Glue::Kotlin => "kotlin",
+        }
+    }
 }
 
 /// What a crate is a port of, and what compares the two.
@@ -866,6 +905,9 @@ impl Manifest {
             {
                 return Err(Error::BadJs(folder.clone()));
             }
+            if let Some(it) = &entry.generated {
+                check_path(folder, &it.from)?;
+            }
             if let Some(oracle) = &entry.oracle {
                 oracle.check(folder, &manifest.root)?;
             }
@@ -1165,6 +1207,11 @@ impl Manifest {
     /// The foreign code of this folder's crate, if it says that it has any.
     pub fn foreign(&self, folder: &str) -> Option<&Foreign> {
         self.crates.get(folder)?.foreign.as_ref()
+    }
+
+    /// What writes this folder's crate, if Git doesn't have it whole.
+    pub fn generated(&self, folder: &str) -> Option<&Generated> {
+        self.crates.get(folder)?.generated.as_ref()
     }
 
     /// What this folder's crate is a port of, if it says.
