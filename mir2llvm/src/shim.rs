@@ -44,7 +44,8 @@ impl<'t> Emitter<'t> {
             | Type::Int(_)
             | Type::Float(_)
             | Type::RawPointer
-            | Type::NonNull => Scalar::of(self.types, ty)
+            | Type::NonNull => self
+                .scalar_of(ty)
                 .filter(|it| it.bits() <= 64)
                 .map(Passed::One),
             Type::Named(path, _) if [STR, SLICE, MUT_SLICE].contains(&path.as_str()) => {
@@ -107,8 +108,8 @@ impl<'t> Emitter<'t> {
         let returned = match passed {
             Passed::Nothing => None,
             Passed::One(it) => Some(Value {
-                size: it.bytes(),
-                align: it.bytes(),
+                size: it.bytes(target.width()),
+                align: it.bytes(target.width()),
                 scalars: vec![(0, it)],
                 is_aggregate: false,
             }),

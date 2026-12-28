@@ -9,6 +9,7 @@ use crate::Options;
 use crate::code::BOOL;
 use crate::emit::Emitter;
 use crate::form::Form;
+use rattle_ir::layout::Width;
 use rattle_ir::marks;
 use rattle_ir::syntax::{Operand, Statement};
 use rattle_ir::types::{Id, Result, Type};
@@ -294,8 +295,8 @@ pub fn parts(form: &Form, is_in_registers: bool) -> Vec<String> {
             words.push("DW_OP_LLVM_convert, 1, DW_ATE_unsigned".to_string());
             words.push("DW_OP_LLVM_convert, 8, DW_ATE_unsigned, DW_OP_stack_value".into());
         }
-        if it.scalar.bytes() != form.layout.size {
-            let (offset, bits) = (8 * it.offset, 8 * it.scalar.bytes());
+        if it.scalar.bytes(Width::Bits64) != form.layout.size {
+            let (offset, bits) = (8 * it.offset, 8 * it.scalar.bytes(Width::Bits64));
             words.push(format!("DW_OP_LLVM_fragment, {offset}, {bits}"));
         }
         format!("!DIExpression({})", words.join(", "))

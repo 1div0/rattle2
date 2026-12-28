@@ -1,6 +1,8 @@
-//! The targets that a module can be for. Each has 64 bits, as Rattle proves its library for no other.
+//! The targets that a module can be for. All but `wasm32` have 64 bits, as Rattle proves its library for no other. What a proof says of
+//! 64 bits may be wrong for 32, so there each strict operator is checked, and [`Options::check`] takes no facts.
 
-use crate::Options;
+use crate::{Facts, Options};
+use rattle_ir::layout::Width;
 
 /// The x86-64 processors of LLVM's without `ssse3`, which no new one lacks. What `llc -mcpu=help` lists and this doesn't has it, or can't
 /// run 64 bits.
@@ -79,13 +81,13 @@ impl Options {
     }
 
     pub(crate) fn has_sha256(&self) -> bool {
-        self.enabled(if self.target.is_arm() { "sha2" } else { "sha" })
+        !self.target.is_wasm() && self.enabled(if self.target.is_arm() { "sha2" } else { "sha" })
     }
 
     /// Whether code may have x86-64's `pshufb`. As in LLVM, the last feature that says something of it counts, and what `ssse3` needs
     /// takes it away.
     pub(crate) fn has_ssse3(&self) -> bool {
-        if self.target.is_arm() {
+        if !self.target.is_x86() {
             return false;
         }
         let of_cpu = !self.cpu.is_empty() && !WITHOUT_SSSE3.contains(&self.cpu.as_str());
@@ -113,7 +115,39 @@ impl Options {
                 return Err(format!("a feature is `+NAME` or `-NAME`, and not `{it}`"));
             }
         }
-        Ok(())
+        match self.target.is_wasm() {
+            true => self.check_wasm(),
+            false => Ok(()),
+        }
+    }
+
+    /// Refuses what holds for 64 bits alone, and what no module of WebAssembly's has.
+    fn check_wasm(&self) -> Result<(), String> {
+        let refused = [
+            (
+                self.facts != Facts::default(),
+                "a fact, as Rattle proves each for 64 bits alone",
+            ),
+            (
+                self.is_checked,
+                "`is_checked`, as each strict operator is checked already",
+            ),
+            (self.is_sanitized, "AddressSanitizer"),
+            (self.has_debug, "debug information"),
+            (
+                self.features.split(',').any(|it| it == "+atomics"),
+                "threads",
+            ),
+        ];
+        match refused.iter().find(|it| it.0) {
+            Some((_, what)) => Err(format!("wasm32 takes no {what}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the program itself tests what a proof says of an operator, and traps where that doesn't hold.
+    pub(crate) fn is_guarded(&self) -> bool {
+        self.target.is_wasm()
     }
 }
 
@@ -132,9 +166,12 @@ pub enum Target {
     AndroidArm64,
     WindowsX64,
     WindowsArm64,
+    /// WebAssembly with linear memory and one thread. Only [`crate::web`] links for it.
+    Wasm32,
 }
 
 impl Target {
+    /// Those that have a system, for which there are libraries of C's.
     pub const ALL: [Target; 10] = [
         Target::LinuxX64,
         Target::LinuxArm64,
@@ -161,15 +198,16 @@ impl Target {
             Target::AndroidArm64 => "android-arm64",
             Target::WindowsX64 => "windows-x64",
             Target::WindowsArm64 => "windows-arm64",
+            Target::Wasm32 => "wasm32",
         }
     }
 
     /// The one with this name.
     pub fn named(name: &str) -> Result<Target, String> {
-        let mut all = Target::ALL.into_iter();
+        let mut all = Target::ALL.into_iter().chain([Target::Wasm32]);
         all.find(|it| it.name() == name).ok_or_else(|| {
             let names = Target::ALL.map(Target::name).join(", ");
-            format!("there is no target `{name}`, but {names}")
+            format!("there is no target `{name}`, but {names}, wasm32")
         })
     }
 
@@ -198,6 +236,7 @@ impl Target {
             Target::AndroidArm64 => "aarch64-unknown-linux-android24",
             Target::WindowsX64 => "x86_64-pc-windows-msvc",
             Target::WindowsArm64 => "aarch64-pc-windows-msvc",
+            Target::Wasm32 => "wasm32-unknown-unknown",
         }
     }
 
@@ -222,6 +261,9 @@ impl Target {
             Target::WindowsArm64 => {
                 "e-m:w-p270:32:32-p271:32:32-p272:64:64-p:64:64-i32:32-i64:64-i128:128-n32:64-S128-Fn32"
             }
+            Target::Wasm32 => {
+                "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+            }
         }
     }
 
@@ -233,7 +275,27 @@ impl Target {
             | Target::IosSimulatorArm64
             | Target::AndroidArm64
             | Target::WindowsArm64 => true,
-            Target::LinuxX64 | Target::MacX64 | Target::AndroidX64 | Target::WindowsX64 => false,
+            Target::LinuxX64
+            | Target::MacX64
+            | Target::AndroidX64
+            | Target::WindowsX64
+            | Target::Wasm32 => false,
+        }
+    }
+
+    pub fn is_wasm(self) -> bool {
+        self == Target::Wasm32
+    }
+
+    pub fn is_x86(self) -> bool {
+        !self.is_arm() && !self.is_wasm()
+    }
+
+    /// How large a `usize` and a pointer are.
+    pub fn width(self) -> Width {
+        match self.is_wasm() {
+            true => Width::Bits32,
+            false => Width::Bits64,
         }
     }
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once `moq-dev/moq` owns `moq_msf` as native Rattle for `rs/moq-msf` (re-filed after `moq-dev/moq#14292` closed `NOT_PLANNED`; `js/msf` decoupled behind [`mir2llvm-wasm32-spike.md`](/quest/m14/mir2llvm-wasm32-spike.md)), delete `rattle/moq_msf`, `generated/moq_msf`, `parity/msf`, and `moq_msf`'s drift pin from `rattle2`.
+Once `moq-dev/moq` owns `moq_msf` as native Rattle for `rs/moq-msf` (re-filed after `moq-dev/moq#14292` closed `NOT_PLANNED`; `js/msf` decoupled behind [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md)), delete `rattle/moq_msf`, `generated/moq_msf`, `parity/msf`, and `moq_msf`'s drift pin from `rattle2`.
 
 ## Plan
 

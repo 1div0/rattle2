@@ -6,6 +6,8 @@
 //!
 //! For a hosted process use --hosted CRATE::main --mir PROGRAM.json with the output of mirtext program.
 //!
+//! `--wide` writes the module of the proven helpers that LLVM calls for numbers of 128 bits.
+//!
 //! For `bench/bench.py`, `--mir FILE` is the MIR instead, `--rust FOLDER` writes `mir2rs`'s files in place of ours, and
 //! `--package FOLDER` writes `bench.rs` and the Rust that calls our object, and prints what that has to export.
 
@@ -21,6 +23,7 @@ fn main() -> Result<(), String> {
     let mut exports = Vec::new();
     let (mut folder, mut mir, mut rust, mut package, mut hosted) = (None, None, None, None, None);
     let mut arguments = std::env::args().skip(1);
+    let mut wide = false;
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or(format!("{argument} needs a value"));
         match argument.as_str() {
@@ -49,9 +52,14 @@ fn main() -> Result<(), String> {
             "--export" => exports.push(value()?),
             "--mir" => mir = Some(value()?),
             "--rust" => rust = Some(PathBuf::from(value()?)),
+            "--wide" => wide = true,
             "--package" => package = Some(PathBuf::from(value()?)),
             _ => folder = Some(argument),
         }
+    }
+    if wide {
+        print!("{}", mir2llvm::wide(&options)?.text);
+        return Ok(());
     }
     if let Some(entry) = hosted {
         if !exports.is_empty() || folder.is_some() || rust.is_some() || package.is_some() {

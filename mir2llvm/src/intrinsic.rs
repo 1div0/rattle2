@@ -75,6 +75,9 @@ impl Body<'_, '_> {
         let isize = self.emitter.types.known.isize;
         let pointer = self.emitter.types.known.pointer;
         let is_integer = |it: &Scalar| matches!(it.kind, Kind::Int { .. });
+        let word = self.code.word();
+        let own_word = word.text();
+        self.refuses_on_wasm(intrinsic)?;
         let nothing = Ok((Value::unit(), unit));
         let value = match (intrinsic, &registers[..], &scalars[..]) {
             (
@@ -162,30 +165,30 @@ impl Body<'_, '_> {
             }
             (Intrinsic::Offset, [at, bytes], [POINTER, _]) if found[1] == isize => (
                 self.code
-                    .value(format_args!("getelementptr i8, ptr {at}, i64 {bytes}")),
+                    .value(format_args!("getelementptr i8, ptr {at}, {own_word} {bytes}")),
                 pointer,
             ),
             (Intrinsic::Distance, [to, from], [POINTER, POINTER]) => {
                 let (to, from) = (self.code.address(to), self.code.address(from));
-                (self.code.value(format_args!("sub i64 {to}, {from}")), isize)
+                (self.code.value(format_args!("sub {own_word} {to}, {from}")), isize)
             }
             (Intrinsic::Addr, [at], [POINTER]) => (self.code.address(at), usize),
             (Intrinsic::WithAddr, [at, address], [POINTER, _]) if found[1] == usize => {
                 let own = self.code.address(at);
-                let distance = self.code.value(format_args!("sub i64 {address}, {own}"));
+                let distance = self.code.value(format_args!("sub {own_word} {address}, {own}"));
                 (
                     self.code
-                        .value(format_args!("getelementptr i8, ptr {at}, i64 {distance}")),
+                        .value(format_args!("getelementptr i8, ptr {at}, {own_word} {distance}")),
                     pointer,
                 )
             }
             (Intrinsic::ExposeProvenance, [at], [POINTER]) => (
-                self.code.value(format_args!("ptrtoint ptr {at} to i64")),
+                self.code.value(format_args!("ptrtoint ptr {at} to {own_word}")),
                 usize,
             ),
             (Intrinsic::WithExposedProvenance, [address], _) if found[0] == usize => (
                 self.code
-                    .value(format_args!("inttoptr i64 {address} to ptr")),
+                    .value(format_args!("inttoptr {own_word} {address} to ptr")),
                 pointer,
             ),
             (
@@ -273,8 +276,14 @@ impl Body<'_, '_> {
                 (self.write(&file, bytes, size), isize)
             }
             // The message of a panic.
-            (Intrinsic::SystemCall(name), [bytes, size], [POINTER, U64]) if name == "report" => {
-                (self.write("2", bytes, size), isize)
+            (Intrinsic::SystemCall(name), [bytes, size], [POINTER, own])
+                if name == "report" && *own == word =>
+            {
+                match self.code.options.target.is_wasm() {
+                    // Nothing there shows it, and the module traps right after it.
+                    true => ("0".to_string(), isize),
+                    false => (self.write("2", bytes, size), isize),
+                }
             }
             (Intrinsic::SystemCall(name), ..) => {
                 return Err(format!("no translation for the system call `{name}`"));
@@ -282,6 +291,27 @@ impl Body<'_, '_> {
             _ => return Err(wrong()),
         };
         Ok((Value::one(value.0), value.1))
+    }
+
+    /// Refuses what a module of WebAssembly's with one thread and no system doesn't have.
+    fn refuses_on_wasm(&self, intrinsic: &Intrinsic) -> Result<()> {
+        if !self.code.options.target.is_wasm() {
+            return Ok(());
+        }
+        let what = match intrinsic {
+            Intrinsic::Wait => "`intrinsic wait`, as no other thread wakes this one".into(),
+            Intrinsic::Wake => "`intrinsic wake`, as there is no other thread".into(),
+            Intrinsic::SpinLoop => "`intrinsic spin_loop`, as there is no other thread".into(),
+            Intrinsic::Spawn => "`intrinsic spawn`, as there are no threads".into(),
+            Intrinsic::MapPages | Intrinsic::RemapPages | Intrinsic::UnmapPages => {
+                format!("{intrinsic:?}, as there is no system")
+            }
+            Intrinsic::SystemCall(name) if name != "report" => {
+                format!("the system call `{name}`, as there is no system")
+            }
+            _ => return Ok(()),
+        };
+        Err(format!("no translation on wasm32 for {what}"))
     }
 
     fn write(&mut self, file: &str, bytes: &str, size: &str) -> String {
@@ -352,7 +382,7 @@ impl Body<'_, '_> {
             (Value::Any, _) => return Ok(result),
             (Value::Leaves(values), Some([only]))
                 if values[0] != "undef"
-                    && only.scalar.bytes() == 1
+                    && only.scalar.stored().bits() == 8
                     && only.scalar.lanes.is_none() =>
             {
                 Some(value::to_stored(&mut self.code, only.scalar, &values[0]))
@@ -362,8 +392,9 @@ impl Body<'_, '_> {
         };
         if let Some(byte) = byte {
             let align = form.layout.align;
+            let word = self.code.word().text();
             self.code.line(format_args!(
-                "call void @llvm.memset.p0.i64(ptr align {align} {to}, i8 {byte}, i64 {total}, i1 false)"
+                "call void @llvm.memset.p0.{word}(ptr align {align} {to}, i8 {byte}, {word} {total}, i1 false)"
             ));
             return Ok(result);
         }
@@ -442,8 +473,14 @@ impl Body<'_, '_> {
         if !is_plain || scalar.lanes.is_some() || scalar.bits() > 64 {
             return Err(format!("no translation for an atomic {name}"));
         }
+        // A generic function's own MIR doesn't say so.
+        if self.code.options.target.is_wasm() && scalar.bits() > 32 {
+            return Err(format!(
+                "no translation on wasm32 for an atomic {name}, which has 64 bits"
+            ));
+        }
         let stored = scalar.stored();
-        let (own, align) = (stored.text(), stored.bytes());
+        let (own, align) = (stored.text(), stored.bytes(self.code.width()));
         let mut values = Vec::new();
         for value in given {
             values.push(value::to_stored(&mut self.code, scalar, value));
@@ -479,7 +516,7 @@ impl Body<'_, '_> {
             (Intrinsic::Fetch(op, order), [value]) => {
                 // LLVM has these only for numbers, as an address is while it changes.
                 let number = match self.emitter.types.get(ty) {
-                    Type::RawPointer => U64,
+                    Type::RawPointer => self.code.word(),
                     _ => scalar,
                 };
                 let sign = match number.kind {

@@ -39,11 +39,11 @@ Implementation steps:
 
 ## Waiting
 
-- kixel-ai/rattle2: [PR #558](https://github.com/kixel-ai/rattle2/pull/558) lands `mir2llvm`'s `wasm32` target on `main` (check via `gh pr view 558 --json state,mergedAt`; tracked by [`mir2llvm-wasm32-spike.md`](/quest/m14/mir2llvm-wasm32-spike.md), which sits in later milestone `m14` and therefore cannot be listed under `## Required` from `m12`).
+- kixel-ai/rattle2: [PR #558](https://github.com/kixel-ai/rattle2/pull/558) lands `mir2llvm`'s `wasm32` target on `main` (check via `gh pr view 558 --json state,mergedAt`; which also deletes the spike's quest, so no quest can be listed under `## Required`).
 
 ## Related
 
-- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - PR #558 lands the `mir2llvm` `wasm32` target this quest validates
+- [What the spike of mir2llvm to wasm32 found](/docs/mir2llvm.md#for-the-web) - PR #558 lands the `mir2llvm` `wasm32` target this quest validates
 - [`kixel-ai/rattle2#569`](https://github.com/kixel-ai/rattle2/issues/569) - tracked to completion by [`mir2llvm-tv-wasm32-traps.md`](/quest/m12/mir2llvm-tv-wasm32-traps.md)
 - [Validate wasm32 checked-overflow traps and enable wasm32 coverage in mir2llvm-tv](/quest/m12/mir2llvm-tv-wasm32-traps.md) - follow-up adding 32-bit `.strict` trap semantics and `wasm32` coverage
 

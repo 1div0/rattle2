@@ -61,8 +61,9 @@ just hls-export-tests           # run moq-hls's own tests and random broadcasts 
 just comb release               # test the comb filter inside kodecs-opus (debug, release or asan), or time it (sim or bench)
 just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
 just js moq_auth moq_route      # compile one web package in .tmp/js
-just gc-bench                   # compare the WebAssembly GC of mir2wasmgc with mir2rs's and with moq/js (web: MoQ's loops through streams and WebCodecs)
+just gc-bench                   # compare the WebAssembly GC of mir2wasmgc with mir2llvm's and mir2rs's for wasm32 and with moq/js (web: MoQ's loops through streams and WebCodecs)
 just llvm                       # compare the objects of mir2llvm with Rattle's interpreter
+just llvm-web                   # run mir2llvm's web packages for wasm32 in Node, Bun and Chromium against Rattle's interpreter
 nix develop .#tv --command cargo run -p mir2llvm-tv # check each function that mir2llvm writes against its MIR, with Z3 and Bitwuzla
 just c c_abi_models             # make a shared and a static library that C calls, of proven MIR and with no Rust. `--target all` makes it for each platform, and `--debug` writes what debuggers need
 just lines c_abi_models         # write where each statement of its MIR is in the source, for `--debug`. Only on Linux
