@@ -71,6 +71,7 @@ fn check(pins: &Pins, folder: &Path) -> Result<()> {
 fn settle(from: &Path, to: &Path) -> Result<()> {
     freeze(from)?;
     match fs::rename(from, to) {
+        Ok(()) => freeze_root(to),
         Err(_) if to.exists() => Ok(()),
         it => it.with_context(|| format!("can't put {} in place", to.display())),
     }
@@ -83,7 +84,9 @@ fn freeze(path: &Path) -> Result<()> {
         for entry in fs::read_dir(path)? {
             let entry = entry?;
             if entry.file_type()?.is_dir() {
-                freeze(&entry.path())?;
+                let path = entry.path();
+                freeze(&path)?;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o555))?;
             } else if entry.file_type()?.is_file() {
                 let mode = entry.metadata()?.permissions().mode();
                 fs::set_permissions(
@@ -92,8 +95,15 @@ fn freeze(path: &Path) -> Result<()> {
                 )?;
             }
         }
-        fs::set_permissions(path, fs::Permissions::from_mode(0o555))?;
     }
+    Ok(())
+}
+
+fn freeze_root(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(0o555))?;
     Ok(())
 }
 
