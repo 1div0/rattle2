@@ -40,8 +40,6 @@ inputs = [
   "generated/*/Cargo.toml",
   "mir2llvm/**",
   "mir2rs/**",
-  "mir2wasmgc/src/**",
-  "mir2wasmgc/*.mjs",
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
@@ -231,7 +229,6 @@ paths = [
   "**/*clippy.toml",
   "**/Cargo.toml",
   "Cargo.*",
-  "mir2wasmgc/tests/consumer.mts",
   "mir2llvm/src/*.c",
   "mir2llvm/tests/*.mir",
   "mir2llvm/tests/kit/bits_main.in",
@@ -312,8 +309,6 @@ paths = [
   "mir2llvm/tests/shims/example.json",
   "mir2llvm/web.mjs",
   "mir2rs/**",
-  "mir2wasmgc/src/**",
-  "mir2wasmgc/*.mjs",
   "mir2rs-rt/**",
   "parity/*",
   "parity/*/Cargo.toml",
@@ -653,12 +648,13 @@ paths = [
   "mir2llvm/tests/kit/**",
   "mir2llvm/tests/web/**",
   "mir2llvm/tests/web.*",
+  "mir2llvm/tests/*.mjs",
+  "mir2llvm/tests/*.mts",
+  "mir2llvm/tests/run/**",
+  "mir2llvm/bench/**",
   "mir2llvm/web.mjs",
   "mir2rs/src/**",
   "mir2rs-rt/**",
-  "mir2wasmgc/tests/*.mjs",
-  "mir2wasmgc/tests/*.mts",
-  "mir2wasmgc/tests/run/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-ts/**",
@@ -666,10 +662,16 @@ paths = [
   "rattle/boundary/snek.toml",
   "rattle/comb/mir/**",
   "rattle/comb/snek.toml",
+  "rattle/collections/mir/**",
+  "rattle/collections/snek.toml",
   "rattle/mir2llvm_wide/mir/**",
   "rattle/mir2llvm_wide/snek.toml",
   "rattle/moq_auth/mir/**",
   "rattle/moq_auth/snek.toml",
+  "rattle/moq_jitter/mir/**",
+  "rattle/moq_jitter/snek.toml",
+  "rattle/moq_json/mir/**",
+  "rattle/moq_json/snek.toml",
   "rattle/moq_msf/mir/**",
   "rattle/moq_msf/snek.toml",
   "rattle/moq_model/mir/**",
@@ -997,62 +999,6 @@ git grep --untracked -lz '^\[rs\]' -- 'rattle/**/snek.toml' |
   ' _
 '''
 
-# The WebAssembly of `mir2wasmgc`, in Node, Bun and headless Chromium, against what Rattle's interpreter recorded and what `mir2rs`'s
-# Rust gives, and that it refuses the rest by name.
-[tests.mir2wasmgc]
-tier = "gate"
-paths = [
-  "*/Cargo.toml",
-  "Cargo.*",
-  "generated/*/Cargo.toml",
-  "mir2rs/**",
-  "mir2rs-rt/**",
-  "mir2wasmgc/**",
-  "snek-ts/**",
-  "rattle-ir/**",
-  "rattle-lower/**",
-  "rattle/boundary/mir/**",
-  "rattle/boundary/snek.toml",
-  "rattle/kuic_base/mir/**",
-  "rattle/kuic_base/snek.toml",
-  "rattle/collections/mir/**",
-  "rattle/collections/snek.toml",
-  "rattle/comb/mir/**",
-  "rattle/comb/snek.toml",
-  "rattle/moq_auth/mir/**",
-  "rattle/moq_auth/snek.toml",
-  "rattle/moq_json/mir/**",
-  "rattle/moq_json/snek.toml",
-  "rattle/moq_msf/mir/**",
-  "rattle/moq_msf/snek.toml",
-  "rattle/moq_route/mir/**",
-  "rattle/moq_route/snek.toml",
-  "rattle/moq_track/mir/**",
-  "rattle/moq_track/snek.toml",
-  "rattle/qmux/mir/**",
-  "rattle/qmux/snek.toml",
-  "rattle/slab/mir/**",
-  "rattle/slab/snek.toml",
-  "rattle/moq_model/mir/**",
-  "rattle/moq_model/snek.toml",
-  "rattle/moq_mux_core/mir/**",
-  "rattle/moq_mux_core/snek.toml",
-  "rattle/moq_wire/mir/**",
-  "rattle/moq_wire/snek.toml",
-  "rattle/varint/mir/**",
-  "rattle/varint/snek.toml",
-  "rattle/wire_simd/mir/**",
-  "rattle/wire_simd/snek.toml",
-  "rust-toolchain.toml",
-]
-after = ["mir"]
-# Each file of tests at once, and all tests of one in one process, as they share what they generate and a browser.
-run = """
-export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2wasmgc"
-env -u MIR2WASMGC_FAST cargo test -p mir2wasmgc --no-run
-(cd mir2wasmgc/tests && printf -- '--test=%s\\n' *.rs) | sed 's/\\.rs$//;1i --lib' | xargs -P 0 -n 1 env -u MIR2WASMGC_FAST cargo test --no-fail-fast -p mir2wasmgc
-"""
-
 # The contracts of the foreign code that `rattle/native_ffi` calls, tried on that code. It has no Rattle in it.
 [tests.native]
 tier = "gate"
@@ -1328,7 +1274,6 @@ paths = [
   "generated/moq_wire/**",
   "generated/slab/**",
   "mir2llvm/**",
-  "mir2wasmgc/**",
   "mir2rs/**",
   "mir2rs-rt/**",
   "rattle-ir/**",

@@ -188,7 +188,9 @@ impl Python<'_> {
             Type::Unit => "None".into(),
             Type::Bool => "_builtins.bool".into(),
             Type::Int(_) | Type::U128 | Type::I128 => "_builtins.int".into(),
-            Type::F32 | Type::F64 => "_builtins.float".into(),
+            Type::F32 | Type::F64 | Type::MaybeNanF32 | Type::MaybeNanF64 => {
+                "_builtins.float".into()
+            }
             Type::Option(it) => format!("{} | None", self.annotation(it)),
             Type::Tuple(all) => self.tuple(all.iter()),
             Type::Array(n, it) => self.tuple(std::iter::repeat_n(&**it, *n)),
@@ -615,7 +617,9 @@ impl Writer<'_> {
             own.methods.push(view(&mut of, takes, docs)?);
             let docs = "A `memoryview` of the numbers where they lie, with no copy. Until it is released, a call that would change, move or free them raises `BorrowError`.";
             let kind = match item {
-                Type::F32 | Type::F64 => "_builtins.memoryview[_builtins.float]",
+                Type::F32 | Type::F64 | Type::MaybeNanF32 | Type::MaybeNanF64 => {
+                    "_builtins.memoryview[_builtins.float]"
+                }
                 _ => "_builtins.memoryview",
             };
             lent.methods.push(of("read", kind, docs)?);

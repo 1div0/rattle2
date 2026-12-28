@@ -391,3 +391,43 @@ export async function trapped({ folder }, host) {
 	refuses(Error, () => ops.add_u8(1, 1), "instance trapped");
 	return true;
 }
+
+/** `Math.round` gives the higher of two at a tie, which for a number above zero is the one away from it. */
+export async function rounds({ folder }, host) {
+	const { api } = await started(folder, await host.text(folder + "/index.json"), host);
+	const sizes = { f32: [Math.fround, 2 ** 23, 0.49999997], f64: [(it) => it, 2 ** 52, 0.49999999999999994] };
+	for (const [name, [fit, whole, below]] of Object.entries(sizes)) {
+		const all = [0, 0.25, below, 0.5, 0.75, 1, 1.5, 2.5, 3.4999, 1e6 + 0.5, whole / 2 - 0.5, whole / 2 + 0.5, whole - 1, whole + 1, 1e30, Infinity];
+		for (const it of all.map(fit)) {
+			for (const [given, wanted] of [[it, Math.round(it)], [-it, -Math.round(it)]]) {
+				const got = api.t[name](given);
+				assert(Object.is(got, wanted), `${name} rounds ${given} to ${got}`);
+			}
+		}
+	}
+	assert(Number.isNaN(api.t.maybe(NaN)), "a NaN stays one");
+	refuses(TypeError, () => api.t.f64(NaN), "invalid scalar");
+	refuses(RangeError, () => api.t.f32(0.1), "f32 is not exact");
+	return true;
+}
+
+/** Slices of `usize` and `isize` have elements of 32 bits. */
+export async function words({ folder }, host) {
+	const { api } = await started(folder, await host.text(folder + "/index.json"), host);
+	const lent = (Words, all) => {
+		const region = api.reserve(4 * all.length);
+		const { buffer, byteOffset } = region.bytes;
+		const own = new Words(buffer, byteOffset, all.length);
+		own.set(all);
+		return { region, own };
+	};
+	const whole = lent(Uint32Array, [5, 0xffff_fff7, 9]);
+	assert(api.t.count(whole.region) === 3n, "how many there are");
+	assert(api.t.second(whole.region) === 0xffff_fff7n, "the second");
+	const signed = lent(Int32Array, [5, -7, 9]);
+	api.t.negate(signed.region);
+	assert(signed.own.join() === "5,7,9", `it wrote ${signed.own}`);
+	refuses(RangeError, () => api.t.count(api.region(0, 6)), "not a multiple of element size");
+	refuses(RangeError, () => api.t.count(api.region(2, 4)), "not aligned to element size");
+	return true;
+}

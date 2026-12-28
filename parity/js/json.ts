@@ -120,11 +120,12 @@ export function jsonCases(api, lines, measure) {
 		return { offset: Number(a), ...a === b ? {} : { start: Number(b) }, records };
 	}
 	function wasm([first, flag, third, fourth]) {
-		const isWindow = first === "window";
-		const codec = isWindow ? window : writer;
-		const state = isWindow ? window.new(limit, flag, third === null ? api.types.Option_u64.make("None", {}) : api.types.Option_u64.make("Some", { _0: BigInt(third) })) : writer.new(BigInt(first), flag);
-		const dest = isWindow ? follow.new(limit, limit) : reader.new(limit);
-		return (isWindow ? fourth : third).map(([op, it]) => {
+		return api.arena(() => {
+			const isWindow = first === "window";
+			const codec = isWindow ? window : writer;
+			const state = isWindow ? window.new(limit, flag, third === null ? api.types.Option_u64.make("None", {}) : api.types.Option_u64.make("Some", { _0: BigInt(third) })) : writer.new(BigInt(first), flag);
+			const dest = isWindow ? follow.new(limit, limit) : reader.new(limit);
+			return (isWindow ? fourth : third).map(([op, it]) => {
 			if (op === "reset") {
 				codec.reset(state);
 				return "reset";
@@ -171,6 +172,7 @@ export function jsonCases(api, lines, measure) {
 				api.end();
 				return [key, payload, decoded];
 			}
+			});
 		});
 	}
 	function js([first, flag, third, fourth]) {
@@ -207,12 +209,14 @@ export function jsonCases(api, lines, measure) {
 		});
 	}
 	const read = (entries) => {
-		const state = stream.new(limit);
-		return entries.map((it) => {
-			const [index, entry] = split(ok(stream.read(state, api.copy(block(it))))).fields;
-			const result = [Number(index), value(entry)];
-			api.end();
-			return result;
+		return api.arena(() => {
+			const state = stream.new(limit);
+			return entries.map((it) => {
+				const [index, entry] = split(ok(stream.read(state, api.copy(block(it))))).fields;
+				const result = [Number(index), value(entry)];
+				api.end();
+				return result;
+			});
 		});
 	};
 	const decode = (entries) => {

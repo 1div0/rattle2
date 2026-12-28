@@ -5,6 +5,8 @@
 // modules of a crate take turns, and each number is the least of a few samples, since whatever else the host does only adds to one.
 // All have to give the same.
 
+import { Lender, ROOM, named } from "./glue.mjs";
+
 import { Values } from "../tests/replay.mjs";
 
 const SAMPLES = 7;
@@ -36,17 +38,6 @@ export function timed(runs) {
 		}
 	}
 	return best;
-}
-
-/** What `mir2llvm`'s modules lend from: more than any case has, as their allocator is what grows their memory. */
-const ROOM = 4 << 20;
-
-/** The exports of a module of `mir2llvm`'s by their paths and by the last name of each, and what a `Lender` needs. */
-export function named({ memory, allocate, ...exports }, room) {
-	const at = allocate(room, 16);
-	if (at === 0) throw new Error("no room");
-	const paths = Object.entries(exports).filter(([path]) => path.includes("::"));
-	return { ...exports, ...Object.fromEntries(paths.map(([path, it]) => [path.split("::").at(-1), it])), memory, allocate, heap: { value: at } };
 }
 
 /** A module of one kind, and how to call a function of it with bytes that JavaScript has. */
