@@ -526,12 +526,10 @@ fn llvm_shell(root: &Path) -> Result<Vec<(OsString, OsString)>> {
         .split(|it| *it == 0)
         .filter(|it| !it.is_empty())
     {
-        let at = it
-            .iter()
-            .position(|it| *it == b'=')
+        let (name, value) = std::str::from_utf8(it)?
+            .split_once('=')
             .context("a variable without a value")?;
-        let of = |it: &[u8]| Ok::<_, anyhow::Error>(OsString::from(std::str::from_utf8(it)?));
-        all.push((of(&it[..at])?, of(&it[at + 1..])?));
+        all.push((name.into(), value.into()));
     }
     Ok(all)
 }
