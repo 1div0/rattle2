@@ -49,7 +49,6 @@ Steps once `Waiting` clears:
 
 ## Required
 
-- [Attribute mir2llvm runtime gaps, optimize linked runtime.c, drop standalone PIC, and diagnose h264_transform AVX2](/quest/m21/mir2llvm-bench-lto-pic-avx2.md) - provides the pinned whole-program benchmark attribution needed to measure metadata payoff
 - [Add ThinLTO across mir2llvm CGUs and opt-in allocator for standalone hosted binaries](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md) - ensures issue #595 closes only once all three performance tracks have landed
 
 ## Closes

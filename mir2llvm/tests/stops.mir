@@ -46,6 +46,34 @@ fn stops::has_room(_0: non_null, _1: usize) -> bool {
         otherwise => { return 0:bool }
     }
 }
+fn stops::has_huge(_0: non_null) -> bool {
+    let _1: bool
+    _1 = call "stops::has_room"(_0, 4611686018427387904:usize)
+    cond _1 { return 1:bool } else {}
+    _1 = call "stops::has_zeros"(_0, 4611686018427387904:usize)
+    cond _1 { return 1:bool } else {}
+    _1 = call "stops::has_page"(_0, 4611686018427387904:usize)
+    return _1
+}
+fn stops::has_page(_0: non_null, _1: usize) -> bool {
+    term t0 = raw_pointer
+    term t1 = core::alloc::AllocError
+    term t2 = core::result::Result<t0, t1>
+    let _2: t2
+    let _3: u32
+    let _4: raw_pointer
+    let _5: unit
+    _2 = call "heap::alloc::impl-Allocator-for-Heap::allocate"(_0, _1, 4096:usize)
+    _3 = variant_of _2
+    switch _3 {
+        0 => {
+            _4 = extract _2.0.0
+            _5 = call "heap::alloc::impl-Allocator-for-Heap::deallocate"(_0, _4, _1, 4096:usize)
+            return 1:bool
+        }
+        otherwise => { return 0:bool }
+    }
+}
 fn stops::has_zeros(_0: non_null, _1: usize) -> bool {
     term t0 = raw_pointer
     term t1 = core::alloc::AllocError

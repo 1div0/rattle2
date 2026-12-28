@@ -1189,6 +1189,11 @@ pub fn parse(text: &str) -> Result<Module> {
         } else if line == "!0 = !{}" || line == "!1 = !{i8 0, i8 2}" {
         } else if let Some(it) = line.strip_prefix("attributes #0 = { nounwind") {
             let mut attributes = it;
+            // They let LLVM know less of C's allocator, which nothing here calls.
+            for name in ["malloc", "calloc", "realloc", "free"] {
+                let own = format!(" \"no-builtin-{name}\"");
+                attributes = attributes.strip_prefix(&own).unwrap_or(attributes);
+            }
             for name in ["target-cpu", "target-features"] {
                 let prefix = format!(" \"{name}\"=\"");
                 if let Some(rest) = attributes.strip_prefix(&prefix) {
