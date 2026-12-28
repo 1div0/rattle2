@@ -53,10 +53,6 @@ impl Toolchain {
         if step.kind.serves_foreign() && step.command.len() == 1 {
             parts.push(self.image_tools.as_bytes());
         }
-        #[cfg(feature = "scale-stub")]
-        if std::env::args_os().nth(1).is_some_and(|it| it == "__scale") {
-            parts.push(b"scale-stub");
-        }
         let sandbox = Digest::of_parts(parts);
         Digest::of_parts([
             b"snek 1".as_slice(),
