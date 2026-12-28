@@ -187,6 +187,7 @@ cargo publish --allow-dirty   # or `release-plz release`, with `publish_allow_di
 
 - **Delete `src/generated` after a local try.** While it is there, a build takes it. It fails once `mir/rpkg.sha256`, `snek.toml` or the translator of the `snek` on `PATH` is another one, but an edit of a `.rt` alone changes none of these.
 - **A published package never asks the `snek` on `PATH`**, as whoever builds it can't write its Rust again. Its `build.rs` knows it by the `Cargo.toml.orig` that Cargo adds, so `cargo publish` doesn't check the translator either: `verify-package` does.
+- **The materialized-package test runs Clippy with warnings denied and checks the generated crate with `--cfg mir2rs_scalar` outside the workspace.** This catches generated-code lint, configuration and scalar-build regressions.
 - **`verify-package` refuses** Rust that isn't of the committed MIR, a package that lacks the Rust or what was proven (`.rt`, `specs/`, `proofs/`, `mir/rpkg.sha256`), any other file of `mir/`, and more than the 10 MiB that crates.io takes. `--offline` binds only Cargo: nothing stops a build script from using the network.
 - **The published Rust is always the one for speed**, as a package can't have both. `opt-level = "s"` still works there, and gives a larger program than in a checkout.
 - **release-plz** needs `materialize` only before `release-plz release`. `release-plz update` and `release-pr` copy the repository without what Git ignores, so to them each package differs from the published one. They then take only the commits since the release's tag, so keep `git_tag_enable` on. We read that in [its source](https://github.com/release-plz/release-plz/blob/d83d34eb6021baaffb11851f20b1a1ad244f39b6/crates/release_plz_core/src/command/update/updater.rs#L734), and didn't run it.
@@ -253,16 +254,6 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 
 What it bundles is an input of each step that sees it, so another `snek` proves a crate again only if that changed. [`standalone.sh`](../snek/tests/standalone.sh) tests all this in a new repository, and `just ci` runs it. [`release.yml`](../.github/workflows/release.yml) runs it with each archive on its own platform before it publishes any.
 
-## Why we don't fork Rattle
+## The Rattle compiler
 
-We tried a [fork](https://github.com/kixel-ai/rattle/compare/main...perf) with the performance fixes of 13 pull requests that Anthropic hasn't merged. It proved the same crates and gave the same MIR, but took 1 to 9% more CPU time, on a host busy with other work, so some of that may be noise:
-
-| CPU time | Anthropic's | Fork |
-|---|---|---|
-| `spike` | 11.6 s | 12.6 s |
-| `wait` and `wait_race` | 40.1 s | 40.5 s |
-| `paths` | 9.7 s | 10.1 s |
-| `kongest` | 76.2 s | 77.1 s |
-| The standard library | 2139 s | 2187 s |
-
-These are medians of 5 rounds with nothing proven yet, but one run for the standard library. After an edit of the last crate, it took 3 to 5% more. Most of the time goes to AnTT, which none of the 13 changes. So we dropped it, and trust one compiler instead of two. A faster `just prove` has to come from AnTT, or from giving it less to check.
+Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). Proofs here use the compiler and standard library pinned in `snek.toml`, currently built from `3237c149`. The earlier performance experiment with 13 patches did not speed up proofs and was dropped.

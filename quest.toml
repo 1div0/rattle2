@@ -60,8 +60,9 @@ inputs = [
   "snek-ffi/**",
   "snek-ts/**",
   "snek/**",
+  "snek-semver/**",
 ]
-run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-ffi --example replay --example bind"
+run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-semver --lib -p snek-ffi --example replay --example bind"
 
 # The MIR that this host lacks, from the releases of this repository. It fails if a crate was edited since its MIR was made.
 [setup.mir]
@@ -114,7 +115,7 @@ git -C "$copy" diff --exit-code || { echo "\`just fix\` makes these changes" >&2
 cmp rattle/{moq_wire,moq_model}/src/script.rt
 '''
 
-# That the root README.md has what the other pages say is proven, that they say it of every translated crate, and that no link is broken.
+# That docs/catalog.md has what the other pages say is proven, that they say it of every translated crate, and that no link is broken.
 # It takes a second, on any host, and needs no MIR.
 [tests.docs]
 tier = "gate"
@@ -324,6 +325,7 @@ paths = [
   "snek-ts/**",
   "snek.toml",
   "snek/**",
+  "snek-semver/**",
   # What is bundled in `snek`.
   "flake.lock",
   "rattle/corpus/join/**",
@@ -355,7 +357,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-ts'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
