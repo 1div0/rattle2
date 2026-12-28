@@ -110,6 +110,10 @@ pub(super) fn freeze(mut types: Types) -> (TypeTable, LayoutTable) {
 }
 
 impl TypeTable {
+    pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
+        self.types.iter().map(|ty| self.ids[ty])
+    }
+
     pub fn len(&self) -> usize {
         self.types.len()
     }
@@ -186,6 +190,12 @@ pub struct LayoutTable {
 }
 
 impl LayoutTable {
+    /// In ABI order, for a backend that emits one program for all targets.
+    pub fn all(&self, id: MonoTypeId) -> Result<[Rc<Layout>; 3]> {
+        let [a, b, c] = self.all[id.index()].clone();
+        Ok([a?, b?, c?])
+    }
+
     pub fn get(&self, id: MonoTypeId, abi: impl Into<Abi>) -> Result<Rc<Layout>> {
         self.all[id.index()][abi.into() as usize].clone()
     }

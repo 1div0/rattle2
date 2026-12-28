@@ -97,7 +97,7 @@ fn leave_out(
 /// The calls of each crate of a library, but for those of what it doesn't export.
 fn of_library(folder: &Path, api: &Api) -> Result<Vec<Recorded>, Error> {
     let mut all = Vec::new();
-    for module in mir2rs::Library::read(folder)?.modules {
+    for module in rattle_lower::library::Library::read(folder)?.modules {
         let counted = NOT_IN_FFI.iter().find(|it| it.0 == module.of);
         let count = counted.ok_or_else(|| format!("no count for {}", module.of))?;
         let mut one = recorded(&Path::new("rattle").join(&module.of), module.name)?;
