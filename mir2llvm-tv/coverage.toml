@@ -117,10 +117,7 @@ unreached = [
 unreached = ["LEDGER"]
 
 ["rattle/moq_track".wasm32]
-unreached = [
-  "LEDGER",
-  "core::num::overflow::impl-Overflow-for-usize::overflow",
-]
+unreached = ["LEDGER", "core::num::overflow::impl-Overflow-for-usize::overflow"]
 
 ["rattle/moq_wire"]
 unreached = [
