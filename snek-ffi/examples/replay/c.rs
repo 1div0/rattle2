@@ -51,8 +51,8 @@ pub fn number(ty: &Type, digits: &str) -> Result<String> {
             it if it.starts_with('-') => format!("INT64_C({it})"),
             digits => format!("({})UINT64_C({digits})", c_int(*it)),
         },
-        Type::F32 => format!("float_of({digits}u)"),
-        Type::F64 => format!("double_of(UINT64_C({digits}))"),
+        Type::F32 | Type::MaybeNanF32 => format!("float_of({digits}u)"),
+        Type::F64 | Type::MaybeNanF64 => format!("double_of(UINT64_C({digits}))"),
         _ => {
             let it: u128 = match digits.starts_with('-') {
                 true => digits.parse::<i128>()?.cast_unsigned(),
@@ -92,8 +92,8 @@ pub fn is(abi: &Abi, ty: &Type, got: &str, shape: &Shape) -> Result<String> {
     Ok(match shape {
         Shape::Bool(it) => format!("{got} == {it}"),
         Shape::Number(it) => match ty {
-            Type::F32 => format!("bits_of_float({got}) == {it}u"),
-            Type::F64 => format!("bits_of_double({got}) == UINT64_C({it})"),
+            Type::F32 | Type::MaybeNanF32 => format!("bits_of_float({got}) == {it}u"),
+            Type::F64 | Type::MaybeNanF64 => format!("bits_of_double({got}) == UINT64_C({it})"),
             Type::Int(_) => format!("{got} == {}", number(ty, it)?),
             _ => format!("same_wide({got}, (snek_u128){})", number(ty, it)?),
         },

@@ -88,7 +88,6 @@ pub fn translate(program: &Program, entries: &[String]) -> Result<String, String
             modules: &[],
             entries,
             goal: Goal::Speed,
-            avx2: false,
         },
     )?;
     Ok(module(&output.mir))

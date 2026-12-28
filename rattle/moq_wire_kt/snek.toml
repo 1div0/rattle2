@@ -16,6 +16,7 @@ deps = [
 jni = true
 pointers = [
   "moq_wire_kt::types::moq_wire_Announce",
+  "moq_wire_kt::types::moq_wire_AnnounceRead",
   "moq_wire_kt::types::moq_wire_AnnounceRequest",
   "moq_wire_kt::types::moq_wire_AuthError",
   "moq_wire_kt::types::moq_wire_AuthOk",
@@ -25,6 +26,7 @@ pointers = [
   "moq_wire_kt::types::moq_wire_Client",
   "moq_wire_kt::types::moq_wire_Datagram",
   "moq_wire_kt::types::moq_wire_DatagramBody",
+  "moq_wire_kt::types::moq_wire_DatagramRead",
   "moq_wire_kt::types::moq_wire_Datagrams",
   "moq_wire_kt::types::moq_wire_DatagramsResponse",
   "moq_wire_kt::types::moq_wire_Decoded",
@@ -41,6 +43,7 @@ pointers = [
   "moq_wire_kt::types::moq_wire_FetchObject",
   "moq_wire_kt::types::moq_wire_FetchOk",
   "moq_wire_kt::types::moq_wire_FetchType",
+  "moq_wire_kt::types::moq_wire_GoawayRead",
   "moq_wire_kt::types::moq_wire_Identity",
   "moq_wire_kt::types::moq_wire_Interest",
   "moq_wire_kt::types::moq_wire_Message",
@@ -59,9 +62,11 @@ pointers = [
   "moq_wire_kt::types::moq_wire_Route",
   "moq_wire_kt::types::moq_wire_Server",
   "moq_wire_kt::types::moq_wire_Setup",
+  "moq_wire_kt::types::moq_wire_SetupRead",
   "moq_wire_kt::types::moq_wire_String",
   "moq_wire_kt::types::moq_wire_Subscribe",
   "moq_wire_kt::types::moq_wire_SubscribeNamespace",
+  "moq_wire_kt::types::moq_wire_SubscribeRead",
   "moq_wire_kt::types::moq_wire_SubscribeResponse",
   "moq_wire_kt::types::moq_wire_SubscribeTracks",
   "moq_wire_kt::types::moq_wire_SubscribeUpdate",
@@ -73,6 +78,7 @@ pointers = [
   "moq_wire_kt::types::moq_wire_TrackStatusOk",
   "moq_wire_kt::types::moq_wire_Tracks",
   "moq_wire_kt::types::moq_wire_TracksEvent",
+  "moq_wire_kt::types::moq_wire_TracksRead",
   "moq_wire_kt::types::moq_wire_Value",
   "moq_wire_kt::types::moq_wire_Vec_Interest",
   "moq_wire_kt::types::moq_wire_Vec_Property",
@@ -83,6 +89,7 @@ pointers = [
   "moq_wire_kt::types::moq_wire_Vec_u64",
 ]
 borrows = [
+  "moq_wire_kt::types::moq_wire_AnnounceRead_ref",
   "moq_wire_kt::types::moq_wire_AnnounceRequest_ref",
   "moq_wire_kt::types::moq_wire_Announce_ref",
   "moq_wire_kt::types::moq_wire_AuthError_ref",
@@ -93,6 +100,7 @@ borrows = [
   "moq_wire_kt::types::moq_wire_Claim_ref",
   "moq_wire_kt::types::moq_wire_Client_ref",
   "moq_wire_kt::types::moq_wire_DatagramBody_ref",
+  "moq_wire_kt::types::moq_wire_DatagramRead_ref",
   "moq_wire_kt::types::moq_wire_Datagram_ref",
   "moq_wire_kt::types::moq_wire_DatagramsResponse_ref",
   "moq_wire_kt::types::moq_wire_Datagrams_ref",
@@ -110,6 +118,7 @@ borrows = [
   "moq_wire_kt::types::moq_wire_FetchOk_ref",
   "moq_wire_kt::types::moq_wire_FetchType_ref",
   "moq_wire_kt::types::moq_wire_Fetch_ref",
+  "moq_wire_kt::types::moq_wire_GoawayRead_ref",
   "moq_wire_kt::types::moq_wire_Identity_ref",
   "moq_wire_kt::types::moq_wire_Interest_ref",
   "moq_wire_kt::types::moq_wire_Message_ref",
@@ -127,9 +136,11 @@ borrows = [
   "moq_wire_kt::types::moq_wire_RequestError_ref",
   "moq_wire_kt::types::moq_wire_Route_ref",
   "moq_wire_kt::types::moq_wire_Server_ref",
+  "moq_wire_kt::types::moq_wire_SetupRead_ref",
   "moq_wire_kt::types::moq_wire_Setup_ref",
   "moq_wire_kt::types::moq_wire_String_ref",
   "moq_wire_kt::types::moq_wire_SubscribeNamespace_ref",
+  "moq_wire_kt::types::moq_wire_SubscribeRead_ref",
   "moq_wire_kt::types::moq_wire_SubscribeResponse_ref",
   "moq_wire_kt::types::moq_wire_SubscribeTracks_ref",
   "moq_wire_kt::types::moq_wire_SubscribeUpdate_ref",
@@ -141,6 +152,7 @@ borrows = [
   "moq_wire_kt::types::moq_wire_TrackStatus_ref",
   "moq_wire_kt::types::moq_wire_Track_ref",
   "moq_wire_kt::types::moq_wire_TracksEvent_ref",
+  "moq_wire_kt::types::moq_wire_TracksRead_ref",
   "moq_wire_kt::types::moq_wire_Tracks_ref",
   "moq_wire_kt::types::moq_wire_Value_ref",
   "moq_wire_kt::types::moq_wire_Vec_Interest_ref",
@@ -186,7 +198,14 @@ borrows = [
 "moq_wire_kt::functions::moq_wire_ranges" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1ranges"
 "moq_wire_kt::functions::moq_wire_ranges_cases" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1ranges_1cases"
 "moq_wire_kt::functions::moq_wire_read" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read"
+"moq_wire_kt::functions::moq_wire_read_announce" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1announce"
+"moq_wire_kt::functions::moq_wire_read_datagram" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1datagram"
 "moq_wire_kt::functions::moq_wire_read_draft" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1draft"
+"moq_wire_kt::functions::moq_wire_read_goaway" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1goaway"
+"moq_wire_kt::functions::moq_wire_read_group" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1group"
+"moq_wire_kt::functions::moq_wire_read_setup" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1setup"
+"moq_wire_kt::functions::moq_wire_read_subscribe" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1subscribe"
+"moq_wire_kt::functions::moq_wire_read_tracks" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1read_1tracks"
 "moq_wire_kt::functions::moq_wire_relative_path" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1relative_1path"
 "moq_wire_kt::functions::moq_wire_requests" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1requests"
 "moq_wire_kt::functions::moq_wire_requests_cases" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1requests_1cases"
@@ -197,7 +216,14 @@ borrows = [
 "moq_wire_kt::functions::moq_wire_times" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1times"
 "moq_wire_kt::functions::moq_wire_times_cases" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1times_1cases"
 "moq_wire_kt::functions::moq_wire_write" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write"
+"moq_wire_kt::functions::moq_wire_write_announce" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1announce"
+"moq_wire_kt::functions::moq_wire_write_datagram" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1datagram"
 "moq_wire_kt::functions::moq_wire_write_draft" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1draft"
+"moq_wire_kt::functions::moq_wire_write_goaway" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1goaway"
+"moq_wire_kt::functions::moq_wire_write_group" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1group"
+"moq_wire_kt::functions::moq_wire_write_setup" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1setup"
+"moq_wire_kt::functions::moq_wire_write_subscribe" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1subscribe"
+"moq_wire_kt::functions::moq_wire_write_tracks" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1write_1tracks"
 "moq_wire_kt::jni::address" = "Java_org_kixel_rattle_moq_1wire_Native_address"
 "moq_wire_kt::jni::moq_wire_Bytes_copy" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Bytes_1copy"
 "moq_wire_kt::jni::moq_wire_Bytes_copy_mut" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Bytes_1copy_1mut"
@@ -270,6 +296,14 @@ borrows = [
 "moq_wire_kt::of_announce::moq_wire_Announce_which" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Announce_1which"
 "moq_wire_kt::of_announce_ok::moq_wire_AnnounceOk_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceOk_1debug"
 "moq_wire_kt::of_announce_ok::moq_wire_AnnounceOk_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceOk_1eq"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1clone"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1debug"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1eq"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_free" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1free"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_from_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1from_1fields"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_get_consumed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1get_1consumed"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_get_message" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1get_1message"
+"moq_wire_kt::of_announce_read::moq_wire_AnnounceRead_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRead_1into_1fields"
 "moq_wire_kt::of_announce_request::moq_wire_AnnounceRequest_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRequest_1clone"
 "moq_wire_kt::of_announce_request::moq_wire_AnnounceRequest_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRequest_1debug"
 "moq_wire_kt::of_announce_request::moq_wire_AnnounceRequest_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1AnnounceRequest_1eq"
@@ -361,6 +395,14 @@ borrows = [
 "moq_wire_kt::of_datagram_body::moq_wire_DatagramBody_new_payload" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramBody_1new_1payload"
 "moq_wire_kt::of_datagram_body::moq_wire_DatagramBody_new_status" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramBody_1new_1status"
 "moq_wire_kt::of_datagram_body::moq_wire_DatagramBody_which" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramBody_1which"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1clone"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1debug"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1eq"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_free" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1free"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_from_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1from_1fields"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_get_consumed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1get_1consumed"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_get_message" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1get_1message"
+"moq_wire_kt::of_datagram_read::moq_wire_DatagramRead_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1DatagramRead_1into_1fields"
 "moq_wire_kt::of_datagrams::moq_wire_Datagrams_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Datagrams_1clone"
 "moq_wire_kt::of_datagrams::moq_wire_Datagrams_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Datagrams_1debug"
 "moq_wire_kt::of_datagrams::moq_wire_Datagrams_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Datagrams_1eq"
@@ -648,6 +690,14 @@ borrows = [
 "moq_wire_kt::of_fill::moq_wire_Fill_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Fill_1eq"
 "moq_wire_kt::of_filter::moq_wire_Filter_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Filter_1debug"
 "moq_wire_kt::of_filter::moq_wire_Filter_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Filter_1eq"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1clone"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1debug"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1eq"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_free" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1free"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_from_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1from_1fields"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_get_consumed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1get_1consumed"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_get_message" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1get_1message"
+"moq_wire_kt::of_goaway_read::moq_wire_GoawayRead_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GoawayRead_1into_1fields"
 "moq_wire_kt::of_group::moq_wire_Group_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Group_1debug"
 "moq_wire_kt::of_group::moq_wire_Group_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Group_1eq"
 "moq_wire_kt::of_group_flags::moq_wire_GroupFlags_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GroupFlags_1debug"
@@ -656,6 +706,8 @@ borrows = [
 "moq_wire_kt::of_group_header::moq_wire_GroupHeader_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GroupHeader_1eq"
 "moq_wire_kt::of_group_order::moq_wire_GroupOrder_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GroupOrder_1debug"
 "moq_wire_kt::of_group_order::moq_wire_GroupOrder_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GroupOrder_1eq"
+"moq_wire_kt::of_group_read::moq_wire_GroupRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GroupRead_1debug"
+"moq_wire_kt::of_group_read::moq_wire_GroupRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1GroupRead_1eq"
 "moq_wire_kt::of_groups::moq_wire_Groups_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Groups_1debug"
 "moq_wire_kt::of_groups::moq_wire_Groups_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Groups_1eq"
 "moq_wire_kt::of_identity::moq_wire_Identity_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Identity_1clone"
@@ -956,6 +1008,14 @@ borrows = [
 "moq_wire_kt::of_setup::moq_wire_Setup_get_token" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Setup_1get_1token"
 "moq_wire_kt::of_setup::moq_wire_Setup_get_track_resync" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Setup_1get_1track_1resync"
 "moq_wire_kt::of_setup::moq_wire_Setup_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Setup_1into_1fields"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1clone"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1debug"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1eq"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_free" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1free"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_from_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1from_1fields"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_get_consumed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1get_1consumed"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_get_message" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1get_1message"
+"moq_wire_kt::of_setup_read::moq_wire_SetupRead_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SetupRead_1into_1fields"
 "moq_wire_kt::of_string::moq_wire_String_as_ref" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1String_1as_1ref"
 "moq_wire_kt::of_string::moq_wire_String_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1String_1clone"
 "moq_wire_kt::of_string::moq_wire_String_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1String_1eq"
@@ -994,6 +1054,14 @@ borrows = [
 "moq_wire_kt::of_subscribe_ok::moq_wire_SubscribeOk_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeOk_1eq"
 "moq_wire_kt::of_subscribe_old::moq_wire_SubscribeOld_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeOld_1debug"
 "moq_wire_kt::of_subscribe_old::moq_wire_SubscribeOld_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeOld_1eq"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1clone"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1debug"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1eq"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_free" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1free"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_from_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1from_1fields"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_get_consumed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1get_1consumed"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_get_message" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1get_1message"
+"moq_wire_kt::of_subscribe_read::moq_wire_SubscribeRead_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeRead_1into_1fields"
 "moq_wire_kt::of_subscribe_response::moq_wire_SubscribeResponse_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeResponse_1clone"
 "moq_wire_kt::of_subscribe_response::moq_wire_SubscribeResponse_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeResponse_1debug"
 "moq_wire_kt::of_subscribe_response::moq_wire_SubscribeResponse_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1SubscribeResponse_1eq"
@@ -1123,6 +1191,14 @@ borrows = [
 "moq_wire_kt::of_tracks_event::moq_wire_TracksEvent_new_removed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksEvent_1new_1removed"
 "moq_wire_kt::of_tracks_event::moq_wire_TracksEvent_new_synced" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksEvent_1new_1synced"
 "moq_wire_kt::of_tracks_event::moq_wire_TracksEvent_which" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksEvent_1which"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1clone"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1debug"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1eq"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_free" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1free"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_from_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1from_1fields"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_get_consumed" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1get_1consumed"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_get_message" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1get_1message"
+"moq_wire_kt::of_tracks_read::moq_wire_TracksRead_into_fields" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1TracksRead_1into_1fields"
 "moq_wire_kt::of_value::moq_wire_Value_clone" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Value_1clone"
 "moq_wire_kt::of_value::moq_wire_Value_debug" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Value_1debug"
 "moq_wire_kt::of_value::moq_wire_Value_eq" = "Java_org_kixel_rattle_moq_1wire_Native_moq_1wire_1Value_1eq"

@@ -340,3 +340,28 @@ fn crates_that_no_library_can_have() {
     );
     repo.refuses(BOTH, "b: d::impl-T::get isn't the same in both programs");
 }
+
+#[test]
+fn each_module_keeps_its_own_dispatch_mode() {
+    let repo = Repo::new();
+    repo.proven(
+        "a", "exports = [\"a::parse\"]\navx2 = \"leaves\"",
+        "public_fn a::parse {\nresult \"f64\"\n}\n",
+        "fn a::parse() -> f64 { let _0: f64 _0 = call a::leaf() return _0 }
+         fn a::leaf() -> f64 { let _0: f64 _0 = mul_add.any_nan f64 1:f64, 1:f64, 1:f64 return _0 }",
+    );
+    for mode in [false, true] {
+        repo.proven(
+            "b", &format!("exports = [\"b::other\"]\navx2 = {mode}"),
+            "public_fn b::other {\nresult \"f64\"\n}\n",
+            "fn b::other() -> f64 { let _0: f64 _0 = mul_add.any_nan f64 2:f64, 2:f64, 2:f64 return _0 }",
+        );
+        let files = mir2rs::files(&repo.library(BOTH).unwrap(), Goal::Speed).unwrap();
+        let file = |name| &files.iter().find(|it| it.0 == name).unwrap().1;
+        assert!(!module(file("api.rs"), "a").contains("pick!"));
+        assert_eq!(module(file("api.rs"), "b").contains("pick!"), mode);
+        let (_, copy) = file("mir.rs").split_once("pub mod avx2 {").unwrap();
+        assert!(copy.contains("a::leaf") && !copy.contains("a::parse"));
+        assert_eq!(copy.contains("b::other"), mode);
+    }
+}

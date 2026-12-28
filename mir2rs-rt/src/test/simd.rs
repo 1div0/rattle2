@@ -597,6 +597,44 @@ fn registers_are_used_where_the_target_has_them() {
     });
 }
 
+/// The random comparisons also pass if an instruction silently falls back to the loop.
+#[cfg(all(target_arch = "x86_64", not(mir2rs_scalar)))]
+#[test]
+fn optional_x86_instructions_use_the_promised_registers() {
+    fn check<S: Set>(set: S) {
+        use simd::Register;
+        let avx2 = S::Wide::BYTES == 32;
+        let ssse3 = avx2 || cfg!(target_feature = "ssse3");
+        let sse41 = avx2 || cfg!(target_feature = "sse4.1");
+        let looped = Cell::new(false);
+        simd::look_up(set, [0u8; 16], [16; 16], |_| {
+            looped.set(true);
+            16
+        });
+        assert_eq!(looped.replace(false), !ssse3);
+
+        macro_rules! check {
+            ($ty:ty, $($op:ident),+) => {{
+                let lanes = [0 as $ty; 16 / size_of::<$ty>()];
+                $(
+                    simd::zip(set, Op::$op, lanes, lanes, |a, _| {
+                        looped.set(true);
+                        a
+                    });
+                    assert_eq!(looped.replace(false), !sse41, stringify!($ty $op));
+                )+
+            }};
+        }
+        check!(i8, Min, Max);
+        check!(u16, Min, Max);
+        check!(i32, Mul, Min, Max);
+        check!(u32, Mul, Min, Max);
+        check!(i64, Eq);
+        check!(u64, Eq);
+    }
+    each_set!(|set| { check(set) });
+}
+
 #[test]
 fn a_copy_for_avx2_runs_only_where_the_cpu_has_all_that_it_was_compiled_for() {
     #[cfg(all(

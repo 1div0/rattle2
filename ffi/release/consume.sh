@@ -229,9 +229,9 @@ use_node() {
 	local it
 	echo '{ "type": "module", "private": true }' >package.json
 	npm install --offline --ignore-scripts --no-audit --no-fund --cache "$work/node/cache" "$packed"/moq_wire-[0-9]*.tgz
-	mkdir -p snek-ffi/javascript mir2wasmgc/tests
+	mkdir -p snek-ffi/javascript mir2llvm/tests
 	cp "$repo/snek-ffi/javascript/replay.mjs" snek-ffi/javascript/
-	cp "$repo"/mir2wasmgc/tests/{web,replay}.mjs mir2wasmgc/tests/
+	cp "$repo"/mir2llvm/tests/{shared,replay}.mjs mir2llvm/tests/
 	python3 -c 'import json, sys, tomllib
 rs = tomllib.load(open(sys.argv[1], "rb"))["rs"]
 print(json.dumps([it.rsplit("::", 1)[1] for it in rs["interpreted"]]))' "$repo/rattle/moq_wire/snek.toml" >cases.json
@@ -253,12 +253,12 @@ print(json.dumps([it.rsplit("::", 1)[1] for it in rs["interpreted"]]))' "$repo/r
 use_web() {
 	echo '{ "type": "module", "private": true }' >package.json
 	npm install --offline --ignore-scripts --no-audit --no-fund --cache "$work/web/cache" "$packed"/moq_wire-web-*.tgz
-	cp "$repo"/mir2wasmgc/tests/{web,replay}.mjs .
+	cp -r "$repo"/mir2llvm/tests harness
 	cat >calls.mjs <<-'END'
 		import { readFile } from "node:fs/promises";
 		import { load } from "moq_wire-web";
-		import { replay } from "./replay.mjs";
-		import { Web } from "./web.mjs";
+		import { replay } from "./harness/replay.mjs";
+		import { Linear } from "./harness/web.mjs";
 
 		const text = (path) => readFile(path, "utf8");
 		const table = JSON.parse(await text("node_modules/moq_wire-web/index.json"));
@@ -266,7 +266,9 @@ use_web() {
 		const exported = new Set(table.functions.map((it) => it.call));
 		const has = (line) => line === "" || !line.includes('"call"') || exported.has(JSON.parse(line).call);
 		const read = async (file) => (await text(`${process.argv[2]}/${file}`)).split("\n").filter(has).join("\n");
-		const got = await replay(new Web(await load(), table), table.functions, read, []);
+		const values = new Linear(await load(), table);
+		const got = await replay(values, table.functions, read, []);
+		values.dispose();
 		if (!got.calls || got.wrong || got.uncalled.length) throw new Error(JSON.stringify(got));
 		console.log(`${got.calls} calls agree`);
 	END

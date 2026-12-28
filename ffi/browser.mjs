@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 // the interpreter tests so every engine runs the very same bundle.
 if (process.argv[2] === "--cores") {
 	const folder = resolve(process.argv[3]);
-	const runner = resolve("mir2wasmgc/tests/run");
+	const runner = resolve("mir2llvm/tests/run");
 	const results = ["node", "bun", "chromium"].map((engine) => {
 		const browser = engine === "chromium";
 		const out = execFileSync(browser ? "node" : engine, [

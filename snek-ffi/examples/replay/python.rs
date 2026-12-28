@@ -111,8 +111,8 @@ impl Language for Python<'_> {
         Ok(match (shape, ty) {
             (Shape::Bool(true), _) => "True".into(),
             (Shape::Bool(false), _) => "False".into(),
-            (Shape::Number(it), Type::F32) => format!("float32_of({it})"),
-            (Shape::Number(it), Type::F64) => format!("float64_of({it})"),
+            (Shape::Number(it), Type::F32 | Type::MaybeNanF32) => format!("float32_of({it})"),
+            (Shape::Number(it), Type::F64 | Type::MaybeNanF64) => format!("float64_of({it})"),
             (Shape::Number(it), _) => it.clone(),
             (Shape::None, _) => "None".into(),
             (Shape::Some(it), _) => it.clone(),
@@ -138,8 +138,12 @@ impl Language for Python<'_> {
     fn is(&self, ty: &Type, got: &str, shape: &Shape) -> Result<String> {
         Ok(match (shape, ty) {
             (Shape::Bool(_), _) => format!("{got} is {}", self.literal(ty, shape)?),
-            (Shape::Number(it), Type::F32) => format!("bits_of_float32({got}) == {it}"),
-            (Shape::Number(it), Type::F64) => format!("bits_of_float64({got}) == {it}"),
+            (Shape::Number(it), Type::F32 | Type::MaybeNanF32) => {
+                format!("bits_of_float32({got}) == {it}")
+            }
+            (Shape::Number(it), Type::F64 | Type::MaybeNanF64) => {
+                format!("bits_of_float64({got}) == {it}")
+            }
             (Shape::Number(it), _) => format!("is_number({got}, {it})"),
             (Shape::None, _) => format!("{got} is None"),
             (Shape::Some(_), _) => format!("{got} is not None"),
@@ -237,7 +241,7 @@ impl Language for Python<'_> {
         let ty = Type::Object(object);
         let item = match self.names.api.objects[object].form.block() {
             Some(Type::Int(it)) => it.rust(),
-            Some(Type::F32) => "f32",
+            Some(Type::F32 | Type::MaybeNanF32) => "f32",
             _ => "f64",
         };
         let class = self.names.class(&ty);

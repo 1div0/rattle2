@@ -155,6 +155,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         .with_context(|| format!("generate bindings for {program}"))?;
     }
 
+    let shell = llvm_shell(&repo.root)?;
     if languages.iter().any(|it| matches!(it, Language::Web)) {
         // The folder says what a library of several crates exports of each.
         let crates = if is_several {
@@ -162,13 +163,12 @@ pub(super) fn run(request: Request) -> Result<()> {
         } else {
             library.api.crates.clone()
         };
-        build_web(&repo.root, &crates, &bindings.join("web"))?;
+        build_web(&repo.root, &crates, &shell, &bindings.join("web"))?;
     }
 
     let libraries = staged.join("libraries");
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
-    let shell = llvm_shell(&repo.root)?;
     build_native(
         &repo,
         &package_name,
@@ -683,10 +683,18 @@ fn build_one(
     Ok(())
 }
 
-fn build_web(root: &Path, crates: &[String], out: &Path) -> Result<()> {
+/// It takes LLVM of the shell, and Binaryen of the same Nixpkgs.
+fn build_web(
+    root: &Path,
+    crates: &[String],
+    shell: &[(OsString, OsString)],
+    out: &Path,
+) -> Result<()> {
     let executable = std::env::current_exe().context("find snek executable")?;
     let mut command = Command::new("nix");
     command
+        .env_clear()
+        .envs(shell.iter().map(|(name, value)| (name, value)))
         .arg("shell")
         .arg("--inputs-from")
         .arg(".")
