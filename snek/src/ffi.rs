@@ -70,6 +70,11 @@ pub struct Task {
     breaking: bool,
 }
 
+fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
+    let source = rattle_lower::library::Library::read(folder).map_err(|it| anyhow!(it))?;
+    snek_ffi::from_source(folder, source, caller, None).map_err(|it| anyhow!(it))
+}
+
 pub fn run(task: Task) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
@@ -82,7 +87,7 @@ pub fn run(task: Task) -> Result<()> {
     let callers = task.lang.iter().map(|it| it.caller()).chain(locked);
     let mut libraries = BTreeMap::new();
     for caller in callers.collect::<BTreeSet<_>>() {
-        let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
+        let library = bindings(&folder, caller)?;
         libraries.insert(caller, library);
     }
     let read = |caller| libraries.get(&caller).context("a library that wasn't read");
@@ -199,7 +204,7 @@ pub fn generated(repo: &Repo, manifest: &Manifest, it: &Generated) -> Result<Fil
         _ => bail!("a new language"),
     };
     let (folder, is_several) = place(repo, manifest, &it.from)?;
-    let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
+    let library = bindings(&folder, caller)?;
     if is_several && caller == Caller::Kotlin {
         refuse_polls(manifest, &library)?;
     }
