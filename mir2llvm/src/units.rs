@@ -10,7 +10,7 @@
 
 use crate::emit::{Definition, Emitter, Symbol, lowered};
 use crate::tools::{self, run_within, save};
-use crate::{Module, Options, Request};
+use crate::{Lto, Module, Options, Request, whole};
 use rattle_ir::marks;
 use rattle_ir::syntax::Inline;
 use rattle_ir::types::{Id, Result, Types};
@@ -280,7 +280,43 @@ pub fn objects(
     jobs: NonZeroUsize,
     limit: Duration,
 ) -> Result<Vec<PathBuf>> {
+    let lto = if level >= 2
+        && modules.len() > 1
+        && !options.is_sanitized
+        && options.target.supports_thinlto()
+    {
+        Lto::Thin
+    } else {
+        Lto::None
+    };
+    objects_with_lto(modules, folder, level, options, jobs, limit, lto)
+}
+
+/// Makes objects of the modules, optionally combining optimized multi-CGU
+/// bitcode with ThinLTO. `-O0` and sanitized builds always remain on the
+/// independent object path because ThinLTO would move the validation boundary.
+pub fn objects_with_lto(
+    modules: &[Module],
+    folder: &Path,
+    level: u32,
+    options: &Options,
+    jobs: NonZeroUsize,
+    limit: Duration,
+    lto: Lto,
+) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(folder).map_err(|it| format!("{}: {it}", folder.display()))?;
+    if lto == Lto::Thin && !options.target.supports_thinlto() {
+        return Err(format!(
+            "ThinLTO relocatable output is unsupported for {}",
+            options.target.name()
+        ));
+    }
+    if lto == Lto::Thin && level >= 2 && modules.len() > 1 && !options.is_sanitized {
+        let parts = bitcode(modules, folder, level, options, jobs, limit)?;
+        let object = folder.join("thinlto.o");
+        whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit)?;
+        return Ok(vec![object]);
+    }
     let passes = tools::pipeline(level, options);
     let object = |index: usize| -> Result<PathBuf> {
         let mut input = save(folder.join(format!("unit{index}.ll")), &modules[index].text)?;
@@ -291,6 +327,52 @@ pub fn objects(
             input = better;
         }
         run_within(&mut tools::llc(&input, level, &output), limit)?;
+        Ok(output)
+    };
+    let (next, has_failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let done = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.get().min(modules.len()) {
+            scope.spawn(|| {
+                while !has_failed.load(Ordering::Relaxed) {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= modules.len() {
+                        return;
+                    }
+                    let made = object(index);
+                    has_failed.fetch_or(made.is_err(), Ordering::Relaxed);
+                    let mut done = done.lock().unwrap_or_else(|it| it.into_inner());
+                    done.insert(index, made);
+                }
+            });
+        }
+    });
+    let done = done.into_inner().unwrap_or_else(|it| it.into_inner());
+    done.into_values().collect()
+}
+
+/// Emits optimized bitcode for each module. The files are kept in `folder` so
+/// ThinLTO can read their summaries and diagnostics can inspect the exact
+/// pre-link inputs.
+pub(crate) fn bitcode(
+    modules: &[Module],
+    folder: &Path,
+    level: u32,
+    options: &Options,
+    jobs: NonZeroUsize,
+    limit: Duration,
+) -> Result<Vec<PathBuf>> {
+    if level == 0 {
+        return Err("ThinLTO bitcode needs an optimization level".into());
+    }
+    let passes = tools::pipeline(level, options);
+    if passes.is_empty() {
+        return Err("ThinLTO bitcode has no LLVM optimization pipeline".into());
+    }
+    let object = |index: usize| -> Result<PathBuf> {
+        let input = save(folder.join(format!("unit{index}.ll")), &modules[index].text)?;
+        let output = input.with_extension("bc");
+        run_within(&mut tools::passes(&passes, &input, &output), limit)?;
         Ok(output)
     };
     let (next, has_failed) = (AtomicUsize::new(0), AtomicBool::new(false));

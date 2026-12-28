@@ -4,7 +4,7 @@
 //! a program count on the error of a size that no system has, so LLVM may not know C's allocator as such: see [`OPAQUE`].
 
 use crate::tools::{self, Image, run_within, save};
-use crate::{Options, RUNTIME};
+use crate::{Options, RUNTIME, Target};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -98,6 +98,77 @@ pub(crate) fn link<'t>(
     opt.arg(format!("-internalize-public-api-list={}", public.join(",")));
     run_within(&mut opt, limit)?;
     Ok(only)
+}
+
+/// Runs LLVM's ThinLTO linker on bitcode modules and emits one relocatable
+/// object. The linker performs the cross-module summaries and parallel
+/// backend code generation. This is deliberately separate from [`link`],
+/// whose full-module optimization is used for a single hosted unit and
+/// libraries.
+pub(crate) fn thinlto(
+    parts: &[PathBuf],
+    target: Target,
+    jobs: usize,
+    level: u32,
+    output: &Path,
+    limit: Duration,
+) -> Result<(), String> {
+    if parts.is_empty() {
+        return Err("ThinLTO needs at least one bitcode module".into());
+    }
+    if target.is_apple() || target.is_windows() {
+        // ld64.lld does not implement `-r`, and the COFF linker has no
+        // relocatable ThinLTO output mode. llvm-lto2 emits the native object
+        // directly after resolving all symbols from the input summaries.
+        let mut command = Command::new("llvm-lto2");
+        command
+            .arg("run")
+            .arg(format!("-O{level}"))
+            .arg(format!("--thinlto-threads={jobs}"));
+        for part in parts {
+            let symbols = run_within(
+                Command::new("llvm-lto2").arg("dump-symtab").arg(part),
+                limit,
+            )?;
+            for line in symbols.lines() {
+                let Some((flags, symbol)) = line.split_once(' ') else {
+                    continue;
+                };
+                if flags.starts_with(['D', 'H']) {
+                    command
+                        .arg("-r")
+                        .arg(format!("{},{symbol},px", part.display()));
+                }
+            }
+            command.arg(part);
+        }
+        let prefix = output.with_extension("lto");
+        let generated = prefix.with_extension("lto.0");
+        let _ = std::fs::remove_file(&generated);
+        run_within(command.arg("-o").arg(&prefix), limit)?;
+        std::fs::rename(&generated, output).map_err(|error| {
+            format!(
+                "{}: llvm-lto2 did not produce {}: {error}",
+                output.display(),
+                generated.display()
+            )
+        })?;
+        Ok(())
+    } else {
+        let mut command = Command::new("ld.lld");
+        command
+            .arg("-r")
+            .arg(format!("--thinlto-jobs={jobs}"))
+            .arg(format!("--lto-O{level}"))
+            .args(parts)
+            .arg("-o")
+            .arg(output)
+            // `llc` emits PIC objects and hosted links are PIE on ELF. Keep
+            // the ThinLTO backend on the same relocation model as the
+            // independent path.
+            .arg("-plugin-opt=-relocation-model=pic");
+        run_within(&mut command, limit).map(|_| ())
+    }
 }
 
 #[cfg(test)]

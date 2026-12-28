@@ -4,7 +4,8 @@
 //! at their call sites and are deliberately kept out of the proof claims.
 
 use anyhow::{Context, Result, bail, ensure};
-use mir2llvm::{Options, Target, hosted, tools};
+use mir2llvm::hosted::Allocator;
+use mir2llvm::{Lto, Options, Target, hosted, tools};
 use rattle_ir::interface::{Interface, Parameter, Signature, Type, declared};
 use rattle_ir::pkg;
 use rattle_ir::syntax::{Callee, Operand, Program, Statement};
@@ -185,7 +186,10 @@ pub(crate) fn check_tools() -> Result<()> {
 
 fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
-    for name in ["clang", "opt", "llvm-link", "llc"] {
+    let linker = Target::host()
+        .filter(|target| target.is_apple())
+        .map_or("ld.lld", |_| "ld64.lld");
+    for name in ["clang", "opt", "llvm-link", "llc", "llvm-lto2", linker] {
         let mut command = Command::new(name);
         if let Some(path) = path {
             command.env("PATH", path);
@@ -193,11 +197,14 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
         match command.arg("--version").output() {
             Ok(output) if output.status.success() => {
                 let text = String::from_utf8_lossy(&output.stdout);
-                let version = text
-                    .lines()
-                    .find_map(|line| line.split("version ").nth(1))
-                    .and_then(|it| it.split('.').next())
-                    .and_then(|it| it.parse::<u32>().ok());
+                let version = text.lines().find_map(|line| {
+                    line.split_whitespace().find_map(|word| {
+                        word.trim_start_matches(['v', 'V'])
+                            .split('.')
+                            .next()
+                            .and_then(|it| it.parse::<u32>().ok())
+                    })
+                });
                 if version != Some(LLVM_MAJOR) {
                     missing.push(format!(
                         "{name} (LLVM {}, found {})",
@@ -217,7 +224,7 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, and `llc`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
+        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, `llc`, `llvm-lto2`, and `{linker}`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
         missing.join(", ")
     )
 }
@@ -275,10 +282,50 @@ impl Builder {
         force: bool,
         proven: bool,
     ) -> Result<PathBuf> {
+        let allocator = hosted_allocator_from_env()?;
+        let lto = if level >= 2 && self.target.supports_thinlto() {
+            Lto::Thin
+        } else {
+            Lto::None
+        };
+        self.build_with(package, entry, level, force, proven, lto, allocator)
+    }
+
+    /// Compiles a hosted package with explicit codegen and allocator choices.
+    /// Custom allocators are deliberately accepted only here, for standalone
+    /// executables. `mir2llvm::library` has no corresponding option and keeps
+    /// host `malloc` for its shared FFI ABI.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the cache key covers each standalone build choice"
+    )]
+    pub(crate) fn build_with(
+        &self,
+        package: &[u8],
+        entry: &str,
+        level: u32,
+        force: bool,
+        proven: bool,
+        lto: Lto,
+        allocator: Allocator,
+    ) -> Result<PathBuf> {
+        let allocator_bytes = allocator
+            .object_path()
+            .map(fs::read)
+            .transpose()
+            .with_context(|| format!("can't read the {} allocator object", allocator.name()))?
+            .unwrap_or_default();
+        if allocator != Allocator::System && allocator_bytes.is_empty() {
+            bail!("the {} allocator object is empty", allocator.name());
+        }
         let process_source: &[u8] = if entry.starts_with("snek_runner::") {
             include_bytes!("../../rattle/snek_runner/process.c").as_slice()
         } else {
             &[]
+        };
+        let lto_name: &[u8] = match lto {
+            Lto::None => b"lto-none",
+            Lto::Thin => b"lto-thin",
         };
         let key = Digest::of_parts([
             b"snek hosted mir2llvm v2",
@@ -288,6 +335,9 @@ impl Builder {
             LLVM_MAJOR.to_string().as_bytes(),
             BACKEND_DIGEST.as_bytes(),
             level.to_string().as_bytes(),
+            lto_name,
+            allocator.name().as_bytes(),
+            allocator_bytes.as_slice(),
             &[proven as u8],
             mir2llvm::RUNTIME.as_bytes(),
             hosted::RUNTIME.as_bytes(),
@@ -349,16 +399,17 @@ impl Builder {
             },
             ..Options::default()
         };
-        let units = hosted::translate_units_with_request(
-            &program,
-            entry,
-            &options,
-            NonZeroUsize::MIN,
-            &request,
-        )
-        .map_err(|it| anyhow::anyhow!(it))?;
-        let count = NonZeroUsize::MIN;
-        let objects = hosted::objects(&units, work, level, &options, count, LIMIT)
+        let count = if lto == Lto::Thin && level >= 2 {
+            std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |it| {
+                NonZeroUsize::new(it.get().min(64)).unwrap_or(NonZeroUsize::MIN)
+            })
+        } else {
+            NonZeroUsize::MIN
+        };
+        let units =
+            hosted::translate_units_with_request(&program, entry, &options, count, &request)
+                .map_err(|it| anyhow::anyhow!(it))?;
+        let objects = hosted::objects_with_lto(&units, work, level, &options, count, LIMIT, lto)
             .map_err(|it| anyhow::anyhow!(it))?;
         let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
             let source_path = tools::save(work.join(format!("{name}.c")), source)
@@ -390,6 +441,9 @@ impl Builder {
         if let Some(process_o) = &process_o {
             link.arg(process_o);
         }
+        if let Some(allocator) = allocator.object_path() {
+            link.arg(allocator);
+        }
         link.arg("-o").arg(work.join("program"));
         tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
         fs::create_dir_all(&folder)?;
@@ -403,6 +457,33 @@ impl Builder {
             return Err(error.into());
         }
         Ok(executable)
+    }
+}
+
+/// Reads the explicit allocator opt-in for standalone hosted builds. The
+/// normal proof plan leaves the environment cleared, so its default remains
+/// host `malloc`.
+fn hosted_allocator_from_env() -> Result<Allocator> {
+    let Some(value) = env::var_os("MIR2LLVM_HOSTED_ALLOCATOR") else {
+        return Ok(Allocator::System);
+    };
+    let value = value
+        .to_str()
+        .context("MIR2LLVM_HOSTED_ALLOCATOR is not valid UTF-8")?;
+    if value == "system" {
+        return Ok(Allocator::System);
+    }
+    let Some((kind, path)) = value.split_once(':') else {
+        bail!("MIR2LLVM_HOSTED_ALLOCATOR needs system, mimalloc:OBJECT or heap:OBJECT");
+    };
+    let path = PathBuf::from(path);
+    if path.as_os_str().is_empty() {
+        bail!("MIR2LLVM_HOSTED_ALLOCATOR has an empty object path");
+    }
+    match kind {
+        "mimalloc" => Ok(Allocator::Mimalloc(path)),
+        "heap" => Ok(Allocator::Heap(path)),
+        _ => bail!("there is no hosted allocator `{kind}`"),
     }
 }
 

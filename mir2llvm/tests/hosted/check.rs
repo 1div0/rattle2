@@ -71,6 +71,13 @@ fn stops::main() -> u8 {
         let units = hosted::translate_units(&program, "stops::main", &options, count)?;
         let work = folder.join(format!("{count}"));
         let objects = hosted::objects(&units, &work, level, &options, count, tools::LIMIT)?;
+        if level >= 2 && count.get() > 1 {
+            assert_eq!(
+                objects.len(),
+                1,
+                "optimized multi-unit hosted builds use ThinLTO"
+            );
+        }
         let runtime = tools::save(work.join("hosted.c"), hosted::RUNTIME)?;
         let program = work.join("stops");
         let mut clang = tools::clang(options.target);

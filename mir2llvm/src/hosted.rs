@@ -12,6 +12,45 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How optimized hosted code-generation units are combined.
+pub use crate::Lto;
+
+/// The allocator used by a standalone hosted executable.
+///
+/// Shared FFI libraries do not accept this option and always use the host's
+/// allocator. The object for a custom allocator must define the `malloc`,
+/// `calloc`, `realloc`, `free` and aligned-allocation symbols expected by
+/// [`crate::RUNTIME`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Allocator {
+    /// Use the host C library allocator.
+    #[default]
+    System,
+    /// Link a mimalloc object in place of the host allocator.
+    Mimalloc(PathBuf),
+    /// Link a Rattle `library/heap` object in place of the host allocator.
+    Heap(PathBuf),
+}
+
+impl Allocator {
+    /// The object linked for a custom allocator, if any.
+    pub fn object_path(&self) -> Option<&Path> {
+        match self {
+            Self::System => None,
+            Self::Mimalloc(path) | Self::Heap(path) => Some(path),
+        }
+    }
+
+    /// Stable name used in cache keys and diagnostics.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Mimalloc(_) => "mimalloc",
+            Self::Heap(_) => "heap",
+        }
+    }
+}
+
 /// Compile this separately as C17 or later with the host's headers, and link it with what [objects] makes and pthreads.
 ///
 /// The thread locals of the main thread are dropped too, by `atexit(mir2llvm_destroy_locals)`, once `main` has returned or something
@@ -69,7 +108,37 @@ pub fn objects(
     jobs: NonZeroUsize,
     limit: Duration,
 ) -> Result<Vec<PathBuf>> {
+    let lto = if level >= 2
+        && units.len() > 1
+        && !options.is_sanitized
+        && options.target.supports_thinlto()
+    {
+        Lto::Thin
+    } else {
+        Lto::None
+    };
+    objects_with_lto(units, folder, level, options, jobs, limit, lto)
+}
+
+/// Makes the objects of a hosted program, selecting ThinLTO for optimized
+/// multi-unit builds when requested. A single unit still uses the full-module
+/// path because that lets LLVM optimize the runtime and program together.
+pub fn objects_with_lto(
+    units: &[Module],
+    folder: &Path,
+    level: u32,
+    options: &Options,
+    jobs: NonZeroUsize,
+    limit: Duration,
+    lto: Lto,
+) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(folder).map_err(|it| format!("{}: {it}", folder.display()))?;
+    if lto == Lto::Thin && !options.target.supports_thinlto() {
+        return Err(format!(
+            "ThinLTO relocatable output is unsupported for {}",
+            options.target.name()
+        ));
+    }
     let mut modules = units.to_vec();
     if units.iter().any(|it| it.needs_wide) {
         modules.push(crate::wide(options)?);
@@ -81,6 +150,18 @@ pub fn objects(
         limit,
     )?;
     whole::settle(&runtime)?;
+    if units.len() > 1 && level >= 2 && lto == Lto::Thin && !options.is_sanitized {
+        let mut parts = crate::units::bitcode(&modules, folder, level, options, jobs, limit)?;
+        let runtime_bc = runtime.with_extension("bc");
+        run_within(
+            &mut tools::passes(&tools::pipeline(level, options), &runtime, &runtime_bc),
+            limit,
+        )?;
+        parts.push(runtime_bc);
+        let object = folder.join("program.o");
+        whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit)?;
+        return Ok(vec![object]);
+    }
     if units.len() == 1 && level > 0 && !options.is_sanitized {
         let mut parts = Vec::new();
         for (index, it) in modules.iter().enumerate() {

@@ -47,7 +47,22 @@ Rattle's own compiler calls the checker of its proofs, which is Rust, through 13
 - **What crosses:** `bool`, `char`, numbers of up to 64 bits, addresses, references, a type of Rust's own as the address of its `Box`, and `&str`, `&[T]` and `&mut [T]` as an address and a length. Any other type is refused by name, and so are a result with a length for Windows, and a shim that doesn't fit its function's MIR.
 - **A panic in a shim ends the process.** Nothing unwinds into our code.
 
-**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way, and `units::objects` runs `opt` and `llc` on some at a time, or `hosted::objects` for an executable, with the runtime. A name that another module uses is `hidden`, so no other library sees it. Each module also has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline. `translate` still writes one, and the same text as before.
+**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way. At `-O2` and above, `units::objects` and `hosted::objects` emit optimized bitcode and use LLVM 23's `ld.lld` ThinLTO path on ELF, or `llvm-lto2` on Apple and Windows targets, across multiple units. `-O0`, sanitizers and an explicit `Lto::None` keep independent `opt` and `llc` objects. A name that another module uses is `hidden`, so no other library sees it. Each module still has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline before ThinLTO. `translate` still writes one, and the same text as before.
+
+ThinLTO is **tested**, together with its linker and code generation. It does not change Rattle's proof boundary. The runtime bitcode is compiled through [`whole::runtime`](../mir2llvm/src/whole.rs) and [`whole::settle`](../mir2llvm/src/whole.rs), whose `no-builtin-malloc`, `no-builtin-calloc`, `no-builtin-realloc` and `no-builtin-free` attributes keep libc allocator calls opaque. `allockind` and `alloc-family` remain refused. `fallible_allocations`, over-aligned and zeroed allocations, and `realloc` growth and shrink cases are runtime tests, not MIR proofs.
+
+Standalone hosted executables may opt into a mimalloc object or a Rattle
+`library/heap` object with `Allocator`. Shared FFI libraries made by
+[`mir2llvm::library`](../mir2llvm/src/library.rs) have no allocator option and
+continue to use the host `malloc` ABI. A custom allocator cannot be combined
+with `--asan`. The allocator choice and ThinLTO mode are part of `snek`'s
+hosted executable cache key.
+
+The **proven** claim remains Rattle's unchanged 64-bit MIR. If a
+`library/heap` crate is compiled, Rattle proves that crate's MIR as well.
+`mir2llvm-tv` **validates** the pre-`opt` translation where its coverage says
+so. ThinLTO, allocator objects, runtime behavior, linking, benchmarks and
+cross-target builds are **tested only**.
 
 | | One module | 4 modules | 64 modules | 64 without copies |
 |---|---|---|---|---|
@@ -252,6 +267,28 @@ On ARM64 Linux:
 | `!range`, `!nonnull`, `llvm.assume` | -0.6%, -0.3% | -0.2%, -0.1% | +0.0%, +0.1% | -6.8%, -4.0% |
 | All three | -0.7%, -0.6% | -0.3%, -0.2% | +0.0%, +0.0% | -9.3%, -1.4% |
 | All, and an untrue `noalias` | – | -0.2%, +0.4% | – | -9.3%, -1.5% |
+
+ThinLTO hosted builds, system allocator, pinned LLVM 23.1.6 and Rust 1.100.1,
+on ARM64 Linux (Neoverse-V3). Each value is the minimum of five runs, except
+the wall-time range, which gives the minimum and maximum. Peak RSS is in KiB.
+The 1-CGU row uses the existing whole-module path. The 4- and 64-CGU rows use
+`ld.lld --thinlto-jobs=<jobs>` on ARM64 Linux.
+
+| Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `moq_wire` | 1 | 511,324 | 587,840 | 423,026,969 | 145,879,039 | 46,381,652–46,693,880 | 1,044 |
+| `moq_wire` | 4 | 988,028 | 1,437,192 | 437,713,562 | 150,262,437 | 47,355,604–47,525,352 | 1,044 |
+| `moq_wire` | 64 | 1,125,020 | 1,619,272 | 435,161,895 | 149,258,938 | 46,989,468–47,104,392 | 1,044 |
+| `moq_track` | 1 | 191,676 | 223,784 | 162,335,836 | 48,309,599 | 15,141,206–15,190,630 | 1,044 |
+| `moq_track` | 4 | 531,516 | 752,296 | 163,111,416 | 48,972,459 | 15,353,432–15,401,322 | 1,044 |
+| `moq_track` | 64 | 588,572 | 834,144 | 168,470,487 | 51,456,971 | 16,123,025–16,158,639 | 1,044 |
+
+The same harness records allocator rows when passed `--allocator
+mimalloc=OBJECT` or `--allocator heap=OBJECT`. An ARM64 mimalloc object was
+also exercised for `moq_track` at one CGU in the implementation check,
+producing 152,846,807 instructions, 46,424,252 cycles, 14,542,818 ns and a
+524,544-byte binary. A `library/heap` object needs the pinned Rattle heap
+package and is intentionally not substituted with a mimalloc object.
 
 - **All facts together gain about 1%** on the large crates, and 1% to 4% of the size. `mir2rs` already tells `rustc` what can't overflow.
 - On `wire_simd` they help ARM64 and hurt x86-64: fewer instructions, but 10% more cycles.
