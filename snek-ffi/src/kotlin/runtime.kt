@@ -12,6 +12,21 @@ sealed interface Outcome<out T, out E> {
     data class Err<E>(val value: E): Outcome<Nothing, E>
 }
 
+// The library that a JAR has for this system, which only loads from a file, or else that of java.library.path or an APK.
+private fun loadNative(name: String) {
+    val system = System.getProperty("os.name").lowercase().let {
+        if (it.startsWith("mac")) "mac" else if (it.startsWith("windows")) "windows" else "linux"
+    }
+    val processor = if (System.getProperty("os.arch") in setOf("aarch64", "arm64")) "arm64" else "x64"
+    val file = System.mapLibraryName(name)
+    val packed = Lifetime::class.java.getResourceAsStream("/lib/$system-$processor/$file")
+    if (packed == null) return System.loadLibrary(name)
+    val own = java.io.File.createTempFile(name, file)
+    own.deleteOnExit()
+    packed.use { from -> own.outputStream().use { from.copyTo(it) } }
+    System.load(own.path)
+}
+
 private fun statusMessage(status: Int) = when (status) {
     1 -> "a handle's value was moved out"
     2 -> "a handle is borrowed exclusively"

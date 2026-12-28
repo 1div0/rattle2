@@ -8,7 +8,7 @@ Deleting the repository isn't part of this. That can't be undone, so it is the m
 
 ## Plan
 
-- **The web:** `rattle2-moq`'s TypeScript comes from `snek js`. Move [`ffi/test.ts`](/ffi/test.ts) and `ffi/measure.*` to it. Drop the `wasm32-wasip1` build of the bindings, and the facade in Rust that only rust2 still needed. [`snek ffi pack`](/quest/m13/ffi-release.md) packs it for npm.
+- **The web:** `rattle2-moq`'s TypeScript comes from `snek js`. Move [`ffi/test.ts`](/ffi/test.ts) and `ffi/measure.*` to it. Drop the `wasm32-wasip1` build of the bindings, and the facade in Rust that only rust2 still needed. [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release) packs it for npm.
 - **The flake:** remove the `rust2` input and `rust2-ffi` from [`flake.nix`](/flake.nix), and what [`ffi`](/ffi) and [`snek-ffi/python/measure.sh`](/snek-ffi/python/measure.sh) still run of it. `git grep rust2` then finds only text about where code came from.
 - Run `just ci` on Linux and on macOS, and build every package again.
 - **The ledger:** go through [the table](/quest/m13/README.md#where-rust2s-parts-go) once more against rust2's `main`. Port or name whatever landed there since `4c9ccf9e`.
@@ -24,9 +24,9 @@ Deleting the repository isn't part of this. That can't be undone, so it is the m
 - Decided 2026-12-23: ✅ move what we need of rust2 here, so that it can be deleted (rejected: keeping it as a dependency).
 - Decided 2026-12-25: ✅ replace `moq` `0.23`'s `rust2-wasm` and `rust2-ffi` plans with `rattle2` (`snek js` now; UniFFI -> `snek ffi` v2 later) so `moq` never adopts `rust2` ([moq-dev/moq#13782](https://github.com/moq-dev/moq/issues/13782)) (rejected: decoupling while keeping `rust2` in `0.23`; blocking `0.23` bindings on `snek ffi` v2).
 
-## Required
+## Related
 
-- [The packager](/quest/m13/ffi-release.md) - replaces rust2 for the eight native languages and provides the web npm pack target
+- [The packager](/docs/snek-ffi.md#packing-a-release) - replaces rust2 for the eight native languages and provides the web npm pack target
 
 ## Hosts
 

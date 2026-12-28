@@ -1343,6 +1343,168 @@ export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
 snek-ffi/javascript/test.sh
 '''
 
+# What the packager of `snek ffi pack` refuses, and where its archives have their files.
+[tests.ffi-release]
+tier = "gate"
+phase = "fast"
+paths = ["ffi/release/*.py", "snek-ffi/src/native/node.mjs"]
+run = "python3 ffi/release/test_package.py"
+
+# That two checkouts give the same bytes of each package of `slab`, for every target.
+[tests.ffi-release-reproduce]
+tier = "gate"
+paths = [
+  "*/Cargo.toml",
+  "Cargo.*",
+  "ffi/release/**",
+  "flake.lock",
+  "flake.nix",
+  "generated/*/Cargo.toml",
+  "generated/build.rs",
+  "generated/lib.rs",
+  "generated/moq_wire/**",
+  "generated/slab/**",
+  "mir2llvm/**",
+  "mir2rs-rt/**",
+  "mir2rs/**",
+  "nix/pythons.nix",
+  "nix/shells/default.nix",
+  "nix/shells/go.nix",
+  "nix/shells/kotlin.nix",
+  "nix/shells/llvm.nix",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "rattle/**/snek.toml",
+  "rattle/**/src/lib.rt",
+  "rattle/*_node/**",
+  "rattle/*_node_raw/**",
+  "rattle/corpus/join/**",
+  "rattle/cpython/**",
+  "rattle/cpython_glue/**",
+  "rattle/cpython_raw/**",
+  "rattle/cpython_values/**",
+  "rattle/ffi_free/**",
+  "rattle/ffi_parked/**",
+  "rattle/ffi_runtime/**",
+  "rattle/history/**",
+  "rattle/hosted/compiler.py",
+  "rattle/hosted/make.py",
+  "rattle/hosted/pack.py",
+  "rattle/hosted/src/**",
+  "rattle/interpret.sh",
+  "rattle/interpret/**",
+  "rattle/jni_raw/**",
+  "rattle/lines/**",
+  "rattle/lines/make.py",
+  "rattle/mirtext/**",
+  "rattle/moq_wire/mir/**",
+  "rattle/moq_wire_*/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
+  "rattle/record/**",
+  "rattle/sha256/**",
+  "rattle/slab/mir/**",
+  "rattle/slab_*/**",
+  "rattle/snek.sh",
+  "rattle/snek_builds/**",
+  "rattle/snek_key/**",
+  "rattle/snek_ledger/**",
+  "rattle/snek_plan/**",
+  "rattle/snek_runner/**",
+  "rattle/snek_schedule/**",
+  "rattle/snek_standing/**",
+  "rattle/steps.py",
+  "rust-toolchain.toml",
+  "snek-ffi/**",
+  "snek-ts/**",
+  "snek.toml",
+  "snek/**",
+  "stand-ins/**",
+]
+after = ["snek", "mir"]
+run = '''
+export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+ffi/release/reproduce.sh slab --lang python,swift,kotlin,c,cpp,go,node,react-native,web
+'''
+
+# The same of `moq_wire` for this host, and that each package works where it is installed, with nothing of this checkout.
+[tests.ffi-release-consume]
+tier = "gate"
+paths = [
+  "*/Cargo.toml",
+  "Cargo.*",
+  "ffi/release/**",
+  "flake.lock",
+  "flake.nix",
+  "generated/*/Cargo.toml",
+  "generated/build.rs",
+  "generated/lib.rs",
+  "generated/moq_wire/**",
+  "generated/slab/**",
+  "mir2llvm/**",
+  "mir2rs-rt/**",
+  "mir2rs/**",
+  "nix/pythons.nix",
+  "nix/shells/default.nix",
+  "nix/shells/go.nix",
+  "nix/shells/kotlin.nix",
+  "nix/shells/llvm.nix",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "rattle/**/snek.toml",
+  "rattle/**/src/lib.rt",
+  "rattle/*_node/**",
+  "rattle/*_node_raw/**",
+  "rattle/corpus/join/**",
+  "rattle/cpython/**",
+  "rattle/cpython_glue/**",
+  "rattle/cpython_raw/**",
+  "rattle/cpython_values/**",
+  "rattle/ffi_free/**",
+  "rattle/ffi_parked/**",
+  "rattle/ffi_runtime/**",
+  "rattle/history/**",
+  "rattle/hosted/compiler.py",
+  "rattle/hosted/make.py",
+  "rattle/hosted/pack.py",
+  "rattle/hosted/src/**",
+  "rattle/interpret.sh",
+  "rattle/interpret/**",
+  "rattle/jni_raw/**",
+  "rattle/lines/**",
+  "rattle/lines/make.py",
+  "rattle/mirtext/**",
+  "rattle/moq_wire/mir/**",
+  "rattle/moq_wire_*/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
+  "rattle/record/**",
+  "rattle/sha256/**",
+  "rattle/slab/mir/**",
+  "rattle/slab_*/**",
+  "rattle/snek.sh",
+  "rattle/snek_builds/**",
+  "rattle/snek_key/**",
+  "rattle/snek_ledger/**",
+  "rattle/snek_plan/**",
+  "rattle/snek_runner/**",
+  "rattle/snek_schedule/**",
+  "rattle/snek_standing/**",
+  "rattle/steps.py",
+  "rust-toolchain.toml",
+  "snek-ffi/**",
+  "snek-ts/**",
+  "snek.toml",
+  "snek/**",
+  "stand-ins/**",
+]
+after = ["snek", "mir"]
+run = '''
+export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
+ffi/release/consume.sh
+'''
+
 # moq-lite's messages, the frame cache, and what `moq_auth` and `moq_mux_core` export, from TypeScript and Python.
 [tests.ffi]
 tier = "gate"
