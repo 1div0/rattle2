@@ -15,7 +15,7 @@ if [ $# = 0 ]; then
 	for folder in "$programs"/*/; do set -- "$@" "$(basename "$folder")"; done
 fi
 
-rattle/sandbox.sh --offline --proofs python3 -I /ours/steps.py mirtext
+rattle/corpus/stage.sh mirtext
 for name; do
 	# Some sources are links into the rest of Rattle's checkout, which a proof doesn't see. No link may lead elsewhere.
 	source=$(realpath -e "$programs/$name/src/main.rt")
