@@ -599,6 +599,72 @@ fn patch_bump_edits_only_versions_and_keeps_compatible_requirements() {
     assert_fixed_point(&fixture, &plan);
 }
 
+#[cfg(unix)]
+#[test]
+fn bump_verifies_dependent_rattle_packages_against_the_staged_registry() {
+    let fixture = Fixture::new(
+        "",
+        &[
+            ("alpha", "version = \"0.1.0\"", ""),
+            (
+                "beta",
+                "version = \"0.1.0\"",
+                "[dependencies]\nalpha = { path = \"../alpha\", version = \"=0.1.0\" }\n",
+            ),
+        ],
+    );
+    for name in ["alpha", "beta"] {
+        write(
+            &fixture.root.join(name).join("snek.toml"),
+            "[rs]\nexports = []\n",
+        );
+        write(
+            &fixture.root.join(name).join("mir/rpkg.sha256"),
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  rpkg.json\n",
+        );
+        write(&fixture.root.join(name).join("mir/rpkg.json"), "{}\n");
+    }
+    let snek = fixture.root.join("tools/snek");
+    write(
+        &snek,
+        "#!/bin/sh\nset -eu\ncase \"$1 $2\" in\n  'rs materialize') mkdir -p \"$3/src/generated\"; printf 'pub fn generated() {}\\n' > \"$3/src/generated/lib.rs\" ;;\n  'rs verify-package') test -f \"$CARGO_HOME/config.toml\"; printf '%s:%s\\n' \"$3\" \"$CARGO_HOME\" >> \"$VERIFY_LOG\" ;;\n  *) exit 1 ;;\nesac\n",
+    );
+    let mut permissions = std::fs::metadata(&snek).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&snek, permissions).unwrap();
+
+    fixture.commit("feat: add Rattle packages");
+    fixture.publish_by_hand();
+    fixture.edit("alpha/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+    fixture.commit("fix(alpha): keep compatibility");
+
+    let index = fixture.index.to_str().unwrap().to_string();
+    let output = fixture
+        .run(
+            &["bump", "--json"],
+            &index,
+            &[
+                ("CARGO_NET_OFFLINE", "true"),
+                ("SNEK", snek.to_str().unwrap()),
+                ("VERIFY_LOG", fixture.log.to_str().unwrap()),
+            ],
+        )
+        .unwrap();
+    let plan: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(
+        versions(&plan),
+        [
+            ("alpha".into(), "0.1.0".into(), "0.1.1".into()),
+            ("beta".into(), "0.1.0".into(), "0.1.1".into())
+        ]
+    );
+    let verifies = fixture.events();
+    assert!(verifies.iter().any(|line| line.starts_with("alpha:")));
+    assert!(verifies.iter().any(|line| line.starts_with("beta:")));
+    assert!(!fixture.root.join("alpha/src/generated").exists());
+    assert!(!fixture.root.join("beta/src/generated").exists());
+}
+
 #[test]
 fn bump_one_unit_packages_its_crates_and_keeps_disjoint_manifests() {
     let fixture = Fixture::new(

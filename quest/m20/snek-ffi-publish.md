@@ -4,7 +4,7 @@
 
 Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/quest/m13/ffi-release.md)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the eight native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
 
-Non-goals: writing custom registry HTTP uploaders instead of invoking platform tools, building the packages themselves (owned by [`m13/ffi-release`](/quest/m13/ffi-release.md)), or publishing Rust crates (owned by [`snek-release-rattle-and-publish`](/quest/m20/snek-release-rattle-and-publish.md)).
+Non-goals: writing custom registry HTTP uploaders instead of invoking platform tools, building the packages themselves (owned by [`m13/ffi-release`](/quest/m13/ffi-release.md)), or publishing Rust crates (owned by the Rust release command).
 
 ## Plan
 
@@ -39,6 +39,3 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
 
 - [Pack the bindings for every registry, reproducibly](/quest/m13/ffi-release.md) - produces the packed FFI artifacts and embedded source-commit/version/MIR metadata that `snek ffi publish` verifies and uploads
 
-## Related
-
-- [Wire Rattle input/output checks and snek release publish](/quest/m20/snek-release-rattle-and-publish.md) - sibling publisher for Rust crates sharing `[release]` phase config in `snek.toml`
