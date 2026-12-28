@@ -115,7 +115,14 @@ pub fn check(signature: &Signature, is_of_vec: bool) -> Result<()> {
         match clause.as_str() {
             // Rattle proved that the function keeps to these.
             "ensures" | "total_if" | "panics_only_if" => {}
-            _ => return Err(format!("it has a `{clause}`, which nothing here checks")),
+            "requires" | "requires*" => {
+                return Err(format!("it has a `{clause}`, which nothing here checks"));
+            }
+            _ => {
+                return Err(format!(
+                    "it has a `{clause}`, and there is no translation for its `{clause}`"
+                ));
+            }
         }
     }
     Ok(())

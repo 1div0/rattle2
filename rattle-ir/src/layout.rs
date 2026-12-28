@@ -65,7 +65,7 @@ impl Abi {
 }
 
 /// Numbers that some bytes of a valid value never hold, such as 2 to 255 for a `bool`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct Niche {
     start: u64,
     size: u64,
@@ -74,7 +74,7 @@ struct Niche {
     count: u128,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Layout {
     pub size: u64,
     pub align: u64,
