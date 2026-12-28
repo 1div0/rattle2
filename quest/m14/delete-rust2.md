@@ -26,11 +26,11 @@ Deleting the repository isn't part of this. That can't be undone, so it is the m
 
 ## Required
 
-- [The packager](/docs/snek-ffi.md#packing-a-release) - replaces rust2 for the eight native languages and provides the web npm pack target
 - [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - settles the `snek js` web backend before porting `ffi/test.ts` and `ffi/measure.*` off rust2
 
 ## Related
 
+- [The packager](/docs/snek-ffi.md#packing-a-release) - replaces rust2 for the eight native languages and provides the web npm pack target
 - [Wire Rattle input/output checks and snek release publish](/quest/m20/snek-release-rattle-and-publish.md) - ports `rust2-release`'s lean core out of `kixel-ai/rust2`; while open, `rust2` is not ready to delete
 
 ## Hosts
