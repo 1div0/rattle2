@@ -58,7 +58,7 @@
         ln -s ${pkgs.qemu-user}/bin/qemu-x86_64 "$out/bin/qemu-x86_64"
       '')
     ]
-    ++ lib.optionals (!isLinux) [ pkgs.flock ]
+    ++ lib.optionals (!isLinux) [ pkgs.flock pkgs.gnutar pkgs.zstd ]
     ++ [
       pkgs.nodejs_24
       pkgs.binaryen

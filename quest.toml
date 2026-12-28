@@ -169,7 +169,7 @@ if rattle/snek.sh toolchain --can-prove; then
   rattle/snek.sh toolchain
   rattle/zlib/check.sh
   # Elsewhere, an edit of one of our tools has `mir2llvm` compile it again, with the LLVM of its shell.
-  if [ "$(uname -m)" = x86_64 ]; then
+  if [ "$(uname -m)" = x86_64 ] || [ "$(uname -s)" = Darwin ]; then
     rattle/snek.sh prove --check
   else
     nix develop .#llvm --command rattle/snek.sh prove --check

@@ -466,7 +466,7 @@ impl Host {
     fn with(repo: Repo, policy: Policy) -> Result<Self> {
         ensure!(
             can_prove(),
-            "this `snek` can't run the pinned Rattle on this host. x86-64 and ARM64 Linux can, the latter with the `llvm` feature"
+            "this `snek` can't run the pinned Rattle on this host. x86-64 Linux, ARM64 Linux and ARM64 macOS can with the `llvm` feature"
         );
         let manifest = repo.manifest()?;
         let caches = caches()?;
@@ -1364,6 +1364,11 @@ const fn can_prove() -> bool {
             target_os = "linux",
             target_arch = "aarch64"
         ))
+        || cfg!(all(
+            feature = "llvm",
+            target_os = "macos",
+            target_arch = "aarch64"
+        ))
 }
 
 /// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
@@ -1465,7 +1470,7 @@ fn fetch(words: &[String]) -> Result<()> {
     };
     ensure!(
         stale.is_empty(),
-        "the MIR that Git has of {stale} is of other sources than these. On x86-64 or ARM64 Linux, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
+        "the MIR that Git has of {stale} is of other sources than these. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
     );
     let releases = Releases::of(manifest.root());
     for kind in mir::Kind::ALL {
