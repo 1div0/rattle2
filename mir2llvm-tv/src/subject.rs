@@ -15,13 +15,18 @@ pub struct Subject {
     interface: Option<Interface>,
     stand_ins: Vec<String>,
     exports: Vec<String>,
+    target: Target,
     /// Where each statement is written, for messages. Most crates have none.
     lines: Option<Lines>,
 }
 
 impl Subject {
-    /// Reads a crate's folder, without those of its exports that have no translation.
-    pub fn of_crate(folder: &Path, untranslated: &[String]) -> Result<Subject, String> {
+    /// Reads a crate's folder, without those of its exports that have no translation for this target.
+    pub fn of_crate(
+        folder: &Path,
+        target: Target,
+        untranslated: &[String],
+    ) -> Result<Subject, String> {
         let path = folder.join("snek.toml");
         let text = std::fs::read_to_string(&path).map_err(|it| format!("{path:?}: {it}"))?;
         let manifest: toml::Table = text.parse().map_err(|it| format!("{path:?}: {it}"))?;
@@ -50,6 +55,7 @@ impl Subject {
                 .map(|it| it.0.clone())
                 .collect(),
             exports,
+            target,
             // Nothing that is checked depends on them.
             lines: Lines::read(folder).ok(),
         };
@@ -64,18 +70,19 @@ impl Subject {
     }
 
     /// Takes the MIR of a file.
-    pub fn of_file(path: &Path, exports: Vec<String>) -> Result<Subject, String> {
+    pub fn of_file(path: &Path, target: Target, exports: Vec<String>) -> Result<Subject, String> {
         let mir = std::fs::read_to_string(path).map_err(|it| format!("{path:?}: {it}"))?;
         Ok(Subject {
             program: rattle_ir::parse::parse(&mir)?,
             interface: None,
             stand_ins: Vec::new(),
             exports,
+            target,
             lines: None,
         })
     }
 
-    /// The module as `snek` ships it, with every fact on.
+    /// The module as `snek` ships it, with every fact on. For wasm32 it has none, as Rattle proves each for 64 bits alone.
     fn translate(&self, exports: &[String]) -> Result<String, String> {
         let request = Request {
             exports,
@@ -84,8 +91,11 @@ impl Subject {
             ..Request::default()
         };
         let options = Options {
-            target: Target::LinuxX64,
-            facts: Facts::ALL,
+            target: self.target,
+            facts: match self.target {
+                Target::Wasm32 => Facts::default(),
+                _ => Facts::ALL,
+            },
             ..Options::default()
         };
         mir2llvm::translate(&self.program, &request, &options).map(|it| it.text)
