@@ -246,11 +246,17 @@ pub fn three_way<T: PartialOrd>(left: T, right: T) -> i8 {
 // ---- Bit operations. MIR numbers are bit strings here, including signed operands.
 
 #[inline]
+#[allow(
+    unknown_lints,
+    clippy::manual_isolate_lowest_one,
+    reason = "keep Rust 1.91 compatibility"
+)]
 pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) -> u128 {
     let mut result = 0;
     let mut packed = 1;
     while mask != 0 {
-        let place = mask.isolate_lowest_one();
+        let rest = mask & (mask - 1);
+        let place = mask & mask.wrapping_neg();
         let (from, to) = if DEPOSIT {
             (packed, place)
         } else {
@@ -259,7 +265,7 @@ pub(crate) fn move_bits_scalar<const DEPOSIT: bool>(bits: u128, mut mask: u128) 
         if bits & from != 0 {
             result |= to;
         }
-        mask &= mask - 1;
+        mask = rest;
         packed <<= 1;
     }
     result
