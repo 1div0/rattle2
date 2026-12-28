@@ -4,7 +4,7 @@
 [group('test')]
 [positional-arguments]
 test *args:
-    quest gate rattle/snek.sh test "$@"
+    if [ "$(uname -s)" = Darwin ]; then nix develop .#llvm --command quest gate rattle/snek.sh test "$@"; else quest gate rattle/snek.sh test "$@"; fi
 
 # Test the Rust of all crates, or of these, only on this host and in debug. `just test` has the other targets.
 [group('test')]

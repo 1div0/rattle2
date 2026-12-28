@@ -7,6 +7,8 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
+use std::process::Output;
+#[cfg(target_os = "macos")]
 use std::process::Stdio;
 use std::process::{Command, ExitStatus};
 #[cfg(target_os = "macos")]
@@ -99,29 +101,33 @@ pub fn command(
     command
 }
 
-/// Check that the host's C AddressSanitizer runtime can start before building a target that relies on it.
+/// Check that the host's AddressSanitizer runtimes can start before building a target that relies on them.
 ///
-/// Rust's sanitizer runtime is separate from clang's. A Darwin clang runtime can stall before `main`, so the tester's CPU limit
-/// cannot catch it. Keep this as a diagnostic guard: a broken runtime is an error, never a reason to skip ASan.
+/// A Darwin sanitizer runtime can stall before `main`, so the tester's CPU limit cannot catch it. Keep this as a diagnostic guard: a
+/// broken runtime is an error, never a reason to skip ASan.
 #[cfg(target_os = "macos")]
-pub fn probe_asan(environment: &Environment) -> Result<()> {
+pub fn probe_asan(
+    environment: &Environment,
+    target_environment: &BTreeMap<String, String>,
+) -> Result<()> {
     use crate::unix::{Signal, kill_process_group};
     use std::os::unix::process::CommandExt;
 
     let compiler =
         which(environment, "clang").context("ASan startup probe needs `clang` on PATH")?;
+    let rustc = which(environment, "rustc").context("ASan startup probe needs `rustc` on PATH")?;
     let folder = tempfile::tempdir().context("ASan startup probe can't make a temporary folder")?;
-    let source = folder.path().join("main.c");
-    let binary = folder.path().join("main");
-    std::fs::write(&source, "int main(void) { return 0; }\n")
+    let c_source = folder.path().join("main.c");
+    let c_binary = folder.path().join("main-c");
+    std::fs::write(&c_source, "int main(void) { return 0; }\n")
         .context("ASan startup probe can't write its C source")?;
 
     let mut build = command(environment, OsStr::new("clang"), &BTreeMap::new());
     let built = build
         .args(["-O0", "-fsanitize=address"])
-        .arg(&source)
+        .arg(&c_source)
         .args(["-o"])
-        .arg(&binary)
+        .arg(&c_binary)
         .output()
         .context("ASan startup probe can't run clang")?;
     ensure!(
@@ -143,64 +149,129 @@ pub fn probe_asan(environment: &Environment) -> Result<()> {
         ))
     };
     let compiler_version = diagnostic("clang", &["--version"])?;
-    let runtime = diagnostic(
+    let c_runtime = diagnostic(
         "otool",
-        &["-L", binary.to_str().context("probe path isn't UTF-8")?],
+        &["-L", c_binary.to_str().context("probe path isn't UTF-8")?],
     )?;
-    let shell = diagnostic("sh", &["-c", "printf 'shell=%s\\n' \"$0\"; command -v sh"])?;
+    let cc = diagnostic("cc", &["--version"])?;
+    let shell = diagnostic(
+        "sh",
+        &[
+            "-c",
+            "printf 'shell=%s\\n' \"$0\"; command -v sh; sh --version 2>&1 | head -1",
+        ],
+    )?;
 
-    let mut run = command(environment, binary.as_os_str(), &BTreeMap::new());
-    run.stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
-    let child = run
-        .spawn()
-        .context("ASan startup probe can't start its binary")?;
-    let pid = i32::try_from(child.id()).context("ASan startup probe PID doesn't fit in i32")?;
-    let (sender, receiver) = mpsc::sync_channel(1);
-    thread::spawn(move || sender.send(child.wait_with_output()));
-    let result = match receiver.recv_timeout(ASAN_STARTUP_TIMEOUT) {
-        Ok(result) => result.context("ASan startup probe couldn't wait for its binary")?,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            kill_process_group(pid, Signal::KILL)
-                .context("ASan startup probe couldn't stop its hung binary")?;
-            let _ = receiver.recv();
-            anyhow::bail!(
-                "ASan startup probe timed out after {}s before `main`\ncompiler: {}\ncompiler version:\n{}\nruntime:\n{}\nshell:\n{}",
-                ASAN_STARTUP_TIMEOUT.as_secs(),
-                compiler.display(),
-                compiler_version.trim(),
-                runtime.trim(),
-                shell.trim()
-            );
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            anyhow::bail!("ASan startup probe waiter stopped unexpectedly")
+    let rust_source = folder.path().join("main.rs");
+    let rust_binary = folder.path().join("main-rust");
+    std::fs::write(&rust_source, "fn main() {}\n")
+        .context("ASan startup probe can't write its Rust source")?;
+    let mut rust_build = command(environment, OsStr::new("rustc"), &BTreeMap::new());
+    let rust_built = rust_build
+        .envs(target_environment)
+        .env("RUSTC_BOOTSTRAP", "1")
+        .args([
+            "--edition=2024",
+            "-Zsanitizer=address",
+            "-Copt-level=2",
+            "-Clinker=clang",
+        ])
+        .arg(&rust_source)
+        .args(["-o"])
+        .arg(&rust_binary)
+        .output()
+        .context("ASan startup probe can't run rustc")?;
+    ensure!(
+        rust_built.status.success(),
+        "ASan startup probe couldn't compile with {}:\n{}",
+        rustc.display(),
+        String::from_utf8_lossy(&rust_built.stderr).trim()
+    );
+    let rust_runtime = diagnostic(
+        "otool",
+        &[
+            "-L",
+            rust_binary.to_str().context("probe path isn't UTF-8")?,
+        ],
+    )?;
+
+    let run = |binary: &Path, name: &str, runtime: &str| -> Result<Output> {
+        let mut command = command(environment, binary.as_os_str(), &BTreeMap::new());
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let child = command
+            .spawn()
+            .with_context(|| format!("ASan {name} startup probe can't start its binary"))?;
+        let pid = i32::try_from(child.id()).context("ASan startup probe PID doesn't fit in i32")?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        thread::spawn(move || sender.send(child.wait_with_output()));
+        match receiver.recv_timeout(ASAN_STARTUP_TIMEOUT) {
+            Ok(result) => result.context("ASan startup probe couldn't wait for its binary"),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                kill_process_group(pid, Signal::KILL)
+                    .context("ASan startup probe couldn't stop its hung binary")?;
+                let _ = receiver.recv();
+                anyhow::bail!(
+                    "ASan {name} startup probe timed out after {}s before `main`\ncompiler: {}\ncompiler version:\n{}\nlinked runtime:\n{}\ncc:\n{}\nshell:\n{}",
+                    ASAN_STARTUP_TIMEOUT.as_secs(),
+                    compiler.display(),
+                    compiler_version.trim(),
+                    runtime.trim(),
+                    cc.trim(),
+                    shell.trim()
+                );
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                anyhow::bail!("ASan startup probe waiter stopped unexpectedly")
+            }
         }
     };
+
+    let c_result = run(&c_binary, "C", &c_runtime)?;
     ensure!(
-        result.status.success(),
-        "ASan startup probe exited unsuccessfully ({})\ncompiler: {}\ncompiler version:\n{}\nruntime:\n{}\nshell:\n{}\nstdout:\n{}\nstderr:\n{}",
-        result.status,
+        c_result.status.success(),
+        "ASan C startup probe exited unsuccessfully ({})\ncompiler: {}\ncompiler version:\n{}\nlinked runtime:\n{}\ncc:\n{}\nshell:\n{}\nstdout:\n{}\nstderr:\n{}",
+        c_result.status,
         compiler.display(),
         compiler_version.trim(),
-        runtime.trim(),
+        c_runtime.trim(),
+        cc.trim(),
         shell.trim(),
-        String::from_utf8_lossy(&result.stdout).trim(),
-        String::from_utf8_lossy(&result.stderr).trim()
+        String::from_utf8_lossy(&c_result.stdout).trim(),
+        String::from_utf8_lossy(&c_result.stderr).trim()
+    );
+    let rust_result = run(&rust_binary, "Rust", &rust_runtime)?;
+    ensure!(
+        rust_result.status.success(),
+        "ASan Rust startup probe exited unsuccessfully ({})\nrustc: {}\ncompiler version:\n{}\nlinked runtime:\n{}\ncc:\n{}\nshell:\n{}\nstdout:\n{}\nstderr:\n{}",
+        rust_result.status,
+        rustc.display(),
+        compiler_version.trim(),
+        rust_runtime.trim(),
+        cc.trim(),
+        shell.trim(),
+        String::from_utf8_lossy(&rust_result.stdout).trim(),
+        String::from_utf8_lossy(&rust_result.stderr).trim()
     );
     println!(
-        "ASan startup probe passed\ncompiler: {}\ncompiler version:\n{}\nruntime:\n{}\nshell:\n{}",
+        "ASan startup probe passed\ncompiler: {}\ncompiler version:\n{}\nC runtime:\n{}\nRust runtime:\n{}\ncc:\n{}\nshell:\n{}",
         compiler.display(),
         compiler_version.trim(),
-        runtime.trim(),
+        c_runtime.trim(),
+        rust_runtime.trim(),
+        cc.trim(),
         shell.trim()
     );
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn probe_asan(_environment: &Environment) -> anyhow::Result<()> {
+pub fn probe_asan(
+    _environment: &Environment,
+    _target_environment: &BTreeMap<String, String>,
+) -> anyhow::Result<()> {
     Ok(())
 }
 

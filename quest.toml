@@ -265,7 +265,6 @@ paths = [
   "snek/tests/**",
   # What is bundled in `snek`.
   "flake.lock",
-  "nix/shells/llvm.nix",
   "rattle/corpus/join/**",
   "rattle/ffi_free/**",
   "rattle/ffi_parked/**",
@@ -1123,6 +1122,7 @@ paths = [
   "worker/**",
   # What is bundled in `snek`.
   "flake.lock",
+  "nix/shells/llvm.nix",
   "rattle/corpus/join/**",
   "rattle/ffi_free/**",
   "rattle/ffi_parked/**",
