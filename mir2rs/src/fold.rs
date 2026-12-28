@@ -59,6 +59,8 @@ const SET: simd::Avx2 = unsafe { simd::Avx2::new() };
 pub struct Written {
     pub doc: String,
     pub text: String,
+    /// Where the ordinary body calls through `pick!` but a copy calls directly.
+    pub picked: Option<String>,
     pub attributes: String,
     pub alias: Option<(Item, String, String)>,
     pub paths: Vec<String>,
@@ -80,7 +82,7 @@ pub fn write(
         map: Map::default(),
     };
     for it in &definitions {
-        output.add(it, &it.attributes);
+        output.add(it, &it.attributes, &it.text);
     }
     // Fusion can replace a call with a vector operation. Only keep bodies that the Rust code still uses.
     let found: HashMap<_, _> = items.iter().map(|(id, it)| (*id, it)).collect();
@@ -92,7 +94,7 @@ pub fn write(
         if let Some((_, first, own)) = &it.alias {
             output.push(&format!("{NARROW}pub use self::{first} as {own};\n{WIDE}"));
         }
-        output.add(it, &it.attributes);
+        output.add(it, &it.attributes, it.picked.as_deref().unwrap_or(&it.text));
     }
     if !entries.is_empty() {
         let chosen = reachable(&found, &entries, false)?;
@@ -108,7 +110,7 @@ pub fn write(
                 Some(rest) => format!("{AVX2}{rest}"),
                 None => format!("{AVX2}{}", it.attributes),
             };
-            output.add(it, &attr);
+            output.add(it, &attr, &it.text);
         }
         output.push("}\n");
     }
@@ -116,7 +118,7 @@ pub fn write(
 }
 
 /// The ordinary set must include both pointer widths. AVX2 copies are only for x86-64.
-fn reachable(
+pub(crate) fn reachable(
     items: &HashMap<Item, &Written>,
     roots: &BTreeSet<Item>,
     include_narrow: bool,
@@ -150,19 +152,19 @@ impl Output {
         self.text.push_str(text);
     }
 
-    fn add(&mut self, it: &Written, attributes: &str) {
+    fn add(&mut self, it: &Written, attributes: &str, text: &str) {
         self.push(&it.doc);
         let first = self.line;
         self.push(attributes);
         if !it.paths.is_empty() {
             let mut lines = vec![None; self.line - first];
             lines.extend(&it.lines);
-            lines.resize(self.line - first + it.text.lines().count(), None);
+            lines.resize(self.line - first + text.lines().count(), None);
             for path in &it.paths {
                 self.map.add(path, first, &lines);
             }
         }
-        self.push(&it.text);
+        self.push(text);
         self.push("\n");
     }
 }

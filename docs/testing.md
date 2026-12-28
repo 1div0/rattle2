@@ -89,6 +89,8 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 
 ## Rattle's own tests
 
+`just first-programs` and `just mir2rs-corpus` run on x86-64 and ARM64 Linux. On x86-64, Rattle builds the helpers. On ARM64, [staging](../rattle/corpus/stage.sh) checks the source hashes and ELF architecture of the bundle's `mirtext` and `join` before copying them. Only the random generator needs LLVM. The sandbox prints its MIR from the pinned Rattle checkout, the host builds it with `mir2llvm` in the LLVM dev shell, and the sandbox runs it. These helpers and the harness are **tested only**. Rattle's proofs end at MIR.
+
 `just mir2rs-corpus` runs Rattle's `language`, `library` and `programs` tests through `mir2rs`, and random programs from its generator, 15 for each of 21 topics. `rustc` compiles each with debug assertions. Its status and all it writes have to be what [Rattle's interpreter](../rattle/corpus/answers.py) gives with three seeds. This is **tested**, and proves nothing: the programs are compiled without their proofs.
 
 | | Programs | The same | Refused by name | Skipped | Wrong |
@@ -111,6 +113,8 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 - **Refused for nothing**: a `dyn` whose code is written for each table that could be behind it, also calls what only some of them have. The others are now left out.
 
 ## Programs that others wrote
+
+The third-party benchmark requires x86-64 Linux because Rattle's native backend builds `/verdicts/bench.run` for x86-64.
 
 `just mir2rs-third-party` does the same with Rattle programs that neither we nor Anthropic wrote: [`rattle-http1`](https://github.com/mikekelly/rattle-http1), [`rattle-cat`](https://github.com/mikekelly/rattle-cat) and the ten repositories that it uses, each at [a pinned commit](../rattle/corpus/third_party.tsv). They are MIT. None of their code is here, only some of [what their tests send](../rattle/corpus/requests).
 

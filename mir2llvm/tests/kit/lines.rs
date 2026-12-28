@@ -298,6 +298,24 @@ fn calls(root: &Path, code: &Code, level: u32) -> Result<()> {
             is_inlined |= frames.last().is_some_and(|it| it.function != function);
         }
     }
+    // Optimized, the runtime is in what calls it, and debuggers still have to say from where.
+    if level > 0 {
+        for frames in code.frames.values() {
+            for (index, inner) in frames.iter().enumerate() {
+                let own = CALLS.iter().find(|it| it.0 == inner.function);
+                let (Some((name, written)), outer @ [_, ..]) = (own, &frames[index + 1..]) else {
+                    continue;
+                };
+                let (function, text) = sources.text(outer)?;
+                if !text.contains(written) {
+                    return Err(format!(
+                        "{function} has {name} at a line that has no `{written}`: {text}"
+                    ));
+                }
+                seen.insert(*name);
+            }
+        }
+    }
     if seen.len() != CALLS.len() {
         return Err(format!("only {seen:?} are called"));
     }

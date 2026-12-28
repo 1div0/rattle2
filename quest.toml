@@ -328,6 +328,7 @@ paths = [
   "rattle/moq_auth/**",
   "rattle/moq_jitter/mir/**",
   "rattle/moq_json/mir/**",
+  "rattle/moq_mux_core/mir/**",
   "rattle/native_ffi/native_ffi.verdict.axioms",
   "rattle/snek_ledger/src/command.rt",
   # The artifact transfer test copies programs and checks their source hashes.
