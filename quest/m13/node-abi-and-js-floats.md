@@ -44,4 +44,3 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 
 - linux - runs `opt -passes=verify` across `Target::ALL`, `just mir --upload`, and `just ci`
 - x86_64 - proves regenerated `*_node` glue crates
-
