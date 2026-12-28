@@ -12,7 +12,7 @@ import { runtime } from "./web/runtime.mjs";
 const isFloat = (t) => /(single|double)$/.test(t);
 
 /** The harness for a description whose variants have no constructors in the module, which keeps each handle to dispose of it. */
-class Linear extends Web {
+export class Linear extends Web {
 	constructor(api, description) {
 		let next = 0;
 		for (const t of description.types) for (const it of t.enum ?? (t.struct ? [t.struct] : [])) it.make = next++;

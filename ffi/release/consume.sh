@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# consume.sh [LANGUAGE]...
+#
+# Has reproduce.sh pack `moq_wire` for this host, installs each package as its user would, and has a program make the calls that
+# Rattle's interpreter recorded. That is in a folder outside of this checkout, whose programs only get the installed package and the
+# recorded answers. React Native's is only checked for the libraries that its build files name: an app of it takes
+# snek-ffi/javascript/app.sh. Swift's needs a Mac. With PACKED, it takes the packages of that folder instead.
+set -euo pipefail
+
+known=(c cpp go python kotlin node web react-native)
+if [ "$(uname)" = Darwin ]; then known+=(swift); else echo "Swift's package has no consumer here, only on a Mac"; fi
+for it in "$@"; do
+	[[ " ${known[*]} " = *" $it "* ]] || { echo "there is no \`$it\` here, only ${known[*]}" >&2 && exit 2; }
+done
+names=("$@")
+[ $# != 0 ] || names=("${known[@]}")
+
+repo=$(realpath "$(dirname "$0")/../..")
+cd "$repo"
+work=$(realpath "$(mktemp -d "${TMPDIR:-/tmp}/ffi-consume.XXXXXX")")
+trap 'rm -rf "$work"' EXIT
+case "$(uname)-$(uname -m)" in
+Darwin-arm64) target=mac-arm64 ;;
+Darwin-x86_64) target=mac-x64 ;;
+Linux-aarch64) target=linux-arm64 ;;
+Linux-x86_64) target=linux-x64 ;;
+*) echo "no consumer for this host" >&2 && exit 1 ;;
+esac
+packed=${PACKED:-$work/packed}
+if [ -z "${PACKED:-}" ]; then
+	mkdir "$packed"
+	host=() jobs=() failed=0
+	for it in "${names[@]}"; do [ "$it" = react-native ] || host+=("$it"); done
+	if [ "${#host[@]}" != 0 ]; then
+		KEEP=$work/host ffi/release/reproduce.sh moq_wire --lang "$(IFS=, && echo "${host[*]}")" --target "$target" &
+		jobs+=($!)
+	fi
+	# It has no library for a desktop.
+	if [[ " ${names[*]} " = *" react-native "* ]]; then
+		KEEP=$work/phones ffi/release/reproduce.sh moq_wire --lang react-native &
+		jobs+=($!)
+	fi
+	for it in "${jobs[@]}"; do wait "$it" || failed=1; done
+	[ "$failed" = 0 ] || exit 1
+	find "$work/host" "$work/phones" -maxdepth 1 -name 'moq_wire-*' -exec mv {} "$packed/" \; 2>/dev/null || true
+fi
+packed=$(realpath "$packed")
+# What the development shell sets for its own Python would mislead another one.
+unset PYTHONPATH _PYTHON_SYSCONFIGDATA_NAME _PYTHON_HOST_PLATFORM
+answers=$work/answers/moq_wire/mir
+mkdir -p "$answers"
+cp rattle/moq_wire/mir/c{all,ase}s.txt "$answers/"
+snek-ffi/example.sh replay "$work/writer"
+writer=$work/writer
+# shellcheck disable=SC2329
+nixpkgs() { nix shell --inputs-from "$repo" "${tools[@]/#/nixpkgs#}" --command "$@"; }
+
+# The loop at the end calls each of these.
+# shellcheck disable=SC2329
+use_c() {
+	local tools=(pkg-config) flags
+	mkdir package
+	tar -xzf "$packed"/moq_wire-*-c.tar.gz -C package
+	cp "$repo/snek-ffi/replay/test.h" .
+	(cd "$repo" && "$writer" c rattle/moq_wire) >calls.c
+	flags=$(PKG_CONFIG_PATH=$PWD/package/pkgconfig/$target nixpkgs pkg-config --cflags --libs moq_wire)
+	# shellcheck disable=SC2086 # It has several.
+	cc -std=c11 -D_GNU_SOURCE -I . calls.c $flags -lpthread -o calls
+	timeout 120 ./calls "$answers"
+	echo "C agrees"
+}
+# shellcheck disable=SC2329
+use_cpp() {
+	local tools=(cmake)
+	mkdir package
+	tar -xzf "$packed"/moq_wire-*-cpp.tar.gz -C package
+	cp "$repo/snek-ffi/replay/test.h" .
+	(cd "$repo" && "$writer" cpp rattle/moq_wire) >calls.cpp
+	cat >CMakeLists.txt <<-'END'
+		cmake_minimum_required(VERSION 3.25)
+		project(consumer CXX)
+		set(CMAKE_CXX_STANDARD 23)
+		find_package(moq_wire CONFIG REQUIRED)
+		# As a dependency's config may too.
+		find_package(moq_wire CONFIG REQUIRED)
+		find_package(Threads REQUIRED)
+		add_executable(calls calls.cpp)
+		target_link_libraries(calls moq_wire Threads::Threads)
+	END
+	nixpkgs cmake -S . -B build -Dmoq_wire_DIR="$PWD/package/cmake"
+	nixpkgs cmake --build build
+	timeout 120 build/calls "$answers"
+
+	# Which library each system gets, of a package that has all of them, or none and an error. No toolchain of theirs is here, so
+	# this sets what each would.
+	local it
+	mkdir systems
+	cp -r package/cmake systems/
+	for it in {linux,mac,ios,ios-simulator,android}-arm64 {linux,mac,android}-x64; do
+		install -D /dev/null "systems/lib/$it/libmoq_wire_c.a"
+	done
+	for it in windows-arm64 windows-x64; do install -D /dev/null "systems/lib/$it/moq_wire_c.lib"; done
+	cat >systems/CMakeLists.txt <<-'END'
+		cmake_minimum_required(VERSION 3.25)
+		project(systems NONE)
+		# In a scope of its own, as a target is.
+		function(check wanted)
+		  foreach(it APPLE WIN32 ANDROID CMAKE_OSX_ARCHITECTURES CMAKE_OSX_SYSROOT CMAKE_SYSTEM_NAME CMAKE_SYSTEM_PROCESSOR)
+		    set(${it} "")
+		  endforeach()
+		  set(CMAKE_HOST_SYSTEM_PROCESSOR arm64)
+		  foreach(it ${ARGN})
+		    string(REGEX MATCH "^([^=]+)=(.*)$" _ "${it}")
+		    string(REPLACE "," ";" value "${CMAKE_MATCH_2}")
+		    set(${CMAKE_MATCH_1} "${value}")
+		  endforeach()
+		  set(moq_wire_DIR "${CMAKE_SOURCE_DIR}/cmake")
+		  find_package(moq_wire CONFIG QUIET)
+		  set(got none)
+		  if(moq_wire_FOUND)
+		    get_target_property(got moq_wire IMPORTED_LOCATION)
+		    cmake_path(GET got PARENT_PATH got)
+		    cmake_path(GET got FILENAME got)
+		  endif()
+		  if(NOT got STREQUAL wanted)
+		    message(FATAL_ERROR "${ARGN} got ${got}, not ${wanted}")
+		  endif()
+		endfunction()
+		file(STRINGS systems.txt systems)
+		set(at 0)
+		foreach(line ${systems})
+		  separate_arguments(line)
+		  # Each has a folder of its own, as an imported target is there for the rest of one.
+		  math(EXPR at "${at} + 1")
+		  file(WRITE "${CMAKE_BINARY_DIR}/of/${at}/CMakeLists.txt" "check(${line})")
+		  add_subdirectory("${CMAKE_BINARY_DIR}/of/${at}" "${CMAKE_BINARY_DIR}/in/${at}")
+		endforeach()
+	END
+	cat >systems/systems.txt <<-'END'
+		ios-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=/X/iPhoneOS27.2.sdk
+		ios-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=iphoneos CMAKE_OSX_ARCHITECTURES=arm64
+		ios-simulator-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=/X/iPhoneSimulator27.2.sdk
+		ios-simulator-arm64 APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=iphonesimulator CMAKE_OSX_ARCHITECTURES=arm64
+		none APPLE=1 CMAKE_SYSTEM_NAME=iOS CMAKE_OSX_SYSROOT=iphonesimulator CMAKE_OSX_ARCHITECTURES=x86_64
+		none APPLE=1 CMAKE_SYSTEM_NAME=tvOS CMAKE_SYSTEM_PROCESSOR=arm64
+		mac-arm64 APPLE=1 CMAKE_SYSTEM_NAME=Darwin CMAKE_SYSTEM_PROCESSOR=arm64
+		mac-x64 APPLE=1 CMAKE_SYSTEM_NAME=Darwin CMAKE_SYSTEM_PROCESSOR=arm64 CMAKE_OSX_ARCHITECTURES=x86_64
+		none APPLE=1 CMAKE_SYSTEM_NAME=Darwin CMAKE_SYSTEM_PROCESSOR=arm64 CMAKE_OSX_ARCHITECTURES=arm64,x86_64
+		linux-arm64 CMAKE_SYSTEM_NAME=Linux CMAKE_SYSTEM_PROCESSOR=aarch64
+		linux-x64 CMAKE_SYSTEM_NAME=Linux CMAKE_SYSTEM_PROCESSOR=x86_64
+		none CMAKE_SYSTEM_NAME=Linux CMAKE_SYSTEM_PROCESSOR=riscv64
+		android-arm64 ANDROID=1 CMAKE_SYSTEM_NAME=Android CMAKE_SYSTEM_PROCESSOR=aarch64
+		android-x64 ANDROID=1 CMAKE_SYSTEM_NAME=Android CMAKE_SYSTEM_PROCESSOR=x86_64
+		windows-arm64 WIN32=1 CMAKE_SYSTEM_NAME=Windows CMAKE_SYSTEM_PROCESSOR=ARM64
+		windows-x64 WIN32=1 CMAKE_SYSTEM_NAME=Windows CMAKE_SYSTEM_PROCESSOR=AMD64
+	END
+	nixpkgs cmake -S systems -B systems/build
+	echo "C++ agrees, and CMake picks the library of each system"
+}
+# shellcheck disable=SC2329
+use_go() {
+	mkdir package client
+	tar -xzf "$packed"/moq_wire-*-go.tar.gz -C package
+	(cd "$repo" && "$writer" go rattle/moq_wire "$work/go/client")
+	# It also writes the package, which this has to get from the module.
+	rm -r client/go
+	cp "$repo/snek-ffi/go/replay_test.go" client/
+	sed -i.old 's|"replay/go/moqwire"|"moq_wire/go/moqwire"|' client/moq_wire_replay_test.go
+	rm client/*.old
+	cat >client/go.mod <<-'END'
+		module replay
+
+		go 1.27
+
+		require moq_wire v0.0.0
+
+		replace moq_wire => ../package
+	END
+	cd client
+	env -u CGO_LDFLAGS RATTLE="$work/answers" GOTOOLCHAIN=local GOPROXY=off GOCACHE="$work/go/cache" \
+		nix develop "$repo#go" --command go test -timeout 120s -count=1 -v .
+}
+# shellcheck disable=SC2329
+use_python() {
+	# The archive without a language in its name.
+	source_of() { find "$packed" -name "$1-*.tar.gz" | grep -E "/$1-[0-9.]+\.tar\.gz$"; }
+	local pythons pip setuptools build version abi wheel
+	pythons=$(nix build --no-link --print-out-paths "$repo#pythons")
+	{ read -r pip && read -r setuptools && read -r build; } < <(
+		for it in python3Packages.pip python3Packages.setuptools python3; do
+			nix build --inputs-from "$repo" --no-link --print-out-paths "nixpkgs#$it^out"
+		done
+	)
+	cp "$repo/snek-ffi/python/replay.py" .
+	(cd "$repo" && "$writer" python rattle/moq_wire) >calls.py
+	installed() {
+		"$pythons/$1/bin/python3" -m venv --without-pip "$2"
+		PYTHONPATH=$(echo "$pip"/lib/python*/site-packages) "$2/bin/python" -m pip --disable-pip-version-check install --no-index "$3"
+		"$2/bin/python" calls.py "$answers"
+	}
+	for version in oldest newest free-threaded; do
+		abi=abi3
+		[ "$version" != free-threaded ] || abi=abi3t
+		wheel=$(ls "$packed"/moq_wire-*-"$abi"-*.whl)
+		installed "$version" "$version" "$wheel"
+	done
+	# A wheel of the sdist has a library of this platform, so its name must say so.
+	PYTHONPATH=$(echo "$pip"/lib/python*/site-packages):$(echo "$setuptools"/lib/python*/site-packages) "$build/bin/python3" -m pip \
+		--disable-pip-version-check wheel --no-index --no-build-isolation --no-deps -w built "$(source_of moq_wire)"
+	ls built
+	if compgen -G 'built/*-any.whl'; then return 1; fi
+	"$build/bin/python3" -m venv --without-pip built/venv
+	PYTHONPATH=$(echo "$pip"/lib/python*/site-packages) built/venv/bin/python -m pip --disable-pip-version-check install --no-index built/*.whl
+	built/venv/bin/python calls.py "$answers"
+}
+# shellcheck disable=SC2329
+use_kotlin() {
+	(cd "$repo" && "$writer" kotlin rattle/moq_wire) >Calls.kt
+	cp "$packed"/moq_wire-*-maven.jar moq_wire.jar
+	# With no java.library.path: the JAR has the library.
+	# shellcheck disable=SC2016 # That shell sets them.
+	nix develop "$repo#kotlin" --command bash -euc '
+		kotlinc -J-Xmx3g -nowarn -cp moq_wire.jar Calls.kt -d calls.jar
+		java -Xcheck:jni -cp "calls.jar:moq_wire.jar:$KOTLIN_STDLIB" CallsKt
+	'
+}
+# shellcheck disable=SC2329
+use_node() {
+	local it
+	echo '{ "type": "module", "private": true }' >package.json
+	npm install --offline --ignore-scripts --no-audit --no-fund --cache "$work/node/cache" "$packed"/moq_wire-[0-9]*.tgz
+	mkdir -p snek-ffi/javascript mir2llvm/tests
+	cp "$repo/snek-ffi/javascript/replay.mjs" snek-ffi/javascript/
+	cp "$repo"/mir2llvm/tests/{shared,replay}.mjs mir2llvm/tests/
+	python3 -c 'import json, sys, tomllib
+rs = tomllib.load(open(sys.argv[1], "rb"))["rs"]
+print(json.dumps([it.rsplit("::", 1)[1] for it in rs["interpreted"]]))' "$repo/rattle/moq_wire/snek.toml" >cases.json
+	cat >calls.mjs <<-'END'
+		import { readFile } from "node:fs/promises";
+		import { load } from "moq_wire";
+		import { recorded } from "./snek-ffi/javascript/replay.mjs";
+
+		const text = (path) => readFile(path, "utf8");
+		const table = JSON.parse(await text("node_modules/moq_wire/index.json"));
+		const read = (file) => text(`${process.argv[2]}/${file}`).catch(() => undefined);
+		const got = await recorded({ api: await load(), table, cases: JSON.parse(await text("cases.json")), read });
+		if (!got.calls || !got.cases || got.wrong || got.uncalled.length) throw new Error(JSON.stringify(got));
+		console.log(`${got.calls} calls and ${got.cases} cases agree`);
+	END
+	for it in node bun; do timeout 120 "$it" calls.mjs "$answers"; done
+}
+# shellcheck disable=SC2329
+use_web() {
+	echo '{ "type": "module", "private": true }' >package.json
+	npm install --offline --ignore-scripts --no-audit --no-fund --cache "$work/web/cache" "$packed"/moq_wire-web-*.tgz
+	cp -r "$repo"/mir2llvm/tests harness
+	cat >calls.mjs <<-'END'
+		import { readFile } from "node:fs/promises";
+		import { load } from "moq_wire-web";
+		import { replay } from "./harness/replay.mjs";
+		import { Linear } from "./harness/web.mjs";
+
+		const text = (path) => readFile(path, "utf8");
+		const table = JSON.parse(await text("node_modules/moq_wire-web/index.json"));
+		// The package has none of the crate's test functions, of which the interpreter recorded calls too.
+		const exported = new Set(table.functions.map((it) => it.call));
+		const has = (line) => line === "" || !line.includes('"call"') || exported.has(JSON.parse(line).call);
+		const read = async (file) => (await text(`${process.argv[2]}/${file}`)).split("\n").filter(has).join("\n");
+		const values = new Linear(await load(), table);
+		const got = await replay(values, table.functions, read, []);
+		values.dispose();
+		if (!got.calls || got.wrong || got.uncalled.length) throw new Error(JSON.stringify(got));
+		console.log(`${got.calls} calls agree`);
+	END
+	timeout 120 node calls.mjs "$answers"
+}
+# shellcheck disable=SC2329
+use_react_native() {
+	local it
+	tar -xzf "$packed"/moq_wire-react-native-*.tgz
+	cd package
+	grep -Fq '"name":"moq_wire-react-native"' package.json
+	for it in arm64-v8a:android-arm64 x86_64:android-x64; do
+		grep -F "\"${it%:*}\"" -A 1 android/CMakeLists.txt | grep -Fq "set(target ${it#*:})"
+		test -s "libs/${it#*:}/libmoq_wire.a"
+	done
+	# shellcheck disable=SC2016 # Of CMake.
+	grep -Fq '/../libs/${target}/libmoq_wire.a' android/CMakeLists.txt
+	grep -Fq '"libs/moq_wire.xcframework"' ./*.podspec
+	python3 - <<-'END'
+		import pathlib, plistlib
+		root = pathlib.Path("libs/moq_wire.xcframework")
+		slices = plistlib.loads((root / "Info.plist").read_bytes())["AvailableLibraries"]
+		assert len(slices) == 2
+		for it in slices:
+		    assert (root / it["LibraryIdentifier"] / it["LibraryPath"]).stat().st_size > 0
+	END
+	echo "every library that the build files name is there"
+}
+# shellcheck disable=SC2329
+use_swift() {
+	[ "$(uname)" = Darwin ] || { echo "Swift needs a Mac" >&2 && return 1; }
+	mkdir -p client/Sources/calls
+	/usr/bin/unzip -q "$packed"/moq_wire-*.xcframework.zip -d moq_wire
+	(cd "$repo" && "$writer" --swift rattle/moq_wire) | sed 's/\bBindings\b/moq_wire/g' >client/Sources/calls/calls.swift
+	cat >client/Package.swift <<-'END'
+		// swift-tools-version: 6.2
+		import PackageDescription
+
+		let package = Package(
+		    name: "client",
+		    platforms: [.macOS(.v26)],
+		    dependencies: [.package(path: "../moq_wire")],
+		    targets: [.executableTarget(name: "calls", dependencies: ["moq_wire"], swiftSettings: [.unsafeFlags(["-parse-as-library"])])]
+		)
+	END
+	cd client
+	# Xcode's own tools: Nix's variables name an SDK without Swift.
+	env -i HOME="$work" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$work" ${XCODE:+DEVELOPER_DIR="$XCODE"} \
+		/usr/bin/swift run --disable-sandbox calls
+}
+
+jobs=() failed=0
+for it in "${names[@]}"; do
+	it=${it//-/_}
+	mkdir "$work/$it"
+	(cd "$work/$it" && "use_$it") >"$work/$it.log" 2>&1 &
+	jobs+=($!)
+done
+for i in "${!jobs[@]}"; do
+	it=${names[$i]//-/_}
+	wait "${jobs[$i]}" || {
+		failed=1
+		echo "$it failed:" >&2
+		tail -40 "$work/$it.log" >&2
+		continue
+	}
+	echo "$it: $(tail -1 "$work/$it.log")"
+done
+exit "$failed"

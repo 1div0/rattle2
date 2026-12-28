@@ -2,9 +2,9 @@
 
 ## Goal
 
-Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/quest/m13/ffi-release.md)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the eight native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
+Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the eight native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
 
-Non-goals: writing custom registry HTTP uploaders instead of invoking platform tools, building the packages themselves (owned by [`m13/ffi-release`](/quest/m13/ffi-release.md)), or publishing Rust crates (owned by the Rust release command).
+Non-goals: writing custom registry HTTP uploaders instead of invoking platform tools, building the packages themselves (owned by [`m13/ffi-release`](/docs/snek-ffi.md#packing-a-release)), or publishing Rust crates (owned by the Rust release command).
 
 ## Plan
 
@@ -17,7 +17,7 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
   2. Run [`snek-semver`](/snek-semver/src/lib.rs) against the baseline `<name>-ffi-v*` commit's `mir/rpkg.sha256` -> `.rpkg.zst`, filtered to items reachable from the library's FFI exports (reporting unexported internal `pub` changes as non-gating notes; handling `Baseline::OlderSchema` with a warning while still running `api.json` checks).
   3. Compare the current FFI surface against the baseline commit's `api.json` using [`snek-ffi/src/lock.rs`](/snek-ffi/src/lock.rs) whenever an `api.json` exists or C-family targets (`c`, `cpp`, `go`, `swift`) are requested (extending `Lock` to report compatible additions alongside breaks so `fix`, `additive`, and `breaking` phases are all enforced consistently under Cargo `0.x`/`1.x` version rules).
   4. Refuse to publish if either side exceeds the active `[release].policy` / `--max` ceiling (or if a breaking change does not advance a semver-incompatible version component), naming every offending item.
-- **Artifact attestation check:** before invoking any uploader, verify the packed artifacts from `snek ffi pack` exist for every requested `--lang` and match the exact target version, source git commit, and committed `mir/rpkg.sha256` digests embedded by [`snek ffi pack`](/quest/m13/ffi-release.md), refusing stale or mixed-commit archives loudly.
+- **Artifact attestation check:** before invoking any uploader, verify the packed artifacts from `snek ffi pack` exist for every requested `--lang` and match the exact target version, source git commit, and committed `mir/rpkg.sha256` digests embedded by [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release), refusing stale or mixed-commit archives loudly.
 - **Platform-CLI dispatch (no custom registry clients):**
   - **Node, React Native, Web (`snek js`):** `npm publish` (`--provenance` under OIDC; `npm publish --dry-run` for `--dry-run`), checking the registry first to skip already-published versions idempotently.
   - **Python:** `uv publish` (or `twine upload`, supporting PyPI OIDC Trusted Publishing; `twine check` + dry validation for `--dry-run`).
@@ -33,9 +33,17 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
   - Phase-gate refusal on an exported Rattle `Interface` break and an `api.json` C-ABI/shape break in `fix` and `additive` phases, while unexported internal `pub` changes only emit notes.
   - Refusal of stale or mismatched-commit/MIR packed artifacts.
   - `--dry-run` validation, idempotent skip of already-published versions, and exact CLI / destination-repo commits and tags per language target (`c`, `cpp`, `go`, `swift`, `python`, `kotlin`, `node`, `react-native`, `web`).
+- **Before the first upload of each:** an Android app loads the AAR, and an app on a phone or in a simulator runs the packed React Native package. [No test does either yet](/docs/snek-ffi.md#packing-a-release).
 - **Docs:** document `snek ffi publish` and `[release.ffi]` in [`docs/snek-ffi.md`](/docs/snek-ffi.md), stating clearly that Rattle's proof covers the MIR and that packaging, semver diffing, and publishing are **tested**.
 
-## Required
+## Waiting
 
-- [Pack the bindings for every registry, reproducibly](/quest/m13/ffi-release.md) - produces the packed FFI artifacts and embedded source-commit/version/MIR metadata that `snek ffi publish` verifies and uploads
+- Maintainer: which Maven group do the JAR and the AAR of a library have? `snek ffi pack` writes `snek.ffi:NAME`, and nothing is published yet, so it changes in one line until the first upload. Maven Central asks for proof that we own the namespace, and `snek.ffi` is no domain of ours.
+  - `io.github.kixel-ai` (Recommended) - Central verifies it by the GitHub organization, with no domain to keep
+  - A group under a domain that we own - reads better, but needs a DNS record for as long as we publish
+  - Keep `snek.ffi` - only for a registry of our own, as Central refuses it
+
+## Related
+
+- [Pack the bindings for every registry, reproducibly](/docs/snek-ffi.md#packing-a-release) - produces the packed FFI artifacts and embedded source-commit/version/MIR metadata that `snek ffi publish` verifies and uploads
 
