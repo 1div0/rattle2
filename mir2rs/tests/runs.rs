@@ -136,6 +136,18 @@ fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
             _4 = load *(_0: u8)
             return _4
         }
+        fn first(_0: t1) -> u64 {
+            term t0 = u8 term t1 = [t0; 16] term t2 = A::Data
+            let _1: usize let _2: bool let _3: t2 let _4: u64
+            _1 = size_of t2 _2 = eq usize _1, 16:usize
+            cond _2 {
+                _3 = intrinsic transmute<t1, t2>(_0)
+                _4 = extract _3.0.1
+                return _4
+            }
+            return 0:u64
+        }
+        type A::Data { variant(u8, u64) }
         type A::Eight { variant() variant(non_null, u64) }
         type A::Sixteen { variant() variant(non_null, u128) }
         type A::ThirtyTwo { variant() variant(non_null) align 32 }";
@@ -144,8 +156,44 @@ fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
             assert_eq!(mir::word(word), word as u64);
         }
         let mut byte = 37;
-        assert_eq!(mir::pointers(&raw mut byte), 37);"#;
-    build(mir, &["word", "pointers"], main)
+        assert_eq!(mir::pointers(&raw mut byte), 37);
+        let input = [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let word = u64::from_ne_bytes(input[8..].try_into().unwrap());
+        assert_eq!(mir::first(input), if align_of::<u64>() == 4 { 0 } else { word });"#;
+    build(mir, &["word", "pointers", "first"], main)
+}
+
+/// Rattle's offset into this static is right for armv7 and wasm32 too, but i686 puts
+/// the second field four bytes earlier. A byte array has the same layout everywhere.
+fn offset_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    let mir = r#"
+        type A::Data { variant(u8, u64) }
+        static A::S: t0 { term t0 = A::Data initial construct t0.0(1:u8, 42:u64) }
+        static A::At: raw_pointer { initial static A::S 8 }
+        static A::Bytes: t1 { term t0 = u8 term t1 = [t0; 3] initial bytes t1.0 "123456" }
+        static A::Byte: raw_pointer { initial static A::Bytes 1 }
+        fn value() -> u64 {
+            let _0: non_null let _1: raw_pointer let _2: u64
+            _0 = static_pointer A::At _1 = load *(_0: raw_pointer)
+            _2 = load *(_1: u64) return _2
+        }
+        fn byte() -> u8 {
+            let _0: non_null let _1: raw_pointer let _2: u8
+            _0 = static_pointer A::Byte _1 = load *(_0: raw_pointer)
+            _2 = load *(_1: u8) return _2
+        }"#;
+    build(
+        mir,
+        &["value", "byte"],
+        "assert_eq!(mir::value(), 42); assert_eq!(mir::byte(), 0x34);",
+    )
+}
+
+#[test]
+fn nonzero_static_offsets_on_eight_aligned_targets() {
+    let (folder, program) = offset_fixture();
+    succeeds(&mut Command::new(program), folder.path());
+    check_32_bit_targets(folder.path());
 }
 
 #[test]
@@ -192,7 +240,12 @@ path = "main.rs"
 "#,
     )
     .unwrap();
-    for target in ["x86_64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"] {
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabihf",
+        "i686-unknown-linux-gnu",
+        "s390x-unknown-linux-gnu",
+    ] {
         succeeds(
             Command::new("cargo")
                 .args(["miri", "run", "--offline", "--target", target])
@@ -200,6 +253,27 @@ path = "main.rs"
             path,
         );
     }
+    let (offsets, _) = offset_fixture();
+    std::fs::copy(path.join("Cargo.toml"), offsets.path().join("Cargo.toml")).unwrap();
+    let mut run = Command::new("cargo");
+    run.current_dir(offsets.path())
+        .args(["miri", "run", "--offline", "--target"]);
+    let output = run.arg("i686-unknown-linux-gnu").output().unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && errors.contains("four-byte u64 alignment"),
+        "{errors}"
+    );
+    succeeds(
+        Command::new("cargo").args([
+            "miri",
+            "run",
+            "--offline",
+            "--target",
+            "s390x-unknown-linux-gnu",
+        ]),
+        offsets.path(),
+    );
 }
 
 /// The locals that `mir2rs` starts as zeros, in a function that begins with these statements. rustc refuses to build a

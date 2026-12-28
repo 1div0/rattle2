@@ -257,6 +257,16 @@ fn types_that_backends_ask_for() {
             .layouts
             .get(types.known.usize, rattle_ir::layout::Width::Bits32);
         assert_eq!(narrow.expect("a layout").size, 4);
+        for id in [
+            types.known.u64,
+            types.known.i64,
+            types.known.f64,
+            types.known.maybe_nan_f64,
+        ] {
+            let alignments =
+                rattle_ir::layout::Abi::ALL.map(|abi| unit.layouts.get(id, abi).unwrap().align);
+            assert_eq!(alignments, [4, 8, 8]);
+        }
         let error = find(Type::Array(types.known.bool, 3)).expect_err("nothing has it");
         assert_eq!(error, "the program has no type [bool; 3]");
     });

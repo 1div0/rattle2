@@ -856,8 +856,7 @@ impl Emitter<'_, '_> {
         (variant, field): (usize, usize),
     ) -> Result<String> {
         let ty = self.ty(own)?;
-        let [narrow, wide] = self.layouts(id)?;
-        let offset = number(narrow.offsets[variant][field], wide.offsets[variant][field]);
+        let offset = number(self.layouts(id)?.map(|it| it.offsets[variant][field]));
         self.outgoing(
             surface,
             own,

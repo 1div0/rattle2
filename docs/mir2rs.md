@@ -191,11 +191,11 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 
 - **Types**: integers, floats, `bool`, pointers, structs, arrays, vectors, enums with their niches, closures and `dyn`.
 - **Values**: arithmetic, comparisons, casts, `load`, `store`, addresses, atomics, and [`Mutex`](../rattle/boundary/src/main.rt) with or without a level.
-- **Vectors**: [`simd.rs`](../mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](../mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
+- **Vectors**: [`simd.rs`](../mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](../mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on little-endian ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Those that differ only in names [are written once](#size).
-- **Platforms**: little-endian ones with 64 bits, wasm32 and armv7. NEON runs natively on ARM64 Linux and macOS. armv7 runs natively on the AArch32-capable `pi` runner, while other hosts compile-check `armv7-gnu` and the 32-bit refusal. The compiler works out each layout, and refuses a crate that Rattle proved with `#![targets("x86_64-linux")]` on 32-bit ones. Rust aligns a `u128` to 8 bytes on armv7 and Rattle to 16, so there we align it ourselves, and a function that takes a `&[u128]` doesn't compile.
+- **Platforms** include 32-bit and 64-bit Rust targets of either byte order, subject to the [layout checks](#target-layouts). ARM64 uses NEON only on little-endian targets.
 - **Rust**: 1.91 or newer, and a crate that has the Rust declares none of our `cfg`s. A [test](../mir2rs/tests/lints.rs) runs Clippy on such crates and denies all warnings.
-- **Futexes**: Rattle's locks sleep by Linux's own on x86-64, ARM64 and 32-bit ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
+- **Futexes**: Rattle's locks sleep by Linux's own on x86-64 and little-endian ARM64 and ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
 - **Hints**: `#[inline]`, `#[cold]` and `select_unpredictable`, as the Rattle source has them. A crate that Cargo builds [for size](#size) has `#[inline]` for `#[inline(always)]`.
 
 It refuses anything else and names it, such as spawning a thread, files, the network and other system calls, coroutines, foreign functions, and code that needs a copy for each of endlessly many types.
@@ -210,6 +210,17 @@ Some of its rules guard against Rust's own undefined behavior:
 - MIR may point anywhere as long as it doesn't read there, so an address is a `wrapping_add`. An `add` counted no fewer instructions.
 - Rattle proved that each float fits the integer it is cast to, so on 64-bit machines it is `to_int_unchecked`. Debug and 32-bit builds check it first and abort.
 - Only a variable that might be read before it is written starts as zeros. `rustc` refuses the others if we are wrong.
+
+### Target layouts
+
+The generated crate selects a layout at compile time. Rust must give `u64` and `f64` the same alignment and size. The supported pairs of pointer size and eight-byte scalar alignment, in bytes, are (8, 8), (4, 8) and (4, 4). The last covers i686 Linux and Android. This keeps slices, vectors and plain `#[repr(C)]` structs containing these scalars zero-copy. MIR still aligns 128-bit integers to 16 bytes. A slice of them requires matching Rust alignment.
+
+- On 32-bit x86, the crate requires SSE2 because x87 can round a floating-point result twice.
+- A 64-bit atomic operation requires Rust's corresponding atomic type with the same alignment as `u64`. This rules out those operations on i686 Linux and Android. Crates that never use them have no such requirement.
+- A crate pinned to `#![targets("x86_64-linux")]` requires 64-bit little-endian. A nonzero offset into a static requires its original layout.
+- Enum tags, niches and transmutes use native byte order. Rattle's byte conversion routines handle the requested byte order, including when the [scalar SIMD path](../mir2rs-rt/src/simd.rs) runs on big-endian targets.
+
+Rattle's proof covers the 64-bit MIR. The translation, the 32-bit layouts and big-endian execution are [tested](testing.md#which-tests-run-on-32-bits). Until [32-bit core and alloc proofs](https://github.com/kixel-ai/rattle/issues/11) are available, 32-bit `.strict` arithmetic checks for overflow and aborts on failure. These target rules apply to `mir2rs` only.
 
 ### Size
 

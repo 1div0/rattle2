@@ -4,7 +4,7 @@ use super::attempt::{Tester, tail};
 use super::process::{Environment, Processes, command};
 use crate::unix::Signal;
 use anyhow::{Context, Result, ensure};
-use snek::testing::targets::{INTERPRETED, Target};
+use snek::testing::targets::{Target, Tool};
 use snek::testing::verdict::{Ended, of_report};
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -35,7 +35,11 @@ pub fn cargo(environment: &Environment, root: &Path, target: &Target) -> Result<
 }
 
 /// Miri's version, which has the commit of its rustc and `core` too, and what says how it runs the tests.
-pub fn version(processes: &Processes, root: &Path, target: &Target) -> Result<Vec<Vec<u8>>> {
+pub fn version(processes: &Processes, root: &Path, targets: &[Target]) -> Result<Vec<Vec<u8>>> {
+    let mut miri = targets.iter().filter(|it| it.tool == Tool::Miri);
+    let Some(target) = miri.next() else {
+        return Ok(Vec::new());
+    };
     let say = |words: &[&str]| {
         let mut command = cargo(&processes.environment, root, target)?;
         // Not our own, as Cargo would take the `core` that Miri builds there for a crate of ours.
@@ -43,8 +47,13 @@ pub fn version(processes: &Processes, root: &Path, target: &Target) -> Result<Ve
         command.args(words).current_dir(root);
         processes.output_of(command).map(String::into_bytes)
     };
-    // Once, or each target would build that `core`.
-    say(&["setup", "--target", INTERPRETED])?;
+    // Prepare each sysroot once before starting the parallel test jobs.
+    let triples = std::iter::once(target)
+        .chain(miri)
+        .filter_map(|it| it.triple.as_deref());
+    for triple in triples.collect::<BTreeSet<_>>() {
+        say(&["setup", "--target", triple])?;
+    }
     let config = fs::read(root.join(CONFIG)).context("nextest has no configuration")?;
     Ok([
         say(&["--version"])?,

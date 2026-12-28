@@ -8,7 +8,7 @@ use crate::arms::Instance;
 use crate::body;
 use crate::fold::{self, Item as Written};
 use crate::interface::Interface;
-use crate::layout::{Layout, Width};
+use crate::layout::{Abi, Layout, Width};
 use crate::map::Map;
 use crate::modules::{Module, Modules};
 use crate::ops::{self, Scalar};
@@ -457,7 +457,7 @@ impl Emitter<'_, '_> {
             [first, error] if first == pointer => error,
             _ => return Err("the allocator's result has other types".into()),
         };
-        if self.types.layout(error, Width::Bits64)?.size != 0 {
+        if self.layouts(error)?.iter().any(|it| it.size != 0) {
             return Err("the allocator's error has a size".into());
         }
         let result = self.ty(result)?;
@@ -762,14 +762,17 @@ impl Emitter<'_, '_> {
             Constant::Static(path, 0) => format!("{}.get()", self.static_name(path)?),
             // The offset is one that Rattle computed for its own target.
             Constant::Static(path, offset) => {
+                let name = self.static_name(path)?;
                 let item = &self.types.program.statics[path];
                 let environment = self.static_environment(&item.terms);
                 let ty = self.types.resolve(item.ty, &environment)?;
-                let layouts = [Width::Bits32, Width::Bits64].map(|it| self.types.layout(ty, it));
-                let name = self.static_name(path)?;
-                let offset = match layouts {
-                    [Ok(narrow), Ok(wide)] if narrow == wide => offset.to_string(),
-                    _ => format!("rt::only_wide({offset})"),
+                let [narrow4, narrow8, wide] = self.layouts(ty)?;
+                let offset = if narrow8 != wide {
+                    format!("rt::only_wide({offset})")
+                } else if narrow4 != wide {
+                    format!("rt::only_align8({offset})")
+                } else {
+                    offset.to_string()
                 };
                 format!("{name}.get().wrapping_add({offset})")
             }
@@ -862,11 +865,9 @@ impl Emitter<'_, '_> {
         Ok(definition.variants.len() == 1 && definition.repr.tag.is_none())
     }
 
-    pub fn layouts(&mut self, ty: Id) -> Result<[Rc<Layout>; 2]> {
-        Ok([
-            self.types.layout(ty, Width::Bits32)?,
-            self.types.layout(ty, Width::Bits64)?,
-        ])
+    pub fn layouts(&mut self, ty: Id) -> Result<[Rc<Layout>; 3]> {
+        let [narrow4, narrow8, wide] = Abi::ALL.map(|it| self.types.layout(ty, it));
+        Ok([narrow4?, narrow8?, wide?])
     }
 
     /// Whether any of the type's bytes are a pointer's.
@@ -964,13 +965,13 @@ impl Emitter<'_, '_> {
 
     fn definition(&mut self, name: &str, id: Id) -> Result<String> {
         let layouts = self.layouts(id)?;
-        let size = number(layouts[0].size, layouts[1].size);
-        let align = number(layouts[0].align, layouts[1].align);
+        let size = number(layouts.each_ref().map(|it| it.size));
+        let align = number(layouts.each_ref().map(|it| it.align));
         let check = format!("rt::check_layout::<{name}>({size}, {align});");
         let (path, arguments) = match self.types.get(id).clone() {
             Type::Named(path, arguments) => (path, arguments),
             Type::Simd(lane, count) => {
-                if layouts[0].align != layouts[1].align {
+                if layouts.iter().any(|it| it.align != layouts[0].align) {
                     return Err("a vector's alignment depends on the target".into());
                 }
                 return Ok(format!(
@@ -1005,7 +1006,7 @@ impl Emitter<'_, '_> {
                     let _ = writeln!(text, "    pub a{index}: [rt::Aligned16<()>; 0],");
                 }
                 let _ = writeln!(text, "    pub f{index}: {},", fields[index]);
-                let offset = number(layouts[0].offsets[0][index], layouts[1].offsets[0][index]);
+                let offset = number(layouts.each_ref().map(|it| it.offsets[0][index]));
                 let _ = write!(
                     checks,
                     " assert!(core::mem::offset_of!({name}, f{index}) == {offset});"
@@ -1024,57 +1025,63 @@ impl Emitter<'_, '_> {
                 .enumerate()
                 .map(|(index, ty)| format!("f{index}: {ty}"))
                 .collect();
-            let [narrow, wide] = [&layouts[0], &layouts[1]].map(|it| writes(it, variant));
+            let body = by_layout(layouts.each_ref().map(|it| writes(it, variant)));
             let _ = writeln!(
                 text,
                 "    #[inline(always)]\n    pub const unsafe fn v{variant}({}) -> Self {{\n        \
                  let mut it = rt::uninit::<Self>();\n        let start = (&raw mut it).cast::<u8>();\n        {}\n        it\n    }}\n",
                 parameters.join(", "),
-                by_width(&narrow, &wide)
+                body
             );
         }
-        let [narrow, wide] = [(&layouts[0], Width::Bits32), (&layouts[1], Width::Bits64)]
-            .map(|(it, width)| reads(it, width));
+        let read = by_layout(Abi::ALL.map(|abi| reads(&layouts[abi as usize], abi.width())));
         let _ = writeln!(
             text,
             "}}\n\nimpl rt::Enum for {name} {{\n    #[inline(always)]\n    unsafe fn variant(start: *const u8, is_aligned: bool) -> u32 {{\n        {}\n    }}\n}}",
-            by_width(&narrow, &wide)
+            read
         );
         Ok(text)
     }
 }
 
-/// A number that may depend on the size of a pointer.
-pub fn number(narrow: u64, wide: u64) -> String {
-    if narrow == wide {
+/// Layout constants in the order of [`Abi::ALL`]. Most are the same everywhere.
+pub fn number([narrow4, narrow8, wide]: [u64; 3]) -> String {
+    if narrow4 != narrow8 {
+        format!("const {{ rt::pick_layout({narrow4}, {narrow8}, {wide}) }}")
+    } else if narrow8 == wide {
         wide.to_string()
     } else {
-        format!("rt::pick({narrow}, {wide})")
+        format!("const {{ rt::pick({narrow8}, {wide}) }}")
     }
 }
 
-fn by_width(narrow: &str, wide: &str) -> String {
-    if narrow == wide {
-        wide.to_string()
-    } else {
-        format!("if size_of::<usize>() == 4 {{ {narrow} }} else {{ {wide} }}")
+fn by_layout([narrow4, narrow8, wide]: [String; 3]) -> String {
+    if narrow4 == narrow8 && narrow8 == wide {
+        return wide;
     }
+    let narrow = if narrow4 == narrow8 {
+        narrow8
+    } else if narrow8 == wide {
+        return format!("if const {{ align_of::<u64>() == 4 }} {{ {narrow4} }} else {{ {wide} }}");
+    } else {
+        format!("if const {{ align_of::<u64>() == 4 }} {{ {narrow4} }} else {{ {narrow8} }}")
+    };
+    format!("if const {{ size_of::<usize>() == 4 }} {{ {narrow} }} else {{ {wide} }}")
 }
 
 /// The alignment of the last of `large_units!` in `rt.rs`.
 const MAX_BLOB_ALIGN: u64 = 4096;
 
 /// Bytes of a type's size and alignment. LLVM has to see a pointer as one, and copies integers better.
-fn blob(layouts: &[Rc<Layout>; 2], has_pointer: bool) -> Result<String> {
-    let [narrow, wide] = layouts;
-    let most = narrow.align.max(wide.align);
+fn blob(layouts: &[Rc<Layout>; 3], has_pointer: bool) -> Result<String> {
+    let most = layouts.iter().map(|it| it.align).max().unwrap_or(1);
     if most > MAX_BLOB_ALIGN {
         return Err(format!(
             "no translation for bytes that are aligned to {most}, which is more than {MAX_BLOB_ALIGN}"
         ));
     }
-    let align = number(narrow.align, wide.align);
-    let count = number(narrow.size / narrow.align, wide.size / wide.align);
+    let align = number(layouts.each_ref().map(|it| it.align));
+    let count = number(layouts.each_ref().map(|it| it.size / it.align));
     if layouts.iter().all(|it| it.align == 1 && it.size == 2) {
         return Ok("rt::TwoBytes".to_owned());
     }
