@@ -136,7 +136,7 @@ after = ["snek", "mir"]
 cache = false
 run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --check'
 
-# What proves our crates, on x86-64 and ARM64 Linux or macOS. A step whose inputs passed on this host, in any checkout, doesn't run again.
+# What proves our crates, on x86-64 Linux, ARM64 Linux and ARM64 macOS. A step whose inputs passed on this host, in any checkout, doesn't run again.
 # Other hosts can only check that these files belong together.
 [tests.prove]
 tier = "gate"

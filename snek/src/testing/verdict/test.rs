@@ -140,5 +140,9 @@ fn one_model_is_left_out_on_one_host() {
         cfg!(all(target_os = "macos", target_arch = "aarch64"))
     );
     assert!(!is_skipped("asan", "fanout", "model", true));
-    assert!(is_skipped("asan", "lock_free", "swaps", true));
+    assert!(!is_skipped("asan", "lock_free", "swaps", true));
+    assert_eq!(
+        is_skipped("asan", "lock_free", "swaps", false),
+        cfg!(all(target_os = "macos", target_arch = "aarch64"))
+    );
 }

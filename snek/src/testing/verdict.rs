@@ -10,15 +10,17 @@ use alloc::{format, vec};
 #[cfg(test)]
 mod test;
 
-/// The intentionally failing `loom` subprocesses cannot be observed reliably under AddressSanitizer on ARM64 Linux or macOS.
+/// The intentionally failing `loom` subprocesses cannot be observed reliably under AddressSanitizer on ARM64 Linux or ARM64 macOS.
 /// These are models without our code.
 pub fn is_skipped(target: &str, name: &str, test: &str, is_arm_linux: bool) -> bool {
     let is_mac_arm = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-    (is_arm_linux || is_mac_arm)
-        && matches!(
-            (target, name, test),
-            ("asan", "fanout", "wakes") | ("asan", "lock_free", "swaps")
-        )
+    (is_arm_linux && (target, name, test) == ("asan", "fanout", "wakes"))
+        || (!is_arm_linux
+            && is_mac_arm
+            && matches!(
+                (target, name, test),
+                ("asan", "fanout", "wakes") | ("asan", "lock_free", "swaps")
+            ))
 }
 
 /// Whether something failed that no test is about, such as a full disk.

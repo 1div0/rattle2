@@ -12,7 +12,7 @@ Less than we expected. Proving `sum` and compiling our Rattle tools both worked 
 ## Development
 
 ```bash
-nix develop --command just ci   # every check, which on x86-64 and ARM64 Linux or macOS proves with Rattle what changed
+nix develop --command just ci   # every check, which on x86-64 Linux, ARM64 Linux and ARM64 macOS proves with Rattle what changed
 just toolchain                  # get the pinned Rattle and its proven standard library, then bootstrap the runner
 just wait                       # prove rattle/wait, and run it
 just hls                        # prove rattle/hls, and run it

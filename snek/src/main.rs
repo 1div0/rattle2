@@ -307,7 +307,7 @@ enum Task {
     },
     /// Get the pinned Rattle and its proven standard library, and bootstrap the native runner on x86-64 Linux
     ///
-    /// That is 450 MB over public HTTPS. x86-64 and ARM64 Linux prove with them.
+    /// That is 450 MB over public HTTPS. x86-64 Linux, ARM64 Linux and ARM64 macOS prove with them.
     Toolchain {
         /// Get nothing, and exit with 0 if this `snek` proves on this host, or with 1 if not. This needs no repository
         #[arg(long)]

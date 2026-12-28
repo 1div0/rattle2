@@ -19,7 +19,7 @@ stdlib:
 packages folder=".tmp/packages": toolchain
     quest gate rattle/packages.sh {{ folder }}
 
-# On ARM64 Linux or macOS, compile what `just packages` wrote to .tmp/rattle-arm64, and build the bundle that `just toolchain` downloads there as .tmp/stdlib.tar.zst.
+# On ARM64 Linux or ARM64 macOS, compile what `just packages` wrote to .tmp/rattle-arm64, and build the bundle that `just toolchain` downloads there as .tmp/stdlib.tar.zst.
 [group('spikes')]
 stdlib-arm64 folder=".tmp/packages": toolchain
     if [ "$(uname -s)" = Darwin ]; then nix develop .#llvm --command quest gate --timeout 2h bash -euc 'rattle/bootstrap-arm64.sh "$1" .tmp/rattle-arm64; sum=$(sha256sum <.tmp/rattle-arm64); SNEK_BOOTSTRAP=$1 rattle/stdlib.sh .tmp/stdlib.tar.zst .tmp/rattle-arm64 "${sum%% *}"' - {{ folder }}; else nix develop .#bootstrap --command quest gate --timeout 2h bash -euc 'rattle/bootstrap-arm64.sh "$1" .tmp/rattle-arm64; sum=$(sha256sum <.tmp/rattle-arm64); SNEK_BOOTSTRAP=$1 rattle/stdlib.sh .tmp/stdlib.tar.zst .tmp/rattle-arm64 "${sum%% *}"' - {{ folder }}; fi

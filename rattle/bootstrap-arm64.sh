@@ -13,7 +13,7 @@ set -euo pipefail
 case "$(uname -s):$(uname -m)" in
 Linux:aarch64 | Darwin:arm64) ;;
 *)
-	echo "error: this bootstrap must run on ARM64 Linux or macOS" >&2; exit 1
+	echo "error: this bootstrap must run on ARM64 Linux or ARM64 macOS" >&2; exit 1
 	;;
 esac
 bootstrap=$(realpath "$1")

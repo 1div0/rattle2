@@ -20,15 +20,20 @@ in
   # `mir2llvm` writes text for just this LLVM, which has the version of rustc's own. `just llvm` and `just llvm-bench` use this shell.
   llvm = pkgs.mkShellNoCC {
     packages = [
-      tools
-      pkgs.python3
       rust
+      pkgs.python3
+      tools
     ]
     ++ lib.optionals isLinux [ pkgs.perf ]
     ++ lib.optionals (!isLinux) [
       pkgs.gnutar
       pkgs.zstd
     ];
+    # The Rust toolchain also provides an older clang wrapper on Darwin. Keep the LLVM 23 tools first so sanitizer and linker
+    # tests use the runtime they were built with.
+    shellHook = lib.optionalString (!isLinux) ''
+      export PATH="${tools}/bin:$PATH"
+    '';
     inherit MIR2LLVM_CLANG;
   };
 }

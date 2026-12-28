@@ -8,7 +8,7 @@ license: Apache-2.0
 
 Rattle looks like Rust, but contracts and proofs are written in AnTT, a proof assistant like Agda: use the [`antt`](../antt/SKILL.md) skill for its syntax and tactics. Then read [`rattle/GUIDE.md`](../../../rattle/GUIDE.md) for the primitives to use here. Adapted from Rattle's own skill ([NOTICE](NOTICE)).
 
-`$R` is `~/.cache/rattle2/3237c1496bb7566637d2bacf51c67d8c984d4e56/src/rattle`, which `just toolchain` fills on x86-64 and ARM64 Linux or macOS, and `$A` is `$R/../antt`. In `references/`, they are written `rattle/` and `antt/`.
+`$R` is `~/.cache/rattle2/3237c1496bb7566637d2bacf51c67d8c984d4e56/src/rattle`, which `just toolchain` fills on x86-64 and ARM64 Linux, and `$A` is `$R/../antt`. In `references/`, they are written `rattle/` and `antt/`.
 
 ## The errors you will hit first
 
@@ -27,7 +27,7 @@ Rattle looks like Rust, but contracts and proofs are written in AnTT, a proof as
 
 ## The loop
 
-Rattle runs on x86-64 and ARM64 Linux or macOS. Proof steps run the pinned compiler in fresh Rust-staged read-only directories with a cleared environment. Only `rattle/sandbox.sh` adds an OS mount namespace, for `--build` and untrusted third-party corpora. From another host, `just on azure-x64 check CRATE` runs there on a copy of your files, and so does `prove`. What `mir` writes would stay in that copy, so run it and `upload` in a checkout there.
+Rattle runs on x86-64 and ARM64 Linux. Proof steps run the pinned compiler in fresh Rust-staged read-only directories with a cleared environment. Only `rattle/sandbox.sh` adds an OS mount namespace, for `--build` and untrusted third-party corpora. From another host, `just on azure-x64 check CRATE` runs there on a copy of your files, and so does `prove`. What `mir` writes would stay in that copy, so run it and `upload` in a checkout there.
 
 | For | Run |
 |---|---|
