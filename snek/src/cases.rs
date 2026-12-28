@@ -137,6 +137,11 @@ pub fn inputs(cases: &[Case], function: &str) -> String {
     own.map(|it| format!("{}\n", it.input)).collect()
 }
 
+/// Whether Miri runs any case of this function.
+pub fn has_miri(cases: &[Case], function: &str) -> bool {
+    cases.iter().any(|it| it.function == function && it.is_miri)
+}
+
 /// The functions that the interpreter runs on inputs, by the name that a case has for each.
 pub fn functions(wanted: &Wanted) -> impl Iterator<Item = &str> {
     wanted

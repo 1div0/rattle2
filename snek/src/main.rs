@@ -955,6 +955,14 @@ impl Host {
                             cases::PATH,
                             name_of(folder)
                         );
+                        // The test that replays these in Miri fails if it gets none.
+                        ensure!(
+                            cases::has_miri(&cases, short) || answers == Answers::Write,
+                            "{}/{} has no Miri case of {function}. End a cheap `{short}` line with ` miri`, or run `snek record {}`",
+                            self.repo.path(folder),
+                            cases::PATH,
+                            name_of(folder)
+                        );
                         inputs.insert(function.clone(), self.store.add_bytes(own.as_bytes())?);
                     }
                     let printing = Printing {
