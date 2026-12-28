@@ -35,7 +35,7 @@ const LATER: &str =
 
 /// How many of a crate's calls `ffi`'s library has no function for, with the calls that take what only those make. It exports a part of each.
 const NOT_IN_FFI: [(&str, usize); 4] = [
-    ("moq_wire", 257),
+    ("moq_wire", 277),
     ("slab", 19),
     ("moq_auth", 10),
     ("moq_mux_core", 69),
