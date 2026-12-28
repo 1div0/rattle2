@@ -40,6 +40,7 @@ pub struct Tree {
 impl Tree {
     pub fn of(host: &Host) -> Result<Self> {
         let (repo, manifest, tools) = (&host.repo, &host.manifest, &host.tools);
+        host.store.verify_steps()?;
         // Steps read what is there, whether Git ignores it or not, and `sources.sha256` has what Git lists.
         let listed = repo.listed(&repo.crates_dir)?;
         let mut paths = BTreeSet::from(["snek.toml".to_owned()]);
@@ -67,6 +68,7 @@ impl Tree {
             toolchain.stdlib.as_bytes().to_vec(),
             toolchain.checkout.as_bytes().to_vec(),
             toolchain.sandbox.as_bytes().to_vec(),
+            toolchain.image_tools.as_bytes().to_vec(),
             // Each list has its length, so that none can pass for a part of another.
             format!("{:?}", (&host.logic.crates, &host.logic.linux)).into_bytes(),
             format!("{listed:?}").into_bytes(),

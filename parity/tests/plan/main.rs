@@ -216,10 +216,12 @@ fn proven_is_said_only_of_the_plan_for_these_crates() {
     }
     let nothing = seen.remove("nothing").expect("the plans as they are");
     assert!(nothing[0] > 10 && nothing[1] == 0, "{nothing:?}");
-    // Each decides something, but for one: a claim doesn't need the step that wrote that output, so `snek` doesn't prove it either.
+    // Each damaged claim that still settles as proven is rejected by the plan checker. A changed
+    // step output fails the ledger before the plan checker can make a claim about it.
     let deciding = seen.iter().filter(|it| it.1[1] > 0);
     let deciding: BTreeSet<_> = deciding.map(|it| *it.0).collect();
     let never: Vec<_> = seen.keys().filter(|it| !deciding.contains(*it)).collect();
-    assert_eq!(never, [&"another step's output"], "{seen:?}");
+    assert!(!seen.contains_key("another step's output"), "{seen:?}");
+    assert!(never.is_empty(), "{seen:?}");
     assert_eq!(deciding.len(), 26, "{seen:?}");
 }

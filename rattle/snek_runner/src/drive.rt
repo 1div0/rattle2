@@ -291,25 +291,33 @@ fn job(schedule: &Schedule, run: &Run, id: usize, before: String) -> Result<Job,
         None => None,
     };
     let image = extra.links.as_deref().unwrap_or("-");
-    let mut words = Vec::new();
-    words.push(run.sealed.worker.clone().into_bytes());
-    words.push(b"__step".to_vec());
-    for value in [&run.sealed.stdlib, &run.sealed.checkout, &run.sealed.commit] { words.push(value.as_bytes().to_vec()); }
-    words.push(image.as_bytes().to_vec());
-    words.push(if step.has_checkout { b"1" } else { b"0" }.to_vec());
-    words.push(extra.kept.clone().unwrap_or_default());
-    words.push(if before.is_empty() { b"-".to_vec() } else { before.as_bytes().to_vec() });
-    words.push(step.outputs.len().to_string().into_bytes());
-    words.extend(step.outputs.iter().cloned());
-    words.push(files.len().to_string().into_bytes());
-    for file in &files {
-        words.push(run.shared.place(&file.digest).into_bytes());
-        words.push(file.path.clone());
-    }
-    words.push(b"--".to_vec());
-    if let Some(script) = script { words.push(script); } else { words.extend(step.command.iter().cloned()); }
-    let how = How::Sealed { words, lends_cores: extra.lends_cores };
-    let inputs = files.into_iter().map(|it| it.digest).collect();
+    let direct = step.command.first().is_some_and(|it| it == b"axioms" || it == b"stdlib/rattle")
+        && (step.command.first().is_some_and(|it| it == b"axioms")
+            || step.command.get(1).is_some_and(|it| matches!(it.as_slice(), b"interface" | b"bodies" | b"contracts" | b"theorem" | b"typing" | b"verdict" | b"build")))
+        && !step.command.iter().any(|it| it == b"--trial");
+    let how = if direct {
+        How::Direct { words: step.command.clone(), stdlib: run.sealed.stdlib.clone(), checkout: run.sealed.checkout.clone(), has_checkout: step.has_checkout }
+    } else {
+        let mut words = Vec::new();
+        words.push(run.sealed.worker.clone().into_bytes());
+        words.push(b"__step".to_vec());
+        for value in [&run.sealed.stdlib, &run.sealed.checkout, &run.sealed.commit] { words.push(value.as_bytes().to_vec()); }
+        words.push(image.as_bytes().to_vec());
+        words.push(if step.has_checkout { b"1" } else { b"0" }.to_vec());
+        words.push(extra.kept.clone().unwrap_or_default());
+        words.push(if before.is_empty() { b"-".to_vec() } else { before.as_bytes().to_vec() });
+        words.push(step.outputs.len().to_string().into_bytes());
+        words.extend(step.outputs.iter().cloned());
+        words.push(files.len().to_string().into_bytes());
+        for file in &files {
+            words.push(run.shared.place(&file.digest).into_bytes());
+            words.push(file.path.clone());
+        }
+        words.push(b"--".to_vec());
+        if let Some(script) = script { words.push(script); } else { words.extend(step.command.iter().cloned()); }
+        How::Sealed { words, lends_cores: extra.lends_cores }
+    };
+    let inputs = files.into_iter().map(|it| (it.digest, it.path)).collect();
     Ok(Job { id, inputs, outputs: step.outputs.clone(), kept: extra.kept.clone(), how })
 }
 

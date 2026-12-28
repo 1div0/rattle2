@@ -118,6 +118,7 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         }
     }
     let (gone, mut collected) = choose(held, &pins, limits, now);
+    let invalidates_checked = !gone.entries.is_empty() || !gone.objects.is_empty();
     // Like sandbox roots, installed tools expire by age. A zero step budget must still allow
     // the next proof to start. Count expired files in both real and dry runs.
     let mut discard = |meta: &fs::Metadata| {
@@ -190,6 +191,19 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
     collected.left = collected.left.saturating_add(released.left);
     if is_dry {
         return Ok(collected);
+    }
+    if invalidates_checked {
+        let checked = root.join(crate::checked::FOLDER);
+        if checked.is_dir() {
+            // Invalidate before deleting a receipt or object. If collection is
+            // interrupted, the next check cannot trust a stale marker.
+            for entry in fs::read_dir(&checked)? {
+                let entry = entry?;
+                if entry.file_type()?.is_file() {
+                    fs::remove_file(entry.path())?;
+                }
+            }
+        }
     }
     // The entries go first, so that if this is killed, none is left that names a deleted object.
     for key in gone.entries {

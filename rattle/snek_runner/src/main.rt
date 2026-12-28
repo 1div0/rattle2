@@ -7,7 +7,7 @@
 //! `snek` starts it, and speaks to it through its standard streams, as `snek/src/runner.rs` has it. It exits
 //! with 0 once it has settled all, or with 2 if the plan claims what its steps can't show, or if anything else is wrong.
 //!
-//! The kernel crates are proven to do what they say. Of what is here, it is only proven that it is safe, given the two axioms about
+//! The kernel crates are proven to do what they say. Of what is here, it is only proven that it is safe, given the six axioms about
 //! `process.c`, and tests compare it with the Rust.
 #![dialect(Rust)]
 #![targets("x86_64-linux")]
@@ -129,7 +129,7 @@ fn settle() -> Result<bool, String> {
     // Looking for receipts can start with what the compiler should be. Nothing runs, and nothing is said of a claim, before this
     // knows that it is that.
     let toolchain =
-        Toolchain { compiler: expected, stdlib: host.stdlib_hash.clone().into_bytes(), checkout: host.commit.clone().into_bytes(), sandbox };
+        Toolchain { compiler: expected, stdlib: host.stdlib_hash.clone().into_bytes(), checkout: host.commit.clone().into_bytes(), worker: sealed.worker_hash, image_tools: sealed.image_tools, sandbox };
     let Some(mut schedule) = Schedule::new(toolchain, plan, kinds, policy, budget) else {
         return Err(String::from("a step reads from one after it"));
     };

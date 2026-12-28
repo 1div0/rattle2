@@ -13,6 +13,7 @@ doctest = false
 
 [features]
 default = ["rs", "llvm", "ffi", "release"]
+scale-stub = []
 rs = ["dep:mir2rs"]
 llvm = ["dep:mir2llvm"]
 ffi = ["dep:semver", "dep:snek-ffi"]

@@ -46,7 +46,7 @@ def plan(count):
             inputs["/unwritten"] = b"\1" + number(0)
         read = b"".join(text(path) + it for path, it in inputs.items())
         steps += number(0) + texts(["/stdlib/rattle"]) + number(len(inputs)) + read + texts(wrote[id]) + bytes(3)
-    return random.randbytes(32) + text("s") + text("c") + random.randbytes(32) + number(count) + steps, wrote
+    return random.randbytes(32) + text("s") + text("c") + random.randbytes(3 * 32) + number(count) + steps, wrote
 
 
 def case():

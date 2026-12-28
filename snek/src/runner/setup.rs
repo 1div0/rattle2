@@ -185,9 +185,31 @@ pub(crate) fn install(pins: &Pins) -> Result<()> {
     let program = root.join(".tmp/proofs/snek_runner");
     let hints = states(pins)?;
     let seal = Digest::of_parts([hash(&program)?.as_bytes(), &hints]);
-    fs::create_dir_all(&dir)?;
-    crate::repo::write(&dir.join("states"), &hints)?;
-    fs::rename(program, dir.join("snek_runner"))?;
-    crate::repo::write(&dir.join("sha256"), seal.as_bytes())?;
+    let installed = tempfile::Builder::new()
+        .prefix(".install.")
+        .tempdir_in(parent)?;
+    crate::repo::write(&installed.path().join("states"), &hints)?;
+    fs::rename(program, installed.path().join("snek_runner"))?;
+    crate::repo::write(&installed.path().join("sha256"), seal.as_bytes())?;
+    let installed = installed.keep();
+    // Publish the complete directory in one rename. Keep a damaged previous
+    // install aside until the replacement is visible, and restore it if the
+    // second rename fails.
+    let old = dir.with_extension("old");
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
+    if dir.exists() {
+        fs::rename(&dir, &old)?;
+    }
+    if let Err(error) = fs::rename(&installed, &dir) {
+        if old.exists() {
+            let _ = fs::rename(&old, &dir);
+        }
+        return Err(error.into());
+    }
+    if old.exists() {
+        fs::remove_dir_all(old)?;
+    }
     Ok(())
 }
