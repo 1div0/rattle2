@@ -100,7 +100,7 @@ ARM64 Linux proves as x86-64 does: `snek toolchain` gets one bundle, and `prove`
 
 **Tested**, not proven: `just ci` on either host fails if a crate gives other MIR, answers, sources or lines than Git has. So a host that proves everything has compared all of them with the other's. [`snek.toml`](../snek.toml) pins the compiler and the bundle of each host. Each `sources.sha256` attests all of these, so both write the same bytes. What a host has proven is kept under the hashes of its own compiler and bundle alone, and never counts on another.
 
-**A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/rbsp/README.md) on either host.
+**A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/loudness/README.md) on either host.
 
 **The `main` of a program that we translate** runs only on x86-64 Linux, where `just mir` and `just ci` fail if it does. ARM64 prints the same MIR and runs only the interpreter.
 
@@ -156,12 +156,12 @@ List the crates a library uses in `deps`. A crate with `src/main.rt` can also se
 ```toml
 [external.rbsp]
 git = "https://github.com/moq-dev/kodecs"
-rev = "17f1035e79815a7bc54e1acd9493c00362af6ce7" # All 40 digits: no branch, tag or shorter hash.
+rev = "b1bdd46b74bd151ac62ec91a73fdcd7dbb747470" # All 40 digits: no branch, tag or shorter hash.
 path = "rattle/rbsp"
 ```
 
 - **It brings what it uses**: the crates beside it in that commit, and those that the `[external]` of that commit's root pins. Two crates of one name are refused, unless both are the same folder of the same commit.
-- **`~/.cache/snek/git/COMMIT` has all files of a commit**, read-only. Only what proves or asks what is proven (`just prove`, `just mir`, `just status`) gets it. `just fetch` and a build of the Rust don't: they need the hash in `mir/rpkg.sha256`, and `just fetch` only checks that the MIR is of the pinned commits.
+- **`~/.cache/snek/git/COMMIT` has all files of a commit**, read-only. Only what proves or asks what is proven (`just prove`, `just mir`, `just status`) gets it. `just fetch` and a build of the Rust don't: they need the hash in `mir/rpkg.sha256`, and `just fetch` only checks that the MIR is of the pinned commits. `just fetch --sources` gets them too, for a web package of `mir2llvm`, whose translator refuses some sources.
 - **Each file is checked against the hash that the commit has for it whenever it is read**, and an edited one is refused. Rattle's sandbox has them as it has ours, by their contents, which are in the key of each step. `sources.sha256` lists them as `COMMIT:PATH`, which `git show` takes, with each `snek.toml` that decided what they use.
 - **Proven or tested**: with the [pinned Rattle](../snek.toml) of this repository, each of these crates is proven here again, for 64 bits, and no verdict of its owner counts. What reads the pins and gets the commits is Rust, which is only **tested**, [without Rattle](../snek/src/external/test.rs) and [with it](../rattle/test_external.sh) by `just test-external`.
 

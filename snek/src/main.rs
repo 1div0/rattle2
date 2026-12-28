@@ -255,6 +255,9 @@ enum Task {
     Fetch {
         #[arg(value_name = "CRATE")]
         crates: Vec<String>,
+        /// Also get each commit that the root's `snek.toml` pins as `[external]`, for what reads the sources behind the MIR
+        #[arg(long)]
+        sources: bool,
     },
     /// Upload the MIR that this host proved, for others to fetch
     ///
@@ -1795,7 +1798,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Release(command) => command.run(snek_release::Checks::All),
         Task::Cache(command) => cmd::cache::run(command, limits),
         Task::Explain { chosen, target } => cmd::explain::run(chosen, target),
-        Task::Fetch { crates } => cmd::fetch::run(crates),
+        Task::Fetch { crates, sources } => cmd::fetch::run(crates, sources),
         Task::Upload { crates, check } => cmd::upload::run(crates, check),
         Task::Lines { crates } => lines::write(&crates).map(|()| ExitCode::SUCCESS),
         Task::Inspect(cmd::inspect::Inspect::Mir { program, functions }) => {

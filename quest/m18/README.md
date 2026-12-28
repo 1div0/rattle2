@@ -13,7 +13,6 @@ Extend `snek ffi` beyond sync pure-Rattle libraries so `moq-dev/moq`'s `rs/moq-f
 
 ## Required
 
-- [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - graduate Slice #1 first
 - [Retire moq_auth shadow port after moq graduation](/quest/m14/retire-moq-auth.md) - graduate Slice #2 first
 
 ## Related

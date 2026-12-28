@@ -28,8 +28,8 @@ inputs = [
   "rattle/boundary/snek.toml",
   "rattle/loudness/mir/rpkg.sha256",
   "rattle/loudness/snek.toml",
-  "rattle/rbsp/mir/rpkg.sha256",
-  "rattle/rbsp/snek.toml",
   "rattle/slab/mir/rpkg.sha256",
   "rattle/slab/snek.toml",
+  "rattle/wire_simd/mir/rpkg.sha256",
+  "rattle/wire_simd/snek.toml",
 ]

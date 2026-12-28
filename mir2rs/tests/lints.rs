@@ -35,7 +35,7 @@ fn lint(name: &str, rust: &str, arguments: &[&str], flags: &str) {
 /// The first has a second copy for AVX2, whose `cfg`s no other crate has.
 #[test]
 fn a_crate_for_rust_1_91_has_no_warnings() {
-    lint("rbsp", RUST, &[], "");
+    lint("wire_simd", RUST, &[], "");
     lint("slab", RUST, &[], "");
     // Clippy then asks for what only its own Rust has.
     lint("slab", "", &[], "");
@@ -45,5 +45,5 @@ fn a_crate_for_rust_1_91_has_no_warnings() {
 #[test]
 fn a_crate_for_wasm32_has_no_warnings() {
     let target = ["--target", "wasm32-unknown-unknown"];
-    lint("rbsp", RUST, &target, "-Ctarget-feature=+simd128");
+    lint("wire_simd", RUST, &target, "-Ctarget-feature=+simd128");
 }

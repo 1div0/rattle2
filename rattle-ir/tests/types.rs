@@ -1,6 +1,6 @@
 //! How types are laid out and named, where no crate of ours shows it.
 
-use rattle_ir::layout::Width;
+use rattle_ir::layout::{Abi, Width};
 use rattle_ir::parse::parse;
 use rattle_ir::syntax::{Int, Program};
 use rattle_ir::types::{Type, Types};
@@ -40,6 +40,42 @@ fn a_tag_as_wide_as_the_room_before_a_field() {
             let layout = types.layout(id, width).expect("a layout");
             assert_eq!((layout.tag, layout.size), ((0, tag), size), "{field}");
         }
+    }
+}
+
+#[test]
+fn eight_byte_tags_and_scalars_can_be_four_aligned() {
+    let mir = format!(
+        "
+        type c::Auto {{ variant(u64) variant(f64) }}
+        type c::Fixed {{ variant(u8) variant(u32) tag u64 }}
+        type c::Large {{ variant(u8) variant(u32) discriminants [1, 4294967296] }}
+        type c::Fields {{ variant(u8, u64, f64, i64, u128, i128) }} {NOTHING}"
+    );
+    let program = program(&mir);
+    let mut types = Types::new(&program);
+    let mut layout = |name: &str, abi| {
+        let id = types.intern(Type::Named(format!("c::{name}"), Vec::new()));
+        types.layout(id, abi).unwrap()
+    };
+    for (abi, align, size) in [
+        (Abi::Narrow4, 4, 12),
+        (Abi::Narrow8, 8, 16),
+        (Abi::Wide, 8, 16),
+    ] {
+        let auto = layout("Auto", abi);
+        assert_eq!((auto.tag, auto.align, auto.size), ((0, align), align, size));
+        for name in ["Fixed", "Large"] {
+            let tagged = layout(name, abi);
+            assert_eq!(
+                (tagged.tag, tagged.align, tagged.size),
+                ((0, 8), align, size)
+            );
+            assert_eq!(tagged.offsets, [[8], [8]]);
+        }
+        let fields = layout("Fields", abi);
+        assert_eq!(fields.align, 16);
+        assert_eq!(fields.offsets[0], [0, align, align + 8, align + 16, 32, 48]);
     }
 }
 

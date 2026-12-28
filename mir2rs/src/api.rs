@@ -56,7 +56,7 @@ pub struct Named {
     pub is_eq: bool,
     /// Whether Rust's type has a `Hash` too, which agrees with them. It has none if the crate, or that of a part, writes its own.
     pub is_hash: bool,
-    /// For a `Copy` type, the larger size and the larger alignment of those that it has for 32 and 64 bits.
+    /// For a `Copy` type, its maximum size and alignment across all target layouts.
     pub room: Option<(u64, u64)>,
 }
 
@@ -92,10 +92,9 @@ impl Emitter<'_, '_> {
             is_eq: self.is_eq(id)?,
             is_hash: self.is_hash(id)?,
             room: match is_copy {
-                true => {
-                    let [one, other] = self.layouts(id)?;
-                    Some((one.size.max(other.size), one.align.max(other.align)))
-                }
+                true => Some(self.layouts(id)?.iter().fold((0, 1), |(size, align), it| {
+                    (size.max(it.size), align.max(it.align))
+                })),
                 false => None,
             },
         })

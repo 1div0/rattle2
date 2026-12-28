@@ -142,7 +142,6 @@ fn few_crates_run_on_32_bits_and_the_others_have_to_build() {
         "moq_mux_core",
         "moq_mux_fmp4",
         "moq_wire",
-        "rbsp",
         "slab",
         "wire_simd",
     ];
@@ -196,8 +195,8 @@ fn a_key_has_how_a_target_tests_and_not_which_crates() {
     same.listed = Runner::Simd;
     same.is_chosen = true;
     same.without = &["plain"];
-    same.only = &["plain"];
-    same.refuses = Some("plain");
+    same.only = Some(&["plain"]);
+    same.refuses = &["plain"];
     assert_eq!(same.settings(), settings);
     let others: [fn(&mut Target); 11] = [
         |it| it.name = "other",
@@ -294,7 +293,7 @@ fn a_host_names_what_it_cannot_run() {
         Some("armv7-unknown-linux-musleabihf")
     );
     assert!(!armv7.is_only_built);
-    assert_eq!(armv7.refuses, None);
+    assert!(armv7.refuses.is_empty());
 
     let x86 = host("x86_64", "linux");
     for word in ["neon", "armv7"] {
@@ -307,14 +306,23 @@ fn a_host_names_what_it_cannot_run() {
     let gnu = choose(&x86, &asked(&["armv7-gnu"])).unwrap();
     assert_eq!(names(&gnu), ["armv7-gnu"]);
     assert!(gnu.targets[0].is_only_built);
-    assert_eq!(gnu.targets[0].refuses, Some("spike"));
+    assert_eq!(gnu.targets[0].refuses, ["spike"]);
 }
 
 #[test]
 fn a_word_is_a_target_or_a_group() {
     let host = host("x86_64", "linux");
     for (words, expected) in [
-        (&["miri"][..], &["miri", "miri-scalar"][..]),
+        (
+            &["miri"][..],
+            &[
+                "miri",
+                "miri-scalar",
+                "miri-i686",
+                "miri-s390x",
+                "miri-i586",
+            ][..],
+        ),
         (&["miri-scalar"], &["miri-scalar"]),
         (&["asan", "web"], &["asan", "web"]),
         (&["wasm32", "web"], &["wasm32", "web"]),

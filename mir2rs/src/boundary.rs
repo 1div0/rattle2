@@ -746,11 +746,11 @@ impl Emitter<'_, '_> {
             let layouts = self.layouts(id)?;
             check = format!(
                 "// MIR and Rust use each other's addresses of one.\nconst _: () = {{\n    rt::check_layout::<{fixed}>({}, {});\n",
-                number(layouts[0].size, layouts[1].size),
-                number(layouts[0].align, layouts[1].align)
+                number(layouts.each_ref().map(|it| it.size)),
+                number(layouts.each_ref().map(|it| it.align))
             );
             for (at, part) in value.variants[0].2.iter().enumerate() {
-                let offset = number(layouts[0].offsets[0][at], layouts[1].offsets[0][at]);
+                let offset = number(layouts.each_ref().map(|it| it.offsets[0][at]));
                 let field = &part.name;
                 let _ = writeln!(
                     check,
@@ -1143,7 +1143,7 @@ impl Emitter<'_, '_> {
             if let Some(targets) = targets.filter(|it| !it.is_empty()) {
                 let _ = writeln!(
                     text,
-                    "#[cfg(not(target_pointer_width = \"64\"))]\ncompile_error!(\"Rattle proved `{name}` only for {}, which has 64 bits\");\n",
+                    "#[cfg(not(all(target_pointer_width = \"64\", target_endian = \"little\")))]\ncompile_error!(\"Rattle proved `{name}` only for {}, which is 64-bit little-endian\");\n",
                     targets.join(", ")
                 );
             }
