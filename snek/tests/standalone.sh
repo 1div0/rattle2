@@ -216,9 +216,9 @@ SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$wor
 says 'rattle/doubled mir: stale'
 # The worker digest sees this executable change, so the proof is stale too.
 planted "$work/print" 'SNEK_PRINT_DIGEST='
-"$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
 says 'rattle/doubled mir: stale'
-"$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
 jq -e '(.ran | index("doubled.print")) != null and .reused == 0' "$work/log" >/dev/null || fail "the changed worker was reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
