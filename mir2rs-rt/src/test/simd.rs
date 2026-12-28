@@ -568,7 +568,11 @@ fn registers_are_used_where_the_target_has_them() {
     each_set!(|set| {
         let has_some = cfg!(any(
             target_arch = "x86_64",
-            target_arch = "aarch64",
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon"
+            ),
             target_feature = "simd128"
         )) && !cfg!(mir2rs_scalar);
         assert_eq!(has_registers(set), has_some);

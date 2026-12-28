@@ -767,6 +767,14 @@ name = "mir2rs-rt"
 version = "0.0.0"
 
 [[package]]
+name = "mir2rs_portability"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
+
+[[package]]
 name = "mir2wasmgc"
 version = "0.0.0"
 dependencies = [
