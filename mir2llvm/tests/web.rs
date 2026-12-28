@@ -260,7 +260,7 @@ fn collections() {
     at_once(vec![fast, small]);
 }
 
-/// It has a `HashMap`, which the web backend refuses.
+/// It has a `HashMap`, which the web backend lowers and replays.
 #[test]
 fn a_hash_map() {
     let own = Crate::read(&source("moq_model")).expect("its MIR");
@@ -272,7 +272,7 @@ fn a_hash_map() {
     agrees("moq_model", None);
 }
 
-/// `zoo` calls through a `Box<dyn Shape>`, which the web backend refuses. The others have callbacks, SIMD and slices of slices.
+/// `zoo` calls through a `Box<dyn Shape>`, and the other exports exercise callbacks, SIMD and slices of slices.
 #[test]
 fn a_dyn() {
     let all = [

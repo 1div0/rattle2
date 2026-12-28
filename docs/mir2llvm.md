@@ -357,7 +357,7 @@ It joins the crates to one module, as `snek js` does. Without `--size` it is at 
 
 ### Handles, regions and arenas
 
-[`snek-ts`](../snek-ts/src/lib.rs) writes the declarations, so the calls are the calls: `api.moq_auth.Claims.make`, `split`, `validate`. What differs is who frees memory.
+[`snek-ts`](../snek-ts/src/lib.rs) writes the declarations, so the generated names and arguments match the calls: `api.moq_auth.Claims.make`, `split`, `validate`. What differs is who frees memory.
 
 ```js
 import { load } from "./index.mjs";
