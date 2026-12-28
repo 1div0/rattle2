@@ -144,6 +144,7 @@ pub(crate) struct PlanOptions {
     pub(crate) all_checks: bool,
     pub(crate) policy: bool,
     pub(crate) max: Option<Ceiling>,
+    pub(crate) allow_missing_tags: bool,
 }
 
 #[derive(Debug)]
@@ -158,6 +159,7 @@ impl std::fmt::Display for CeilingViolation {
 impl std::error::Error for CeilingViolation {}
 
 /// Plan with the command's fail-fast controls.
+#[allow(clippy::too_many_arguments)]
 pub fn with_options(
     manifest: Option<&Path>,
     index: &Index,
@@ -166,6 +168,7 @@ pub fn with_options(
     all_checks: bool,
     policy: bool,
     max: Option<Ceiling>,
+    allow_missing_tags: bool,
 ) -> Result<Plan> {
     plan_workspace_options(
         &Workspace::load(manifest)?,
@@ -177,6 +180,7 @@ pub fn with_options(
             all_checks,
             policy,
             max,
+            allow_missing_tags,
         },
     )
 }
@@ -213,28 +217,7 @@ pub fn candidate(
 }
 
 /// Plan against the same workspace snapshot that the bumper will edit.
-pub fn plan_workspace(
-    workspace: &Workspace,
-    index: &Index,
-    trial: Option<&str>,
-    scope: &Scope,
-    checks: Checks,
-) -> Result<Plan> {
-    plan_workspace_options(
-        workspace,
-        index,
-        trial,
-        scope,
-        checks,
-        PlanOptions {
-            all_checks: false,
-            policy: true,
-            max: None,
-        },
-    )
-}
-
-fn plan_workspace_options(
+pub(crate) fn plan_workspace_options(
     workspace: &Workspace,
     index: &Index,
     trial: Option<&str>,
@@ -330,7 +313,14 @@ fn plan_workspace_options(
                         .map(|c| c.dir.as_path())
                         .collect();
                     let changes = repo
-                        .changes(history, krate, &nested, &latest.vers, baseline)
+                        .changes(
+                            history,
+                            krate,
+                            &nested,
+                            &latest.vers,
+                            baseline,
+                            options.allow_missing_tags,
+                        )
                         .with_context(|| format!("detecting changes in {}", krate.name))?;
                     Ok((entries, changes))
                 })
@@ -500,7 +490,9 @@ fn plan_workspace_options(
         .map(
             |((krate, input), planned)| match (&nightly, &input.published) {
                 (Some(nightly), Some(published))
-                    if *planned && baselines.crates.contains_key(&krate.name) =>
+                    if *planned
+                        && baselines.crates.contains_key(&krate.name)
+                        && !options.allow_missing_tags =>
                 {
                     repo.nightly_moved(nightly, &history, &krate.name, published)
                 }

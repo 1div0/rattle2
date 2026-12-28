@@ -22,15 +22,29 @@ use crate::workspace::{PathDependency, Workspace};
 type Bumps = BTreeMap<String, (Version, Version)>;
 
 /// Bump the workspace at `manifest`, or just the ready unit named by `unit`.
-pub fn bump(
+pub fn bump_with_options(
     manifest: Option<&Path>,
     index: &Index,
     unit: Option<&str>,
     checks: Checks,
+    policy: bool,
+    max: Option<crate::workspace::Ceiling>,
 ) -> Result<Plan> {
     let workspace = Workspace::load(manifest)?;
     let root = validate(&workspace)?;
-    let mut plan = plan::plan_workspace(&workspace, index, None, &Scope::Workspace, checks)?;
+    let mut plan = plan::plan_workspace_options(
+        &workspace,
+        index,
+        None,
+        &Scope::Workspace,
+        checks,
+        plan::PlanOptions {
+            all_checks: false,
+            policy,
+            max,
+            allow_missing_tags: false,
+        },
+    )?;
     if let Some(slug) = unit {
         let selected = unit_index(&plan, slug)?;
         let selected = plan.units.swap_remove(selected);

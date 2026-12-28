@@ -72,6 +72,12 @@ pub enum Command {
         /// Bump only this unblocked release unit of the plan
         #[arg(long, value_name = "SLUG")]
         unit: Option<String>,
+        /// Ignore [release.policy], while still enforcing --max.
+        #[arg(long)]
+        no_check: bool,
+        /// Lower the release ceiling.
+        #[arg(long, value_name = "LEVEL")]
+        max: Option<workspace::Ceiling>,
     },
     /// Publish a checked release batch, then tag and create GitHub Releases.
     Publish {
@@ -154,6 +160,7 @@ impl Command {
                             all_checks,
                             policy: !no_check,
                             max,
+                            allow_missing_tags: false,
                         },
                     ) {
                         Ok(plan) => plan,
@@ -166,7 +173,7 @@ impl Command {
                         }
                     },
                     None => match plan::with_options(
-                        manifest, &index, &scope, checks, all_checks, !no_check, max,
+                        manifest, &index, &scope, checks, all_checks, !no_check, max, false,
                     ) {
                         Ok(plan) => plan,
                         Err(error) => {
@@ -184,10 +191,22 @@ impl Command {
                     return Ok(ExitCode::FAILURE);
                 }
             }
-            Command::Bump { at, unit } => {
+            Command::Bump {
+                at,
+                unit,
+                no_check,
+                max,
+            } => {
                 let index = index::Index::new(&at.index)?;
                 let manifest = at.manifest_path.as_deref();
-                at.print(&bump::bump(manifest, &index, unit.as_deref(), checks)?)?;
+                at.print(&bump::bump_with_options(
+                    manifest,
+                    &index,
+                    unit.as_deref(),
+                    checks,
+                    !no_check,
+                    max,
+                )?)?;
             }
             Command::Publish {
                 at,

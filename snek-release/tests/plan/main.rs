@@ -2793,6 +2793,40 @@ fn policy_and_max_enforce_ceilings() {
 }
 
 #[test]
+fn publish_dry_run_uses_the_local_index_without_side_effects() {
+    let fixture = Fixture::new("", &[("alpha", "0.1.0", "")]);
+    fixture.publish();
+    fixture.edit("alpha/src/lib.rs", "pub fn f() {}\npub fn g() {}\n");
+    fixture.edit(
+        "alpha/Cargo.toml",
+        "[package]\nname = \"alpha\"\nversion = \"0.1.1\"\nedition = \"2024\"\nlicense = \"MIT\"\ndescription = \"fixture\"\n",
+    );
+    let status = fixture_command(env!("CARGO"))
+        .current_dir(&fixture.root)
+        .args(["generate-lockfile", "--offline", "--manifest-path"])
+        .arg(fixture.root.join("Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fixture.commit("feat(alpha): add g", "");
+    let before = fixture.git(&["show-ref", "--tags"]);
+    let mut command = fixture.command();
+    command
+        .args(["publish", "--dry-run", "--index"])
+        .arg(&fixture.index)
+        .args(["--manifest-path"])
+        .arg(fixture.root.join("Cargo.toml"));
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "publish dry-run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("alpha 0.1.1"));
+    assert_eq!(fixture.git(&["show-ref", "--tags"]), before);
+}
+
+#[test]
 fn first_release_is_additive_and_fails_a_fix_ceiling() {
     let fixture = Fixture::new(
         "[release]\npolicy = { fresh = \"fix\" }\n",

@@ -51,7 +51,7 @@ pub fn publish(options: Options<'_>) -> Result<()> {
         |it| it.dir().join(&relative).join("Cargo.toml"),
     );
     let workspace = Workspace::load(Some(&manifest))?;
-    resume_indexed_tags(&workspace, options.index, &root, &commit)?;
+    let resume = resume_indexed_tags(&workspace, options.index, &root, &commit, options.dry_run)?;
     let plan = crate::plan::with_options(
         Some(&manifest),
         options.index,
@@ -60,11 +60,12 @@ pub fn publish(options: Options<'_>) -> Result<()> {
         false,
         !options.no_check,
         options.max,
+        options.dry_run,
     )?;
     plan.check(!options.no_check, options.max)?;
 
     let explicit = parse_batch(&workspace, options.batch)?;
-    let wanted: BTreeMap<String, Version> = if explicit.is_empty() {
+    let mut wanted: BTreeMap<String, Version> = if explicit.is_empty() {
         plan.crates
             .iter()
             .filter(|it| it.published.as_deref() != Some(it.next.as_str()))
@@ -77,6 +78,11 @@ pub fn publish(options: Options<'_>) -> Result<()> {
     } else {
         explicit
     };
+    for (name, (version, _)) in &resume {
+        wanted
+            .entry(name.clone())
+            .or_insert_with(|| version.clone());
+    }
     for (name, version) in &wanted {
         let planned = plan
             .crates
@@ -87,6 +93,15 @@ pub fn publish(options: Options<'_>) -> Result<()> {
         ensure!(
             *version == next,
             "{name} is at {version}, but the release plan requires {next}; run `snek release bump` first"
+        );
+        let manifest_version = workspace
+            .get(name)
+            .with_context(|| format!("{name} is not in the workspace"))?
+            .version
+            .clone();
+        ensure!(
+            manifest_version == *version,
+            "{name}'s manifest is {manifest_version}, but the release plan requires {version}; run `snek release bump` first"
         );
     }
     if wanted.is_empty() {
@@ -128,7 +143,8 @@ pub fn publish(options: Options<'_>) -> Result<()> {
                 name: krate.name.clone(),
                 version: version.clone(),
                 uploaded: entries[&krate.name].iter().any(|e| e.vers == *version),
-                first: entries[&krate.name].is_empty(),
+                first: entries[&krate.name].is_empty()
+                    || resume.get(&krate.name).is_some_and(|(_, first)| *first),
                 tagged: local_tag(&root, &tag(&krate.name, version), &commit)?,
                 release: false,
             });
@@ -220,26 +236,40 @@ fn resume_indexed_tags(
     index: &Index,
     repository_root: &Path,
     commit: &str,
-) -> Result<()> {
+    dry_run: bool,
+) -> Result<BTreeMap<String, (Version, bool)>> {
     let mut candidates = Vec::new();
     for krate in workspace.crates.iter().filter(|krate| krate.publish) {
         let entries = index.versions(&krate.name)?;
         let Some(entry) = index::latest(&entries) else {
             continue;
         };
-        if entry.vers == krate.version
-            && remote_tag(repository_root, &tag(&krate.name, &krate.version))?.is_none()
-        {
-            candidates.push((krate, entry.cksum.clone()));
+        let remote = match remote_tag(repository_root, &tag(&krate.name, &krate.version)) {
+            Ok(remote) => remote,
+            Err(error) if dry_run => {
+                eprintln!("publish dry-run could not inspect origin tags: {error:#}");
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        if entry.vers == krate.version && remote.is_none() {
+            candidates.push((krate, entry.cksum.clone(), entries.len() == 1));
         }
     }
     if candidates.is_empty() {
-        return Ok(());
+        return Ok(BTreeMap::new());
     }
-    let selected: Vec<_> = candidates.iter().map(|(krate, _)| *krate).collect();
+    let mut resume = BTreeMap::new();
+    for (krate, _, first) in &candidates {
+        resume.insert(krate.name.clone(), (krate.version.clone(), *first));
+    }
+    if dry_run {
+        return Ok(resume);
+    }
+    let selected: Vec<_> = candidates.iter().map(|(krate, _, _)| *krate).collect();
     let _materialized = rattle::materialize(workspace, &selected)?;
     let scratch = tempfile::tempdir_in(&workspace.target_dir)?;
-    for (krate, checksum) in candidates {
+    for (krate, checksum, _) in candidates {
         let mut cargo = crate::toolchain::cargo(&workspace.root)?;
         let status = cargo
             .args([
@@ -279,7 +309,7 @@ fn resume_indexed_tags(
         );
         push_tag(repository_root, &tag(&krate.name, &krate.version), commit)?;
     }
-    Ok(())
+    Ok(resume)
 }
 
 struct Step {
@@ -343,11 +373,15 @@ fn local_tag(root: &Path, tag: &str, commit: &str) -> Result<bool> {
 }
 
 fn push_tag(root: &Path, tag: &str, commit: &str) -> Result<()> {
+    let local = local_tag(root, tag, commit)?;
     if let Some(found) = remote_tag(root, tag)? {
         ensure!(
             found == commit,
             "remote tag {tag} points at {found}, not release commit {commit}"
         );
+        if !local {
+            git::git(root, &["tag", tag, commit])?;
+        }
         return Ok(());
     }
     let result = git::git(
@@ -359,13 +393,22 @@ fn push_tag(root: &Path, tag: &str, commit: &str) -> Result<()> {
     {
         return Err(error).with_context(|| format!("pushing tag {tag}"));
     }
+    if !local {
+        git::git(root, &["tag", tag, commit])?;
+    }
     Ok(())
 }
 
 fn remote_tag(root: &Path, tag: &str) -> Result<Option<String>> {
     let output = git::git(
         root,
-        &["ls-remote", "--tags", "origin", &format!("refs/tags/{tag}")],
+        &[
+            "ls-remote",
+            "--tags",
+            "origin",
+            &format!("refs/tags/{tag}^{{}}"),
+            &format!("refs/tags/{tag}"),
+        ],
     )?;
     Ok(output
         .lines()
@@ -469,28 +512,32 @@ fn upload_archive(
         package.get("version").and_then(toml::Value::as_str) == Some(version.to_string().as_str()),
         "archive package version does not match {name}@{version}"
     );
-    let deps = table
-        .get("dependencies")
-        .and_then(toml::Value::as_table)
-        .map(|deps| {
-            deps.iter()
-                .map(|(key, value)| {
-                    let (req, package_name, features, optional, default_features) = match value {
-                        toml::Value::String(req) => (req.clone(), key.clone(), Vec::new(), false, true),
-                        toml::Value::Table(value) => (
-                            value.get("version").and_then(toml::Value::as_str).unwrap_or("*").to_owned(),
-                            value.get("package").and_then(toml::Value::as_str).unwrap_or(key).to_owned(),
-                            value.get("features").and_then(toml::Value::as_array).map(|it| it.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
-                            value.get("optional").and_then(toml::Value::as_bool).unwrap_or(false),
-                            value.get("default-features").and_then(toml::Value::as_bool).unwrap_or(true),
-                        ),
-                        _ => ("*".to_owned(), key.clone(), Vec::new(), false, true),
-                    };
-                    json!({"name": package_name, "req": req, "features": features, "optional": optional, "default_features": default_features, "kind": "normal"})
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let mut deps = Vec::new();
+    for (section, kind) in [
+        ("dependencies", "normal"),
+        ("dev-dependencies", "dev"),
+        ("build-dependencies", "build"),
+    ] {
+        if let Some(entries) = table.get(section).and_then(toml::Value::as_table) {
+            add_dependencies(&mut deps, entries, kind, None);
+        }
+    }
+    if let Some(targets) = table.get("target").and_then(toml::Value::as_table) {
+        for (target, value) in targets {
+            let Some(value) = value.as_table() else {
+                continue;
+            };
+            for (section, kind) in [
+                ("dependencies", "normal"),
+                ("dev-dependencies", "dev"),
+                ("build-dependencies", "build"),
+            ] {
+                if let Some(entries) = value.get(section).and_then(toml::Value::as_table) {
+                    add_dependencies(&mut deps, entries, kind, Some(target));
+                }
+            }
+        }
+    }
     let mut metadata = json!({"name": name, "vers": version.to_string(), "deps": deps});
     for key in [
         "authors",
@@ -506,8 +553,22 @@ fn upload_archive(
         "links",
     ] {
         if let Some(value) = package.get(key) {
-            metadata[key] = serde_json::to_value(value)?;
+            let output = if key == "license-file" {
+                "license_file"
+            } else {
+                key
+            };
+            metadata[output] = serde_json::to_value(value)?;
         }
+    }
+    if let Some(readme) = package.get("readme").and_then(toml::Value::as_str) {
+        metadata["readme"] = serde_json::Value::String(
+            archive_file(&bytes, readme)
+                .with_context(|| format!("reading archived readme {readme}"))?,
+        );
+    }
+    if let Some(features) = table.get("features") {
+        metadata["features"] = serde_json::to_value(features)?;
     }
     let metadata = serde_json::to_vec(&metadata)?;
     let mut body = Vec::with_capacity(8 + metadata.len() + bytes.len());
@@ -545,6 +606,83 @@ fn upload_archive(
         archive.display()
     );
     Ok(())
+}
+
+fn add_dependencies(
+    output: &mut Vec<Value>,
+    entries: &toml::Table,
+    kind: &str,
+    target: Option<&str>,
+) {
+    for (key, value) in entries {
+        let (version_req, package_name, features, optional, default_features, registry) =
+            match value {
+                toml::Value::String(req) => {
+                    (req.clone(), key.clone(), Vec::new(), false, true, None)
+                }
+                toml::Value::Table(value) => (
+                    value
+                        .get("version")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or("*")
+                        .to_owned(),
+                    value
+                        .get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(key)
+                        .to_owned(),
+                    value
+                        .get("features")
+                        .and_then(toml::Value::as_array)
+                        .map(|it| {
+                            it.iter()
+                                .filter_map(toml::Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    value
+                        .get("optional")
+                        .and_then(toml::Value::as_bool)
+                        .unwrap_or(false),
+                    value
+                        .get("default-features")
+                        .and_then(toml::Value::as_bool)
+                        .unwrap_or(true),
+                    value.get("registry").and_then(toml::Value::as_str),
+                ),
+                _ => ("*".to_owned(), key.clone(), Vec::new(), false, true, None),
+            };
+        let mut dependency = json!({
+            "name": package_name,
+            "version_req": version_req,
+            "features": features,
+            "optional": optional,
+            "default_features": default_features,
+            "kind": kind,
+        });
+        if let Some(target) = target {
+            dependency["target"] = Value::String(target.to_owned());
+        }
+        if let Some(registry) = registry {
+            dependency["registry"] = Value::String(registry.to_owned());
+        }
+        output.push(dependency);
+    }
+}
+
+fn archive_file(bytes: &[u8], wanted: &str) -> Result<String> {
+    let mut decoder = flate2::read::GzDecoder::new(bytes);
+    let mut tar = tar::Archive::new(&mut decoder);
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        if entry.path()?.to_string_lossy().ends_with(wanted) {
+            let mut text = String::new();
+            entry.read_to_string(&mut text)?;
+            return Ok(text);
+        }
+    }
+    bail!("archive has no {wanted}")
 }
 
 fn repository(root: &Path, workspace: &Workspace) -> Result<String> {
@@ -915,8 +1053,10 @@ fn request(method: &str, url: &str, headers: &[&str], body: Option<&str>) -> Res
     }
     let mut curl = Command::new("curl");
     let mut child = curl
-        .args(["--config", "-"])
+        .args(["--disable", "--config", "-"])
         .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .context("running curl")?;
     child

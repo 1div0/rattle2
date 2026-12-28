@@ -14,12 +14,10 @@ const UNPACKED_LIMIT: u64 = 512 << 20;
 
 /// Files Cargo writes into every archive rather than copying from the crate.
 pub fn generated(path: &str) -> bool {
-    path == "src/generated"
-        || path.starts_with("src/generated/")
-        || matches!(
-            path,
-            "Cargo.toml" | "Cargo.toml.orig" | ".cargo_vcs_info.json" | "Cargo.lock"
-        )
+    matches!(
+        path,
+        "Cargo.toml" | "Cargo.toml.orig" | ".cargo_vcs_info.json" | "Cargo.lock"
+    )
 }
 
 /// A published version as it shipped.

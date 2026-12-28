@@ -56,8 +56,8 @@ fn layout(folder: &Path) -> Result<(PathBuf, PathBuf)> {
 
 /// Writes these files into the package in this folder, and returns where.
 pub fn materialize(folder: &Path, files: &Files) -> Result<PathBuf> {
-    let (package, _) = layout(folder)?;
-    let out = package.join(GENERATED);
+    let (_, source) = layout(folder)?;
+    let out = source.join(GENERATED);
     fs::create_dir_all(&out).with_context(|| format!("can't create {}", out.display()))?;
     for entry in fs::read_dir(&out)? {
         let name = entry?.file_name();
@@ -83,7 +83,7 @@ pub fn materialize(folder: &Path, files: &Files) -> Result<PathBuf> {
 pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
     let (package, source) = layout(folder)?;
     for (name, text) in files {
-        let path = package.join(GENERATED).join(name);
+        let path = source.join(GENERATED).join(name);
         ensure!(
             fs::read_to_string(&path).is_ok_and(|it| it == *text),
             "{} isn't the Rust of the crate's MIR: run `snek rs materialize` first",
@@ -233,4 +233,30 @@ fn run(command: &mut Command) -> Result<()> {
         .with_context(|| format!("can't start {command:?}"))?;
     ensure!(status.success(), "{command:?} failed: {status}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_rattle_package_gets_its_own_generated_directory() {
+        let root = tempfile::tempdir().expect("workspace");
+        let nested = root.path().join("codec");
+        fs::create_dir_all(&nested).expect("nested package");
+        fs::write(
+            root.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"codec\"]\n",
+        )
+        .expect("workspace manifest");
+        fs::write(
+            nested.join("Cargo.toml"),
+            "[package]\nname = \"codec\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("package manifest");
+        fs::write(nested.join("snek.toml"), "[rs]\n").expect("snek manifest");
+        let files = vec![(ROOT.to_owned(), "pub fn f() {}\n".to_owned())];
+        let out = materialize(&nested, &files).expect("materialized");
+        assert_eq!(out, nested.join(GENERATED));
+    }
 }

@@ -162,8 +162,10 @@ pub fn materialize(workspace: &Workspace, selected: &[&Crate]) -> Result<Materia
     };
     for krate in selected {
         for rattle in discover(&krate.dir)? {
-            let package = enclosing_package(&rattle.source)?;
-            let generated = package.join("src/generated");
+            if enclosing_package(&rattle.source)? != krate.dir {
+                continue;
+            }
+            let generated = rattle.source.join("src/generated");
             let absent = !generated.exists();
             if absent {
                 guard.created.push(generated.clone());
@@ -205,6 +207,9 @@ pub fn programs(workspace: &Workspace, selected: &[&Crate]) -> Result<Vec<String
     let mut programs = Vec::new();
     for krate in selected {
         for rattle in discover(&krate.dir)? {
+            if enclosing_package(&rattle.source)? != krate.dir {
+                continue;
+            }
             let relative = rattle
                 .source
                 .strip_prefix(&base)
@@ -366,6 +371,7 @@ fn committed(source: &Path, repository: &Path) -> Result<String> {
                 || name == "SNEK_PRINT_DIGEST"
                 || name == "SNEK_INTERPRET_DIGEST"
                 || name.contains(':')
+                || bundled_source(name)
             {
                 continue;
             }
@@ -396,6 +402,30 @@ fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn bundled_source(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("rattle/") else {
+        return false;
+    };
+    let folder = rest.split('/').next().unwrap_or_default();
+    matches!(
+        folder,
+        "mirtext"
+            | "interpret"
+            | "cpython"
+            | "cpython_glue"
+            | "cpython_raw"
+            | "cpython_values"
+            | "ffi_free"
+            | "ffi_parked"
+            | "ffi_runtime"
+            | "history"
+            | "jni_raw"
+            | "napi_raw"
+            | "napi_values"
+            | "record"
+    )
+}
+
 fn safe_relative(path: &str) -> Result<&Path> {
     let path = Path::new(path);
     ensure!(
@@ -414,41 +444,21 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
 
 fn load(hash: &str, cache: &Path, mir_url: Option<&str>) -> Result<Package> {
     let path = cache.join(format!("{hash}.rpkg.zst"));
-    if !path.is_file() {
-        let base = mir_url
-            .context("the MIR package is absent and mir_url is not configured")?
-            .trim_end_matches('/');
-        let url = format!("{base}/{hash}.rpkg.zst");
-        let output = Command::new("curl")
-            .args([
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--url",
-                &url,
-            ])
-            .output()
-            .with_context(|| format!("fetching {url}"))?;
-        ensure!(
-            output.status.success(),
-            "fetching {url} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    let (packed, fresh) = packed(hash, cache, mir_url)?;
+    let json = match unpack(hash, &packed) {
+        Ok(json) => json,
+        Err(error) => {
+            if !fresh {
+                let _ = fs::remove_file(&path);
+            }
+            return Err(error);
+        }
+    };
+    if fresh {
         let temporary = NamedTempFile::new_in(cache)?;
-        fs::write(temporary.path(), &output.stdout)?;
+        fs::write(temporary.path(), &packed)?;
         temporary.persist(&path).map_err(|error| error.error)?;
     }
-    let packed = fs::read(&path)?;
-    let mut decoder = zstd::Decoder::new(&packed[..]).context("MIR package is not zstd")?;
-    let mut json = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut json)?;
-    ensure!(
-        hex(Sha256::digest(&json)) == hash,
-        "MIR package {hash} has the wrong SHA-256"
-    );
     match load_bytes(&json)? {
         Baseline::Loaded(package) => Ok(*package),
         Baseline::OlderSchema { version } => bail!("MIR package uses older schema {version}"),
@@ -458,40 +468,63 @@ fn load(hash: &str, cache: &Path, mir_url: Option<&str>) -> Result<Package> {
 fn load_hash_file(bytes: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Baseline> {
     let hash = hash_line(bytes)?;
     let path = cache.join(format!("{hash}.rpkg.zst"));
-    if !path.is_file() {
-        let base = mir_url
-            .context("the MIR baseline is absent from cache and mir_url is not configured")?;
-        let url = format!("{}/{}.rpkg.zst", base.trim_end_matches('/'), hash);
-        let output = Command::new("curl")
-            .args([
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--url",
-                &url,
-            ])
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "fetching {url} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    let (packed, fresh) = packed(&hash, cache, mir_url)?;
+    let json = match unpack(&hash, &packed) {
+        Ok(json) => json,
+        Err(error) => {
+            if !fresh {
+                let _ = fs::remove_file(&path);
+            }
+            return Err(error);
+        }
+    };
+    if fresh {
         let temporary = NamedTempFile::new_in(cache)?;
-        fs::write(temporary.path(), &output.stdout)?;
+        fs::write(temporary.path(), &packed)?;
         temporary.persist(&path).map_err(|error| error.error)?;
     }
-    let packed = fs::read(&path)?;
-    let mut decoder = zstd::Decoder::new(&packed[..])?;
+    load_bytes(&json)
+}
+
+fn packed(hash: &str, cache: &Path, mir_url: Option<&str>) -> Result<(Vec<u8>, bool)> {
+    let path = cache.join(format!("{hash}.rpkg.zst"));
+    if path.is_file() {
+        return Ok((fs::read(&path)?, false));
+    }
+    let base = mir_url
+        .context("the MIR package is absent and mir_url is not configured")?
+        .trim_end_matches('/');
+    let url = format!("{base}/{hash}.rpkg.zst");
+    let output = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--url",
+            &url,
+        ])
+        .output()
+        .with_context(|| format!("fetching {url}"))?;
+    ensure!(
+        output.status.success(),
+        "fetching {url} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok((output.stdout, true))
+}
+
+fn unpack(hash: &str, packed: &[u8]) -> Result<Vec<u8>> {
+    let mut decoder = zstd::Decoder::new(packed).context("MIR package is not zstd")?;
     let mut json = Vec::new();
     std::io::Read::read_to_end(&mut decoder, &mut json)?;
     ensure!(
         hex(Sha256::digest(&json)) == hash,
-        "baseline package {hash} has the wrong SHA-256"
+        "MIR package {hash} has the wrong SHA-256"
     );
-    load_bytes(&json)
+    Ok(json)
 }
 
 fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
@@ -533,7 +566,10 @@ mod tests {
         let settings =
             "3a768db992370cdc19207df3cac4d2fc942b219847dd8460770d78821d28ed4c  snek.toml\n";
         let markers = "77365ba7ac665341881ac6180bfeedd1e44cb0ed3dc700cbc64c51d20044027c  SNEK_PRINT_DIGEST\nf262a886ccb72302603637c8adb7d54aeeeff11f7f7e2d5f6f4991cec1b5dfec  SNEK_INTERPRET_DIGEST\n";
-        let sources = format!("{settings}{markers}{source_hash}  rattle/example/src/lib.rt\n");
+        let sources = format!(
+            "{settings}{markers}{source_hash}  rattle/example/src/lib.rt\n{}  rattle/ffi_runtime/src/lib.rt\n",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        );
         fs::write(mir.join("sources.sha256"), &sources).expect("sources");
         let sources_hash = hex(Sha256::digest(sources.as_bytes()));
         fs::write(mir.join("cases.txt"), b"cases").expect("cases");
