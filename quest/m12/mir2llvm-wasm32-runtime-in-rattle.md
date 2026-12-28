@@ -44,7 +44,6 @@ Implementation steps:
 ## Related
 
 - [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) - validates the `web.rs` wrapper layer above `wasm32.c`
-- [Validate raw-pointer atomic fetch and add UF float negative controls in mir2llvm-tv](/quest/m12/mir2llvm-tv-ptr-atomics-and-float-controls.md) - adds UF float controls covering `mir2llvm_wide`'s float helpers
 - [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) - upstream 32-bit `core`/`alloc`/`std` proofs
 
 ## Hosts
