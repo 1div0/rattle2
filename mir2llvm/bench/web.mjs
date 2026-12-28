@@ -1,7 +1,7 @@
 // run.mjs web.mjs JSON
 //
 // Times MoQ's receive and publish loops through real streams and, in Chromium, real WebCodecs objects. JSON is `{ glue, mode, js,
-// wire, mux, read, llvm, rust }`: where the glue is, what to do, and the files of moq-headers.ts, and by mir2wasmgc of frames.mir, of
+// wire, mux, read, llvm, rust }`: where the glue is, what to do, and the files of moq-headers.ts, and by the `frames` example of frames.mir, of
 // `next_unit` and of `messages::read`. The last two are the package of `mir2llvm` and the module of `mir2rs` that have all of these.
 //
 // `mode` is `time`, or `heap` for the same work between two full collections, whose `--trace-gc` lines run.py reads. Each workload
@@ -9,12 +9,12 @@
 //
 // - `none` has no codec: it knows each header already.
 // - `js` reads and writes a header with the handwritten varints of `moq/js`. It has no part in `control` and `scan`.
-// - `whole` lends mir2wasmgc all bytes, `header` only those of a header, and `linear` has each payload in the module's memory.
+// - `whole` lends the module all bytes, `header` only those of a header, and `linear` has each payload in the module's memory.
 //   `llvm whole` and so on do the same with mir2llvm's module, and `rust whole` and so on with mir2rs's.
 // - `+ transfer` gives an `EncodedVideoChunk` each buffer that the loop has made, and `+ byob` reads into one buffer again and again.
 // - `+ reuse` copies each chunk of a stream to one buffer of JavaScript's, in the very loop that `linear` has for the module's memory.
 
-import { named } from "./bench.mjs";
+import { named } from "./glue.mjs";
 
 const hasCodecs = typeof EncodedVideoChunk !== "undefined";
 /** Two varints of 9 bytes. */
@@ -734,15 +734,24 @@ function results({ readGc, readLender, gc, lender, linears }) {
 }
 
 async function opened(file, host) {
-	return (await WebAssembly.instantiate(await host.bytes(file))).instance.exports;
+	const exports = (await WebAssembly.instantiate(await host.bytes(file))).instance.exports;
+	return exports.allocate === undefined ? exports : named(exports, LINEAR);
 }
 
 /** What a module with a memory of its own lends from: `region` and as much as a loop lends at once. Its allocator grows the rest. */
 const LINEAR = 8 << 20;
 
-/** The functions of such a module, which give their numbers as mir2wasmgc's do. Their results go to the address that comes first. */
+/** The functions of such a module, which give their numbers as the web backend's do. Their results go to the address that comes first. */
 function numbered(raw, allocate) {
 	const { memory } = raw;
+	const pick = (name, path) => raw[name] ?? raw[path] ?? (() => { throw new Error(`missing ${path}`); });
+	const frame = pick("frame", "bench::frame");
+	const datagram = pick("datagram", "bench::datagram");
+	const putFrame = pick("put_frame", "bench::put_frame");
+	const putDatagram = pick("put_datagram", "bench::put_datagram");
+	const turn = pick("turn", "bench::turn");
+	const nextUnit = pick("next_unit", "moq_mux_core::annexb::next_unit");
+	const read = pick("read", "moq_wire::messages::read");
 	const [to, version, kind] = [allocate(128, 8), allocate(1, 1), allocate(1, 1)];
 	let view = new DataView(memory.buffer);
 	const seen = () => {
@@ -754,18 +763,18 @@ function numbered(raw, allocate) {
 	const head = (it) => [long(it, 0), long(it, 8), word(it, 16)];
 	return {
 		memory,
-		put_frame: raw.put_frame,
-		put_datagram: raw.put_datagram,
-		frame: (at, count) => (raw.frame(to, at, count), head(seen())),
-		datagram: (at, count) => (raw.datagram(to, at, count), head(seen())),
+		put_frame: putFrame,
+		put_datagram: putDatagram,
+		frame: (at, count) => (frame(to, at, count), head(seen())),
+		datagram: (at, count) => (datagram(to, at, count), head(seen())),
 		turn: (...all) => {
-			raw.turn(to, ...all);
+			turn(to, ...all);
 			const it = seen();
 			return [word(it, 0), word(it, 4)];
 		},
 		// `Result<Option<Span>, NalError>`, whose error is the tag 2.
 		next_unit: (at, count, isLast) => {
-			raw.next_unit(to, at, count, isLast);
+			nextUnit(to, at, count, isLast);
 			const it = seen();
 			const tag = word(it, 0);
 			return [Number(tag === 2), tag, word(it, 4), word(it, 8)];
@@ -773,11 +782,11 @@ function numbered(raw, allocate) {
 		// The error's tag is 255, and a GROUP has its three fields from the offset 8 on.
 		read: (first, second, at, count) => {
 			// `mir2rs`'s takes both as they are.
-			if (raw.allocate === undefined) raw.read(to, first, second, at, count);
+			if (raw.allocate === undefined) read(to, first, second, at, count);
 			else {
 				seen().setUint8(version, first);
 				view.setUint8(kind, second);
-				raw.read(to, version, kind, at, count);
+				read(to, version, kind, at, count);
 			}
 			const it = seen();
 			const tag = it.getUint8(to);
@@ -812,10 +821,11 @@ async function linear(file, host, Lender, count) {
 export async function main([json], host) {
 	const { glue, mode, js, wire, mux, read, llvm, rust } = JSON.parse(json);
 	const { Lender } = await host.load(glue);
-	const [gc, muxGc, readGc] = [await opened(wire, host), await opened(mux, host), await opened(read, host)];
-	const own = { js: await host.load(js), gc, muxGc, readGc };
+	const [rawGc, rawMuxGc, rawReadGc] = [await opened(wire, host), await opened(mux, host), await opened(read, host)];
 	const most = VIDEO.K256k;
-	const [lender, muxLender, readLender] = [gc, muxGc, readGc].map((it) => new Lender(it));
+	const [lender, muxLender, readLender] = [rawGc, rawMuxGc, rawReadGc].map((it) => new Lender(it));
+	const [gc, muxGc, readGc] = [rawGc, rawMuxGc, rawReadGc].map((it) => numbered(it, it.allocate));
+	const own = { js: await host.load(js), gc, muxGc, readGc };
 	// A receiver has room for what is left of a frame and for the next chunk.
 	const [region, muxRegion] = [lender.reserve(2 * most + 65536), muxLender.reserve(most)];
 	const [ofLlvm, ofRust] = await Promise.all([`${llvm}/index.wasm`, rust].map((it) => linear(it, host, Lender, region.length)));

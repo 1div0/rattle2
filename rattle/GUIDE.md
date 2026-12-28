@@ -188,6 +188,7 @@ index.insert(seeds.tag(key), node);
 - `+`, `-`, `*`, `<<`, `/` and `[i]` are goals too. For input from a peer, use `checked_` or `saturating_`, or parse once into a type with the bound as an invariant.
 - Each operator on an `f32` or `f64` owes that the result isn't a NaN, even `x * 2.0`. `MaybeNan<f32>` and `Simd<T, N>` (up to 64 lanes) owe nothing: integer lanes wrap, and float lanes may be NaN. An integer lane's `/` or `%` by zero still panics.
 - `exp2_nearest`, `log2_nearest` and their kin give the nearest float, so the answer is the same everywhere. `cbrt_nearest` takes 1.6 times the instructions of glibc's `cbrt`, and about as many with FMA.
+- **`cos`, `ln`, `exp`, `log10`, `acos` and `powf` on an `f64` use `mul_add`, which wasm32 has no instruction for,** even with `+simd128`. The contracts and the interpreter's answers count on its single rounding, so no translator splits it: `mir2rs` writes Rust's `mul_add`, a software `fma` there, and `mir2llvm` [refuses it for wasm32](../docs/mir2llvm.md#what-it-refuses-at-32-bits). One `cos` per rotation made `fma` [13% of a CELT decoder's samples](https://github.com/kixel-ai/rattle2/issues/608). Where a hot wasm32 path needs less, such as an answer rounded to `f32` on a bounded domain, write a polynomial for that domain with `*` and `+`, and state its error bound.
 
 ### Core's low-level helpers
 
