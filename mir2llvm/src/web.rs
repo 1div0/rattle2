@@ -203,6 +203,13 @@ fn name_of(surface: &Surface) -> String {
     }
 }
 
+/// The names of foundation crates as their public JavaScript packages expose them.
+fn public_name(name: &str) -> String {
+    name.replace("slab_store::store::", "slab::store::")
+        .replace("kuic_varint::coding::", "kuic_base::coding::")
+        .replace("kuic_varint::varint::", "kuic_base::varint::")
+}
+
 fn is_borrowed(surface: &Surface) -> bool {
     match surface {
         Surface::Named { lifetimes, .. } => !lifetimes.is_empty(),
@@ -531,7 +538,7 @@ impl Describer<'_> {
         let owner = parts.next().and_then(|it| it.strip_prefix("impl-"));
         Ok(Function {
             call: owner.map_or(last.into(), |owner| format!("{owner}::{last}")),
-            export: snek_ts::public_name(&own.path),
+            export: public_name(&own.path),
             path: own.path.clone(),
             parameters,
             result: self.number(emitter, own.result.described.clone()?)?,
@@ -549,7 +556,7 @@ impl Describer<'_> {
             return Ok(it);
         }
         let number = self.description.types.len();
-        self.description.names.push(snek_ts::public_name(&key.0));
+        self.description.names.push(public_name(&key.0));
         self.known.insert(id, number);
         self.numbers.insert(key, number);
         self.description.types.push(Is::Hidden);

@@ -358,6 +358,10 @@ fn a_half_goes_away_from_zero() {
         )
         .expect("room");
     }
+    // Only this one may be given a NaN.
+    mir += "fn t::maybe(_0: maybe_nan_f64) -> maybe_nan_f64 { let _1: maybe_nan_f64 _1 = to_whole.any_nan.ties_away maybe_nan_f64 _0 return _1 }";
+    interface +=
+        "public_fn t::maybe {\nparameter it \"MaybeNan<f64>\"\nresult \"MaybeNan<f64>\"\n}";
     passes("rounds", &interface, &mir);
 }
 

@@ -717,9 +717,18 @@ function nanChecks(api, { functions, types }) {
 		const fn = functions.find((it) => it.call === name);
 		assert(types[fn.parameters[0].of] === name && types[fn.result] === name, name + " descriptor");
 		const identity = api.nan[name];
-		assert(Number.isNaN(identity(NaN)), name + " NaN");
-		assert(identity(0.1) === (name.endsWith("single") ? Math.fround(0.1) : 0.1), name + " precision");
 		refuses(() => identity("NaN"), "invalid scalar");
+		if (name.startsWith("maybe_")) {
+			assert(Number.isNaN(identity(NaN)), name + " accepts NaN");
+		} else {
+			refuses(() => identity(NaN), "invalid scalar");
+		}
+		if (name.endsWith("single")) {
+			refusesRange(() => identity(0.1), "f32 is not exact");
+			assert(identity(Math.fround(0.1)) === Math.fround(0.1), name + " exact precision");
+		} else {
+			assert(identity(0.1) === 0.1, name + " precision");
+		}
 	}
 	return true;
 }
