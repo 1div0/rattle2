@@ -1,5 +1,20 @@
 use super::*;
 
+/// Stages below `root`, with an empty stdlib and checkout.
+#[cfg(unix)]
+pub(crate) fn sealed(root: &Path) -> Result<Sealed> {
+    let sealed = Sealed {
+        stdlib: root.join("stdlib"),
+        checkout: root.join("checkout"),
+        commit: String::new(),
+        work_root: root.to_owned(),
+        code: CODE,
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    fs::create_dir(&sealed.checkout)?;
+    Ok(sealed)
+}
+
 #[test]
 fn relative_paths_reject_absolute_and_parent_escape() {
     assert!(relative("proofs/input").is_ok());
