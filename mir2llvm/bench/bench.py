@@ -344,7 +344,7 @@ def run(crates, runs):
             builds["Rattle x86-64-v3"] = lambda: (output(*inside, *build), (folder / "rattle/rattle", None))[1]
         commands = {}
 
-        def build(name):
+        def make(name):
             log = folder / f"{re.sub(r'\W+', '-', name)}.log"
             log.unlink(missing_ok=True)
             LOCAL.env = os.environ | {LOG: str(log)}
@@ -353,7 +353,7 @@ def run(crates, runs):
             return made
 
         with ThreadPoolExecutor(4) as pool:
-            programs = dict(zip(builds, pool.map(build, builds)))
+            programs = dict(zip(builds, pool.map(make, builds)))
         # The recorded cases, for a program that reads some.
         has_cases = "stdin" in (folder / "bench.rs").read_text()
         cases = folder / "inputs.txt" if has_cases else None
