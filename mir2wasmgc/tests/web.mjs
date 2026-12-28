@@ -165,7 +165,7 @@ function getElement(view, at, type) {
 }
 
 export async function main([input], host) {
-	const { folder, crates, motion, first, second, lent, widths, nan } = JSON.parse(input);
+	const { folder, crates, borrows, first, second, lent, widths, nan } = JSON.parse(input);
 	if (first && second) return contractChecks(first, second, host);
 	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
 	if (widths) return lentWidthChecks(widths, host);
@@ -175,7 +175,7 @@ export async function main([input], host) {
 	const wasm = await host.bytes(folder + "/index.wasm");
 	const api = await instantiate(wasm, json);
 	if (nan) return nanChecks(api, description);
-	if (motion) return aliases(api, description, motion, host);
+	if (borrows) return aliases(api);
 	if (crates.length > 1) {
 		const { exercise } = await host.load(folder + "/consumer.mjs");
 		exercise(api, description.names);
@@ -591,7 +591,7 @@ function refusesRange(run, why) {
 	throw new Error("accepted " + why);
 }
 
-async function aliases(api, description, motion, host) {
+function aliases(api) {
 	const journal = (method, ...args) => api.call("boundary::owned::impl-Journal::" + method, ...args);
 	const first = journal("new");
 	const other = journal("new");
@@ -606,16 +606,17 @@ async function aliases(api, description, motion, host) {
 	refuses(() => journal("bytes", other), "moved handle");
 	refuses(() => journal("finish", other), "moved handle");
 	assert(journal("finish", first) === 8942n, "Journal::finish");
-	const fn = description.functions.find((fn) => fn.call === "scalar_chroma");
-	const rows = await host.text(motion + "/mir/calls.txt");
-	const row = rows.trim().split("\n").map(JSON.parse).find((it) => it.call === fn.call);
-	const values = new Web(api, description);
-	const args = row.args.map((arg, i) => values.argument(fn.parameters[i], arg).given[0]);
-	const [dst, src, ...rest] = args;
-	const overlap = api.region(16384 + dst.bytes.length - 1, src.bytes.length);
-	refuses(() => api.call(fn.export, dst, overlap, ...rest), "overlapping slice");
-	assert(hexOf(dst.bytes) === row.args[0], "overlap wrote output");
-	assert(api.call(fn.export, ...args) === row.result && hexOf(dst.bytes) === row.after[0], "adjacent loans");
+	const copied = (to, from) => api.call("boundary::cases::copied", to, from);
+	const all = api.region(16384, 8);
+	all.bytes.set([1, 2, 3, 4, 5, 6, 7, 8]);
+	const to = api.region(16384, 4);
+	// One byte is in both, from either end, and then all of them are.
+	refuses(() => copied(to, api.region(16384 + 3, 4)), "overlapping slice");
+	refuses(() => copied(api.region(16384 + 3, 4), to), "overlapping slice");
+	refuses(() => copied(to, to), "overlapping slice");
+	assert(hexOf(all.bytes) === "0102030405060708", "overlap wrote output");
+	assert(copied(to, api.region(16384 + 4, 3)) === 3n, "adjacent loans");
+	assert(hexOf(all.bytes) === "0506070405060708", "adjacent loans wrote something else");
 	return true;
 }
 

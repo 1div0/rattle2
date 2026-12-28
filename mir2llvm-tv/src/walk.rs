@@ -7,7 +7,7 @@ use crate::llvm;
 use crate::module::{Module, Symbol};
 use crate::rope::{Piece, Rope};
 use crate::smt::{self, Question};
-use crate::term::{Node, Space, T};
+use crate::term::{Node, Space, T, mask};
 use rattle_ir::syntax::Statement;
 use rattle_ir::types::{Environment, Id};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -269,7 +269,9 @@ pub enum Part {
 impl Part {
     pub fn bytes(&self) -> u64 {
         match self {
-            Part::Leaf(it) => llvm::stored_bytes(&it.register()).unwrap_or(0),
+            // LLVM has a bit for each lane.
+            Part::Leaf(it) if it.scalar.kind == Kind::Bool => it.bytes().div_ceil(8),
+            Part::Leaf(it) => it.bytes(),
             Part::Whole(size) => *size,
         }
     }
@@ -722,8 +724,14 @@ impl<'p> Walk<'_, 'p> {
     }
 
     /// MIR reads or writes here, so there is memory.
-    pub fn touches(&mut self, state: &mut State, space: Option<Space>, address: T, size: u64) {
-        let size = self.m.terms.number(size);
+    pub fn touches(
+        &mut self,
+        state: &mut State,
+        space: Option<Space>,
+        address: T,
+        size: u64,
+    ) -> Step<()> {
+        let size = self.m.terms.number(size)?;
         let region = Region {
             space,
             address,
@@ -732,6 +740,7 @@ impl<'p> Walk<'_, 'p> {
         if !state.regions.contains(&region) {
             state.regions.push(region);
         }
+        Ok(())
     }
 
     /// Whether LLVM may touch these bytes, and the memory that they are in: one that never changes, or else the shared one.
@@ -745,7 +754,7 @@ impl<'p> Walk<'_, 'p> {
         let (base, offset) = self.m.terms.split_address(address);
         let mut all = state.regions.clone();
         for it in &state.live {
-            let size = self.m.terms.number(it.size);
+            let size = self.m.terms.number(it.size)?;
             all.push(Region {
                 space: None,
                 address: it.address,
@@ -758,13 +767,10 @@ impl<'p> Walk<'_, 'p> {
             let Some(room) = self.m.terms.known(it.size) else {
                 continue;
             };
-            let inside = offset.wrapping_sub(start);
-            if own == base
-                && let Ok(inside) = u64::try_from(inside)
-                && inside
-                    .checked_add(size)
-                    .is_some_and(|end| u128::from(end) <= room)
-            {
+            // Addresses wrap around at their own width.
+            let inside = i128::from(offset) - i128::from(start);
+            let inside = inside as u128 & mask(self.m.terms.word());
+            if own == base && inside + u128::from(size) <= room {
                 if is_write && it.space.is_some() {
                     return failed("LLVM writes to what never changes");
                 }
@@ -775,7 +781,7 @@ impl<'p> Walk<'_, 'p> {
             return Ok(None);
         }
         let mut goal = self.m.terms.bit(false);
-        let needed = self.m.terms.number(size);
+        let needed = self.m.terms.number(size)?;
         for it in all.iter().filter(|it| it.space.is_none()) {
             let inside = self.m.terms.sub(address, it.address);
             let fits = self.m.terms.at_most(false, needed, it.size);
@@ -791,9 +797,9 @@ impl<'p> Walk<'_, 'p> {
     }
 
     /// `noalias` says that nothing else touches what is reached through a pointer, if one of both writes.
-    pub fn accessed(&mut self, state: &State, address: T, size: u64, is_write: bool) {
+    pub fn accessed(&mut self, state: &State, address: T, size: u64, is_write: bool) -> Step<()> {
         if self.exclusive.is_empty() || size == 0 {
-            return;
+            return Ok(());
         }
         for (other, own, wrote) in self.accesses.clone() {
             if !(is_write || wrote) {
@@ -808,7 +814,7 @@ impl<'p> Walk<'_, 'p> {
                 // They are apart if neither starts within the other.
                 let first = self.m.terms.sub(address, other);
                 let second = self.m.terms.sub(other, address);
-                let (own, size) = (self.m.terms.number(own), self.m.terms.number(size));
+                let (own, size) = (self.m.terms.number(own)?, self.m.terms.number(size)?);
                 let a = self.m.terms.at_most(false, own, first);
                 let b = self.m.terms.at_most(false, size, second);
                 let goal = self.m.terms.and(a, b);
@@ -818,13 +824,14 @@ impl<'p> Walk<'_, 'p> {
             }
         }
         self.accesses.push((address, size, is_write));
+        Ok(())
     }
 
     // ---- Registers and their bytes
 
     /// The bytes that LLVM has for a register of this type. A bit has none, so it stays what it is.
     pub fn bytes_of(&mut self, ty: &llvm::Ty, it: &Reg) -> Step<Rope> {
-        let size = llvm::stored_bytes(ty)?;
+        let size = llvm::stored_bytes(ty, self.m.llvm.target)?;
         let mut rope = Rope::new();
         match it {
             Reg::Term(it) if self.poison.contains_key(it) => {
@@ -837,7 +844,7 @@ impl<'p> Walk<'_, 'p> {
             Reg::Undef => rope.push(size, Piece::Hole),
             Reg::Poison => return Err("storing poison".into()),
             Reg::Private(_) => return Err("the address of an `alloca` in memory".into()),
-            Reg::Lanes(lanes) if ty.lane_bits()? % 8 == 0 => {
+            Reg::Lanes(lanes) if ty.lane_bits(self.m.llvm.target)? % 8 == 0 => {
                 for lane in lanes {
                     match lane {
                         Reg::Term(it) => rope.push_term(&self.m.terms, *it),
@@ -871,7 +878,7 @@ impl<'p> Walk<'_, 'p> {
         }
         if let [(_, Piece::Narrow(it))] = bytes.pieces() {
             let it = *it;
-            let bits = ty.lane_bits()?;
+            let bits = ty.lane_bits(self.m.llvm.target)?;
             if self.m.terms.width(it) != bits * ty.lanes().unwrap_or(1) {
                 return Err("a register read as another type".into());
             }
@@ -883,7 +890,7 @@ impl<'p> Walk<'_, 'p> {
                 }
             });
         }
-        let bits = ty.lane_bits()?;
+        let bits = ty.lane_bits(self.m.llvm.target)?;
         if bits % 8 != 0 {
             return Err(format!("reading {bits} bits from bytes").into());
         }

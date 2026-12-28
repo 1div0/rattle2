@@ -53,7 +53,6 @@ just msf-js                     # list where moq's own Rust and TypeScript diffe
 just track-js                   # give moq's own TypeScript the scripts of a track, beside moq-net (needs the network)
 just json-js                    # list where moq's own Rust and TypeScript send other frames of the same values (needs the network)
 just kodecs-syntax-streams      # compare the H.264 parser with kodecs' own on ITU-T's conformance streams
-just h264-cabac release         # test the CABAC engine inside kodecs-h264, with all conformance streams (debug, release or asan)
 just opus-range release         # test the range decoder inside kodecs-opus (debug, release or asan), or count its instructions (sim)
 just route-algebra              # translate the rule and cases of kixel-net's Agda proof again, which `just prove` checks
 just mux-tests                  # run moq-mux's own jitter tests with the port beside the real buffer
@@ -62,10 +61,9 @@ just hls-export-tests           # run moq-hls's own tests and random broadcasts 
 just comb release               # test the comb filter inside kodecs-opus (debug, release or asan), or time it (sim or bench)
 just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
 just js moq_auth moq_route      # compile one web package in .tmp/js
-just gc-bench                   # compare the WebAssembly GC of mir2wasmgc with mir2rs's and with moq/js (web: MoQ's loops through streams and WebCodecs)
-just mir2wasm                   # prove the compiler to WebAssembly, and rewrite and test its modules
-just mir2wasm-bench             # compare it with mir2rs, rustc and LLVM
+just gc-bench                   # compare the WebAssembly GC of mir2wasmgc with mir2llvm's and mir2rs's for wasm32 and with moq/js (web: MoQ's loops through streams and WebCodecs)
 just llvm                       # compare the objects of mir2llvm with Rattle's interpreter
+just llvm-web                   # run mir2llvm's web packages for wasm32 in Node, Bun and Chromium against Rattle's interpreter
 nix develop .#tv --command cargo run -p mir2llvm-tv # check each function that mir2llvm writes against its MIR, with Z3 and Bitwuzla
 just c c_abi_models             # make a shared and a static library that C calls, of proven MIR and with no Rust. `--target all` makes it for each platform, and `--debug` writes what debuggers need
 just lines c_abi_models         # write where each statement of its MIR is in the source, for `--debug`. Only on Linux
@@ -87,8 +85,6 @@ just miri -E 'package(slab)'    # do that for one crate or for tests by name, wh
 just test-prove                 # test `snek` on true and false contracts, and with a damaged cache
 just test-external              # test it on a crate that uses those of other repositories
 just stdlib                     # prove the standard library from source instead, which takes minutes
-just stdlib32                   # see what fails of it for pointers of 32 bits
-just stdlib32-programs spike    # print which functions of a program are proved only for 64 bits
 just bootstrap                  # build the compiler from source instead, which takes hours
 just on azure-x64 bootstrap     # run one on a copy on another host, where its results stay
 ```

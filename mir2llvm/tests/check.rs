@@ -412,6 +412,10 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         name: "bits".into(),
         run: Box::new(bits),
     });
+    jobs.push(Job {
+        name: "helpers".into(),
+        run: Box::new(helpers),
+    });
     for variant in [
         tested(),
         Variant::new("all", 2, Facts::ALL),
@@ -1501,20 +1505,73 @@ fn shuffles(folder: &Path) -> Result<String> {
     Ok(" (only compiled)".into())
 }
 
+/// Every target's helpers for wide integers as an object of their own, which shows only what LLVM calls. An image may have two.
+fn helpers(folder: &Path) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let mut expected = BTreeSet::from(["roundeven", "roundevenf"]);
+    expected.extend(["__udivti3", "__umodti3", "__divti3", "__modti3"]);
+    expected.extend([
+        "__floatuntidf",
+        "__floatuntisf",
+        "__floattidf",
+        "__floattisf",
+    ]);
+    for target in Target::ALL {
+        let name = target.name();
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let text = mir2llvm::wide(&options)?.text;
+        let mut objects = Vec::new();
+        for index in 0..2 {
+            let module = tools::save(folder.join(format!("{name}-{index}.ll")), &text)?;
+            objects.push(tools::object(&module, 2, &options)?);
+        }
+        let mut nm = Command::new("llvm-nm");
+        nm.args(["--extern-only", "--defined-only", "--format=just-symbols"]);
+        let shown = tools::run(nm.arg(&objects[0]))?;
+        let prefix = if target.is_apple() { "_" } else { "" };
+        let shown = shown
+            .lines()
+            .map(|it| it.strip_prefix(prefix).unwrap_or(it))
+            // Constants of floats, of which a linker for Windows keeps one of each.
+            .filter(|it| {
+                !(target.is_windows() && (it.starts_with("__real@") || it.starts_with("__xmm@")))
+            });
+        let shown: BTreeSet<&str> = shown.collect();
+        if shown != expected {
+            return Err(format!("the helpers for {name} show {shown:?}"));
+        }
+        let mut linker = mir2llvm::system::linker(&options);
+        linker.args(&objects);
+        match target {
+            _ if target.is_apple() => linker.arg("-dylib"),
+            _ if target.is_windows() => {
+                let source = tools::save(folder.join(format!("{name}.c")), mir2llvm::WINDOWS)?;
+                let support = folder.join(format!("{name}-windows.o"));
+                tools::run(&mut mir2llvm::tools::compile(
+                    &source, target, false, &support,
+                ))?;
+                linker.arg(support).args(["/dll", "/noentry"])
+            }
+            _ => linker.arg("-shared"),
+        };
+        let image = folder.join(name);
+        match target.is_windows() {
+            true => linker.arg(format!("/out:{}", image.display())),
+            false => linker.arg("-o").arg(&image),
+        };
+        tools::run(&mut linker)?;
+    }
+    Ok(" (only linked)".into())
+}
+
 /// Compile both instruction sets on every host, and run the objects this CPU supports.
 fn bits(folder: &Path) -> Result<String> {
     std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
-    let exports = [
-        "rounds",
-        "schedule",
-        "deposit",
-        "extract_bits",
-        "product",
-        "wide",
-        "left",
-        "right",
-    ]
-    .map(String::from);
+    let program = rattle_ir::parse::parse(include_str!("bits.mir"))?;
+    let exports: Vec<String> = program.functions.keys().cloned().collect();
     let request = Request {
         exports: &exports,
         ..Request::default()
@@ -1532,6 +1589,12 @@ fn bits(folder: &Path) -> Result<String> {
     let accelerated = false;
     let main = folder.join("bits.rs");
     let driver = include_str!("kit/bits_main.in");
+    let mut others = String::new();
+    for ty in ["i8", "i16", "i32", "i64", "i128", "u128"] {
+        for name in ["deposit", "extract_bits", "product"] {
+            others += &format!("pub fn {name}_{ty}(x:*mut u8,y:*mut u8,out:*mut u8);\n");
+        }
+    }
     std::fs::write(
         &main,
         format!(
@@ -1546,6 +1609,7 @@ fn bits(folder: &Path) -> Result<String> {
                 pub fn wide(x:u64,y:u64,high:*mut u8)->u64;
                 pub fn left(x:u32,y:u32,n:u8)->u32;
                 pub fn right(x:u32,y:u32,n:u8)->u32;
+                {others}
             }}
         }}
         fn main() {{ unsafe {{ {driver} }} }}
@@ -1574,7 +1638,7 @@ fn bits(folder: &Path) -> Result<String> {
             facts: Facts::ALL,
             ..Options::default()
         };
-        let text = kit::translate(include_str!("bits.mir"), &request, &options)?;
+        let text = mir2llvm::translate(&program, &request, &options)?.text;
         let module = folder.join(format!("{name}.ll"));
         std::fs::write(&module, text).map_err(|it| it.to_string())?;
         let object = tools::object(&module, 3, &options)?;

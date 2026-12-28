@@ -13,7 +13,7 @@ use crate::map::Map;
 use crate::modules::{Module, Modules};
 use crate::ops::{self, Scalar};
 use crate::surface::Kind;
-use crate::syntax::{Constant, Inline, Term, Ty};
+use crate::syntax::{Binary, Constant, Inline, Mode, Rvalue, Statement, Term, Ty, Vector};
 use crate::types::{Environment, HEAP, Held, Id, Result, Type, Types, pick};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
@@ -97,6 +97,8 @@ pub struct Emitter<'t, 'p> {
     pub kinds: HashMap<Id, Option<Result<Rc<Kind>>>>,
     /// The functions that keep their names, for unsafe Rust to call.
     entries: &'t [String],
+    /// The names of all public items and exports, one of which may be what a conversion would be called.
+    public: BTreeSet<String>,
     functions: Names<Instance>,
     addressed: Names<Instance>,
     dispatches: Names<Dispatch>,
@@ -148,6 +150,10 @@ pub struct Output {
 pub fn emit(types: &mut Types, request: &Request) -> Result<Output> {
     let mut tables = Vec::new();
     let mut fits = HashSet::new();
+    let interface = request.interface;
+    let exports = request.modules.iter().flat_map(|it| &it.exports);
+    let paths = interface.functions.keys().chain(interface.types.keys());
+    let public: BTreeSet<String> = paths.chain(exports).map(|it| short(it)).collect();
     loop {
         let before = tables.len();
         let mut emitter = Emitter {
@@ -162,6 +168,7 @@ pub fn emit(types: &mut Types, request: &Request) -> Result<Output> {
             api: Api::default(),
             kinds: HashMap::new(),
             entries: request.entries,
+            public: public.clone(),
             functions: Names(HashMap::new()),
             addressed: Names(HashMap::new()),
             dispatches: Names(HashMap::new()),
@@ -253,9 +260,34 @@ impl Emitter<'_, '_> {
     /// The function's own attributes. Rust may ignore each of them, as Rattle may.
     fn attributes(&self, path: &str) -> String {
         let hint = self.types.program.functions[path].hint;
+        let is_shift_wrapper = self.types.program.functions[path]
+            .body
+            .as_ref()
+            .ok()
+            .map(Vec::as_slice)
+            .is_some_and(|body| {
+                matches!(
+                    body,
+                    [
+                        Statement::Vector(
+                            _,
+                            Vector::EachLane(Rvalue::Binary(
+                                Binary::Shl(Mode::Wrapping) | Binary::Shr(Mode::Wrapping),
+                                _,
+                                _,
+                                _,
+                            )),
+                        ),
+                        Statement::Return(_)
+                    ]
+                )
+            });
         let inline = match hint.inline {
             None => "",
             Some(Inline::Always) if self.goal == Goal::Speed => fold::INLINE_ALWAYS,
+            Some(Inline::Hint) if self.goal == Goal::Speed && is_shift_wrapper => {
+                fold::INLINE_ALWAYS
+            }
             Some(Inline::Hint | Inline::Always) => "#[inline]\n",
             Some(Inline::Never) => "#[inline(never)]\n",
         };
@@ -269,8 +301,25 @@ impl Emitter<'_, '_> {
     fn function_name(&self, number: usize, path: &str) -> String {
         match self.is_entry(path) {
             true => short(path),
-            false => fold::name(&format!("f{number}_{}", short(path))),
+            false => fold::name(&self.numbered(format!("f{number}_{}", short(path)))),
         }
+    }
+
+    /// A name that starts with a kind and a number, or a longer one if an entry keeps that name.
+    fn numbered(&self, mut name: String) -> String {
+        while self.entries.iter().any(|it| short(it) == name) {
+            name.push('_');
+        }
+        name
+    }
+
+    /// What converts a type with this name, which nothing public is called.
+    pub fn converter(&self, ty: &str, how: &str) -> String {
+        let mut name = format!("{ty}__{how}");
+        while self.public.contains(&name) {
+            name.push('_');
+        }
+        name
     }
 
     /// The name of a function with these arguments, which it adds to the output.
@@ -304,7 +353,9 @@ impl Emitter<'_, '_> {
         if is_new {
             self.queue.push_back(Item::Addressed(number, key));
         }
-        Ok(fold::pointer(&fold::name(&format!("ptr{number}"))))
+        Ok(fold::pointer(&fold::name(
+            &self.numbered(format!("ptr{number}")),
+        )))
     }
 
     fn addressed_text(&mut self, number: usize, (path, own): &Instance) -> Result<Written> {
@@ -315,7 +366,7 @@ impl Emitter<'_, '_> {
             parameters.push(format!("a{index}: {}", self.ty(ty)?));
             arguments.push(format!("a{index}"));
         }
-        let name = fold::name(&format!("ptr{number}"));
+        let name = fold::name(&self.numbered(format!("ptr{number}")));
         Ok(Written {
             text: format!(
                 "#[inline(never)]\npub unsafe fn {name}({}) -> {} {{\n    {function}({})\n}}\n",
@@ -481,7 +532,7 @@ impl Emitter<'_, '_> {
         if is_new {
             self.queue.push_back(Item::Dispatch(number, dispatch));
         }
-        fold::name(&format!("dyn{number}"))
+        fold::name(&self.numbered(format!("dyn{number}")))
     }
 
     fn dispatch_text(&mut self, number: usize, dispatch: &Dispatch) -> Result<Written> {
@@ -541,7 +592,7 @@ impl Emitter<'_, '_> {
             ),
             Purpose::Constant(index, ty) => (format!("constant {index}"), self.ty(*ty)?),
         };
-        let name = fold::name(&format!("dyn{number}"));
+        let name = fold::name(&self.numbered(format!("dyn{number}")));
         Ok(Written {
             text: format!(
                 "pub unsafe fn {name}({parameters}) -> {result} {{\n    \
@@ -608,7 +659,7 @@ impl Emitter<'_, '_> {
         if is_new {
             self.queue.push_back(Item::Static(path.to_string()));
         }
-        Ok(format!("S{number}_{}", short(path)))
+        Ok(self.numbered(format!("S{number}_{}", short(path))))
     }
 
     pub fn thread_local_name(&mut self, path: &str) -> Result<String> {
@@ -619,7 +670,7 @@ impl Emitter<'_, '_> {
         if is_new {
             self.queue.push_back(Item::ThreadLocal(path.to_string()));
         }
-        Ok(format!("L{number}_{}", short(path)))
+        Ok(self.numbered(format!("L{number}_{}", short(path))))
     }
 
     fn static_environment(&mut self, terms: &[Term]) -> Environment {
@@ -890,7 +941,7 @@ impl Emitter<'_, '_> {
                     Type::Named(path, _) => format!("T{number}_{}", short(path)),
                     _ => format!("V{number}"),
                 };
-                let name = fold::name(&name);
+                let name = fold::name(&self.numbered(name));
                 if is_new {
                     let text = self
                         .definition(&name, id)

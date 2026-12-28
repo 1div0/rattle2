@@ -3,21 +3,10 @@
 version = 4
 
 [[package]]
-name = "aac_bits_spike"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
-name = "aac_dsp_spike"
-version = "0.0.0"
-dependencies = [
- "aac_dsp_spike",
- "mir2rs",
- "record",
-]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aho-corasick"
@@ -284,14 +273,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fallible_collections"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "fanout"
 version = "0.0.0"
 dependencies = [
@@ -346,6 +327,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
+ "miniz_oxide",
  "zlib-rs",
 ]
 
@@ -383,23 +365,6 @@ dependencies = [
  "r-efi",
  "rand_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "h264_cabac_spike"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
-name = "h264_mc_spike"
-version = "0.0.0"
-dependencies = [
- "h264_mc_spike",
- "mir2rs",
- "record",
 ]
 
 [[package]]
@@ -751,6 +716,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
 name = "mir2llvm"
 version = "0.0.0"
 dependencies = [
@@ -760,6 +735,8 @@ dependencies = [
  "rattle-lower",
  "serde",
  "serde_json",
+ "sha2",
+ "snek-ts",
  "tempfile",
  "toml",
 ]
@@ -1498,6 +1475,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"
@@ -1609,6 +1590,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
 name = "siphasher"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1646,6 +1633,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "snek-ffi",
+ "snek-release",
  "tar",
  "tempfile",
  "toml",
@@ -1663,9 +1651,27 @@ dependencies = [
  "rattle-lower",
  "serde",
  "serde_json",
+ "sha2",
  "snek-ts",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "snek-release"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -1859,6 +1865,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.22+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
+dependencies = [
+ "indexmap",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
 ]
 
 [[package]]
@@ -2133,6 +2152,9 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "wire_simd"

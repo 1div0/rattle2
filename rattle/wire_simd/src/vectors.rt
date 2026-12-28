@@ -1,5 +1,7 @@
 //! The loops on many lanes at a time.
 
+ghost { from std.List use zip_with };
+
 use crate::{Read, scalar};
 use std::simd::{cmp::*, num::*, prelude::*};
 use core::slice::{chunk_at_mut, copy_chunk_at};
@@ -49,4 +51,15 @@ pub fn mask(bytes: &mut [u8], key: u32)
         at += 32;
     }
     scalar::mask(bytes, key, at);
+}
+
+pub fn blend(bytes: [u8; 16], samples: [i16; 16]) -> [u8; 16]
+    ensures { result ≡ zip_with specs.blended bytes samples }
+{
+    // Both loads come first, as `mir2rs` finds each instruction only where no other call is between its steps.
+    let row = u8x16::from_array(bytes);
+    let samples = i16x16::from_array(samples);
+    let clamped: u8x16 = samples.simd_max(i16x16::splat(0)).simd_min(i16x16::splat(255)).cast();
+    let sums = clamped.cast::<u16>() + row.cast::<u16>() + u16x16::splat(1);
+    (sums >> u16x16::splat(1)).cast::<u8>().to_array()
 }

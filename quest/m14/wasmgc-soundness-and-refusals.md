@@ -4,12 +4,12 @@
 
 Fix all verified P0/P1 soundness, compiler-panic, and web-binding refusal bugs in [`mir2wasmgc`](/mir2wasmgc) from [`#443`](https://github.com/kixel-ai/rattle2/pull/443), [`#485`](https://github.com/kixel-ai/rattle2/pull/485), [`#496`](https://github.com/kixel-ai/rattle2/pull/496), [`#499`](https://github.com/kixel-ai/rattle2/pull/499), and [`#508`](https://github.com/kixel-ai/rattle2/pull/508) so `mir2wasmgc` upholds `AGENTS.md`'s refusal rule ("never emit code that might be wrong") across every MIR construct and web export shape.
 
-Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (owned by [`/quest/m13/node-abi-and-js-floats.md`](/quest/m13/node-abi-and-js-floats.md)), subtype-struct enums ([`/quest/m14/wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)), or deleting `parity/js/qmux.ts` / `translate.rs` `"player"` hack (owned by [`/quest/m9/delete-concluded-spikes-and-dead-drag.md`](/quest/m9/delete-concluded-spikes-and-dead-drag.md)).
+Non-goals: unified JS float/`MaybeNan` validation in `snek-ts/src/shared.mjs` (owned by [`/quest/m13/node-abi-and-js-floats.md`](/quest/m13/node-abi-and-js-floats.md)) or subtype-struct enums ([`/quest/m14/wasmgc-subtype-enums.md`](/quest/m14/wasmgc-subtype-enums.md)).
 
 ## Plan
 
 Decided 2026-12-27 (maintainer, `/quest-plan`):
-- ✅ Gate this quest behind [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md): since `js/auth` is decoupled behind that spike, fix these P0/P1 `mir2wasmgc` bugs only if `mir2wasmgc` survives the spike, and retire this quest alongside `mir2wasmgc` if `mir2llvm -> wasm32` wins (rejected: fixing `mir2wasmgc` immediately before the web-backend spike decides its fate).
+- ✅ Gate this quest behind the spike of `mir2llvm -> wasm32`, which won: the maintainer [accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148) that it [replaces `mir2wasmgc`](/docs/mir2llvm.md#for-the-web). Since `js/auth` is decoupled behind that spike, fix these P0/P1 `mir2wasmgc` bugs only if `mir2wasmgc` survives the spike, and retire this quest alongside `mir2wasmgc` if `mir2llvm -> wasm32` wins (rejected: fixing `mir2wasmgc` immediately before the web-backend spike decides its fate).
 
 1. **Fix nonzero dangling object pointer miscompilation (P0, `#508`)**
    - Refuse lowering nonzero `Expr::Dangling(number)` into uncounted `Lead::Object` in [`mir2wasmgc/src/emit.rs:1270-1277`](/mir2wasmgc/src/emit.rs#L1270-L1277) (or propagate `is_counted` forward across `Vars::derive` in [`vars.rs:176-184`](/mir2wasmgc/src/vars.rs#L176-L184) so nonzero dangling pointers always stay counted).
@@ -42,9 +42,8 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 
 ## Required
 
-- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - run only if `mir2wasmgc` survives the spike; retire alongside `mir2wasmgc` if `mir2llvm -> wasm32` wins
+- [Switch snek js from mir2wasmgc to mir2llvm's wasm32 target](/quest/m14/snek-js-on-mir2llvm.md) - retires this quest alongside `mir2wasmgc`
 
 ## Related
 
 - [Fix mir2llvm Node-API cross-target ABI, unified JS MaybeNan/f32 validation, and Go/Swift kept-borrow FFI bugs](/quest/m13/node-abi-and-js-floats.md) - unifies `shared.mjs` float validation with `web.mjs`
-- [Delete concluded spikes, fallible_collections, and stale cache/JS drag](/quest/m9/delete-concluded-spikes-and-dead-drag.md) - removes `translate.rs` `"player"` hack and duplicate `parity/js/qmux.ts`

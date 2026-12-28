@@ -66,7 +66,7 @@ pub fn program(json: &[u8]) -> Result<Program> {
     decode::program(&items(json)?)
 }
 
-/// The text of the MIR in either, as [`crate::parse`] and `rattle/mir2wasm` read it. With `functions`, it is only that of
+/// The text of the MIR in either, as [`crate::parse`] reads it. With `functions`, it is only that of
 /// these, and of the types that they name.
 pub fn text(json: &[u8], functions: &[String]) -> Result<String> {
     let items = items(json)?;

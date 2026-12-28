@@ -4,6 +4,7 @@
 //! releases have the lines of the programs whose libraries other hosts make with debug information, and Git their hashes. No proof
 //! covers them.
 
+use crate::glue;
 use crate::measure_core::go;
 use crate::repo::{self, Repo};
 use crate::report::Outcome;
@@ -32,8 +33,12 @@ pub fn committed(repo: &Repo, folder: &str) -> Result<Digest> {
 /// Finds the lines of each of these programs, and writes their hashes.
 pub fn write(words: &[String]) -> Result<()> {
     let host = Host::open()?;
+    let folders = kept(&host.manifest, words)?;
+    let chains = folders.iter().map(|it| host.chain(it));
+    let chains: Vec<_> = chains.collect::<Result<_>>()?;
+    glue::write_all(&host.repo, &host.manifest, &host.generated(&chains))?;
     let mut sources = host.repo.sources()?;
-    for folder in kept(&host.manifest, words)? {
+    for folder in folders {
         let place = host.repo.folder(&folder);
         let was = fs::read_to_string(place.join("mir").join(repo::SOURCES_FILE))?;
         ensure!(

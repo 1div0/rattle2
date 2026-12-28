@@ -45,10 +45,6 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 - linux - runs `opt -passes=verify` across `Target::ALL`, `just mir --upload`, and `just ci`
 - x86_64 - proves regenerated `*_node` glue crates
 
-## Related
-
-- [Stop committing large generated FFI glue crates](/quest/m13/stop-committing-generated-ffi-glue.md) - removes checked-in `moq_wire_node` bloat
-
 ## Validation
 
 - **Proven:** regenerated `kept_node`, `slab_node`, and `moq_wire_node` glue passed Rattle theorem, MIR, executable, print, and interpreter stages, and their 64-bit MIR was uploaded with `just mir --upload`. The proof covers Rattle's MIR and its stated contracts.

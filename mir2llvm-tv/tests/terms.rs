@@ -156,7 +156,7 @@ fn rewrites_agree_with_the_solvers() {
     let mut questions = Vec::new();
     for seed in 0..4000 {
         let mut pair = Pair {
-            terms: Terms::default(),
+            terms: Terms::new(64),
             random: Random(seed),
             facts: Vec::new(),
         };
@@ -184,7 +184,7 @@ fn rewrites_agree_with_the_solvers() {
 fn operators_give_the_right_numbers() {
     let mut numbers: Vec<u8> = (0..=255).step_by(5).collect();
     numbers.extend([1, 2, 3, 4, 7, 8, 9, 126, 127, 128, 129, 252, 253, 254]);
-    let mut t = Terms::default();
+    let mut t = Terms::new(64);
     for &x in &numbers {
         for &y in &numbers {
             let (p, q) = (x as i8, y as i8);
@@ -319,4 +319,22 @@ fn operators_give_the_right_numbers() {
         let it = t.sign_extend(a, 16);
         assert_eq!(t.known(it), Some((i16::from(p) as u16).into()));
     }
+}
+
+/// An address and what it ends with are of the module's own width, and a number that this lacks is refused.
+#[test]
+fn words_of_each_width() {
+    for (word, most) in [(32, u64::from(u32::MAX)), (64, u64::MAX)] {
+        let mut t = Terms::new(word);
+        let base = t.any_word();
+        assert_eq!(t.width(base), word);
+        for offset in [0, 4, -4, i64::from(i32::MIN), i64::from(i32::MAX)] {
+            let address = t.plus(base, offset);
+            assert_eq!(t.split_address(address), (base, offset), "{word} bits");
+        }
+        let last = t.number(most).expect("it fits");
+        assert_eq!((t.known(last), t.width(last)), (Some(most.into()), word));
+    }
+    let why = Terms::new(32).number(1 << 32).expect_err("it is one more");
+    assert!(why.contains("32 bits"), "{why}");
 }
