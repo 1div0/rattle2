@@ -423,6 +423,23 @@ fn owned(function_lines: &str, type_lines: &str) -> String {
 }
 
 #[test]
+fn an_opaque_owner_drops_its_linear_fields() {
+    let mir = "fn c::f(_0: t0) -> t0 { term t0 = c::T return _0 }
+        fn c::drop(_0: non_null) -> unit { return 0:unit }
+        type c::T { term t0 = c::Lease variant(t0, u32) }
+        type c::Lease { variant(u32) }";
+    for visibility in ["private", "public"] {
+        let fields = format!(
+            "field \"lease\" \"Lease\" {visibility}\nfield \"id\" \"u32\" private\ndrop \"c::drop\""
+        );
+        let interface = owned("parameter x \"T\" \"c::T\"\nresult \"T\" \"c::T\"", &fields)
+            + "public_type c::Lease {\nfield \"id\" \"u32\" private\n}\n";
+        let api = export(&interface, mir, "").expect("the owner is opaque");
+        assert!(api.contains("impl Drop for T {") && !api.contains("pub struct Lease"));
+    }
+}
+
+#[test]
 fn owned_types_and_their_markers() {
     let method =
         "on \"T\" \"c::T\"\nreceiver \"&mut self\" \"c::T\"\nresult \"&mut Self\" \"c::T\"";
@@ -1466,6 +1483,22 @@ fn coroutines() {
         let error = poll(entry, label).expect_err("a coroutine");
         assert!(
             error.contains("no translation for `a coroutine`"),
+            "{error}"
+        );
+    }
+}
+
+/// The interpreter can identify these on 64 bits. A single Rust translation has to work on 32 bits too.
+#[test]
+fn a_call_must_also_match_on_narrow_targets() {
+    for (a, b) in [("usize", "u64"), ("i64", "isize")] {
+        let mir = format!(
+            "fn f(_0: {a}) -> unit {{ let _1: unit _1 = call g(_0) return _1 }}
+                           fn g(_0: {b}) -> unit {{ return 0:unit }}"
+        );
+        let error = translated(&mir, "f").expect_err("target-dependent signature");
+        assert!(
+            error.contains("call of g") && error.contains(a) && error.contains(b),
             "{error}"
         );
     }

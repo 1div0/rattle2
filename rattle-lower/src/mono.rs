@@ -10,6 +10,8 @@
 
 pub mod effects;
 mod lower;
+pub mod place;
+pub mod share;
 mod table;
 
 use crate::export::ExportSchema;
@@ -220,7 +222,7 @@ pub enum CallTarget {
 }
 
 /// Where a witness's constant is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConstantTarget {
     /// A `usize`.
     Number(u64),
@@ -404,7 +406,7 @@ fn kind_of(path: &str, program: &Program, request: &Request, exports: &ExportSch
         return FuncKind::Declared;
     }
     let of = path.split("::").next().unwrap_or_default();
-    match exports.stand_ins.iter().any(|it| it == of) {
+    match exports.stand_ins.contains(&of) {
         true => FuncKind::StandIn(of.into()),
         false => FuncKind::Body,
     }

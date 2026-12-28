@@ -6,8 +6,9 @@
 //! that nothing else reads.
 
 use crate::syntax::*;
-use crate::types::{Environment, Id, Result, Type, Types, lookup};
-use std::collections::{BTreeMap, HashMap};
+use crate::types::{Id, Type};
+use rattle_lower::mono::{CallTarget, FuncKind, MonoFunc, MonoProgram, Scope, TypeTable};
+use std::collections::HashMap;
 
 /// What one step does in each lane.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,9 +132,8 @@ impl Steps {
     }
 
     /// What this step and those before it are together.
-    pub fn fused(&self, types: &mut Types, step: &Step) -> Option<Fused> {
-        let [byte, short, word] =
-            [Int::U8, Int::I16, Int::U16].map(|it| types.intern(Type::Int(it)));
+    pub fn fused(&self, types: &TypeTable, step: &Step) -> Option<Fused> {
+        let [byte, short, word] = [types.known.u8, types.known.i16, types.known.u16];
         let step = self.resolved(step.clone());
         let (Action::Cast(kind, from, to), &[of]) = (step.action, &step.arguments[..]) else {
             return None;
@@ -197,9 +197,7 @@ fn is_of_integers(kind: Cast) -> bool {
 
 /// Finds what a statement does in each lane.
 pub struct Reader<'t, 'p> {
-    pub types: &'t mut Types<'p>,
-    /// The crates whose functions aren't translated from their bodies.
-    pub stand_ins: &'t BTreeMap<String, String>,
+    pub program: &'t MonoProgram<'p>,
 }
 
 /// A function that calls one that calls another, and so on, is more than one step.
@@ -207,20 +205,15 @@ const DEPTH: usize = 4;
 
 impl Reader<'_, '_> {
     /// The step that a statement is, if it is one, among these locals.
-    pub fn step(
-        &mut self,
-        statement: &Statement,
-        locals: &[Id],
-        environment: &Environment,
-    ) -> Option<Step> {
-        self.step_within(statement, locals, environment, DEPTH)
+    pub fn step(&self, statement: &Statement, locals: &[Id], scope: &Scope) -> Option<Step> {
+        self.step_within(statement, locals, scope, DEPTH)
     }
 
     fn step_within(
-        &mut self,
+        &self,
         statement: &Statement,
         locals: &[Id],
-        environment: &Environment,
+        scope: &Scope,
         depth: usize,
     ) -> Option<Step> {
         match statement {
@@ -230,15 +223,15 @@ impl Reader<'_, '_> {
                 arguments: vec![argument(operand)],
             }),
             Statement::Vector(_, Vector::EachLane(Rvalue::Binary(op, ty, a, b))) => {
-                let ty = self.types.resolve(*ty, environment).ok()?;
+                let ty = self.program.types.resolve(*ty, &scope.environment).ok()?;
                 Some(Step {
                     action: Action::Binary(*op, ty),
                     arguments: vec![argument(a), argument(b)],
                 })
             }
             Statement::Vector(_, Vector::EachLane(Rvalue::Cast(kind, from, to, operand))) => {
-                let from = self.types.resolve(*from, environment).ok()?;
-                let to = self.types.resolve(*to, environment).ok()?;
+                let from = self.program.types.resolve(*from, &scope.environment).ok()?;
+                let to = self.program.types.resolve(*to, &scope.environment).ok()?;
                 Some(Step {
                     action: Action::Cast(*kind, from, to),
                     arguments: vec![argument(operand)],
@@ -247,11 +240,13 @@ impl Reader<'_, '_> {
             Statement::Call(local, callee, operands) => {
                 // Few calls give a vector, and this is for no others.
                 let result = *locals.get(*local)?;
-                if depth == 0 || !matches!(self.types.get(result), Type::Simd(..)) {
+                if depth == 0 || !matches!(self.program.types.get(result), Type::Simd(..)) {
                     return None;
                 }
-                let (path, arguments) = self.callee(callee, environment).ok()??;
-                let mut step = self.only_step(&path, &arguments, result, depth - 1)?;
+                let CallTarget::Direct(id) = scope.call(callee).ok()? else {
+                    return None;
+                };
+                let mut step = self.only_step(&self.program[id], result, depth - 1)?;
                 for it in &mut step.arguments {
                     if let Argument::Local(parameter) = *it {
                         *it = argument(operands.get(parameter)?);
@@ -263,49 +258,12 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// The function that always runs, if there is one.
-    fn callee(
-        &mut self,
-        callee: &Callee,
-        environment: &Environment,
-    ) -> Result<Option<(String, Vec<Id>)>> {
-        let known = |generics: &[Generic]| -> Result<Option<Vec<Id>>> {
-            generics
-                .iter()
-                .map(|it| match it {
-                    Generic::Known(term) => lookup(environment, *term).map(Some),
-                    _ => Ok(None),
-                })
-                .collect()
-        };
-        Ok(match callee {
-            Callee::Function(path, generics) => known(generics)?.map(|it| (path.clone(), it)),
-            Callee::Method(Generic::Known(witness), trait_name, index, more) => {
-                let witness = lookup(environment, *witness)?;
-                match known(more)? {
-                    Some(more) => Some(self.types.method(witness, trait_name, *index, &more)?),
-                    None => None,
-                }
-            }
-            _ => None,
-        })
-    }
-
     /// What a function does, if that is one step on its parameters and nothing else.
-    fn only_step(
-        &mut self,
-        path: &str,
-        arguments: &[Id],
-        result: Id,
-        depth: usize,
-    ) -> Option<Step> {
-        if let Some((name, _)) = path.split_once("::")
-            && self.stand_ins.contains_key(name)
-        {
+    fn only_step(&self, own: &MonoFunc, result: Id, depth: usize) -> Option<Step> {
+        if own.kind != FuncKind::Body || own.signature.as_ref().ok()?.result != result {
             return None;
         }
-        let program = self.types.program;
-        let function = program.functions.get(path)?;
+        let function = own.source;
         let Ok([statements @ .., Statement::Return(returned)]) = function.body.as_deref() else {
             return None;
         };
@@ -313,20 +271,16 @@ impl Reader<'_, '_> {
         if statements.len() > 4 {
             return None;
         }
-        let environment = self
-            .types
-            .instantiate(&function.generics, arguments, 0)
+        let locals = own
+            .scope
+            .locals
+            .iter()
+            .cloned()
+            .collect::<Result<Vec<_>, _>>()
             .ok()?;
-        if self.types.resolve(function.result, &environment).ok()? != result {
-            return None;
-        }
-        let mut locals = Vec::new();
-        for &ty in &function.locals {
-            locals.push(self.types.resolve(ty, &environment).ok()?);
-        }
         let mut steps = Steps::default();
         for statement in statements {
-            let step = self.step_within(statement, &locals, &environment, depth)?;
+            let step = self.step_within(statement, &locals, &own.scope, depth)?;
             let (Statement::Assign(local, _)
             | Statement::Vector(local, _)
             | Statement::Call(local, ..)) = statement
