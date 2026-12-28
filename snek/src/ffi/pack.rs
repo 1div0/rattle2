@@ -703,10 +703,14 @@ kotlinc "$1" -d "$fast"
 kotlinc -classpath "$fast:$COROUTINES" "$2"/*.kt -d "$3"
 rm -f "$fast"
 # What the JAR's POM asks for, from the names that Maven has these jars by.
+cd "$(dirname "$3")"
+jar xf "$KOTLIN_STDLIB" META-INF/MANIFEST.MF
+jar xf "$COROUTINES" META-INF/kotlinx_coroutines_core.version
 {
-	unzip -p "$KOTLIN_STDLIB" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Implementation-Version: //p' | head -n 1
-	unzip -p "$COROUTINES" META-INF/kotlinx_coroutines_core.version
-} >"$(dirname "$3")/versions"
+	tr -d '\r' <META-INF/MANIFEST.MF | sed -n 's/^Implementation-Version: //p'
+	cat META-INF/kotlinx_coroutines_core.version
+} >versions
+rm -r META-INF
 "#;
     let result = Command::new("nix")
         .args([
