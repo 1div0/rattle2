@@ -125,11 +125,16 @@ fn a_full_disk_is_no_answer() {
 
 #[test]
 fn only_its_own_refusal_counts() {
-    let output =
-        "error: rattle/spike: Rattle proved `spike` only for x86_64-linux, which has 64 bits\n";
+    let output = "error: rattle/spike: Rattle proved `spike` only for x86_64-linux, which is 64-bit little-endian\n";
     assert!(is_refusal("spike", output));
     assert!(!is_refusal("slab", output));
     assert!(!is_refusal("spike", "error: linking failed"));
+    let atomic = "mir2rs requires 64-bit atomics to have the alignment of u64";
+    let floats = "mir2rs requires SSE2 on 32-bit x86 to avoid x87 double rounding";
+    assert!(is_refusal("boundary", atomic));
+    assert!(!is_refusal("boundary", floats));
+    assert!(is_refusal("mir2rs_portability", floats));
+    assert!(!is_refusal("mir2rs_portability", atomic));
 }
 
 #[test]

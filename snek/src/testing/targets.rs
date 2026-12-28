@@ -13,11 +13,11 @@ use alloc::{format, vec};
 #[cfg(test)]
 mod test;
 
-/// Rattle proved it only for x86-64, and `mir2rs` refuses it on 32 bits.
+/// Rattle proved it only for x86-64, and `mir2rs` requires 64-bit little-endian.
 const WIDE: &str = "spike";
 
-/// What Miri interprets, on any host. It lacks NEON's shifts, so an ARM host's own target would fail.
-pub const INTERPRETED: &str = "x86_64-unknown-linux-gnu";
+/// Miri’s default on any host. It lacks NEON's shifts, so an ARM host's own target would fail.
+const INTERPRETED: &str = "x86_64-unknown-linux-gnu";
 
 /// The word for Rattle's own interpreter, which runs no Rust.
 pub const INTERPRETER: &str = "interp";
@@ -76,10 +76,10 @@ pub struct Target {
     listed: Runner,
     is_chosen: bool,
     without: &'static [&'static str],
-    only: &'static [&'static str],
-    /// Only the tests of these run, if there are any, and the other crates only have to build.
-    /// Also checks that it refuses this crate.
-    pub refuses: Option<&'static str>,
+    /// Override the manifest selection. An empty slice runs only refusal checks.
+    only: Option<&'static [&'static str]>,
+    /// Also check that compilation fails for each of these for the expected reason.
+    pub refuses: &'static [&'static str],
 }
 
 impl Target {
@@ -100,8 +100,8 @@ impl Target {
             is_only_built: false,
             is_chosen: false,
             without: &[],
-            only: &[],
-            refuses: None,
+            only: None,
+            refuses: &[],
         }
     }
 
@@ -205,14 +205,19 @@ impl Target {
                 self.name
             )));
         }
-        let only: BTreeSet<_> = self.only.iter().map(|it| (*it).to_owned()).collect();
+        let only: BTreeSet<_> = self
+            .only
+            .unwrap_or_default()
+            .iter()
+            .map(|it| (*it).to_owned())
+            .collect();
         let mut unknown = host.iter().chain(&here).chain(&only);
         if let Some(it) = unknown.find(|it| !members.contains(*it)) {
             return Err(Error(format!(
                 "a snek.toml says where `{it}` is tested, and no crate of the workspace has that name"
             )));
         }
-        if !only.is_empty() {
+        if self.only.is_some() {
             return Ok(only);
         }
         if self.is_chosen {
@@ -328,7 +333,7 @@ pub fn all(host: &Host) -> Vec<Target> {
         Target {
             emulator: Some("wasmtime"),
             without: &[],
-            refuses: Some(WIDE),
+            refuses: &[WIDE],
             ..Target::new("wasm32", "wasm32", Runner::Wasm32)
         }
         .smoked()
@@ -351,7 +356,7 @@ pub fn all(host: &Host) -> Vec<Target> {
         // Check the 32-bit refusal even on hosts that can't run armv7.
         Target {
             is_only_built: true,
-            refuses: Some(WIDE),
+            refuses: &[WIDE],
             ..Target::new("armv7-gnu", "armv7", Runner::Armv7)
         }
         .built_for("armv7-unknown-linux-gnueabihf"),
@@ -363,10 +368,28 @@ pub fn all(host: &Host) -> Vec<Target> {
         // The loops that a target without any gets.
         Target {
             select: vec!["--test", "interpreter"],
-            only: &["h264_transform", "wire_simd"],
+            only: Some(&["h264_transform", "wire_simd"]),
             ..miri("miri-scalar")
         }
         .set("RUSTFLAGS", "--cfg mir2rs_scalar"),
+        // Compare the other scalar alignment and byte order with the same recorded answers.
+        Target {
+            runtime: Some(""),
+            only: Some(&["mir2rs_portability", "moq_wire", "slab"]),
+            refuses: &[WIDE, "boundary"],
+            ..miri("miri-i686").built_for("i686-unknown-linux-gnu")
+        },
+        Target {
+            runtime: Some(""),
+            only: Some(&["mir2rs_portability", "moq_wire", "slab", "boundary"]),
+            refuses: &[WIDE],
+            ..miri("miri-s390x").built_for("s390x-unknown-linux-gnu")
+        },
+        Target {
+            only: Some(&[]),
+            refuses: &["mir2rs_portability"],
+            ..miri("miri-i586").built_for("i586-unknown-linux-gnu")
+        },
     ]
 }
 
