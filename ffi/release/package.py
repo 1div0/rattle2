@@ -27,6 +27,7 @@ import zipfile
 EPOCH = 0
 LANGUAGES = ("python", "swift", "kotlin", "c", "cpp", "go", "node", "react-native", "web")
 NATIVE = frozenset(LANGUAGES) - {"node", "react-native", "web"}
+CURRENT_COMMIT = ""
 
 
 def fail(message: str) -> "NoReturn":
@@ -92,7 +93,18 @@ def cargo_facts(source: Path) -> dict[str, object]:
     }
 
 
-def mir_hashes(source: Path, bindings: Path, package_name: str) -> dict[str, str]:
+def mir_hashes(source: Path, bindings: Path, package_name: str, requested: list[str]) -> dict[str, str]:
+    explicit: dict[str, str] = {}
+    for item in requested:
+        name, separator, raw_path = item.partition("=")
+        if not separator or not name or not raw_path:
+            fail(f"invalid --mir {item!r}, expected CRATE=PATH")
+        path = Path(raw_path)
+        if not path.is_file():
+            fail(f"committed MIR digest {path} does not exist")
+        explicit[name] = digest(path)
+    if explicit:
+        return dict(sorted(explicit.items()))
     found: dict[str, str] = {}
     roots = [source, bindings]
     # A multi-crate library's Cargo manifest is beside the repository's rattle/ tree.  The
@@ -176,7 +188,7 @@ def verify_native(root: Path, headers: Path, check_symbols: bool = True) -> None
     # stale archive before it can be put into a wheel or a JVM package.  Toolchains without nm
     # are accepted only when a sidecar attestation names the library's symbol digest.
     symbols = required_symbols(headers) if check_symbols else set()
-    nm = shutil.which("nm")
+    nm = shutil.which("llvm-nm") or shutil.which("nm")
     if not symbols or nm is None:
         if not sidecars:
             fail(f"cannot verify exported symbols in {root}: nm is unavailable and no attestation exists")
@@ -187,9 +199,7 @@ def verify_native(root: Path, headers: Path, check_symbols: bool = True) -> None
             # portable across the host nm implementations.  The same symbols are checked in
             # the corresponding static or Unix shared library.
             continue
-        output = subprocess.run(
-            [nm, "-g", str(library)], capture_output=True, text=True, check=False
-        )
+        output = subprocess.run([nm, "-g", str(library)], capture_output=True, text=True, check=False)
         if output.returncode != 0:
             fail(f"cannot inspect native library {library}: {output.stderr.strip()}")
         exported = {line.rsplit(None, 1)[-1].lstrip("_") for line in output.stdout.splitlines() if line.strip()}
@@ -205,7 +215,9 @@ def required_symbols(headers: Path) -> set[str]:
             continue
         if path.name == "std.h" or path.name == "std.hpp":
             continue
-        text = path.read_text(errors="replace")
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(errors="replace"), flags=re.DOTALL)
+        text = re.sub(r"//[^\n]*", "", text)
+        prefix = path.stem + "_"
         text = "\n".join(
             line
             for line in text.splitlines()
@@ -213,7 +225,7 @@ def required_symbols(headers: Path) -> set[str]:
         )
         for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", text):
             name = match.group(1)
-            if name not in {"if", "for", "while", "switch", "sizeof", "static", "inline"}:
+            if name.startswith(prefix) and name not in {"if", "for", "while", "switch", "sizeof", "static", "inline"}:
                 result.add(name)
     return result
 
@@ -273,9 +285,33 @@ def package_info(info: dict[str, object], files_: dict[str, bytes]) -> bytes:
     return stamp(value)
 
 
-def wheel(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path, abi: str) -> str:
+PYTHON_PLATFORMS = {
+    "linux-x64": "manylinux_2_28_x86_64",
+    "linux-arm64": "manylinux_2_28_aarch64",
+    "mac-x64": "macosx_13_0_x86_64",
+    "mac-arm64": "macosx_13_0_arm64",
+    "windows-x64": "win_amd64",
+    "windows-arm64": "win_arm64",
+}
+
+
+def wheel(
+    out: Path,
+    args: argparse.Namespace,
+    info: dict[str, object],
+    binding: Path,
+    libraries: Path,
+    abi: str,
+    target: str,
+) -> str:
     entries = directory_entries(binding / "python", "")
-    entries.update(native_entries(libraries, "lib/"))
+    entries.update(
+        {
+            f"lib/{relative}": path.read_bytes()
+            for relative, path in native_files(libraries)
+            if path.suffix in {".so", ".dylib", ".pyd"}
+        }
+    )
     package = str(args.name).replace("-", "_")
     entries[f"{package}/py.typed"] = b""
     candidates = [
@@ -296,7 +332,7 @@ def wheel(out: Path, args: argparse.Namespace, info: dict[str, object], binding:
     ).encode()
     entries[f"{dist}/WHEEL"] = (
         "Wheel-Version: 1.0\nGenerator: snek-ffi\nRoot-Is-Purelib: false\n"
-        f"Tag: {abi}\n"
+        f"Tag: {abi}-{PYTHON_PLATFORMS[target]}\n"
     ).encode()
     entries[f"{dist}/snek-ffi.json"] = package_info(info, entries)
     record = "".join(
@@ -304,16 +340,65 @@ def wheel(out: Path, args: argparse.Namespace, info: dict[str, object], binding:
         for name, data in sorted(entries.items())
     ) + f"{dist}/RECORD,,\n"
     entries[f"{dist}/RECORD"] = record.encode()
-    name = f"{args.name}-{args.version}-{abi}-manylinux_2_28_x86_64.whl"
+    name = f"{args.name}-{args.version}-{abi}-{PYTHON_PLATFORMS[target]}.whl"
     zip_write(out / name, entries)
     return name
 
 
-def archive(out: Path, filename: str, info: dict[str, object], binding: Path, libraries: Path, roots: list[str]) -> str:
+def python_wheels(
+    out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path
+) -> list[str]:
+    result = []
+    for abi, tag in [("cp311-abi3", "abi3"), ("cp315-abi3t", "abi3t")]:
+        root = libraries / tag
+        if not root.is_dir():
+            fail(f"no Python {tag} libraries were built in {root}")
+        for target, platform_tag in PYTHON_PLATFORMS.items():
+            library = root / target
+            if library.is_dir():
+                result.append(wheel(out, args, info, binding, library, abi, target))
+    if not result:
+        fail(f"no Python target libraries were built in {libraries}")
+    return result
+
+
+def sdist(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path) -> str:
+    root = f"{args.name}-{args.version}"
+    entries: dict[str, bytes] = {}
+    for relative, path in files(binding / "python"):
+        entries[f"{root}/{relative}"] = path.read_bytes()
+    entries[f"{root}/pyproject.toml"] = (
+        "[build-system]\nrequires = [\"setuptools>=68\"]\nbuild-backend = \"setuptools.build_meta\"\n\n"
+        "[project]\n"
+        f"name = \"{args.name}\"\nversion = \"{args.version}\"\n"
+        "requires-python = \">=3.11\"\n"
+        "[tool.setuptools]\npackages = [\""
+        + str(args.name).replace("-", "_")
+        + "\"]\n"
+    ).encode()
+    for relative, path in native_files(libraries):
+        entries[f"{root}/lib/{relative}"] = path.read_bytes()
+    entries[f"{root}/snek-ffi.json"] = package_info(info, entries)
+    name = f"{args.name}-{args.version}.tar.gz"
+    tar_write(out / name, entries)
+    return name
+
+
+def archive(
+    out: Path,
+    filename: str,
+    info: dict[str, object],
+    binding: Path,
+    libraries: Path,
+    roots: list[str],
+    support: dict[str, bytes] | None = None,
+) -> str:
     entries: dict[str, bytes] = {}
     for root in roots:
         entries.update(directory_entries(binding / root, f"{root}/"))
     entries.update(native_entries(libraries, "lib/"))
+    if support:
+        entries.update(support)
     entries["snek-ffi.json"] = package_info(info, entries)
     tar_write(out / filename, entries)
     return filename
@@ -322,6 +407,14 @@ def archive(out: Path, filename: str, info: dict[str, object], binding: Path, li
 def jar(out: Path, filename: str, info: dict[str, object], binding: Path, libraries: Path) -> str:
     entries = directory_entries(binding / "kotlin")
     entries.update(native_entries(libraries, "lib/"))
+    classes = libraries / "classes.jar"
+    if not classes.is_file():
+        fail(f"Kotlin classes.jar is missing from {libraries}")
+    with zipfile.ZipFile(classes) as compiled:
+        for item in compiled.infolist():
+            if not item.is_dir():
+                entries[item.filename] = compiled.read(item.filename)
+    entries = {name: data for name, data in entries.items() if not name.endswith(".kt")}
     entries["META-INF/maven/pom.xml"] = (
         f"<project><modelVersion>4.0.0</modelVersion><groupId>snek.ffi</groupId>"
         f"<artifactId>{info['name']}</artifactId><version>{info['version']}</version></project>\n"
@@ -332,48 +425,97 @@ def jar(out: Path, filename: str, info: dict[str, object], binding: Path, librar
 
 
 def swift(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path) -> str:
-    prefix = f"{args.name}.xcframework/"
-    entries = {f"{prefix}{name}": data for name, data in directory_entries(binding / "swift").items()}
-    entries.update({f"{prefix}libs/{name}": data for name, data in native_entries(libraries).items()})
-    entries[f"{prefix}Info.plist"] = (
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-        "<plist version=\"1.0\"><dict><key>CFBundlePackageType</key><string>XFWK</string>"
-        "<key>XCFrameworkFormatVersion</key><string>1.0</string></dict></plist>\n"
-    ).encode()
+    entries = xcframework_entries(args, binding, libraries)
+    entries.update({f"swift/{name}": data for name, data in directory_entries(binding / "swift").items()})
+    for name, path in directory_entries(binding / "include"):
+        if name != "snek/std.h":
+            entries[f"swift/include/{name}"] = path.read_bytes()
     entries["snek-ffi.json"] = package_info(info, entries)
     name = f"{args.name}-{args.version}.xcframework.zip"
     zip_write(out / name, entries)
     escaped_name = json.dumps(args.name)
-    escaped_archive = json.dumps(name)
     package = (
-        "// Generated by snek ffi pack.\n"
+        "// swift-tools-version: 5.9\n"
         "import PackageDescription\n\n"
-        f"let package = Package(name: {escaped_name}, products: [.library(name: {escaped_name}, targets: [{escaped_name}])], targets: [.binaryTarget(name: {escaped_name}, path: {escaped_archive})])\n"
+        f"let package = Package(name: {escaped_name}, products: [.library(name: {escaped_name}, targets: [{escaped_name}])], targets: [.binaryTarget(name: \"{args.name}Binary\", path: \"{args.name}.xcframework\"), .target(name: {escaped_name}, dependencies: [\"{args.name}Binary\"], path: \"swift\")])\n"
     )
     (out / "Package.swift").write_text(package)
     return name
 
 
+def xcframework_entries(args: argparse.Namespace, binding: Path, libraries: Path) -> dict[str, bytes]:
+    apple = ["mac-arm64", "mac-x64", "ios-arm64", "ios-simulator-arm64"]
+    if shutil.which("xcodebuild") is None:
+        fail("xcodebuild is required to create an XCFramework")
+    with tempfile.TemporaryDirectory() as directory:
+        framework = Path(directory) / f"{args.name}.xcframework"
+        command = ["xcodebuild", "-create-xcframework"]
+        for target in apple:
+            root = libraries / target
+            candidates = sorted(path for _, path in native_files(root) if path.suffix == ".a")
+            if not candidates:
+                fail(f"no Apple static library was built in {root}")
+            command += ["-library", str(candidates[0]), "-headers", str(binding / "include")]
+        result = subprocess.run(command + ["-output", str(framework)], capture_output=True, text=True, check=False)
+        if result.returncode:
+            fail(f"xcodebuild -create-xcframework failed: {result.stderr.strip()}")
+        return {f"{args.name}.xcframework/{relative}": path.read_bytes() for relative, path in directory_entries(framework)}
+
+
 def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path, react: bool, web: bool = False) -> str:
     root = binding / ("web" if web else ("react-native" if react else "node"))
-    entries = directory_entries(root)
-    entries.update(native_entries(libraries, "libs/"))
-    package_json = {
-        "name": args.name + ("-react-native" if react else "-web" if web else ""),
-        "version": args.version,
-        "type": "module",
-    }
+    if not root.is_dir():
+        fail(f"{root} does not exist")
+    source_entries = directory_entries(root)
+    package_json = {}
+    package_path = root / "package.json"
+    if package_path.is_file():
+        package_json = json.loads(package_path.read_text())
+    package_json.update({"name": args.name, "version": args.version, "type": "module"})
+    if web:
+        package_json.update({"main": "./index.mjs", "types": "./index.d.ts", "exports": {".": {"types": "./index.d.ts", "default": "./index.mjs"}}})
+    elif not react:
+        package_json.update({"main": "./index.mjs", "types": "./index.d.ts", "exports": {".": {"types": "./index.d.ts", "default": "./index.mjs"}, "./package.json": "./package.json"}})
+    entries = dict(source_entries)
     entries["package.json"] = (json.dumps(package_json, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    if react:
+        entries.update(react_native_libraries(args, binding, libraries))
+    elif not web:
+        host = next((path for relative, path in native_files(libraries) if relative.startswith("linux-x64/") and path.suffix == ".node"), None)
+        if host is None:
+            fail(f"no Linux x64 Node addon was built in {libraries}")
+        entries[f"{args.name}.node"] = host.read_bytes()
+        entries.update({f"libs/{relative}": path.read_bytes() for relative, path in native_files(libraries)})
     entries["snek-ffi.json"] = package_info(info, entries)
     name = f"{args.name}-{'react-native-' if react else 'web-' if web else ''}{args.version}.tgz"
-    tar_write(out / name, entries)
+    tar_write(out / name, {f"package/{relative}": data for relative, data in entries.items()})
     return name
+
+
+def react_native_libraries(args: argparse.Namespace, binding: Path, libraries: Path) -> dict[str, bytes]:
+    entries: dict[str, bytes] = {}
+    for relative, data in xcframework_entries(args, binding, libraries).items():
+        entries[f"libs/{relative}"] = data
+    for target, abi in [("android-arm64", "arm64-v8a"), ("android-x64", "x86_64")]:
+        root = libraries / target
+        for _, path in native_files(root):
+            if path.suffix == ".a":
+                entries[f"libs/{abi}/lib{args.name}.a"] = path.read_bytes()
+                break
+    return entries
 
 
 def aar(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path) -> str:
     entries = directory_entries(binding / "kotlin")
-    entries.update({f"jni/{name}": data for name, data in native_entries(libraries).items()})
+    classes = libraries / "classes.jar"
+    if not classes.is_file():
+        fail(f"Kotlin classes.jar is missing from {libraries}")
+    entries["classes.jar"] = classes.read_bytes()
+    for relative, path in native_files(libraries):
+        if relative.startswith("android-arm64/") and path.suffix == ".so":
+            entries[f"jni/arm64-v8a/{path.name}"] = path.read_bytes()
+        elif relative.startswith("android-x64/") and path.suffix == ".so":
+            entries[f"jni/x86_64/{path.name}"] = path.read_bytes()
     entries["AndroidManifest.xml"] = b'<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n'
     entries["META-INF/snek-ffi.json"] = package_info(info, entries)
     name = f"{args.name}-{args.version}-android.aar"
@@ -391,6 +533,7 @@ def main() -> None:
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--rattle-commit", required=True)
+    parser.add_argument("--mir", action="append", default=[])
     parser.add_argument("--lang", action="append", choices=LANGUAGES, required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
@@ -401,25 +544,41 @@ def main() -> None:
     if facts["cargo_version"] != args.version:
         fail(f"Cargo.toml version {facts['cargo_version']} differs from requested {args.version}")
     args.out.mkdir(parents=True, exist_ok=True)
-    hashes = mir_hashes(args.source, args.bindings, args.name)
+    hashes = mir_hashes(args.source, args.bindings, args.name, args.mir)
     info = metadata(args, facts, hashes)
     headers = args.bindings / "include"
     artifacts: list[str] = []
     for language in args.lang:
         binding = args.bindings
         libraries = args.libraries / language
-        if language in NATIVE:
+        if language == "python":
+            for abi in ("abi3", "abi3t"):
+                verify_native(libraries / abi, headers, False)
+        elif language in NATIVE:
             verify_native(libraries, headers, language in {"c", "cpp", "go", "swift"})
         if language == "python":
-            artifacts += [wheel(args.out, args, info, binding, libraries, "cp311-abi3"), wheel(args.out, args, info, binding, libraries, "cp315-abi3t")]
-            archive(args.out, f"{args.name}-{args.version}.tar.gz", info, args.source, Path("/dev/null"), [""])
+            artifacts += python_wheels(args.out, args, info, binding, libraries)
+            artifacts.append(sdist(args.out, args, info, binding, libraries))
         elif language == "swift":
             artifacts.append(swift(args.out, args, info, binding, libraries))
         elif language == "kotlin":
             artifacts.append(jar(args.out, f"{args.name}-{args.version}-maven.jar", info, binding, libraries))
             artifacts.append(aar(args.out, args, info, binding, libraries))
         elif language in {"c", "cpp", "go"}:
-            artifacts.append(archive(args.out, f"{args.name}-{args.version}-{language}.tar.gz", info, binding, libraries, ["include", language, "go"]))
+            support = {
+                "cmake/{}Config.cmake".format(args.name): (
+                    f"add_library({args.name} INTERFACE)\n"
+                    f"target_include_directories({args.name} INTERFACE ${{CMAKE_CURRENT_LIST_DIR}}/../include)\n"
+                ).encode(),
+                "pkgconfig/{}.pc".format(args.name): (
+                    f"prefix=${{pcfiledir}}/..\nName: {args.name}\nVersion: {args.version}\n"
+                    f"Cflags: -I${{prefix}}/include\nLibs: -L${{prefix}}/lib/linux-x64 -l{args.name}_c\n"
+                ).encode(),
+            }
+            if language == "go":
+                support["go.mod"] = f"module {args.name}\n\ngo 1.23\n".encode()
+            roots = ["include", language] if language != "go" else ["go"]
+            artifacts.append(archive(args.out, f"{args.name}-{args.version}-{language}.tar.gz", info, binding, libraries, roots, support))
         elif language == "node":
             artifacts.append(npm(args.out, args, info, binding, libraries, False))
         elif language == "react-native":
@@ -433,7 +592,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    CURRENT_COMMIT = ""
     # verify_native uses the requested commit while validating optional sidecars.
     # Keeping it in a module global avoids threading a release-wide fact through every archive helper.
     CURRENT_COMMIT = next((sys.argv[i + 1] for i, value in enumerate(sys.argv[:-1]) if value == "--commit"), "")
