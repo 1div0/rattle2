@@ -1359,18 +1359,19 @@ impl Body<'_, '_, '_> {
             Rvalue::AddressOf(place) => (self.place(place)?.pointer, pointer),
             Rvalue::SizeOf(ty) | Rvalue::AlignOf(ty) => {
                 let ty = self.resolve(*ty)?;
-                let size = matches!(rvalue, Rvalue::SizeOf(_));
-                // Use the same selectors as field projections for ABI-dependent
-                // quantities, so fold can share those across nominal types.
-                let stored = self.emitter.stored(ty)?;
+                let is_size = matches!(rvalue, Rvalue::SizeOf(_));
                 let layouts = self.emitter.layouts(ty)?;
-                let values = layouts.map(|it| if size { it.size } else { it.align });
-                let value = if values != [values[0]; 3] {
-                    number(values)
-                } else if size {
-                    format!("size_of::<{stored}>()")
+                let numbers = layouts.map(|it| if is_size { it.size } else { it.align });
+                let asks = if is_size {
+                    format!("size_of::<{}>()", self.emitter.ty(ty)?)
                 } else {
-                    format!("align_of::<{stored}>()")
+                    format!("align_of::<{}>()", self.emitter.stored(ty)?)
+                };
+                // One that is the same on every target is no reason to share.
+                let value = if numbers == [numbers[0]; 3] {
+                    asks
+                } else {
+                    fold::query(&asks, &number(numbers))
                 };
                 (value, usize)
             }

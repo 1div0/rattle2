@@ -626,6 +626,35 @@ fn only_what_does_the_same_is_there_once() {
     assert_eq!(run(mir, &["f"], r#"println!("{}", mir::f(5));"#), "60408\n");
 }
 
+/// `size` of a pointer and of a word do the same on each target, so what calls them does too. Only 32 bits share either.
+#[test]
+fn functions_that_ask_for_equal_sizes_are_there_once_on_32_bits() {
+    let mir = "
+        fn f(_0: u64) -> usize {
+            term t0 = raw_pointer term t1 = usize term t2 = u64 let _1: usize let _2: usize
+            _1 = call outer<t0>(_0) _2 = call outer<t1>(_0) _1 = mul.wrapping usize _1, 100:usize _1 = add.wrapping usize _1, _2
+            _2 = call outer<t2>(_0) _1 = mul.wrapping usize _1, 100:usize _1 = add.wrapping usize _1, _2 return _1
+        }
+        fn outer<t0>(_0: u64) -> usize { let _1: usize _1 = call size<t0>(_0) _1 = add.wrapping usize _1, 1:usize return _1 }
+        fn size<t0>(_0: u64) -> usize { let _1: usize let _2: usize _1 = size_of t0 _2 = align_of t0 _1 = add.wrapping usize _1, _2 return _1 }";
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert_eq!(items(&text), (7, 0));
+    let aliases: Vec<&str> = text
+        .lines()
+        .filter(|it| it.contains("use self::"))
+        .collect();
+    assert_eq!(aliases.len(), 2, "{aliases:?}");
+    let cfg = |bits: u32, next: &str| {
+        let line = format!("#[cfg(target_pointer_width = \"{bits}\")]\n{next}");
+        text.matches(&line).count()
+    };
+    assert_eq!((cfg(32, "pub use self::"), cfg(64, "/// `")), (2, 2));
+    assert_eq!(
+        run(mir, &["f"], r#"println!("{}", mir::f(0));"#),
+        "171717\n"
+    );
+}
+
 /// Two that call only each other, or themselves, still do the same.
 #[test]
 fn functions_that_go_round_are_there_once() {
