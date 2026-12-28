@@ -9,11 +9,13 @@ use snek::ledger::Target;
 use snek::manifest::{self, Entry, Host, Manifest, Root};
 use snek::modules::{declares_foreign, of_program};
 use snek::plan::{Crate, Foreign, Logic, Tools};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 use tempfile::NamedTempFile;
 
@@ -28,7 +30,15 @@ pub struct Repo {
     pub root: PathBuf,
     /// The folder in it with the crates.
     pub crates_dir: String,
+    /// What Rattle sees of each crate that this run wrote again, by its folder. Git doesn't have those files.
+    written: Mutex<BTreeMap<String, Arc<Written>>>,
 }
+
+/// The files of a crate, by their paths in it.
+pub type Written = BTreeMap<String, String>;
+
+/// Where what `snek ffi` writes is, for the crates that Git doesn't have whole.
+pub const GLUE: &str = ".tmp/ffi-glue";
 
 /// The Rattle that this host proves with, from the root's `snek.toml` or as `snek` brings it, and where `snek toolchain` puts it.
 pub struct Pins {
@@ -184,6 +194,7 @@ impl Repo {
         Ok(Repo {
             root,
             crates_dir: crates_dir.context("the `crates_dir` in snek.toml is no text")?,
+            written: Mutex::default(),
         })
     }
 
@@ -195,6 +206,48 @@ impl Repo {
     /// Where that is on this host.
     pub fn folder(&self, folder: &str) -> PathBuf {
         self.root.join(&self.crates_dir).join(folder)
+    }
+
+    /// Where the user and the runner find what Rattle sees of a crate that Git doesn't have whole.
+    pub fn glue(&self, folder: &str) -> PathBuf {
+        self.root.join(GLUE).join(folder)
+    }
+
+    /// Takes this for all that Rattle sees of the crate in this folder, and writes it to [`Repo::glue`] too.
+    pub fn set_written(&self, folder: &str, files: Written) -> Result<()> {
+        let place = self.glue(folder);
+        // Two runs in this checkout that write the same would delete each other's temporary files.
+        fs::create_dir_all(place.parent().context("a crate has a folder")?)?;
+        let lock = crate::store::open_lock(place.with_extension("lock"))?;
+        lock.lock()?;
+        let mut old = Vec::new();
+        for path in crate::mir::files(&place)? {
+            // Each by its own name: an empty path would have what is below it start at the root of this host.
+            walk(&place, &path, &mut |path, whole| {
+                if !files.contains_key(path) {
+                    old.push(whole.to_owned());
+                }
+                Ok(())
+            })?;
+        }
+        for it in old {
+            fs::remove_file(&it).with_context(|| format!("can't delete {}", it.display()))?;
+        }
+        for (path, text) in &files {
+            let path = place.join(path);
+            if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+                write(&path, text.as_bytes())?;
+            }
+        }
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        written.insert(folder.to_owned(), Arc::new(files));
+        Ok(())
+    }
+
+    /// What this run wrote of the crate in this folder.
+    pub fn written(&self, folder: &str) -> Option<Arc<Written>> {
+        let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        written.get(folder).cloned()
     }
 
     /// The folder of the crate that this path in the repository is about, if it is one of a crate.
@@ -290,9 +343,16 @@ impl Repo {
         // Manifest and bundle names always use forward slashes.
         #[cfg(windows)]
         let shown = &*shown.replace('\\', "/");
-        if let Some(brought) = self.brought(shown) {
+        let written = self.inside(shown).and_then(|it| self.written(it));
+        let written = written.as_ref().map(|it| {
+            let files = it.iter();
+            files
+                .map(|(path, text)| (path.as_str(), text.as_bytes()))
+                .collect()
+        });
+        if let Some(whole) = written.or_else(|| self.brought(shown)) {
             let (mut files, mut sources) = (BTreeMap::new(), BTreeMap::new());
-            for (path, bytes) in brought {
+            for (path, bytes) in whole {
                 if is_of_cargo(path) || !PARTS.iter().any(|it| is_below(path, it)) {
                     continue;
                 }
@@ -325,7 +385,18 @@ impl Repo {
                 Ok(())
             })?;
         }
+        // Not that it has no root, which says nothing of why.
+        ensure!(
+            !files.is_empty() || !self.is_generated(folder)?,
+            "`snek ffi` writes what Rattle sees of {shown}, and nothing did in this run"
+        );
         Ok(crate_of(shown, files, &sources))
+    }
+
+    /// Whether the crate in this folder says that Git doesn't have it whole.
+    fn is_generated(&self, folder: &Path) -> Result<bool> {
+        let file = folder.join("snek.toml");
+        Ok(file.exists() && read_toml::<Entry>(&file)?.generated.is_some())
     }
 
     /// The files of the crate at this path, if only `snek` has it. Without a snek.toml, a folder there is no crate.
@@ -409,8 +480,16 @@ impl Repo {
         // Those of `snek` count, and not what this repository may have in their place.
         files.retain(|it| !self.inside(it).is_some_and(is_printing));
         let brought = bundle::PRINTING.into_iter().flat_map(bundle::ours);
-        let brought = brought.map(|(path, bytes)| (path.to_owned(), bytes));
+        let brought = brought.map(|(path, bytes)| (path.to_owned(), Cow::Borrowed(bytes)));
         let mut brought: BTreeMap<_, _> = brought.collect();
+        let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        for (folder, own) in &*written {
+            for (path, text) in &**own {
+                let bytes = Cow::Owned(text.clone().into_bytes());
+                brought.insert(format!("{}/{path}", self.path(folder)), bytes);
+            }
+        }
+        drop(written);
         for folder in bundle::CRATES.map(|it| self.path(it)) {
             let Some(own) = self.brought(&folder) else {
                 continue;
@@ -425,7 +504,7 @@ impl Repo {
             };
             files.retain(|it| !parts.iter().any(|part| is_below(it, part)) || is_of_another(it));
             for (path, bytes) in own {
-                brought.insert(format!("{folder}/{path}"), bytes);
+                brought.insert(format!("{folder}/{path}"), Cow::Borrowed(bytes));
             }
         }
         Ok(Sources {
@@ -567,8 +646,8 @@ fn adapt(root: &mut toml::Table, now: toml::Table) -> Result<()> {
 pub struct Sources<'a> {
     repo: &'a Repo,
     files: BTreeSet<String>,
-    /// The files that `snek` has itself, by the names that a `sources.sha256` has for them.
-    brought: BTreeMap<String, &'static [u8]>,
+    /// The files that `snek` has itself or wrote in this run, by the names that a `sources.sha256` has for them.
+    brought: BTreeMap<String, Cow<'static, [u8]>>,
     /// Each file by its nearest enclosing crate. The bundled printing tools are shared by every program.
     owned: Option<BTreeMap<Option<String>, Vec<String>>>,
     hashes: BTreeMap<String, Digest>,
@@ -788,6 +867,14 @@ fn find(
     let is_crate = file.is_file();
     if is_crate {
         let entry: Entry = read_toml(&file)?;
+        // Or nobody could tell which of the two was proven.
+        let part = PARTS.iter().find(|it| folder.join(it).exists());
+        if let (Some(_), Some(part)) = (&entry.generated, part) {
+            bail!(
+                "delete {}/{part}: its snek.toml has `generated`, so `snek ffi` writes that to {GLUE}/{name}",
+                repo.path(name)
+            );
+        }
         ensure!(
             entry.program_deps.is_empty() || folder.join("src/main.rt").is_file(),
             "{} has program-deps but no src/main.rt",
