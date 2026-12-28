@@ -164,7 +164,7 @@ impl Api {
                     Form::Array(_, it) | Form::List(it) => vec![it.clone()],
                     Form::Hidden | Form::String => Vec::new(),
                 },
-                Type::F32 | Type::F64 => return true,
+                Type::F32 | Type::F64 | Type::MaybeNanF32 | Type::MaybeNanF64 => return true,
                 _ => Vec::new(),
             };
             let mut add = |it: &Type| {
@@ -371,7 +371,9 @@ impl Form {
     /// The item of a list of numbers that every language reads where they lie.
     pub fn block(&self) -> Option<&Type> {
         match self {
-            Self::List(it @ (Type::Int(_) | Type::F32 | Type::F64)) => Some(it),
+            Self::List(
+                it @ (Type::Int(_) | Type::F32 | Type::F64 | Type::MaybeNanF32 | Type::MaybeNanF64),
+            ) => Some(it),
             _ => None,
         }
     }
@@ -538,6 +540,10 @@ pub enum Type {
     I128,
     F32,
     F64,
+    /// `MaybeNan<f32>`, whose JavaScript binding accepts `NaN`.
+    MaybeNanF32,
+    /// `MaybeNan<f64>`, whose JavaScript binding accepts `NaN`.
+    MaybeNanF64,
     /// `[T; N]` of plain items.
     Array(usize, Box<Type>),
     /// Of a plain value, or of an object or a borrow, whose null is none.

@@ -31,6 +31,6 @@ pub mod python;
 pub mod rattle;
 pub mod swift;
 
-pub use mir2rs::MANIFEST;
-pub use package::{Caller, Files, Library, crossing, files, read, read_with, refused};
+pub use package::{Caller, Files, Library, crossing, files, from_source, read, read_with, refused};
+pub use rattle_lower::library::MANIFEST;
 pub use snek_ts as typescript;

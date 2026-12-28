@@ -13,5 +13,7 @@
 
 pub mod binding;
 pub mod export;
+pub mod library;
 pub mod lines;
 pub mod mono;
+pub mod safe;

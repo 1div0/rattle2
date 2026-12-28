@@ -15,6 +15,7 @@ use kit::replay::{self, SUBJECTS, Subject};
 use kit::tools::Runtimes;
 use kit::{Crate, Foreign, caller, cases, lines, packaged, shims, tools};
 use mir2llvm::library::{self, Built, Library};
+use mir2llvm::node::Host;
 use mir2llvm::python::{Abi, Entry};
 use mir2llvm::{Binding, Facts, Module, Options, Request, Target, units};
 use rattle_ir::interface::Interface;
@@ -461,6 +462,12 @@ fn foreign<'t>(root: &'t Path, runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         name: "crossings".into(),
         run: Box::new(|folder| crossings(folder, runtimes)),
     }];
+    for target in Target::ALL {
+        jobs.push(Job {
+            name: format!("node-abi-{}", target.name()),
+            run: Box::new(move |folder| node_abi(root, folder, target)),
+        });
+    }
     for variant in [tested(), all()] {
         jobs.push(Job {
             name: format!("c_abi-{}", variant.name),
@@ -938,7 +945,7 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
 
     let mut defined = BTreeMap::new();
     for line in module.text.lines().filter(|it| it.starts_with("define ")) {
-        if let Some((name, signature)) = own_signature(line) {
+        if let Some((name, signature)) = own_signature(line, "mir2llvm_py_") {
             defined.insert(name, signature);
         }
     }
@@ -947,7 +954,7 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
         if line.starts_with("define ") {
             continue;
         }
-        let Some((name, signature)) = own_signature(line) else {
+        let Some((name, signature)) = own_signature(line, "mir2llvm_py_") else {
             continue;
         };
         let own = defined
@@ -1025,9 +1032,79 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
     Ok(format!(" ({} functions)", called.len()))
 }
 
+/// Makes the Node-API addon for every target and checks every helper declaration, call and definition against one another.
+fn node_abi(root: &Path, folder: &Path, target: Target) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let own = root.join("rattle/slab_node");
+    let mut foreign = kit::foreign(&own)?;
+    let addon = foreign.node.take().ok_or("slab_node has no [c.node]")?;
+    let Package { program, interface } = proof::package(&own)?;
+    let options = Options {
+        target,
+        facts: Facts::ALL,
+        ..Options::default()
+    };
+    let request = Request {
+        binding: Some(&foreign.binding),
+        interface: Some(&interface),
+        ..Request::default()
+    };
+    let mut module = mir2llvm::translate(&program, &request, &options)?;
+    let before = module.text.clone();
+    addon.add(
+        &mut module,
+        target,
+        &foreign.binding,
+        &interface,
+        Host::Process,
+    )?;
+    let text = tools::save(folder.join("node.ll"), &module.text)?;
+    tools::run(&mut mir2llvm::tools::passes(
+        "verify",
+        &text,
+        &folder.join("node.bc"),
+    ))?;
+
+    let mut defined = BTreeMap::new();
+    for line in module.text.lines().filter(|it| it.starts_with("define ")) {
+        if let Some((name, signature)) = own_signature(line, "mir2llvm_node_") {
+            defined.insert(name, signature);
+        }
+    }
+    let mut called = BTreeSet::new();
+    for line in before.lines().chain(module.text.lines()) {
+        if line.starts_with("define ") {
+            continue;
+        }
+        let Some((name, signature)) = own_signature(line, "mir2llvm_node_") else {
+            continue;
+        };
+        let own = defined
+            .get(&name)
+            .ok_or(format!("nothing defines {name} for {}", target.name()))?;
+        if *own != signature {
+            return Err(format!(
+                "{}: {name} is {own:?}, and `{line}` has {signature:?}",
+                target.name()
+            ));
+        }
+        called.insert(name);
+    }
+    for name in ["boolean", "get_boolean", "bigint", "get_bigint", "bytes"] {
+        if !defined.contains_key(&format!("mir2llvm_node_{name}")) {
+            return Err(format!(
+                "{} defines no Node-API {name} helper",
+                target.name()
+            ));
+        }
+    }
+    Ok(format!(" ({} helpers)", called.len()))
+}
+
 /// The result and the parameters of the `mir2llvm_py_NAME` that a line declares, defines or calls, with all attributes and no names.
-fn own_signature(line: &str) -> Option<(String, Vec<String>)> {
-    let (before, after) = line.split_once("@mir2llvm_py_")?;
+fn own_signature(line: &str, prefix: &str) -> Option<(String, Vec<String>)> {
+    let marker = format!("@{prefix}");
+    let (before, after) = line.split_once(&marker)?;
     let (name, rest) = after.split_once('(')?;
     let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
     if !name.chars().all(is_plain) {
@@ -1067,7 +1144,7 @@ fn own_signature(line: &str) -> Option<(String, Vec<String>)> {
         }
         all.push(words.join(" "));
     }
-    Some((format!("mir2llvm_py_{name}"), all))
+    Some((format!("{prefix}{name}"), all))
 }
 
 /// Loads AddressSanitizer before a program that wasn't built with it.

@@ -1,8 +1,8 @@
 // The calls that Rattle's interpreter recorded, through the native package of a crate, in the engine that runs this. The same class of
 // the WebAssembly backend's tests makes each value by the public API, so both packages have to agree with the interpreter by the same
 // steps.
-import { Web } from "../../mir2wasmgc/tests/web.mjs";
-import { replay } from "../../mir2wasmgc/tests/replay.mjs";
+import { Web } from "../../mir2llvm/tests/shared.mjs";
+import { replay } from "../../mir2llvm/tests/replay.mjs";
 
 // The description of a native package, as that class has it of a WebAssembly one. A list there has a memory, of one type.
 export function described({ names, types, functions, bindings }) {
