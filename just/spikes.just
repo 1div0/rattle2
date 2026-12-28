@@ -5,11 +5,6 @@
 bootstrap:
     quest gate --timeout 12h rattle/bootstrap.sh
 
-# Prove rattle/mir2wasm with the pinned Rattle, and rewrite and test the modules that it makes of Rattle's MIR.
-[group('spikes')]
-mir2wasm: toolchain
-    quest gate rattle/mir2wasm.sh
-
 # Build the bundle that `just toolchain` downloads from source, as .tmp/stdlib.tar.zst. Takes about 5 minutes.
 # To publish a new pin to mir.moq.dev (create-only), PUT `.tmp/stdlib.tar.zst` to
 # `$SNEK_R2_ENDPOINT/$SNEK_R2_BUCKET/stdlib-$(sha256sum .tmp/stdlib.tar.zst | awk '{print $1}').tar.zst`
@@ -28,17 +23,6 @@ packages folder=".tmp/packages": toolchain
 [group('spikes')]
 stdlib-arm64 folder=".tmp/packages": toolchain
     nix develop .#bootstrap --command quest gate --timeout 2h bash -euc 'rattle/bootstrap-arm64.sh "$1" .tmp/rattle-arm64; sum=$(sha256sum <.tmp/rattle-arm64); SNEK_BOOTSTRAP=$1 rattle/stdlib.sh .tmp/stdlib.tar.zst .tmp/rattle-arm64 "${sum%% *}"' - {{ folder }}
-
-# Try to prove the standard library for pointers of 32 bits, and rewrite rattle/stdlib32/catalog.txt with what fails. Takes 20 to 30 minutes.
-[group('spikes')]
-stdlib32: toolchain
-    quest gate --timeout 2h rattle/stdlib32/run.sh
-
-# Print which functions of these programs, or of all that we translate, are proved only for pointers of 64 bits.
-[group('spikes')]
-stdlib32-programs *programs:
-    rattle/snek.sh fetch {{ programs }} >&2
-    quest gate rattle/snek.sh inspect wide {{ programs }}
 
 # Prove rattle/wait with the pinned Rattle, and run its tests and its two-thread program.
 [group('spikes')]

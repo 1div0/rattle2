@@ -8,7 +8,7 @@
 | Those vectors become the right SSE2, AVX2, NEON and `simd128` instructions | **Tested**, [in detail](#kernels-on-vectors) |
 <!-- /proven -->
 
-[`rattle/h264_transform`](../rattle/h264_transform/src/main.rt) has the SATD, the forward transform and the quantization of a 4x4 block from [`kodecs-h264`](https://github.com/moq-dev/kodecs/blob/df83e17e3e0e6193c0e7d907cd8e5b763989aae9/kodecs-h264/src/encode/transform.rs). [`rattle/wire_simd`](../rattle/wire_simd/src/main.rt) reads runs of QUIC varints, and does the XOR with four repeating bytes that masks a WebSocket payload or a QUIC packet number. Only the payload is long enough for vectors. Each kernel is there twice, with `Simd<T, N>` and one element at a time. Those of H.264 also take four blocks side by side on `Simd<i16, 16>` (`satd16x4`, `forward16x4`, `quant16x4`), and `satd16x16` sums the cost of a macroblock, as `kodecs-h264` now does by hand.
+[`rattle/h264_transform`](../rattle/h264_transform/src/main.rt) has the SATD, the forward transform and the quantization of a 4x4 block from [`kodecs-h264`](https://github.com/moq-dev/kodecs/blob/df83e17e3e0e6193c0e7d907cd8e5b763989aae9/kodecs-h264/src/encode/transform.rs). [`rattle/wire_simd`](../rattle/wire_simd/src/main.rt) reads runs of QUIC varints, and does the XOR with four repeating bytes that masks a WebSocket payload or a QUIC packet number. Only the payload is long enough for vectors. Each of those is there twice, with `Simd<T, N>` and one element at a time. Those of H.264 also take four blocks side by side on `Simd<i16, 16>` (`satd16x4`, `forward16x4`, `quant16x4`), and `satd16x16` sums the cost of a macroblock, as `kodecs-h264` now does by hand. `wire_simd`'s `blend`, from a video decoder, is there once, and only to test how a clamp and a mean are translated.
 
 | Claim | How we know |
 |---|---|
@@ -16,7 +16,9 @@
 | **SATD, transform and quantization give what [the matrices](../rattle/h264_transform/specs/Lib.antt) say,** with vectors and without, and four at once, so all are equal. `satd16x16` is the sum over its 16 blocks | **Proven** |
 | **A run of varints** has as many values as fit, each as `kuic_varint` [specifies it](../rattle/kuic_base/README.md#quic-base), and stops only at the end of either slice, with vectors and without | **Proven** ([`ReadsAll`](../rattle/wire_simd/specs/Lib.antt)). The values after the run can be anything |
 | **A mask** changes each byte by the right one of the key, with vectors and without | **Proven** (`masked`) |
-| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 254 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON natively on ARM64 Linux and ARM64 macOS, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
+| `blend` gives the mean of each byte with a sample clamped to a byte, rounded up | **Proven** (`blended`) |
+| A clamp to bytes and a mean of bytes become an instruction each, such as `packuswb` and `pavgb`, or `sqxtun` and `urhadd` | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `blend`, on x86-64 and ARM64 |
+| The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 258 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON natively on ARM64 Linux and ARM64 macOS, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
 | It does what the original does | **Tested** against `kodecs-h264`'s source on 200,000 random blocks and 20,000 macroblocks, and against other varint and mask code on 50,000 runs and 2,000 lengths, [with fewer in debug and on 32 bits](testing.md#which-tests-run-on-32-bits). The RFCs' examples pass too |
 
 **Rattle's proof says nothing about the instructions.** They are ours, and only tested.

@@ -11,6 +11,7 @@ avx2 = true
 exports = [
   "wire_simd::read_varints",
   "wire_simd::mask",
+  "wire_simd::blend",
   "wire_simd::scalar_read_varints",
   "wire_simd::scalar_mask",
   "wire_simd::impl-Read::count",
@@ -21,6 +22,7 @@ exports = [
 interpreted = [
   "wire_simd::cases::varints_cases",
   "wire_simd::cases::mask_cases",
+  "wire_simd::cases::blend_cases",
 ]
 
 # It prints a line for each call in `mir/calls.txt`.

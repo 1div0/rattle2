@@ -101,15 +101,13 @@ def moq_js(name):
     return found
 
 
-def player_sizes():
-    """Compare actual packages with a benchmark-only restriction of their dispatches."""
+def package_sizes():
+    """The packages of `moq_wire` with all of its exports, with just `read`, and with `write` too."""
     program = REPO / os.environ.get("CARGO_TARGET_DIR", "target") / "release/examples/translate"
     sizes = {}
-    for name, exports in (("all", []), ("read", ["read"]), ("both", ["read", "write"]),
-                          ("seven-read", ["read"]), ("player", ["read", "write"])):
+    for name, exports in (("all", []), ("read", ["read"]), ("both", ["read", "write"])):
         folder = OUT / f"wire-{name}"
-        flags = ["player"] if name in ("seven-read", "player") else []
-        run(program, REPO / "rattle/moq_wire", folder, "package", *flags, *(f"only=moq_wire::messages::{it}" for it in exports))
+        run(program, REPO / "rattle/moq_wire", folder, "package", *(f"only=moq_wire::messages::{it}" for it in exports))
         files = [folder / f"index.{ext}" for ext in ("wasm", "mjs", "json")]
         sizes[name] = {"wasm": gzipped(files[0]), "runtime": gzipped(*files)}
     return sizes
@@ -117,9 +115,8 @@ def player_sizes():
 
 def rust(crate, profile):
     """The WebAssembly that rustc makes of `mir2rs`'s Rust, and what `wasm-opt` makes of that."""
-    folder = HERE if crate not in ("comb", "varint") else REPO / "rattle/mir2wasm/bench"
     target = REPO / f".tmp/gc-bench-target/{crate}-{profile}"
-    command = ["cargo", "build", "-q", "--manifest-path", folder / "Cargo.toml", "--target", "wasm32-wasip1", "--locked"]
+    command = ["cargo", "build", "-q", "--manifest-path", HERE / "Cargo.toml", "--target", "wasm32-wasip1", "--locked"]
     run(*command, "--profile", profile, "--features", crate, env=os.environ | {"CARGO_TARGET_DIR": str(target)})
     level = {"release": "-O3", "small": "-Oz"}[profile]
     path = OUT / f"{crate}-rust{level}.wasm"
@@ -284,7 +281,7 @@ def main():
         ours, whole, natives = ({key: it.result() for key, it in all.items()} for all in (ours, whole, natives))
         moq = moq.result()
 
-    player = player_sizes()
+    packages = package_sizes()
 
     # With what puts bytes into a module. That of Rust needs the same, and JavaScript nothing.
     sizes = {}
@@ -302,7 +299,7 @@ def main():
     for crate, own in sizes.items():
         for kind, it in own.items():
             print(f"  {crate:9} {kind:12} {it['same exports']:8} {it.get('all', ''):8}")
-    print("moq_wire packages, gzipped Wasm and all three runtime files:", player)
+    print("moq_wire packages, gzipped Wasm and all three runtime files:", packages)
 
     work = {}
     for crate in [*crates, "collections"]:
@@ -312,13 +309,13 @@ def main():
         files |= {kind: ours[crate, kind] for kind in TIMED}
         files = {kind: str(it) for kind, it in files.items()}
         work[crate] = {"files": files, "mir": str(REPO / "rattle" / crate / "mir"), "functions": CASES.get(crate, [])}
-    argument = json.dumps({"glue": str(glue), "crates": work, "micro": str(micro), "player": str(OUT / "wire-player")})
+    argument = json.dumps({"glue": str(glue), "crates": work, "micro": str(micro)})
     print("load average", *os.getloadavg(), flush=True)
     with ThreadPoolExecutor() as pool:
         all_ = {engine: pool.submit(run, *command, HERE / "bench.mjs", argument) for engine, command in ENGINES.items()}
         times = {engine: json.loads(it.result()) for engine, it in all_.items()}
     print("load average", *os.getloadavg())
-    (OUT / "found.json").write_text(json.dumps({"sizes": sizes, "times": times, "wire": player}, indent=1))
+    (OUT / "found.json").write_text(json.dumps({"sizes": sizes, "times": times, "wire": packages}, indent=1))
 
     for engine, found in times.items():
         print(f"{engine}: nanoseconds, and for moq the geometric mean of each function's time beside mir2rs's")

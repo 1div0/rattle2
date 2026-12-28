@@ -700,7 +700,7 @@ fn a_clamp_and_its_cast_are_one_step() {
         ["i16", "i16"],
         "[i16::MIN, -256, -1, 0, 1, 127, 128, 254, 255, 256, i16::MAX]",
         &[
-            // As in `rattle/h264_mc_spike/src/rows.rt`, whose cast is a function that calls the one that does it.
+            // As in `blend` of `rattle/wire_simd/src/vectors.rt`, whose cast is a function that calls the one that does it.
             (
                 "_9 = _3 _5 = call s::a(0:i16) _6 = call s::c(_9, _5) _7 = call s::a(255:i16) _8 = call s::d(_6, _7) _10 = call s::f(_8)",
                 clamp,
@@ -813,7 +813,7 @@ fn a_mean_of_bytes_is_one_step() {
         ["u8", "u16"],
         "[0, 1, 2, 127, 128, 254, 255]",
         &[
-            // As in `rattle/h264_mc_spike/src/rows.rt`.
+            // As in `blend` of `rattle/wire_simd/src/vectors.rt`.
             (
                 "_5 = call s::g(_3) _6 = call s::g(_4) _7 = call s::h(_5, _6) _8 = call s::b(1:u16) _9 = call s::h(_7, _8)
                  _13 = _9 _14 = call s::b(1:u16) _15 = call s::i(_13, _14) _10 = call s::j(_15)",

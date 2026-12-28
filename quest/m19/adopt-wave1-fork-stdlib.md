@@ -4,11 +4,11 @@
 
 Cut [`snek.toml`](/snek.toml) over to the `kixel-ai/rattle` commit exposing `sha256_rounds` / `sha256_schedule` in `core` ([`kixel-ai/rattle#2`](https://github.com/kixel-ai/rattle/issues/2)), rebuild and upload both `x86_64-linux` and `aarch64-linux` `stdlib` bundles to `mir.moq.dev`, refresh `mir/sources.sha256` across `rattle2`, and accelerate and prove [`rattle/sha256`](/rattle/sha256) (used by `snek_runner` / `snek_key`) using the new `core` SHA-256 ops.
 
-Non-goals: lowering or adopting uncalled ops (`carryless_mul`, bit ops), deleting [`rattle/fallible_collections`](/rattle/fallible_collections) (owned separately by [`/quest/m9/delete-concluded-spikes-and-dead-drag.md`](/quest/m9/delete-concluded-spikes-and-dead-drag.md) now that [`kixel-ai/rattle#3`](https://github.com/kixel-ai/rattle/issues/3) closed), `stdlib32`, or `std::process`.
+Non-goals: lowering or adopting uncalled ops (`carryless_mul`, bit ops), a 32-bit standard library, or `std::process`.
 
 ## Plan
 
-Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) from `kixel-ai/rattle#3` (fallible `VecDeque`/`HashMap`/`Vec::try_zeroed`) and stop coupling it with retiring `rattle/fallible_collections` (which just landed in `#457`), keeping this quest tight and immediately actionable once `#2` lands (rejected: blocking SHA-NI acceleration on rewriting `alloc`/`std` collections and churning `#457`).
+Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) from `kixel-ai/rattle#3` (fallible `VecDeque`/`HashMap`/`Vec::try_zeroed`) and stop coupling it with retiring `rattle/fallible_collections` (which landed in `#457` and is deleted since), keeping this quest tight and immediately actionable once `#2` lands (rejected: blocking SHA-NI acceleration on rewriting `alloc`/`std` collections and churning `#457`).
 
 - **Multi-arch pin bump:**
   - Build and upload `stdlib-<sha>.tar.zst` bundles for **every platform currently pinned in [`snek.toml`](/snek.toml)** (`x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` if [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md) has already landed) at the `kixel-ai/rattle#2` commit to `https://mir.moq.dev` so no pinned platform is left with stale hashes against the bumped `rattle.commit`.

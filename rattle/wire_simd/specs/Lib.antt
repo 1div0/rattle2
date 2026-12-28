@@ -1,9 +1,11 @@
 -- What the loops do to lists of bytes.
 
-from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 pub from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.kuic_varint.specs use ReadsVarint
+from RattleIntegers.Integer use ltb_ℤ, magnitude, pos, ℤ
 from native.List use drop, get_or, length, take
+from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -48,3 +50,13 @@ ReadsAll bytes old new count used =
 abbrev pub masked : (key : List ℕ) (at : ℕ) → List ℕ → List ℕ
 masked key at [] = []
 masked key at (byte ∷ rest) = bit_xor byte (get_or key (at % 4) 0) ∷ masked key (suc at) rest
+
+-- ---- Samples
+
+-- The byte that is nearest to this number.
+abbrev pub clamped : ℤ → ℕ
+clamped v = cond (ltb_ℤ v (pos 0)) 0 (cond (ltb_ℤ (pos 255) v) 255 (magnitude v))
+
+-- The mean of that and a byte, rounded up.
+abbrev pub blended : (byte : ℕ) (sample : ℤ) → ℕ
+blended byte sample = (clamped sample + byte + 1) / 2
