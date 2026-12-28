@@ -104,9 +104,10 @@ impl<'t> Emitter<'t> {
                 self.types.get(ty),
                 Type::Int(_) | Type::Bool | Type::Usize | Type::Isize
             ) {
-                let scalar = Scalar::of(self.types, ty).ok_or("JNI needs an integer")?;
+                let width = self.options.target.width();
+                let scalar = Scalar::of(self.types, ty, width).ok_or("JNI needs an integer")?;
                 let text = scalar.text();
-                let it = match scalar.bytes() {
+                let it = match scalar.bytes(width) {
                     1 | 2 | 4 => code.value(format_args!("trunc i64 {raw} to {text}")),
                     8 => raw,
                     _ => return Err(self.no_type(ty, "JNI has at most 64 bits")),

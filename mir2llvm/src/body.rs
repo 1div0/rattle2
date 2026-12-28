@@ -1,6 +1,6 @@
 //! Writes a function's body. `logic/semantics/denotation/src` in Rattle says what each statement does.
 
-use crate::code::{BOOL, Code, Kind, POINTER, Scalar, U8, U32, U64, literal};
+use crate::code::{BOOL, Code, Kind, POINTER, Scalar, U8, U32, literal};
 use crate::debug;
 use crate::emit::Emitter;
 use crate::form::Form;
@@ -150,13 +150,16 @@ pub fn allocated<'t>(
 ) -> Result<Code<'t>> {
     let mut body = Body::new(emitter, code, known, result);
     let [empty, some, works, fails] = ["empty", "some", "works", "fails"].map(|it| body.label(it));
-    let is_empty = body.code.value(format_args!("icmp eq i64 {size}, 0"));
+    let word = body.code.word().text();
+    let is_empty = body.code.value(format_args!("icmp eq {word} {size}, 0"));
     let line = format!("br i1 {is_empty}, label %{empty}, label %{some}");
     body.code.line(format_args!("{line}"));
     // A block without bytes is just its alignment. `malloc` never sees one, as LLVM may take what that gives for an address that
     // no other block has.
     body.code.starts(empty.clone());
-    let address = body.code.value(format_args!("inttoptr i64 {align} to ptr"));
+    let address = body
+        .code
+        .value(format_args!("inttoptr {word} {align} to ptr"));
     body.code.goes_to(&works);
     body.code.starts(some.clone());
     let block = body.code.value(format_args!("{call}"));
@@ -287,7 +290,7 @@ impl<'e, 't> Body<'e, 't> {
 
     /// Two types have to be the same. A pointer that isn't null is a pointer.
     pub fn same(&self, found: Id, expected: Id) -> Result<()> {
-        if self.emitter.types.are_same(&[found], &[expected]) {
+        if self.emitter.are_same(found, expected) {
             return Ok(());
         }
         let names = &self.emitter.types;
@@ -376,9 +379,8 @@ impl<'e, 't> Body<'e, 't> {
         let leaves = form.leaves.as_deref().unwrap_or_default();
         if self.locals[local].rooms.len() < leaves.len() {
             for leaf in leaves {
-                let room = self
-                    .code
-                    .alloca(&leaf.scalar.text(), leaf.scalar.bytes().max(1));
+                let bytes = leaf.scalar.bytes(self.code.width());
+                let room = self.code.alloca(&leaf.scalar.text(), bytes.max(1));
                 self.locals[local].rooms.push(room);
             }
         }
@@ -622,13 +624,14 @@ impl<'e, 't> Body<'e, 't> {
             return Err("a switch isn't on an integer".into());
         }
         let value = value::to_stored(&mut self.code, scalar, &value);
-        let ty = stored.text();
+        let (own, ty) = (ty, stored.text());
         let (other, end) = (self.label("other"), self.label("end"));
         let mut labels = Vec::new();
         let mut table = String::new();
         for (keys, _) in arms {
             let label = self.label("case");
             for &key in keys {
+                let key = self.emitter.narrowed(own, key)?;
                 // One that the type can't have is never there.
                 if let Ok(key) = literal(stored, key) {
                     let _ = write!(table, " {ty} {key}, label %{label}");
@@ -709,7 +712,8 @@ impl<'e, 't> Body<'e, 't> {
         };
         let mut values = Vec::new();
         let expected = if bulk == Bulk::Fill { U8 } else { POINTER };
-        for (operand, expected) in [(first, POINTER), (second, expected), (size, U64)] {
+        let word = self.code.word();
+        for (operand, expected) in [(first, POINTER), (second, expected), (size, word)] {
             let (value, ty) = self.scalar_operand(operand)?;
             if self.scalar(ty)? != expected {
                 return Err("a bulk operation has another operand".into());
@@ -717,17 +721,17 @@ impl<'e, 't> Body<'e, 't> {
             values.push(value);
         }
         let [first, second, size] = [&values[0], &values[1], &values[2]];
-        let code = &mut self.code;
+        let (code, word) = (&mut self.code, word.text());
         match bulk {
             Bulk::Copy => code.line(format_args!(
-                "call void @llvm.memmove.p0.p0.i64(ptr {first}, ptr {second}, i64 {size}, i1 false)"
+                "call void @llvm.memmove.p0.p0.{word}(ptr {first}, ptr {second}, {word} {size}, i1 false)"
             )),
             Bulk::CopyNonoverlapping => code.line(format_args!(
-                "call void @llvm.memcpy.p0.p0.i64(ptr {first}, ptr {second}, i64 {size}, i1 false)"
+                "call void @llvm.memcpy.p0.p0.{word}(ptr {first}, ptr {second}, {word} {size}, i1 false)"
             )),
             // It isn't volatile, so LLVM drops it where nobody reads the bytes again. It doesn't wipe a secret.
             Bulk::Fill => code.line(format_args!(
-                "call void @llvm.memset.p0.i64(ptr {first}, i8 {second}, i64 {size}, i1 false)"
+                "call void @llvm.memset.p0.{word}(ptr {first}, i8 {second}, {word} {size}, i1 false)"
             )),
             // C's `memcmp` takes no null pointer, also for no bytes, and MIR does. More bytes are never at null. LLVM knows `memcmp`, and
             // writes a short one in place, so only a size that may be 0 goes to the runtime.
@@ -737,7 +741,7 @@ impl<'e, 't> Body<'e, 't> {
                     _ => "mir2llvm_compare_bytes",
                 };
                 let order = code.value(format_args!(
-                    "call i32 @{name}(ptr {first}, ptr {second}, i64 {size})"
+                    "call i32 @{name}(ptr {first}, ptr {second}, {word} {size})"
                 ));
                 let order = code.three_way(Scalar::integer(32, true), &order, "0");
                 let ty = self.emitter.types.known.i8;
@@ -855,9 +859,12 @@ impl<'e, 't> Body<'e, 't> {
 
     /// The number at an offset of a table.
     fn table_field(&mut self, table: &str, offset: u64, scalar: Scalar) -> String {
+        let align = self.code.width().bytes();
         let from = value::at(&mut self.code, table, offset);
-        self.code
-            .value(format_args!("load {}, ptr {from}, align 8", scalar.text()))
+        self.code.value(format_args!(
+            "load {}, ptr {from}, align {align}",
+            scalar.text()
+        ))
     }
 
     // ---- Values
@@ -888,16 +895,22 @@ impl<'e, 't> Body<'e, 't> {
             Type::NonNull => return Err(wrong),
             _ => {}
         }
-        let scalar = Scalar::of(self.emitter.types, ty).filter(|it| it.lanes.is_none());
+        let scalar = self.emitter.scalar_of(ty).filter(|it| it.lanes.is_none());
         let scalar = scalar.ok_or_else(|| wrong.clone())?;
-        let number = literal(scalar.stored(), bits)?;
+        let word = self.code.word();
+        let bits = self.emitter.narrowed(ty, bits)?;
+        let stored = match scalar.kind {
+            Kind::Pointer => word,
+            _ => scalar.stored(),
+        };
+        let number = literal(stored, bits)?;
         Ok(Value::one(match scalar.kind {
             Kind::Bool if bits < 2 => (bits == 1).to_string(),
             Kind::Bool => return Err(wrong),
             Kind::Int { .. } => number,
             Kind::Float(_) => format!("bitcast (i{} {number} to {})", scalar.bits(), scalar.text()),
             Kind::Pointer if bits == 0 => "null".into(),
-            Kind::Pointer => format!("inttoptr (i64 {number} to ptr)"),
+            Kind::Pointer => format!("inttoptr ({} {number} to ptr)", word.text()),
         }))
     }
 
@@ -920,14 +933,14 @@ impl<'e, 't> Body<'e, 't> {
             }
             return Ok((value, lane));
         }
-        let scalar = Scalar::of(self.emitter.types, ty).ok_or("a lane isn't a scalar")?;
+        let scalar = self.emitter.scalar_of(ty).ok_or("a lane isn't a scalar")?;
         value = self.code.splat(scalar, &value, count);
         Ok((value, ty))
     }
 
     /// What registers of this type have. Within `each_lane` it is a vector of them.
     pub fn scalar(&self, ty: Id) -> Result<Scalar> {
-        let scalar = Scalar::of(self.emitter.types, ty).ok_or_else(|| {
+        let scalar = self.emitter.scalar_of(ty).ok_or_else(|| {
             let name = self.emitter.types.name(ty);
             format!("no translation for an operator on a {name}")
         })?;
@@ -1060,6 +1073,7 @@ impl<'e, 't> Body<'e, 't> {
             Rvalue::AddressOf(place) => (self.place(place)?.pointer, pointer),
             Rvalue::SizeOf(ty) => {
                 let ty = self.resolve(*ty)?;
+                // No layout is larger than a word.
                 (self.emitter.layout(ty)?.size.to_string(), usize)
             }
             Rvalue::AlignOf(ty) => {
@@ -1070,7 +1084,8 @@ impl<'e, 't> Body<'e, 't> {
             Rvalue::AlignFrom(generic) => (self.size_or_align(generic, false)?, usize),
             Rvalue::ConstValue(term) => {
                 let number = self.term(*term)?;
-                (self.emitter.types.number(number)?.to_string(), usize)
+                let number = self.emitter.types.number(number)?;
+                (self.emitter.count(number)?, usize)
             }
             Rvalue::IsSame(left, right) => {
                 let (left, right) = (self.table_of(left)?, self.table_of(right)?);
@@ -1096,6 +1111,10 @@ impl<'e, 't> Body<'e, 't> {
             Rvalue::ThreadLocalPointer(path) => {
                 let id = self.emitter.unit.program.thread_local_id(path)?;
                 let name = self.emitter.thread_local_name(id);
+                // There it is a plain global, of which LLVM refuses to ask for this thread's.
+                if self.code.options.target.is_wasm() {
+                    return Ok((Value::one(name), pointer));
+                }
                 let value = self.code.value(format_args!(
                     "call ptr @llvm.threadlocal.address.p0(ptr {name})"
                 ));
@@ -1130,7 +1149,9 @@ impl<'e, 't> Body<'e, 't> {
             // A trait's first part is its `Self`.
             Generic::TablePart(operand, 0) => {
                 let (table, _) = self.scalar_operand(operand)?;
-                Ok(self.table_field(&table, if is_size { 8 } else { 16 }, U64))
+                let word = self.code.word();
+                let at = self.code.width().bytes() * if is_size { 1 } else { 2 };
+                Ok(self.table_field(&table, at, word))
             }
             Generic::Known(term) => {
                 let ty = self.term(*term)?;
@@ -1154,7 +1175,7 @@ impl<'e, 't> Body<'e, 't> {
     /// Makes a value of its fields, whose types the caller has checked.
     pub fn build(&mut self, ty: Id, variant: usize, fields: &[Value]) -> Result<Value> {
         let form = self.emitter.form(ty)?;
-        if let Some(scalar) = Scalar::of(self.emitter.types, ty) {
+        if let Some(scalar) = self.emitter.scalar_of(ty) {
             // Only a vector has fields.
             let (whole, lane) = (scalar.text(), scalar.lane().text());
             let mut value = "poison".to_string();
@@ -1215,7 +1236,7 @@ impl<'e, 't> Body<'e, 't> {
         let parts = self.emitter.parts(ty, variant)?;
         let missing = || format!("a value has no field {variant}.{index}");
         let (field, offset) = parts.get(index).ok_or_else(missing)?;
-        if let Some(scalar) = Scalar::of(self.emitter.types, ty) {
+        if let Some(scalar) = self.emitter.scalar_of(ty) {
             let Value::Leaves(values) = &value else {
                 return Err(missing());
             };
@@ -1412,8 +1433,9 @@ impl<'e, 't> Body<'e, 't> {
         }
         let size = self.emitter.layout(at.ty)?.size;
         if size > 0 {
+            let word = self.code.word().text();
             at.pointer = self.code.value(format_args!(
-                "getelementptr [{size} x i8], ptr {}, i64 {count}",
+                "getelementptr [{size} x i8], ptr {}, {word} {count}",
                 at.pointer
             ));
         }

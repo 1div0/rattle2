@@ -4,12 +4,12 @@
 
 Eliminate out-of-line 16- and 32-lane SIMD shift calls and runtime per-lane uniformity checks (`amounts.iter().all(...)`) in `mir2rs` for uniform/splat shifts across `wasm32 +simd128`, x86-64 SSE2/AVX2, and AArch64 NEON (under both `Goal::Speed` and `Goal::Size`) without regressing variable per-lane shift semantics or `wasm32` bundle size.
 
-Non-goals: changing Rattle's stdlib (`core/src/simd/integers.rt`), relaxing modulo-lane-width wrapping or variable per-lane shift semantics, marking `shift_each_in` `#[inline(never)]` (unsound with `Avx2` `target_feature`), breaking [`a_small_crate_always_inlines_nothing`](/mir2rs/tests/runs.rs#L408-L431) under `Goal::Size`, or gating [`release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md).
+Non-goals: changing Rattle's stdlib (`core/src/simd/integers.rt`), relaxing modulo-lane-width wrapping or variable per-lane shift semantics, marking `shift_each_in` `#[inline(never)]` (unsound with `Avx2` `target_feature`), or breaking [`a_small_crate_always_inlines_nothing`](/mir2rs/tests/runs.rs#L408-L431) under `Goal::Size`.
 
 ## Plan
 
 Decided 2026-12-27 (triage, `/quest-plan`):
-- ✅ Standalone `[S]` quest in `quest/m9/` matching `m9`'s ownership of `kodecs` `mir2rs` SIMD seams, unblocked by [`mir2rs-on-rattle-ir.md`](/quest/m13/mir2rs-on-rattle-ir.md) and without hard-gating [`release-snek-v0-2-0.md`](/quest/m19/release-snek-v0-2-0.md).
+- ✅ Standalone `[S]` quest in `quest/m9/` matching `m9`'s ownership of `kodecs` `mir2rs` SIMD seams, unblocked by [`mir2rs-on-rattle-ir.md`](/quest/m13/mir2rs-on-rattle-ir.md) and without hard-gating [`snek-v0.2.0`](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0).
 - Rejected alternatives:
   - `#[inline(always)]`-only on operator wrappers (broken under `Goal::Size` / [`a_small_crate_always_inlines_nothing`](/mir2rs/tests/runs.rs#L408-L431), and still depends on LLVM folding away `amounts.iter().all(...)`).
   - Straight-line [`mir2rs/src/fuse.rs`](/mir2rs/src/fuse.rs)-only without hoisted-splat tracking (misses loop-hoisted and cross-block splats because [`mir2rs/src/body.rs`](/mir2rs/src/body.rs#L199-L295) clears `self.steps` on inner blocks, loops, branches, and calls).
@@ -40,7 +40,7 @@ Steps:
    - **Tested only:** `mir2rs` lowering, `mir2rs-rt/src/simd.rs`, and generated Rust/native/`wasm32` code.
    - Extend [`mir2rs/tests/sets.rs`](/mir2rs/tests/sets.rs) with native assembly and `wasm32 +simd128` codegen regression tests covering 16-lane (`u16x16` / `i16x16`) and 32-lane (`u8x32`) constant-splat, runtime-splat, loop-hoisted splat, and variable per-lane shifts under both `Goal::Speed` and `Goal::Size`.
    - Extend [`mir2rs-rt/src/test/simd.rs`](/mir2rs-rt/src/test/simd.rs#L202-L238) with `simd::shift_scalar` parity tests across all sets, lane types, and widths (including out-of-range shift amounts modulo lane width).
-   - Run `just size`, `just rs-bench` (`h264_transform`, `wire_simd`, and `h264_mc_spike` if still present), and `just ci`.
+   - Run `just size`, `just rs-bench` (`h264_transform` and `wire_simd`), and `just ci`.
 
 ## Closes
 
@@ -49,7 +49,7 @@ Steps:
 ## Related
 
 - [Migrate mir2rs onto rattle-ir's shared middle-end and sever snek-ffi from mir2rs](/quest/m13/mir2rs-on-rattle-ir.md) - minimize churn across `fuse.rs`, `body.rs`, and `emit.rs`
-- [Release snek-v0.2.0 with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - not hard-gated on this quest
+- [snek-v0.2.0 release](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0) - shipped without this fix, as decided above
 - [`moq-dev/kodecs#713`](https://github.com/moq-dev/kodecs/pull/713) - `kodecs-yuv` 4-5x `wasm32 +simd128` regression motivating this fix
 
 ## Hosts

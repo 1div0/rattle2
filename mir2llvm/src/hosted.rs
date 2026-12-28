@@ -9,7 +9,11 @@ use rattle_ir::types::{Result, Type, Types};
 use std::fmt::Write;
 use std::num::NonZeroUsize;
 
-/// Compile this separately with the host's headers and link with [crate::RUNTIME] and pthreads.
+/// Compile this separately as C17 or later with the host's headers, and link with [crate::RUNTIME] and pthreads.
+///
+/// The thread locals of the main thread are dropped too, by `atexit(mir2llvm_destroy_locals)`, once `main` has returned or something
+/// has called `exit`. A program that Rattle's own compiler makes ends without that, and only drops those of its other threads. So one
+/// whose drops can be seen, such as by what they print, may do more here.
 pub const RUNTIME: &str = include_str!("hosted.c");
 pub(crate) const DESTROY: &str = "os::thread_local::destroy_all";
 

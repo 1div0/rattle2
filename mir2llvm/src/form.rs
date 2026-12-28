@@ -2,7 +2,7 @@
 
 use crate::code::{Kind, POINTER, Scalar};
 use crate::emit::Emitter;
-use rattle_ir::layout::{Layout, Width};
+use rattle_ir::layout::Layout;
 use rattle_ir::types::{Id, Result, Type};
 use std::rc::Rc;
 
@@ -27,8 +27,11 @@ pub struct Leaf {
 /// How many scalars a value in registers has at most, as a slice does.
 const MOST_LEAVES: usize = 2;
 
-/// The bytes of a value in memory that a call still passes in registers.
-const MOST_WORDS: u64 = 16;
+/// How many words a value in memory has at most that a call still passes in registers.
+const MOST_WORDS: u64 = 2;
+
+/// The most elements of an array that has just so many words. Those of a pointer's size are fewer.
+const MOST_POINTERS: u64 = 16;
 
 pub struct Form {
     pub layout: Rc<Layout>,
@@ -51,7 +54,22 @@ impl Form {
 
 impl Emitter<'_> {
     pub fn layout(&self, id: Id) -> Result<Rc<Layout>> {
-        self.unit.layouts.get(id, Width::Bits64)
+        let width = self.options.target.width();
+        let layout = self.unit.layouts.get(id, width)?;
+        // No object has more bytes than an `isize` counts.
+        if layout.size >= 1 << (8 * width.bytes() - 1) {
+            let name = self.types.name(id);
+            return Err(format!(
+                "{name} has {} bytes, more than an isize counts",
+                layout.size
+            ));
+        }
+        Ok(layout)
+    }
+
+    /// What one register has of a type, if one has all of it.
+    pub fn scalar_of(&self, id: Id) -> Option<Scalar> {
+        Scalar::of(self.types, id, self.options.target.width())
     }
 
     pub fn form(&mut self, id: Id) -> Result<Rc<Form>> {
@@ -62,15 +80,16 @@ impl Emitter<'_> {
         let mut leaves = Vec::new();
         let is_flat = self.leaves(id, 0, &mut leaves)?;
         let mut words = None;
-        if !is_flat && layout.size <= MOST_WORDS {
+        let word = self.options.target.width().bytes();
+        if !is_flat && layout.size <= MOST_WORDS * word {
             // LLVM has to see a pointer as one, also where another variant has a number.
             let mut pointers = Vec::new();
             self.pointers(id, 0, &mut pointers)?;
-            let word = |at: u64| match layout.size - at {
-                8.. if pointers.contains(&at) => (at, "ptr".to_string()),
-                left => (at, format!("i{}", 8 * left.min(8))),
+            let one = |at: u64| match layout.size - at {
+                left if left >= word && pointers.contains(&at) => (at, "ptr".to_string()),
+                left => (at, format!("i{}", 8 * left.min(word))),
             };
-            words = Some((0..layout.size).step_by(8).map(word).collect());
+            words = Some((0..layout.size).step_by(word as usize).map(one).collect());
         }
         let form = Rc::new(Form {
             layout,
@@ -87,7 +106,7 @@ impl Emitter<'_> {
         if layout.size == 0 {
             return Ok(true);
         }
-        if let Some(scalar) = Scalar::of(self.types, id) {
+        if let Some(scalar) = self.scalar_of(id) {
             let valid = match self.types.get(id) {
                 Type::NonNull => Valid::NonNull,
                 _ if scalar.kind == Kind::Bool => Valid::Bool,
@@ -104,8 +123,9 @@ impl Emitter<'_> {
             // Its bytes may be anything, so only one that has no gaps can be in a register.
             Type::MaybeUninit(inner) => {
                 let mut own = Vec::new();
+                let width = self.options.target.width();
                 match (self.leaves(inner, offset, &mut own)?, own.as_slice()) {
-                    (true, [only]) if only.scalar.bytes() == layout.size => {
+                    (true, [only]) if only.scalar.bytes(width) == layout.size => {
                         into.push(Leaf {
                             scalar: only.scalar.stored(),
                             valid: Valid::Any,
@@ -140,7 +160,7 @@ impl Emitter<'_> {
 
     /// The offsets of the pointers in any variant of a small type.
     fn pointers(&mut self, id: Id, offset: u64, into: &mut Vec<u64>) -> Result<()> {
-        if Scalar::of(self.types, id) == Some(POINTER) {
+        if self.scalar_of(id) == Some(POINTER) {
             into.push(offset);
             return Ok(());
         }
@@ -149,7 +169,7 @@ impl Emitter<'_> {
             Type::Array(element, len) => {
                 let size = self.layout(element)?.size;
                 // One of no size has no pointers, however long it is.
-                for index in 0..len.min(MOST_WORDS) {
+                for index in 0..len.min(MOST_POINTERS) {
                     self.pointers(element, offset + index * size, into)?;
                 }
             }

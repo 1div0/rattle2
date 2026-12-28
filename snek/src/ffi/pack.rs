@@ -102,6 +102,7 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
             lang: native_languages,
             out: Some(bindings.clone()),
             lock: false,
+            check: false,
             breaking: allow_breaking
                 && breaking_allowed(&repo, &folder, &library, &source, &package_version)?,
         })

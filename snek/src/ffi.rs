@@ -2,10 +2,11 @@
 //! proof stale.
 
 use crate::bundle;
-use crate::repo::Repo;
+use crate::repo::{Repo, SOURCES_FILE};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, ValueEnum};
-use snek::manifest::{Manifest, name_of};
+use snek::manifest::{Generated, Glue, Manifest, name_of};
+use snek_ffi::glue;
 use snek_ffi::lock::Lock;
 use snek_ffi::rattle::names::Names;
 use snek_ffi::{Caller, Files, Library};
@@ -58,13 +59,17 @@ pub struct Task {
     /// What to write bindings for
     #[arg(long, value_delimiter = ',')]
     lang: Vec<Language>,
-    /// Write all of it there, instead of what is Rattle to rattle/ and the rest to .tmp/ffi/CRATE
+    /// Write all of it there, instead of what is Rattle to rattle/ and the rest to .tmp/ffi/CRATE. Without this, what Rattle sees of a
+    /// crate whose snek.toml has `generated` goes to .tmp/ffi-glue
     #[arg(long, value_name = "FOLDER")]
     out: Option<PathBuf>,
     /// Also write what the crate exports now to its api.json, against which each later run compares it. This refuses a change
     /// that breaks a caller of what that file has
     #[arg(long)]
     lock: bool,
+    /// Fail if what is Rattle isn't what the MIR that Git has was proven of
+    #[arg(long, requires = "out", conflicts_with = "lock")]
+    check: bool,
     /// Let it break them
     #[arg(long, requires = "lock")]
     breaking: bool,
@@ -87,20 +92,10 @@ pub fn run(task: Task) -> Result<()> {
         bail!("web is packed by `snek ffi pack`; use `snek ffi pack {program} --lang web`");
     }
     let repo = Repo::find()?;
-    let several = repo.root.join(program);
-    let is_several = several.join(snek_ffi::MANIFEST).exists();
     let manifest = repo.manifest()?;
-    let folder = match (is_several, manifest.folder(program)) {
-        (true, Ok(_)) => bail!("both a crate and a library are called {program}"),
-        (true, Err(_)) => several,
-        (false, it) => repo.folder(it?),
-    };
-    // Git has the C functions, as `snek prove` needs them there.
-    let glue = match &task.out {
-        Some(out) => out.join(&repo.crates_dir),
-        None => repo.root.join(&repo.crates_dir),
-    };
-    let out = (task.out).unwrap_or_else(|| repo.root.join(".tmp/ffi").join(program));
+    let (folder, is_several) = place(&repo, &manifest, program)?;
+    let out = task.out.clone();
+    let out = out.unwrap_or_else(|| repo.root.join(".tmp/ffi").join(program));
     let lock = folder.join(snek_ffi::lock::FILE);
     // A crate for Python or JavaScript alone need not be representable by value in C. A lock always describes C.
     let locked = (task.lock || lock.exists()).then_some(Caller::C);
@@ -121,16 +116,21 @@ pub fn run(task: Task) -> Result<()> {
     {
         check(&lock, library)?;
     }
+    let mut differ = BTreeSet::new();
     for lang in task.lang {
         let library = read(lang.caller())?;
-        match lang {
-            Language::C => {
-                write(&out, snek_ffi::files(library))?;
+        // C++, Go and Swift call what C does, so only a check needs that of them. This comes first, as it may refuse the library.
+        let has_own = !matches!(lang, Language::Cpp | Language::Go | Language::Swift);
+        let crossing = match has_own || task.check {
+            false => None,
+            true => {
                 let names = names(&repo, &manifest, library)?;
-                let files = snek_ffi::crossing(library, &names).map_err(|it| anyhow!(it))?;
-                forget(&glue, &snek_ffi::rattle::crate_of(&library.name), &files)?;
-                write(&glue, Ok(files))?;
+                let files = glue::crossing(library, &names, lang.caller());
+                Some(files.map_err(|it| anyhow!(it))?)
             }
+        };
+        match lang {
+            Language::C => write(&out, snek_ffi::files(library))?,
             Language::Cpp => {
                 write(&out, snek_ffi::files(library))?;
                 write(&out, snek_ffi::cpp::files(library))?;
@@ -144,56 +144,45 @@ pub fn run(task: Task) -> Result<()> {
                 write(&out, snek_ffi::files(library))?;
                 write(&out, Ok(swift))?;
             }
-            Language::Python => {
-                let names = names(&repo, &manifest, library)?;
-                let files = snek_ffi::python::crossing(library, &names);
-                let files = files.map_err(|it| anyhow!(it))?;
-                write(&out.join("python"), snek_ffi::python::files(library))?;
-                let own = snek_ffi::rattle::python::crate_of(&library.name);
-                forget(&glue, &own, &files)?;
-                write(&glue, Ok(files))?;
-            }
+            Language::Python => write(&out.join("python"), snek_ffi::python::files(library))?,
             Language::Kotlin => {
                 if is_several {
-                    for (folder, entry) in manifest.entries() {
-                        if entry.ffi.as_ref().is_some_and(|ffi| ffi.poll.is_some())
-                            && library
-                                .api
-                                .crates
-                                .iter()
-                                .any(|name| name == name_of(folder))
-                        {
-                            bail!("Kotlin poll pair in {folder} needs a standalone binding");
-                        }
-                    }
+                    refuse_polls(&manifest, library)?;
                 }
-                let kotlin = snek_ffi::kotlin::files(library).map_err(|it| anyhow!(it))?;
-                let names = names(&repo, &manifest, library)?;
-                let files =
-                    snek_ffi::kotlin::crossing(library, &names).map_err(|it| anyhow!(it))?;
-                write(&out, Ok(kotlin))?;
-                let own = snek_ffi::kotlin::crate_of(&library.name);
-                forget(&glue, &own, &files)?;
-                write(&glue, Ok(files))?;
+                write(&out, snek_ffi::kotlin::files(library))?;
             }
-            Language::Node | Language::ReactNative => {
-                let names = names(&repo, &manifest, library)?;
-                let files = snek_ffi::native::crossing(library, &names);
-                let files = files.map_err(|it| anyhow!(it))?;
-                match lang {
-                    Language::ReactNative => write(
-                        &out.join("react-native"),
-                        snek_ffi::native::react::files(library),
-                    )?,
-                    _ => write(&out.join("node"), snek_ffi::native::node(library))?,
-                }
-                let own = snek_ffi::rattle::node::crate_of(&library.name);
-                forget(&glue, &own, &files)?;
-                write(&glue, Ok(files))?;
-            }
+            Language::Node => write(&out.join("node"), snek_ffi::native::node(library))?,
+            Language::ReactNative => write(
+                &out.join("react-native"),
+                snek_ffi::native::react::files(library),
+            )?,
             Language::Web => bail!("web is packed by `snek ffi pack`"),
         }
+        let Some(files) = crossing else {
+            continue;
+        };
+        let own = glue::crate_of(&library.name, lang.caller());
+        if task.check {
+            differ.extend(differing(&repo, &manifest, &own, lang.caller(), &files)?);
+        }
+        if !has_own {
+            continue;
+        }
+        match &task.out {
+            Some(out) => {
+                let to = out.join(&repo.crates_dir);
+                forget(&to, &own, &files)?;
+                write(&to, Ok(files))?;
+            }
+            None => write_glue(&repo, &manifest, &own, lang.caller(), files)?,
+        }
     }
+    ensure!(
+        differ.is_empty(),
+        "the MIR that Git has is of something else than `snek ffi` writes now. Run `snek ffi {}` without --out for each language, and then prove these:\n{}",
+        program,
+        Vec::from_iter(differ).join("\n")
+    );
     // Last, so that a run that fails leaves it as it was.
     if task.lock {
         let text = read(Caller::C)?.lock().text().map_err(|it| anyhow!(it))?;
@@ -201,6 +190,101 @@ pub fn run(task: Task) -> Result<()> {
         println!("wrote {}", lock.display());
     }
     Ok(())
+}
+
+/// The folder of this crate, or of this library of several, and whether it is one of those.
+fn place(repo: &Repo, manifest: &Manifest, name: &str) -> Result<(PathBuf, bool)> {
+    let several = repo.root.join(name);
+    let is_several = several.join(snek_ffi::MANIFEST).exists();
+    let folder = match (is_several, manifest.folder(name)) {
+        (true, Ok(_)) => bail!("both a crate and a library are called {name}"),
+        (true, Err(_)) => several,
+        (false, it) => repo.folder(it?),
+    };
+    Ok((folder, is_several))
+}
+
+fn refuse_polls(manifest: &Manifest, library: &Library) -> Result<()> {
+    for (folder, entry) in manifest.entries() {
+        let has_poll = entry.ffi.as_ref().is_some_and(|ffi| ffi.poll.is_some());
+        let mut crates = library.api.crates.iter();
+        if has_poll && crates.any(|name| name == name_of(folder)) {
+            bail!("Kotlin poll pair in {folder} needs a standalone binding");
+        }
+    }
+    Ok(())
+}
+
+/// All files of the crates that this says how to write, by their paths in rattle/.
+pub fn generated(repo: &Repo, manifest: &Manifest, it: &Generated) -> Result<Files> {
+    let caller = match it.lang {
+        Glue::C => Caller::C,
+        Glue::Python => Caller::Python,
+        Glue::Node => Caller::JavaScript,
+        Glue::Kotlin => Caller::Kotlin,
+        _ => bail!("a new language"),
+    };
+    let (folder, is_several) = place(repo, manifest, &it.from)?;
+    let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
+    if is_several && caller == Caller::Kotlin {
+        refuse_polls(manifest, &library)?;
+    }
+    let names = names(repo, manifest, &library)?;
+    let mut files = glue::crossing(&library, &names, caller).map_err(|it| anyhow!(it))?;
+    glue::mark(&mut files, &it.from, caller);
+    Ok(files)
+}
+
+/// Writes the crates of a library to rattle/. If Git doesn't have them whole, only what it has goes there.
+fn write_glue(
+    repo: &Repo,
+    manifest: &Manifest,
+    own: &str,
+    caller: Caller,
+    mut files: Files,
+) -> Result<()> {
+    let to = repo.root.join(&repo.crates_dir);
+    let Some(it) = manifest.generated(own) else {
+        forget(&to, own, &files)?;
+        return write(&to, Ok(files));
+    };
+    glue::mark(&mut files, &it.from, caller);
+    let (sources, kept): (Files, Files) = files.into_iter().partition(|it| glue::is_source(&it.0));
+    write(&to, Ok(kept))?;
+    let mut crates = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for (path, text) in sources {
+        let (folder, inside) = path.split_once('/').context("a file of no crate")?;
+        let files = crates.entry(folder.to_owned()).or_default();
+        files.insert(inside.to_owned(), text);
+    }
+    for (folder, files) in crates {
+        repo.set_written(&folder, files)?;
+        println!("wrote {}", repo.glue(&folder).display());
+    }
+    Ok(())
+}
+
+/// Which files of these crates aren't what Git has, or the MIR that it has was proven of.
+fn differing(
+    repo: &Repo,
+    manifest: &Manifest,
+    own: &str,
+    caller: Caller,
+    files: &Files,
+) -> Result<Vec<String>> {
+    let mut files = files.clone();
+    if let Some(it) = manifest.generated(own) {
+        glue::mark(&mut files, &it.from, caller);
+    }
+    let sources = repo.folder(own).join("mir").join(SOURCES_FILE);
+    let sources = fs::read_to_string(&sources)
+        .with_context(|| format!("can't read {}", sources.display()))?;
+    let mut differ = glue::unattested(&files, &sources, &repo.crates_dir);
+    let others = files.iter().filter(|it| !glue::is_source(&it.0));
+    let others = others
+        .filter(|(path, text)| fs::read_to_string(repo.folder(path)).ok().as_ref() != Some(text));
+    differ.extend(others.map(|it| it.0.clone()));
+    Ok(differ.iter().map(|it| repo.path(it)).collect())
 }
 
 /// How another crate names what these have, and those below them.

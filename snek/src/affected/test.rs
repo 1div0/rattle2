@@ -106,3 +106,22 @@ fn a_crate_has_a_name_or_a_path() {
         assert!(folders(&repo, &manifest, &[unknown.to_owned()]).is_err());
     }
 }
+
+/// Its MIR may be the same, but nothing can tell before the MIR that it is written from is there.
+#[test]
+fn what_snek_ffi_writes_comes_after_what_it_is_written_from() {
+    let (_folder, repo) = checkout();
+    let own = repo.root.join("rattle/top_c");
+    fs::create_dir_all(&own).unwrap();
+    let manifest =
+        "generated = { from = \"lib\", lang = \"c\" }\ndeps = [\"alone\"]\n[c.exports]\n";
+    fs::write(own.join("snek.toml"), manifest).unwrap();
+    // `plain` has no MIR of its own, and `top` is no dependency.
+    fs::create_dir_all(repo.root.join("lib")).unwrap();
+    let library = "name = \"lib\"\n[[crates]]\ncrate = \"top\"\n[[crates]]\ncrate = \"plain\"\n";
+    fs::write(repo.root.join("lib/library.toml"), library).unwrap();
+    assert_eq!(affected(&repo, &["top"]), ["top", "top_c"]);
+    assert_eq!(affected(&repo, &["alone"]), ["alone", "top_c"]);
+    assert_eq!(affected(&repo, &["middle"]), ["middle"]);
+    assert_eq!(affected(&repo, &["top_c"]), ["top_c"]);
+}

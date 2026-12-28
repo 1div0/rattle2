@@ -461,7 +461,6 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
     let (mut read_all_manifests, mut read_the_flake) = (Vec::new(), Vec::new());
     let flake_inputs = [
         "flake.nix",
-        "nix/rattle-root.nix",
         "nix/shells/default.nix",
         "nix/shells/llvm.nix",
         "nix/shells/tv.nix",
@@ -544,6 +543,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi",
         "mir2llvm",
         "mir2llvm-tv",
+        "mir2llvm-web",
         "plans",
         "plans-standing",
         "snek-ffi-c",
