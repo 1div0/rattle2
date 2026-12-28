@@ -228,7 +228,16 @@ fn package(
     )?;
     // Cargo publishes generated Rust. Keep it out of the caller's checkout after this batch,
     // including when packaging or verification fails.
-    let _materialized = rattle::materialize(workspace)?;
+    let selected: Vec<_> = workspace
+        .crates
+        .iter()
+        .filter(|krate| release.iter().any(|name| name == &krate.name))
+        .collect();
+    let _materialized = rattle::materialize(workspace, &selected)?;
+    let programs = rattle::programs(workspace, &selected)?;
+    let cargo_home = packaged.join(".cargo-home");
+    std::fs::create_dir_all(&cargo_home)?;
+    std::fs::copy(&config.path, cargo_home.join("config.toml"))?;
     let cargo_package = |name: &str| -> Result<()> {
         // The bump itself is uncommitted, hence `--allow-dirty`.
         let mut cargo = command(workspace, "cargo")?;
@@ -260,6 +269,22 @@ fn package(
         let path = packaged.join(format!("{name}-{version}.crate"));
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         stage(&staged, name, version, &bytes)?;
+    }
+    if !programs.is_empty() {
+        let executable = std::env::var_os("SNEK").unwrap_or_else(|| "snek".into());
+        for program in programs {
+            let status = Command::new(&executable)
+                .args(["rs", "verify-package", &program])
+                .current_dir(&workspace.root)
+                .env("CARGO_HOME", &cargo_home)
+                .stdout(Stdio::from(std::io::stderr()))
+                .status()
+                .with_context(|| format!("verifying Rattle package {program}"))?;
+            ensure!(
+                status.success(),
+                "snek rs verify-package {program} failed: {status}"
+            );
+        }
     }
     Ok(())
 }

@@ -140,15 +140,22 @@ type Found = (Vec<index::Entry>, Changes);
 
 /// Plan the workspace at `manifest` against `index`.
 #[derive(Clone, Copy, Default)]
-struct PlanOptions {
-    all_checks: bool,
-    policy: bool,
-    max: Option<Ceiling>,
+pub(crate) struct PlanOptions {
+    pub(crate) all_checks: bool,
+    pub(crate) policy: bool,
+    pub(crate) max: Option<Ceiling>,
 }
 
-pub fn plan(manifest: Option<&Path>, index: &Index, scope: &Scope, checks: Checks) -> Result<Plan> {
-    with_options(manifest, index, scope, checks, false, true, None)
+#[derive(Debug)]
+pub struct CeilingViolation(pub String);
+
+impl std::fmt::Display for CeilingViolation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
+
+impl std::error::Error for CeilingViolation {}
 
 /// Plan with the command's fail-fast controls.
 pub fn with_options(
@@ -184,6 +191,7 @@ pub fn candidate(
     rev: &str,
     scope: &Scope,
     checks: Checks,
+    options: PlanOptions,
 ) -> Result<Plan> {
     let here = Workspace::load(manifest)?;
     let root = git::toplevel(&here.root)?;
@@ -195,7 +203,8 @@ pub fn candidate(
     let mut workspace = Workspace::load(Some(&checkout.dir().join(relative).join("Cargo.toml")))?;
     // The worktree builds and caches into the workspace's own target directory, warm.
     workspace.target_dir = here.target_dir.clone();
-    let mut plan = plan_workspace(&workspace, index, Some(&merge), &scope, checks)?;
+    let mut plan =
+        plan_workspace_options(&workspace, index, Some(&merge), &scope, checks, options)?;
     for krate in &mut plan.crates {
         // The branch being promoted into sets the ceilings, not the promotion's own policy.
         krate.policy = here.ceiling(&krate.name);
@@ -439,7 +448,7 @@ fn plan_workspace_options(
             .flatten()
             .min();
             if let Some(ceiling) = ceiling.filter(|ceiling| outputs[i].level > ceiling.level()) {
-                bail!(
+                return Err(anyhow::Error::new(CeilingViolation(format!(
                     "{} {} -> {} is {}, above its {ceiling} ceiling: Rattle interface compatibility",
                     inputs[i].name,
                     inputs[i]
@@ -448,14 +457,14 @@ fn plan_workspace_options(
                         .map_or_else(|| "-".to_owned(), ToString::to_string),
                     outputs[i].next,
                     outputs[i].level,
-                );
+                ))));
             }
         }
     }
     // Rust-side checks consume generated files. Keep materialization scoped to this operation so
     // a plan never dirties the caller's checkout. The Rattle interface check above remains the
     // first compatibility gate and can fail before invoking the translator.
-    let _materialized = rattle::materialize(workspace)?;
+    let _materialized = rattle::materialize(workspace, &planned_crates)?;
     if let Some(command) = &workspace.config.check {
         for (package, finding) in external::run(command, &workspace.root, &workspace.target_dir)? {
             ensure!(
@@ -892,6 +901,11 @@ impl Plan {
         }
         for held in &self.blocked {
             out += &format!("\n{} waits for {}\n", held.name, held.blocked_by.join(", "));
+        }
+        for krate in &self.crates {
+            for note in &krate.notes {
+                out += &format!("\n{}: note: {note}\n", krate.name);
+            }
         }
         out
     }

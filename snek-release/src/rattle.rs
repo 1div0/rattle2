@@ -7,12 +7,14 @@
 use anyhow::{Context, Result, bail, ensure};
 use rattle_ir::pkg::{self, Package};
 use semver::Version;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use snek_semver::{self, Finding as InterfaceFinding};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use tempfile::NamedTempFile;
 
 use crate::api::{Finding, Source};
 use crate::git;
@@ -49,6 +51,12 @@ pub fn check(
     for krate in crates {
         let mut report = Report::default();
         for rattle in discover(&krate.dir)? {
+            let package = enclosing_package(&rattle.source)?;
+            // A workspace member owns its own Rattle inputs. Do not attribute a nested member's
+            // interface to the enclosing package as well.
+            if package != krate.dir {
+                continue;
+            }
             let source = &rattle.source;
             let hash = committed(source, &root)?;
             let Some(version) = published.get(&krate.name) else {
@@ -78,13 +86,6 @@ pub fn check(
             }
             let baseline_hash_bytes = git::bytes(&root, &["show", &format!("{tag}:{path}")])?;
             let baseline = match load_hash_file(&baseline_hash_bytes, &cache, mir_url.as_deref())? {
-                Baseline::Missing => {
-                    report.notes.push(format!(
-                        "{}: Rattle baseline is missing, so the interface diff is skipped",
-                        krate.name
-                    ));
-                    continue;
-                }
                 Baseline::OlderSchema { version } => {
                     report.notes.push(format!(
                         "{}: Rattle baseline uses older schema {version}, so the interface diff is skipped",
@@ -96,7 +97,27 @@ pub fn check(
             };
             let current = load(&hash, &cache, mir_url.as_deref())
                 .with_context(|| format!("loading the current MIR package for {}", krate.name))?;
-            let diff = snek_semver::diff_with_exports(&baseline, &current, Some(&rattle.exports));
+            let old_exports = git::bytes(
+                &root,
+                &["show", &format!("{tag}:{}/snek.toml", relative.display())],
+            )
+            .ok()
+            .and_then(|bytes| {
+                std::str::from_utf8(&bytes)
+                    .ok()?
+                    .parse::<toml::Table>()
+                    .ok()
+            })
+            .map(|table| exports(&table));
+            let old_exports = old_exports.unwrap_or_default();
+            let diff = snek_semver::diff_with_export_lists(
+                &baseline,
+                &current,
+                &old_exports,
+                &rattle.exports,
+                &[],
+                &[],
+            );
             report.checked = true;
             report
                 .breaks
@@ -129,31 +150,23 @@ impl Drop for Materialized {
     }
 }
 
-pub fn materialize(workspace: &Workspace) -> Result<Materialized> {
+pub fn materialize(workspace: &Workspace, selected: &[&Crate]) -> Result<Materialized> {
     let root = git::toplevel(&workspace.root)?;
     let root_table = root_manifest(&root)?;
     let crates_dir = root_table
         .get("crates_dir")
         .and_then(toml::Value::as_str)
         .unwrap_or("rattle");
-    let mut created = Vec::new();
-    let mut materialized = BTreeSet::new();
-    for krate in workspace.crates.iter().filter(|it| it.publish) {
+    let mut guard = Materialized {
+        created: Vec::new(),
+    };
+    for krate in selected {
         for rattle in discover(&krate.dir)? {
-            let package = rattle
-                .source
-                .ancestors()
-                .find(|it| it.join("Cargo.toml").is_file())
-                .context("Rattle source has no enclosing Cargo package")?;
+            let package = enclosing_package(&rattle.source)?;
             let generated = package.join("src/generated");
-            // Several nested Rattle programs can share one Cargo package. Generate that package
-            // once, while retaining whether this operation created its output for cleanup.
-            if !materialized.insert(generated.clone()) {
-                continue;
-            }
             let absent = !generated.exists();
             if absent {
-                created.push(generated.clone());
+                guard.created.push(generated.clone());
             }
             let base = root.join(crates_dir);
             let relative = rattle
@@ -168,6 +181,7 @@ pub fn materialize(workspace: &Workspace) -> Result<Materialized> {
             let status = Command::new(executable)
                 .args(["rs", "materialize", &program])
                 .current_dir(&root)
+                .stdout(std::process::Stdio::from(std::io::stderr()))
                 .status()
                 .with_context(|| format!("materializing Rattle crate {program}"))?;
             ensure!(
@@ -176,7 +190,36 @@ pub fn materialize(workspace: &Workspace) -> Result<Materialized> {
             );
         }
     }
-    Ok(Materialized { created })
+    Ok(guard)
+}
+
+/// Return the command-line program names represented by the selected Rattle inputs.
+pub fn programs(workspace: &Workspace, selected: &[&Crate]) -> Result<Vec<String>> {
+    let root = git::toplevel(&workspace.root)?;
+    let root_table = root_manifest(&root)?;
+    let crates_dir = root_table
+        .get("crates_dir")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("rattle");
+    let base = root.join(crates_dir);
+    let mut programs = Vec::new();
+    for krate in selected {
+        for rattle in discover(&krate.dir)? {
+            let relative = rattle
+                .source
+                .strip_prefix(&base)
+                .or_else(|_| rattle.source.strip_prefix(&root))
+                .context("Rattle source is outside the repository")?;
+            programs.push(
+                relative
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            );
+        }
+    }
+    programs.sort();
+    programs.dedup();
+    Ok(programs)
 }
 
 fn to_finding(finding: InterfaceFinding) -> Finding {
@@ -190,7 +233,6 @@ fn to_finding(finding: InterfaceFinding) -> Finding {
 
 enum Baseline {
     Loaded(Box<Package>),
-    Missing,
     OlderSchema { version: u32 },
 }
 
@@ -224,27 +266,33 @@ fn discover(package: &Path) -> Result<Vec<RattleCrate>> {
         if table.get("rs").is_none() || !source.join("mir/rpkg.sha256").is_file() {
             continue;
         }
-        let _package = source
-            .ancestors()
-            .find(|it| it.join("Cargo.toml").is_file())
-            .map(Path::to_path_buf)
-            .with_context(|| {
-                format!("{} has [rs] but no enclosing Cargo.toml", source.display())
-            })?;
-        let exports = table
-            .get("rs")
-            .and_then(|rs| rs.get("exports"))
-            .and_then(toml::Value::as_array)
-            .map(|all| {
-                all.iter()
-                    .filter_map(toml::Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        enclosing_package(&source)?;
+        let exports = exports(&table);
         found.push(RattleCrate { source, exports });
     }
     Ok(found)
+}
+
+fn enclosing_package(source: &Path) -> Result<PathBuf> {
+    source
+        .ancestors()
+        .find(|it| it.join("Cargo.toml").is_file())
+        .map(Path::to_path_buf)
+        .with_context(|| format!("{} has [rs] but no enclosing Cargo.toml", source.display()))
+}
+
+fn exports(table: &toml::Table) -> Vec<String> {
+    table
+        .get("rs")
+        .and_then(|rs| rs.get("exports"))
+        .and_then(toml::Value::as_array)
+        .map(|all| {
+            all.iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn root_manifest(root: &Path) -> Result<toml::Table> {
@@ -291,6 +339,9 @@ fn committed(source: &Path, repository: &Path) -> Result<String> {
             .split_once("  ")
             .with_context(|| format!("invalid hash line {line:?}"))?;
         ensure!(valid_hash(hash), "invalid hash {hash}");
+        if name == "rpkg.json" {
+            continue;
+        }
         let name = safe_relative(name).with_context(|| format!("invalid MIR path {name:?}"))?;
         let path = mir.join(name);
         let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -311,6 +362,13 @@ fn committed(source: &Path, repository: &Path) -> Result<String> {
                 .split_once("  ")
                 .with_context(|| format!("invalid sources.sha256 line {line:?}"))?;
             ensure!(valid_hash(hash), "invalid source hash {hash}");
+            if name == "snek.toml"
+                || name == "SNEK_PRINT_DIGEST"
+                || name == "SNEK_INTERPRET_DIGEST"
+                || name.contains(':')
+            {
+                continue;
+            }
             let name =
                 safe_relative(name).with_context(|| format!("invalid source path {name:?}"))?;
             let local = source.join(name);
@@ -379,7 +437,9 @@ fn load(hash: &str, cache: &Path, mir_url: Option<&str>) -> Result<Package> {
             "fetching {url} failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        fs::write(&path, output.stdout)?;
+        let temporary = NamedTempFile::new_in(cache)?;
+        fs::write(temporary.path(), &output.stdout)?;
+        temporary.persist(&path).map_err(|error| error.error)?;
     }
     let packed = fs::read(&path)?;
     let mut decoder = zstd::Decoder::new(&packed[..]).context("MIR package is not zstd")?;
@@ -392,7 +452,6 @@ fn load(hash: &str, cache: &Path, mir_url: Option<&str>) -> Result<Package> {
     match load_bytes(&json)? {
         Baseline::Loaded(package) => Ok(*package),
         Baseline::OlderSchema { version } => bail!("MIR package uses older schema {version}"),
-        Baseline::Missing => bail!("MIR package is missing"),
     }
 }
 
@@ -400,9 +459,8 @@ fn load_hash_file(bytes: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<B
     let hash = hash_line(bytes)?;
     let path = cache.join(format!("{hash}.rpkg.zst"));
     if !path.is_file() {
-        let Some(base) = mir_url else {
-            return Ok(Baseline::Missing);
-        };
+        let base = mir_url
+            .context("the MIR baseline is absent from cache and mir_url is not configured")?;
         let url = format!("{}/{}.rpkg.zst", base.trim_end_matches('/'), hash);
         let output = Command::new("curl")
             .args([
@@ -416,10 +474,14 @@ fn load_hash_file(bytes: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<B
                 &url,
             ])
             .output()?;
-        if !output.status.success() {
-            return Ok(Baseline::Missing);
-        }
-        fs::write(&path, output.stdout)?;
+        ensure!(
+            output.status.success(),
+            "fetching {url} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let temporary = NamedTempFile::new_in(cache)?;
+        fs::write(temporary.path(), &output.stdout)?;
+        temporary.persist(&path).map_err(|error| error.error)?;
     }
     let packed = fs::read(&path)?;
     let mut decoder = zstd::Decoder::new(&packed[..])?;
@@ -433,11 +495,15 @@ fn load_hash_file(bytes: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<B
 }
 
 fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).context("parsing MIR package")?;
-    let version = value
-        .get("schema_version")
-        .and_then(serde_json::Value::as_u64)
-        .context("MIR package has no schema_version")? as u32;
+    #[derive(serde::Deserialize)]
+    struct Header {
+        schema_version: u32,
+    }
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    decoder.disable_recursion_limit();
+    let version = Header::deserialize(&mut decoder)
+        .context("MIR package has no schema_version")?
+        .schema_version;
     if version < pkg::SCHEMA_VERSION {
         return Ok(Baseline::OlderSchema { version });
     }
@@ -449,4 +515,40 @@ fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
     Ok(Baseline::Loaded(Box::new(
         Package::read(bytes).map_err(|error| anyhow::anyhow!(error))?,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn committed_accepts_snek_hash_records() {
+        let root = tempfile::tempdir().expect("repository");
+        let source = root.path().join("rattle/example");
+        let mir = source.join("mir");
+        fs::create_dir_all(&mir).expect("mir directory");
+        fs::create_dir_all(source.join("src")).expect("source directory");
+        fs::write(source.join("src/lib.rt"), b"fn example() {}").expect("source");
+        let source_hash = hex(Sha256::digest(b"fn example() {}"));
+        let settings =
+            "3a768db992370cdc19207df3cac4d2fc942b219847dd8460770d78821d28ed4c  snek.toml\n";
+        let markers = "77365ba7ac665341881ac6180bfeedd1e44cb0ed3dc700cbc64c51d20044027c  SNEK_PRINT_DIGEST\nf262a886ccb72302603637c8adb7d54aeeeff11f7f7e2d5f6f4991cec1b5dfec  SNEK_INTERPRET_DIGEST\n";
+        let sources = format!("{settings}{markers}{source_hash}  rattle/example/src/lib.rt\n");
+        fs::write(mir.join("sources.sha256"), &sources).expect("sources");
+        let sources_hash = hex(Sha256::digest(sources.as_bytes()));
+        fs::write(mir.join("cases.txt"), b"cases").expect("cases");
+        let cases_hash = hex(Sha256::digest(b"cases"));
+        let package_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        fs::write(
+            mir.join("rpkg.sha256"),
+            format!(
+                "{package_hash}  rpkg.json\n{cases_hash}  cases.txt\n{sources_hash}  sources.sha256\n"
+            ),
+        )
+        .expect("hash file");
+        assert_eq!(
+            committed(&source, root.path()).expect("fresh records"),
+            package_hash
+        );
+    }
 }

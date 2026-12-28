@@ -144,10 +144,39 @@ impl Command {
                 let index = index::Index::new(&at.index)?;
                 let manifest = at.manifest_path.as_deref();
                 let plan = match &candidate {
-                    Some(rev) => plan::candidate(manifest, &index, rev, &scope, checks)?,
-                    None => plan::with_options(
+                    Some(rev) => match plan::candidate(
+                        manifest,
+                        &index,
+                        rev,
+                        &scope,
+                        checks,
+                        plan::PlanOptions {
+                            all_checks,
+                            policy: !no_check,
+                            max,
+                        },
+                    ) {
+                        Ok(plan) => plan,
+                        Err(error) => {
+                            if let Some(over) = error.downcast_ref::<plan::CeilingViolation>() {
+                                eprintln!("error: {over}");
+                                return Ok(ExitCode::FAILURE);
+                            }
+                            return Err(error);
+                        }
+                    },
+                    None => match plan::with_options(
                         manifest, &index, &scope, checks, all_checks, !no_check, max,
-                    )?,
+                    ) {
+                        Ok(plan) => plan,
+                        Err(error) => {
+                            if let Some(over) = error.downcast_ref::<plan::CeilingViolation>() {
+                                eprintln!("error: {over}");
+                                return Ok(ExitCode::FAILURE);
+                            }
+                            return Err(error);
+                        }
+                    },
                 };
                 at.print(&plan)?;
                 if let Err(over) = plan.check(!no_check, max) {

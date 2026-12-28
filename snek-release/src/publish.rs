@@ -4,10 +4,13 @@ use anyhow::{Context, Result, bail, ensure};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use tempfile::NamedTempFile;
 
 use crate::git;
 use crate::index::{self, Index};
@@ -48,11 +51,15 @@ pub fn publish(options: Options<'_>) -> Result<()> {
         |it| it.dir().join(&relative).join("Cargo.toml"),
     );
     let workspace = Workspace::load(Some(&manifest))?;
-    let plan = crate::plan::plan(
+    resume_indexed_tags(&workspace, options.index, &root, &commit)?;
+    let plan = crate::plan::with_options(
         Some(&manifest),
         options.index,
         &Scope::Workspace,
         crate::api::Checks::All,
+        false,
+        !options.no_check,
+        options.max,
     )?;
     plan.check(!options.no_check, options.max)?;
 
@@ -70,6 +77,18 @@ pub fn publish(options: Options<'_>) -> Result<()> {
     } else {
         explicit
     };
+    for (name, version) in &wanted {
+        let planned = plan
+            .crates
+            .iter()
+            .find(|krate| &krate.name == name)
+            .with_context(|| format!("{name} is not in the release plan"))?;
+        let next = Version::parse(&planned.next)?;
+        ensure!(
+            *version == next,
+            "{name} is at {version}, but the release plan requires {next}; run `snek release bump` first"
+        );
+    }
     if wanted.is_empty() {
         eprintln!("nothing to publish at {commit}");
         return Ok(());
@@ -85,7 +104,12 @@ pub fn publish(options: Options<'_>) -> Result<()> {
             archive.display()
         );
     }
-    let _materialized = rattle::materialize(&workspace)?;
+    let selected: Vec<_> = workspace
+        .crates
+        .iter()
+        .filter(|krate| wanted.contains_key(&krate.name))
+        .collect();
+    let _materialized = rattle::materialize(&workspace, &selected)?;
 
     let mut entries = BTreeMap::new();
     for krate in workspace.crates.iter().filter(|it| it.publish) {
@@ -155,7 +179,7 @@ pub fn publish(options: Options<'_>) -> Result<()> {
             let registry = registry.as_ref().context("registry setup was skipped")?;
             let (token, revoke) = registry.token(step.first)?;
             let uploaded = if let Some(archive) = options.archive {
-                upload_archive(&registry.api, archive, &token)
+                upload_archive(&registry.api, archive, &step.name, &step.version, &token)
             } else {
                 cargo_publish(
                     &manifest,
@@ -173,18 +197,87 @@ pub fn publish(options: Options<'_>) -> Result<()> {
             uploaded.and(revoked)?;
             wait_visible(options.index, &step.name, &step.version)?;
         }
-        if !step.tagged {
-            push_tag(&root, &release_tag, &commit)?;
-        }
         if step.first && !step.release {
             trust
                 .as_ref()
                 .context("trusted publisher setup was skipped")?
                 .register(&step.name)?;
         }
+        // Verify or push the tag even when it exists locally. GitHub must release this commit.
+        push_tag(&root, &release_tag, &commit)?;
         if !step.release {
             create_github_release(&root, &workspace, &release_tag, &step.version)?;
         }
+    }
+    Ok(())
+}
+
+/// Recover the one state a rerun cannot otherwise reach: an archive is visible in the index, but
+/// the tag push failed. Only tag a commit after rebuilding the archive and matching its checksum,
+/// so a later source edit can never be silently attached to the published version.
+fn resume_indexed_tags(
+    workspace: &Workspace,
+    index: &Index,
+    repository_root: &Path,
+    commit: &str,
+) -> Result<()> {
+    let mut candidates = Vec::new();
+    for krate in workspace.crates.iter().filter(|krate| krate.publish) {
+        let entries = index.versions(&krate.name)?;
+        let Some(entry) = index::latest(&entries) else {
+            continue;
+        };
+        if entry.vers == krate.version
+            && remote_tag(repository_root, &tag(&krate.name, &krate.version))?.is_none()
+        {
+            candidates.push((krate, entry.cksum.clone()));
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let selected: Vec<_> = candidates.iter().map(|(krate, _)| *krate).collect();
+    let _materialized = rattle::materialize(workspace, &selected)?;
+    let scratch = tempfile::tempdir_in(&workspace.target_dir)?;
+    for (krate, checksum) in candidates {
+        let mut cargo = crate::toolchain::cargo(&workspace.root)?;
+        let status = cargo
+            .args([
+                "package",
+                "--locked",
+                "--allow-dirty",
+                "--no-verify",
+                "--target-dir",
+            ])
+            .arg(scratch.path())
+            .args(["--manifest-path"])
+            .arg(workspace.root.join("Cargo.toml"))
+            .args(["-p", &krate.name])
+            .stdout(Stdio::from(std::io::stderr()))
+            .status()
+            .with_context(|| format!("rebuilding {} for publish resume", krate.name))?;
+        ensure!(
+            status.success(),
+            "cargo package {} failed while resuming",
+            krate.name
+        );
+        let archive = scratch
+            .path()
+            .join("package")
+            .join(format!("{}-{}.crate", krate.name, krate.version));
+        let bytes =
+            std::fs::read(&archive).with_context(|| format!("reading {}", archive.display()))?;
+        let actual = Sha256::digest(&bytes);
+        let actual = actual
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        ensure!(
+            actual == checksum,
+            "published {} does not match the current checkout, so its missing tag cannot be resumed",
+            krate.name
+        );
+        push_tag(repository_root, &tag(&krate.name, &krate.version), commit)?;
     }
     Ok(())
 }
@@ -307,7 +400,7 @@ fn cargo_publish(
             .args(["--registry", "snek-release"])
             .env(
                 "CARGO_REGISTRIES_SNEK_RELEASE_INDEX",
-                format!("sparse+{}", index_url.trim_end_matches('/')),
+                format!("sparse+{index_url}"),
             )
             .env("CARGO_REGISTRIES_SNEK_RELEASE_TOKEN", token)
             .env_remove("CARGO_REGISTRY_TOKEN");
@@ -320,22 +413,112 @@ fn cargo_publish(
 fn wait_visible(index: &Index, name: &str, version: &Version) -> Result<()> {
     let start = Instant::now();
     let mut pause = Duration::from_secs(1);
+    let mut last_error = None;
     loop {
-        if index.versions(name)?.iter().any(|it| &it.vers == version) {
-            return Ok(());
+        match index.versions(name) {
+            Ok(entries) if entries.iter().any(|it| &it.vers == version) => return Ok(()),
+            Ok(_) => {}
+            Err(error) => last_error = Some(error.to_string()),
         }
-        ensure!(
-            start.elapsed() < VISIBLE_TIMEOUT,
-            "{name} {version} was uploaded but is not visible in the sparse index after {VISIBLE_TIMEOUT:?}; rerun publish to resume"
-        );
+        if start.elapsed() >= VISIBLE_TIMEOUT {
+            bail!(
+                "{name} {version} was uploaded but is not visible in the sparse index after {VISIBLE_TIMEOUT:?}{}; rerun publish to resume",
+                last_error.map_or(String::new(), |error| format!(" (last error: {error})")),
+            );
+        }
         std::thread::sleep(pause);
         pause = (pause * 2).min(POLL_MAX);
     }
 }
 
-fn upload_archive(api: &str, archive: &Path, token: &str) -> Result<()> {
+fn upload_archive(
+    api: &str,
+    archive: &Path,
+    name: &str,
+    version: &Version,
+    token: &str,
+) -> Result<()> {
+    let bytes = std::fs::read(archive).with_context(|| format!("reading {}", archive.display()))?;
+    let mut decoder = flate2::read::GzDecoder::new(&bytes[..]);
+    let mut tar = tar::Archive::new(&mut decoder);
+    let mut manifest = None;
+    for entry in tar.entries().context("reading crate archive")? {
+        let mut entry = entry?;
+        if entry
+            .path()?
+            .file_name()
+            .is_some_and(|it| it == "Cargo.toml")
+        {
+            let mut text = String::new();
+            entry.read_to_string(&mut text)?;
+            manifest = Some(text);
+            break;
+        }
+    }
+    let manifest = manifest.context("crate archive has no Cargo.toml")?;
+    let table: toml::Table = manifest.parse().context("parsing archived Cargo.toml")?;
+    let package = table
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .context("archived Cargo.toml has no [package]")?;
+    ensure!(
+        package.get("name").and_then(toml::Value::as_str) == Some(name),
+        "archive package name does not match {name}"
+    );
+    ensure!(
+        package.get("version").and_then(toml::Value::as_str) == Some(version.to_string().as_str()),
+        "archive package version does not match {name}@{version}"
+    );
+    let deps = table
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .map(|deps| {
+            deps.iter()
+                .map(|(key, value)| {
+                    let (req, package_name, features, optional, default_features) = match value {
+                        toml::Value::String(req) => (req.clone(), key.clone(), Vec::new(), false, true),
+                        toml::Value::Table(value) => (
+                            value.get("version").and_then(toml::Value::as_str).unwrap_or("*").to_owned(),
+                            value.get("package").and_then(toml::Value::as_str).unwrap_or(key).to_owned(),
+                            value.get("features").and_then(toml::Value::as_array).map(|it| it.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
+                            value.get("optional").and_then(toml::Value::as_bool).unwrap_or(false),
+                            value.get("default-features").and_then(toml::Value::as_bool).unwrap_or(true),
+                        ),
+                        _ => ("*".to_owned(), key.clone(), Vec::new(), false, true),
+                    };
+                    json!({"name": package_name, "req": req, "features": features, "optional": optional, "default_features": default_features, "kind": "normal"})
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut metadata = json!({"name": name, "vers": version.to_string(), "deps": deps});
+    for key in [
+        "authors",
+        "description",
+        "documentation",
+        "homepage",
+        "keywords",
+        "categories",
+        "license",
+        "license-file",
+        "repository",
+        "readme",
+        "links",
+    ] {
+        if let Some(value) = package.get(key) {
+            metadata[key] = serde_json::to_value(value)?;
+        }
+    }
+    let metadata = serde_json::to_vec(&metadata)?;
+    let mut body = Vec::with_capacity(8 + metadata.len() + bytes.len());
+    body.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+    body.extend_from_slice(&metadata);
+    body.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    body.extend_from_slice(&bytes);
     let url = format!("{}/api/v1/crates/new", api.trim_end_matches('/'));
-    let status = Command::new("curl")
+    let header = NamedTempFile::new().context("creating a private curl header file")?;
+    std::fs::write(header.path(), format!("Authorization: Bearer {token}\n"))?;
+    let mut child = Command::new("curl")
         .args([
             "--disable",
             "--fail",
@@ -346,14 +529,16 @@ fn upload_archive(api: &str, archive: &Path, token: &str) -> Result<()> {
             "=https,http",
             "-X",
             "PUT",
-            "-H",
+            "--header",
         ])
-        .arg(format!("Authorization: Bearer {token}"))
-        .args(["-F"])
-        .arg(format!("crate=@{}", archive.display()))
-        .arg(&url)
-        .status()
+        .arg(format!("@{}", header.path().display()))
+        .args(["--data-binary", "@-", &url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(std::io::stderr()))
+        .spawn()
         .context("running curl for archive upload")?;
+    child.stdin.take().context("curl stdin")?.write_all(&body)?;
+    let status = child.wait()?;
     ensure!(
         status.success(),
         "uploading {} failed: {status}",
@@ -373,13 +558,20 @@ fn repository(root: &Path, workspace: &Workspace) -> Result<String> {
 
 fn github_release_exists(root: &Path, workspace: &Workspace, tag: &str) -> Result<bool> {
     let repository = repository(root, workspace)?;
-    let status = Command::new("gh")
+    let output = Command::new("gh")
         .args(["release", "view", tag, "--repo", &repository])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .output()
         .context("running gh release view")?;
-    Ok(status.success())
+    if output.status.success() {
+        return Ok(true);
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    if error.to_ascii_lowercase().contains("release not found")
+        || error.to_ascii_lowercase().contains("release with tag")
+    {
+        return Ok(false);
+    }
+    bail!("checking GitHub Release {tag} failed: {error}")
 }
 
 fn create_github_release(
@@ -390,7 +582,15 @@ fn create_github_release(
 ) -> Result<()> {
     let repository = repository(root, workspace)?;
     let status = Command::new("gh")
-        .args(["release", "create", tag, "--repo", &repository, "--title"])
+        .args([
+            "release",
+            "create",
+            tag,
+            "--repo",
+            &repository,
+            "--verify-tag",
+            "--title",
+        ])
         .arg(format!("{tag} ({version})"))
         .arg("--generate-notes")
         .status()
@@ -693,27 +893,38 @@ fn request(method: &str, url: &str, headers: &[&str], body: Option<&str>) -> Res
         url.starts_with("https://") || url.starts_with("http://"),
         "unsupported URL {url}"
     );
-    let mut curl = Command::new("curl");
-    curl.args([
-        "--disable",
-        "--silent",
-        "--show-error",
-        "--location",
-        "--proto",
-        "=https,http",
-        "--request",
-        method,
-    ]);
+    fn quote(value: &str) -> String {
+        format!(
+            "\"{}\"",
+            value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+        )
+    }
+    let mut config = format!(
+        "disable\nsilent\nshow-error\nlocation\nproto = \"=https,http\"\nrequest = {}\nwrite-out = \"\\n%{{http_code}}\"\nurl = {}\n",
+        quote(method),
+        quote(url)
+    );
     for header in headers {
-        curl.args(["--header", header]);
+        config.push_str(&format!("header = {}\n", quote(header)));
     }
     if let Some(body) = body {
-        curl.args(["--data", body]);
+        config.push_str(&format!("data-raw = {}\n", quote(body)));
     }
-    let output = curl
-        .args(["--write-out", "\\n%{http_code}", "--url", url])
-        .output()
+    let mut curl = Command::new("curl");
+    let mut child = curl
+        .args(["--config", "-"])
+        .stdin(Stdio::piped())
+        .spawn()
         .context("running curl")?;
+    child
+        .stdin
+        .take()
+        .context("curl stdin")?
+        .write_all(config.as_bytes())?;
+    let output = child.wait_with_output()?;
     ensure!(
         output.status.success(),
         "curl request failed: {}",
