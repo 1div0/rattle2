@@ -159,7 +159,7 @@ pub fn emit(
 /// What `runtime.c` has. Its own attributes are facts about that file. Those of the allocator say that a block is new,
 /// and how large and how aligned it is. They leave out `allockind` and `alloc-family`, which `malloc` has: with those, LLVM takes an
 /// allocation that nothing needs as one that worked and drops it, so a size that no system has would be `Ok`, and not the error that
-/// `fallible_allocations` lets a program count on.
+/// `fallible_allocations` lets a program count on. [`crate::whole`] keeps C's own allocator behind them as opaque.
 const DECLARATIONS: &str = "
 declare noalias ptr @mir2llvm_allocate(i64, i64 allocalign) nounwind allocsize(0)
 declare noalias ptr @mir2llvm_allocate_zeroed(i64, i64 allocalign) nounwind allocsize(0)
@@ -304,6 +304,11 @@ impl<'t> Emitter<'t> {
     /// No instruction of MIR unwinds, and neither does the runtime, so nothing here does.
     fn attributes(&self) -> String {
         let mut text = "\nattributes #0 = { nounwind".to_string();
+        if !self.options.target.is_wasm() {
+            for it in crate::whole::OPAQUE {
+                let _ = write!(text, " \"no-builtin-{it}\"");
+            }
+        }
         if !self.options.cpu.is_empty() {
             let _ = write!(text, " \"target-cpu\"=\"{}\"", self.options.cpu);
         }

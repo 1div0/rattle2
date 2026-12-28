@@ -3,18 +3,23 @@
 use crate::body::Body;
 use crate::code::{POINTER, Scalar, U32, U64};
 use crate::emit::{self, Emitter};
-use crate::{Module, Options, Request, Target};
+use crate::tools::{self, run_within, save};
+use crate::{Module, Options, Request, Target, whole};
 use rattle_ir::syntax::{Int, Program};
 use rattle_ir::types::{Result, Type, Types};
 use std::fmt::Write;
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Compile this separately as C17 or later with the host's headers, and link with [crate::RUNTIME] and pthreads.
+/// Compile this separately as C17 or later with the host's headers, and link it with what [objects] makes and pthreads.
 ///
 /// The thread locals of the main thread are dropped too, by `atexit(mir2llvm_destroy_locals)`, once `main` has returned or something
 /// has called `exit`. A program that Rattle's own compiler makes ends without that, and only drops those of its other threads. So one
 /// whose drops can be seen, such as by what they print, may do more here.
 pub const RUNTIME: &str = include_str!("hosted.c");
+/// What [`RUNTIME`] calls of a program.
+const ENTRIES: [&str; 3] = ["mir2llvm_main", "mir2llvm_run", "mir2llvm_destroy_locals"];
 pub(crate) const DESTROY: &str = "os::thread_local::destroy_all";
 
 fn check(request: &Request, options: &Options) -> Result<Options> {
@@ -35,7 +40,7 @@ pub fn translate(program: &Program, main: &str, options: &Options) -> Result<Mod
     emit::emit(Types::new(program), &request, &options, Some(main))
 }
 
-/// Translate one program for parallel compilation by [crate::units::objects].
+/// Translate one program for parallel compilation by [objects].
 /// Only the first module defines the C entry points.
 pub fn translate_units(
     program: &Program,
@@ -44,6 +49,43 @@ pub fn translate_units(
     count: NonZeroUsize,
 ) -> Result<Vec<Module>> {
     translate_units_with_request(program, main, options, count, &Request::default())
+}
+
+/// Makes the objects of a hosted program's units, all but that of [`RUNTIME`]. A single unit becomes one module with
+/// [`crate::RUNTIME`], which LLVM optimizes as a whole. Several, a sanitized one and one at level 0 keep that apart.
+pub fn objects(
+    units: &[Module],
+    folder: &Path,
+    level: u32,
+    options: &Options,
+    jobs: NonZeroUsize,
+    limit: Duration,
+) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(folder).map_err(|it| format!("{}: {it}", folder.display()))?;
+    let mut modules = units.to_vec();
+    if units.iter().any(|it| it.needs_wide) {
+        modules.push(crate::wide(options)?);
+    }
+    let source = folder.join("runtime.c");
+    let runtime = folder.join("runtime.ll");
+    run_within(&mut whole::runtime(&source, options, &runtime)?, limit)?;
+    whole::settle(&runtime)?;
+    if units.len() == 1 && level > 0 && !options.is_sanitized {
+        let mut parts = Vec::new();
+        for (index, it) in modules.iter().enumerate() {
+            parts.push(save(folder.join(format!("unit{index}.ll")), &it.text)?);
+        }
+        parts.push(runtime);
+        let module = whole::link(&parts, ENTRIES.into_iter(), level, folder, limit)?;
+        let object = folder.join("program.o");
+        run_within(&mut tools::llc(&module, level, &object), limit)?;
+        return Ok(vec![object]);
+    }
+    let mut objects = crate::units::objects(&modules, folder, level, options, jobs, limit)?;
+    let object = folder.join("runtime.o");
+    run_within(&mut tools::llc(&runtime, level, &object), limit)?;
+    objects.push(object);
+    Ok(objects)
 }
 
 /// The same hosted translation with explicit interface and foreign-function metadata.

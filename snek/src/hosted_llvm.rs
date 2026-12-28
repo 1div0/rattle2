@@ -185,7 +185,7 @@ pub(crate) fn check_tools() -> Result<()> {
 
 fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
-    for name in ["clang", "opt", "llc"] {
+    for name in ["clang", "opt", "llvm-link", "llc"] {
         let mut command = Command::new(name);
         if let Some(path) = path {
             command.env("PATH", path);
@@ -217,7 +217,7 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, and `llc`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
+        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, and `llc`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
         missing.join(", ")
     )
 }
@@ -349,7 +349,7 @@ impl Builder {
             },
             ..Options::default()
         };
-        let mut modules = hosted::translate_units_with_request(
+        let units = hosted::translate_units_with_request(
             &program,
             entry,
             &options,
@@ -357,11 +357,8 @@ impl Builder {
             &request,
         )
         .map_err(|it| anyhow::anyhow!(it))?;
-        if modules.iter().any(|it| it.needs_wide) {
-            modules.push(mir2llvm::wide(&options).map_err(|it| anyhow::anyhow!(it))?);
-        }
         let count = NonZeroUsize::MIN;
-        let objects = mir2llvm::units::objects(&modules, work, level, &options, count, LIMIT)
+        let objects = hosted::objects(&units, work, level, &options, count, LIMIT)
             .map_err(|it| anyhow::anyhow!(it))?;
         let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
             let source_path = tools::save(work.join(format!("{name}.c")), source)
@@ -376,7 +373,6 @@ impl Builder {
             Ok(object)
         };
         let hosted_o = compile_c("hosted", hosted::RUNTIME)?;
-        let runtime_o = compile_c("runtime", mir2llvm::RUNTIME)?;
         let process_o = if entry.starts_with("snek_runner::") {
             Some(compile_c(
                 "snek_runner_process",
@@ -386,10 +382,7 @@ impl Builder {
             None
         };
         let mut link = tools::clang(self.target);
-        link.args(["-pthread", "-lm"])
-            .args(&objects)
-            .arg(&runtime_o)
-            .arg(&hosted_o);
+        link.args(["-pthread", "-lm"]).args(&objects).arg(&hosted_o);
         if let Some(process_o) = &process_o {
             link.arg(process_o);
         }
@@ -456,8 +449,9 @@ mod test {
             .unwrap_err()
             .to_string();
         assert!(error.contains("clang"), "{error}");
-        assert!(error.contains("opt"), "{error}");
-        assert!(error.contains("llc"), "{error}");
+        assert!(error.contains("opt (LLVM"), "{error}");
+        assert!(error.contains("llvm-link (LLVM"), "{error}");
+        assert!(error.contains("llc (LLVM"), "{error}");
         assert!(error.contains("LLVM 23"), "{error}");
     }
 

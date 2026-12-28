@@ -1,13 +1,13 @@
 //! Makes a library for C of some modules, the runtime and more C, in place of Cargo.
 //!
 //! All of it becomes one module, in which only the names on a list stay public. So a shared library exports those alone, and nothing
-//! else of a static one can clash with a program's own. LLVM then drops what nothing uses.
+//! else of a static one can clash with a program's own. LLVM then drops what nothing uses, and optimizes the rest as a whole.
 
 use crate::libcall::{self, Reach};
 use crate::python::Entry;
 use crate::system::{Part, import_library, linker, stand_ins};
 use crate::tools::{self, run_within, save};
-use crate::{Binding, Module, Options, RUNTIME, Request, Target, WINDOWS, translate};
+use crate::{Binding, Module, Options, Request, Target, WINDOWS, translate, whole};
 use rattle_ir::proof;
 use rattle_lower::lines::{LINES, Lines};
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,30 +116,39 @@ impl Library<'_> {
         let run = |command: &mut Command| run_within(command, self.limit);
 
         let mut modules = self.modules.clone();
-        let exports = self.exports.clone();
         if modules.iter().any(|it| it.needs_wide) {
             modules.push(libcall::module(options, Reach::Module)?);
         }
         let mut parts = Vec::new();
         for (index, own) in modules.iter().enumerate() {
             let module = save(work.join(format!("module{index}.ll")), &own.text)?;
-            let passes = tools::pipeline(self.level, options);
-            if passes.is_empty() {
+            // AddressSanitizer has to see each module before it is linked with C that is sanitized already.
+            if !options.is_sanitized {
                 parts.push(module);
                 continue;
             }
+            let passes = tools::pipeline(self.level, options);
             let output = module.with_extension("bc");
             run(&mut tools::passes(&passes, &module, &output))?;
             parts.push(output);
         }
-        let sources = [save(work.join("runtime.c"), RUNTIME)?];
+        let sources = [work.join("runtime.c")];
         let headers = match options.has_debug {
             true => run(tools::plain_clang(target).arg("-print-resource-dir"))?,
             false => String::new(),
         };
         for (index, source) in sources.iter().chain(&self.sources).enumerate() {
-            let output = work.join(format!("source{index}.bc"));
-            let mut clang = tools::compile(source, target, options.is_sanitized, &output);
+            let is_runtime = index == 0;
+            let (output, mut clang) = if is_runtime {
+                let output = work.join("runtime.ll");
+                let clang = whole::runtime(source, options, &output)?;
+                (output, clang)
+            } else {
+                let output = work.join(format!("source{index}.bc"));
+                let mut clang = tools::compile(source, target, options.is_sanitized, &output);
+                clang.arg("-emit-llvm");
+                (output, clang)
+            };
             if options.has_debug {
                 // Its types would lead to the headers of this host.
                 clang.args(["-gline-tables-only", "-fdebug-compilation-dir=."]);
@@ -158,20 +167,16 @@ impl Library<'_> {
                     clang.arg(format!("-ffile-prefix-map={}/={to}", from.display()));
                 }
             }
-            run(clang.arg("-emit-llvm"))?;
+            run(&mut clang)?;
+            if is_runtime {
+                whole::settle(&output)?;
+            }
             parts.push(output);
         }
 
-        let (whole, only) = (work.join("whole.bc"), work.join("only.bc"));
-        // It refuses two public functions of one name.
-        run(Command::new("llvm-link").args(&parts).arg("-o").arg(&whole))?;
-        let exports: Vec<&str> = exports.iter().map(String::as_str).collect();
-        let mut opt = tools::passes("internalize,globaldce", &whole, &only);
-        opt.arg(format!(
-            "-internalize-public-api-list={}",
-            exports.join(",")
-        ));
-        run(&mut opt)?;
+        let level = if options.is_sanitized { 0 } else { self.level };
+        let public = self.exports.iter().map(String::as_str);
+        whole::link(&parts, public, level, &work, self.limit)?;
         let object = work.join("whole.o");
         let mut llc = tools::llc(Path::new("only.bc"), self.level, Path::new("whole.o"));
         if options.has_debug && !target.is_apple() && !target.is_windows() {

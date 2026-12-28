@@ -6,7 +6,7 @@
 //! `--musl ROOT` links a static executable that needs no library or loader of the host. ROOT is a folder with musl's `include` and
 //! `lib`, with `lib/libclang_rt.builtins.a`, and with `lib/malloc.o`, an allocator, as `MIR2LLVM_MUSL` in that shell.
 
-use mir2llvm::{Facts, Options, Target, hosted, tools, units};
+use mir2llvm::{Facts, Options, Target, hosted, tools};
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::Command;
@@ -75,22 +75,18 @@ fn main() -> Result<(), String> {
         rattle_ir::pkg::hosted(&bytes)?
     };
     eprintln!("Translating {entry} in {count} units");
-    let mut modules = hosted::translate_units(&program, entry, &options, count)?;
-    if modules.iter().any(|it| it.needs_wide) {
-        modules.push(mir2llvm::wide(&options)?);
-    }
+    let units = hosted::translate_units(&program, entry, &options, count)?;
     let folder = tempfile::tempdir().map_err(|it| it.to_string())?;
     let folder = folder.path();
     eprintln!("Compiling {entry} with up to {jobs} LLVM jobs");
-    let objects = units::objects(&modules, folder, level, &options, jobs, Duration::MAX)?;
-    let runtime = tools::save(folder.join("runtime.c"), mir2llvm::RUNTIME)?;
+    let objects = hosted::objects(&units, folder, level, &options, jobs, Duration::MAX)?;
     let hosted = tools::save(folder.join("hosted.c"), hosted::RUNTIME)?;
     if let Some(root) = musl {
         if sanitized || options.target.is_apple() {
             return Err("--musl links neither a sanitizer nor for macOS".into());
         }
         let mut link = static_link(root, &options);
-        link.args(objects).arg(runtime).arg(hosted).args(libraries);
+        link.args(objects).arg(hosted).args(libraries);
         // Before `libc.a`, whose own `malloc` is then left out.
         link.arg(root.join("lib/malloc.o"));
         // Its own `libc.a` has the threads and the math too.
@@ -108,7 +104,7 @@ fn main() -> Result<(), String> {
     if sanitized {
         link.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
     }
-    link.args(objects).arg(runtime).arg(hosted).args(libraries);
+    link.args(objects).arg(hosted).args(libraries);
     link.args(["-lm", "-o"]).arg(Path::new(output));
     tools::run_within(&mut link, Duration::MAX)?;
     Ok(())
