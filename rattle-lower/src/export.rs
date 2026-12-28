@@ -707,7 +707,7 @@ impl<'p> ExportSchema<'p> {
     }
 
     /// Rust libraries also provide closure trampolines, and can keep private representations opaque.
-    pub(crate) fn check_boundary(&self, id: ExportId, callbacks: bool) -> Result<()> {
+    pub(crate) fn check_boundary(&self, id: ExportId, library: bool) -> Result<()> {
         let own = self.function(id);
         let Some(signature) = own.signature else {
             return Err("it isn't a public function of the crate".into());
@@ -715,7 +715,7 @@ impl<'p> ExportSchema<'p> {
         check(signature, !own.arguments.is_empty())?;
         let mut open = Vec::new();
         for it in own.parameters.iter().chain([&own.result]) {
-            if callbacks && it.crossing == Crossing::Callback {
+            if library && it.crossing == Crossing::Callback {
                 continue;
             }
             open.push((it.described.clone()?, false));
@@ -726,7 +726,8 @@ impl<'p> ExportSchema<'p> {
                 continue;
             }
             let it = self.ty(id);
-            if it.is_linear() {
+            // A library keeps private fields inside the opaque owner, whose destructor consumes them.
+            if it.is_linear() && !(library && is_private) {
                 return Err(format!(
                     "no translation for its `{}`: {LINEAR}",
                     it.written.rust()

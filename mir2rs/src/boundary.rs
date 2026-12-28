@@ -176,7 +176,6 @@ impl Emitter<'_, '_> {
             });
         }
         for (index, parameter) in export.parameters[receiver_count..].iter().enumerate() {
-            check_name(index, parameter.name)?;
             let surface = parameter.written.clone()?;
             let id = parameter.ty;
             let name = format!("a{index}");
@@ -818,23 +817,6 @@ fn receiver_text(surface: &Surface) -> Result<String> {
         Some(start) => Ok(format!("{start}self")),
         None => Err(format!("no translation for its receiver `{text}`")),
     }
-}
-
-/// Rattle reserves each word that Rust does, so any plain name will do.
-fn check_name(index: usize, name: &str) -> Result<()> {
-    let is_plain = name.starts_with(|it: char| it.is_ascii_alphabetic() || it == '_')
-        && name
-            .chars()
-            .all(|it| it.is_ascii_alphanumeric() || it == '_')
-        && name.contains(|it| it != '_');
-    if is_plain {
-        return Ok(());
-    }
-    let number = index + 1;
-    Err(match name {
-        "_" => format!("its parameter {number} has no name, which a caller would need"),
-        _ => format!("its parameter {number} is called `{name}`, which isn't a plain name"),
-    })
 }
 
 /// The source's docs, before what mir2rs says itself. Code in them is Rattle's, and Rust would run it as a test.

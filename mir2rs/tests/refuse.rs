@@ -423,6 +423,20 @@ fn owned(function_lines: &str, type_lines: &str) -> String {
 }
 
 #[test]
+fn a_private_linear_field_is_dropped_by_its_owner() {
+    let interface = owned(
+        "parameter x \"T\" \"c::T\"\nresult \"T\" \"c::T\"",
+        "field \"lease\" \"Lease\" private\ndrop \"c::drop\"",
+    ) + "public_type c::Lease {\nfield \"id\" \"u32\" private\n}\n";
+    let mir = "fn c::f(_0: t0) -> t0 { term t0 = c::T return _0 }
+        fn c::drop(_0: non_null) -> unit { return 0:unit }
+        type c::T { term t0 = c::Lease variant(t0) }
+        type c::Lease { variant(u32) }";
+    let api = export(&interface, mir, "").expect("the owner is opaque");
+    assert!(api.contains("impl Drop for T {") && !api.contains("pub struct Lease"));
+}
+
+#[test]
 fn owned_types_and_their_markers() {
     let method =
         "on \"T\" \"c::T\"\nreceiver \"&mut self\" \"c::T\"\nresult \"&mut Self\" \"c::T\"";

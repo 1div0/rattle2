@@ -412,11 +412,14 @@ impl Body<'_, '_, '_> {
         if *self.emitter.types.get(byte) != Type::Int(Int::U8) {
             return Ok(false);
         }
-        let lane = self.emitter.types.find(&Type::Int(lane))?;
-        let source = self.emitter.types.find(&Type::Simd(lane, count))?;
         let mut values = String::new();
         for it in sources {
-            if self.locals.get(it) != Some(&source) {
+            // A scalar broadcast needn't have a vector of the source lane type in the program.
+            let source = self.local(it)?;
+            let Type::Simd(element, len) = *self.emitter.types.get(source) else {
+                return Ok(false);
+            };
+            if len != count || *self.emitter.types.get(element) != Type::Int(lane) {
                 return Ok(false);
             }
             let (value, _) = self.operand(&Operand::Copy(it))?;

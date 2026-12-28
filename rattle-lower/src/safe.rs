@@ -156,6 +156,23 @@ struct Builder<'a, 'p> {
     converted: BTreeSet<usize>,
 }
 
+/// Rust and the foreign bindings both need a usable name for each parameter.
+fn check_name(index: usize, name: &str) -> Result<()> {
+    let is_plain = name.starts_with(|it: char| it.is_ascii_alphabetic() || it == '_')
+        && name
+            .chars()
+            .all(|it| it.is_ascii_alphanumeric() || it == '_')
+        && name.contains(|it| it != '_');
+    if is_plain {
+        return Ok(());
+    }
+    let number = index + 1;
+    Err(match name {
+        "_" => format!("its parameter {number} has no name, which a caller would need"),
+        _ => format!("its parameter {number} is called `{name}`, which isn't a plain name"),
+    })
+}
+
 pub(crate) fn prepare<'p>(
     source: &'p Library,
     types: &mut Types<'p>,
@@ -178,6 +195,9 @@ pub(crate) fn prepare<'p>(
                 .ok_or_else(|| failed("it isn't a public function of the crate".into()))?;
             rattle_ir::written::check(signature, false).map_err(failed)?;
             signature.check_elided().map_err(failed)?;
+            for (index, parameter) in signature.parameters.iter().enumerate() {
+                check_name(index, &parameter.name).map_err(failed)?;
+            }
             let id = exports
                 .add_in(builder.types, path, &[], Some(module))
                 .map_err(failed)?;
