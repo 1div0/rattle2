@@ -287,6 +287,6 @@ moq = "fix"           # of a group, or a crate
 
 `--max LEVEL` only lowers a ceiling. To raise one, edit the file, or pass `--no-check`, which ignores the policy but no `--max`.
 
-`--changed REV` compares the working tree, or the merge of `--candidate`, with the merge base. It plans each crate with a file there, all that depend on one, and all that share a version line with those. A change of the root `Cargo.toml`, `Cargo.lock`, the toolchain or `snek.toml` is one of every crate. No other crate is looked up, downloaded, documented or checked, except that what a planned one depends on counts as it was last published. So an earlier break in a dependency shows only in a plan without the flag.
+`--changed REV` compares the working tree, or the merge of `--candidate`, with the merge base. It plans each crate with a file there, all that depend on one, and all that share a version line with those. A change of the root `Cargo.toml`, `Cargo.lock`, the toolchain or `snek.toml` is one of every crate. No other crate is looked up, downloaded, documented or checked, except that what a planned one depends on counts as it was last published. If a planned one requires a version of it that isn't published yet, that one waits in `blocked`. So an earlier break in a dependency shows only in a plan without the flag.
 
 What was published is kept in `~/.cache/snek/release`, which `snek cache prune` bounds by `--cache-days` and `--cache-gb`.
