@@ -70,8 +70,8 @@ static int run(int socket, struct mmsghdr *all, unsigned count, unsigned flags, 
 
 #define sendmmsg(socket, all, count, flags) run(socket, all, count, flags, true)
 #define recvmmsg(socket, all, count, flags, patience) run(socket, all, count, flags, false)
-#define rattle2_udp_setup rattle2_ring_setup
-#define rattle2_udp_send rattle2_ring_send
-#define rattle2_udp_read_control rattle2_ring_read_control
-#define rattle2_udp_receive rattle2_ring_receive
+#define snek_udp_setup snek_ring_setup
+#define snek_udp_send snek_ring_send
+#define snek_udp_read_control snek_ring_read_control
+#define snek_udp_receive snek_ring_receive
 #include "../src/udp.c"

@@ -1230,24 +1230,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rattle2-moq"
-version = "0.0.0"
-dependencies = [
- "jni-sys",
- "moq_auth",
- "moq_mux_core",
- "moq_wire",
- "pyo3-ffi",
- "rand",
- "rand_pcg",
- "record",
- "rust2-std",
- "serde_json",
- "slab",
- "swole",
-]
-
-[[package]]
 name = "rcgen"
 version = "0.14.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1614,6 +1596,24 @@ dependencies = [
  "snek-ts",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "snek-moq"
+version = "0.0.0"
+dependencies = [
+ "jni-sys",
+ "moq_auth",
+ "moq_mux_core",
+ "moq_wire",
+ "pyo3-ffi",
+ "rand",
+ "rand_pcg",
+ "record",
+ "rust2-std",
+ "serde_json",
+ "slab",
+ "swole",
 ]
 
 [[package]]

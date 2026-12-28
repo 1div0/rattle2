@@ -25,7 +25,7 @@
 
 - **What shows that a key lacks nothing**: for each pass, no list that rustc leaves of the files that it read may have one of ours that the key lacks, and the Rust that the build wrote has to be, byte for byte, what the key is of.
 - **What else fails**: a target that no `snek.toml` has, a crate of which no test ran, `spike` if it builds for 32 bits or big-endian, and a target that you name and this host can't run. A crate that no `snek.toml` names is tested on every target but those for threads and vector registers, and only built for 32 bits.
-- **To run less**: on `pi`, `just test slab --target asan,armv7` tests one crate on two targets, and `RATTLE2_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
+- **To run less**: on `pi`, `just test slab --target asan,armv7` tests one crate on two targets, and `SNEK_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
 - **While you edit**: `just check-changed`, `just prove-changed`, `just clippy` and `just fmt-check` take only what isn't as on `origin/main`, and not what uses it. `just test-fast`, `just emit`, `just tv`, `just web-test`, `just snek-ffi-c`, `just snek-ffi-libraries` and `just ffi-test` take names. None of them stands in for `just ci`.
 - **`--target interp`** has Rattle's interpreter give again the answers that these tests compare with, as `snek prove --check` does in `just ci`.
 

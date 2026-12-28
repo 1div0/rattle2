@@ -30,7 +30,7 @@ trap 'rm -rf "$out"' EXIT
 
 sessions="snek-ffi/replay/sessions"
 needed=()
-! wants moq || needed+=(ffi=rattle2_moq_c)
+! wants moq || needed+=(ffi=snek_moq_c)
 ! wants sessions || needed+=("$sessions=sessions_c")
 libraries "${needed[@]}"
 
@@ -56,5 +56,5 @@ for job in "${jobs[@]}"; do wait "$job" || failed=1; done
 [ "$failed" = 0 ] || exit 1
 wants moq || exit 0
 
-all_called "^rattle2_moq_"
-all_called_cpp "^(rattle2_moq|snek::ref(_mut)?<)" rattle2_moq.hpp
+all_called "^snek_moq_"
+all_called_cpp "^(snek_moq|snek::ref(_mut)?<)" snek_moq.hpp

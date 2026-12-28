@@ -26,7 +26,7 @@ folders=()
 home=(--bind "$RATTLE_CACHE/home" /home/build)
 ours=(--ro-bind "$repo/rattle" /ours)
 # The loader's cache depends on that /usr, and not on which Rattle is pinned.
-roots=${XDG_CACHE_HOME:-$HOME/.cache}/rattle2/roots
+roots=${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle/roots
 # use (--bind | --ro-bind) FOLDER: gives the command this folder at /proofs, after any other that uses it, and the standard
 # library.
 use() {

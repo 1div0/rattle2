@@ -42,7 +42,7 @@ snek-ffi-javascript *parts:
 snek-ffi-app step:
     quest gate snek-ffi/javascript/app.sh {{ step }}
 
-# Compare the TypeScript and Python of rattle2-moq's library with its Rust, or only one: typescript, python.
+# Compare the TypeScript and Python of snek-moq's library with its Rust, or only one: typescript, python.
 [group('ffi')]
 ffi-test *languages:
     quest gate ffi/test.sh {{ languages }}
@@ -68,12 +68,12 @@ ffi-js:
     cp rattle/moq_msf/mir/cases.txt .tmp/js/msf-cases.txt
     quest gate cargo run --profile fuzz --manifest-path parity/json/Cargo.toml -- scripts 1000 >.tmp/js/json-scripts.jsonl
     quest gate cargo run --profile fuzz --manifest-path parity/msf/Cargo.toml -- catalogs 1000 >.tmp/js/msf-catalogs.jsonl
-    cargo run -q --release -p rattle2-moq --example vectors -- rattle/moq_wire/mir/cases.txt >.tmp/js/vectors.jsonl
+    cargo run -q --release -p snek-moq --example vectors -- rattle/moq_wire/mir/cases.txt >.tmp/js/vectors.jsonl
     quest gate rattle/snek.sh js --include-tests moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
     quest gate bun parity/js/build.ts
     quest gate node ffi/browser.mjs --cores .tmp/js
 
-# Measure the TypeScript and Python of rattle2-moq: the size of the .wasm, calls and copies across the boundary, and times.
+# Measure the TypeScript and Python of snek-moq: the size of the .wasm, calls and copies across the boundary, and times.
 [group('bench')]
 ffi-measure:
     quest gate ffi/measure.sh
@@ -91,4 +91,4 @@ snek-ffi-javascript-measure:
 # Time the same calls from Rust.
 [group('bench')]
 ffi-bench:
-    nix develop .#bench --command quest gate swole bench -- -p rattle2-moq --bench calls
+    nix develop .#bench --command quest gate swole bench -- -p snek-moq --bench calls

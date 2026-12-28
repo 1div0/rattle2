@@ -141,7 +141,7 @@ impl Tester<'_> {
         let first = target.emulator.unwrap_or(program);
         let mut command = self.processes.limited(first, &BTreeMap::new());
         if let Some(it) = target.emulator {
-            command.arg(program).env("RATTLE2_EMULATOR", it);
+            command.arg(program).env("SNEK_EMULATOR", it);
         }
         if let Some(it) = target.cpu {
             command.env("QEMU_CPU", it);

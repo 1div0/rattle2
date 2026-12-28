@@ -1,4 +1,4 @@
-//! What passed before, by the hash of all that it depends on. A pass is a file in ~/.cache/rattle2-ci, which all checkouts of a host
+//! What passed before, by the hash of all that it depends on. A pass is a file in ~/.cache/snek/tests, which all checkouts of a host
 //! share.
 
 use super::checkout::{Checkout, Written};

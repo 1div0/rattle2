@@ -1,5 +1,5 @@
 {
-  description = "rattle2: experiments that compile Rattle's MIR to other languages";
+  description = "snek: experiments that compile Rattle's MIR to other languages";
 
   # Kixel Quest's binary cache.
   nixConfig = {

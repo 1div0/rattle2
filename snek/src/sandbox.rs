@@ -65,7 +65,7 @@ impl Sealed {
 
 impl Sandbox {
     pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
-        let work_root = caches.join("rattle2/snek");
+        let work_root = caches.join("snek/work");
         fs::create_dir_all(&work_root)?;
         sweep_stale(&work_root)?;
         let sealed = Sealed {

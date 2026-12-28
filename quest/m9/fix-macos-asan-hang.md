@@ -4,7 +4,7 @@
 
 Unblock `just ci` and [`.githooks/pre-push`](/.githooks/pre-push) on macOS 27 (`mini`, ARM64) by diagnosing which AddressSanitizer runtime `snek test --target asan` links, switching it to a working LLVM 23 runtime without silently skipping macOS ASan or breaking `mbx` C-compiler sharing, and adding a fast wall-clock-timed ASan startup probe so broken host sanitizer runtimes fail loud in seconds instead of hanging forever at 0% CPU.
 
-Non-goals: skipping the `asan` target on macOS, disabling leak detection as a workaround, or silently diverging `rattle2`'s default `nixpkgs` from `quest/nixpkgs`.
+Non-goals: skipping the `asan` target on macOS, disabling leak detection as a workaround, or silently diverging `snek`'s default `nixpkgs` from `quest/nixpkgs`.
 
 ## Plan
 
@@ -18,7 +18,7 @@ Non-goals: skipping the `asan` target on macOS, disabling leak detection as a wo
 2. **Apply the root-cause fix while preserving `mbx` C-compiler sharing**
    - [`flake.nix:11-13`](/flake.nix#L11-L13) intentionally follows `quest/nixpkgs` (`nixpkgs.follows = "quest/nixpkgs"`) so every repository's default dev shell shares one C compiler and `mbx` shares builds across them ([`nix/shells/default.nix`](/nix/shells/default.nix) adds only repo-specific packages).
    - Prefer routing `snek test --target asan` ([`snek/src/testing/targets.rs:258-265`](/snek/src/testing/targets.rs#L258-L265), [`snek/src/testing/targets.rs:320-321`](/snek/src/testing/targets.rs#L320-L321)) or `[tests.crates]` ([`quest.toml:1079-1155`](/quest.toml#L1079-L1155)) through `.#llvm`'s LLVM 23 toolchain on Darwin — matching the existing FFI harnesses in [`snek-ffi/programs.sh:20-25`](/snek-ffi/programs.sh#L20-L25), [`snek-ffi/python/test.sh:43-45`](/snek-ffi/python/test.sh#L43-L45), and [`snek-ffi/javascript/test.sh:85,113-114`](/snek-ffi/javascript/test.sh#L85) — or fixing the `rustc` sanitizer linker/runtime flags directly.
-   - If diagnosis on `mini` shows that `quest/nixpkgs`'s default Darwin `cc` must move instead (cross-repo) or that `rattle2/flake.nix` must break `mbx` sharing, stop and escalate or file a cross-repo issue on `kixel-ai/quest` rather than silently diverging.
+   - If diagnosis on `mini` shows that `quest/nixpkgs`'s default Darwin `cc` must move instead (cross-repo) or that `snek/flake.nix` must break `mbx` sharing, stop and escalate or file a cross-repo issue on `kixel-ai/quest` rather than silently diverging.
 
 3. **Add a fast fail-loud ASan startup probe**
    - [`snek/src/tester/environment.rs:11,90-101`](/snek/src/tester/environment.rs#L90-L101) enforces only CPU time (`ulimit -S -t 200`), so a 0%-CPU pre-`main` sanitizer stall never terminates.

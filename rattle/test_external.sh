@@ -17,13 +17,12 @@ fail() {
 }
 says() { grep -qF -- "$1" "$work/log" || fail "it doesn't say: $1"; }
 
-mkdir -p "$work/cache" "$work/ours/rattle" "$work/store"
-ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/rattle2" "$work/cache/rattle2"
+mkdir -p "$work/cache/snek" "$work/ours/rattle" "$work/store"
+ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle" "$work/cache/snek/rattle"
 # Elsewhere the Rust decides, and the toolchain has no runner.
 if [ "$(uname -m)" != x86_64 ]; then export SNEK_RUNNER="${SNEK_RUNNER:-rust}"; fi
 # Keep the toolchain's runner but none of the receipts of other runs.
 if [ -z "${SNEK_RUNNER:-}" ]; then
-	mkdir "$work/cache/snek"
 	cp -r "${XDG_CACHE_HOME:-$HOME/.cache}/snek/runners" "$work/cache/snek/"
 fi
 cp snek.toml "$work/ours"

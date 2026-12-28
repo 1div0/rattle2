@@ -1,11 +1,11 @@
-//! moq-mux's scripts on `rattle2_moq::mux`. What isn't exported there comes from the core.
+//! moq-mux's scripts on `snek_moq::mux`. What isn't exported there comes from the core.
 
 use moq_mux_core::{BoxHeader, Edit, EditEntry, EditProblem, Lead};
-use rattle2_moq::mux::{
+use serde_json::{Value, json};
+use snek_moq::mux::{
     self, Codec, Defaults, DurationError, FragmentError, NalError, ObuError, Offset, Range,
     ShiftError, TemporalUnit, Timescale, Timestamp,
 };
-use serde_json::{Value, json};
 
 use super::calls::{Given, call, give, hex, int, maybe, result, variant};
 

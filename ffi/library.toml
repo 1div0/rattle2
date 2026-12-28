@@ -1,6 +1,6 @@
 # The library that `ffi` is for C and C++: what each of these proven crates has for others to call. `snek ffi ffi --lang c` writes
 # it.
-name = "rattle2_moq"
+name = "snek_moq"
 
 # moq-lite's messages.
 [[crates]]

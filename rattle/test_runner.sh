@@ -27,7 +27,7 @@ mkdir -p "$work/cache/snek"
 # External pins are read-only Git checkouts. Share them so the missing-setup
 # fixture can remove its temporary cache without trying to delete their files.
 ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/git" "$work/cache/snek/git"
-ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/rattle2" "$work/cache/rattle2"
+ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle" "$work/cache/snek/rattle"
 for command in status check prove; do
 	if XDG_CACHE_HOME=$work/cache rattle/snek.sh "$command" snek_plan >"$work/missing" 2>&1; then exit 1; fi
 	grep -qF 'snek toolchain' "$work/missing"
