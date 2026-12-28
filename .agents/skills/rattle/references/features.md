@@ -1,6 +1,6 @@
 # Low-level and non-advertised Rattle features
 
-Features in the pinned Rattle checkout (`~/.cache/rattle2/<commit>/src/rattle`) that `GUIDE.md` and `SKILL.md` omit or only mention in passing. **Trans.** says whether `mir2rs` translates it to Rust (`yes`, `partial`, or `native` for Rattle's x86-64 binary only).
+Features in the pinned Rattle checkout (`~/.cache/snek/rattle/<commit>/src/rattle`) that `GUIDE.md` and `SKILL.md` omit or only mention in passing. **Trans.** says whether `mir2rs` translates it to Rust (`yes`, `partial`, or `native` for Rattle's x86-64 binary only).
 
 ## Atomics and lock-free concurrency (avoiding mutexes)
 

@@ -371,3 +371,49 @@ fn a_proven_crate() {
         }
     }
 }
+
+/// A caller in C or JavaScript could pass a `NonZero` that is zero, or an address of too few numbers. So only a schema for Rust has
+/// these, and a struct with one stays hidden from the others.
+#[test]
+fn what_only_rust_checks() {
+    let types = r#"
+public_fn c::f {
+parameter own "Rate" "c::Rate"
+parameter number "&u32"
+parameter block "&mut [u8; 4]"
+parameter range "Range<u32>" "core::ops::range::Range"
+result "u32"
+}
+public_type c::Rate {
+derive "Copy"
+field "bytes" "Range<u32>" public
+}
+"#;
+    // The interface of a field has no path, so this gives it one.
+    let types = types.replace("field \"bytes\" \"Range<u32>\"", "field \"bytes\" \"&u32\"");
+    let mir = "fn c::f(_0: t0, _1: non_null, _2: non_null, _3: t2) -> u32 {
+            term t0 = c::Rate term t1 = u32 term t2 = core::ops::range::Range<t1> return 0:u32 }
+        type c::Rate { variant(non_null) } type core::ops::range::Range<t0> { variant(t0, t0) }";
+    let program = parse(mir).expect("MIR");
+    let interface = rattle_fixtures::interface("c", &types).expect("an interface");
+    let mut types = Types::new(&program);
+    let modules = vec![Module {
+        name: Some("c"),
+        of: "c",
+        interface: &interface,
+    }];
+    let mut schema = ExportSchema::new(modules, None, &[]);
+    let id = schema.add(&mut types, "c::f", &[]).expect("c::f");
+    let own = schema.function(id);
+    let rate = own.parameters[0]
+        .described
+        .clone()
+        .expect("the crate's own");
+    assert_eq!(schema.ty(rate).structure, Ok(Structure::Hidden));
+    for (at, name) in [(1, "`&u32`"), (2, "`&mut [u8; 4]`"), (3, "Range<u32>`")] {
+        let error = own.parameters[at].described.clone().expect_err(name);
+        assert!(error.contains("only Rust has a rule for"), "{error}");
+        assert!(error.contains(name), "{error}");
+    }
+    assert!(schema.check_safe(id).is_err());
+}

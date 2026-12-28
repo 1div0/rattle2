@@ -2,7 +2,7 @@
 
 ## Goal
 
-Cut [`snek.toml`](/snek.toml) over to the `kixel-ai/rattle` commit exposing `sha256_rounds` / `sha256_schedule` in `core` ([`kixel-ai/rattle#2`](https://github.com/kixel-ai/rattle/issues/2)), rebuild and upload both `x86_64-linux` and `aarch64-linux` `stdlib` bundles to `mir.moq.dev`, refresh `mir/sources.sha256` across `rattle2`, and accelerate and prove [`rattle/sha256`](/rattle/sha256) (used by `snek_runner` / `snek_key`) using the new `core` SHA-256 ops.
+Cut [`snek.toml`](/snek.toml) over to the `kixel-ai/rattle` commit exposing `sha256_rounds` / `sha256_schedule` in `core` ([`kixel-ai/rattle#2`](https://github.com/kixel-ai/rattle/issues/2)), rebuild and upload both `x86_64-linux` and `aarch64-linux` `stdlib` bundles to `mir.moq.dev`, refresh `mir/sources.sha256` across `snek`, and accelerate and prove [`rattle/sha256`](/rattle/sha256) (used by `snek_runner` / `snek_key`) using the new `core` SHA-256 ops.
 
 Non-goals: lowering or adopting uncalled ops (`carryless_mul`, bit ops), a 32-bit standard library, or `std::process`.
 

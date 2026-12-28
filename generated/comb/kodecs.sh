@@ -39,7 +39,7 @@ sed -i 's/^\[dependencies\]$/&\ncomb = { path = "..\/comb" }/' kodecs-opus/Cargo
 nix develop --command cargo metadata --format-version 1 >/dev/null
 # `swole` compares commits. This one stays in the copy.
 git add -A
-git -c user.name=rattle2 -c user.email=rattle2@localhost commit -q --no-verify -m "Use the translated comb filter"
+git -c user.name=snek -c user.email=snek@localhost commit -q --no-verify -m "Use the translated comb filter"
 
 case $mode in
 debug | release)

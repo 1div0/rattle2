@@ -91,11 +91,17 @@ A script that `just rs-bench` has replaced compared them with loops over the lan
 
 With `avx2 = true` in the `[rs]` of [a crate's `snek.toml`](proving.md#a-crates-snektoml), `mir2rs` writes each export that reaches a vector or a `mul_add` twice, with all that it calls: once for the build's own registers, and once with `#[target_feature(enable = "avx2,fma")]`. The export picks one at each call, and callers change nothing. A build that has AVX2 and FMA already, any other architecture and `--cfg mir2rs_scalar` have no second copy and no choice. An export that takes a callback keeps the build's own registers.
 
+For parsers, use `avx2 = "leaves"`. The call to the first function with a SIMD local, a vector operation or a `mul_add` picks a set. Only that function and what it calls get a second copy. Calls inside the AVX2 copy stay in it. In [`kodecs_h264`](../rattle/kodecs_h264/snek.toml) and [`moq_mux_core`](../rattle/moq_mux_core/snek.toml), this puts the check at `rbsp::start_code::find` and keeps one copy of the parser. Indirect calls and stand-ins alone never select a leaf.
+
+To move the check outside a loop, add `avx2_roots = ["crate_name::path::to_loop"]` beside `avx2 = "leaves"`. Each path must name a function reached from an eligible export that itself reaches SIMD or a `mul_add`. Other paths still pick at their first SIMD use. In a library of several crates, each module keeps its crate's mode.
+
+An x86-64 build with SSSE3 can look up bytes in a register. SSE4.1 adds 32-bit integer multiplication, signed byte and unsigned 16-bit min/max, signed and unsigned 32-bit min/max and 64-bit equality. The compiler's target features select these instructions without any more runtime copies.
+
 | Claim | How we know |
 |---|---|
 | Both copies give what Rattle's interpreter gives, bit for bit | **Tested** on the recorded inputs of all crates that opt in, with both copies in one build, in debug, release and AddressSanitizer. The tests switch by `allow_avx2`, which only their Cargo feature `sets` exports |
 | A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs with `qemu-x86_64` (`qemu64`) and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
-| The second copy has the instructions, and the first has none of them | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `wire_simd` and `loudness` |
+| The second copy has the instructions, and the first has none of them | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `wire_simd` and `loudness`, and checking for YMM registers in the AVX2 scanner of both parsers |
 
 Instructions on a Ryzen 9 9950X, by `just rs-bench`:
 
@@ -121,6 +127,6 @@ Instructions on a Ryzen 9 9950X, by `just rs-bench`:
 
 - **The choice takes 7 to 12 instructions a call**, which is all that a call of a few bytes notices. It is one load of a byte that the first call sets.
 - **The four-block kernels stay up to 20% behind a build for AVX2** in instructions. Each call takes a few hundred bytes, which the caller, still compiled for SSE2, copies 16 at a time. The rest is within 5%, but for the two shortest inputs.
-- **It isn't the default, since it costs size.** The code grows from 278 to 593 bytes ([the search in `rbsp`](https://github.com/moq-dev/kodecs/blob/b1bdd46b74bd151ac62ec91a73fdcd7dbb747470/rattle/rbsp/src/start_code.rt), now kodecs'), 14,348 to 18,188 (`loudness`), 11,759 to 16,317 (`h264_transform`) 2,610 to 4,781 (`wire_simd`), and 53,028 to 63,860 (`moq_mux_core`, for the search in it). Of 50 crates 27 reach a vector, 19 of them only as they compare slices, look for a byte that isn't ASCII, or take a cube root. There it grew `moq_wire` from 616 to 1,155 KB and took 1.9 times as long to compile, and most of moq's benchmarks got slower, by up to 3.9%.
-- **`kodecs_h264` and kodecs' `kodecs_h265` don't opt in.** Their parser is one export, so the search in it would double all of it: from 84 to 167 KB for H.264, which also takes 1.4 times as long to compile. The search itself halves on a keyframe, but we estimate that a whole parse gains no more than 2.5%.
+- **It isn't the default, since it costs size.** The code grows from 278 to 593 bytes ([the search in `rbsp`](https://github.com/moq-dev/kodecs/blob/b1bdd46b74bd151ac62ec91a73fdcd7dbb747470/rattle/rbsp/src/start_code.rt), now kodecs'), 14,348 to 18,188 (`loudness`), 11,759 to 16,317 (`h264_transform`) 2,610 to 4,781 (`wire_simd`), and 53,028 to 63,860 (`moq_mux_core` with whole-export dispatch). Of 50 crates 27 reach a vector, 19 of them only as they compare slices, look for a byte that isn't ASCII, or take a cube root. There it grew `moq_wire` from 616 to 1,155 KB and took 1.9 times as long to compile, and most of moq's benchmarks got slower, by up to 3.9%.
+- **Whole-export dispatch would double the H.264 parser** from 84 to 167 KB and take 1.4 times as long to compile. Both parsers above use leaf dispatch instead.
 - **What only the first copy calls stays small** because the copies share no function. When they shared those without a vector, LLVM no longer inlined them, and the varints took a fifth more instructions in both.

@@ -8,7 +8,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from rattle2_moq import auth, mux, slab, wire
+from snek_moq import auth, mux, slab, wire
 
 SIZE = 1200
 
@@ -178,11 +178,11 @@ class Prefixed:
 
 def rust2(folder):
     """Its module, which has the name of our package."""
-    is_ours = lambda name: name.split(".")[0] == "rattle2_moq"
+    is_ours = lambda name: name.split(".")[0] == "snek_moq"
     ours = {name: sys.modules.pop(name) for name in list(sys.modules) if is_ours(name)}
     sys.path.insert(0, folder)
     try:
-        import rattle2_moq as theirs
+        import snek_moq as theirs
     finally:
         sys.path.remove(folder)
         for name in filter(is_ours, list(sys.modules)):

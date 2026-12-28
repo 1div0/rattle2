@@ -55,9 +55,9 @@ pub(crate) fn main() -> Result<u8> {
     let command = args.collect::<Vec<_>>();
     let work_root = stdlib
         .ancestors()
-        .nth(2)
+        .nth(3)
         .context("missing toolchain cache")?
-        .join("snek");
+        .join("work");
     let sealed = Sealed {
         stdlib,
         checkout,

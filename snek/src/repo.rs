@@ -278,7 +278,7 @@ impl Repo {
                 host.as_str()
             )
         })?;
-        let cache = caches.join("rattle2").join(&rattle.commit);
+        let cache = caches.join("snek/rattle").join(&rattle.commit);
         let stdlib_folder = cache.join(format!("stdlib-{}", own.stdlib));
         let quoted = |it: &Path| {
             let it = it.to_str().context("the cache's folder isn't UTF-8")?;

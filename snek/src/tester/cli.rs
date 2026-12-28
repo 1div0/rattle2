@@ -18,7 +18,7 @@ pub struct Words {
     #[arg(long = "target", value_name = "TARGET", value_delimiter = ',')]
     pub targets: Vec<String>,
     /// Take no earlier pass, and record none
-    #[arg(long, env = "RATTLE2_NO_CACHE", value_parser = clap::builder::FalseyValueParser::new())]
+    #[arg(long, env = "SNEK_NO_CACHE", value_parser = clap::builder::FalseyValueParser::new())]
     pub no_cache: bool,
     /// Run Cargo with these arguments in this folder instead, as the one target does. No pass counts
     #[arg(last = true, value_name = "CARGO_ARGUMENT", conflicts_with = "crates")]
@@ -115,10 +115,13 @@ pub(super) fn run_cargo(words: &Words) -> Result<ExitCode> {
         let name = triple.to_uppercase().replace('-', "_");
         cargo
             .env(format!("CARGO_TARGET_{name}_RUNNER"), emulator)
-            .env("RATTLE2_EMULATOR", emulator);
+            .env("SNEK_EMULATOR", emulator);
     }
     if let Some(it) = target.cpu {
         cargo.env("QEMU_CPU", it);
+    }
+    if target.name == "asan" {
+        super::environment::probe_asan(&environment, &target.environment)?;
     }
     process::leave_no_cores()?;
     // What comes after `--` is for the tests.

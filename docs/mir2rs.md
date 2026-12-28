@@ -191,7 +191,7 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 
 - **Types**: integers, floats, `bool`, pointers, structs, arrays, vectors, enums with their niches, closures and `dyn`.
 - **Values**: arithmetic, comparisons, casts, `load`, `store`, addresses, atomics, and [`Mutex`](../rattle/boundary/src/main.rt) with or without a level.
-- **Vectors**: [`simd.rs`](../mir2rs-rt/src/simd.rs) has instructions for SSE2, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](../mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on little-endian ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
+- **Vectors**: [`simd.rs`](../mir2rs-rt/src/simd.rs) has instructions for SSE2, SSSE3, SSE4.1, AVX2, NEON and wasm32's `simd128`, as the compiler's `target-feature`s say, and a loop over the lanes for everything else. A crate can also [pick AVX2 and FMA as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64). `--cfg mir2rs_scalar` leaves only the loops. For SHA-256 rounds and schedule expansion, the [runtime](../mir2rs-rt/src/rt.rs) checks for SHA-NI on x86-64 or SHA2 on little-endian ARM64 and uses scalar code if the instructions are unavailable. It refuses gathers, masked loads and stores, a lane at an index that varies, and swizzles within blocks.
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Instances with the same representation and operations [can share code](#size).
 - **Platforms** include 32-bit and 64-bit Rust targets of either byte order, subject to the [layout checks](#target-layouts). ARM64 uses NEON only on little-endian targets.
 - **Rust**: 1.91 or newer, and a crate that has the Rust declares none of our `cfg`s. A [test](../mir2rs/tests/lints.rs) runs Clippy on such crates and denies all warnings.
@@ -249,13 +249,15 @@ A `BTreeMap` still has code of its own for each size of key and value. Checking 
 | In Rattle | In Rust |
 |---|---|
 | Integers, floats, `&[u8]`, `&mut [u8]`, `&str`, `[u8; 4]`, tuples, `Option`, `Result` | The same. An array's length has to be a number in the source |
+| `&[T; N]` and `&mut [T; N]` of what a slice can have, `&T` and `&mut T` of a number or a `bool` | [The same](#numbers-and-arrays-by-reference), with no copy |
+| `NonZero<u32>` and that of any other integer, `Range<u32>` and that of any other number | [The same](#numbers-and-arrays-by-reference), as `core::num::NonZero` and `core::ops::Range` |
 | `requires { ... }` | Refused. Take a type that has the condition as an invariant, such as [`Summable`](../rattle/spike/src/main.rt) |
 | A public struct whose fields are all `pub`, with no invariant and no destructor of its own | [A Rust struct](#plain-structs) with the same `pub` fields |
 | Any other public `Copy` struct | A type with private fields, which only proven code can make, such as its `TryFrom`, whose error can be a type of the crate too |
 | `&[T]` and `&mut [T]` of a `Copy` struct | The same, with no copy |
-| A public `enum` | [A Rust enum](#enums-and-buffers) with the same variants, whose data can be anything in this table but a callback or a reference to a type of the crate. One with an invariant is refused |
+| A public `enum` | [A Rust enum](#enums-and-buffers) with the same variants, whose data can be anything in this table but a callback or a reference to one type, number or array. One with an invariant is refused |
 | `Vec<T>`, `String`, `&mut Vec<T>`, `&mut String` | [The same](#enums-and-buffers), with no copy if both lay out a `T` in one way |
-| `&mut (dyn FnMut + Unconditional)`, `&(dyn Fn + Unconditional)` | `&mut dyn FnMut`, `&dyn Fn`. If the callback panics, the process aborts, since Rattle can't unwind. It can take and give any type here by value, but no reference to a type of the crate. A function that could keep it is refused |
+| `&mut (dyn FnMut + Unconditional)`, `&(dyn Fn + Unconditional)` | `&mut dyn FnMut`, `&dyn Fn`. If the callback panics, the process aborts, since Rattle can't unwind. It can take and give any type here by value, but no reference to one type, number or array. A function that could keep it is refused |
 | A public struct with `Drop`, its methods, and `&T` and `&mut T` of it | [The same](#owned-types), with private fields |
 | A public type with neither `Copy` nor `Drop` | Refused, since safe Rust can forget a value |
 | `Box`, `Duration` and others of the library | Refused |
@@ -286,6 +288,21 @@ match boundary::decode(&out)? {
 - **Its value is converted variant by variant**, as Rust lays out an enum in its own way. So there is no slice of an enum.
 - **A `Vec` or a `String` keeps its block.** Rattle's allocator is Rust's here, and both give it the same size and alignment, so either side can grow or free what the other made. Only a `Vec` of what Rust lays out in its own way, such as a `Vec<String>`, has each element converted, when it crosses by value.
 - **A `&` or `&mut` to an enum, a `Vec` or a `String` lasts for one call**, in which MIR has a value of its own in its place. That moves a few words and copies no block. A function that could keep one is refused, and so is a `&` to something that could change behind it.
+
+### Numbers and arrays by reference
+
+```rust
+let mut block = [0i16; 16];
+boundary::mirrored(&mut block, 5);        // MIR changes this block
+let by = NonZero::new(7).ok_or(Error)?;   // Rust checks it once
+boundary::reduced(&30, by);               // which divides with nothing left to check
+```
+
+- **MIR gets the address**, and the wrapper copies nothing and checks no length, as the type has it. So a function can also give a reference to a part of what it got. The build compares the size and the alignment of the type with MIR's.
+- **`&u128` and `&[u128; 4]` don't build for 32-bit ARM**, nor does a slice of them, as Rust aligns a `u128` to 8 bytes there and Rattle to 16.
+- **Refused, by name:** an array behind a reference whose elements would need a copy, such as an enum, a `String` or a struct that isn't `Copy`, a reference to a `NonZero`, a `Range`, a tuple or a `char`, and a `Range` of anything but numbers.
+- **A `NonZero` has the layout of its integer**, so a slice, a `Vec` or a plain struct of them needs no conversion. One of 128 bits is the exception, as Rust may align it less: a slice or an array reference of them is refused, and a `Vec` of them has each converted. A `Range` has two numbers that move.
+- **Only Rust gets these.** A caller in C, Python or JavaScript could pass zero, or too few numbers, so `snek ffi` and the web packages refuse each by its name.
 
 ### Plain structs
 

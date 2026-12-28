@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures the TypeScript and Python that rust2 writes for `rattle2-moq`: the size of the .wasm, what crosses for each call and
+# Measures the TypeScript and Python that rust2 writes for `snek-moq`: the size of the .wasm, what crosses for each call and
 # how long that takes. Nothing here fails on a number.
 set -euo pipefail
 
@@ -33,7 +33,7 @@ part() {
 	mkdir -p "$out/$1/src"
 	cat >"$out/$1/Cargo.toml" <<-EOF
 		[package]
-		name = "rattle2-moq"
+		name = "snek-moq"
 		version = "0.0.0"
 		edition = "2024"
 
@@ -61,7 +61,7 @@ sizes() {
 }
 size() {
 	local target=$2/target-$3
-	local wasm=$target/wasm32-wasip1/release/rattle2_moq.wasm
+	local wasm=$target/wasm32-wasip1/release/snek_moq.wasm
 	RUSTFLAGS=-Ctarget-feature=+simd128 CARGO_PROFILE_RELEASE_OPT_LEVEL=$3 CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 		CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --manifest-path "$2/Cargo.toml" \
 		--target-dir "$target" --target wasm32-wasip1 --features web

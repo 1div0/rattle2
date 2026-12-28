@@ -44,7 +44,7 @@ if (isCounting) {
 		const wrapped = Object.entries(exports).map(([name, it]) => {
 			if (typeof it !== "function") return [name, it];
 			const counted = (...args: unknown[]) => {
-				calls.push(name.replace(/^rattle2_moq_/, ""));
+				calls.push(name.replace(/^snek_moq_/, ""));
 				return it(...args);
 			};
 			return [name, counted];
@@ -53,7 +53,7 @@ if (isCounting) {
 	};
 }
 
-await load(readFileSync(new URL("./web/rattle2_moq.wasm", import.meta.url)));
+await load(readFileSync(new URL("./web/snek_moq.wasm", import.meta.url)));
 
 const payload = new Uint8Array(1200).fill(7);
 const group: Message = { tag: "Group", _0: { subscribe: 3, key: 70_000, frameStart: 0 } };

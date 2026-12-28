@@ -258,10 +258,20 @@ pub fn all(host: &Host) -> Vec<Target> {
     // Stable Rust has the sanitizers, but not the flags for them. With no optimizations, rustc takes functions such as `ptr::read`
     // from `core`'s own build, which checks nothing.
     let sanitized = |it: Target, name: &str| {
-        it.set("RUSTC_BOOTSTRAP", "1")
+        let it = it
+            .set("RUSTC_BOOTSTRAP", "1")
             .set("RUSTFLAGS", &format!("-Zsanitizer={name}"))
             .optimized("2")
-            .built_for(&host.triple)
+            .built_for(&host.triple);
+        if name == "address" && host.os == "macos" {
+            let linker = format!(
+                "CARGO_TARGET_{}_LINKER",
+                host.triple.to_uppercase().replace('-', "_")
+            );
+            it.set(&linker, "clang").set("CC", "clang")
+        } else {
+            it
+        }
     };
     // Each set of vector registers that `mir2rs-rt/src/simd.rs` has. `debug` has SSE2 on x86-64, and NEON on aarch64.
     let vectors = |name, flags: &str| {

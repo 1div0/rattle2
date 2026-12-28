@@ -113,7 +113,7 @@ impl Sandbox {
     }
 
     pub fn new_with_images(caches: &Path, pins: &Pins, need_image_tools: bool) -> Result<Self> {
-        let work_root = caches.join("rattle2/snek");
+        let work_root = caches.join("snek/work");
         fs::create_dir_all(&work_root)?;
         sweep_stale(&work_root)?;
         let worker = std::env::current_exe()?;

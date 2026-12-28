@@ -5,6 +5,7 @@
 pub mod aliases;
 pub mod cases;
 pub mod crossing;
+pub mod direct;
 mod lanes;
 pub mod loose;
 mod numbers;

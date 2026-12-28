@@ -2,13 +2,13 @@
 # on.sh HOST COMMAND...
 #
 # Runs a command of this repository on another host, such as `on.sh azure-x64 rattle/bootstrap.sh`, on a copy of
-# our files as they are now. The host needs rsync. What it writes to .tmp stays there, under ~/.cache/rattle2/remote.
+# our files as they are now. The host needs rsync. What it writes to .tmp stays there, under ~/.cache/snek/rattle/remote.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 host=$1
 shift
-copy=.cache/rattle2/remote/$(hostname)-$(sha256sum <<<"$PWD" | head -c 12)
+copy=.cache/snek/rattle/remote/$(hostname)-$(sha256sum <<<"$PWD" | head -c 12)
 # macOS has no `flock`, but Perl can take the same lock.
 # shellcheck disable=SC2016
 take='if command -v flock >/dev/null; then flock -n 9; else perl -e '\''use Fcntl ":flock"; open my $f, ">&=", 9 or die; exit !flock $f, LOCK_EX | LOCK_NB'\''; fi'

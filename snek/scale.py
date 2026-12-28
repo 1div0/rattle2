@@ -44,9 +44,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=REPO / ".tmp") as root:
         root = Path(root)
         make(root / "checkout", asked.crates)
-        (root / "cache").mkdir()
+        (root / "cache/snek").mkdir(parents=True)
         shared = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-        (root / "cache/rattle2").symlink_to(shared / "rattle2")
+        (root / "cache/snek/rattle").symlink_to(shared / "snek/rattle")
         environment = os.environ | {
             "XDG_CACHE_HOME": str(root / "cache"),
             "CARGO_MANIFEST_DIR": str(root / "checkout"),

@@ -24,13 +24,13 @@ package() {
 	rattle/snek.sh js "$1" --out "$out/web/node_modules/$1"
 }
 
-# rust2's binding of these of our crates, in its own folder: all that `rattle2-moq` has of them.
+# rust2's binding of these of our crates, in its own folder: all that `snek-moq` has of them.
 theirs() {
 	local name=$1 repo=$PWD it
 	shift
 	mkdir -p "$out/$name/src"
 	{
-		printf '[package]\nname = "rattle2-moq"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n'
+		printf '[package]\nname = "snek-moq"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n'
 		for it in "$@"; do echo "$it = { path = \"$repo/generated/$it\" }"; done
 		printf '\n[workspace]\n'
 	} >"$out/$name/Cargo.toml"
@@ -41,7 +41,7 @@ theirs() {
 	# As ffi/measure.sh builds the .wasm.
 	CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
 		cargo build --release --manifest-path "$out/$name/ffi/Cargo.toml" --target-dir "$out/$name/target" --features node
-	cp "$out/$name/target/release/librattle2_moq.so" "$out/$name/ffi/node/rattle2_moq.node"
+	cp "$out/$name/target/release/libsnek_moq.so" "$out/$name/ffi/node/snek_moq.node"
 }
 
 {
@@ -66,7 +66,7 @@ theirs() {
 echo "| Bytes of the addon | rust2 | \`snek ffi\` |"
 echo "|---|---:|---:|"
 for it in slab moq_wire; do
-	echo "| \`$it\` | $(stat -c %s "$out/rust2-$it/ffi/node/rattle2_moq.node") | $(stat -c %s "$out/node/node_modules/$it/$it.node") |"
+	echo "| \`$it\` | $(stat -c %s "$out/rust2-$it/ffi/node/snek_moq.node") | $(stat -c %s "$out/node/node_modules/$it/$it.node") |"
 done
 echo
 packages=("$out/node" "$out/web" "$out/rust2/ffi/node")

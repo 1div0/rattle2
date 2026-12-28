@@ -235,7 +235,7 @@ Auditing every explicit `unwrap`/`expect`/`panic!`/`assert!`/`unreachable!` site
 
 Each stage is sized to stay well under Rattle's ~3,000-function AnTT limit, minimizes dependency stand-ins, and subsumes existing Kani/Verus proofs incrementally:
 
-| Stage | Crate(s) in `rattle2` | Scope & Modules | Est. fns | Replaces / Subsumes | Unlocks |
+| Stage | Crate(s) in `snek` | Scope & Modules | Est. fns | Replaces / Subsumes | Unlocks |
 |---|---|---|---:|---|---|
 | **0. Prereqs** | Toolchain, `mir2rs`, `wait-core` | the [toolchain](/docs/proving.md#proving-a-crate) (done, with the 4 fixes from §1.4), [`mir2rs`](/docs/mir2rs.md#what-the-translator-covers) (done), [`paths`](/rattle/paths/README.md) (done), and [`wait`](/rattle/wait/README.md#waiting) (done) (`wait-core` is needed starting at Stage 3/4; `kio-clock` is built in Stage 1) | — | `mir2c`, `kio` `&Waiter` primitives | All native ports |
 | **1. `kixel-net-core` + `kio-clock`** ([done](/rattle/moq_wire/README.md#wire-codecs)) | [`kio`](/rattle/kio), [`kixel_net`](/rattle/kixel_net) | Native `.rt` `kio-clock` stand-in (`Instant`, `Wall`, `Deadline`, ~25 fns, differentially tested against `kio::clock`) + `kixel-net::{path/{parts,mod,prefix}, auth, identity, node, rate}` (146 fns, minus `serde` derives; entropy injected at Rust boundary) | ~170 | `path` Kani harnesses | Lawful `Instant`/`Path`/`Prefix`/`NodeId`/`Identity` for `moq-wire` |
@@ -268,7 +268,7 @@ And against it:
 - **The engine comes first.** Most of `lite` needs changing subscriptions and datagrams. The [engine](/rattle/moq_track/README.md#tracks) has them now.
 - **`ietf` fits too, but shares less than it seems to.** [One path of it](/rattle/moq_ietf_session/README.md#one-path-of-moq-transport) has 2,624 lines of code in `ietf_tracks` and `moq_ietf_session`, 74 of contracts and ghost state, and 164 of AnTT: again 0.1 lines of proof for each. Requests, updates and aliases are new code. Namespaces and offered tracks came next. Fetches that join still weren't tried.
 
-Historical port plan (`m11`, retired in `rattle2` on 2026-12-27 — remaining unstarted rows are no longer ported here and moved directly to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627)). "Lines" are `moq-net`'s, of code, at `e0c7a57f`, without tests and benchmarks. Three parts of `lite` that are done whole took 0.6 to 0.82 lines of ours for each of these, so we plan with three quarters, and with at most 1,000 lines for each crate. That is an estimate from three parts, and both paths left out the hardest of what they touch. For `ietf` it gives 13,000 lines, of which 2,600 are there.
+Historical port plan (`m11`, retired in `snek` on 2026-12-27 — remaining unstarted rows are no longer ported here and moved directly to [`moq-dev/moq#14627`](https://github.com/moq-dev/moq/issues/14627)). "Lines" are `moq-net`'s, of code, at `e0c7a57f`, without tests and benchmarks. Three parts of `lite` that are done whole took 0.6 to 0.82 lines of ours for each of these, so we plan with three quarters, and with at most 1,000 lines for each crate. That is an estimate from three parts, and both paths left out the hardest of what they touch. For `ietf` it gives 13,000 lines, of which 2,600 are there.
 
 | Part | Lines | Crates | Needs | Ready to plan |
 |---|---:|---:|---|---|

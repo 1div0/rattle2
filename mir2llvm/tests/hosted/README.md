@@ -1,9 +1,9 @@
 # Hosted programs on Linux and Apple Silicon macOS
 
 `mir2llvm::hosted::translate` takes a program from `rattle_ir::pkg::program` or `rattle_ir::pkg::hosted`, its lowered `fn() -> u8` entry path and the target options.
-`hosted::translate_units` splits it for parallel compilation with `units::objects`.
+`hosted::translate_units` splits it, and `hosted::objects` compiles the parts and `mir2llvm::RUNTIME` for a position-independent executable. A single unit is optimized with the runtime as one module.
 Include `os::thread_local::destroy_all` when printing a program that drops thread locals.
-Link all objects with `mir2llvm::RUNTIME`, `mir2llvm::hosted::RUNTIME` (C23 with the host headers), pthreads and any required shims.
+Link all objects with `mir2llvm::hosted::RUNTIME` (C23 with the host headers), pthreads and any required shims.
 The [hosted example](../../examples/hosted.rs) takes a hosted package by default. Pass `--program` for plain `mirtext program` input.
 
 The supported hosts are x86-64 Linux, ARM64 Linux and ARM64 macOS. Both entry points reject other targets, including Intel Macs.

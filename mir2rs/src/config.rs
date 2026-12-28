@@ -5,7 +5,7 @@ use crate::modules::Module;
 use crate::{DOC_LINTS, LINTS, runtime};
 use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
-use rattle_lower::library::Library;
+use rattle_lower::library::{Avx2, Library};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -161,7 +161,6 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
             modules: &own.modules,
             entries: &[],
             goal,
-            avx2: own.avx2,
         },
     )?;
     let library = "// Written by mir2rs. Don't edit it.\n\
@@ -179,7 +178,7 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
     };
     // Its own tests turn this feature on, and nobody else should. It is here for the lints, as only a module around this `cfg` can
     // allow that a crate doesn't declare it.
-    let sets = match own.avx2 {
+    let sets = match own.modules.iter().any(|it| it.avx2 != Avx2::Off) {
         true => "\n#[cfg(feature = \"sets\")]\npub use crate::simd::allow_avx2;\n",
         false => "",
     };

@@ -1,5 +1,6 @@
 //! That the check sees each kind of mistake that a translator could make. Each control is a small function of MIR and the module that
-//! `mir2llvm` writes for it, with one thing wrong in that text. The solvers have to give numbers for which it goes wrong.
+//! `mir2llvm` writes for it, with one thing wrong in that text. Some errors stop the parser or the walk. For a failed goal the solvers
+//! have to give a counterexample in the model.
 
 use mir2llvm::{Facts, Options, Request, Target};
 use mir2llvm_tv::module::Report;
@@ -34,13 +35,19 @@ fn translate(mir: &str) -> String {
         .text
 }
 
-/// Checks that the module is fine, and that it isn't once this text is another. `goal` is what no longer holds.
 #[track_caller]
-fn catches(mir: &str, from: &str, to: &str, goal: &str) {
+fn validates(mir: &str) -> String {
     let module = translate(mir);
     for it in verdicts(mir, &module) {
         assert_eq!(it.kind, Kind::Validated, "{it:?}\n{module}");
     }
+    module
+}
+
+/// Checks that the module is fine, and that it isn't once this text is another. `goal` is what no longer holds.
+#[track_caller]
+fn catches(mir: &str, from: &str, to: &str, goal: &str) {
+    let module = validates(mir);
     assert_eq!(module.matches(from).count(), 1, "{from}\n{module}");
     let wrong = module.replace(from, to);
     let all = verdicts(mir, &wrong);
@@ -430,6 +437,102 @@ fn a_memcpy_of_one_place_to_itself() {
     );
 }
 
+#[test]
+fn a_pointer_fetch_of_another_width_operation_or_order() {
+    let mir = "fn t::f(_0: non_null) -> raw_pointer {
+        let _1: raw_pointer
+        _1 = intrinsic fetch.add.wrapping.acquire_release<raw_pointer>(_0, 7:usize)
+        return _1
+    }";
+    let module = validates(mir);
+    // The same number in a narrower MIR type must not pass by zero extension.
+    let all = verdicts(&mir.replace("7:usize", "7:u32"), &module);
+    let found = all.iter().find(|it| it.path == "t::f").expect("the fetch");
+    assert_eq!(found.kind, Kind::Refused, "{found:?}");
+    assert!(
+        found.findings[0].why.contains("expects usize, got u32"),
+        "{found:?}"
+    );
+
+    for (from, to, why) in [
+        // Keep the use of the old value well typed too.
+        (
+            "i64 7 acq_rel\n  %v2 = inttoptr i64",
+            "i32 7 acq_rel\n  %v2 = inttoptr i32",
+            "an atomic next",
+        ),
+        ("atomicrmw add", "atomicrmw sub", "another atomic"),
+        ("acq_rel", "acquire", "another order"),
+    ] {
+        assert_eq!(module.matches(from).count(), 1, "{from}\n{module}");
+        let all = verdicts(mir, &module.replace(from, to));
+        let found = all.iter().find(|it| it.path == "t::f").expect("the fetch");
+        assert_eq!(found.kind, Kind::Failed, "{found:?}");
+        assert!(
+            found.findings.iter().any(|it| it.why.contains(why)),
+            "{found:?}"
+        );
+    }
+    catches(
+        mir,
+        "i64 7 acq_rel",
+        "i64 1 acq_rel",
+        "an operand of an atomic",
+    );
+    catches(mir, "inttoptr i64 %v1", "inttoptr i64 7", "the result");
+}
+
+#[test]
+fn unordered_float_comparisons() {
+    for (op, from, to) in [
+        ("eq", "fcmp oeq", "fcmp ueq"),
+        ("lt", "fcmp olt", "fcmp ult"),
+    ] {
+        let mir = format!(
+            "fn t::f(_0: f64, _1: f64) -> bool {{ let _2: bool _2 = {op} f64 _0, _1 return _2 }}"
+        );
+        let module = validates(&mir);
+        assert_eq!(module.matches(from).count(), 1, "{module}");
+        let why = walk(&mir, &module.replace(from, to)).expect_err(to);
+        assert!(why.contains(&format!("`{to}`")), "{why}");
+    }
+}
+
+#[test]
+fn ties_away_instead_of_even() {
+    catches(
+        "fn t::f(_0: f64) -> f64 { let _1: f64 _1 = to_whole.strict.ties_even f64 _0 return _1 }",
+        "llvm.roundeven.f64",
+        "llvm.round.f64",
+        "the result",
+    );
+}
+
+#[test]
+fn a_nan_returned_without_canonicalizing() {
+    catches(
+        "fn t::f(_0: f64) -> f64 { let _1: f64 _1 = canonical f64 _0 return _1 }",
+        "ret double %v2",
+        "ret double %a0",
+        "the result",
+    );
+}
+
+#[test]
+fn min_and_max_prefer_a_nan() {
+    for op in ["min", "max"] {
+        // Testing the second operand for NaN reverses the preference without changing the ordered comparison.
+        catches(
+            &format!(
+                "fn t::f(_0: f64, _1: f64) -> f64 {{ let _2: f64 _2 = {op}.strict f64 _0, _1 return _2 }}"
+            ),
+            "fcmp uno double %a0, %a0",
+            "fcmp uno double %a1, %a1",
+            "the result",
+        );
+    }
+}
+
 /// `rint` rounds as the thread does.
 #[test]
 fn a_rounding_that_the_thread_chooses() {
@@ -440,10 +543,7 @@ fn a_rounding_that_the_thread_chooses() {
            store *(_0: f64) = _1
            return 0:u32
          }";
-    let module = translate(mir);
-    for it in verdicts(mir, &module) {
-        assert_eq!(it.kind, Kind::Validated, "{it:?}\n{module}");
-    }
+    let module = validates(mir);
     let wrong = module.replace("llvm.roundeven.", "llvm.rint.");
     assert_ne!(module, wrong);
     let all = verdicts(mir, &wrong);
@@ -522,8 +622,8 @@ fn what_has_no_rule() {
     // Each says something that nothing here checks.
     for (from, to) in [
         (
-            "{ nounwind }",
-            "{ nounwind \"target-cpu\"=\"x86-64\" noreturn }",
+            " \"no-builtin-free\" }",
+            " \"no-builtin-free\" \"target-cpu\"=\"x86-64\" noreturn }",
         ),
         (
             "@f0.f(i32 %a0, i32 %a1)\n",
@@ -571,10 +671,7 @@ fn what_has_no_rule() {
 fn a_table_without_its_padding() {
     let mir = "fn t::f() -> non_null { term t0 = impl \"t::Own\" let _0: non_null _0 = table_pointer t0 return _0 }
                impl \"t::Own\" { trait t::Trait term t0 = u32 part t0 }";
-    let module = translate(mir);
-    for it in verdicts(mir, &module) {
-        assert_eq!(it.kind, Kind::Validated, "{it:?}\n{module}");
-    }
+    let module = validates(mir);
     let wrong = module.replace("{ i32, i64, i64 } {", "<{ i32, i64, i64 }> <{");
     let wrong = wrong.replace("i64 4, i64 4 }", "i64 4, i64 4 }>");
     let all = verdicts(mir, &wrong);

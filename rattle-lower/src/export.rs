@@ -63,6 +63,8 @@ pub struct ExportSchema<'p> {
     /// Types and conversions selected by the opt-in safe library boundary, in first-use order.
     pub named: Vec<crate::safe::Named<'p>>,
     pub conversions: Vec<crate::safe::Conversion<'p>>,
+    /// Whether rustc checks its callers, so that a signature or a field can have what [only Rust](Surface::read_for_rust) has.
+    pub(crate) for_rust: bool,
     functions: Vec<ExportedFunction<'p>>,
     types: Vec<ExportedType<'p>>,
     /// The number of each type, by its source and its number in the program. `Self` is another type in each `impl`, and a
@@ -147,6 +149,11 @@ pub enum Structure {
     },
     Float(Format),
     MaybeNan(Format),
+    /// An integer that isn't zero. Only a schema for Rust has one.
+    NonZero {
+        bits: u32,
+        is_signed: bool,
+    },
     /// `&str`.
     Text,
     String,
@@ -299,7 +306,7 @@ impl<'p> ExportSchema<'p> {
         if let Some(it) = signature {
             let owner = it.owner.as_ref().map(|it| &it.ty);
             let read = |ty: &interface::Type| match library {
-                Some(_) => Surface::read(ty, owner),
+                Some(_) => Surface::read_for_rust(ty, owner),
                 None => whole(ty, |it| Surface::read(it, owner)),
             };
             if let Some(it) = &it.receiver {
@@ -421,7 +428,12 @@ impl<'p> ExportSchema<'p> {
     }
 
     /// The number of a type, which it describes if nothing did.
-    fn describe(&mut self, types: &mut Types, surface: &Surface, id: Id) -> Result<ExportedTypeId> {
+    pub(crate) fn describe(
+        &mut self,
+        types: &mut Types,
+        surface: &Surface,
+        id: Id,
+    ) -> Result<ExportedTypeId> {
         let key = (format!("{surface:?}"), id);
         if let Some(&it) = self.known.get(&key) {
             return match &self.types[it.0].structure {
@@ -455,6 +467,7 @@ impl<'p> ExportSchema<'p> {
         };
         let argument = |at: usize| arguments.get(at).copied().ok_or_else(|| differs(surface));
         let integer = |bits, is_signed| Structure::Integer { bits, is_signed };
+        let non_zero = |bits, is_signed| Structure::NonZero { bits, is_signed };
         Ok(match (surface, &own) {
             (Surface::Unit, _) => Structure::Unit,
             (Surface::Scalar(name), _) if name == "char" => Structure::Character,
@@ -467,6 +480,16 @@ impl<'p> ExportSchema<'p> {
                 Type::MaybeNan(it) => Structure::MaybeNan(*it),
                 _ => return Err(differs(surface)),
             },
+            (Surface::NonZero(_), _) => match types.get(argument(0)?) {
+                Type::Usize => non_zero(64, false),
+                Type::Isize => non_zero(64, true),
+                Type::Int(it) => non_zero(it.bits(), it.is_signed()),
+                _ => return Err(differs(surface)),
+            },
+            (Surface::Range(it), _) => {
+                let fields = ["start", "end"].map(|name| (Some(name.into()), (**it).clone()));
+                Structure::Struct(self.fields(types, id, 0, fields.into())?)
+            }
             (Surface::Str { .. }, _) => Structure::Text,
             (Surface::String, _) => Structure::String,
             (Surface::Slice { element, .. }, _) => {
@@ -569,7 +592,11 @@ impl<'p> ExportSchema<'p> {
         for it in fields {
             let is_number = it.name.bytes().all(|it| it.is_ascii_digit());
             let name = (!is_number).then(|| it.name.clone());
-            all.push((name, Surface::read(&it.ty, None)?));
+            let surface = match self.for_rust {
+                true => Surface::read_for_rust(&it.ty, None)?,
+                false => Surface::read(&it.ty, None)?,
+            };
+            all.push((name, surface));
         }
         self.fields(types, id, variant, all)
     }
@@ -639,6 +666,7 @@ impl<'p> ExportSchema<'p> {
                 | Structure::Integer { .. }
                 | Structure::Float(_)
                 | Structure::MaybeNan(_)
+                | Structure::NonZero { .. }
                 | Structure::Text
                 | Structure::String,
             ) => true,

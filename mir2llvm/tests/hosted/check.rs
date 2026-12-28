@@ -1,6 +1,8 @@
 //! The parts of the hosted ABI that the standard library fixture cannot observe directly.
 
 use crate::kit::tools;
+use mir2llvm::{Facts, Options, hosted};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::Command;
 
@@ -37,4 +39,47 @@ fn run(folder: &Path, standard: &str, sanitize: bool) -> Result<(), String> {
         return Err(format!("unexpected thread destructors: {output:?}"));
     }
     Ok(())
+}
+
+/// Asks for memory that no system has and never uses it, in a whole program. Each has to fail, also where LLVM sees all of the runtime.
+pub fn stops(folder: &Path, level: u32) -> Result<String, String> {
+    let main = "
+fn stops::main() -> u8 {
+    term t0 = u8
+    let _0: non_null
+    let _1: bool
+    with_storage _0: t0 {
+        _1 = call \"stops::has_room\"(_0, 4611686018427387904:usize)
+        cond _1 { return 1:u8 } else {}
+        _1 = call \"stops::has_zeros\"(_0, 4611686018427387904:usize)
+        cond _1 { return 2:u8 } else {}
+        _1 = call \"stops::has_page\"(_0, 4611686018427387904:usize)
+        cond _1 { return 3:u8 } else {}
+        _1 = call \"stops::has_room\"(_0, 8:usize)
+        cond _1 { return 0:u8 } else { return 4:u8 }
+    }
+}
+";
+    let program = rattle_ir::parse::parse(&(include_str!("../stops.mir").to_owned() + main))?;
+    let options = Options {
+        target: tools::host(),
+        facts: Facts::ALL,
+        ..Options::default()
+    };
+    for count in [1, 2] {
+        let count = NonZeroUsize::new(count).ok_or("no units")?;
+        let units = hosted::translate_units(&program, "stops::main", &options, count)?;
+        let work = folder.join(format!("{count}"));
+        let objects = hosted::objects(&units, &work, level, &options, count, tools::LIMIT)?;
+        let runtime = tools::save(work.join("hosted.c"), hosted::RUNTIME)?;
+        let program = work.join("stops");
+        let mut clang = tools::clang(options.target);
+        clang
+            .args(["-std=c23", "-O2", "-fPIE", "-pthread"])
+            .arg(runtime);
+        clang.args(objects).args(["-lm", "-o"]).arg(&program);
+        tools::run(&mut clang)?;
+        tools::run(&mut Command::new(&program)).map_err(|it| format!("{count} units: {it}"))?;
+    }
+    Ok(String::new())
 }

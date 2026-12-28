@@ -1,14 +1,14 @@
 //! The types that signatures name, among those of the MIR.
 
-use crate::interface::{self, Access, Signature};
+use crate::interface::{self, Access, NON_ZERO, OPTION, RANGE, RESULT, Signature};
 use crate::surface::{STRING, Surface, VEC};
 use crate::syntax::{Int, Ty};
 use crate::types::{Id, Result, Type, Types};
 
 const GLOBAL: &str = "alloc::alloc::Global";
 const GLOBAL_ALLOCATOR: &str = "alloc::alloc::impl-Allocator-for-Global";
-const OPTION: &str = "core::option::Option";
-const RESULT: &str = "core::result::Result";
+/// How the `impl` of an integer that a `NonZero` can have starts.
+const INTEGER_FOR: &str = "core::num::nonzero::impl-Integer-for-";
 
 /// The type that a signature names. MIR doesn't say which one a reference leads to.
 pub fn id_of(types: &mut Types, surface: &Surface) -> Result<Id> {
@@ -38,6 +38,13 @@ pub fn id_of(types: &mut Types, surface: &Surface) -> Result<Id> {
         },
         Surface::Float(format) => Type::Float(*format),
         Surface::MaybeNan(format) => Type::MaybeNan(*format),
+        Surface::NonZero(name) => {
+            let number = id_of(types, &Surface::Scalar(name.clone()))?;
+            let witness = Type::Witness(format!("{INTEGER_FOR}{name}"), Vec::new());
+            let witness = types.intern(witness);
+            named(NON_ZERO, vec![number, witness])
+        }
+        Surface::Range(it) => named(RANGE, vec![id_of(types, it)?]),
         Surface::Named { path, .. } => named(path, Vec::new()),
         Surface::String => named(STRING, Vec::new()),
         Surface::Vec(element) => {

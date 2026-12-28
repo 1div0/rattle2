@@ -55,7 +55,6 @@ pub struct Library {
     pub modules: Vec<Module>,
     /// The Rust module that takes the place of a Rattle crate.
     pub stand_ins: BTreeMap<String, String>,
-    pub avx2: bool,
 }
 
 impl Library {
@@ -104,9 +103,10 @@ impl Library {
                 name: None,
                 of: name.to_string(),
                 exports: exports.to_vec(),
+                avx2: own.avx2,
+                avx2_roots: own.avx2_roots,
             }],
             stand_ins: own.stand_ins,
-            avx2: own.avx2,
         })
     }
 
@@ -184,7 +184,6 @@ impl Library {
         self.interface.join(more.interface)?;
         self.crates.extend(more.crates);
         self.crate_folders.extend(more.crate_folders);
-        self.avx2 |= more.avx2;
         Ok(self)
     }
 
@@ -215,7 +214,7 @@ impl Library {
 /// What each module exports. A function is in the module of its own crate, whichever crate's exports it is one of.
 fn modules(library: &str, listed: &[Listed], configs: &[Option<Config>]) -> Result<Vec<Module>> {
     let mut modules: Vec<Module> = Vec::new();
-    for it in listed {
+    for (it, config) in listed.iter().zip(configs) {
         let name = it.module.as_ref().unwrap_or(&it.of).clone();
         is_name(&name)?;
         if TAKEN.contains(&name.as_str()) || name == library {
@@ -235,6 +234,10 @@ fn modules(library: &str, listed: &[Listed], configs: &[Option<Config>]) -> Resu
             name: Some(name),
             of: it.of.clone(),
             exports: Vec::new(),
+            avx2: config.as_ref().map_or(Avx2::Off, |it| it.avx2),
+            avx2_roots: config
+                .as_ref()
+                .map_or_else(Vec::new, |it| it.avx2_roots.clone()),
         });
     }
     // Each crate's own tests cover its exports, and nothing else.
@@ -321,6 +324,40 @@ pub struct Module {
     /// The crate, as MIR names it.
     pub of: String,
     pub exports: Vec<String>,
+    pub avx2: Avx2,
+    pub avx2_roots: Vec<String>,
+}
+
+/// Where Rust checks the CPU for AVX2 and FMA, independently for each module of a library.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "toml::Value")]
+pub enum Avx2 {
+    #[default]
+    Off,
+    Exports,
+    Leaves,
+}
+
+impl TryFrom<toml::Value> for Avx2 {
+    type Error = &'static str;
+
+    fn try_from(value: toml::Value) -> std::result::Result<Self, Self::Error> {
+        match value {
+            toml::Value::Boolean(false) => Ok(Self::Off),
+            toml::Value::Boolean(true) => Ok(Self::Exports),
+            toml::Value::String(it) if it == "leaves" => Ok(Self::Leaves),
+            _ => Err(r#"`avx2` must be false, true or "leaves""#),
+        }
+    }
+}
+
+impl Avx2 {
+    pub fn check(self, roots: &[String]) -> Result<()> {
+        if self != Self::Leaves && !roots.is_empty() {
+            return Err(r#"`avx2_roots` requires `avx2 = "leaves"`"#.into());
+        }
+        Ok(())
+    }
 }
 
 /// Why two modules can't both have an item of a crate that the library doesn't list.
@@ -345,7 +382,7 @@ pub fn short(path: &str) -> String {
 
 use config::Config;
 pub mod config {
-    use super::{BTreeMap, Deserialize, Path, PathBuf, Result, read};
+    use super::{Avx2, BTreeMap, Deserialize, Path, PathBuf, Result, read};
     /// A crate's `snek.toml`. `snek` has the rest of it, and refuses a key that it doesn't know.
     #[derive(Debug, Deserialize)]
     struct Manifest {
@@ -365,9 +402,10 @@ pub mod config {
         /// The Rust module that takes the place of a Rattle crate.
         #[serde(default)]
         pub stand_ins: BTreeMap<String, String>,
-        /// Whether each export that reaches a vector is compiled a second time for AVX2 and FMA, with all that it calls.
         #[serde(default)]
-        pub avx2: bool,
+        pub avx2: Avx2,
+        #[serde(default, rename = "avx2_roots")]
+        pub avx2_roots: Vec<String>,
     }
 
     /// The `snek.toml` at a repository's root, of which `snek` has the rest.
@@ -393,7 +431,11 @@ pub mod config {
 
     /// The `[rs]` of the crate in this folder.
     pub fn of(folder: &Path) -> Result<Option<Config>> {
-        Ok(parse_config(&folder.join("snek.toml"))?.rs)
+        let rs = parse_config(&folder.join("snek.toml"))?.rs;
+        if let Some(it) = &rs {
+            it.avx2.check(&it.avx2_roots)?;
+        }
+        Ok(rs)
     }
 
     /// The folders of all crates that have a `snek.toml`.

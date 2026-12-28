@@ -34,7 +34,7 @@ for crate in slab slab_store; do
 done
 git init -q
 echo .tmp/ >.gitignore
-printf 'repository = "kixel-ai/rattle2"\nmir_url = "https://mir.moq.dev"\n' >snek.toml
+printf 'repository = "kixel-ai/snek"\nmir_url = "https://mir.moq.dev"\n' >snek.toml
 
 # Its sources are those that our MIR is of only if this `snek` prints as ours does.
 run fetch spike
@@ -132,7 +132,7 @@ source "$ours/snek/tests/without-nix.sh"
 # Proving takes no LLVM, also where `mir2llvm` compiled our tools.
 unset MIR2LLVM_CLANG
 mkdir "$work/no-llvm"
-for it in clang opt llc; do
+for it in clang opt llvm-link llc; do
 	printf '#!/bin/sh\necho "a proof ran %s" >&2\nexit 1\n' "$it" >"$work/no-llvm/$it"
 done
 chmod +x "$work/no-llvm"/*
@@ -150,7 +150,7 @@ cp -r "$ours"/rattle/{c_abi,c_abi_raw,c_abi_models} "$work/placed/proofs/rt"
 cd "$work/placed"
 sed -i '/^# What it is a port of/,$d' proofs/rt/c_abi*/snek.toml
 git init -q
-printf 'repository = "kixel-ai/rattle2"\nmir_url = "https://mir.moq.dev"\ncrates_dir = "proofs/rt"\n' >snek.toml
+printf 'repository = "kixel-ai/snek"\nmir_url = "https://mir.moq.dev"\ncrates_dir = "proofs/rt"\n' >snek.toml
 run prove --write c_abi_models
 says 'proofs/rt/c_abi_models: conditional'
 says 'c_abi_raw::is_odd'
@@ -158,7 +158,7 @@ run status c_abi_models --target mir
 says 'proofs/rt/c_abi_models mir: conditional'
 says 'c_abi_raw::is_odd'
 # A whole check sees this crates_dir. A link outside a proof only rules out taking a pass.
-unset RATTLE2_NO_CACHE
+unset SNEK_NO_CACHE
 run prove --check
 run prove --check
 says 'nothing changed since this host checked all of this'
