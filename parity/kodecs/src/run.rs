@@ -66,13 +66,8 @@ pub fn record(targets: &[Target], more: Vec<(&'static str, Vec<u8>)>, is_all_kep
         compare(target, input);
         let answer = (target.real)(input).map_or(0, |it| hash(&it));
         let hex: String = input.iter().map(|it| format!("{it:02x}")).collect();
-        // Of the others, the function in Rattle answers another hash.
-        let function = match target.name {
-            it @ ("handshake" | "chunks" | "serializer") => format!("{it}_cases"),
-            it => it.to_string(),
-        };
         let keep = if is_kept { " keep" } else { "" };
-        println!("{function} {hex} {answer}{keep}");
+        println!("{} {hex} {answer}{keep}", target.name);
     };
     for (name, input) in more {
         let target = targets.iter().find(|it| it.name == name).expect("a target");
@@ -84,7 +79,7 @@ pub fn record(targets: &[Target], more: Vec<(&'static str, Vec<u8>)>, is_all_kep
         for _ in 0..200_000 {
             let input = (target.input)(&mut rng);
             // The interpreter reads each of them.
-            if input.len() > 6000 || (input.len() > 1500 && target.name != "handshake") {
+            if input.len() > 1500 {
                 continue;
             }
             let count = kinds.entry(compare(target, &input)).or_default();

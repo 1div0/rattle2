@@ -132,6 +132,9 @@ impl std::fmt::Display for PathDependency {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Config {
+    /// The GitHub `owner/repository` used for releases, when the root declares it.
+    #[serde(skip)]
+    pub repository: Option<String>,
     /// Named sets of crates sharing one `MAJOR.MINOR`, each with its own patch.
     #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
@@ -395,14 +398,27 @@ fn config(root: &Path, crates: &[Crate]) -> Result<Config> {
             bail!("{}", misplaced(&path, &file));
         }
     }
-    let release = found.and_then(|(_, mut table)| table.remove("release"));
-    release.map_or_else(
+    let (repository, release) = found
+        .as_ref()
+        .map(|(_, table)| {
+            (
+                table
+                    .get("repository")
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned),
+                table.get("release").cloned(),
+            )
+        })
+        .unwrap_or((None, None));
+    let mut config = release.map_or_else(
         || Ok(Config::default()),
         |it| {
             Config::deserialize(it)
                 .with_context(|| format!("invalid [release] in {}", file.display()))
         },
-    )
+    )?;
+    config.repository = repository;
+    Ok(config)
 }
 
 fn misplaced(path: &Path, root: &Path) -> String {
