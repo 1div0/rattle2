@@ -50,7 +50,7 @@ Implementation steps:
 
 ## Related
 
-- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - Non-blocking for `#568`; `wasm32` starts tested only per [`VISION.md`](/VISION.md)
+- [What the spike of mir2llvm to wasm32 found](/docs/mir2llvm.md#for-the-web) - Non-blocking for `#568`; `wasm32` starts tested only per [`VISION.md`](/VISION.md)
 - [`kixel-ai/rattle2#568`](https://github.com/kixel-ai/rattle2/issues/568) - `snek js` backend switch; not blocked by this quest
 - [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) - 32-bit Rattle stdlib proofs (would allow dropping checked-overflow traps later)
 

@@ -6,6 +6,7 @@
 //! - [`collect`] fills an [`ir::Api`] from a crate's package, with the [effects](rattle_lower::mono::effects) of its functions.
 //! - [`abi`] decides each C name and signature, which [`header`] and [`mod@rattle`] then write. [`cpp`] writes C++
 //!   over that, [`go`] Go and [`swift`] Swift.
+//! - [`glue`] has the crates of Rattle that any of them calls.
 //! - [`python`] writes an extension that calls the crate from Rattle, with none of those C functions between.
 //! - [`native`] does so for Node, Bun, Deno and React Native, with the API that [`typescript`] declares for WebAssembly too.
 
@@ -17,6 +18,7 @@
 pub mod abi;
 pub mod collect;
 pub mod cpp;
+pub mod glue;
 pub mod go;
 pub mod header;
 pub mod ir;

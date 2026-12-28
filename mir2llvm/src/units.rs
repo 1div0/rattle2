@@ -8,7 +8,7 @@
 //! they call. It may inline a copy, and makes no code of it otherwise. A larger function is never inlined into another unit, so
 //! [`crate::translate`] still gives faster code.
 
-use crate::emit::{Emitter, Symbol, lowered};
+use crate::emit::{Definition, Emitter, Symbol, lowered};
 use crate::tools::{self, run_within, save};
 use crate::{Module, Options, Request};
 use rattle_ir::marks;
@@ -87,7 +87,7 @@ fn split(program: &MonoProgram, count: NonZeroUsize) -> Vec<Vec<Item>> {
 struct Unit {
     /// The module without them.
     module: Module,
-    texts: Vec<(Symbol, String)>,
+    texts: Vec<(Symbol, Definition)>,
     /// The functions of other units that this has a copy of, and the text of those.
     copied: BTreeSet<Symbol>,
     copies: String,
@@ -160,10 +160,10 @@ pub(crate) fn emit_program(
     for (index, unit) in units.into_iter().enumerate() {
         let mut module = unit.module;
         for (it, text) in unit.texts {
-            module.text += &match shared.contains(&it) {
-                true => linked(&text, "hidden")?,
-                false => text,
-            };
+            module.text += &text.linked(match shared.contains(&it) {
+                true => "hidden",
+                false => "internal",
+            });
         }
         module.text += &unit.copies;
         module.text += "\n";
@@ -189,18 +189,6 @@ pub(crate) fn emit_program(
 /// How a unit has what another unit defines, for LLVM to read and never to write out.
 const COPY: &str = "available_externally hidden";
 
-/// A definition with this linkage in place of `internal`.
-fn linked(text: &str, linkage: &str) -> Result<String> {
-    // Before it there is only a comment, on a line of its own.
-    let start = ["\ndefine internal ", " = internal "];
-    let found = start
-        .iter()
-        .find_map(|it| text.split_once(it).zip(Some(it)));
-    let ((before, rest), word) = found.ok_or("a definition that isn't `internal`")?;
-    let word = word.replace("internal", linkage);
-    Ok(format!("{before}{word}{rest}"))
-}
-
 impl Emitter<'_> {
     /// Copies of the small functions that the code so far uses and that aren't in this unit, and of those that they use.
     fn copies(&mut self, own: &[Item]) -> Result<(BTreeSet<Symbol>, String)> {
@@ -222,7 +210,7 @@ impl Emitter<'_> {
             }
             for it in next {
                 copied.insert(Symbol::Item(it));
-                text += &linked(&self.write(it)?, COPY)?;
+                text += &self.write(it)?.linked(COPY);
             }
         }
     }

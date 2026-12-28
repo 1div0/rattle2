@@ -42,7 +42,11 @@ pub fn at(code: &mut Code, pointer: &str, offset: u64) -> String {
 pub fn load_leaf(code: &mut Code, leaf: Leaf, pointer: &str, is_unaligned: bool) -> String {
     let pointer = at(code, pointer, leaf.offset);
     let stored = leaf.scalar.stored();
-    let align = if is_unaligned { 1 } else { stored.bytes() };
+    let align = if is_unaligned {
+        1
+    } else {
+        stored.bytes(code.width())
+    };
     let is_one = leaf.scalar.lanes.is_none();
     let is_on = code.facts().values && is_one;
     let more = match leaf.valid {
@@ -93,7 +97,11 @@ pub fn store_leaf(code: &mut Code, leaf: Leaf, pointer: &str, value: &str, is_un
     }
     let pointer = at(code, pointer, leaf.offset);
     let stored = leaf.scalar.stored();
-    let align = if is_unaligned { 1 } else { stored.bytes() };
+    let align = if is_unaligned {
+        1
+    } else {
+        stored.bytes(code.width())
+    };
     let value = to_stored(code, leaf.scalar, value);
     code.line(format_args!(
         "store {} {value}, ptr {pointer}, align {align}",
@@ -104,8 +112,9 @@ pub fn store_leaf(code: &mut Code, leaf: Leaf, pointer: &str, value: &str, is_un
 pub fn copy(code: &mut Code, layout: &Layout, to: &str, from: &str, is_unaligned: bool) {
     let align = if is_unaligned { 1 } else { layout.align };
     if layout.size > 0 && to != from {
+        let word = code.word().text();
         code.line(format_args!(
-            "call void @llvm.memcpy.p0.p0.i64(ptr align {align} {to}, ptr align {align} {from}, i64 {}, i1 false)",
+            "call void @llvm.memcpy.p0.p0.{word}(ptr align {align} {to}, ptr align {align} {from}, {word} {}, i1 false)",
             layout.size
         ));
     }
@@ -139,7 +148,7 @@ pub fn passed(code: &mut Code, form: &Form, pointer: &str) -> Vec<String> {
     let mut values = Vec::new();
     for (offset, ty) in words {
         let from = at(code, pointer, *offset);
-        let align = form.layout.align.min(8);
+        let align = form.layout.align.min(code.width().bytes());
         let value = code.value(format_args!("load {ty}, ptr {from}, align {align}"));
         values.push(format!("{ty} {value}"));
     }
@@ -157,7 +166,7 @@ pub fn put(code: &mut Code, form: &Form, registers: &[String], to: &str) {
         (None, Some(words)) => {
             for ((offset, ty), value) in words.iter().zip(registers) {
                 let to = at(code, to, *offset);
-                let align = form.layout.align.min(8);
+                let align = form.layout.align.min(code.width().bytes());
                 code.line(format_args!("store {ty} {value}, ptr {to}, align {align}"));
             }
         }

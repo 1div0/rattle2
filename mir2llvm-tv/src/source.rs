@@ -876,8 +876,13 @@ impl Walk<'_, '_> {
                     }
                 }
             }
-            Binary::BitDeposit => self.m.terms.move_bits(a, b, true),
-            Binary::BitExtract => self.m.terms.move_bits(a, b, false),
+            Binary::BitDeposit | Binary::BitExtract => {
+                let deposit = op == Binary::BitDeposit;
+                match width == 128 && self.m.llvm.has_bmi2 {
+                    true => self.m.terms.move_halves(a, b, deposit),
+                    false => self.m.terms.move_bits(a, b, deposit),
+                }
+            }
             Binary::CarrylessMul => self.m.terms.carryless(a, b)[0],
             Binary::Min | Binary::Max => self.m.terms.better(op == Binary::Min, is_signed, a, b),
             Binary::Shl(mode) | Binary::Shr(mode) => {

@@ -1096,16 +1096,8 @@ fn variable_vector_shifts_keep_variable_runtime_path() {
 #[test]
 fn bit_operations() {
     let mir = include_str!("../../mir2llvm/tests/bits.mir");
-    let entries = [
-        "rounds",
-        "schedule",
-        "deposit",
-        "extract_bits",
-        "product",
-        "wide",
-        "left",
-        "right",
-    ];
+    let program = rattle_ir::parse::parse(mir).expect("MIR");
+    let entries: Vec<&str> = program.functions.keys().map(|it| it.as_str()).collect();
     let main = include_str!("../../mir2llvm/tests/kit/bits_main.in");
     let (folder, program) = build(mir, &entries, main);
     succeeds(&mut Command::new(&program), folder.path());
@@ -1117,4 +1109,27 @@ fn bit_operations() {
     );
     succeeds(&mut Command::new(program), folder.path());
     check_32_bit_targets(folder.path());
+}
+
+/// Unsafe Rust calls an entry by its own name, so what `mir2rs` numbers gets another.
+#[test]
+fn an_entry_keeps_a_name_that_looks_numbered() {
+    let mir = "
+        fn ptr0(_0: u32) -> u32 { let _1: raw_pointer let _2: u32
+            _1 = function_pointer other::g _2 = call indirect _1(_0) return _2 }
+        fn ptr0_(_0: u32) -> u32 { let _1: u32 _1 = call other::g(_0) return _1 }
+        fn f2_g(_0: u32) -> u32 { return _0 }
+        fn S0_N(_0: u32) -> u32 { let _1: non_null let _2: u32
+            _1 = static_pointer other::N _2 = load *(_1: u32) return _2 }
+        fn other::g(_0: u32) -> u32 { let _1: u32 _1 = add.wrapping u32 _0, 1:u32 return _1 }
+        static other::N: u32 { initial 7:u32 }";
+    let main =
+        "assert_eq!([mir::ptr0(1), mir::ptr0_(2), mir::f2_g(3), mir::S0_N(4)], [2, 3, 3, 7]);";
+    for entries in [
+        ["ptr0", "ptr0_", "f2_g", "S0_N"],
+        ["f2_g", "S0_N", "ptr0_", "ptr0"],
+    ] {
+        let (folder, program) = build(mir, &entries, main);
+        succeeds(&mut Command::new(program), folder.path());
+    }
 }

@@ -1,6 +1,9 @@
 //! Bit-vector semantics shared by the MIR operators and the individual hardware instructions.
 
-use crate::term::{Op, T, Terms};
+use crate::term::{Count, Op, T, Terms};
+
+#[cfg(test)]
+mod test;
 
 impl Terms {
     pub(crate) fn move_bits(&mut self, source: T, mask: T, deposit: bool) -> T {
@@ -24,6 +27,31 @@ impl Terms {
             rank = self.add(rank, selected);
         }
         result
+    }
+
+    /// The same, half by half: the upper one goes on where the lower one's count of selected places ends. `mir2llvm` does this for 128
+    /// bits where an instruction moves 64. No solver settles in time that the two are the same, so `test.rs` proves it in steps, and
+    /// what a module has instructions for only picks how MIR's operator is written.
+    pub(crate) fn move_halves(&mut self, source: T, mask: T, deposit: bool) -> T {
+        let width = self.width(source);
+        let half = width / 2;
+        let place = self.constant(half.into(), width);
+        let [low_source, low_mask] = [source, mask].map(|it| self.extract(it, 0, half));
+        let high_mask = self.extract(mask, half, half);
+        let low = self.move_bits(low_source, low_mask, deposit);
+        let count = self.count(Count::Ones, low_mask);
+        let count = self.zero_extend(count, width);
+        let (from, to) = if deposit {
+            (count, place)
+        } else {
+            (place, count)
+        };
+        let high_source = self.binary(Op::LShr, source, from);
+        let high_source = self.extract(high_source, 0, half);
+        let high = self.move_bits(high_source, high_mask, deposit);
+        let [low, high] = [low, high].map(|it| self.zero_extend(it, width));
+        let high = self.binary(Op::Shl, high, to);
+        self.or(low, high)
     }
 
     /// Keep each half separate so a 128-bit product needs no 256-bit term.

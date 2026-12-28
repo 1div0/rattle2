@@ -37,6 +37,13 @@ slab_Cache_push(other, newest, chunk, &status); // into another cache from where
 slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 ```
 
+**Git has the small crates of glue whole**, such as `slab_c`, `boundary_py` and `kept_node`, for a review to read what a change of `snek ffi` does. Of `moq_wire`'s, `rattle2_moq`'s and `sessions_c`, which have over 100,000 lines, it has only the `snek.toml`, the `imports.axioms` and the hashes in `mir/`:
+
+- `generated = { from = "moq_wire", lang = "c" }` in the `snek.toml` says so. To have it for another crate, add that line below the first, delete its `src/` and `proofs/`, and run `snek ffi`.
+- `snek prove`, `check`, `status` and `fetch` write the rest to `.tmp/ffi-glue/CRATE` from the MIR of the crates that it is for, and prove that. An edit there does nothing. Its hashes are in [`mir/sources.sha256`](../rattle/moq_wire_c/mir/sources.sha256) as if it were in rattle/, so once `snek ffi` writes anything else, `snek fetch` and `just ci` fail until `just mir --upload CRATE` proves that. **What is proven is the same**, and that the right files are written is **tested**, by those hashes.
+- If the `snek.toml` or the `imports.axioms` would change too, it names the `snek ffi` command that writes them.
+- `snek ffi --check --out FOLDER` fails if the MIR that Git has is of something else than it writes. The tests of each language use that.
+
 **What Rattle gives stays Rattle's, in every language**, until the caller converts it:
 
 - **A type with memory is a handle**, `T`, and a borrow of one a `T_ref`, or a `TRef` in Go and Python. A function that takes a `String` moves the caller's, and one that takes a `&str` takes a borrow. So what one call gives goes into the next without a copy.

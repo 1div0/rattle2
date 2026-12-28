@@ -7,6 +7,8 @@
 | [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
 
+**`mir2llvm` for wasm32 [is to replace it](mir2llvm.md#for-the-web)**: it is smaller and faster on MoQ's cores, and refuses less. Until [that cutover](https://github.com/kixel-ai/rattle2/issues/568) `snek js` writes WasmGC, and it gets no new features.
+
 [`snek js`](../snek/src/js.rs) compiles one or more proven crates into one package. [`mir2wasmgc`](../mir2wasmgc/src/lib.rs) joins their MIR and interfaces before inferring pointer types. That gives the app a single standard library, one linear memory and one GC heap. A `Vec<String>` returned by one crate can move into another without copying its contents. Separate instances reject each other's handles.
 
 ```sh
@@ -154,7 +156,7 @@ At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and a
 
 With only the seven kinds that a player needs, an experiment since deleted got reading and writing down to 43,876 bytes of Wasm, still more than 40 kB. So [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](../quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
 
-`just gc-bench` compares hybrid WasmGC with `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
+`just gc-bench` compares hybrid WasmGC with [`mir2llvm`](mir2llvm.md#beside-mir2wasmgc-and-mir2rs), `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
 
 | | `mir2js` | `mir2rs`, `-Oz` / `-O3` | V0 | V1 | V0, `-Oz` / `-O3` | V1, `-Oz` / `-O3` | pure V1, `-O3` |
 |---|---:|---:|---:|---:|---:|---:|---:|
