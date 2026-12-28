@@ -101,7 +101,19 @@ exec {real} "$@"
 
 def hashes(paths):
     """The SHA-256 of each file there is."""
-    return {str(it.relative_to(ROOT)): hashlib.sha256(it.read_bytes()).hexdigest() for it in paths if it}
+    found = {}
+    for path in paths:
+        if not path:
+            continue
+        path = Path(path).resolve()
+        try:
+            name = str(path.relative_to(ROOT))
+        except ValueError:
+            # Allocator objects normally live in /nix/store, outside the
+            # checkout. Keep their content hash while avoiding a path error.
+            name = f"external/{path.name}/{hashlib.sha256(str(path).encode()).hexdigest()}"
+        found[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
 
 
 def subject():
@@ -344,19 +356,21 @@ def variants(crate, folder, options, cpu, whole):
         )
         found = {}
         for units in cgus:
-            for allocator in allocators:
-                name = f"`mir2llvm`, whole, {units} CGUs, {allocator}{suffix}"
+            ltos = ["none"] if units == 1 else ["none", "thin"]
+            for lto in ltos:
+                for allocator in allocators:
+                    name = f"`mir2llvm`, whole, {units} CGUs, {lto}, {allocator}{suffix}"
 
-                def build(units=units, allocator=allocator):
-                    into = place(f"mir2llvm, whole {units} {allocator}{suffix}")
-                    words = ["--facts", "all", "--level", "3", "--lto", "none" if units == 1 else "thin", *( ["--cpu", cpu] if cpu else [])]
-                    if allocator != "system":
-                        words += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
-                    output(HOSTED, *words, "--program", whole, f"bench_{crate}::main", str(units), into / "bench")
-                    # The runtime and what starts the program are in it too.
-                    return into / "bench", into / "bench"
+                    def build(units=units, lto=lto, allocator=allocator):
+                        into = place(f"mir2llvm, whole {units} {lto} {allocator}{suffix}")
+                        words = ["--facts", "all", "--level", "3", "--lto", lto, *( ["--cpu", cpu] if cpu else [])]
+                        if allocator != "system":
+                            words += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
+                        output(HOSTED, *words, "--program", whole, f"bench_{crate}::main", str(units), into / "bench")
+                        # The runtime and what starts the program are in it too.
+                        return into / "bench", into / "bench"
 
-                found[name] = build
+                    found[name] = build
         return found
 
     # What each kind of fact does alone doesn't depend on the processor.
@@ -536,15 +550,15 @@ def compile_all(crates, runs):
                 if os.environ.get(f"MIR2LLVM_BENCH_{name.upper()}")
             ]
             for units in cgus:
-                for allocator in allocators:
-                    lto = "none" if units == 1 else "thin"
-                    build = [HOSTED, "--facts", "all", "--level", "3", "--lto", lto]
-                    if allocator == "system":
-                        build += ["--allocator", "system"]
-                    else:
-                        build += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
-                    build += ["--program", whole, f"bench_{crate}::main", str(units), folder / f"timed-whole-{units}-{allocator}"]
-                    rows.append(cost(crate, f"mir2llvm -O3, whole {units} CGUs {allocator}", {"all": many(runs, *build)}, [build], [whole, *allocator_inputs()]))
+                for lto in (["none"] if units == 1 else ["none", "thin"]):
+                    for allocator in allocators:
+                        build = [HOSTED, "--facts", "all", "--level", "3", "--lto", lto]
+                        if allocator == "system":
+                            build += ["--allocator", "system"]
+                        else:
+                            build += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
+                        build += ["--program", whole, f"bench_{crate}::main", str(units), folder / f"timed-whole-{units}-{lto}-{allocator}"]
+                        rows.append(cost(crate, f"mir2llvm -O3, whole {units} CGUs {lto} {allocator}", {"all": many(runs, *build)}, [build], [whole, *allocator_inputs()]))
         if X64 and not MAC:
             inside, build = with_rattle(crate, folder / "rattle")
             rows.append(cost(crate, "Rattle -O3, from source", {"all": many(runs, *build, inside=inside)}, [build], []))

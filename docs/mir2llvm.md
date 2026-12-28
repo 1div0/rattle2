@@ -305,6 +305,24 @@ took 3,602, 8,048 and 13,550 ms, with 123,660, 154,324 and 113,292 KiB.
 These are single-run compile smoke measurements, while the runtime table uses
 three runs.
 
+The matched LTO control is now part of `bench.py`. A one-run ARM64 check of
+`moq_track` at this head gave the following system rows, with the same source,
+allocator and CGU count in each pair:
+
+| CGUs | LTO | Instructions | Cycles | ns | Peak RSS KiB | Binary bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 4 | none | 169,594,822 | 50,824,054 | 15,994,447 | 1,040 | 538,160 |
+| 4 | thin | 163,507,142 | 48,761,832 | 15,318,352 | 1,040 | 700,944 |
+| 64 | none | 179,904,672 | 54,289,161 | 17,032,542 | 1,040 | 565,744 |
+| 64 | thin | 171,624,793 | 51,668,201 | 16,248,655 | 1,040 | 773,560 |
+
+These are directional smoke measurements rather than a release benchmark.
+The x86-64 run was attempted on the requested Azure and Fedora hosts. Azure
+reported unavailable PMU counters, and Fedora's perf workload was not visible
+inside the benchmark sandbox, so no x86-64 numbers are claimed here. No
+`library/heap` object or hosted self-compilation and wasm binary-size run was
+available in this checkout. The one-CGU system allocator remains the default.
+
 No pinned `library/heap` object was available in this checkout, so heap rows
 and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
 hosted Rattle self-compilation, and wasm binary-size comparison remain

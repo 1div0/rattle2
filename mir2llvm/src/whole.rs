@@ -137,7 +137,10 @@ pub(crate) fn thinlto(
                 };
                 if flags.starts_with(['D', 'H']) {
                     response.push_str("-r\n");
-                    response.push_str(&format!("{},{symbol},px\n", part.display()));
+                    // An undefined reference must not become the prevailing
+                    // definition supplied by another module.
+                    let resolution = if flags.contains('U') { "x" } else { "px" };
+                    response.push_str(&format!("{},{symbol},{resolution}\n", part.display()));
                 }
             }
             response.push_str(&format!("{}\n", part.display()));

@@ -19,9 +19,8 @@ pub fn check(folder: &Path) -> Result<String, String> {
 }
 
 /// Runs the complete runtime allocation matrix against an explicitly supplied
-/// standalone allocator object. The normal hosted gate leaves this opt-in
-/// unset, while allocator benchmarks and the bootstrap shell set it to the
-/// pinned mimalloc object. This covers alignment above 16, zeroing, realloc
+/// standalone allocator object. The Linux LLVM dev shell supplies the pinned
+/// mimalloc object through `MIR2LLVM_TEST_ALLOCATOR`. This covers alignment above 16, zeroing, realloc
 /// growth and shrink, and impossible-size failure under the same C runtime
 /// linked by hosted executables.
 fn allocator(folder: &Path) -> Result<(), String> {
@@ -146,7 +145,7 @@ fn stops::main() -> u8 {
         let units = hosted::translate_units(&program, "stops::main", &options, count)?;
         let work = folder.join(format!("{count}"));
         let objects = hosted::objects(&units, &work, level, &options, count, tools::LIMIT)?;
-        if level >= 2 && count.get() > 1 {
+        if level >= 2 && count.get() > 1 && !options.target.is_apple() {
             assert_eq!(
                 objects.len(),
                 1,

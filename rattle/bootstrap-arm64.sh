@@ -37,7 +37,7 @@ cargo build --release -p mir2llvm --example hosted
 # Rust's standard library unwinds with this.
 unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
 # As 64 modules, whatever the host has, since their number changes the bytes.
-"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" "$bootstrap/rattle.hosted.json" rattle::main \
+"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" --lto none "$bootstrap/rattle.hosted.json" rattle::main \
 	64 "$output" "$work/libantt.a" "$unwind"
 llvm-strip --strip-debug "$output"
 rattle/static.sh "$output"

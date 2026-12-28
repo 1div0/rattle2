@@ -5,6 +5,7 @@
 }:
 let
   llvm = pkgs.llvmPackages_23;
+  cpu = pkgs.stdenv.hostPlatform.parsed.cpu.name;
   # Without the `cc` that would take the place of the other shell's.
   tools = pkgs.runCommand "llvm-tools" { } ''
     mkdir -p "$out/bin"
@@ -14,12 +15,22 @@ let
   '';
   # For another target than this host.
   MIR2LLVM_CLANG = "${lib.getBin llvm.clang-unwrapped}/bin/clang";
+  # The hosted runtime allocation fixture uses the same pinned mimalloc object
+  # as the bootstrap shell. It is a test input, never a default application
+  # allocator.
+  mimalloc = if isLinux then pkgs.runCommand "mir2llvm-mimalloc" { } ''
+    mkdir -p "$out"
+    ${MIR2LLVM_CLANG} -target ${cpu}-unknown-linux-musl -O3 -std=c17 -DNDEBUG -DMI_MALLOC_OVERRIDE -fno-builtin-malloc \
+      -nostdlibinc -isystem ${lib.getDev pkgs.musl}/include -I ${pkgs.mimalloc.src}/include \
+      -c ${pkgs.mimalloc.src}/src/static.c -o "$out/malloc.o"
+  '' else null;
 in
 {
   # `mir2llvm` writes text for just this LLVM, which has the version of rustc's own. `just llvm` and `just llvm-bench` use this shell.
   llvm = pkgs.mkShellNoCC {
-    packages = [ tools ] ++ lib.optionals isLinux [ pkgs.perf ];
+    packages = [ tools ] ++ lib.optionals isLinux [ pkgs.perf pkgs.time ];
     inherit MIR2LLVM_CLANG;
+    MIR2LLVM_TEST_ALLOCATOR = lib.optionalString isLinux "${mimalloc}/malloc.o";
   };
 }
 // lib.optionalAttrs isLinux {
@@ -27,7 +38,6 @@ in
   # shell, as `llvm` is.
   bootstrap =
     let
-      cpu = pkgs.stdenv.hostPlatform.parsed.cpu.name;
       inherit ((lib.importTOML ../../rust-toolchain.toml).toolchain) channel;
     in
     pkgs.mkShellNoCC {
