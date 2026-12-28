@@ -309,9 +309,11 @@ the corresponding GitHub Releases. A prebuilt archive can be supplied with `--ar
 NAME@VERSION`. Re-running the command resumes indexed and tagged steps.
 
 Rattle proves the MIR only. The release suite tests interface-record validation, semver
-classification, materialization, packaging, staged offline verification, and publish dry-run
-planning against local fixtures. Live registry, OIDC, and GitHub services are not part of the
-suite. They are exercised only by the platform commands after the local checks pass.
+classification, materialization, packaging, Rust-package offline verification, and publish
+dry-run planning against local fixtures. Rattle baseline interface gating and staged offline
+verification of Rattle packages are not in the fixture suite. Live registry, OIDC, and GitHub
+services are not part of the suite either. They are exercised only by the platform commands
+after the local checks pass.
 
 All configuration is the `[release]` of the `snek.toml` at the repository's root, which then needs no `repository`. One in a crate's `snek.toml` is refused, and so is `[workspace.metadata.release]` in `Cargo.toml`.
 

@@ -408,14 +408,14 @@ fn valid_hash(hash: &str) -> bool {
 }
 
 fn bundled_source(name: &str, crates_dir: &str) -> bool {
-    let mut components = Path::new(name).components();
-    let Some(Component::Normal(root)) = components.next() else {
+    let path = Path::new(name);
+    let Ok(rest) = path
+        .strip_prefix(crates_dir)
+        .or_else(|_| path.strip_prefix("rattle"))
+    else {
         return false;
     };
-    if root != "rattle" && root != crates_dir {
-        return false;
-    }
-    let Some(Component::Normal(folder)) = components.next() else {
+    let Some(Component::Normal(folder)) = rest.components().next() else {
         return false;
     };
     matches!(
@@ -602,15 +602,16 @@ mod tests {
     #[test]
     fn committed_skips_bundled_sources_under_custom_crates_dir() {
         let root = tempfile::tempdir().expect("repository");
-        let source = root.path().join("rs/example");
+        let source = root.path().join("proofs/rt/example");
         let mir = source.join("mir");
         fs::create_dir_all(&mir).expect("mir directory");
         fs::create_dir_all(source.join("src")).expect("source directory");
         fs::write(source.join("src/lib.rt"), b"fn example() {}").expect("source");
         let source_hash = hex(Sha256::digest(b"fn example() {}"));
         let bundled_hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        let sources =
-            format!("{source_hash}  rs/example/src/lib.rt\n{bundled_hash}  rs/record/src/lib.rt\n");
+        let sources = format!(
+            "{source_hash}  proofs/rt/example/src/lib.rt\n{bundled_hash}  proofs/rt/record/src/lib.rt\n"
+        );
         fs::write(mir.join("sources.sha256"), &sources).expect("sources");
         let sources_hash = hex(Sha256::digest(sources.as_bytes()));
         let package_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -620,7 +621,7 @@ mod tests {
         )
         .expect("hash file");
         assert_eq!(
-            committed(&source, root.path(), "rs").expect("fresh records"),
+            committed(&source, root.path(), "proofs/rt").expect("fresh records"),
             package_hash
         );
     }

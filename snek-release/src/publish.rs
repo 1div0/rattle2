@@ -642,7 +642,7 @@ fn add_dependencies(
                 false,
                 true,
                 None,
-                false,
+                None,
             ),
             toml::Value::Table(value) => (
                 value
@@ -677,7 +677,8 @@ fn add_dependencies(
                 value
                     .get("package")
                     .and_then(toml::Value::as_str)
-                    .is_some_and(|package| package != key),
+                    .is_some_and(|package| package != key)
+                    .then(|| key.clone()),
             ),
             _ => (
                 "*".to_owned(),
@@ -686,7 +687,7 @@ fn add_dependencies(
                 false,
                 true,
                 None,
-                false,
+                None,
             ),
         };
         let mut dependency = json!({
@@ -695,9 +696,11 @@ fn add_dependencies(
             "features": features,
             "optional": optional,
             "default_features": default_features,
-            "explicit_name_in_toml": explicit_name_in_toml,
             "kind": kind,
         });
+        if let Some(name) = explicit_name_in_toml {
+            dependency["explicit_name_in_toml"] = Value::String(name);
+        }
         if let Some(target) = target {
             dependency["target"] = Value::String(target.to_owned());
         }
@@ -1122,7 +1125,8 @@ fn request(method: &str, url: &str, headers: &[&str], body: Option<&str>) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::base64url;
+    use super::{add_dependencies, base64url};
+    use serde_json::Value;
 
     #[test]
     fn base64url_decodes_every_length() {
@@ -1133,5 +1137,35 @@ mod tests {
         assert_eq!(base64url("-__8").unwrap(), [0xfb, 0xff, 0xfc]);
         assert!(base64url("Zm9vY").is_err());
         assert!(base64url("Zm9v+").is_err());
+    }
+
+    #[test]
+    fn archive_dependencies_only_name_renames_explicitly() {
+        let table: toml::Table =
+            "serde = \"1\"\nrenamed = { package = \"serde\", version = \"1\" }"
+                .parse()
+                .unwrap();
+        let mut dependencies = Vec::new();
+        add_dependencies(&mut dependencies, &table, "normal", None);
+        let plain = dependencies
+            .iter()
+            .find(|dependency| {
+                dependency["name"] == "serde" && !dependency["explicit_name_in_toml"].is_string()
+            })
+            .unwrap();
+        assert!(
+            !plain
+                .as_object()
+                .unwrap()
+                .contains_key("explicit_name_in_toml")
+        );
+        let renamed = dependencies
+            .iter()
+            .find(|dependency| dependency["explicit_name_in_toml"] == "renamed")
+            .unwrap();
+        assert_eq!(
+            renamed["explicit_name_in_toml"],
+            Value::String("renamed".into())
+        );
     }
 }
