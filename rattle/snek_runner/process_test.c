@@ -45,6 +45,8 @@ int main(int argc, char **argv) {
 	char folder[] = "/tmp/snek-runner-XXXXXX";
 	CHECK(mkdtemp(folder) != NULL);
 	CHECK(snek_runner_wait_at(SPAWN_AT("/proc/self/exe\0__group\0", folder, -1, 2, -1)) == 1);
+	// It has the allocator's settings and no core files.
+	CHECK(snek_runner_wait_at(SPAWN_AT("sh\0-c\0[ -n \"$GLIBC_TUNABLES\" ] && [ \"$(ulimit -c)\" = 0 ]\0", folder, -1, 2, -1)) == 0);
 	// The direct child has its own group. Reap it only after killing that group,
 	// so a descendant holding the output pipe cannot survive the step.
 	int direct[2];

@@ -20,8 +20,16 @@ static INHERIT_GROUP: AtomicBool = AtomicBool::new(false);
 
 /// Native `snek_runner` already put this worker in the runner's process group.
 /// Keeping that group lets interruption reach Cargo and rustc descendants.
-pub fn inherit_process_group() {
+///
+/// On Linux, the worker also becomes the parent of what outlives a child of its own, so that it can find and stop that.
+pub fn inherit_process_group() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    // SAFETY: an integer-only syscall.
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
     INHERIT_GROUP.store(true, Ordering::Release);
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -83,8 +91,9 @@ impl Group {
         let _ = if self.inherited {
             // The native runner owns the inherited group. Killing it here
             // would also kill the worker and runner, so stop this child's tree
-            // instead.
-            kill_inherited(self.id)
+            // instead. The lock keeps a child that starts now from passing for an orphan.
+            let groups = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
+            kill_inherited(self.id).and_then(|()| kill_orphans(&groups))
         } else {
             kill_process_group(self.id, Signal::KILL)
         };
@@ -133,6 +142,38 @@ fn kill_inherited(pid: i32) -> std::io::Result<()> {
     {
         crate::unix::kill_process(pid, Signal::KILL)
     }
+}
+
+/// Kills and reaps what a child of this worker started and left behind when it exited. The worker starts all its own children with
+/// [`spawn`], so a child that isn't active is such an orphan. Its own children come here once it is reaped.
+#[cfg(unix)]
+fn kill_orphans(active: &BTreeSet<(i32, bool)>) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    loop {
+        let children = crate::unix::children(std::process::id() as i32)?;
+        let orphans: Vec<_> = children
+            .into_iter()
+            .filter(|&it| !active.contains(&(it, true)))
+            .collect();
+        if orphans.is_empty() {
+            break;
+        }
+        for pid in orphans {
+            crate::unix::kill_process(pid, Signal::KILL)?;
+            // SAFETY: this waits for a child of ours that nothing else waits for. It needs no status.
+            while unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) } < 0 {
+                let error = io::Error::last_os_error();
+                match error.raw_os_error() {
+                    Some(libc::EINTR) => {}
+                    Some(libc::ECHILD) => break,
+                    _ => return Err(error),
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = active;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -298,9 +339,9 @@ fn wait_unix(
                 true
             }
         };
-        if observed {
-            group.kill();
-        }
+        // The leader is a zombie now. This stops what it left behind, also
+        // what it started while a timeout stopped its tree.
+        group.kill();
         let status = child.wait()?;
         group.reaped();
         if observed {

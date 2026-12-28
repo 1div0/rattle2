@@ -199,7 +199,7 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
 fn inherited_group_timeout_kills_the_child() -> Result<()> {
     const OWNER: &str = "SNEK_TEST_INHERITED_TIMEOUT";
     if std::env::var_os(OWNER).is_some() {
-        process::inherit_process_group();
+        process::inherit_process_group()?;
         let root = tempfile::tempdir()?;
         let sealed = Sealed {
             stdlib: root.path().join("stdlib"),
@@ -221,6 +221,12 @@ fn inherited_group_timeout_kills_the_child() -> Result<()> {
         let result =
             process::test_output_with_limit(&mut cmd, std::time::Duration::from_millis(100))?;
         assert_eq!(result.status.code(), Some(124));
+        // This one outlives its parent and holds the pipes. Without a limit, only its end lets the step finish.
+        let mut cmd = work.command("/bin/sh");
+        cmd.args(["-c", "/bin/sh -c 'read line < tmp/hold' & echo left"]);
+        let result = process::output(&mut cmd)?;
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"left\n");
         return Ok(());
     }
     let mut child = Command::new(std::env::current_exe()?)

@@ -845,7 +845,7 @@ impl Runner<'_> {
                 .file(*it)
                 .with_context(|| format!("can't provide {it} to {}", step.name()))?;
         }
-        let kept = drive::trial_cache(step, toolchain.digest(step), self.crates.repo, self.folders);
+        let kept = drive::trial_cache(step, toolchain.trials(), self.crates.repo, self.folders);
         match kept {
             Some(path) => drive::unpacked(&path, self.store),
             None => Ok(None),
@@ -869,8 +869,7 @@ impl Runner<'_> {
             digests.push(digest);
         }
         if !kept.is_empty() {
-            let to =
-                drive::trial_cache(step, toolchain.digest(step), self.crates.repo, self.folders);
+            let to = drive::trial_cache(step, toolchain.trials(), self.crates.repo, self.folders);
             if let Some(to) = to {
                 drive::pack(&to, &mut File::open(kept)?)?;
             }

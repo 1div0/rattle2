@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
@@ -22,6 +23,16 @@
 
 // Where the Rust interpreter worker finds the pipe of the cores.
 #define CORES 5
+
+// The environment of a direct proof command. The allocator's settings are those of `Work::command` in snek/src/sandbox.rs, so
+// that the compiler runs the same under either runner.
+static char *const CLEAN[] = {
+	"PATH=/usr/bin:/bin", "HOME=home", "TMPDIR=tmp", "LANG=C.UTF-8", "TERM=dumb",
+#ifdef __linux__
+	"GLIBC_TUNABLES=glibc.malloc.top_pad=67108864:glibc.malloc.hugetlb=1:glibc.malloc.tcache_count=1000",
+#endif
+	NULL,
+};
 
 // Says that a standard stream of the child is this descriptor, or /dev/null if that is below 0.
 static int stream(posix_spawn_file_actions_t *files, int32_t from, int to) {
@@ -133,8 +144,7 @@ static int start(char **words, posix_spawn_file_actions_t *files, posix_spawnatt
 	if (error == 0) error = stream(files, errors, 2);
 	if (error == 0 && cores >= 0) error = posix_spawn_file_actions_adddup2(files, cores, CORES);
 	if (error == 0 && cwd != NULL) error = posix_spawn_file_actions_addchdir_np(files, cwd);
-	char *clean[] = {"PATH=/usr/bin:/bin", "HOME=home", "TMPDIR=tmp", "LANG=C.UTF-8", "TERM=dumb", NULL};
-	return error == 0 ? posix_spawnp(child, words[0], files, how, words, cwd == NULL ? environ : clean) : error;
+	return error == 0 ? posix_spawnp(child, words[0], files, how, words, cwd == NULL ? environ : CLEAN) : error;
 }
 
 // Direct proof commands need a parent-death signal. posix_spawn has no portable
@@ -149,6 +159,9 @@ static int32_t start_at_direct(char **words, int32_t out, int32_t errors, const 
 		if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(127);
 #endif
 		if (setpgid(0, 0) != 0) _exit(127);
+		// A compiler that traps leaves no core file.
+		struct rlimit cores = {0, 0};
+		if (setrlimit(RLIMIT_CORE, &cores) != 0) _exit(127);
 		if (chdir(cwd) != 0) _exit(127);
 		if (dup2(open("/dev/null", O_RDONLY), STDIN_FILENO) < 0) _exit(127);
 		if (out < 0) {
@@ -159,8 +172,7 @@ static int32_t start_at_direct(char **words, int32_t out, int32_t errors, const 
 			int fd = open("/dev/null", O_WRONLY);
 			if (fd < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(127);
 		} else if (dup2(errors, STDERR_FILENO) < 0) _exit(127);
-		char *clean[] = {"PATH=/usr/bin:/bin", "HOME=home", "TMPDIR=tmp", "LANG=C.UTF-8", "TERM=dumb", NULL};
-		execvpe(words[0], words, clean);
+		execvpe(words[0], words, CLEAN);
 		_exit(127);
 	}
 	return child;

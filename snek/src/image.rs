@@ -43,15 +43,9 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
         // collector could still write there while we remove the directory.
         cmd.env("PATH", without_mbx(&path)?);
     }
-    // `Work::command` clears the environment and the staged image scripts
-    // replace HOME with their private directory before invoking Cargo. Pass
-    // Cargo's host cache explicitly so offline vendoring can resolve the
-    // declared lockfile without giving the script the host HOME.
-    let cargo_home = std::env::var_os("CARGO_HOME")
-        .or_else(|| std::env::home_dir().map(|home| home.join(".cargo").into_os_string()));
-    if let Some(value) = cargo_home {
-        cmd.env("CARGO_HOME", value);
-    }
+    // The fetch below fills a private Cargo home from the lockfile, so no
+    // image step reads or writes the host's.
+    cmd.env("CARGO_HOME", work.path("tmp/cargo"));
     if let Some(value) = std::env::var_os("RUSTUP_HOME")
         .or_else(|| std::env::home_dir().map(|home| home.join(".rustup").into_os_string()))
     {
@@ -60,8 +54,6 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     // The sandbox starts with a cleared environment. Pass only values needed
     // by the generic image toolchain, including proxy and TLS configuration.
     for name in [
-        "CARGO_HOME",
-        "RUSTUP_HOME",
         "LIBURING_INCLUDE",
         "LIBURING_LIB",
         "HTTP_PROXY",
@@ -76,9 +68,9 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
             cmd.env(name, value);
         }
     }
-    // Resolve any Cargo workspace before the script switches to its private
-    // vendored configuration. This keeps the image scripts offline while
-    // letting a cold host registry fetch the locked sources once.
+    // Fetch what the script's Cargo workspace has locked before it runs. This
+    // is the only phase allowed network, and the script stays offline. One
+    // that names no manifest uses no Cargo.
     if let Some(manifest) = find_manifest(&work.path("tests/image"), &work.path(script))? {
         let manifest = manifest.to_string_lossy().into_owned();
         let mut fetch = work.command("cargo");
@@ -153,7 +145,7 @@ fn find_manifest(root: &Path, script: &Path) -> Result<Option<PathBuf>> {
     // Image scripts may contain several Cargo workspaces. Prefer the manifest
     // that the script actually names, such as native/image rather than the
     // deeper native/bench/image workspace staged beside it.
-    if let Some(manifest) = manifests.iter().find(|path| {
+    Ok(manifests.into_iter().find(|path| {
         let Ok(relative) = path.strip_prefix(root) else {
             return false;
         };
@@ -164,10 +156,5 @@ fn find_manifest(root: &Path, script: &Path) -> Result<Option<PathBuf>> {
             word == relative.as_str()
                 || (relative.contains('/') && word.ends_with(&format!("/{relative}")))
         })
-    }) {
-        return Ok(Some(manifest.clone()));
-    }
-    Ok(manifests
-        .into_iter()
-        .max_by_key(|path| path.components().count()))
+    }))
 }

@@ -193,6 +193,8 @@ fn time(work: &Work<'_>, program: usize, entry: usize, passes: u64) -> Result<(u
             return Err(error.into());
         }
     }
+    // wait4 reaped it, so its PID may already be another process.
+    group.reaped();
     let elapsed = start.elapsed().as_nanos();
     ensure!(
         status == 0,
@@ -200,7 +202,6 @@ fn time(work: &Work<'_>, program: usize, entry: usize, passes: u64) -> Result<(u
     );
     // SAFETY: wait4 returned the requested PID and filled the usage record.
     let used = unsafe { used.assume_init() };
-    group.reaped();
     let ns = |t: libc::timeval| {
         (t.tv_sec as u128)
             .saturating_mul(1_000_000_000)

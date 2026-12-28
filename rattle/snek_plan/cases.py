@@ -123,8 +123,9 @@ class Plan:
         for about, command, inputs, outputs, has_checkout in self.steps:
             read = b"".join(text(path) + it for path, it in sorted(inputs.items()))
             each += number(about) + texts(command) + number(len(inputs)) + read + texts(outputs) + bytes([has_checkout, 0, 0])
-        digests = random.randbytes(32), random.randbytes(32)
-        return digests[0] + text("sha256-") + text("commit") + digests[1] + number(len(self.steps)) + each
+        # The compiler, and then the worker, the image tools and the sandbox.
+        compiler, others = random.randbytes(32), random.randbytes(3 * 32)
+        return compiler + text("sha256-") + text("commit") + others + number(len(self.steps)) + each
 
 
 def spoil(plan, chain, needs):

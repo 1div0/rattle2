@@ -34,6 +34,9 @@ fn manifest_selection_follows_the_image_script() {
     )
     .unwrap();
     assert_eq!(find_manifest(&root, &script).unwrap(), Some(selected));
+    // A vendored workspace that the script doesn't build is no reason to run Cargo.
+    std::fs::write(&script, "exec cc -o \"$1\" tests/image/a.c\n").unwrap();
+    assert_eq!(find_manifest(&root, &script).unwrap(), None);
 }
 #[test]
 fn only_the_mbx_shim_leaves_the_path() -> Result<()> {
@@ -86,7 +89,10 @@ fn link_skips_the_mbx_shim_and_leaves_no_work_directory() -> Result<()> {
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))?;
     }
     let script = root.join("image.sh");
-    fs::write(&script, "set -eu\ncargo build\necho image >\"$1\"\n")?;
+    fs::write(
+        &script,
+        "set -eu\ncargo build --manifest-path tests/image/native/image/Cargo.toml\n[ \"$CARGO_HOME\" = \"$PWD/tmp/cargo\" ]\necho image >\"$1\"\n",
+    )?;
     let manifest = root.join("Cargo.toml");
     fs::write(
         &manifest,

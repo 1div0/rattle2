@@ -70,6 +70,37 @@ pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
     }
 }
 
+/// The children of a process, or none if it is gone.
+#[cfg(target_os = "linux")]
+pub fn children(pid: i32) -> io::Result<Vec<i32>> {
+    let is_gone = |error: &io::Error| {
+        error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+    };
+    let mut found = Vec::new();
+    let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
+        Ok(tasks) => tasks,
+        Err(error) if is_gone(&error) => return Ok(found),
+        Err(error) => return Err(error),
+    };
+    for task in tasks {
+        let children = task.and_then(|it| fs::read_to_string(it.path().join("children")));
+        let children = match children {
+            Ok(children) => children,
+            Err(error) if is_gone(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        for child in children.split_ascii_whitespace() {
+            found.push(child.parse().map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid child pid: {error}"),
+                )
+            })?);
+        }
+    }
+    Ok(found)
+}
+
 /// Kill a process and the descendants visible in its Linux process tree.
 ///
 /// Native-runner workers share the runner's process group, so killing that
@@ -86,47 +117,7 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
             continue;
         }
         order.push(pid);
-        let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
-            Ok(tasks) => tasks,
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ESRCH) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        for task in tasks {
-            let task = match task {
-                Ok(task) => task,
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        || error.raw_os_error() == Some(libc::ESRCH) =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            let children = match fs::read_to_string(task.path().join("children")) {
-                Ok(children) => children,
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        || error.raw_os_error() == Some(libc::ESRCH) =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            for child in children.split_ascii_whitespace() {
-                let child = child.parse().map_err(|error| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("invalid child pid: {error}"),
-                    )
-                })?;
-                todo.push(child);
-            }
-        }
+        todo.extend(children(pid)?);
     }
 
     let mut first_error = None;

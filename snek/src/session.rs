@@ -32,6 +32,16 @@ pub struct Toolchain {
 }
 
 impl Toolchain {
+    /// What AnTT's cache for trials depends on. The worker only starts the compiler for one, so another build of `snek` keeps it.
+    pub fn trials(&self) -> Digest {
+        Digest::of_parts([
+            b"snek trial 1".as_slice(),
+            self.compiler.as_bytes(),
+            self.stdlib.as_bytes(),
+            self.sandbox.as_bytes(),
+        ])
+    }
+
     /// What it is for this step.
     pub fn digest(&self, step: &Step) -> Digest {
         let checkout = if step.has_checkout {
@@ -335,6 +345,11 @@ impl<'a> Session<'a> {
             State::Reused(outputs) | State::Passed(outputs) => Some(outputs),
             _ => None,
         }
+    }
+
+    /// What runs the steps.
+    pub fn toolchain(&self) -> &Toolchain {
+        &self.toolchain
     }
 
     /// Which steps may reuse what an earlier run made.
