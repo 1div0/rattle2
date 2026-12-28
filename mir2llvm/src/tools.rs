@@ -104,7 +104,14 @@ pub fn pipeline(level: u32, options: &Options) -> String {
     passes.join(",")
 }
 
-/// `llc`, which makes an object of a module for a library.
+/// What an object becomes a part of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Image {
+    Library,
+    Executable,
+}
+
+/// `llc`, which makes a position-independent object of a module: for a library, unless the module says that it is for an executable.
 pub fn llc(module: &Path, level: u32, object: &Path) -> Command {
     let mut llc = Command::new("llc");
     llc.arg(format!("-O{level}"));
@@ -127,6 +134,7 @@ pub(crate) fn compile_runtime(
     source: &Path,
     target: Target,
     is_sanitized: bool,
+    image: Image,
     opaque: &[&str],
     output: &Path,
 ) -> Command {
@@ -134,7 +142,12 @@ pub(crate) fn compile_runtime(
     // Nothing of this host's headers may be in it.
     clang.args(["-nostdlibinc", "-S", "-emit-llvm"]);
     clang.args(opaque.iter().map(|it| format!("-fno-builtin-{it}")));
-    with_flags(clang, source, target, is_sanitized, output)
+    let mut clang = with_flags(clang, source, target, is_sanitized, output);
+    if image == Image::Executable {
+        // The last of these counts.
+        clang.arg("-fPIE");
+    }
+    clang
 }
 
 fn with_flags(

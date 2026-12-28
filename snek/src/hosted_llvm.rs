@@ -366,7 +366,7 @@ impl Builder {
             let object = work.join(format!("{name}.o"));
             let mut clang = tools::clang(self.target);
             clang.args([
-                "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", "-fPIC", "-pthread",
+                "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", "-fPIE", "-pthread",
             ]);
             clang.arg(&source_path).arg("-o").arg(&object);
             tools::run_within(&mut clang, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
@@ -382,6 +382,10 @@ impl Builder {
             None
         };
         let mut link = tools::clang(self.target);
+        if !self.target.is_apple() {
+            // What the objects are for. On a Mac every executable is that.
+            link.arg("-pie");
+        }
         link.args(["-pthread", "-lm"]).args(&objects).arg(&hosted_o);
         if let Some(process_o) = &process_o {
             link.arg(process_o);

@@ -3,7 +3,7 @@
 use crate::body::Body;
 use crate::code::{POINTER, Scalar, U32, U64};
 use crate::emit::{self, Emitter};
-use crate::tools::{self, run_within, save};
+use crate::tools::{self, Image, run_within, save};
 use crate::{Module, Options, Request, Target, whole};
 use rattle_ir::syntax::{Int, Program};
 use rattle_ir::types::{Result, Type, Types};
@@ -51,7 +51,15 @@ pub fn translate_units(
     translate_units_with_request(program, main, options, count, &Request::default())
 }
 
-/// Makes the objects of a hosted program's units, all but that of [`RUNTIME`]. A single unit becomes one module with
+/// Says that a module is part of a position-independent executable, as `clang -fPIE` does. LLVM then reaches a thread's own data
+/// without a call or a load. Such a module can't be part of a library.
+pub(crate) const EXECUTABLE: &str = "\
+!llvm.module.flags = !{!2, !3}
+!2 = !{i32 8, !\"PIC Level\", i32 2}
+!3 = !{i32 7, !\"PIE Level\", i32 2}
+";
+
+/// Makes the objects of a hosted program's units, for a position-independent executable: all but that of [`RUNTIME`]. A single unit becomes one module with
 /// [`crate::RUNTIME`], which LLVM optimizes as a whole. Several, a sanitized one and one at level 0 keep that apart.
 pub fn objects(
     units: &[Module],
@@ -68,7 +76,10 @@ pub fn objects(
     }
     let source = folder.join("runtime.c");
     let runtime = folder.join("runtime.ll");
-    run_within(&mut whole::runtime(&source, options, &runtime)?, limit)?;
+    run_within(
+        &mut whole::runtime(&source, options, Image::Executable, &runtime)?,
+        limit,
+    )?;
     whole::settle(&runtime)?;
     if units.len() == 1 && level > 0 && !options.is_sanitized {
         let mut parts = Vec::new();
@@ -204,7 +215,7 @@ define void @mir2llvm_run(ptr %entry, ptr %argument) #0 {{
 pub(crate) fn declarations(text: &mut String) {
     text.push_str(
         "
-@mir2llvm_inputs = external global ptr
+@mir2llvm_inputs = external dso_local global ptr
 declare ptr @mir2llvm_map_pages(i64) nounwind
 declare void @mir2llvm_unmap_pages(ptr, i64) nounwind
 declare ptr @mir2llvm_remap_pages(ptr, i64, i64) nounwind

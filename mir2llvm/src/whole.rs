@@ -3,7 +3,7 @@
 //! Then it could also see that nothing needs a block of memory, and take the allocation as one that worked. `fallible_allocations` lets
 //! a program count on the error of a size that no system has, so LLVM may not know C's allocator as such: see [`OPAQUE`].
 
-use crate::tools::{self, run_within, save};
+use crate::tools::{self, Image, run_within, save};
 use crate::{Options, RUNTIME};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,13 +15,19 @@ use std::time::Duration;
 pub(crate) const OPAQUE: [&str; 4] = ["malloc", "calloc", "realloc", "free"];
 
 /// Writes the runtime here, and gives what compiles it to IR, as text for [`settle`].
-pub(crate) fn runtime(source: &Path, options: &Options, output: &Path) -> Result<Command, String> {
+pub(crate) fn runtime(
+    source: &Path,
+    options: &Options,
+    image: Image,
+    output: &Path,
+) -> Result<Command, String> {
     save(source.to_path_buf(), RUNTIME)?;
     let (target, is_sanitized) = (options.target, options.is_sanitized);
     Ok(tools::compile_runtime(
         source,
         target,
         is_sanitized,
+        image,
         &OPAQUE,
         output,
     ))

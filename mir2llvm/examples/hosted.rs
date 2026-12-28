@@ -97,9 +97,9 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     let mut link = tools::clang(options.target);
-    link.args(["-std=c23", "-O2", "-pthread"]);
+    link.args(["-std=c23", "-O2", "-fPIE", "-pthread"]);
     if !options.target.is_apple() {
-        link.args(["-fuse-ld=lld", "-Wl,--build-id=sha1", "-ldl"]);
+        link.args(["-pie", "-fuse-ld=lld", "-Wl,--build-id=sha1", "-ldl"]);
     }
     if sanitized {
         link.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);

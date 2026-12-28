@@ -325,6 +325,9 @@ impl<'t> Emitter<'t> {
             text += self.options.target.traceable();
         }
         text += " }\n!0 = !{}\n!1 = !{i8 0, i8 2}\n";
+        if self.is_hosted {
+            text += crate::hosted::EXECUTABLE;
+        }
         text.extend(self.debug.iter().map(Debug::text));
         text
     }

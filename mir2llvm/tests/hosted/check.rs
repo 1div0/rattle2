@@ -74,7 +74,9 @@ fn stops::main() -> u8 {
         let runtime = tools::save(work.join("hosted.c"), hosted::RUNTIME)?;
         let program = work.join("stops");
         let mut clang = tools::clang(options.target);
-        clang.args(["-std=c23", "-O2", "-pthread"]).arg(runtime);
+        clang
+            .args(["-std=c23", "-O2", "-fPIE", "-pthread"])
+            .arg(runtime);
         clang.args(objects).args(["-lm", "-o"]).arg(&program);
         tools::run(&mut clang)?;
         tools::run(&mut Command::new(&program)).map_err(|it| format!("{count} units: {it}"))?;

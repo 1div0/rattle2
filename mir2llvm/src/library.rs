@@ -6,7 +6,7 @@
 use crate::libcall::{self, Reach};
 use crate::python::Entry;
 use crate::system::{Part, import_library, linker, stand_ins};
-use crate::tools::{self, run_within, save};
+use crate::tools::{self, Image, run_within, save};
 use crate::{Binding, Module, Options, Request, Target, WINDOWS, translate, whole};
 use rattle_ir::proof;
 use rattle_lower::lines::{LINES, Lines};
@@ -141,7 +141,7 @@ impl Library<'_> {
             let is_runtime = index == 0;
             let (output, mut clang) = if is_runtime {
                 let output = work.join("runtime.ll");
-                let clang = whole::runtime(source, options, &output)?;
+                let clang = whole::runtime(source, options, Image::Library, &output)?;
                 (output, clang)
             } else {
                 let output = work.join(format!("source{index}.bc"));
