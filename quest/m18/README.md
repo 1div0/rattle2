@@ -18,4 +18,4 @@ Extend `snek ffi` beyond sync pure-Rattle libraries so `moq-dev/moq`'s `rs/moq-f
 
 ## Related
 
-- [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - ships multi-arch `snek` before `m18` expansion
+- [snek-v0.2.0 release](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0) - shipped multi-arch `snek` before `m18` expansion

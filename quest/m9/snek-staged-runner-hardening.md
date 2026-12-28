@@ -2,7 +2,7 @@
 
 ## Goal
 
-Fix the P0/P1 regressions introduced in [`#525`](https://github.com/kixel-ai/rattle2/pull/525), [`#470`](https://github.com/kixel-ai/rattle2/pull/470), [`#504`](https://github.com/kixel-ai/rattle2/pull/504), and [`#332`](https://github.com/kixel-ai/rattle2/pull/332) before cutting `snek-v0.2.0` (fixing regressions shipped in [`snek-v0.1.1`](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.1.1)): restore `snek_runner`'s Rattle-vs-Rust proof trust boundary and `--untracked` incremental caching, replace the racy/broken `sandbox/process.rs` teardown across Linux/macOS/Windows, close the `sweep_stale` race and `checked/` prune-invalidation hole, remove hardcoded `native_ffi` and release-binary `__scale`, fix `#525`'s Windows regressions and bit-rotted `snek_builds/src/{programs,runs}.rt`, restore `#472`'s `interpret` tests, and stop `.github/workflows/release.yml` from accidentally proving from scratch on 16 GB `ubuntu-24.04` runners.
+Fix the P0/P1 regressions introduced in [`#525`](https://github.com/kixel-ai/rattle2/pull/525), [`#470`](https://github.com/kixel-ai/rattle2/pull/470), [`#504`](https://github.com/kixel-ai/rattle2/pull/504), and [`#332`](https://github.com/kixel-ai/rattle2/pull/332) before cutting the next `snek` release, `snek-v0.2.1` (fixing regressions shipped in [`snek-v0.1.1`](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.1.1) and [`snek-v0.2.0`](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0)): restore `snek_runner`'s Rattle-vs-Rust proof trust boundary and `--untracked` incremental caching, replace the racy/broken `sandbox/process.rs` teardown across Linux/macOS/Windows, close the `sweep_stale` race and `checked/` prune-invalidation hole, remove hardcoded `native_ffi` and release-binary `__scale`, fix `#525`'s Windows regressions and bit-rotted `snek_builds/src/{programs,runs}.rt`, and restore `#472`'s `interpret` tests.
 
 Non-goals: re-introducing `bwrap` or Nix `rattle-root` for trusted proof steps, changing `snek/src/store.rs` lease locking (owned by quest #560 / #524), or adding native macOS/Windows Rattle proving.
 
@@ -54,4 +54,4 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 
 - Quest #560 / #524 covers snek Windows cache lease locking, drop order, and store tests - owns `snek/src/store.rs` Windows locking and Unix test gating (`#524`)
 - [snek-v0.1.1 release](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.1.1) - shipped `#525`'s bwrap-free staged runner before these hardening fixes
-- [Release snek-v0.2.0 with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md) - gated on this quest
+- [snek-v0.2.0 release](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0) - shipped ahead of these fixes, as the maintainer decided in [#561](https://github.com/kixel-ai/rattle2/pull/561), so they target `snek-v0.2.1`
