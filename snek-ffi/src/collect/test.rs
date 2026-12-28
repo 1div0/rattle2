@@ -3,39 +3,64 @@
 use super::*;
 use std::rc::Rc;
 
-/// A type that hides its fields, with these marks.
-fn opaque(name: &str, marks: &str) -> Named {
-    let has = |mark: &str| marks.split(' ').any(|it| it == mark);
-    let is_borrowing = has("borrows");
-    Named {
-        path: format!("c::{name}"),
-        module: None,
-        name: name.into(),
-        docs: Vec::new(),
-        variant_docs: Vec::new(),
-        lifetimes: is_borrowing.then(|| "'a".to_string()).into_iter().collect(),
-        kind: Rc::new(Kind::Opaque(None)),
-        is_enum: false,
-        numbers: Vec::new(),
-        is_copy: has("copy"),
-        is_send: !has("unsent"),
-        is_sync: !has("unsent") && !has("unsync"),
-        is_eq: has("eq"),
-        is_hash: has("eq") && !has("unhashed"),
-        room: has("copy").then_some((8, 4)),
+use rattle_ir::{interface::Interface, syntax::Program, types::Types};
+use rattle_lower::export::{Crossing, ExportedValue};
+use rattle_lower::safe::{Traits as ValueTraits, Value};
+
+const TYPES: &[(&str, &str)] = &[
+    ("Page", ""),
+    ("Cell", "unsync"),
+    ("Tail", "borrows"),
+    ("Word", "borrows copy"),
+    ("Mark", "copy"),
+    ("Id", "copy eq"),
+    ("Own", "copy eq unhashed"),
+];
+
+fn interface(types: &[(&str, &str)]) -> Interface {
+    let mut text = String::from("public_fn c::f {\ntotal\n}\n");
+    for (name, marks) in types {
+        text += &format!("public_type c::{name} {{\n");
+        if !marks.contains("unsent") {
+            text += "send\n";
+            if !marks.contains("unsync") {
+                text += "sync\n";
+            }
+        }
+        if marks.contains("borrows") {
+            text += "lifetime \"'a\"\n";
+        }
+        text += "}\n";
     }
+    rattle_fixtures::interface("c", &text).unwrap()
 }
 
-fn types() -> Vec<Named> {
-    vec![
-        opaque("Page", ""),
-        opaque("Cell", "unsync"),
-        opaque("Tail", "borrows"),
-        opaque("Word", "borrows copy"),
-        opaque("Mark", "copy"),
-        opaque("Id", "copy eq"),
-        opaque("Own", "copy eq unhashed"),
-    ]
+/// The collection tests supply the facts that the lowerer would have found.
+/// A single integer gives each opaque value room in all three layouts.
+fn fixture<'a>(
+    program: &'a Program,
+    interface: &'a Interface,
+    types: &[(&str, &str)],
+) -> LoweredUnit<'a> {
+    let mut unit =
+        rattle_lower::mono::lower(Types::new(program), Default::default(), &Default::default());
+    for &(name, marks) in types {
+        let path = format!("c::{name}");
+        unit.exports.named.push(Named {
+            ty: unit.program.types.known.u64,
+            shape: &interface.types[&path],
+            path,
+            module: None,
+            name: name.into(),
+            kind: Rc::new(Kind::Opaque(None)),
+            numbers: &[],
+            is_copy: marks.contains("copy"),
+            is_eq: marks.contains("eq"),
+            is_hash: marks.contains("eq") && !marks.contains("unhashed"),
+            compared: Vec::new(),
+        });
+    }
+    unit
 }
 
 #[test]
@@ -92,24 +117,16 @@ fn opaque_copy_alignment_in_javascript() {
 
 #[test]
 fn a_struct_without_fields() {
-    let mut empty = opaque("Empty", "copy");
-    empty.kind = Rc::new(Kind::Value(api::Value {
+    let types = [("Empty", "copy")];
+    let program = Program::default();
+    let interface = interface(&types);
+    let mut unit = fixture(&program, &interface, &types);
+    unit.exports.named[0].kind = Rc::new(Kind::Value(Value {
         variants: vec![(String::new(), Shape::Unit, Vec::new())],
         order: None,
-        traits: api::Traits {
-            clone: true,
-            debug: true,
-            partial_eq: true,
-            eq: true,
-            hash: true,
-        },
+        traits: ValueTraits::ALL,
     }));
-    let made = api::Api {
-        functions: Vec::new(),
-        types: vec![empty],
-        conversions: Vec::new(),
-    };
-    let refused = convert("c", &made, &HashMap::new()).err();
+    let refused = convert("c", &unit, crate::Caller::C, std::iter::empty()).err();
     assert!(
         refused.is_some_and(|it| it.contains("`Empty` has no fields")),
         "C has no such struct"
@@ -119,8 +136,11 @@ fn a_struct_without_fields() {
 /// A type as a signature has it.
 fn parsed(text: &str) -> Result<Surface> {
     let mut paths = rattle_fixtures::Paths::default();
-    for it in types() {
-        paths.add(&it.path, it.lifetimes.len());
+    for &(name, marks) in TYPES {
+        paths.add(
+            &format!("c::{name}"),
+            usize::from(marks.contains("borrows")),
+        );
     }
     Surface::read(&paths.read(text, &[])?, None)
 }
@@ -141,24 +161,46 @@ fn api_with(receiver: &str, params: &[&str], result: &str, effects: EffectFlags)
         Surface::Reference { target, .. } => (**target).clone(),
         it => it.clone(),
     });
-    let made = api::Api {
-        functions: vec![api::Function {
-            path: "c::f".into(),
-            module: None,
-            name: "f".into(),
-            docs: Vec::new(),
-            owner,
-            receiver,
-            parameters: (params.iter().enumerate())
-                .map(|(n, it)| (format!("p{n}"), read(it)))
-                .collect(),
-            result: read(result),
-            is_total: true,
-        }],
-        types: types(),
-        conversions: Vec::new(),
+    let program = Program::default();
+    let interface = interface(TYPES);
+    let unit = fixture(&program, &interface, TYPES);
+    let mut signature = interface.functions["c::f"].clone();
+    signature.receiver = receiver.as_ref().map(|_| rattle_ir::interface::Type::Unit);
+    let value = |name, written| ExportedValue {
+        name,
+        written: Ok(written),
+        ty: unit.program.types.known.u64,
+        crossing: Crossing::Plain,
+        described: Err("no MIR".into()),
     };
-    convert("c", &made, &HashMap::from([("c::f", effects)]))
+    let names: Vec<_> = (0..params.len()).map(|n| format!("p{n}")).collect();
+    let parameters = receiver
+        .into_iter()
+        .map(|ty| value("self", ty))
+        .chain(
+            names
+                .iter()
+                .zip(params)
+                .map(|(name, ty)| value(name, read(ty))),
+        )
+        .collect();
+    let function = ExportedFunction {
+        path: "c::f".into(),
+        module: None,
+        owner,
+        arguments: Vec::new(),
+        function: None,
+        symbol: None,
+        signature: Some(&signature),
+        parameters,
+        result: value("_", read(result)),
+    };
+    convert(
+        "c",
+        &unit,
+        crate::Caller::C,
+        std::iter::once((&function, Some(effects))),
+    )
 }
 
 fn collected(receiver: &str, params: &[&str], result: &str) -> Result<Function> {
@@ -253,14 +295,13 @@ fn a_borrow_of_what_owns_items() {
 /// What borrows with a field keeps what lent it, so there has to be a borrow in it.
 #[test]
 fn a_field_that_may_borrow() {
-    let made = api::Api {
-        functions: Vec::new(),
-        types: Vec::new(),
-        conversions: Vec::new(),
-    };
+    let program = Program::default();
+    let interface = interface(&[]);
+    let unit = fixture(&program, &interface, &[]);
     let mut collector = Collector {
         name: "c",
-        made: &made,
+        unit: &unit,
+        caller: crate::Caller::C,
         types: HashMap::new(),
         api: Api::default(),
     };
@@ -528,12 +569,11 @@ fn a_type_that_lends_a_part() {
 
 #[test]
 fn a_value_that_stays_on_one_thread() {
-    let made = api::Api {
-        functions: Vec::new(),
-        types: vec![opaque("Local", "unsent")],
-        conversions: Vec::new(),
-    };
-    let refused = convert("c", &made, &HashMap::new()).err();
+    let types = [("Local", "unsent")];
+    let program = Program::default();
+    let interface = interface(&types);
+    let unit = fixture(&program, &interface, &types);
+    let refused = convert("c", &unit, crate::Caller::C, std::iter::empty()).err();
     assert!(
         refused.is_some_and(|it| it.contains("the type Local: it isn't `Send`")),
         "no thread of its own"

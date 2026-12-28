@@ -47,6 +47,8 @@ struct Glue<'a> {
     drops: String,
     frees: String,
     types: String,
+    direct_lists: BTreeMap<String, String>,
+    staged: BTreeSet<String>,
     /// What an external has of each value that borrows, beside its items: the types, and their names.
     rests: String,
     rest_names: Vec<String>,
@@ -72,6 +74,8 @@ pub fn files(
         drops: String::new(),
         frees: String::new(),
         types: String::new(),
+        direct_lists: BTreeMap::new(),
+        staged: BTreeSet::new(),
         rests: String::new(),
         rest_names: Vec::new(),
         functions: BTreeMap::new(),
@@ -144,6 +148,18 @@ fn of_fields(all: &[Field]) -> Vec<Part> {
     all.iter().map(one).collect()
 }
 
+fn tuple_parts(all: &[Type]) -> (String, Vec<Part>) {
+    let parts = all
+        .iter()
+        .map(|it| Part {
+            field: String::new(),
+            of: it.clone(),
+        })
+        .collect();
+    let names: String = (0..all.len()).map(|n| format!("f{n}, ")).collect();
+    (format!("({})", names.trim_end()), parts)
+}
+
 impl Glue<'_> {
     /// The name of a type's functions.
     fn key(&self, ty: &Type) -> Result<&str> {
@@ -166,18 +182,251 @@ impl Glue<'_> {
         self.add("values", &ours(own), own, text)
     }
 
-    /// The lines that take each part of an array, from this place on.
-    fn takes(&self, parts: &[Part], first: usize, indent: &str) -> Result<String> {
-        let mut out = String::new();
-        for (n, it) in parts.iter().enumerate() {
-            let _ = writeln!(
-                out,
-                "{indent}let it = raw::item(env, js, {})?;\n{indent}let f{n} = take_{}(env, it, at)?;",
-                n + first,
-                self.key(&it.of)?
+    /// A tuple may own handles but is itself an array in JavaScript. A named struct
+    /// or enum with owning fields is an object, opened by its own constructor.
+    fn stages(&self, ty: &Type) -> bool {
+        match self.native.plainly(ty) {
+            Type::Option(it) => self.stages(&it),
+            Type::Result(ok, err) => self.stages(&ok) || self.stages(&err),
+            Type::Tuple(all) => all.iter().any(|it| self.stages(it)),
+            Type::Record(i) => self.native.api.records[i]
+                .fields
+                .iter()
+                .any(|it| self.stages(&it.ty)),
+            Type::Enum(i) => self.native.api.enums[i]
+                .variants
+                .iter()
+                .flat_map(|it| &it.fields)
+                .any(|it| self.stages(&it.ty)),
+            Type::Object(_) => true,
+            _ => false,
+        }
+    }
+
+    fn staged_type(&self, ty: &Type) -> Result<String> {
+        match self.native.plainly(ty) {
+            Type::Object(i) => Ok(format!("Taken<'s, {}>", self.writer.held(i)?)),
+            ty if self.stages(&ty) => Ok(format!("Taken_{}<'s>", self.key(&ty)?)),
+            ty => self.writer.own(&ty),
+        }
+    }
+
+    fn finish_staged(&self, ty: &Type) -> &'static str {
+        match self.native.plainly(ty) {
+            Type::Object(i) if !self.native.api.objects[i].sync => ".into_value().into_inner()",
+            _ => ".into_value()",
+        }
+    }
+
+    /// Generate only the reservations used as inputs. Each case holds the
+    /// checked plain fields and all the still-reversible reservations inside it.
+    fn parser(&mut self, ty: &Type) -> Result<String> {
+        let ty = self.native.plainly(ty);
+        let key = self.key(&ty)?.to_string();
+        if !self.stages(&ty) {
+            return Ok(format!("take_{key}"));
+        }
+        if self.native.keeps(&ty) {
+            return Err("a kept value cannot be nested in a destructively taken value".into());
+        }
+        let parser = format!("taken_{key}");
+        if matches!(ty, Type::Object(_)) || !self.staged.insert(key.clone()) {
+            return Ok(parser);
+        }
+
+        let own = self.writer.own(&ty)?;
+        let one = |word: &str, it: &Type| {
+            (
+                format!("{word}(f0)"),
+                vec![Part {
+                    field: String::new(),
+                    of: it.clone(),
+                }],
+            )
+        };
+        let cases = match &ty {
+            Type::Option(it) => vec![("None".into(), vec![]), one("Some", it)],
+            Type::Result(ok, err) => vec![one("Ok", ok), one("Err", err)],
+            Type::Tuple(all) => vec![tuple_parts(all)],
+            Type::Record(i) => {
+                let parts = of_fields(&self.native.api.records[*i].fields);
+                vec![(whole(&own, &parts), parts)]
+            }
+            Type::Enum(i) => self.variants(&own, &self.native.api.enums[*i].variants),
+            _ => return Err(format!("cannot reserve a {key}")),
+        };
+        let tagged = matches!(ty, Type::Result(..) | Type::Enum(_));
+        let mut variants = String::new();
+        let mut undo = String::new();
+        let mut finish = String::new();
+        let mut parse = String::new();
+        for (tag, (pattern, parts)) in cases.iter().enumerate() {
+            let mut fields = Vec::new();
+            let mut names = Vec::new();
+            let mut moves = String::new();
+            let mut rollback = Vec::new();
+            for (n, part) in parts.iter().enumerate() {
+                fields.push(self.staged_type(&part.of)?);
+                names.push(format!("f{n}"));
+                if self.stages(&part.of) {
+                    rollback.push(format!("f{n}.undo(); "));
+                    let _ = write!(moves, "let f{n} = f{n}{}; ", self.finish_staged(&part.of));
+                }
+            }
+            let case = |args: Vec<String>| match args.is_empty() {
+                true => format!("V{tag}"),
+                false => format!("V{tag}({})", args.join(", ")),
+            };
+            let _ = writeln!(variants, "    {},", case(fields));
+            let value = format!("Taken_{key}::{}", case(names));
+            let rollback: String = rollback.into_iter().rev().collect();
+            let _ = writeln!(undo, "            {value} => {{ {rollback}}}");
+            let _ = writeln!(finish, "            {value} => {{ {moves}{pattern} }}");
+            if let Type::Option(inner) = &ty {
+                if tag == 0 {
+                    let _ = writeln!(parse, "    if is_null(env, js) {{ return Ok({value}); }}");
+                    continue;
+                }
+                if is_boxed(&self.native.plainly(inner)) {
+                    parse += "    check(env, js, 1, at)?;\n    let js = raw::item(env, js, 0)?;\n";
+                }
+                let _ = writeln!(
+                    parse,
+                    "    let f0 = {}(env, js, at)?;\n    Ok({value})",
+                    self.parser(inner)?
+                );
+            } else {
+                let indent = if tagged { "            " } else { "    " };
+                if tagged {
+                    let _ = writeln!(parse, "        {tag} => {{");
+                }
+                if !tagged || !parts.is_empty() {
+                    let first = usize::from(tagged);
+                    let _ = writeln!(
+                        parse,
+                        "{indent}check(env, js, {}, at)?;",
+                        parts.len() + first
+                    );
+                    parse += &self.takes(parts, first, indent, false)?;
+                }
+                let _ = writeln!(parse, "{indent}Ok({value})");
+                if tagged {
+                    parse += "        }\n";
+                }
+            }
+        }
+        if tagged {
+            parse = format!(
+                "    match tag(env, js, at)? {{\n{parse}        _ => Err(unfit(env, at, {key:?})),\n    }}\n"
             );
         }
-        Ok(out)
+        let _ = write!(
+            self.types,
+            "pub enum Taken_{key}<'s> {{\n{variants}}}\n\n\
+             impl<'s> Taken_{key}<'s> {{\n    pub fn undo(self) {{\n        match self {{\n{undo}        }}\n    }}\n\n    pub fn into_value(self) -> {own} {{\n        match self {{\n{finish}        }}\n    }}\n}}\n\n\
+             pub fn {parser}<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<Taken_{key}<'s>, Raised> {{\n{parse}}}\n\n"
+        );
+        Ok(parser)
+    }
+
+    /// A linear staging buffer for a list whose items may be composite values.
+    fn direct_list(&mut self, ty: &Type) -> Result<String> {
+        let key = self.key(ty)?;
+        let name = format!("TakenList_{key}");
+        if self.direct_lists.contains_key(&name) {
+            return Ok(name);
+        }
+        let staged = self.staged_type(ty)?;
+        let own = self.writer.own(ty)?;
+        let finish = self.finish_staged(ty);
+        let text = format!(
+            "struct {name}<'s> {{\n    slots: std::slot::Slots<{staged}>,\n    len: usize,\n    capacity: usize,\n    ghost packed: {{ capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) }},\n    ghost narrow: {{ capacity < 2 ^ 32 }},\n}}\n\n\
+             impl<'s> {name}<'s> {{\n    fn new(capacity: usize) -> {name}<'s>\n        requires {{ capacity < 2 ^ 32 }}\n    {{\n        {name} {{ slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }}\n    }}\n\n    fn push(&mut self, value: {staged})\n        requires {{ self.old.len < self.old.capacity }}\n        ensures {{ self.new.len ≡ self.old.len + 1 }}\n    {{\n        self.slots.put(self.len, value);\n        self.len += 1;\n    }}\n\n    fn undo(self) {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            item.undo();\n        }}\n        items.destroy_empty();\n    }}\n\n    fn finish(self) -> Vec<{own}> {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut all = Vec::new();\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            all.push(item{finish});\n        }}\n        all.reverse();\n        items.destroy_empty();\n        all\n    }}\n}}\n\n"
+        );
+        self.direct_lists.insert(name.clone(), text);
+        Ok(name)
+    }
+
+    fn direct_proofs(&self, crate_name: &str) -> String {
+        let goals: String = self
+            .direct_lists
+            .keys()
+            .map(|key| {
+                format!(
+                    "from Rattle.{crate_name}.crate.needs use types-impl-{key}-s-push-invariant_of-self-goal\n"
+                )
+            })
+            .collect();
+        let mut out = format!(
+            "from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\
+             from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌\n\
+             from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_take\n\
+             from Rattle.core.specs.Unsafe.Slot use AreFull\n\
+             from native.List use get_elem?, length, length-take_of_le, lengths, set, take\n\
+             from std.List use List\n\
+             from std.Option use Option, none, some\n\
+             from std.Path use ◌∙◌, ◌≡◌, refl, subst, sym\n\
+             from std.Logic use inl, inr\n{goals}\
+             mod _ {{A : Type 0}} where\n  full_after_set : (slots : List (Option A)) (len : ℕ) (value : A)\n    → len < length slots\n    → AreFull (take len slots)\n    → AreFull (take (len + 1) (set slots len (some value)))\n  full_after_set slots len value below full i empty =\n    let size : length (take (len + 1) (set slots len (some value))) ≡ len + 1 =\n      length-take_of_le (len + 1) (set slots len (some value)) (grind lengths) in\n    let inside : i < len + 1 = omega (at_bound (take (len + 1) (set slots len (some value))) i empty, size) in\n    let at : get_elem? (take (len + 1) (set slots len (some value))) i ≡ get_elem? (set slots len (some value)) i =\n      at_take (set slots len (some value)) (len + 1) i inside in\n    elim (at_set slots len i (some value) (sym at ∙ empty)) [\n      | inl here ↦ absurd (grind only here)\n      | inr other ↦\n          let before : i < len = omega only (inside, other.0) in\n          let old : get_elem? (take len slots) i ≡ get_elem? slots i = at_take slots len i before in\n          full i (old ∙ other.1)\n    ]\n\n"
+        );
+        for key in self.direct_lists.keys() {
+            let _ = writeln!(
+                out,
+                "pub types-impl-{key}-s-push-invariant_of-self {{𝓁}} : types-impl-{key}-s-push-invariant_of-self-goal {{𝓁}}\n\
+types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.old in\n  let packed = known.ranges.self-invariant.packed in\n  let narrow = known.ranges.self-invariant.narrow in\n  let below : old.len < length old.slots = omega (known.requires, packed.0) in\n  let full = full_after_set old.slots old.len _ below packed.2 in\n  let full = subst (λ slots. AreFull (take (old.len + 1) slots)) (sym known.put.ensures.value) full in\n  record {{ packed = (grind (packed.0, known.put.ensures.value, lengths), omega, full); narrow = narrow }}\n"
+            );
+        }
+        out
+    }
+
+    /// Every fallible step after a reservation must first give back all earlier ones.
+    fn checked(name: &str, call: &str, undo: &[String], indent: &str) -> String {
+        if undo.is_empty() {
+            return format!("{indent}let {name} = {call}?;\n");
+        }
+        let rollback: String = undo
+            .iter()
+            .rev()
+            .map(|it| format!("{indent}        {it}\n"))
+            .collect();
+        format!(
+            "{indent}let {name} = match {call} {{\n{indent}    Ok(it) => it,\n{indent}    Err(raised) => {{\n{rollback}{indent}        return Err(raised);\n{indent}    }}\n{indent}}};\n"
+        )
+    }
+
+    /// A constructor commits its parts here. A nested parser hands them on to the caller.
+    fn takes(
+        &mut self,
+        parts: &[Part],
+        first: usize,
+        indent: &str,
+        commit: bool,
+    ) -> Result<String> {
+        let mut out = String::new();
+        for (n, _) in parts.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "{indent}let j{n} = raw::item(env, js, {})?;",
+                n + first
+            );
+        }
+        let mut undo = Vec::new();
+        let mut moves = String::new();
+        for (n, part) in parts.iter().enumerate() {
+            let call = format!("{}(env, j{n}, at)", self.parser(&part.of)?);
+            out += &Self::checked(&format!("f{n}"), &call, &undo, indent);
+            if self.stages(&part.of) {
+                undo.push(format!("f{n}.undo();"));
+                if commit {
+                    let _ = writeln!(
+                        moves,
+                        "{indent}let f{n} = f{n}{};",
+                        self.finish_staged(&part.of)
+                    );
+                }
+            }
+        }
+        Ok(out + &moves)
     }
 
     /// The lines that make an array of a number, if there is one, and of the parts.
@@ -216,12 +465,12 @@ impl Glue<'_> {
         );
     }
 
-    fn product(&self, pattern: &str, parts: &[Part]) -> Result<[String; 2]> {
+    fn product(&mut self, pattern: &str, parts: &[Part]) -> Result<[String; 2]> {
         Ok([
             format!(
                 "    check(env, js, {}, at)?;\n{}    Ok({pattern})\n",
                 parts.len(),
-                self.takes(parts, 0, "    ")?
+                self.takes(parts, 0, "    ", true)?
             ),
             format!(
                 "    let {pattern} = value;\n{}",
@@ -231,7 +480,7 @@ impl Glue<'_> {
     }
 
     /// The same for variants, each with the text of its pattern.
-    fn sum(&self, name: &str, variants: &[(String, Vec<Part>)]) -> Result<[String; 2]> {
+    fn sum(&mut self, name: &str, variants: &[(String, Vec<Part>)]) -> Result<[String; 2]> {
         let (mut take, mut give) = (String::new(), String::new());
         for (tag, (pattern, parts)) in variants.iter().enumerate() {
             if parts.is_empty() {
@@ -244,7 +493,7 @@ impl Glue<'_> {
                 take,
                 "        {tag} => {{\n{indent}check(env, js, {}, at)?;\n{}{indent}Ok({pattern})\n        }}",
                 parts.len() + 1,
-                self.takes(parts, 1, &indent)?
+                self.takes(parts, 1, &indent, true)?
             );
             let _ = writeln!(
                 give,
@@ -277,7 +526,13 @@ impl Glue<'_> {
         let ty = &entry.ty;
         if matches!(
             entry.is,
-            Is::Unit | Is::Boolean | Is::Single | Is::Double | Is::Integer(..)
+            Is::Unit
+                | Is::Boolean
+                | Is::Single
+                | Is::Double
+                | Is::MaybeSingle
+                | Is::MaybeDouble
+                | Is::Integer(..)
         ) {
             return Ok(());
         }
@@ -331,14 +586,8 @@ impl Glue<'_> {
                 self.structural(&key, &own, plain, bodies);
             }
             Type::Tuple(all) => {
-                let parts: Vec<Part> = (all.iter())
-                    .map(|it| Part {
-                        field: String::new(),
-                        of: it.clone(),
-                    })
-                    .collect();
-                let names: String = (0..all.len()).map(|n| format!("f{n}, ")).collect();
-                let bodies = self.product(&format!("({})", names.trim_end()), &parts)?;
+                let (pattern, parts) = tuple_parts(all);
+                let bodies = self.product(&pattern, &parts)?;
                 self.structural(&key, &own, plain, bodies);
             }
             Type::Record(i) => match &api.records[*i].opaque {
@@ -435,12 +684,21 @@ impl Glue<'_> {
                 "    give_bytes(env, value.as_slice())\n".into(),
             ],
             Form::List(it) => {
-                let item = self.key(it)?;
-                [
-                    format!(
-                        "    let count = count(env, js, at)?;\n    let mut all = Vec::new();\n    'items: for n in 0..count {{\n        \
-                         let it = raw::item(env, js, n)?;\n        all.push(take_{item}(env, it, at)?);\n    }}\n    Ok(all)\n"
+                let item = self.key(it)?.to_string();
+                let take = match self.stages(it) {
+                    false => format!(
+                        "    let count = count(env, js, at)?;\n    let mut all = Vec::new();\n    'items: for n in 0..count {{\n        let it = raw::item(env, js, n)?;\n        all.push(take_{item}(env, it, at)?);\n    }}\n    Ok(all)\n"
                     ),
+                    true => {
+                        let call = format!("{}(env, it, at)", self.parser(it)?);
+                        let staging = self.direct_list(it)?;
+                        format!(
+                            "    let count = count(env, js, at)?;\n    let mut taken = {staging}::new(count as usize);\n    'items: while taken.len < taken.capacity {{\n        let n = taken.len;\n        let it = match raw::item(env, js, n as u32) {{\n            Ok(it) => it,\n            Err(error) => {{\n                taken.undo();\n                return Err(error);\n            }}\n        }};\n        let item = match {call} {{\n            Ok(it) => it,\n            Err(error) => {{\n                taken.undo();\n                return Err(error);\n            }}\n        }};\n        taken.push(item);\n    }}\n    Ok(taken.finish())\n"
+                        )
+                    }
+                };
+                [
+                    take,
                     format!(
                         "    let count = room(env, value.len())?;\n    let array = raw::array(env, count)?;\n    let mut n = 0;\n    'items: for it in value {{\n        \
                          let it = give_{item}(env, it)?;\n        put(env, array, n, it)?;\n        n = n.saturating_add(1);\n    }}\n    Ok(array)\n"
@@ -754,14 +1012,9 @@ impl Glue<'_> {
                 _ => None,
             })
             .collect();
-        // What the next lines take for good is gone if a later argument is refused, so look at the text and the bytes before too.
-        let takes = |ty: &Type| !matches!(ty, Type::Ref(..) | Type::Object(_)) && !ty.is_plain();
-        if args.iter().any(|(_, ty)| takes(ty)) {
-            for (arg, how) in &slices {
-                let _ = writeln!(lines, "    {how}(env, {}, {})?;", place(*arg).1, at(*arg));
-            }
-        }
-        // What may run code of JavaScript's comes first, while nothing is in use and no bytes are borrowed.
+        // Read JavaScript arrays before borrowing bytes. Their getters may run
+        // JavaScript, including detaching an argument's backing buffer.
+        let mut begun = Vec::new();
         for (pass, (arg, ty)) in passes.iter_mut().zip(&args) {
             let (it, word) = match ty {
                 Type::Ref(_, it) if it.is_plain() => (&**it, "&"),
@@ -770,42 +1023,30 @@ impl Glue<'_> {
                 it => (it, ""),
             };
             let (name, o, _) = place(*arg);
-            let _ = writeln!(
-                lines,
-                "    let {name} = take_{}(env, {o}, {})?;",
-                self.key(it)?,
-                at(*arg)
-            );
-            *pass = Some(Pass::plain(format!("{word}{name}")));
+            let call = format!("{}(env, {o}, {})", self.parser(it)?, at(*arg));
+            lines += &Self::checked(&name, &call, &begun, "    ");
+            let mut own = Pass::plain(format!("{word}{name}"));
+            if self.stages(it) {
+                begun.push(format!("{name}.undo();"));
+                own.ready = Some(format!("let {name} = {name}{};", self.finish_staged(it)));
+            }
+            *pass = Some(own);
         }
         for (pass, (arg, _)) in passes.iter_mut().zip(&args) {
             if let Some((_, how)) = slices.iter().find(|it| it.0 == *arg) {
                 let (name, o, _) = place(*arg);
-                let _ = writeln!(lines, "    let {name} = {how}(env, {o}, {})?;", at(*arg));
+                let call = format!("{how}(env, {o}, {})", at(*arg));
+                lines += &Self::checked(&name, &call, &begun, "    ");
                 *pass = Some(Pass::plain(name));
             }
         }
-        let mut begun: Vec<String> = Vec::new();
         for (pass, (arg, ty)) in passes.iter_mut().zip(&args) {
             if pass.is_some() {
                 continue;
             }
             let (name, o, _) = place(*arg);
             let (begin, own) = self.begin(function, *arg, &name, ty, [&o, &at(*arg)])?;
-            let _ = match begun.is_empty() {
-                true => writeln!(lines, "    let {name} = {begin}?;"),
-                false => {
-                    let undo: String = begun
-                        .iter()
-                        .rev()
-                        .map(|it| format!("            {it}\n"))
-                        .collect();
-                    writeln!(
-                        lines,
-                        "    let {name} = match {begin} {{\n        Ok(it) => it,\n        Err(raised) => {{\n{undo}            return Err(raised);\n        }}\n    }};"
-                    )
-                }
-            };
+            lines += &Self::checked(&name, &begin, &begun, "    ");
             begun.extend(own.undo.clone());
             *pass = Some(own);
         }
@@ -907,6 +1148,8 @@ impl Glue<'_> {
                 format!("{{Value, {}}}", self.rest_names.join(", ")),
             ),
         };
+        let direct_lists: String = self.direct_lists.values().cloned().collect();
+        let all_types = format!("{direct_lists}{}", self.types);
         let raw_text = format!(
             "{HEAD}
 //! What an external of {library} has, and the two functions that reach it. `mir2llvm` writes them over Node-API.
@@ -941,6 +1184,8 @@ use napi_values::number::*;
 use napi_values::parts::{{check, count, put, room, tag}};
 use napi_values::raw::{{self, Env, Js, Raised}};
 use {raw}::{reach};
+ghost {{ from Rattle.core.specs.Unsafe.Slot use AreFull }};
+ghost {{ from native.List use take }};
 
 {}
 /// Node-API calls it once JavaScript has lost an external, or if there is none.
@@ -968,8 +1213,12 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
 {}",
             REACH.replace("RAW", &raw),
             self.drops,
-            self.types
+            all_types
         );
+        let addon_proofs = match self.direct_lists.is_empty() {
+            true => TACTIC.into(),
+            false => format!("{TACTIC}\n{}", self.direct_proofs(&name)),
+        };
         let named = self.writer.crates.borrow().clone();
         let mut deps: BTreeSet<&str> = named.iter().map(String::as_str).collect();
         deps.extend(["ffi_runtime", "history", "napi_raw", "napi_values"]);
@@ -1044,7 +1293,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
             (format!("{name}/snek.toml"), manifest),
             (format!("{name}/src/main.rt"), main),
             (format!("{name}/imports.axioms"), axioms(&raw)),
-            (format!("{name}/proofs/Lib.antt"), TACTIC.into()),
+            (format!("{name}/proofs/Lib.antt"), addon_proofs),
         ];
         // Rattle has no such goal of a type that no function uses, and refuses a file that names one.
         // Nor has it one of `Kept` where that is in no handle, as here.

@@ -18,8 +18,16 @@ export function check(t, value) {
 	switch (t) {
 		case "unit": if (value === null) return true; break;
 		case "boolean": if (typeof value === "boolean") return true; break;
-		case "single": if (typeof value === "number" && Math.fround(value) === value) return true; break;
+		case "single":
+			if (typeof value === "number" && !Number.isNaN(value) && Math.fround(value) === value) return true;
+			if (typeof value === "number" && !Number.isNaN(value)) throw new RangeError("f32 is not exact");
+			break;
+		case "maybe_single":
+			if (typeof value === "number" && (Number.isNaN(value) || Math.fround(value) === value)) return true;
+			if (typeof value === "number") throw new RangeError("f32 is not exact");
+			break;
 		case "double": if (typeof value === "number" && !Number.isNaN(value)) return true; break;
+		case "maybe_double": if (typeof value === "number") return true; break;
 		default: return false;
 	}
 	throw new TypeError("invalid scalar");

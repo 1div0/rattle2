@@ -310,11 +310,6 @@ export async function instantiate(wasm, json) {
 	/** The argument for a number, a `bool` or a unit, which has no argument. */
 	function plain(of, value) {
 		const t = types[of];
-		if (isFloat(t)) {
-			// Each may be a NaN here. A call rounds to an `f32`.
-			if (typeof value !== "number") throw new TypeError("invalid scalar");
-			return value;
-		}
 		check(t, value);
 		if (t === "boolean") return Number(value);
 		if (!layouts[of].word) return value;

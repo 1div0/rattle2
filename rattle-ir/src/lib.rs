@@ -12,7 +12,7 @@
 //! - [`surface`] says which types in a signature can cross to another language, and [`written`] finds the types that signatures name.
 //!
 //! `mir2rs` and every generated crate build this. `rattle-lower` gives other translators the whole program with nothing generic
-//! left. `mir2wasmgc` finds what its pointers lead to.
+//! left. `mir2llvm` lowers pointers without needing to infer what they lead to.
 
 #![cfg_attr(
     not(test),
