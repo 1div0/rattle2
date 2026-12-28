@@ -1,6 +1,7 @@
 //! Where the items of several crates go, and what of them is refused.
 
-use mir2rs::{Goal, Library};
+use mir2rs::Goal;
+use rattle_lower::library::Library;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
@@ -107,7 +108,7 @@ impl Repo {
 
     /// The safe functions of a library.
     fn api(&self, crates: &str) -> Result<String> {
-        let files = self.library(crates)?.files(Goal::Speed)?;
+        let files = mir2rs::files(&self.library(crates)?, Goal::Speed)?;
         let api = files.into_iter().find(|it| it.0 == "api.rs");
         Ok(api.expect("the safe functions").1)
     }
@@ -256,7 +257,7 @@ fn a_conversion_of_another_type_of_the_same_name() {
         assert_eq!(own.matches("impl From<u32> for Mark").count(), 1, "{api}");
     }
     let library = repo.library(BOTH).expect("a library");
-    let api = library.api().expect("its API");
+    let api = library.lower(&[]).expect("its API").exports;
     assert_eq!(api.conversions.len(), 2);
 }
 

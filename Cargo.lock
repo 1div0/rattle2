@@ -749,6 +749,7 @@ version = "0.0.0"
 dependencies = [
  "rattle-fixtures",
  "rattle-ir",
+ "rattle-lower",
  "serde",
  "tempfile",
  "toml",
@@ -1170,8 +1171,10 @@ version = "0.0.0"
 dependencies = [
  "rattle-fixtures",
  "rattle-ir",
+ "serde",
  "sha2",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -1625,7 +1628,6 @@ name = "snek-ffi"
 version = "0.0.0"
 dependencies = [
  "mir2llvm",
- "mir2rs",
  "rattle-fixtures",
  "rattle-ir",
  "rattle-lower",

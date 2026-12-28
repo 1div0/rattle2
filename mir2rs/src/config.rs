@@ -1,13 +1,12 @@
 //! Writes a whole crate's Rust from the `[rs]` of its `snek.toml`.
 
 use crate::emit::Goal;
-use crate::library::Library;
 use crate::modules::Module;
 use crate::{DOC_LINTS, LINTS, runtime};
 use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
+use rattle_lower::library::Library;
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -16,29 +15,7 @@ mod test;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// A crate's `snek.toml`. `snek` has the rest of it, and refuses a key that it doesn't know.
-#[derive(Debug, Deserialize)]
-struct Manifest {
-    rs: Option<Config>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub struct Config {
-    /// The name of its package, if that isn't its folder's.
-    package: Option<String>,
-    /// The functions that safe Rust can call. The first is of the crate itself, and the others may be of crates that it uses.
-    pub exports: Vec<String>,
-    /// Those that a file in `mir/` has the interpreter's answers of.
-    #[serde(default)]
-    pub interpreted: Vec<String>,
-    /// The Rust module that takes the place of a Rattle crate.
-    #[serde(default)]
-    pub stand_ins: BTreeMap<String, String>,
-    /// Whether each export that reaches a vector is compiled a second time for AVX2 and FMA, with all that it calls.
-    #[serde(default)]
-    pub avx2: bool,
-}
+use rattle_lower::library::config::{of, rattle, root};
 
 const CARGO: &str = "Cargo.toml";
 
@@ -110,58 +87,6 @@ pub fn build() -> ExitCode {
     }
 }
 
-/// The `snek.toml` at a repository's root, of which `snek` has the rest.
-#[derive(Debug, Deserialize)]
-struct Root {
-    crates_dir: Option<PathBuf>,
-}
-
-/// The root of the repository that has this folder, which isn't a proven crate's.
-fn root(here: &Path) -> Result<&Path> {
-    let root = here.ancestors().find(|it| it.join("snek.toml").exists());
-    Ok(root.ok_or("no folder above it has a snek.toml")?)
-}
-
-/// The folder of the proven crates in the repository that has this one.
-pub fn rattle(here: &Path) -> Result<PathBuf> {
-    let root = root(here)?;
-    let config = root.join("snek.toml");
-    let own: Root = toml::from_str(&read(&config)?)
-        .map_err(|error| format!("{}: {error}", config.display()))?;
-    Ok(root.join(own.crates_dir.unwrap_or_else(|| "rattle".into())))
-}
-
-/// The `[rs]` of the crate in this folder.
-pub fn of(folder: &Path) -> Result<Option<Config>> {
-    Ok(parse_config(&folder.join("snek.toml"))?.rs)
-}
-
-/// The folders of all crates that have a `snek.toml`.
-fn crates(rattle: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    // The deepest are in a folder of another crate.
-    let mut folders = subfolders(rattle)?;
-    while let Some(folder) = folders.pop() {
-        let config = folder.join("snek.toml");
-        if !config.exists() {
-            continue;
-        }
-        folders.extend(subfolders(&folder)?);
-        found.push(folder);
-    }
-    Ok(found)
-}
-
-/// The folder of the crate of this name, which has to be one of ours.
-pub fn named(rattle: &Path, name: &str) -> Result<PathBuf> {
-    let mut found = crates(rattle)?;
-    found.retain(|it| it.file_name().is_some_and(|it| it == name));
-    match <[PathBuf; 1]>::try_from(found) {
-        Ok([it]) => Ok(it),
-        Err(found) => Err(format!("{} crates are called `{name}`", found.len())),
-    }
-}
-
 /// The folder of the crate whose Rust is this package, which is in the folder `here`. It has the package's name, or the package
 /// says which it is. This reads no other crate: `snek` refuses two for one package.
 fn find(here: &Path, package: &str) -> Result<PathBuf> {
@@ -186,18 +111,6 @@ fn find(here: &Path, package: &str) -> Result<PathBuf> {
             folder.display()
         ))),
     }
-}
-
-fn subfolders(folder: &Path) -> Result<Vec<PathBuf>> {
-    let failed = |error| format!("can't read {}: {error}", folder.display());
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).map_err(failed)? {
-        let entry = entry.map_err(failed)?;
-        if entry.file_type().map_err(failed)?.is_dir() {
-            found.push(entry.path());
-        }
-    }
-    Ok(found)
 }
 
 /// Beside `mir.rs`, where each of its lines is from, as [`crate::Map`] reads it.
@@ -226,10 +139,6 @@ fn write_crate(
     Ok(names)
 }
 
-fn parse_config(config: &Path) -> Result<Manifest> {
-    toml::from_str(&read(config)?).map_err(|error| format!("{}: {error}", config.display()))
-}
-
 /// The names and the text of the files that the Rust of this folder's crate has, if this is its package. Safe Rust can call these
 /// exports, or those of its `snek.toml`.
 pub fn generate(
@@ -243,7 +152,18 @@ pub fn generate(
 
 /// The names and the text of the files of a library's Rust.
 pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
-    let output = own.emit(goal)?;
+    let unit = own.lower(&[rattle_lower::mono::RuntimeHook::HasKept])?;
+    let output = crate::emit::emit(
+        &unit,
+        &crate::emit::Request {
+            interface: &own.interface,
+            stand_ins: &own.stand_ins,
+            modules: &own.modules,
+            entries: &[],
+            goal,
+            avx2: own.avx2,
+        },
+    )?;
     let library = "// Written by mir2rs. Don't edit it.\n\
          // Rattle proved the MIR that this is made of, for a 64-bit `core` and `alloc`. mir2rs and rustc are only tested.\n\
          mod api;\nmod mir;\n\
