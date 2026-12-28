@@ -7,7 +7,10 @@
 //! A value of Rattle's is an external, with the address of a global of this library and that of its finalizer as its tag. So one of
 //! another library, or of another copy of this one, is refused. All targets have pointers of 64 bits.
 
-use crate::{Binding, Module};
+use crate::abi::{self, Value, Way};
+use crate::code::{Kind, POINTER, U64};
+use crate::crossing::result_text;
+use crate::{Binding, Module, Target};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -202,6 +205,7 @@ impl Addon {
     pub fn add(
         &self,
         module: &mut Module,
+        target: Target,
         binding: &Binding,
         interface: &Interface,
         host: Host,
@@ -270,17 +274,66 @@ impl Addon {
             let text = VALUES.replace("END", end);
             own.out += &text;
         }
-        for (name, text) in OWN {
+        for (name, _) in OWN {
             if own.imports(&format!("{PREFIX}{name}")) {
-                own.out += text;
+                own.out += &helper(name, target)?;
             }
         }
         let mut known = binding.imports.values();
         if let Some(it) = known.find(|it| !own.out.contains(&format!("@{it}("))) {
             return Err(format!("nothing is known as {it}"));
         }
-        Ok(join(&mut module.text, own.out, host))
+        Ok(join(&mut module.text, own.out, target, host))
     }
+}
+
+/// The Node-API helpers have C signatures, so their definitions must follow the same target ABI as the calls generated from MIR.
+fn helper(name: &str, target: Target) -> Result<String> {
+    let text = OWN
+        .iter()
+        .find(|(own, _)| *own == name)
+        .map(|(_, text)| *text)
+        .ok_or_else(|| format!("unknown Node-API helper {name}"))?;
+    let bool = abi::extension(target, Kind::Bool);
+    Ok(match name {
+        "boolean" | "get_boolean" | "bigint" => text.replace("BOOL", bool),
+        "get_bigint" => text.replace("sret([4 x i64]) align 8", "sret([32 x i8]) align 8"),
+        "bytes" => bytes(target)?,
+        _ => text.into(),
+    })
+}
+
+/// The bytes helper returns C's `{ ptr, i64 }`, whose ABI differs on ARM64 and Windows x64.
+fn bytes(target: Target) -> Result<String> {
+    let value = Value {
+        size: 16,
+        align: 8,
+        scalars: vec![(0, POINTER), (8, U64)],
+        is_aggregate: true,
+    };
+    let way = abi::convention(target, &[], Some(&value))?.result;
+    let result = result_text(&way);
+    let (signature, end, no) = match &way {
+        Way::Address(attributes) => (
+            format!("define void @mir2llvm_node_bytes(ptr {attributes} %out, ptr %env, ptr %js)"),
+            "  store ptr %place, ptr %out, align 8\n  %out.n = getelementptr i8, ptr %out, i64 8\n  store i64 %n, ptr %out.n, align 8\n  ret void\n",
+            "  store [16 x i8] zeroinitializer, ptr %out, align 8\n  ret void\n",
+        ),
+        Way::Parts(_) if result == "{ ptr, i64 }" => (
+            "define { ptr, i64 } @mir2llvm_node_bytes(ptr %env, ptr %js)".into(),
+            "  %a = insertvalue { ptr, i64 } undef, ptr %place, 0\n  %b = insertvalue { ptr, i64 } %a, i64 %n, 1\n  ret { ptr, i64 } %b\n",
+            "  ret { ptr, i64 } zeroinitializer\n",
+        ),
+        Way::Parts(_) if result == "[2 x i64]" => (
+            "define [2 x i64] @mir2llvm_node_bytes(ptr %env, ptr %js)".into(),
+            "  %address = ptrtoint ptr %place to i64\n  %a = insertvalue [2 x i64] undef, i64 %address, 0\n  %b = insertvalue [2 x i64] %a, i64 %n, 1\n  ret [2 x i64] %b\n",
+            "  ret [2 x i64] zeroinitializer\n",
+        ),
+        _ => return Err(format!("no Node-API bytes ABI on {}", target.name())),
+    };
+    Ok(format!(
+        "{signature} {{\n  %type = alloca i32, align 4\n  %len = alloca i64, align 8\n  %data = alloca ptr, align 8\n  %buffer = alloca ptr, align 8\n  %offset = alloca i64, align 8\n  %is = alloca i8, align 1\n  %detached = alloca i8, align 1\n  store i32 -1, ptr %type, align 4\n  store ptr null, ptr %data, align 8\n  store i8 0, ptr %is, align 1\n  %status = call i32 @napi_get_typedarray_info(ptr %env, ptr %js, ptr %type, ptr %len, ptr %data, ptr %buffer, ptr %offset)\n  %is_ok = icmp eq i32 %status, 0\n  %its = load i32, ptr %type, align 4\n  %is_u8 = icmp eq i32 %its, 1\n  %is_array = and i1 %is_ok, %is_u8\n  br i1 %is_array, label %array, label %no\narray:\n  %of = load ptr, ptr %buffer, align 8\n  %asked = call i32 @napi_is_arraybuffer(ptr %env, ptr %of, ptr %is)\n  %it = load i8, ptr %is, align 1\n  %is_own_buffer = icmp ne i8 %it, 0\n  store i8 0, ptr %detached, align 1\n  %detached_status = call i32 @napi_is_detached_arraybuffer(ptr %env, ptr %of, ptr %detached)\n  %detached_it = load i8, ptr %detached, align 1\n  %is_detached = icmp ne i8 %detached_it, 0\n  %is_attached = xor i1 %is_detached, true\n  %is_detached_ok = icmp eq i32 %detached_status, 0\n  %is_own_attached = and i1 %is_own_buffer, %is_attached\n  %is_own = and i1 %is_own_attached, %is_detached_ok\n  br i1 %is_own, label %own, label %no\nown:\n  %n = load i64, ptr %len, align 8\n  %at = load ptr, ptr %data, align 8\n  %is_empty = icmp eq i64 %n, 0\n  br i1 %is_empty, label %yes, label %some\nsome:\n  %is_none = icmp eq ptr %at, null\n  br i1 %is_none, label %no, label %yes\nyes:\n  %place = phi ptr [ inttoptr (i64 1 to ptr), %own ], [ %at, %some ]\n{end}no:\n{no}}}\n"
+    ))
 }
 
 /// Node-API fills in `undefined` for each argument that JavaScript didn't give. The environment has no scope of its own in the call.
@@ -459,9 +512,9 @@ no:
     (
         "boolean",
         "\
-define ptr @mir2llvm_node_boolean(ptr %env, i1 zeroext %value) {
+define ptr @mir2llvm_node_boolean(ptr %env, i1 BOOL %value) {
   %out = alloca ptr, align 8
-  %status = call i32 @napi_get_boolean(ptr %env, i1 zeroext %value, ptr %out)
+  %status = call i32 @napi_get_boolean(ptr %env, i1 BOOL %value, ptr %out)
   %is_ok = icmp eq i32 %status, 0
   br i1 %is_ok, label %yes, label %no
 yes:
@@ -476,7 +529,7 @@ no:
     (
         "get_boolean",
         "\
-define zeroext i1 @mir2llvm_node_get_boolean(ptr %env, ptr %js) {
+define BOOL i1 @mir2llvm_node_get_boolean(ptr %env, ptr %js) {
   %out = alloca i8, align 1
   store i8 0, ptr %out, align 1
   %status = call i32 @napi_get_value_bool(ptr %env, ptr %js, ptr %out)
@@ -530,7 +583,7 @@ define i64 @mir2llvm_node_get_integer(ptr %env, ptr %js) {
     (
         "bigint",
         "\
-define ptr @mir2llvm_node_bigint(ptr %env, i1 zeroext %is_negative, i64 %low, i64 %high) {
+define ptr @mir2llvm_node_bigint(ptr %env, i1 BOOL %is_negative, i64 %low, i64 %high) {
   %out = alloca ptr, align 8
   %words = alloca [2 x i64], align 8
   store i64 %low, ptr %words, align 8
@@ -787,6 +840,7 @@ const API: &[(&str, &str)] = &[
     ("napi_get_value_int64", "(ptr, ptr, ptr)"),
     ("napi_is_array", "(ptr, ptr, ptr)"),
     ("napi_is_arraybuffer", "(ptr, ptr, ptr)"),
+    ("napi_is_detached_arraybuffer", "(ptr, ptr, ptr)"),
     ("napi_is_exception_pending", "(ptr, ptr)"),
     ("napi_set_element", "(ptr, ptr, i32, ptr)"),
     ("napi_set_named_property", "(ptr, ptr, ptr, ptr)"),
@@ -797,7 +851,7 @@ const API: &[(&str, &str)] = &[
 ];
 
 /// Adds the text to the module, which declared what that defines.
-fn join(module: &mut String, mut own: String, host: Host) -> BTreeSet<String> {
+fn join(module: &mut String, mut own: String, target: Target, host: Host) -> BTreeSet<String> {
     let is_ours =
         |line: &&str| line.starts_with("declare ") && line.contains(&format!("@{PREFIX}"));
     let kept: Vec<&str> = module.lines().filter(|it| !is_ours(it)).collect();
@@ -812,6 +866,13 @@ fn join(module: &mut String, mut own: String, host: Host) -> BTreeSet<String> {
         let (from, to) = (format!("@{name}("), host.name(name));
         if own.contains(&from) {
             own = own.replace(&from, &format!("@{to}("));
+            let takes = match *name {
+                "napi_get_boolean" => takes.replace(
+                    "i1 zeroext",
+                    &format!("i1 {}", abi::extension(target, Kind::Bool)),
+                ),
+                _ => (*takes).into(),
+            };
             let _ = writeln!(all, "declare i32 @{to}{takes}");
             calls.insert(to);
         }

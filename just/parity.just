@@ -59,11 +59,11 @@ track-js count="20000":
 # not a Rattle proof, and includes the generated declaration and reserved-memory checks.
 [group('parity')]
 web-cores:
-    env -u MIR2WASMGC_FAST quest gate cargo test -p mir2wasmgc --test web
+    quest gate just llvm-web
     quest gate ffi/test.sh typescript
     quest gate just ffi-js
     quest gate just track-js 20000
-    quest gate just gc-bench
+    quest gate just web-bench
 
 # List where moq's Rust and TypeScript read an MSF catalog differently, on moq's fuzz seeds and this many random ones.
 [group('parity')]

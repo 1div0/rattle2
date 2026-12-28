@@ -50,19 +50,14 @@ fn the_digest_is_of_the_translator_alone() {
         fs::write(path, text).unwrap();
     };
     translator::digest(folder.path()).expect_err("there is no translator");
-    for name in ["mir2rs", "rattle-ir"] {
+    for name in ["mir2rs", "rattle-ir", "rattle-lower"] {
         write(&format!("{name}/Cargo.toml"), "");
         write(&format!("{name}/src/lib.rs"), "mod deep;");
         write(&format!("{name}/src/deep/mod.rs"), "");
     }
     let mut before = digest(folder.path());
     assert_eq!(before.len(), 64);
-    for path in [
-        "snek/src/main.rs",
-        "snek/Cargo.toml",
-        "mir2rs/tests/all.rs",
-        "rattle-lower/src/lib.rs",
-    ] {
+    for path in ["snek/src/main.rs", "snek/Cargo.toml", "mir2rs/tests/all.rs"] {
         write(path, "new");
         assert_eq!(digest(folder.path()), before, "{path}");
     }
@@ -72,6 +67,8 @@ fn the_digest_is_of_the_translator_alone() {
         "mir2rs/Cargo.toml",
         "mir2rs/src/new.rs",
         "rattle-ir/src/deep/mod.rs",
+        "rattle-lower/src/lib.rs",
+        "rattle-lower/Cargo.toml",
         "mir2rs-rt/src/lib.rs",
     ] {
         write(path, "newer");

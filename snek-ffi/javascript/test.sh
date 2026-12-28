@@ -151,7 +151,7 @@ for it in "${all[@]}"; do
 	mv "$out/package.json" "$out/react-native/node_modules/$it/package.json"
 done
 cp "$own"/{hermes,react-native,suite,misuse,kept,replay}.mjs "$out/react-native/"
-sed -i 's|"../../mir2wasmgc/|"'"$PWD"'/mir2wasmgc/|' "$out/react-native/replay.mjs"
+sed -i 's|"../../mir2llvm/|"'"$PWD"'/mir2llvm/|' "$out/react-native/replay.mjs"
 (cd "$out/react-native" && bun build hermes.mjs --target=browser --format=iife --outfile="$out/hermes.js") >"$out/log/bundle"
 
 # What Node and its own libraries leak is not at issue.

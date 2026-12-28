@@ -158,10 +158,16 @@ fn build(
             _ => None,
         };
         if let Some(host) = host {
+            if target.is_windows() {
+                bail!(
+                    "Node-API addons are unsupported on {} until Windows delay-load linking exists",
+                    target.name()
+                );
+            }
             let addon = c.node.as_ref();
             let addon = addon.with_context(|| format!("{program} has no [c.node]"))?;
             let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
-            let calls = addon.add(&mut module, &binding, &package.interface, host);
+            let calls = addon.add(&mut module, target, &binding, &package.interface, host);
             library
                 .may_take
                 .extend(calls.map_err(|it| anyhow!("{program}: {it}"))?);

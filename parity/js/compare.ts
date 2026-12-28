@@ -8,8 +8,8 @@ import { GrantSchema, LinkSchema, RefusalDetailSchema, RefusalSchema } from "../
 import { Prefix, Prefixes } from "../../.tmp/auth/moq/js/net/src/prefix.ts";
 import { Timestamp } from "../../.tmp/auth/moq/js/net/src/time.ts";
 import { decodeDataSegment } from "../../.tmp/auth/moq/js/hang/src/cmaf/decode.ts";
-import { bytesOf, hexOf } from "../../mir2wasmgc/tests/replay.mjs";
-import { Web } from "../../mir2wasmgc/tests/web.mjs";
+import { bytesOf, hexOf } from "../../mir2llvm/tests/replay.mjs";
+import { Web } from "../../mir2llvm/tests/shared.mjs";
 import { canonical, checksForWeb } from "./cores.ts";
 import { jsonCases } from "./json.ts";
 import { msfCases } from "./msf.ts";
@@ -375,9 +375,16 @@ export async function main([folder]: string[], host: Json) {
 		const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
 			it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
 		const track = api.duplicate(web.objects.get(String(it.args.track.on)));
-		const result = api.moq_mux_core.fragment_frames(api.copy(args.data), shown, track);
-		api.end();
-		return result;
+		try {
+			const result = api.moq_mux_core.fragment_frames(api.copy(args.data), shown, track);
+			result?.[Symbol.dispose]?.();
+			return null;
+		} finally {
+			api.end();
+			track?.[Symbol.dispose]?.();
+		}
 	}, ({ args }) => frames(args));
-	return { report: report.join("\n"), times: await timings() };
+	const times = await timings();
+	for (const handle of new Set(web.objects.values())) handle?.[Symbol.dispose]?.();
+	return { report: report.join("\n"), times };
 }
