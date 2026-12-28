@@ -38,7 +38,6 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
 ## Required
 
 - [Pack the bindings for every registry, reproducibly](/quest/m13/ffi-release.md) - produces the packed FFI artifacts and embedded source-commit/version/MIR metadata that `snek ffi publish` verifies and uploads
-- [Port lean rust2-release plan and bump core into snek](/quest/m20/snek-release-plan-and-bump.md) - adds the `[release]` table and policy schema to root `snek.toml`
 
 ## Related
 

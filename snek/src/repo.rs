@@ -146,16 +146,39 @@ impl Repo {
         Self::above(&start)
     }
 
-    /// The closest folder above whose `snek.toml` is a repository's, and not a crate's.
+    /// The closest folder above whose `snek.toml` is a repository's, and not a crate's. It names its `repository` or has a
+    /// `[release]`, which no crate below another root may have.
     fn above(start: &Path) -> Result<Self> {
+        let mut only_releases: Option<&Path> = None;
         for folder in start.ancestors() {
             let file = folder.join("snek.toml");
-            if file.is_file() && read_toml::<toml::Table>(&file)?.contains_key("repository") {
-                return Self::at(fs::canonicalize(folder)?);
+            if file.is_file() {
+                let table = read_toml::<toml::Table>(&file)?;
+                let is_named = table.contains_key("repository");
+                if is_named || table.contains_key("release") {
+                    if let Some(below) = only_releases {
+                        bail!(
+                            "{} has a [release], which only the repository's root {} may have",
+                            below.join("snek.toml").display(),
+                            file.display()
+                        );
+                    }
+                    if is_named {
+                        return Self::at(fs::canonicalize(folder)?);
+                    }
+                    only_releases = Some(folder);
+                }
+            }
+            // Another repository may hold this one, such as in its .worktrees/.
+            if only_releases.is_some() && folder.join(".git").exists() {
+                break;
             }
         }
+        if let Some(root) = only_releases {
+            return Self::at(fs::canonicalize(root)?);
+        }
         bail!(
-            "no folder above {} has a snek.toml that names its `repository`, as the root of one with crates of Rattle does",
+            "no folder above {} has a snek.toml that names its `repository` or has a `[release]`, as the root of a repository does",
             start.display()
         )
     }

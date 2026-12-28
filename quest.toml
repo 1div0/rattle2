@@ -57,6 +57,7 @@ inputs = [
   "record/marks/Cargo.toml",
   "rust-toolchain.toml",
   "snek-ffi/**",
+  "snek-release/**",
   "snek-ts/**",
   "snek/**",
   "snek-semver/**",
@@ -351,6 +352,7 @@ paths = [
   "rust-toolchain.toml",
   "snek-ffi/*/Cargo.toml",
   "snek-ts/**",
+  "snek-release/**",
   "snek.toml",
   "snek/**",
   "snek-semver/**",
@@ -385,7 +387,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-semver -p snek-ts'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-release -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
