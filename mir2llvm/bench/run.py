@@ -68,7 +68,7 @@ CASES = {
 }
 KINDS = {"llvm -Oz": ("llvm", "-Oz"), "llvm -O3": ("llvm", "-O3")}
 TIMED = list(KINDS)
-FEATURES = "reference-types bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
+FEATURES = "gc reference-types bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
 WIRE = "moq_wire::messages::"
 PACKAGES = {
     "moq_auth": ("moq_auth", []),
