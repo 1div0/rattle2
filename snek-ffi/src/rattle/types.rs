@@ -13,8 +13,8 @@ impl Writer<'_> {
             Type::U128 => "u128".into(),
             Type::I128 => "i128".into(),
             // C's may be NaN. A crate with one that never is has another type, which Rattle refuses then.
-            Type::F32 => "std::num::MaybeNan<f32>".into(),
-            Type::F64 => "std::num::MaybeNan<f64>".into(),
+            Type::F32 | Type::MaybeNanF32 => "std::num::MaybeNan<f32>".into(),
+            Type::F64 | Type::MaybeNanF64 => "std::num::MaybeNan<f64>".into(),
             Type::Array(n, it) => format!("[{}; {n}]", self.own(it)?),
             Type::Option(it) => format!("Option<{}>", self.own(it)?),
             Type::Result(ok, err) => format!("Result<{}, {}>", self.own(ok)?, self.own(err)?),
@@ -194,7 +194,15 @@ impl Writer<'_> {
 
     /// Whether C's type is Rattle's own.
     pub(super) fn is_same(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Bool | Type::Int(_) | Type::F32 | Type::F64) || self.opaque(ty).is_some()
+        matches!(
+            ty,
+            Type::Bool
+                | Type::Int(_)
+                | Type::F32
+                | Type::F64
+                | Type::MaybeNanF32
+                | Type::MaybeNanF64
+        ) || self.opaque(ty).is_some()
     }
 
     /// C's value of a Rattle one.
@@ -244,8 +252,8 @@ impl Writer<'_> {
         Some(match ty {
             Type::Bool => "false".into(),
             Type::Int(_) => "0".into(),
-            Type::F32 => "std::num::MaybeNan::<f32>::new(0.0)".into(),
-            Type::F64 => "std::num::MaybeNan::<f64>::new(0.0)".into(),
+            Type::F32 | Type::MaybeNanF32 => "std::num::MaybeNan::<f32>::new(0.0)".into(),
+            Type::F64 | Type::MaybeNanF64 => "std::num::MaybeNan::<f64>::new(0.0)".into(),
             Type::U128 | Type::I128 => "snek_u128 { lo: 0, hi: 0 }".into(),
             Type::Option(_) => format!("{}::None", self.key(ty)),
             Type::Result(_, err) => match &**err {
@@ -302,7 +310,7 @@ impl Writer<'_> {
                 "32" => 4,
                 _ => 8,
             },
-            Type::F32 => 4,
+            Type::F32 | Type::MaybeNanF32 => 4,
             Type::Array(_, it) | Type::Option(it) => self.align(it),
             Type::Result(ok, err) => self.align(ok).max(self.align(err)),
             Type::Tuple(all) => all.iter().map(|it| self.align(it)).max().unwrap_or(1),

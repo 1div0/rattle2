@@ -545,7 +545,14 @@ public struct {name}: ~Copyable, Sendable {{
             values.push(match c {
                 Ty::Handle { object, .. } if self.borrows(object) => {
                     let keeps = match (f.keeps(), &f.access) {
-                        (Some(arg), _) => owner_of(arg)?.0,
+                        (Some(arg), _) => {
+                            let (owner, borrows) = owner_of(arg)?;
+                            if borrows {
+                                format!("{owner}.keeps ?? {owner}")
+                            } else {
+                                owner
+                            }
+                        }
                         // A clone borrows the same.
                         (None, Access::Clone) => owner_of(Arg::Receiver)?.0 + ".keeps",
                         _ => "nil".into(),

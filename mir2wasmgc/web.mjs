@@ -153,11 +153,6 @@ export async function instantiate(wasm, json) {
 	}
 
 	function scalar(t, value) {
-		// All float tags permit NaN. Wasm rounds number arguments to f32 at the call.
-		if (isFloat(t)) {
-			if (typeof value !== "number") throw new TypeError("invalid scalar");
-			return [value];
-		}
 		if (!check(t, value)) return;
 		if (t === "unit") return [];
 		if (t === "boolean") return [Number(value)];
