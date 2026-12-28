@@ -139,7 +139,7 @@ def metadata(args: argparse.Namespace, facts: dict[str, object], hashes: dict[st
         "source_commit": args.commit,
         "mir": hashes,
         "rattle_commit": args.rattle_commit,
-        "proof": "Rattle proves the MIR. Translation, native code, packaging and consumers are tested.",
+        "proof": "Rattle proves the MIR. Translation, native code, packaging layouts and generated bindings are tested.",
     }
 
 
