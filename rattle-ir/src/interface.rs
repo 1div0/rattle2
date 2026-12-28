@@ -11,6 +11,10 @@ pub const VEC: &str = "alloc::vec::Vec";
 pub const STRING: &str = "std::string::String";
 pub const OPTION: &str = "core::option::Option";
 pub const RESULT: &str = "core::result::Result";
+/// An integer that isn't zero.
+pub const NON_ZERO: &str = "core::num::nonzero::NonZero";
+/// `start..end`.
+pub const RANGE: &str = "core::ops::range::Range";
 /// `&[T]`, `&mut [T]` and `&str`.
 pub const SLICE: &str = "core::slice::RefSlice";
 pub const MUT_SLICE: &str = "core::slice::MutSlice";
