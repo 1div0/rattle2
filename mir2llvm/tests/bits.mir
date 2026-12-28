@@ -53,3 +53,129 @@ fn right(_0: u32, _1: u32, _2: u8) -> u32 {
     _3 = intrinsic funnel_shr(_0, _1, _2)
     return _3
 }
+fn deposit_i8(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i8 let _4: i8
+    _3 = load *(_0: i8) _4 = load *(_1: i8)
+    _3 = bit_deposit i8 _3, _4
+    store *(_2: i8) = _3
+    return 0:unit
+}
+fn extract_bits_i8(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i8 let _4: i8
+    _3 = load *(_0: i8) _4 = load *(_1: i8)
+    _3 = bit_extract i8 _3, _4
+    store *(_2: i8) = _3
+    return 0:unit
+}
+fn product_i8(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i8 let _4: i8
+    _3 = load *(_0: i8) _4 = load *(_1: i8)
+    _3 = carryless_mul i8 _3, _4
+    store *(_2: i8) = _3
+    return 0:unit
+}
+fn deposit_i16(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i16 let _4: i16
+    _3 = load *(_0: i16) _4 = load *(_1: i16)
+    _3 = bit_deposit i16 _3, _4
+    store *(_2: i16) = _3
+    return 0:unit
+}
+fn extract_bits_i16(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i16 let _4: i16
+    _3 = load *(_0: i16) _4 = load *(_1: i16)
+    _3 = bit_extract i16 _3, _4
+    store *(_2: i16) = _3
+    return 0:unit
+}
+fn product_i16(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i16 let _4: i16
+    _3 = load *(_0: i16) _4 = load *(_1: i16)
+    _3 = carryless_mul i16 _3, _4
+    store *(_2: i16) = _3
+    return 0:unit
+}
+fn deposit_i32(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i32 let _4: i32
+    _3 = load *(_0: i32) _4 = load *(_1: i32)
+    _3 = bit_deposit i32 _3, _4
+    store *(_2: i32) = _3
+    return 0:unit
+}
+fn extract_bits_i32(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i32 let _4: i32
+    _3 = load *(_0: i32) _4 = load *(_1: i32)
+    _3 = bit_extract i32 _3, _4
+    store *(_2: i32) = _3
+    return 0:unit
+}
+fn product_i32(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i32 let _4: i32
+    _3 = load *(_0: i32) _4 = load *(_1: i32)
+    _3 = carryless_mul i32 _3, _4
+    store *(_2: i32) = _3
+    return 0:unit
+}
+fn deposit_i64(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i64 let _4: i64
+    _3 = load *(_0: i64) _4 = load *(_1: i64)
+    _3 = bit_deposit i64 _3, _4
+    store *(_2: i64) = _3
+    return 0:unit
+}
+fn extract_bits_i64(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i64 let _4: i64
+    _3 = load *(_0: i64) _4 = load *(_1: i64)
+    _3 = bit_extract i64 _3, _4
+    store *(_2: i64) = _3
+    return 0:unit
+}
+fn product_i64(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i64 let _4: i64
+    _3 = load *(_0: i64) _4 = load *(_1: i64)
+    _3 = carryless_mul i64 _3, _4
+    store *(_2: i64) = _3
+    return 0:unit
+}
+fn deposit_i128(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i128 let _4: i128
+    _3 = load *(_0: i128) _4 = load *(_1: i128)
+    _3 = bit_deposit i128 _3, _4
+    store *(_2: i128) = _3
+    return 0:unit
+}
+fn extract_bits_i128(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i128 let _4: i128
+    _3 = load *(_0: i128) _4 = load *(_1: i128)
+    _3 = bit_extract i128 _3, _4
+    store *(_2: i128) = _3
+    return 0:unit
+}
+fn product_i128(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: i128 let _4: i128
+    _3 = load *(_0: i128) _4 = load *(_1: i128)
+    _3 = carryless_mul i128 _3, _4
+    store *(_2: i128) = _3
+    return 0:unit
+}
+fn deposit_u128(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: u128 let _4: u128
+    _3 = load *(_0: u128) _4 = load *(_1: u128)
+    _3 = bit_deposit u128 _3, _4
+    store *(_2: u128) = _3
+    return 0:unit
+}
+fn extract_bits_u128(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: u128 let _4: u128
+    _3 = load *(_0: u128) _4 = load *(_1: u128)
+    _3 = bit_extract u128 _3, _4
+    store *(_2: u128) = _3
+    return 0:unit
+}
+fn product_u128(_0: raw_pointer, _1: raw_pointer, _2: raw_pointer) -> unit {
+    let _3: u128 let _4: u128
+    _3 = load *(_0: u128) _4 = load *(_1: u128)
+    _3 = carryless_mul u128 _3, _4
+    store *(_2: u128) = _3
+    return 0:unit
+}
