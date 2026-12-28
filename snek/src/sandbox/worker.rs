@@ -72,6 +72,7 @@ pub(crate) fn main() -> Result<u8> {
         // The parent supplied descriptor 5 for the worker protocol. Mark and
         // close that original descriptor after duplicating it so it cannot
         // leak into Rattle or an interpreted child.
+        // SAFETY: descriptor 5 is supplied by process.c for this worker.
         if unsafe { libc::fcntl(5, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
             return Err(io::Error::last_os_error().into());
         }

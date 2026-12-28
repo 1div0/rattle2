@@ -70,7 +70,7 @@ abbrev pub start : Text → Text → Draft
 start step output = write output (option AN_OUTPUT output (say step (say RATTLE nothing)))
 
 abbrev pub start_proof : Text → Text → Draft
-start_proof step output = option AN_THREADS THREADS (start step output)
+start_proof step output = say AN_UNTRACKED (option AN_THREADS THREADS (start step output))
 
 abbrev pub in_library : Text → Text → Text
 in_library name end = IN_LIBRARY ++ name ++ end ++ []
@@ -147,7 +147,7 @@ abbrev pub common : List Text → Logic → List Planned → Draft → Draft
 common below logics made it =
     let a = logic CRATES_LOGIC CRATES_HASHES logics.crates it in
     let b = sources below made a in
-    say AN_UNTRACKED (contracts_below below DOT_BELOW made b)
+    contracts_below below DOT_BELOW made b
 
 -- Reads this part of these files.
 abbrev pub see : Crate → Bool → Part → List types.crates-File → Draft → Draft

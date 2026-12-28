@@ -33,6 +33,15 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     if let Some(path) = std::env::var_os("PATH") {
         cmd.env("PATH", path);
     }
+    // `Work::command` clears the environment and the staged image scripts
+    // replace HOME with their private directory before invoking Cargo. Pass
+    // Cargo's host cache explicitly so offline vendoring can resolve the
+    // declared lockfile without giving the script the host HOME.
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .or_else(|| std::env::home_dir().map(|home| home.join(".cargo").into_os_string()));
+    if let Some(value) = cargo_home {
+        cmd.env("CARGO_HOME", value);
+    }
     // The sandbox starts with a cleared environment. Pass only values needed
     // by the generic image toolchain, including proxy and TLS configuration.
     for name in [

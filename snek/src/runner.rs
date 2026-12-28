@@ -338,10 +338,21 @@ impl Program {
             return Ok(None);
         };
         let mut host = Message::default();
-        let (executable, places) = sandbox.places().split_last().context("missing worker")?;
-        places
-            .iter()
-            .for_each(|it| host.text(it.as_encoded_bytes()));
+        let [
+            stdlib,
+            stdlib_hash,
+            checkout,
+            commit,
+            image_tools,
+            source,
+            executable,
+        ] = sandbox.places()
+        else {
+            bail!("sandbox has the wrong host fields");
+        };
+        for it in [stdlib, stdlib_hash, checkout, commit] {
+            host.text(it.as_encoded_bytes());
+        }
         if only_look {
             host.text(executable.as_encoded_bytes());
         } else {
@@ -352,6 +363,9 @@ impl Program {
             let executable = "/proc/self/exe";
             std::fs::copy(executable, &worker)?;
             host.path(&worker);
+        }
+        for it in [image_tools, source] {
+            host.text(it.as_encoded_bytes());
         }
         host.flag(only_look);
         host.number(hints.len() / 32);
@@ -827,7 +841,9 @@ impl Runner<'_> {
     ) -> Result<Option<NamedTempFile>> {
         ensure!(digests.len() == step.inputs.len(), "it reads other files");
         for it in digests {
-            self.store.file(*it)?;
+            self.store
+                .file(*it)
+                .with_context(|| format!("can't provide {it} to {}", step.name()))?;
         }
         let kept = drive::trial_cache(step, toolchain.digest(step), self.crates.repo, self.folders);
         match kept {

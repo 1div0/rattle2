@@ -60,6 +60,5 @@ pub fn using<T>(mut pipe: &File, run: impl FnOnce() -> Result<T>) -> Result<T> {
         }
     }
     let _return = Return(pipe);
-    let result = run();
-    result
+    run()
 }

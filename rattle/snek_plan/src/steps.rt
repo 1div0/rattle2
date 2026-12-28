@@ -134,6 +134,7 @@ pub fn start_proof(step: &[u8], output: &[u8]) -> Draft
 {
     let mut draft = start(step, output);
     option(&mut draft, &AN_THREADS, &THREADS);
+    draft.say(&AN_UNTRACKED);
     draft
 }
 
@@ -224,7 +225,6 @@ pub fn common(draft: &mut Draft, it: &Crate, logics: &Logic, made: &[Planned])
     logic(draft, &CRATES_LOGIC, &CRATES_HASHES, &logics.crates);
     sources(draft, it, made);
     contracts_below(draft, it, made, &DOT_BELOW);
-    draft.say(&AN_UNTRACKED);
 }
 
 /// Reads this part of a crate's files.
