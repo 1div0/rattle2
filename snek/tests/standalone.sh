@@ -67,6 +67,10 @@ if "$snek" drift >"$work/log" 2>&1; then fail "a repository without ports has a 
 says 'none of these ports any file'
 
 # `snek js` resolves a source named by an external commit and still reads the bundled `record` crate.
+js_other="$work/js-other"
+cp -a . "$js_other"
+(
+cd "$js_other"
 rev=$(git -C "$ours" rev-parse origin/main)
 rm -r rattle/slab_store
 cp rattle/slab/mir/sources.sha256 "$work/slab.sources.sha256"
@@ -93,6 +97,7 @@ PYTHON
 run js slab --out "$work/js"
 [ -s "$work/js/index.wasm" ] || fail "snek js wrote no external package"
 cp "$work/slab.sources.sha256" rattle/slab/mir/sources.sha256
+)
 
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.
