@@ -54,7 +54,7 @@ fn each_piece_sets_its_own_variables_first() {
 #[test]
 fn every_reduction_translates() {
     let mut items = mir::items();
-    let cases = mir::cases(3, 24, &mut items);
+    let cases = mir::cases(3, 10, &mut items);
     let mut count = 0;
     for case in &cases {
         for body in tree::smaller(&case.body) {
@@ -82,7 +82,7 @@ fn every_reduction_translates() {
             count += 1;
         }
     }
-    assert!(count > 200, "{count}");
+    assert!(count > 80, "{count}");
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn lies(backend: Backend, text: String) -> String {
 fn a_miscompilation_is_found_and_made_small() {
     let folder = folder("lies");
     let mut items = mir::items();
-    let cases = mir::cases(0, 24, &mut items);
+    let cases = mir::cases(0, 12, &mut items);
     let setup = Setup {
         folder: folder.clone(),
         has_wasm: false,

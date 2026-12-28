@@ -141,8 +141,7 @@ impl Setup {
                 folder: &folder.join(format!("{backend:?}")),
                 tamper: self.tamper,
             };
-            let r = job.run(backend);
-            r
+            job.run(backend)
         };
         let mut natives = vec![
             Backend::Checked,
