@@ -12,11 +12,12 @@ repository.workspace = true
 doctest = false
 
 [features]
-default = ["rs", "llvm", "ffi", "wasmgc"]
+default = ["rs", "llvm", "ffi", "wasmgc", "release"]
 rs = ["dep:mir2rs"]
 llvm = ["dep:mir2llvm"]
 ffi = ["dep:snek-ffi"]
 wasmgc = ["dep:mir2wasmgc"]
+release = ["dep:snek-release"]
 
 [dependencies]
 anyhow = "1"
@@ -39,6 +40,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Only for `snek ffi`.
 snek-ffi = { workspace = true, optional = true }
+# Only for `snek release`.
+snek-release = { workspace = true, optional = true }
 # Only for the names that Git gives the files of other repositories.
 sha1 = { workspace = true }
 sha2 = { workspace = true }

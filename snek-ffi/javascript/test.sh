@@ -2,7 +2,7 @@
 # test.sh [replay | misuse | kept | consumer]
 #
 # Has `snek ffi` write the packages of `slab`, `moq_wire` and `kept` for Node and React Native, and LLVM make their addons of the functions that
-# Rattle proved: those have to be in rattle/ as `snek ffi` writes them now, which a test in snek-ffi/tests/committed.rs compares. Then
+# Rattle proved: `--check` refuses MIR of others than `snek ffi` writes now. Then
 # Node, Bun, Deno, and Hermes with the module of JSI:
 # - make each call that Rattle's interpreter recorded, by the public API, and compare the answers (replay.mjs),
 # - use all that wrongly (misuse.mjs), also on other threads,
@@ -45,7 +45,7 @@ together() {
 }
 
 package() {
-	rattle/snek.sh ffi "$1" --lang node,react-native --out "$out/made/$1"
+	rattle/snek.sh ffi "$1" --lang node,react-native --check --out "$out/made/$1"
 	cp -r "$out/made/$1/node" "$out/node/node_modules/$1"
 	cp -r "$out/made/$1/node" "$out/asan/node_modules/$1"
 	# Older presets of React Native's make each private field a plain property (`loose`), with a name of its own in each package. `run_node`

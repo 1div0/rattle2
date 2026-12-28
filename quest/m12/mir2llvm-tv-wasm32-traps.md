@@ -16,6 +16,8 @@ Decided 2026-12-27 (maintainer, `/quest-plan` on [`#569`](https://github.com/kix
   - Waiting on unscheduled [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) (32-bit Rattle stdlib proofs) before adding `wasm32` validation (32-bit parameterization is required either way, and checked-overflow refinement validates what `mir2llvm` emits today).
   - Reusing `rattle-ir`'s `LayoutTable` inside `mir2llvm-tv` (breaks the independent two-readings invariant in [`mir2llvm-tv/tests/layouts.rs:1-3`](/mir2llvm-tv/tests/layouts.rs#L1-L3)).
 
+Addresses, layouts and `usize` of 32 bits are in, and [`tests/wasm32.rs`](/mir2llvm-tv/tests/wasm32.rs) checks them. What refuses by name now is where the steps below start: `proved` and `proved_not` in [`source.rs`](/mir2llvm-tv/src/source.rs), a call by a pointer in `calls` of [`lockstep.rs`](/mir2llvm-tv/src/lockstep.rs), a branch to `trap` in [`target.rs`](/mir2llvm-tv/src/target.rs), and `system` in [`lockstep.rs`](/mir2llvm-tv/src/lockstep.rs) for `report`, which `mir2llvm` leaves out on wasm32.
+
 Implementation steps:
 
 1. **32-bit MIR `.strict` checked-overflow semantics ([`mir2llvm-tv/src/source.rs`](/mir2llvm-tv/src/source.rs))**
@@ -44,13 +46,9 @@ Implementation steps:
 
 - https://github.com/kixel-ai/rattle2/issues/569
 
-## Required
-
-- [Parameterize mir2llvm-tv for 32-bit targets and wasm32 IR](/quest/m12/mir2llvm-tv-32bit-targets.md) - Needs 32-bit pointer/layout/IR parameterization first
-
 ## Related
 
-- [Spike mir2llvm to wasm32 to replace mir2wasmgc](/quest/m14/mir2llvm-wasm32-spike.md) - Non-blocking for `#568`; `wasm32` starts tested only per [`VISION.md`](/VISION.md)
+- [What the spike of mir2llvm to wasm32 found](/docs/mir2llvm.md#for-the-web) - Non-blocking for `#568`; `wasm32` starts tested only per [`VISION.md`](/VISION.md)
 - [`kixel-ai/rattle2#568`](https://github.com/kixel-ai/rattle2/issues/568) - `snek js` backend switch; not blocked by this quest
 - [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) - 32-bit Rattle stdlib proofs (would allow dropping checked-overflow traps later)
 

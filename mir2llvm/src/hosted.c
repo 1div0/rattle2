@@ -117,7 +117,8 @@ static int open_flags(unsigned flags) {
   return host;
 }
 
-long mir2llvm_sys_openat(unsigned dir, const char *path, unsigned flags, unsigned mode, size_t) {
+long mir2llvm_sys_openat(unsigned dir, const char *path, unsigned flags, unsigned mode, size_t path_size) {
+  (void)path_size;
   int host = open_flags(flags);
   if (host == -1) return -EINVAL;
   int fd = openat(directory(dir), path, host, mode);
@@ -127,7 +128,8 @@ long mir2llvm_sys_openat(unsigned dir, const char *path, unsigned flags, unsigne
   return fd;
 }
 
-long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_t) {
+long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_t path_size) {
+  (void)path_size;
   if (flags & ~0x200u) return -EINVAL;
   if (unlinkat(directory(dir), path, flags ? AT_REMOVEDIR : 0) == 0) return 0;
   int error = errno;
@@ -143,7 +145,8 @@ long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_
 }
 
 long mir2llvm_sys_renameat2(unsigned old_dir, const char *old_path, unsigned new_dir, const char *new_path,
-                           unsigned flags, size_t, size_t) {
+                           unsigned flags, size_t old_size, size_t new_size) {
+  (void)old_size, (void)new_size;
   int from = directory(old_dir), to = directory(new_dir);
   if (!flags) return result(renameat(from, old_path, to, new_path));
   if (flags != 1 && flags != 2) return -EINVAL;
@@ -254,7 +257,10 @@ long mir2llvm_sys_lseek(unsigned fd, size_t offset, unsigned origin) {
 long mir2llvm_sys_fdatasync(unsigned fd) { return result(fsync(fd)); }
 long mir2llvm_sys_fsync(unsigned fd) { return result(fsync(fd)); }
 long mir2llvm_sys_ftruncate(unsigned fd, size_t size) { return result(ftruncate(fd, size)); }
-long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t) { return result(mkdir(path, mode)); }
+long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t path_size) {
+  (void)path_size;
+  return result(mkdir(path, mode));
+}
 
 // Linux x86-64 MAX_RW_COUNT is INT_MAX rounded down to a 4 KiB page.
 // Darwin rejects a larger-than-INT_MAX request instead of making a short transfer.
@@ -376,13 +382,14 @@ struct linux_statx {
   uint32_t rdev_major, rdev_minor, dev_major, dev_minor;
   uint64_t reserved[14];
 };
-static_assert(sizeof(struct linux_statx) == 256);
+_Static_assert(sizeof(struct linux_statx) == 256, "");
 
 static struct statx_time timestamp(struct timespec t) {
   return (struct statx_time){t.tv_sec, (uint32_t)t.tv_nsec, 0};
 }
 
-long mir2llvm_sys_statx(unsigned dir, const char *path, unsigned flags, unsigned mask, void *out, size_t) {
+long mir2llvm_sys_statx(unsigned dir, const char *path, unsigned flags, unsigned mask, void *out, size_t path_size) {
+  (void)path_size;
   if (mask & 0x80000000u) return -EINVAL; // STATX__RESERVED
   struct stat s;
   if (status_at(dir, path, &s, flags) == -1) return result(-1);
@@ -421,7 +428,8 @@ long mir2llvm_sys_getdents64(unsigned fd, void *buffer, unsigned size) {
 long mir2llvm_sys_lseek(unsigned fd, size_t offset, unsigned origin) {
   return result(syscall(SYS_lseek, fd, offset, origin));
 }
-long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t) {
+long mir2llvm_sys_mkdir(const char *path, unsigned mode, size_t path_size) {
+  (void)path_size;
   return result(syscall(SYS_mkdirat, AT_FDCWD, path, mode));
 }
 long mir2llvm_sys_nanosleep(const void *time, void *left) {
@@ -447,7 +455,8 @@ long mir2llvm_sys_readv(unsigned fd, void *buffers, size_t count) {
   return result(syscall(SYS_readv, fd, buffers, count));
 }
 long mir2llvm_sys_renameat2(unsigned old_dir, const char *old_path, unsigned new_dir, const char *new_path,
-                          unsigned flags, size_t, size_t) {
+                          unsigned flags, size_t old_size, size_t new_size) {
+  (void)old_size, (void)new_size;
   return result(syscall(SYS_renameat2, old_dir, old_path, new_dir, new_path, flags));
 }
 long mir2llvm_sys_report(const void *message, size_t size) {
@@ -457,10 +466,12 @@ long mir2llvm_sys_sched_getaffinity(unsigned pid, unsigned size, void *mask) {
   return result(syscall(SYS_sched_getaffinity, pid, size, mask));
 }
 // statx has the same layout on both targets.
-long mir2llvm_sys_statx(unsigned dir, const char *path, unsigned flags, unsigned mask, void *out, size_t) {
+long mir2llvm_sys_statx(unsigned dir, const char *path, unsigned flags, unsigned mask, void *out, size_t path_size) {
+  (void)path_size;
   return result(syscall(SYS_statx, dir, path, flags, mask, out));
 }
-long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_t) {
+long mir2llvm_sys_unlinkat(unsigned dir, const char *path, unsigned flags, size_t path_size) {
+  (void)path_size;
   return result(syscall(SYS_unlinkat, dir, path, flags));
 }
 long mir2llvm_sys_write(unsigned fd, const void *buffer, size_t size) {
@@ -481,7 +492,8 @@ static unsigned open_flags(unsigned flags) {
   return host;
 }
 
-long mir2llvm_sys_openat(unsigned dir, const char *path, unsigned flags, unsigned mode, size_t) {
+long mir2llvm_sys_openat(unsigned dir, const char *path, unsigned flags, unsigned mode, size_t path_size) {
+  (void)path_size;
   return result(syscall(SYS_openat, dir, path, open_flags(flags), mode));
 }
 
@@ -500,7 +512,7 @@ struct x86_stat {
   int64_t atime, atime_nsec, mtime, mtime_nsec, ctime, ctime_nsec;
   int64_t reserved[3];
 };
-static_assert(sizeof(struct x86_stat) == 144);
+_Static_assert(sizeof(struct x86_stat) == 144, "");
 
 static long pack_stat(void *out, const struct stat *s) {
 #ifdef __APPLE__
@@ -524,11 +536,13 @@ long mir2llvm_sys_fstat(unsigned fd, void *out) {
   struct stat s;
   return fstat(fd, &s) == -1 ? result(-1) : pack_stat(out, &s);
 }
-long mir2llvm_sys_lstat(const char *path, void *out, size_t) {
+long mir2llvm_sys_lstat(const char *path, void *out, size_t path_size) {
+  (void)path_size;
   struct stat s;
   return lstat(path, &s) == -1 ? result(-1) : pack_stat(out, &s);
 }
-long mir2llvm_sys_newfstatat(unsigned dir, const char *path, void *out, unsigned flags, size_t) {
+long mir2llvm_sys_newfstatat(unsigned dir, const char *path, void *out, unsigned flags, size_t path_size) {
+  (void)path_size;
   struct stat s;
   return status_at(dir, path, &s, flags) == -1 ? result(-1) : pack_stat(out, &s);
 }
@@ -576,7 +590,8 @@ extern void mir2llvm_destroy_locals(void);
 
 static pthread_key_t exit_key;
 
-static void destroy(void *) {
+static void destroy(void *value) {
+  (void)value;
   // pthreads has already cleared the key. Rattle's joinable threads may have drained the list before notifying join.
   mir2llvm_destroy_locals();
 }

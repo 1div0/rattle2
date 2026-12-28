@@ -7,6 +7,7 @@ mod bits;
 
 use crate::debug::{Node, Scope};
 use crate::{Facts, Options};
+use rattle_ir::layout::Width;
 use rattle_ir::syntax::{Binary, Cast, Format, Int, Mode, Rounding, Unary};
 use rattle_ir::types::{Id, Result, Type};
 use rattle_lower::mono::TypeTable;
@@ -34,6 +35,14 @@ pub const U64: Scalar = Scalar::integer(64, false);
 pub const BOOL: Scalar = Scalar::one(Kind::Bool);
 pub const POINTER: Scalar = Scalar::one(Kind::Pointer);
 
+/// A `usize`.
+pub const fn word(width: Width) -> Scalar {
+    match width {
+        Width::Bits32 => U32,
+        Width::Bits64 => U64,
+    }
+}
+
 impl Scalar {
     pub const fn one(kind: Kind) -> Scalar {
         Scalar { kind, lanes: None }
@@ -43,18 +52,18 @@ impl Scalar {
         Scalar::one(Kind::Int { bits, is_signed })
     }
 
-    pub fn of(types: &TypeTable, id: Id) -> Option<Scalar> {
+    pub fn of(types: &TypeTable, id: Id, width: Width) -> Option<Scalar> {
         let int = |it: Int| Scalar::integer(it.bits(), it.is_signed());
         Some(match types.get(id) {
             Type::Bool => BOOL,
-            Type::Usize => U64,
-            Type::Isize => Scalar::integer(64, true),
+            Type::Usize => word(width),
+            Type::Isize => Scalar::integer(word(width).bits(), true),
             Type::Int(it) => int(*it),
             Type::Float(it) | Type::MaybeNan(it) => Scalar::one(Kind::Float(*it)),
             Type::RawPointer | Type::NonNull => POINTER,
             Type::Simd(lane, count) => Scalar {
                 lanes: Some(*count),
-                ..Scalar::of(types, *lane)?
+                ..Scalar::of(types, *lane, width)?
             },
             _ => return None,
         })
@@ -68,7 +77,7 @@ impl Scalar {
         Scalar::one(self.kind)
     }
 
-    /// The bits of one lane in memory.
+    /// The bits of one lane in memory, where a pointer has the most that any target's has.
     pub fn bits(self) -> u32 {
         match self.kind {
             Kind::Bool => 8,
@@ -78,8 +87,12 @@ impl Scalar {
         }
     }
 
-    pub fn bytes(self) -> u64 {
-        u64::from(self.bits() / 8) * self.lanes.unwrap_or(1)
+    pub fn bytes(self, width: Width) -> u64 {
+        let lane = match self.kind {
+            Kind::Pointer => width.bytes(),
+            _ => u64::from(self.bits() / 8),
+        };
+        lane * self.lanes.unwrap_or(1)
     }
 
     fn is_signed(self) -> bool {
@@ -185,7 +198,12 @@ pub struct Code<'o> {
     pub place: Option<Node>,
     /// Whether LLVM may call a function of the proven wide helper crate for an instruction.
     pub needs_wide: bool,
+    /// Whether a test leads to the block that traps.
+    has_trap: bool,
 }
+
+/// The one block of a function that traps. No other label is without a number but the entry's and the allocator's.
+const TRAP: &str = "trap";
 
 fn no_rule<T>(what: &str, op: impl std::fmt::Debug, scalar: Scalar) -> Result<T> {
     Err(format!(
@@ -206,14 +224,28 @@ impl<'o> Code<'o> {
             scope,
             place: scope.map(|it| it.nowhere),
             needs_wide: false,
+            has_trap: false,
         }
+    }
+
+    pub fn width(&self) -> Width {
+        self.options.target.width()
+    }
+
+    /// The type of a `usize`.
+    pub fn word(&self) -> Scalar {
+        word(self.width())
     }
 
     /// The function's whole definition, after its head and up to its last brace.
     pub fn body(&self) -> String {
         let debug = self.scope.map(|it| format!("!dbg !{} ", it.node));
+        let trap = match self.has_trap {
+            true => format!("{TRAP}:\n  call void @llvm.trap()\n  unreachable\n"),
+            false => String::new(),
+        };
         format!(
-            "{}{{\nentry:\n{}{}}}\n",
+            "{}{{\nentry:\n{}{}{trap}}}\n",
             debug.unwrap_or_default(),
             self.allocas,
             self.text
@@ -278,7 +310,7 @@ impl<'o> Code<'o> {
     }
 
     fn tests(&self, is_on: bool) -> bool {
-        is_on && self.options.is_checked
+        is_on && self.options.is_checked || self.options.is_guarded()
     }
 
     /// Stops the program if the condition doesn't hold in a lane.
@@ -289,6 +321,16 @@ impl<'o> Code<'o> {
                 "call i1 @llvm.vector.reduce.and.v{count}i1(<{count} x i1> {condition})"
             )),
         };
+        if self.options.is_guarded() {
+            // It goes on only if the condition holds, so what comes after it may count on that, unlike what comes after a call.
+            let holds = format!("holds{}", self.number());
+            self.has_trap = true;
+            self.line(format_args!(
+                "br i1 {condition}, label %{holds}, label %{TRAP}"
+            ));
+            self.starts(holds);
+            return;
+        }
         self.line(format_args!(
             "call void @mir2llvm_holds(i1 zeroext {condition})"
         ));
@@ -304,11 +346,12 @@ impl<'o> Code<'o> {
 
     /// Tells LLVM a condition of the kind that is on, or tests it. Without either, nothing is said.
     fn assume(&mut self, is_on: bool, scalar: Scalar, condition: Arguments) {
-        if !is_on {
+        let is_tested = self.tests(is_on);
+        if !is_on && !is_tested {
             return;
         }
         let condition = self.value(condition);
-        if self.options.is_checked {
+        if is_tested {
             self.test(&condition, scalar.lanes);
         } else if scalar.lanes.is_none() {
             self.line(format_args!("call void @llvm.assume(i1 {condition})"));
@@ -646,8 +689,13 @@ impl<'o> Code<'o> {
                     Rounding::TiesAway => "round",
                     Rounding::TiesEven => "roundeven",
                 };
-                // ARM64 has an instruction for each. For the others LLVM may call C, and not each system has a `roundeven`.
-                self.needs_wide |= way == Rounding::TiesEven && !self.options.target.is_arm();
+                // ARM64 has an instruction for each. For x86-64 LLVM may call C, and not each system has a `roundeven`. WebAssembly has
+                // one for each but `round`, and `Self::check_calls` refuses that.
+                self.check_calls(
+                    way == Rounding::TiesAway,
+                    "`round`, with ties away from zero",
+                )?;
+                self.needs_wide |= way == Rounding::TiesEven && self.options.target.is_x86();
                 self.intrinsic(name, scalar, &[a])
             }
             _ => return no_rule("the operator", op, scalar),
@@ -749,7 +797,7 @@ impl<'o> Code<'o> {
         });
         // `ucmp` takes no pointers.
         let own = match scalar.kind {
-            Kind::Pointer => scalar.with(U64.kind),
+            Kind::Pointer => scalar.with(self.word().kind),
             _ => scalar,
         };
         let [a, b] = [a, b].map(|it| match scalar.kind {
@@ -767,7 +815,18 @@ impl<'o> Code<'o> {
 
     /// A pointer's address, which doesn't expose it.
     pub fn address(&mut self, pointer: &str) -> String {
-        self.value(format_args!("ptrtoaddr ptr {pointer} to i64"))
+        let word = self.word().text();
+        self.value(format_args!("ptrtoaddr ptr {pointer} to {word}"))
+    }
+
+    /// Refuses what LLVM has only as a call of C's own library, which a module of WebAssembly doesn't have.
+    fn check_calls(&self, is_call: bool, what: &str) -> Result<()> {
+        match is_call && self.options.target.is_wasm() {
+            true => Err(format!(
+                "no translation for {what} on wasm32, which has no instruction for it"
+            )),
+            false => Ok(()),
+        }
     }
 
     fn integer_binary(&mut self, op: Binary, it: Scalar, a: &str, b: &str) -> Result<String> {
@@ -820,7 +879,10 @@ impl<'o> Code<'o> {
             Binary::Sub(mode) if has_rule(mode) => self.value(format_args!("fsub {ty} {a}, {b}")),
             Binary::Mul(mode) if has_rule(mode) => self.value(format_args!("fmul {ty} {a}, {b}")),
             Binary::Div(mode) if has_rule(mode) => self.value(format_args!("fdiv {ty} {a}, {b}")),
-            Binary::Rem(mode) if has_rule(mode) => self.value(format_args!("frem {ty} {a}, {b}")),
+            Binary::Rem(mode) if has_rule(mode) => {
+                self.check_calls(true, "the remainder of floats")?;
+                self.value(format_args!("frem {ty} {a}, {b}"))
+            }
             // A tie gives the first, and a NaN gives way to a number.
             Binary::Min | Binary::Max => {
                 let is_nan = self.is_nan(it, a);
@@ -848,7 +910,10 @@ impl<'o> Code<'o> {
 
     pub fn mul_add(&mut self, scalar: Scalar, [a, b, c]: [&str; 3]) -> Result<String> {
         match scalar.kind {
-            Kind::Float(_) => Ok(self.intrinsic("fma", scalar, &[a, b, c])),
+            Kind::Float(_) => {
+                self.check_calls(true, "`mul_add`")?;
+                Ok(self.intrinsic("fma", scalar, &[a, b, c]))
+            }
             _ => Err("no translation for `mul_add` on an integer".into()),
         }
     }
@@ -879,6 +944,7 @@ impl<'o> Code<'o> {
             // What is left without the fraction has to fit, and LLVM's give poison just where it doesn't.
             (Cast::Exact | Cast::Truncating, Kind::Float(_), Kind::Int { is_signed, .. }) => {
                 self.calls_wide(to);
+                self.fits(from, to, a)?;
                 let name = if is_signed { "fptosi" } else { "fptoui" };
                 self.value(format_args!("{name} {own} {a} to {ty}"))
             }
@@ -887,6 +953,7 @@ impl<'o> Code<'o> {
             }
             // LLVM's stop at the ends of the range too, and give 0 for a NaN.
             (Cast::Saturating, Kind::Float(_), Kind::Int { is_signed, .. }) => {
+                self.check_calls(to.bits() == 128, "a cast from a float to 128 bits")?;
                 self.calls_wide(to);
                 let name = if is_signed { "fptosi" } else { "fptoui" };
                 self.value(format_args!(
@@ -920,6 +987,30 @@ impl<'o> Code<'o> {
             }
             _ => return wrong(),
         })
+    }
+
+    /// On a target that checks, stops the program if a float without its fraction isn't in the range of an integer.
+    fn fits(&mut self, from: Scalar, to: Scalar, a: &str) -> Result<()> {
+        if !self.options.is_guarded() {
+            return Ok(());
+        }
+        self.check_calls(to.bits() == 128, "a cast from a float to 128 bits")?;
+        // Each end is a power of two, or 0, so both formats have it just as it is. LLVM writes an `f32` as the `f64` of its value.
+        let power = |exponent: u32| (1023 + u64::from(exponent)) << 52;
+        let (first, end) = match to.is_signed() {
+            true => (power(to.bits() - 1) | 1 << 63, power(to.bits() - 1)),
+            false => (0, power(to.bits())),
+        };
+        let ty = from.text();
+        let whole = self.intrinsic("trunc", from, &[a]);
+        let bound = |bits: u64| from.number(format!("0x{bits:016X}"));
+        let (first, end) = (bound(first), bound(end));
+        // Neither holds for a NaN.
+        let first = self.value(format_args!("fcmp oge {ty} {whole}, {first}"));
+        self.test(&first, from.lanes);
+        let end = self.value(format_args!("fcmp olt {ty} {whole}, {end}"));
+        self.test(&end, from.lanes);
+        Ok(())
     }
 
     /// A cast that never changes the number.
@@ -978,6 +1069,26 @@ impl<'o> Code<'o> {
             value = self.intrinsic(&format!("{sign}max"), from, &[&value, &first]);
         }
         self.resize(from, to, &value)
+    }
+}
+
+/// The bits of a constant of a `usize` or an `isize`, which MIR has with 64, in a word of this width. One that doesn't fit is refused.
+pub fn narrowed(bits: u128, is_signed: bool, width: Width) -> Result<u128> {
+    let name = if is_signed { "isize" } else { "usize" };
+    let number = bits as u64 as i64;
+    match width {
+        Width::Bits64 => Ok(bits),
+        _ if bits >> 64 != 0 => Err(format!("{bits} isn't a {name}")),
+        Width::Bits32 if is_signed && i32::try_from(number).is_ok() => {
+            Ok(u128::from(number as i32 as u32))
+        }
+        Width::Bits32 if !is_signed && bits >> 32 == 0 => Ok(bits),
+        Width::Bits32 if is_signed => Err(format!(
+            "the constant {number} doesn't fit in the 32 bits of wasm32's isize"
+        )),
+        Width::Bits32 => Err(format!(
+            "the constant {bits} doesn't fit in the 32 bits of wasm32's usize"
+        )),
     }
 }
 

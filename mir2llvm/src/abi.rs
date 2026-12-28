@@ -11,6 +11,7 @@
 
 use crate::Target;
 use crate::code::{Kind, Scalar};
+use rattle_ir::layout::Width;
 
 /// A value that C passes.
 #[derive(Clone, Debug)]
@@ -63,8 +64,8 @@ enum Rules {
     Arm,
 }
 
-fn rules(target: Target) -> Rules {
-    match target {
+fn rules(target: Target) -> Result<Rules, String> {
+    Ok(match target {
         Target::LinuxX64 | Target::MacX64 | Target::AndroidX64 => Rules::SystemV,
         Target::WindowsX64 => Rules::WindowsX64,
         Target::LinuxArm64
@@ -73,7 +74,10 @@ fn rules(target: Target) -> Rules {
         | Target::MacArm64
         | Target::IosArm64
         | Target::IosSimulatorArm64 => Rules::Arm,
-    }
+        Target::Wasm32 => {
+            return Err("no translation for a function of C's on wasm32".into());
+        }
+    })
 }
 
 pub fn convention(
@@ -81,7 +85,7 @@ pub fn convention(
     parameters: &[Value],
     result: Option<&Value>,
 ) -> Result<Convention, String> {
-    let rules = rules(target);
+    let rules = rules(target)?;
     let result = match result {
         None => Way::Parts(Vec::new()),
         Some(it) if !it.is_aggregate => Way::Parts(vec![scalar(target, it)?]),
@@ -142,7 +146,7 @@ fn scalar(target: Target, value: &Value) -> Result<Part, String> {
     Ok(Part {
         offset: 0,
         ty: scalar.text(),
-        bytes: scalar.bytes(),
+        bytes: scalar.bytes(Width::Bits64),
         attribute: extension(target, scalar.kind),
     })
 }
@@ -237,12 +241,12 @@ fn eightbytes(value: &Value) -> Result<Option<Vec<Part>>, String> {
             continue;
         }
         let (ty, bytes) = match scalars[..] {
-            [(at, it)] if *at == offset => (it.text(), it.bytes()),
+            [(at, it)] if *at == offset => (it.text(), it.bytes(Width::Bits64)),
             [(low, _), (high, _)] if (*low, *high) == (offset, offset + 4) => {
                 ("<2 x float>".into(), 8)
             }
             // The variants of an enum have floats of both sizes there.
-            _ if scalars.iter().any(|it| it.1.bytes() == 8) => ("double".into(), 8),
+            _ if scalars.iter().any(|it| it.1.bytes(Width::Bits64) == 8) => ("double".into(), 8),
             _ => return Err("eight bytes with nothing that says how C passes them".into()),
         };
         parts.push(Part {
@@ -277,11 +281,12 @@ fn whole(value: &Value) -> Option<Vec<Part>> {
 fn floats(value: &Value) -> Option<Vec<Part>> {
     let (_, first) = *value.scalars.first()?;
     let count = value.scalars.len();
-    let is_same =
-        |(index, it): (usize, &(u64, Scalar))| *it == (index as u64 * first.bytes(), first);
+    let is_same = |(index, it): (usize, &(u64, Scalar))| {
+        *it == (index as u64 * first.bytes(Width::Bits64), first)
+    };
     let is_so = is_float(first)
         && count <= 4
-        && value.size == count as u64 * first.bytes()
+        && value.size == count as u64 * first.bytes(Width::Bits64)
         && value.scalars.iter().enumerate().all(is_same);
     is_so.then(|| {
         vec![Part {

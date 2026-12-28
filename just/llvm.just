@@ -6,6 +6,13 @@ llvm *args:
     cargo build -p mir2llvm --example check
     nix develop .#llvm --command quest gate "${CARGO_TARGET_DIR:-target}/debug/examples/check" {{ args }}
 
+# Test the web packages of `mir2llvm` for wasm32 in Node, Bun and headless Chromium against what Rattle's interpreter recorded, or only the tests with this name.
+[group('test')]
+[positional-arguments]
+llvm-web *args:
+    cargo test -p mir2llvm --test web --no-run
+    nix develop .#llvm --command quest gate cargo test -p mir2llvm --test web "$@"
+
 # Write the MIR of rattle/hosted/example and the source of its shims to mir2llvm/tests/shims again, or say with `--check` whether they are the same. It needs x86-64 Linux, where Rattle's compiler runs. No proof covers it.
 [group('test')]
 hosted *args:

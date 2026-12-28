@@ -9,7 +9,7 @@ Non-goals: keeping `number | Limbs` (dropped in favor of `U53` + native `bigint`
 ## Plan
 
 Decided 2026-12-27 (maintainer, `/quest-plan`):
-- ✅ Freeze new `mir2wasmgc` feature work behind [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md). If `mir2llvm -> wasm32` wins the spike, drop this quest and transfer `#173` to `mir2llvm -> wasm32` (rejected: continuing WasmGC feature work before running the `mir2llvm -> wasm32` comparison).
+- ✅ Freeze new `mir2wasmgc` feature work behind the spike of `mir2llvm -> wasm32`, which won: the maintainer [accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148) that it [replaces `mir2wasmgc`](/docs/mir2llvm.md#for-the-web). So the cutover drops this quest and takes `#173` over (rejected: continuing WasmGC feature work before running the `mir2llvm -> wasm32` comparison).
 
 Decided 2026-12-26 (from throwaway WasmGC spike):
 - ✅ Lower multi-variant data enums to WasmGC `sub final` variant structs before adding per-message `moq_wire` splits, and add per-message player exports (`#173`) **only if** the post-filter, subtype-enum `moq_wire` lite-07 bundle still exceeds **40 kB gzipped** (spike baseline: test-harness exclusion dropped `moq_wire` from 280.6 kB to 71.5 kB gz, of which 18.1% of WAT lines were flat `Message` enum marshaling; 4-field `sub final` structs ran **3.2x faster on Chromium** [13.9 vs 44.8 ns], **6.6x faster on JSC/Bun** [43.2 vs 285.3 ns] at the boundary, and **17.5x faster on JSC internally** [0.20 vs 3.51 ns/iter]; hot-path framing alone is 2.2 kB gz). Rejected: splitting `moq_wire` before measuring subtype structs + harness filtering.
@@ -31,7 +31,7 @@ Implementation:
 
 ## Required
 
-- [Spike `mir2llvm -> wasm32` to replace `mir2wasmgc`](/quest/m14/mir2llvm-wasm32-spike.md) - freezes new WasmGC features until the LLVM `wasm32` comparison settles
+- [Switch snek js from mir2wasmgc to mir2llvm's wasm32 target](/quest/m14/snek-js-on-mir2llvm.md) - drops this quest and takes `#173` over
 
 ## Closes
 

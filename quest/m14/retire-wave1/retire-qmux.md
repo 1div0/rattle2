@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once `moq-dev/moq` owns `qmux` and its full transitive closure (`qmux`, `qmux_{wire,half,order,streams,connection}`, `kuic_{varint,base,ack,fields,frame,params,buffer}`, and `slab_store`, reusing `kio` from `#13783` and `rangemap` from `retire-moq-mux`) as native Rattle for `rs/qmux` (re-filed after `moq-dev/moq#14294` closed `NOT_PLANNED`; `js/qmux` decoupled behind [`mir2llvm-wasm32-spike.md`](/quest/m14/mir2llvm-wasm32-spike.md)), delete those shadow ports, `generated/qmux`, `generated/kuic_base`, `generated/kuic_buffer`, `kuic_buffer/` (`rattle-kuic-buffer`), `parity/qmux`, `parity/kuic`, and `[upstream.moq.pins].qmux` from `rattle2`, repointing remaining dependents (`kuic_*`, `wire_simd`, `native_crypto`, `native_kuic_provider`, `slab`, `cancellation`, `track_*`, `worker`) onto `moq-dev/moq` via pinned `[external.*]` entries.
+Once `moq-dev/moq` owns `qmux` and its full transitive closure (`qmux`, `qmux_{wire,half,order,streams,connection}`, `kuic_{varint,base,ack,fields,frame,params,buffer}`, and `slab_store`, reusing `kio` from `#13783` and `rangemap` from `retire-moq-mux`) as native Rattle for `rs/qmux` (re-filed after `moq-dev/moq#14294` closed `NOT_PLANNED`; `js/qmux` decoupled behind [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md)), delete those shadow ports, `generated/qmux`, `generated/kuic_base`, `generated/kuic_buffer`, `kuic_buffer/` (`rattle-kuic-buffer`), `parity/qmux`, `parity/kuic`, and `[upstream.moq.pins].qmux` from `rattle2`, repointing remaining dependents (`kuic_*`, `wire_simd`, `native_crypto`, `native_kuic_provider`, `slab`, `cancellation`, `track_*`, `worker`) onto `moq-dev/moq` via pinned `[external.*]` entries.
 
 ## Plan
 

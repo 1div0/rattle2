@@ -1,5 +1,6 @@
 //! `snek status` on a host that can't run Rattle, where nothing is ever proven: which MIR Git and this host have.
 
+use crate::glue;
 use crate::mir::{self, Mirs};
 use crate::repo::Repo;
 use crate::report::{self, Line};
@@ -50,11 +51,18 @@ fn of_programs(
     folders: &[String],
     mirs: &Mirs,
 ) -> Result<Vec<String>> {
+    let chains: Vec<_> = folders.iter().filter_map(|it| manifest.chain(it)).collect();
+    let generated = glue::among(manifest, chains.iter().flatten().map(String::as_str));
+    let failed = glue::try_write(repo, manifest, &generated);
     let (mut sources, mut lines) = (repo.sources()?, Vec::new());
     for folder in folders {
         let Some(name) = manifest.kept_in(folder) else {
             continue;
         };
+        if let Some(why) = failed.get(folder.as_str()) {
+            lines.push(format!("{}: unknown, as `snek` {why}", repo.path(folder)));
+            continue;
+        }
         let what = if affected::is_stale(repo, manifest, &mut sources, folder)? {
             "Git has no MIR of these sources".to_owned()
         } else {

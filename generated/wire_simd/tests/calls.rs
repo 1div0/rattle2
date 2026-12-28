@@ -1,6 +1,6 @@
 //! Replays the calls that Rattle's interpreter recorded, and compares each.
 
-use wire_simd::{Read, mask, read_varints, scalar_mask, scalar_read_varints};
+use wire_simd::{Read, blend, mask, read_varints, scalar_mask, scalar_read_varints};
 
 #[path = "../../../rattle/wire_simd/src/calls.rt"]
 #[rustfmt::skip]

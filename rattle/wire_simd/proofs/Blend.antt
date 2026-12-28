@@ -1,0 +1,64 @@
+-- What each lane of `blend` computes in 8 and 16 bits is what `blended` says of its byte and sample.
+from RattleGenerated.Prelude use ThisTarget
+mod Blend ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+use Rattle.core.specs.Numbers.Simd as Simd
+from Rattle.wire_simd.crate.needs use vectors-blend-returns-goal
+from Rattle.wire_simd.specs use blended, clamped
+from RattleIntegers.Integer use pos, ℤ
+from native.List use get_elem?, length, replicate
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- The steps of `blend` for one lane: the clamp, and then the mean.
+abbrev lane8 : ℤ → ℕ
+lane8 v = Simd.u8.from_number (Simd.i16.min (Simd.i16.max v (pos 0)) (pos 255))
+
+abbrev lane-mean : (a b : ℕ) → ℕ
+lane-mean a b =
+    Simd.u8.from_number (pos (Simd.u16.shr (Simd.u16.add (Simd.u16.add (Simd.u16.from_number (pos a)) (Simd.u16.from_number (pos b))) 1) 1))
+
+lane8-is : (v : ℤ) → lane8 v ≡ clamped v
+lane8-is v = grind
+
+clamped-small : (v : ℤ) → clamped v < 256
+clamped-small v = grind
+
+mean-is : (v : ℤ) (a b : ℕ) → clamped v ≡ a → a < 256 → b < 256 → lane-mean a b ≡ blended b v
+mean-is v a b is a' b' = grind only (is, a', b')
+
+-- The same steps for all lanes, on lists.
+abbrev steps : (n : ℕ) (bytes : List ℕ) (samples : List ℤ) → List ℕ
+steps n bytes samples =
+    let low = map (λ v. Simd.u8.from_number v) (zip_with Simd.i16.min (zip_with Simd.i16.max samples (replicate n (pos 0))) (replicate n (pos 255))) in
+    let wide : List ℕ → List ℕ = map (λ v. Simd.u16.from_number (pos v)) in
+    let sums = zip_with Simd.u16.add (zip_with Simd.u16.add (wide low) (wide bytes)) (replicate n 1) in
+    map (λ v. Simd.u8.from_number (pos v)) (zip_with Simd.u16.shr sums (replicate n 1))
+
+steps-are : (n : ℕ) (bytes : List ℕ) (samples : List ℤ) → length bytes ≡ n → length samples ≡ n
+    → ((i item : ℕ) → get_elem? bytes i ≡ some item → item < 2 ^ 8) → steps n bytes samples ≡ zip_with blended bytes samples
+unfolding length map zip_with replicate get_elem?
+steps-are zero [] [] _ _ _ = refl
+steps-are zero (_ ∷ _) _ clash _ _ = absurd (omega clash)
+steps-are zero [] (_ ∷ _) _ clash _ = absurd (omega clash)
+steps-are (suc n) [] _ clash _ _ = absurd (omega clash)
+steps-are (suc n) (_ ∷ _) [] _ clash _ = absurd (omega clash)
+steps-are (suc n) (byte ∷ bytes) (v ∷ samples) long same each =
+    let one : lane-mean (lane8 v) byte ≡ blended byte v =
+      ap (λ a. lane-mean a byte) (lane8-is v) ∙ mean-is v (clamped v) byte refl (clamped-small v) (omega (each 0 byte refl)) in
+    ap₂ (λ it rest. it ∷ rest) one (steps-are n bytes samples (omega long) (omega same) (λ i item is. each (suc i) item is))
+
+pub vectors-blend-returns {𝓁} : vectors-blend-returns-goal {𝓁}
+vectors-blend-returns known =
+    let max = known.simd_max.ensures.value ∙ ap₂ (zip_with Simd.i16.max) known.from_array-samples.ensures.value known.splat.ensures.value in
+    let min = known.simd_min.ensures.value ∙ ap₂ (zip_with Simd.i16.min) max known.splat-2.ensures.value in
+    let low = known.cast.ensures.value
+      ∙ ap (map (λ v. Simd.u16.from_number (pos v))) (known.cast-clamped.ensures.value ∙ ap (map (λ v. Simd.u8.from_number v)) min) in
+    let wide = known.cast-2.ensures.value ∙ ap (map (λ v. Simd.u16.from_number (pos v))) known.from_array-row.ensures.value in
+    let both = known.add.ensures.value ∙ ap₂ (zip_with Simd.u16.add) low wide in
+    let sums = known.add-sums.ensures.value ∙ ap₂ (zip_with Simd.u16.add) both known.splat-3.ensures.value in
+    let halves = known.shr.ensures.value ∙ ap₂ (zip_with Simd.u16.shr) sums known.splat-4.ensures.value in
+    known.to_array.ensures.value ∙ known.cast-3.ensures.value ∙ ap (map (λ v. Simd.u8.from_number (pos v))) halves
+    ∙ steps-are 16 known.args.bytes known.args.samples known.ranges.bytes-length known.ranges.samples-length known.ranges.bytes-items

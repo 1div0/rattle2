@@ -604,7 +604,7 @@ fn another_repository_gets_the_pins_and_the_crates_of_snek() {
     assert_eq!(root.rattle.commit, ours.rattle.commit);
     let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
     assert_eq!(hosts(root), hosts(ours));
-    assert_eq!(root.repository, "o/r");
+    assert_eq!(root.repository.as_deref(), Some("o/r"));
     assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
 
     let store = repo.root.join("cache");
@@ -805,4 +805,130 @@ fn compiler_and_helpers_require_the_host_executable_format() {
     elf[18] = 62;
     assert!(!matches_executable(&elf, "linux", "aarch64"));
     assert!(matches_executable(&elf, "linux", "x86_64"));
+}
+
+/// What Git doesn't have is read as if it did, under the same names.
+#[test]
+fn what_snek_ffi_writes_is_as_good_as_a_file() {
+    let (_folder, repo) = program();
+    let whole = sources_of_p(&repo);
+    let own = repo.root.join("rattle/p");
+    let mut files = Written::new();
+    for part in PARTS {
+        if own.join(part).exists() {
+            walk(&own, part, &mut |path, whole| {
+                files.insert(path.to_owned(), fs::read_to_string(whole)?);
+                Ok(())
+            })
+            .unwrap();
+            fs::remove_dir_all(own.join(part)).unwrap();
+        }
+    }
+    let seen = repo.seen();
+    let manifest = fs::read_to_string(own.join("snek.toml")).unwrap();
+    let marked = format!("generated = {{ from = \"low\", lang = \"c\" }}\n{manifest}");
+    fs::write(own.join("snek.toml"), &marked).unwrap();
+    // Nobody wrote it yet.
+    let refused = repo.read(&own, Reader::Look(&seen)).unwrap_err();
+    assert!(
+        refused.to_string().contains("nothing did in this run"),
+        "{refused}"
+    );
+
+    // An older run left another file, and one with other text.
+    let place = repo.glue("p");
+    fs::create_dir_all(place.join("src/deep")).unwrap();
+    fs::write(place.join("src/deep/old.rt"), "old").unwrap();
+    fs::write(place.join("src/main.rt"), "old").unwrap();
+    // Nothing beside it is of this crate.
+    let beside = repo.glue("other").join("src");
+    fs::create_dir_all(&beside).unwrap();
+    fs::write(beside.join("lib.rt"), "").unwrap();
+    repo.set_written("p", files.clone()).unwrap();
+    assert!(!place.join("src/deep/old.rt").exists());
+    assert!(beside.join("lib.rt").exists());
+    for (path, text) in &files {
+        assert_eq!(fs::read_to_string(place.join(path)).unwrap(), *text);
+    }
+    assert_eq!(sources_of_p(&repo), whole);
+    let found = repo.read(&own, Reader::Look(&seen)).unwrap();
+    assert_eq!(found.folder, "rattle/p");
+    let own_files = files.keys().filter(|it| !is_of_cargo(it));
+    assert_eq!(
+        found.files.keys().collect::<Vec<_>>(),
+        own_files.collect::<Vec<_>>()
+    );
+
+    // An edit of what is there is no source of anything, but what `snek ffi` writes is.
+    fs::write(place.join("src/main.rt"), "edited").unwrap();
+    assert_eq!(sources_of_p(&repo), whole);
+    let mut edited = files;
+    edited.insert("src/main.rt".to_owned(), "edited".to_owned());
+    repo.set_written("p", edited).unwrap();
+    assert_ne!(sources_of_p(&repo), whole);
+
+    // Git has all of it or nothing.
+    fs::create_dir_all(own.join("src")).unwrap();
+    let refused = repo.manifest().unwrap_err().to_string();
+    assert!(refused.starts_with("delete rattle/p/src"), "{refused}");
+}
+
+/// Runs in one checkout may write the same crate at once, such as `snek fetch` and `snek prove` of `just ci`.
+#[test]
+fn two_runs_write_the_same_glue() {
+    let (_folder, repo) = program();
+    let files = |text: &str| -> Written {
+        let paths = (0..40).map(|it| format!("src/{it}.rt"));
+        paths.map(|it| (it, text.to_owned())).collect()
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                // Another text each time, so that each round writes all of them.
+                for round in 0..20 {
+                    repo.set_written("p", files(&round.to_string())).unwrap();
+                }
+            });
+        }
+    });
+    let mut found = 0;
+    for file in fs::read_dir(repo.glue("p").join("src")).unwrap() {
+        assert_eq!(fs::read_to_string(file.unwrap().path()).unwrap(), "19");
+        found += 1;
+    }
+    assert_eq!(found, 40);
+}
+
+/// One with only crates of Cargo to release needs no `repository`, and still has the pins if it gets a crate of Rattle.
+#[test]
+fn a_repository_may_only_have_releases() {
+    let files = [
+        ("Cargo.toml", "[package]"),
+        ("rattle/p/snek.toml", USES_RECORD),
+        ("rattle/p/src/main.rt", "fn main() {}"),
+    ];
+    let (_folder, repo) = another("[release]\npolicy = { default = \"fix\" }", &files);
+    assert_eq!(Repo::above(&repo.folder("p")).unwrap().root, repo.root);
+    let manifest = repo.manifest().unwrap();
+    let (root, ours) = (manifest.root(), Repo::find().unwrap().manifest().unwrap());
+    let ours = ours.root();
+    assert_eq!(root.repository, None);
+    assert_eq!(root.rattle.commit, ours.rattle.commit);
+    let hosts = |it: &Root| format!("{:?}", it.rattle.hosts);
+    assert_eq!(hosts(root), hosts(ours));
+    assert_eq!(manifest.chain("p").unwrap(), ["record", "p"]);
+
+    // Neither a crate's file nor what is no table can have one.
+    let crates = repo.folder("p").join("snek.toml");
+    write(&crates, b"[release]\n").unwrap();
+    let refused = Repo::above(&repo.folder("p")).err().unwrap().to_string();
+    assert!(
+        refused.contains("which only the repository's root"),
+        "{refused}"
+    );
+    assert!(repo.manifest().is_err());
+    // A repository in another's folder is its own.
+    fs::create_dir(repo.folder("p").join(".git")).unwrap();
+    let inner = Repo::above(&repo.folder("p").join("src")).unwrap();
+    assert_eq!(inner.root, repo.folder("p"));
 }
