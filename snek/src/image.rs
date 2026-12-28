@@ -1,6 +1,7 @@
 //! Link only the declared sources and the imported symbols staged with them.
 use crate::sandbox::{Work, finish, process, relative};
 use anyhow::{Context, Result, ensure};
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -21,6 +22,13 @@ pub fn place(program: &str, path: &str) -> Result<PathBuf> {
     )
 }
 
+/// Drops the folders of mbx's Cargo shim, so that `cargo` is the toolchain's own. `mbx setup` writes `mbx-target` beside its shim.
+pub fn without_mbx(path: &OsStr) -> Result<OsString> {
+    let folders = std::env::split_paths(path)
+        .filter(|it| !it.ends_with("mbx/bin") && !it.join("mbx-target").is_file());
+    Ok(std::env::join_paths(folders)?)
+}
+
 pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> Result<u8> {
     relative(script)?;
     ensure!(
@@ -31,7 +39,9 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     cmd.args([script, "tmp/image"])
         .env("CARGO_NET_OFFLINE", "true");
     if let Some(path) = std::env::var_os("PATH") {
-        cmd.env("PATH", path);
+        // mbx would start a cache in the work directory, and its detached
+        // collector could still write there while we remove the directory.
+        cmd.env("PATH", without_mbx(&path)?);
     }
     if program == "native_ffi" {
         // Cargo vendor reads the local registry before the script switches
