@@ -18,15 +18,12 @@ Decided 2026-12-25: ✅ drop `moq` `0.23/ffi-exporter.md` (`rust2-ffi`) and buil
   - Keep exported symbols strictly limited to the Rattle facade's `snek ffi` surface (hiding internal `extern "C"` driver symbols via linker version scripts / exported-symbol lists so zero Rust driver internals leak into the public ABI).
   - Support passing opaque driver handles and borrowed/owned byte buffers cleanly across the Rattle <-> foreign Rust boundary using `snek ffi`'s linear `opaque` handle rules from [the C functions of `snek ffi`](/docs/snek-ffi.md#other-languages-without-rust2).
 - **Verification:**
-  - Build a minimal end-to-end fixture in `rattle2` where a proven Rattle FFI facade calls a Rust `staticlib` driver (spawning a background thread / channel) and is packed and called from C, Python, and Go under ASan/TSan.
+  - Build a minimal end-to-end fixture in `snek` where a proven Rattle FFI facade calls a Rust `staticlib` driver (spawning a background thread / channel) and is packed and called from C, Python, and Go under ASan/TSan.
   - Add negative integration tests verifying that an unlisted axiom fails `snek prove --check`, an exported internal driver symbol fails the symbol-visibility check, and a borrowed handle cannot be dropped while live.
-
-## Required
-
-- [Pack the bindings for every registry, reproducibly](/quest/m13/ffi-release.md) - provides multi-platform library linking and packaging
 
 ## Related
 
+- [Pack the bindings for every registry, reproducibly](/docs/snek-ffi.md#packing-a-release) - provides multi-platform library linking and packaging
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover waiting on `snek ffi` v2
 - [Async tasks, cancellation dispatch, and fork safety in snek ffi](/quest/m18/ffi-async-and-fork.md) - companion async contract for `moq-ffi`
 

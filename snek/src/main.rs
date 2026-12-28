@@ -194,7 +194,7 @@ enum Task {
         no_cache: bool,
         /// Check the cache for each step again, also if `--check` of all crates passed on this host for these same files in the last
         /// day. Without this, that then only says what it said, and .tmp/proofs stays as it was
-        #[arg(long, env = "RATTLE2_NO_CACHE", value_parser = FalseyValueParser::new())]
+        #[arg(long, env = "SNEK_NO_CACHE", value_parser = FalseyValueParser::new())]
         recheck: bool,
         /// Also keep the MIR of each program that we translate, and write its hash and the interpreter's answers to its folder
         #[arg(long, group = "mode")]

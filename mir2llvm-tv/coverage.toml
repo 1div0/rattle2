@@ -10,6 +10,18 @@
 ["mir2llvm/tests/local.mir"]
 exports = ["local::next"]
 
+["mir2llvm/tests/pointers.mir"]
+exports = [
+  "pointers::add",
+  "pointers::and",
+  "pointers::max",
+  "pointers::min",
+  "pointers::nand",
+  "pointers::or",
+  "pointers::sub",
+  "pointers::xor",
+]
+
 ["mir2llvm/tests/small.mir"]
 exports = ["small::exclusive", "small::steps", "small::through"]
 

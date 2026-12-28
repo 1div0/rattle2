@@ -23,7 +23,7 @@ const TAG: usize = 16;
 const PAYLOAD: [u8; PACKET - HEADER - TAG] = [7; PACKET - HEADER - TAG];
 
 unsafe extern "C" {
-    safe fn rattle2_nothing_in_c(value: u64) -> u64;
+    safe fn snek_nothing_in_c(value: u64) -> u64;
 }
 
 #[rust_path = "rattle_native::tls"]
@@ -38,22 +38,22 @@ fn nothing_here(value: u64) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_nothing(value: u64) -> u64 {
+pub extern "C" fn snek_nothing(value: u64) -> u64 {
     value
 }
 
 /// Calls C so many times.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_call_c(times: u64) -> u64 {
+pub extern "C" fn snek_call_c(times: u64) -> u64 {
     let mut value = 0;
     'calls: for at in 0..times {
-        value = rattle2_nothing_in_c(value ^ at);
+        value = snek_nothing_in_c(value ^ at);
     }
     value
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_call_rust(times: u64) -> u64 {
+pub extern "C" fn snek_call_rust(times: u64) -> u64 {
     let mut value = 0;
     'calls: for at in 0..times {
         value = nothing_in_rust(value ^ at);
@@ -62,7 +62,7 @@ pub extern "C" fn rattle2_call_rust(times: u64) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_call_rattle(times: u64) -> u64 {
+pub extern "C" fn snek_call_rattle(times: u64) -> u64 {
     let mut value = 0;
     'calls: for at in 0..times {
         value = nothing_here(value ^ at);
@@ -82,7 +82,7 @@ pub struct Bench {
 
 /// It is never freed. Its socket is at 127.0.0.1.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_new(coalesces: bool) -> *mut Bench {
+pub extern "C" fn snek_bench_new(coalesces: bool) -> *mut Bench {
     let (client, server) = handshake(&new_identity(), b"client", b"server").unwrap();
     let socket = Socket::bind(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0), coalesces).unwrap();
     let mut packets = Vec::new();
@@ -92,14 +92,14 @@ pub extern "C" fn rattle2_bench_new(coalesces: bool) -> *mut Bench {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_port(bench: &Bench) -> u16 {
+pub extern "C" fn snek_bench_port(bench: &Bench) -> u16 {
     bench.socket.local_addr().unwrap().port()
 }
 
 /// Seals each packet in place, after a header of fixed bytes. Every call uses the same numbers again, which `encrypt` forbids and
 /// nothing here checks. That is for a benchmark only, whose packets nobody sends.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_seal(bench: &mut Bench) {
+pub extern "C" fn snek_bench_seal(bench: &mut Bench) {
     'packets: for number in 0..PACKETS {
         let packet = &mut bench.packets[number * PACKET..(number + 1) * PACKET];
         packet[0] = 0x40;
@@ -111,7 +111,7 @@ pub extern "C" fn rattle2_bench_seal(bench: &mut Bench) {
 
 /// Opens each packet in place, and returns how many are genuine.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_open(bench: &mut Bench) -> usize {
+pub extern "C" fn snek_bench_open(bench: &mut Bench) -> usize {
     let mut genuine = 0;
     'packets: for number in 0..PACKETS {
         let packet = &mut bench.packets[number * PACKET..(number + 1) * PACKET];
@@ -126,7 +126,7 @@ pub extern "C" fn rattle2_bench_open(bench: &mut Bench) -> usize {
 
 /// Writes each packet with the header that `kuic_packet` makes, and returns whether it could. It uses numbers again too.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_write(bench: &mut Bench) -> bool {
+pub extern "C" fn snek_bench_write(bench: &mut Bench) -> bool {
     bench.packets.clear();
     let mut is_whole = true;
     'packets: for number in 0..PACKETS as u64 {
@@ -135,9 +135,9 @@ pub extern "C" fn rattle2_bench_write(bench: &mut Bench) -> bool {
     is_whole
 }
 
-/// Reads each packet of `rattle2_bench_write`, and returns how many are genuine.
+/// Reads each packet of `snek_bench_write`, and returns how many are genuine.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_read(bench: &mut Bench) -> usize {
+pub extern "C" fn snek_bench_read(bench: &mut Bench) -> usize {
     let mut genuine = 0;
     'packets: for number in 0..PACKETS {
         let packet = &mut bench.packets[number * PACKET..(number + 1) * PACKET];
@@ -150,7 +150,7 @@ pub extern "C" fn rattle2_bench_read(bench: &mut Bench) -> usize {
 
 /// Has the next sends go to this port, as so many runs of so many datagrams each.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_aim(bench: &mut Bench, port: u16, runs: u32, run: u32) {
+pub extern "C" fn snek_bench_aim(bench: &mut Bench, port: u16, runs: u32, run: u32) {
     bench.entries.clear();
     'runs: for at in 0..runs {
         bench.entries.push(Entry {
@@ -168,13 +168,13 @@ pub extern "C" fn rattle2_bench_aim(bench: &mut Bench, port: u16, runs: u32, run
 
 /// Returns how many entries it sent.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_send(bench: &Bench) -> usize {
+pub extern "C" fn snek_bench_send(bench: &Bench) -> usize {
     bench.socket.send(&bench.entries, &bench.bytes).unwrap_or(0)
 }
 
 /// Makes room to receive so many entries at once.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_make_room(bench: &mut Bench, entries: u32, each: u32) {
+pub extern "C" fn snek_bench_make_room(bench: &mut Bench, entries: u32, each: u32) {
     bench.entries.clear();
     'entries: for at in 0..entries {
         bench.entries.push(Entry { address: [0; 16], start: at * each, len: each, segment: 0, port: 0, ecn: 0 });
@@ -185,7 +185,7 @@ pub extern "C" fn rattle2_bench_make_room(bench: &mut Bench, entries: u32, each:
 
 /// Receives once, and returns how many bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn rattle2_bench_receive(bench: &mut Bench, each: u32) -> usize {
+pub extern "C" fn snek_bench_receive(bench: &mut Bench, each: u32) -> usize {
     'entries: for entry in &mut bench.entries {
         entry.len = each;
     }

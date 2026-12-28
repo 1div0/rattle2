@@ -2,7 +2,7 @@
 //! sees it, and a wrong rewrite would hide a mistake.
 
 use mir2llvm_tv::smt::{self, Answer};
-use mir2llvm_tv::term::{Arithmetic, Count, Op, T, Terms, mask};
+use mir2llvm_tv::term::{Arithmetic, Count, Float, Node, Op, T, Terms, mask};
 
 const OPS: [Op; 11] = [
     Op::Mul,
@@ -327,6 +327,71 @@ fn operators_give_the_right_numbers() {
         assert_eq!(t.known(it), Some(both.swap_bytes().into()));
         let it = t.sign_extend(a, 16);
         assert_eq!(t.known(it), Some((i16::from(p) as u16).into()));
+    }
+}
+
+/// Give just the operators in `fits_float` their IEEE meanings here. They stay uninterpreted in the solver.
+#[test]
+fn float_to_integer_bounds() {
+    fn value(t: &Terms, it: T) -> f64 {
+        match (t.node(it), t.width(it)) {
+            (Node::Constant(bits), 32) => f64::from(f32::from_bits(*bits as u32)),
+            (Node::Constant(bits), 64) => f64::from_bits(*bits as u64),
+            (Node::Unknown("to zero", args), _) => value(t, args[0]).trunc(),
+            other => panic!("unexpected float {other:?}"),
+        }
+    }
+
+    fn holds(t: &Terms, it: T) -> bool {
+        match t.node(it) {
+            Node::Binary(Op::And, a, b) => holds(t, *a) && holds(t, *b),
+            Node::Float(Float::Less, args) => value(t, args[0]) < value(t, args[1]),
+            Node::Float(Float::LessOrEqual, args) => value(t, args[0]) <= value(t, args[1]),
+            other => panic!("unexpected condition {other:?}"),
+        }
+    }
+
+    let mut t = Terms::new(64);
+    for format in [32, 64] {
+        // The predecessor of 2^128 in f32 is its largest finite value, as the bound rounds to infinity.
+        let below = |x: f64| match format {
+            32 => f64::from((x as f32).next_down()),
+            _ => x.next_down(),
+        };
+        for width in [8, 16, 32, 64, 128] {
+            let min = (i128::MIN >> (128 - width)) as f64;
+            let end = -min;
+            for (x, signed, unsigned) in [
+                ((min - 1.0).min(below(min)), false, false),
+                (min - 0.5, true, false),
+                (min, true, false),
+                (-1.0, true, false),
+                (-0.5, true, true),
+                (-0.0, true, true),
+                (0.0, true, true),
+                (below(end), true, true),
+                (end, false, true),
+                (below(2.0 * end), false, true),
+                (2.0 * end, false, false),
+                (f64::NEG_INFINITY, false, false),
+                (f64::INFINITY, false, false),
+                (f64::NAN, false, false),
+            ] {
+                let bits = match format {
+                    32 => u128::from((x as f32).to_bits()),
+                    _ => u128::from(x.to_bits()),
+                };
+                let a = t.constant(bits, format);
+                for (is_signed, expected) in [(true, signed), (false, unsigned)] {
+                    let fits = t.fits_float(a, is_signed, width);
+                    assert_eq!(
+                        holds(&t, fits),
+                        expected,
+                        "f{format} {x} to {width} bits, signed={is_signed}"
+                    );
+                }
+            }
+        }
     }
 }
 

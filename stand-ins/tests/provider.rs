@@ -356,13 +356,13 @@ mod ends {
 
     use super::*;
 
-    const CHILD: &str = "RATTLE2_ENDS";
+    const CHILD: &str = "SNEK_ENDS";
 
     /// Runs this test again as a process of its own, which does what `case` says.
     fn child(test: &str, case: &str) -> Output {
         let own = std::env::current_exe().expect("this test");
         // The kernel can't start a program for another machine.
-        let mut command = match std::env::var_os("RATTLE2_EMULATOR") {
+        let mut command = match std::env::var_os("SNEK_EMULATOR") {
             Some(emulator) => {
                 let mut command = Command::new(emulator);
                 command.arg(own);

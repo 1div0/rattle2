@@ -34,7 +34,7 @@ pub fn load(path: &std::path::Path) -> &'static Table {
     // SAFETY: the image has a static of this type and name.
     unsafe {
         *library
-            .get::<&'static Table>(b"RATTLE2_TABLE")
+            .get::<&'static Table>(b"SNEK_TABLE")
             .expect("the table")
     }
 }

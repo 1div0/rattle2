@@ -9,9 +9,9 @@ Non-goals: copying `rattle/klaw_parity/` or `tests/rattle_parity.rs`, maintainin
 ## Plan
 
 Decided 2026-12-27 (maintainer, `/quest-plan`, reversing the 2026-12-26 `[external.klaw]` pick after [`kixel-ai/klaw#188`](https://github.com/kixel-ai/klaw/pull/188)):
-- ✅ Host only the 1,976-line zero-dep `rattle/klaw/` crate in-tree inside `rattle2` as a small pure-Rattle verification helper alongside [`rattle/record`](/rattle/record) and [`rattle/history`](/rattle/history), dropping `[external.klaw]` and skipping the 1,410-line `rattle/klaw_parity/` + `tests/rattle_parity.rs` harness.
+- ✅ Host only the 1,976-line zero-dep `rattle/klaw/` crate in-tree inside `snek` as a small pure-Rattle verification helper alongside [`rattle/record`](/rattle/record) and [`rattle/history`](/rattle/history), dropping `[external.klaw]` and skipping the 1,410-line `rattle/klaw_parity/` + `tests/rattle_parity.rs` harness.
 - Rejected alternatives:
-  - Dedicated `kixel-ai/klaw-rattle` repository (extra repo and CI overhead for 1,976 LOC whose only consumers live in `rattle2`).
+  - Dedicated `kixel-ai/klaw-rattle` repository (extra repo and CI overhead for 1,976 LOC whose only consumers live in `snek`).
   - Keeping the historical `c426da04064d32f3ae99ec5b961a7c1635bfc2ab` pin frozen in `[external.klaw]` (leaves `rattle/klaw` uneditable on a deleted upstream path).
   - Copying `rattle/klaw_parity/` and `tests/rattle_parity.rs` (maintenance drag against Rust `klaw`; transcript parity is already covered by `native_klaw_handoff` against [`generated/moq_relay/tests/handoff.txt`](/generated/moq_relay/tests/handoff.txt) plus `rattle/klaw`'s own unit tests).
 

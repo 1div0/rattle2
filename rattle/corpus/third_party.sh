@@ -23,8 +23,11 @@ tests)
 	if [ $# = 0 ]; then rm -rf "$work/recorded" && mv -T "$work/part" "$work/recorded"; fi
 	;;
 bench)
+	[ "$(uname -m)" = x86_64 ] || {
+		echo "error: bench requires Rattle's x86-64-only /verdicts/bench.run" >&2; exit 1
+	}
 	# What reads the MIR for mir2rs.
-	for it in mirtext corpus; do rattle/sandbox.sh --offline --proofs python3 -I /ours/steps.py "$it"; done
+	rattle/corpus/stage.sh corpus
 	# The sandbox has the Nix store, and so the dev shell's compiler.
 	path=$(dirname "$(realpath "$(command -v rustc)")"):$(dirname "$(realpath "$(command -v cc)")")
 	exec rattle/sandbox.sh --offline --read-proofs --ro-bind "$work/src" /third_party --ro-bind "$work/proofs/verdicts" /verdicts \

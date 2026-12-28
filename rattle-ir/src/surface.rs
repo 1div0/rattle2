@@ -2,7 +2,8 @@
 //! its user to check.
 
 use crate::interface::{
-    Access, Bound, DYN, MUT_DYN, MUT_SLICE, OPTION, RESULT, SLICE, STR, Type, is_elided,
+    Access, Bound, DYN, MUT_DYN, MUT_SLICE, NON_ZERO, OPTION, RANGE, RESULT, SLICE, STR, Type,
+    is_elided,
 };
 pub use crate::interface::{STRING, VEC};
 use crate::syntax::Format;
@@ -21,6 +22,10 @@ pub enum Surface {
     Float(Format),
     /// Rattle's own code doesn't see which NaN it is, and Rust's may.
     MaybeNan(Format),
+    /// An integer that isn't zero, by the name of its type. Whoever makes one from outside Rust has to check that.
+    NonZero(String),
+    /// `start..end` of numbers. Rust lays it out in its own way.
+    Range(Box<Surface>),
     Slice {
         lifetime: Option<String>,
         is_mut: bool,
@@ -49,8 +54,8 @@ pub enum Surface {
         /// As MIR names it.
         path: String,
     },
-    /// A reference to a public type of the crate, or a `&mut` to a `Vec` or a `String`. If Rust lays that out in its own
-    /// way, MIR gets a value of its own for the call.
+    /// A reference to a number, to an array of what a slice can have, or to a public type of the crate, or a `&mut` to a `Vec` or
+    /// a `String`. If Rust lays out one of the last three in its own way, MIR gets a value of its own for the call.
     Reference {
         lifetime: Option<String>,
         is_mut: bool,
@@ -102,10 +107,37 @@ fn lifetime(it: &Option<String>) -> String {
 }
 
 impl Surface {
-    /// Reads a type of a signature or a field. `owner` is that of the `impl` that it is in, which it can call `Self`.
+    /// Reads a type of a signature or a field, for any language. `owner` is that of the `impl` that it is in, which it can call
+    /// `Self`. It refuses what [only Rust](Self::read_for_rust) has.
     pub fn read(ty: &Type, owner: Option<&Type>) -> Result<Surface> {
+        let own = Surface::read_for_rust(ty, owner)?;
+        match own.only_rust() {
+            None => Ok(own),
+            Some(it) => Err(format!(
+                "no safe type for `{ty}`: only Rust has a rule for `{}`",
+                it.rust()
+            )),
+        }
+    }
+
+    /// As [`Self::read`], but also what rustc checks of a caller and nobody else does: that a `NonZero` isn't zero, and that a
+    /// reference leads to a number or to a whole array. A `Range` is here too, as only Rust has the type.
+    pub fn read_for_rust(ty: &Type, owner: Option<&Type>) -> Result<Surface> {
         let read = callback(ty).unwrap_or_else(|| surface(ty, owner));
         read.map_err(|error| format!("no safe Rust type for `{ty}`: {error}"))
+    }
+
+    /// The first part of it that only [`Self::read_for_rust`] gives.
+    fn only_rust(&self) -> Option<&Surface> {
+        match self {
+            Surface::NonZero(_) | Surface::Range(_) => Some(self),
+            Surface::Reference { target, .. }
+                if target.is_number() || matches!(**target, Surface::Array { .. }) =>
+            {
+                Some(self)
+            }
+            _ => self.parts().into_iter().find_map(Surface::only_rust),
+        }
     }
 
     /// The types that it is made of.
@@ -114,6 +146,7 @@ impl Surface {
             Surface::Slice { element: it, .. }
             | Surface::Array { element: it, .. }
             | Surface::Vec(it)
+            | Surface::Range(it)
             | Surface::Option(it)
             | Surface::Reference { target: it, .. } => vec![it],
             Surface::Result(ok, err) => vec![ok, err],
@@ -127,6 +160,24 @@ impl Surface {
     pub fn has_reference(&self) -> bool {
         matches!(self, Surface::Reference { .. })
             || self.parts().into_iter().any(Surface::has_reference)
+    }
+
+    /// Whether it is an integer, a `bool` or a float.
+    pub fn is_number(&self) -> bool {
+        matches!(
+            self,
+            Surface::Scalar(_) | Surface::Float(_) | Surface::MaybeNan(_)
+        )
+    }
+
+    /// Whether a slice can have it as its element, or a reference as that of its array. Others would need a copy. Whether both sides
+    /// lay out a type of the crate in one way is for the user to check.
+    fn is_element(&self) -> bool {
+        self.is_number()
+            || matches!(
+                self,
+                Surface::NonZero(_) | Surface::Array { .. } | Surface::Named { .. }
+            )
     }
 
     /// Whether it has a type of the crate in it.
@@ -144,6 +195,8 @@ impl Surface {
             Surface::Unit => "()".into(),
             Surface::Scalar(name) => name.clone(),
             Surface::Float(format) | Surface::MaybeNan(format) => format.rust().into(),
+            Surface::NonZero(name) => format!("core::num::NonZero<{name}>"),
+            Surface::Range(it) => format!("core::ops::Range<{}>", it.rust_with(named)),
             Surface::Slice {
                 lifetime: it,
                 is_mut,
@@ -195,6 +248,9 @@ impl Surface {
 /// The crates of Rattle's library, of whose types only the ones with a rule here can cross.
 const LIBRARY: [&str; 7] = ["access", "alloc", "core", "global", "heap", "os", "std"];
 
+const ELEMENTS: &str =
+    "the elements behind a reference have to be numbers, `bool`, arrays or a `Copy` struct";
+
 /// A lifetime by its name, if the source has one. What a closure takes any of needs none.
 fn named(lifetime: &str) -> Result<Option<String>> {
     match lifetime {
@@ -231,8 +287,8 @@ fn surface(ty: &Type, owner: Option<&Type>) -> Result<Surface> {
         } => {
             let is_mut = *access == Access::Unique;
             match (&**target, surface(target, owner)) {
-                (Type::Array(..), _) => {
-                    return Err("a reference to an array should be to a slice".into());
+                (_, Ok(Surface::Array { element, .. })) if !element.is_element() => {
+                    return Err(ELEMENTS.into());
                 }
                 (_, Ok(Surface::Vec(it))) if !is_mut => {
                     let it = it.rust();
@@ -241,14 +297,23 @@ fn surface(ty: &Type, owner: Option<&Type>) -> Result<Surface> {
                 (_, Ok(Surface::String)) if !is_mut => {
                     return Err("a `&String` should be a `&str`".into());
                 }
-                (_, Ok(to @ (Surface::Named { .. } | Surface::Vec(_) | Surface::String))) => {
+                (_, Ok(to))
+                    if to.is_number()
+                        || matches!(
+                            to,
+                            Surface::Named { .. }
+                                | Surface::Vec(_)
+                                | Surface::String
+                                | Surface::Array { .. }
+                        ) =>
+                {
                     Surface::Reference {
                         lifetime: named(lifetime)?,
                         is_mut,
                         target: Box::new(to),
                     }
                 }
-                (Type::Named { .. }, Err(error)) => return Err(error),
+                (Type::Named { .. } | Type::Array(..), Err(error)) => return Err(error),
                 _ => return Err("no rule for what its reference leads to".into()),
             }
         }
@@ -272,23 +337,22 @@ fn surface(ty: &Type, owner: Option<&Type>) -> Result<Surface> {
                 (STR, []) => Surface::Str { lifetime: first()? },
                 (SLICE | MUT_SLICE, [element]) => {
                     let element = surface(element, owner)?;
-                    // Others would need a copy. `check` looks at a type of the crate.
-                    let (Surface::Scalar(_)
-                    | Surface::Float(_)
-                    | Surface::MaybeNan(_)
-                    | Surface::Array { .. }
-                    | Surface::Named { .. }) = element
-                    else {
-                        return Err(
-                            "a slice's elements have to be numbers, `bool`, arrays or a `Copy` struct"
-                                .into(),
-                        );
-                    };
+                    if !element.is_element() {
+                        return Err(ELEMENTS.into());
+                    }
                     Surface::Slice {
                         lifetime: first()?,
                         is_mut: path == MUT_SLICE,
                         element: Box::new(element),
                     }
+                }
+                (NON_ZERO, [Type::Scalar(name)]) => Surface::NonZero(name.clone()),
+                (RANGE, [it]) => {
+                    let it = inner(it)?;
+                    if !it.is_number() {
+                        return Err("a `Range` has to be of numbers".into());
+                    }
+                    Surface::Range(it)
                 }
                 (DYN | MUT_DYN, _) => return Err("a callback is inside another type".into()),
                 _ => {
@@ -383,7 +447,7 @@ fn callback(ty: &Type) -> Option<Result<Surface>> {
             .any(Surface::has_reference)
         {
             return Err(
-                "a callback takes and gives types of the crate, a `Vec` and a `String` only by value"
+                "a callback takes and gives numbers, arrays, types of the crate, a `Vec` and a `String` only by value"
                     .into(),
             );
         }

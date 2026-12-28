@@ -1,4 +1,4 @@
-rattle2 is a public set of experiments that compile [Rattle](https://github.com/anthropics/rattle)'s MIR to other languages. See [README.md](README.md) and [quest/README.md](quest/README.md).
+snek is a public set of experiments that compile [Rattle](https://github.com/anthropics/rattle)'s MIR to other languages. See [README.md](README.md) and [quest/README.md](quest/README.md).
 
 # Required
 
