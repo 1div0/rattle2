@@ -2,6 +2,16 @@
 
 /// The files of a crate that exports `c::f`, with this MIR.
 fn crate_of(interface: &str, mir: &str, avx2: bool) -> Result<[(&'static str, String); 6], String> {
+    crate_of_goal(interface, mir, avx2, mir2rs::Goal::Speed)
+}
+
+/// The files of a crate for one optimizer goal, with the fixture's package interface.
+fn crate_of_goal(
+    interface: &str,
+    mir: &str,
+    avx2: bool,
+    goal: mir2rs::Goal,
+) -> Result<[(&'static str, String); 6], String> {
     let folder = tempfile::tempdir().expect("a folder");
     let write = |name: &str, text: &str| {
         std::fs::write(folder.path().join(name), text).expect("a file");
@@ -11,7 +21,7 @@ fn crate_of(interface: &str, mir: &str, avx2: bool) -> Result<[(&'static str, St
         &format!("[rs]\nexports = [\"c::f\"]\navx2 = {avx2}\n"),
     );
     let package = rattle_fixtures::package("c", interface, mir)?;
-    mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None)
+    mir2rs::generate(folder.path(), package, goal, None)
 }
 
 fn file<'a>(files: &'a [(&'static str, String); 6], name: &str) -> &'a str {
@@ -240,12 +250,12 @@ fn only_the_copies_have_instructions_of_avx2_and_fma() {
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[test]
 fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
-    let functions = instructions("h264_mc_spike");
+    let functions = instructions("wire_simd");
     let has = |name: &str| {
         let mut all = functions.iter().flat_map(|(_, own)| own);
         all.any(|it| {
             let op = it.split_whitespace().next();
-            // Apple puts the lane arrangement on the mnemonic (sqshrun.8b), Linux on the operands.
+            // Apple puts the lane arrangement on the mnemonic (sqxtun.8b), Linux on the operands.
             #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
             let op = op.and_then(|word| word.split('.').next());
             op == Some(name)
@@ -257,10 +267,7 @@ fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
             ["pmaxsw", "vpmaxsw", "pminsw", "vpminsw"].as_slice(),
         )
     } else {
-        (
-            ["sqshrun", "urhadd"].as_slice(),
-            ["smax", "smin"].as_slice(),
-        )
+        (["sqxtun", "urhadd"].as_slice(), ["smax", "smin"].as_slice())
     };
     for it in expected {
         assert!(has(it), "no {it}");
@@ -269,4 +276,143 @@ fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
     for it in replaced {
         assert!(!has(it), "it still has {it}");
     }
+}
+
+/// Uniform shifts stay a register operation for both optimizer goals on native SIMD targets.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[test]
+fn uniform_shifts_are_register_operations_for_speed_and_size() {
+    let interface = "public_fn c::f {\nparameter x \"[u16; 16]\"\nparameter amount \"u16\"\nresult \"[u16; 16]\"\n}\n";
+    let mir = r#"
+        fn c::splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn c::shift(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+        fn c::f(_0: t3, _1: u16) -> t1 {
+            term t0 = simd [u16; 16] term t1 = [u16; 16] term t2 = bool term t3 = [u16; 16]
+            let _2: t0 let _3: t0 let _4: t0 let _5: t1 let _6: t2
+            _2 = vector from_array _0
+            _3 = call c::splat(_1)
+            _6 = 1:bool
+            block {
+                loop {
+                    _4 = call c::shift(_2, _3)
+                    cond _6 { exit 1 }
+                }
+            }
+            _5 = vector to_array _4
+            return _5
+        }
+    "#;
+    let byte_interface =
+        "public_fn c::f {\nparameter x \"u8\"\nparameter amount \"u8\"\nresult \"[u8; 32]\"\n}\n";
+    let byte_mir = r#"
+        fn c::f(_0: u8, _1: u8) -> t1 {
+            term t0 = simd [u8; 32] term t1 = [u8; 32]
+            let _2: t0 let _3: t0 let _4: t1
+            _2 = vector each_lane _0
+            _3 = vector each_lane shr.wrapping u8 _2, _1
+            _4 = vector to_array _3
+            return _4
+        }
+    "#;
+    for goal in [mir2rs::Goal::Speed, mir2rs::Goal::Size] {
+        let files = crate_of_goal(interface, mir, false, goal).expect("a translation");
+        let source = file(&files, "mir.rs");
+        assert!(
+            source.contains("simd::shift_scalar(SET, false"),
+            "{goal:?}: {source}"
+        );
+        assert!(!source.contains("simd::shift(SET"), "{goal:?}: {source}");
+
+        let byte_files =
+            crate_of_goal(byte_interface, byte_mir, false, goal).expect("a byte translation");
+        let byte_source = file(&byte_files, "mir.rs");
+        assert!(
+            byte_source.contains("simd::shift_scalar(SET, false"),
+            "{goal:?}: {byte_source}"
+        );
+        assert!(
+            !byte_source.contains("simd::shift(SET"),
+            "{goal:?}: {byte_source}"
+        );
+
+        let folder = tempfile::tempdir().expect("a folder");
+        for (name, text) in &files {
+            std::fs::write(folder.path().join(name), text).expect("a file");
+        }
+        let output = std::process::Command::new("rustc")
+            .args([
+                "--edition",
+                "2024",
+                "-O",
+                "--crate-type",
+                "lib",
+                "--emit",
+                "asm=lib.s",
+                "lib.rs",
+            ])
+            .current_dir(folder.path())
+            .output()
+            .expect("rustc starts");
+        assert!(
+            output.status.success(),
+            "{goal:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let assembly = std::fs::read_to_string(folder.path().join("lib.s")).expect("assembly");
+        let expected = if cfg!(target_arch = "x86_64") {
+            ["psrlw", "vpsrlw"].as_slice()
+        } else {
+            ["ushr"].as_slice()
+        };
+        assert!(
+            assembly
+                .lines()
+                .any(|line| expected.iter().any(|it| line.contains(it))),
+            "{goal:?}: no native shift in {assembly}"
+        );
+    }
+
+    let files =
+        crate_of_goal(interface, mir, false, mir2rs::Goal::Speed).expect("a wasm translation");
+    let folder = tempfile::tempdir().expect("a folder");
+    for (name, text) in &files {
+        std::fs::write(folder.path().join(name), text).expect("a file");
+    }
+    let output = std::process::Command::new("rustc")
+        .args([
+            "--edition",
+            "2024",
+            "-O",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-Ctarget-feature=+simd128",
+            "--crate-type",
+            "lib",
+            "--emit",
+            "asm=lib.s",
+            "lib.rs",
+        ])
+        .current_dir(folder.path())
+        .output()
+        .expect("rustc starts");
+    assert!(
+        output.status.success(),
+        "wasm32: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let assembly = std::fs::read_to_string(folder.path().join("lib.s")).expect("wasm assembly");
+    assert!(
+        assembly.contains("i16x8.shr_u"),
+        "no wasm SIMD shift in {assembly}"
+    );
 }

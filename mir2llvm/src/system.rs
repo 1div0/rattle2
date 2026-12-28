@@ -69,6 +69,8 @@ impl Target {
             Target::MacArm64 | Target::IosArm64 | Target::IosSimulatorArm64 => {
                 &[(APPLE, UNIX), (APPLE, MATH), (APPLE, APPLE_ONLY)]
             }
+            // There is none, and `wasm32.c` has all that a module needs.
+            Target::Wasm32 => &[],
             // The C library that Windows itself has. Visual Studio's own programs take `memcpy` and its like from another one, which has
             // to be installed.
             Target::WindowsX64 | Target::WindowsArm64 => &[

@@ -148,13 +148,16 @@ fn bench::finished(_0: t2, _1: t6) -> usize {
     term t4 = impl "alloc::alloc::impl-Allocator-for-Global"
     term t5 = alloc::vec::Vec<t0, t3, t4>
     term t6 = moq_coding::coding::encode::Encoder
-    let _2: t5 let _3: non_null let _4: non_null let _5: t1 let _6: usize
+    term t7 = impl "core::ops::impl-Drop-for-T"<t0>
+    term t8 = impl "core::ops::impl-Drop-for-T"<t3>
+    let _2: t5 let _3: non_null let _4: non_null let _5: t1 let _6: usize let _7: unit
     _2 = call "moq_coding::coding::encode::impl-Encoder::finish"(_1)
     with_storage _3: t5 {
         store *(_3: t5) = _2
         _4 = address_of *(_3: t5)
         _5 = call "alloc::vec::impl-Vec-T-A::as_slice"<t0, t3, t4>(_4)
         _6 = call bench::put(_0, _5)
+        _7 = call "alloc::vec::impl-Drop-for-Vec-T-A::drop"<t0, t3, t7, t4, t8>(_4)
         return _6
     }
 }
@@ -212,6 +215,7 @@ fn bench::turn(_0: t2, _1: u8, _2: t1) -> t6 {
     term t5 = core::option::Option<t1>
     term t6 = bench::Turn
     let _3: t4 let _4: u32 let _5: t3 let _6: non_null let _7: non_null let _8: usize let _9: t5 let _10: t1 let _11: usize let _12: t6
+    let _13: unit
     _3 = call moq_wire::cases::lite(7:u8, _1, _2)
     _4 = variant_of _3
     switch _4 {
@@ -236,6 +240,7 @@ fn bench::turn(_0: t2, _1: u8, _2: t1) -> t6 {
             }
         }
         _11 = call bench::put(_0, _10)
+        _13 = call "moq_wire::cases::Decoded::impl-Drop::drop"(_7)
         _12 = construct t6.0(_8, _11)
         return _12
     }

@@ -918,6 +918,10 @@ impl Runner<'_> {
                 && self.crates.manifest.is_brought(name)
             {
                 out.path(&bundle::unpack_crate(name, self.store.scratch())?);
+            } else if let Some(name) = self.crates.repo.inside(folder)
+                && self.crates.repo.written(name).is_some()
+            {
+                out.path(&self.crates.repo.glue(name));
             } else {
                 out.text(folder);
             }

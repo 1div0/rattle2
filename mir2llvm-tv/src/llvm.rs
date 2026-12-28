@@ -5,6 +5,52 @@ use std::collections::HashMap;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// What a module is for, by its triple.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    #[default]
+    X64,
+    Arm64,
+    Wasm32,
+}
+
+impl Target {
+    const ALL: [Target; 3] = [Target::X64, Target::Arm64, Target::Wasm32];
+
+    /// The bits of an address, and of a `usize`.
+    pub fn pointer_bits(self) -> u32 {
+        match self {
+            Target::X64 | Target::Arm64 => 64,
+            Target::Wasm32 => 32,
+        }
+    }
+
+    pub fn pointer_bytes(self) -> u64 {
+        u64::from(self.pointer_bits() / 8)
+    }
+
+    /// The type of a size.
+    pub fn word(self) -> Ty {
+        Ty::Int(self.pointer_bits())
+    }
+
+    /// The lines before the functions and after them that say nothing of one.
+    fn header(self) -> [&'static str; 2] {
+        match self {
+            Target::X64 => X64,
+            Target::Arm64 => ARM64,
+            Target::Wasm32 => WASM32,
+        }
+    }
+
+    fn declarations(self) -> &'static [&'static str] {
+        match self {
+            Target::X64 | Target::Arm64 => &DECLARATIONS,
+            Target::Wasm32 => &WASM32_DECLARATIONS,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Void,
@@ -20,12 +66,13 @@ pub enum Ty {
 
 impl Ty {
     /// The bits of a register of it, or of one lane.
-    pub fn lane_bits(&self) -> Result<u32> {
+    pub fn lane_bits(&self, target: Target) -> Result<u32> {
         Ok(match self {
             Ty::Int(bits) => *bits,
-            Ty::Pointer | Ty::Double => 64,
+            Ty::Pointer => target.pointer_bits(),
+            Ty::Double => 64,
             Ty::Float => 32,
-            Ty::Vector(_, lane) => lane.lane_bits()?,
+            Ty::Vector(_, lane) => lane.lane_bits(target)?,
             _ => return Err(format!("{self:?} isn't a register's type")),
         })
     }
@@ -224,8 +271,8 @@ pub enum Instruction {
         align: Option<u64>,
         order: Option<Order>,
     },
-    /// How many bytes each step is.
-    Step(u64, Operand, Operand),
+    /// How many bytes each step is, from where, and how many steps.
+    Step(u64, Operand, Typed),
     Binary(Integer, Flags, Ty, Operand, Operand),
     BinaryFloats(Floating, Ty, Operand, Operand),
     Compare(Compare, Ty, Operand, Operand),
@@ -235,8 +282,8 @@ pub enum Instruction {
     Select(Typed, Typed, Typed),
     ExtractValue(Operand, usize),
     InsertValue(Ty, Operand, Typed, usize),
-    ExtractElement(Ty, Operand, Operand),
-    InsertElement(Ty, Operand, Typed, Operand),
+    ExtractElement(Ty, Operand, Typed),
+    InsertElement(Ty, Operand, Typed, Typed),
     Shuffle(Ty, Operand, Operand, Vec<u64>),
     Phi(Ty, Vec<(Operand, String)>),
     Call {
@@ -315,7 +362,9 @@ pub struct Global {
 
 #[derive(Debug, Default)]
 pub struct Module {
-    pub is_arm: bool,
+    pub target: Target,
+    /// Whether `pdep` and `pext` move 64 bits at once.
+    pub has_bmi2: bool,
     pub functions: Vec<Function>,
     pub names: HashMap<String, usize>,
     pub globals: HashMap<String, Global>,
@@ -334,6 +383,17 @@ const DECLARATIONS: [&str; 11] = [
     "declare i64 @mir2llvm_write(i32, ptr, i64) nounwind",
     "declare i32 @mir2llvm_compare_bytes(ptr, ptr, i64) nofree nounwind willreturn memory(argmem: read)",
     "declare i32 @memcmp(ptr, ptr, i64) nounwind",
+];
+
+/// The same for wasm32, which has no other thread to wait for, and no system to write to.
+const WASM32_DECLARATIONS: [&str; 7] = [
+    "declare noalias ptr @mir2llvm_allocate(i32, i32 allocalign) nounwind allocsize(0)",
+    "declare noalias ptr @mir2llvm_allocate_zeroed(i32, i32 allocalign) nounwind allocsize(0)",
+    "declare ptr @mir2llvm_reallocate(ptr, i32, i32, i32) nounwind",
+    "declare void @mir2llvm_deallocate(ptr, i32, i32) nounwind",
+    "declare void @mir2llvm_abort() noreturn nounwind cold",
+    "declare i32 @mir2llvm_compare_bytes(ptr, ptr, i32) nofree nounwind willreturn memory(argmem: read)",
+    "declare i32 @memcmp(ptr, ptr, i32) nounwind",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -413,6 +473,7 @@ fn quoted(bytes: &[u8], mut at: usize) -> Result<(Vec<u8>, usize)> {
 }
 
 struct Reader<'a> {
+    target: Target,
     tokens: Vec<Token>,
     at: usize,
     registers: &'a mut HashMap<String, usize>,
@@ -555,7 +616,9 @@ impl Reader<'_> {
                     let own = self.ty()?;
                     let value = self.operand(&own)?;
                     self.wants("to")?;
-                    if self.ty()? != *ty || own.lane_bits()? != ty.lane_bits()? {
+                    if self.ty()? != *ty
+                        || own.lane_bits(self.target)? != ty.lane_bits(self.target)?
+                    {
                         return Err("a constant of another type".into());
                     }
                     self.wants(")")?;
@@ -685,9 +748,9 @@ impl Reader<'_> {
             "alloca" => {
                 let ty = self.ty()?;
                 let align = self.align()?.ok_or("an `alloca` without an alignment")?;
-                let bits = ty.lane_bits().ok().filter(|it| it % 8 != 0);
+                let bits = ty.lane_bits(self.target).ok().filter(|it| it % 8 != 0);
                 let bits = bits.map(|it| it * ty.lanes().unwrap_or(1));
-                Instruction::Alloca(stored_bytes(&ty)?, align, bits)
+                Instruction::Alloca(stored_bytes(&ty, self.target)?, align, bits)
             }
             "load" => {
                 let is_atomic = self.takes("atomic");
@@ -763,8 +826,12 @@ impl Reader<'_> {
                 self.wants(",")?;
                 let from = self.pointer()?;
                 self.wants(",")?;
-                self.wants("i64")?;
-                Instruction::Step(size, from, self.operand(&Ty::Int(64))?)
+                // `mir2llvm` writes known offsets with 64 bits for each target.
+                let index = self.typed()?;
+                if index.0 != self.target.word() && index.0 != Ty::Int(64) {
+                    return Err(format!("no rule for a step by {:?}", index.0));
+                }
+                Instruction::Step(size, from, index)
             }
             "icmp" | "fcmp" => {
                 let how = self.word()?;
@@ -810,7 +877,7 @@ impl Reader<'_> {
             "extractelement" => {
                 let (ty, whole) = self.typed()?;
                 self.wants(",")?;
-                let (_, index) = self.typed()?;
+                let index = self.typed()?;
                 Instruction::ExtractElement(ty, whole, index)
             }
             "insertelement" => {
@@ -818,7 +885,7 @@ impl Reader<'_> {
                 self.wants(",")?;
                 let part = self.typed()?;
                 self.wants(",")?;
-                let (_, index) = self.typed()?;
+                let index = self.typed()?;
                 Instruction::InsertElement(ty, whole, part, index)
             }
             "shufflevector" => {
@@ -1016,7 +1083,9 @@ impl Reader<'_> {
                         return Err("an address in no global".into());
                     };
                     self.wants(",")?;
-                    self.wants("i64")?;
+                    if self.ty()? != self.target.word() {
+                        return Err("an offset of another type".into());
+                    }
                     let offset = self.count()?;
                     self.wants(")")?;
                     Initial::Address(name, offset as i64)
@@ -1042,17 +1111,19 @@ impl Reader<'_> {
 }
 
 /// The bytes that a load or a store of a register touches.
-pub fn stored_bytes(ty: &Ty) -> Result<u64> {
+pub fn stored_bytes(ty: &Ty, target: Target) -> Result<u64> {
     Ok(match ty {
         Ty::Bytes(count) => *count,
-        _ => (u64::from(ty.lane_bits()?) * u64::from(ty.lanes().unwrap_or(1))).div_ceil(8),
+        _ => (u64::from(ty.lane_bits(target)?) * u64::from(ty.lanes().unwrap_or(1))).div_ceil(8),
     })
 }
 
 /// The alignment that a load or a store has if it names none.
-pub fn own_align(ty: &Ty) -> Result<u64> {
-    let lane =
-        |ty: &Ty| -> Result<u64> { Ok(u64::from(ty.lane_bits()?).div_ceil(8).next_power_of_two()) };
+pub fn own_align(ty: &Ty, target: Target) -> Result<u64> {
+    let lane = |ty: &Ty| -> Result<u64> {
+        let bits = u64::from(ty.lane_bits(target)?);
+        Ok(bits.div_ceil(8).next_power_of_two())
+    };
     Ok(match ty {
         Ty::Bytes(_) => 1,
         // At least that: LLVM packs lanes of single bits.
@@ -1061,7 +1132,6 @@ pub fn own_align(ty: &Ty) -> Result<u64> {
     })
 }
 
-/// The lines before the functions and after them that say nothing of one.
 const X64: [&str; 2] = [
     r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
     r#"target triple = "x86_64-unknown-linux-gnu""#,
@@ -1072,11 +1142,17 @@ const ARM64: [&str; 2] = [
     r#"target triple = "aarch64-unknown-linux-gnu""#,
 ];
 
+const WASM32: [&str; 2] = [
+    r#"target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20""#,
+    r#"target triple = "wasm32-unknown-unknown""#,
+];
+
 pub fn parse(text: &str) -> Result<Module> {
-    let is_arm = text.lines().any(|line| line == ARM64[1]);
-    let target = if is_arm { ARM64 } else { X64 };
+    // Any other triple has no rule, as no target's header has it.
+    let is_for = |it: &Target| text.lines().any(|line| line == it.header()[1]);
+    let target = Target::ALL.into_iter().find(is_for).unwrap_or_default();
     let mut module = Module {
-        is_arm,
+        target,
         ..Module::default()
     };
     let mut path = None;
@@ -1085,11 +1161,14 @@ pub fn parse(text: &str) -> Result<Module> {
         let place = |error: String| format!("line {}: {error}: {line}", number + 1);
         if let Some(it) = line.strip_prefix("; ") {
             path = Some(it.to_string());
-        } else if line.is_empty() || target.contains(&line) || DECLARATIONS.contains(&line) {
+        } else if line.is_empty()
+            || target.header().contains(&line)
+            || target.declarations().contains(&line)
+        {
         } else if line.starts_with("define ") {
-            let mut function = header(line).map_err(place)?;
+            let mut function = header(line, target).map_err(place)?;
             function.0.path = path.take();
-            body(&mut function, &mut lines)?;
+            body(&mut function, target, &mut lines)?;
             let name = function.0.name.clone();
             let next = module.functions.len();
             module.functions.push(function.0);
@@ -1097,7 +1176,7 @@ pub fn parse(text: &str) -> Result<Module> {
                 return Err(format!("two functions are called {name}"));
             }
         } else if line.starts_with('@') {
-            let (name, it) = global(line).map_err(place)?;
+            let (name, it) = global(line, target).map_err(place)?;
             if module.globals.insert(name.clone(), it).is_some() {
                 return Err(format!("two globals are called {name}"));
             }
@@ -1107,9 +1186,14 @@ pub fn parse(text: &str) -> Result<Module> {
             for name in ["target-cpu", "target-features"] {
                 let prefix = format!(" \"{name}\"=\"");
                 if let Some(rest) = attributes.strip_prefix(&prefix) {
-                    let Some((_, rest)) = rest.split_once('"') else {
+                    let Some((value, rest)) = rest.split_once('"') else {
                         return Err(place("no rule for the attributes".into()));
                     };
+                    if name == "target-features" {
+                        // The last one counts.
+                        let last = value.split(',').rfind(|it| it.ends_with("bmi2"));
+                        module.has_bmi2 = last == Some("+bmi2");
+                    }
                     attributes = rest;
                 }
             }
@@ -1125,9 +1209,10 @@ pub fn parse(text: &str) -> Result<Module> {
 
 type Names = HashMap<String, usize>;
 
-fn header(line: &str) -> Result<(Function, Names)> {
+fn header(line: &str, target: Target) -> Result<(Function, Names)> {
     let mut registers = HashMap::new();
     let mut reader = Reader {
+        target,
         tokens: lex(line)?,
         at: 1,
         registers: &mut registers,
@@ -1188,6 +1273,7 @@ fn header(line: &str) -> Result<(Function, Names)> {
 
 fn body<'l>(
     (function, registers): &mut (Function, Names),
+    target: Target,
     lines: &mut impl Iterator<Item = (usize, &'l str)>,
 ) -> Result<()> {
     let mut defined: std::collections::HashSet<usize> =
@@ -1214,6 +1300,7 @@ fn body<'l>(
             continue;
         }
         let mut reader = Reader {
+            target,
             tokens: lex(line).map_err(place)?,
             at: 0,
             registers,
@@ -1245,9 +1332,10 @@ fn body<'l>(
     Err(format!("{} has no end", function.name))
 }
 
-fn global(line: &str) -> Result<(String, Global)> {
+fn global(line: &str, target: Target) -> Result<(String, Global)> {
     let mut registers = HashMap::new();
     let mut reader = Reader {
+        target,
         tokens: lex(line)?,
         at: 0,
         registers: &mut registers,
@@ -1270,8 +1358,8 @@ fn global(line: &str) -> Result<(String, Global)> {
             let mut most = 1;
             for it in &initial {
                 most = most.max(match it {
-                    Initial::Number(bits, _) => own_align(&Ty::Int(*bits))?,
-                    Initial::Address(..) => own_align(&Ty::Pointer)?,
+                    Initial::Number(bits, _) => own_align(&Ty::Int(*bits), target)?,
+                    Initial::Address(..) => own_align(&Ty::Pointer, target)?,
                     Initial::Bytes(_) | Initial::Zeros(_) => 1,
                 });
             }

@@ -111,8 +111,9 @@ pub fn signed(value: u128, width: u32) -> i128 {
     ((value << left) as i128) >> left
 }
 
-#[derive(Default)]
 pub struct Terms {
+    /// The bits of an address, and of a `usize`.
+    word: u32,
     nodes: Vec<(Node, u32)>,
     ids: HashMap<(Node, u32), T>,
     variables: u32,
@@ -120,6 +121,21 @@ pub struct Terms {
 }
 
 impl Terms {
+    pub fn new(word: u32) -> Terms {
+        Terms {
+            word,
+            nodes: Vec::new(),
+            ids: HashMap::new(),
+            variables: 0,
+            spaces: 0,
+        }
+    }
+
+    /// The bits of an address, and of a `usize`.
+    pub fn word(&self) -> u32 {
+        self.word
+    }
+
     pub fn node(&self, it: T) -> &Node {
         &self.nodes[it.0 as usize].0
     }
@@ -155,8 +171,26 @@ impl Terms {
         self.constant(value.into(), 1)
     }
 
-    pub fn number(&mut self, value: u64) -> T {
-        self.constant(value.into(), 64)
+    /// A `usize`. One that it can't be is refused, and never cut.
+    pub fn number(&mut self, value: u64) -> Result<T, String> {
+        let value = u128::from(value);
+        match value <= mask(self.word) {
+            true => Ok(self.constant(value, self.word)),
+            false => Err(format!(
+                "{value} doesn't fit in a `usize` of {} bits",
+                self.word
+            )),
+        }
+    }
+
+    /// The null pointer, or a `usize` of 0.
+    pub fn zero(&mut self) -> T {
+        self.constant(0, self.word)
+    }
+
+    /// Any address, or any `usize`.
+    pub fn any_word(&mut self) -> T {
+        self.variable(self.word)
     }
 
     pub fn variable(&mut self, width: u32) -> T {
@@ -245,8 +279,9 @@ impl Terms {
 
     /// An address without the constant that it ends with, and that.
     pub fn split_address(&mut self, address: T) -> (T, i64) {
+        let width = self.width(address);
         let (parts, constant) = self.parts(address);
-        (self.sum(parts, 0, 64), constant as u64 as i64)
+        (self.sum(parts, 0, width), signed(constant, width) as i64)
     }
 
     // ---- Bits

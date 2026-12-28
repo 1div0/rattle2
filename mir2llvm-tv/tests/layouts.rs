@@ -22,7 +22,19 @@ impl Random {
 /// A program whose types have each other as fields, the last ones the deepest.
 fn program(random: &mut Random, count: usize) -> String {
     let plain = [
-        "bool", "u8", "i16", "u32", "u64", "usize", "f32", "f64", "non_null", "unit", "u128",
+        "bool",
+        "u8",
+        "i16",
+        "u32",
+        "u64",
+        "usize",
+        "isize",
+        "f32",
+        "f64",
+        "non_null",
+        "raw_pointer",
+        "unit",
+        "u128",
     ];
     let mut text = String::new();
     for index in 0..count {
@@ -89,20 +101,26 @@ fn program(random: &mut Random, count: usize) -> String {
 
 #[test]
 fn two_readings_of_the_rules_agree() {
+    for width in [Width::Bits64, Width::Bits32] {
+        agree(width);
+    }
+}
+
+fn agree(width: Width) {
     let mut compared = [0; 3];
     for seed in 0..600 {
         let text = program(&mut Random(seed), 12);
         let program = rattle_ir::parse::parse(&text).unwrap_or_else(|it| panic!("{it}\n{text}"));
         let mut types = Types::new(&program);
-        let mut layouts = Layouts::default();
+        let mut layouts = Layouts::new(width.bytes());
         for index in 0..12 {
             let id = types.intern(Type::Named(format!("t::T{index}"), Vec::new()));
             let own = layouts.of(&mut types, id);
-            let other = types.layout(id, Width::Bits64);
+            let other = types.layout(id, width);
             let (own, other) = match (own, other) {
                 (Ok(own), Ok(other)) => (own, other),
                 (Err(_), Err(_)) => continue,
-                (own, other) => panic!("T{index}: {own:?}\n{other:?}\n{text}"),
+                (own, other) => panic!("{width:?} T{index}: {own:?}\n{other:?}\n{text}"),
             };
             assert_eq!(
                 (
@@ -121,7 +139,7 @@ fn two_readings_of_the_rules_agree() {
                     &other.tags,
                     other.untagged
                 ),
-                "T{index}\n{text}"
+                "{width:?} T{index}\n{text}"
             );
             // A struct, one with a tag of its own, and one whose tag is in another's niche.
             let tagged = own.tags.iter().flatten().count();
@@ -132,7 +150,10 @@ fn two_readings_of_the_rules_agree() {
             }] += 1;
         }
     }
-    assert!(compared.iter().all(|it| *it > 500), "{compared:?}");
+    assert!(
+        compared.iter().all(|it| *it > 500),
+        "{width:?} {compared:?}"
+    );
 }
 
 /// Sizes that no number has are refused, and don't wrap to small ones.
@@ -144,6 +165,39 @@ fn what_is_too_large() {
     let mut types = Types::new(&program);
     for name in ["t::T0", "t::T1"] {
         let id = types.intern(Type::Named(name.into(), Vec::new()));
-        assert!(Layouts::default().of(&mut types, id).is_err(), "{name}");
+        for width in [Width::Bits64, Width::Bits32] {
+            let own = Layouts::new(width.bytes()).of(&mut types, id);
+            assert!(own.is_err(), "{width:?} {name}");
+        }
+    }
+}
+
+/// No object has more bytes than an `isize` counts, and that is another number for each width. `rattle-ir` has one limit of 2^46 for
+/// both, so here the two readings differ, and what is too large for 32 bits is refused by this one alone.
+#[test]
+fn what_is_too_large_for_32_bits() {
+    let text = "type t::Most { term t0 = [u8; 2147483647] variant(t0) }
+        type t::More { term t0 = [u8; 2147483648] variant(t0) }
+        type t::Words { term t0 = [usize; 536870912] variant(t0) }";
+    let program = rattle_ir::parse::parse(text).expect("it is MIR");
+    let mut types = Types::new(&program);
+    for (name, sizes) in [
+        ("t::Most", [Some(2147483647), Some(2147483647)]),
+        ("t::More", [None, Some(2147483648)]),
+        ("t::Words", [None, Some(4294967296)]),
+    ] {
+        let id = types.intern(Type::Named(name.into(), Vec::new()));
+        for (width, size) in [Width::Bits32, Width::Bits64].into_iter().zip(sizes) {
+            let own = Layouts::new(width.bytes()).of(&mut types, id);
+            assert_eq!(own.ok().map(|it| it.size), size, "{width:?} {name}");
+            let other = types.layout(id, width).expect("it is below 2^46");
+            let words = name == "t::Words" && width == Width::Bits32;
+            let expected = if words {
+                2147483648
+            } else {
+                sizes[1].unwrap_or(0)
+            };
+            assert_eq!(other.size, expected, "{width:?} {name}");
+        }
     }
 }

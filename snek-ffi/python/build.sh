@@ -2,8 +2,7 @@
 # build.sh OUT ABI LIBRARY...
 #
 # Has `snek ffi` write the Python package of each library, a crate in rattle/ or `ffi`, and LLVM make the extension of each for ABI,
-# `abi3` or `abi3t`, of the functions that Rattle proved: those have to be in rattle/ as `snek ffi` writes them now, which a test in
-# snek-ffi/tests/committed.rs compares. OUT is then a folder for PYTHONPATH. With SANITIZE=1,
+# `abi3` or `abi3t`, of the functions that Rattle proved: `--check` refuses MIR of others than `snek ffi` writes now. OUT is then a folder for PYTHONPATH. With SANITIZE=1,
 # AddressSanitizer looks at all that they do. LEVEL is how far LLVM optimizes them, 3 unless it is set. With TARGET=windows-x64, or another
 # target of `snek c`, they are for that system: copy OUT there, with what its links lead to.
 set -euo pipefail
@@ -25,7 +24,7 @@ build() {
 	[ "$given" != ffi ] || name=rattle2_moq
 	made=$out/made/$name
 	mkdir -p "$made"
-	rattle/snek.sh ffi "$given" --lang python --out "$made" >/dev/null
+	rattle/snek.sh ffi "$given" --lang python --check --out "$made" >/dev/null
 	package=$made/python/$name
 	nix develop .#llvm --command rattle/snek.sh c "${name}_py" --python "$abi" "${flags[@]}" --out "$made/library" >"$made/log" 2>&1 || {
 		cat "$made/log" >&2

@@ -1,19 +1,15 @@
 //! What LLVM's instructions do, by its language reference. Those that nothing else can see run here, until one that can be seen comes.
 
 use crate::llvm::{
-    Argument, Cast, Compare, CompareFloats, Floating, Instruction, Integer, Line, Operand, Ty,
-    own_align, stored_bytes,
+    Argument, Cast, Compare, CompareFloats, Floating, Instruction, Integer, Line, Operand, Target,
+    Ty, own_align, stored_bytes,
 };
 use crate::rope::{Piece, Rope};
-use crate::term::{Arithmetic, Count, Float, Op, T};
+use crate::term::{Arithmetic, Count, Float, Op, T, signed};
 use crate::walk::{Private, Reg, State, Step, Stop, Walk, failed};
 
-/// The functions that only write what their arguments say.
-const WRITERS: [&str; 3] = [
-    "llvm.memcpy.p0.p0.i64",
-    "llvm.memmove.p0.p0.i64",
-    "llvm.memset.p0.i64",
-];
+/// The functions that only write what their arguments say, before the type of the size.
+const WRITERS: [&str; 3] = ["llvm.memcpy.p0.p0", "llvm.memmove.p0.p0", "llvm.memset.p0"];
 
 /// Something that LLVM writes to the memory that both programs have.
 pub struct Write {
@@ -22,6 +18,11 @@ pub struct Write {
 }
 
 impl<'p> Walk<'_, 'p> {
+    /// LLVM's name for a copy or a fill whose size is a `usize`.
+    pub fn writer(&self, name: &str) -> String {
+        format!("{name}.i{}", self.m.terms.word())
+    }
+
     // ---- Operands
 
     pub fn operand(&mut self, state: &State, ty: &Ty, it: &Operand) -> Step<Reg> {
@@ -37,7 +38,11 @@ impl<'p> Walk<'_, 'p> {
                 Reg::Term(self.m.terms.plus(it, *offset))
             }
             Operand::Number(value) => match ty.lanes() {
-                None => Reg::Term(self.m.terms.constant(*value, ty.lane_bits()?)),
+                None => Reg::Term(
+                    self.m
+                        .terms
+                        .constant(*value, ty.lane_bits(self.m.llvm.target)?),
+                ),
                 Some(_) => return Err("a number for a vector".into()),
             },
             Operand::Undef => Reg::Undef,
@@ -211,7 +216,7 @@ impl<'p> Walk<'_, 'p> {
                 {
                     return Err("writing bits that fill no byte".into());
                 }
-                let align = align.map_or_else(|| own_align(ty), Ok)?;
+                let align = align.map_or_else(|| own_align(ty, self.m.llvm.target), Ok)?;
                 self.reaches(state, to, bytes.len(), align, true)?;
                 Ok(Write { to, bytes })
             }
@@ -220,10 +225,10 @@ impl<'p> Walk<'_, 'p> {
                 arguments,
                 is_fast: false,
                 ..
-            } if WRITERS.contains(&name.as_str()) => {
+            } if WRITERS.iter().any(|it| self.writer(it) == *name) => {
                 let to = self.number(state, &Ty::Pointer, &arguments[0].value.1)?;
                 let size = arguments.get(2).ok_or("a call that writes no bytes")?;
-                let size = self.number(state, &Ty::Int(64), &size.value.1)?;
+                let size = self.number(state, &size.value.0, &size.value.1)?;
                 let Some(size) = self.m.terms.known(size).map(|it| it as u64) else {
                     return failed(
                         "LLVM writes an unknown number of bytes where MIR writes a value",
@@ -238,7 +243,7 @@ impl<'p> Walk<'_, 'p> {
                     && let Reg::Term(from) =
                         self.operand(state, &Ty::Pointer, &arguments[1].value.1)?
                 {
-                    let is_fine = self.are_apart(from, to, size);
+                    let is_fine = self.are_apart(from, to, size)?;
                     self.must(state, is_fine, &|| {
                         "`memcpy` between places that don't overlap".into()
                     });
@@ -251,13 +256,13 @@ impl<'p> Walk<'_, 'p> {
     }
 
     /// Whether two places of this size share no byte. For LLVM's `memcpy` MIR never needs them to be one.
-    fn are_apart(&mut self, a: T, b: T, size: u64) -> T {
-        let size = self.m.terms.number(size);
+    fn are_apart(&mut self, a: T, b: T, size: u64) -> Step<T> {
+        let size = self.m.terms.number(size)?;
         let [after, before] = [(a, b), (b, a)].map(|(a, b)| {
             let distance = self.m.terms.sub(a, b);
             self.m.terms.at_most(false, size, distance)
         });
-        self.m.terms.and(after, before)
+        Ok(self.m.terms.and(after, before))
     }
 
     fn filled(&mut self, state: &mut State, arguments: &[Argument], size: u64) -> Step<Rope> {
@@ -310,7 +315,7 @@ impl<'p> Walk<'_, 'p> {
         if size == 0 {
             return Ok(None);
         }
-        self.accessed(state, address, size, is_write);
+        self.accessed(state, address, size, is_write)?;
         self.may_touch(state, address, size, is_write)
     }
 
@@ -339,8 +344,8 @@ impl<'p> Walk<'_, 'p> {
                 range,
                 nonnull,
             } => {
-                let size = stored_bytes(ty)?;
-                let align = align.map_or_else(|| own_align(ty), Ok)?;
+                let size = stored_bytes(ty, self.m.llvm.target)?;
+                let align = align.map_or_else(|| own_align(ty, self.m.llvm.target), Ok)?;
                 let bytes = match self.operand(state, &Ty::Pointer, from)? {
                     Reg::Private(it) => self.read_private(state, &it, size, align)?,
                     Reg::Term(it) => {
@@ -367,21 +372,21 @@ impl<'p> Walk<'_, 'p> {
                 };
                 let it = self.operand(state, ty, value)?;
                 let bytes = self.bytes_of(ty, &it)?;
-                let align = align.map_or_else(|| own_align(ty), Ok)?;
+                let align = align.map_or_else(|| own_align(ty, self.m.llvm.target), Ok)?;
                 self.write_private(state, &to, bytes, align)?;
             }
-            Instruction::Step(size, from, index) => {
-                let index = self.number(state, &Ty::Int(64), index)?;
+            Instruction::Step(size, from, (ty, index)) => {
+                let index = self.number(state, ty, index)?;
+                // LLVM cuts an index to the width of an address, or extends its sign.
+                let index = self.resize(index, true, self.m.terms.word());
+                let more = self.m.terms.times(index, (*size).into());
                 let it = match self.operand(state, &Ty::Pointer, from)? {
                     Reg::Private(it) => {
-                        let index = self.m.terms.known(index);
-                        let index = index.ok_or("an unknown place in an `alloca`")?;
-                        Reg::Private(moved(it, (index as u64 as i64).wrapping_mul(*size as i64)))
+                        let more = self.m.terms.known(more);
+                        let more = more.ok_or("an unknown place in an `alloca`")?;
+                        Reg::Private(moved(it, signed(more, self.m.terms.word()) as i64))
                     }
-                    Reg::Term(from) => {
-                        let more = self.m.terms.times(index, (*size).into());
-                        Reg::Term(self.m.terms.add(from, more))
-                    }
+                    Reg::Term(from) => Reg::Term(self.m.terms.add(from, more)),
                     Reg::Undef => Reg::Undef,
                     _ => return Err("a step from no address".into()),
                 };
@@ -447,8 +452,8 @@ impl<'p> Walk<'_, 'p> {
                 *all.get_mut(*index).ok_or("a struct has fewer parts")? = it;
                 self.give(line, Reg::Struct(all))?;
             }
-            Instruction::ExtractElement(ty, whole, index) => {
-                let index = self.number_of(state, index)?;
+            Instruction::ExtractElement(ty, whole, (own, index)) => {
+                let index = self.number(state, own, index)?;
                 let Reg::Lanes(all) = self.operand(state, ty, whole)? else {
                     return Err("a lane of no vector".into());
                 };
@@ -479,8 +484,8 @@ impl<'p> Walk<'_, 'p> {
                 };
                 self.give(line, it)?;
             }
-            Instruction::InsertElement(ty, whole, (own, part), index) => {
-                let index = self.number_of(state, index)?;
+            Instruction::InsertElement(ty, whole, (own, part), (of, index)) => {
+                let index = self.number(state, of, index)?;
                 let index = self
                     .m
                     .terms
@@ -513,6 +518,17 @@ impl<'p> Walk<'_, 'p> {
                     .collect();
                 self.give(line, Reg::Lanes(lanes.ok_or("a shuffle has no such lane")?))?;
             }
+            // `mir2llvm` tests a strict operator there, and nothing in MIR is that branch.
+            Instruction::Branch(_, _, to)
+                if self.m.llvm.target == Target::Wasm32 && to == "trap" =>
+            {
+                return Err("a branch to `llvm.trap`, which tests an operator at 32 bits".into());
+            }
+            // It never returns, so MIR has to stop there too.
+            Instruction::Call {
+                callee: Operand::Global(name, 0),
+                ..
+            } if name == "llvm.trap" => return Ok(false),
             // Its text is empty, so it changes nothing. That is only hidden from the optimizer.
             Instruction::Hide(_) => {}
             Instruction::Call {
@@ -549,11 +565,6 @@ impl<'p> Walk<'_, 'p> {
         }
         state.at.1 += 1;
         Ok(true)
-    }
-
-    /// A constant of its own type.
-    fn number_of(&mut self, state: &mut State, it: &Operand) -> Step<T> {
-        self.number(state, &Ty::Int(64), it)
     }
 
     fn is_in_range(&mut self, state: &State, it: T, range: Option<(u128, u128)>, nonnull: bool) {
@@ -720,7 +731,7 @@ impl<'p> Walk<'_, 'p> {
         if how == Cast::Bitcast && from.lanes() != to.lanes() {
             let bits = self.lanes_of(state, from, a)?;
             let whole = self.m.terms.concat(&bits);
-            let bits = to.lane_bits()?;
+            let bits = to.lane_bits(self.m.llvm.target)?;
             return Ok(match to.lanes() {
                 None => Reg::Term(whole),
                 Some(count) => {
@@ -734,12 +745,12 @@ impl<'p> Walk<'_, 'p> {
             Cast::Bitcast | Cast::PtrToInt | Cast::PtrToAddr | Cast::IntToPtr
         ) {
             // They keep all bits, also those that have no value.
-            return match from.lane_bits()? == to.lane_bits()? {
+            return match from.lane_bits(self.m.llvm.target)? == to.lane_bits(self.m.llvm.target)? {
                 true => self.operand(state, from, a),
                 false => Err(format!("`{how}` to another size").into()),
             };
         }
-        let width = to.lane_bits()?;
+        let width = to.lane_bits(self.m.llvm.target)?;
         self.each(state, from, &[a], |walk, state, it| {
             let a = it[0];
             let own = walk.m.terms.width(a);
@@ -879,7 +890,8 @@ impl<'p> Walk<'_, 'p> {
                 else {
                     return Ok(false);
                 };
-                let size = self.number(state, &Ty::Int(64), &arguments[2].value.1)?;
+                let (ty, size) = &arguments[2].value;
+                let size = self.number(state, ty, size)?;
                 let size = self
                     .m
                     .terms
@@ -925,7 +937,7 @@ impl<'p> Walk<'_, 'p> {
                         (all[2], "`memcmp`'s second pointer isn't null"),
                         (all[3], "`memcmp` has bytes to compare"),
                     ] {
-                        let zero = self.m.terms.number(0);
+                        let zero = self.m.terms.zero();
                         let is_zero = self.m.terms.equal(it, zero);
                         let goal = self.m.terms.not(is_zero);
                         self.must(state, goal, &|| what.into());
@@ -945,7 +957,7 @@ impl<'p> Walk<'_, 'p> {
         // Every other computes, and mostly in each lane.
         let ty = &arguments
             .first()
-            .ok_or("a function without operands")?
+            .ok_or_else(|| format!("no rule for `{full}`"))?
             .value
             .0;
         let operands: Vec<&Operand> = arguments.iter().map(|it| &it.value.1).collect();
@@ -1011,7 +1023,7 @@ impl<'p> Walk<'_, 'p> {
             };
             let halves = self.m.terms.carryless(a, b);
             let value = self.m.terms.concat(&halves);
-            let width = result.lane_bits()?;
+            let width = result.lane_bits(self.m.llvm.target)?;
             let lanes = (0..result.lanes().ok_or("a carryless product without lanes")?)
                 .map(|i| Reg::Term(self.m.terms.extract(value, i * width, width)))
                 .collect();
@@ -1112,7 +1124,7 @@ impl<'p> Walk<'_, 'p> {
         } else {
             &operands[..]
         };
-        let width = result.lane_bits()?;
+        let width = result.lane_bits(self.m.llvm.target)?;
         let it = self.each(state, ty, own, |walk, state, it| {
             let own = walk.m.terms.width(it[0]);
             Ok(match (first, it) {
@@ -1218,30 +1230,40 @@ impl<'p> Walk<'_, 'p> {
         };
         let from = self.code.labels.iter().find(|it| *it.1 == state.at.0);
         let from = from.ok_or_else(wrong)?.0;
-        let (Instruction::Phi(Ty::Int(64), ways), Some(round)) = (&phi.does, phi.result) else {
+        let (Instruction::Phi(Ty::Int(bits), ways), Some(round)) = (&phi.does, phi.result) else {
             return Err(wrong());
         };
         let next = add.result.ok_or_else(wrong)?;
         let is_even = matches!(&ways[..], [(Operand::Number(0), first), (Operand::Register(it), second)]
             if first == from && second == own && *it == next);
-        let Instruction::Step(1, base, Operand::Register(by)) = &step.does else {
+        let Instruction::Step(1, base, (Ty::Int(step_bits), Operand::Register(by))) = &step.does
+        else {
             return Err(wrong());
         };
         let (
             Instruction::Binary(
                 op,
                 flags,
-                Ty::Int(64),
+                Ty::Int(add_bits),
                 Operand::Register(old),
                 Operand::Number(size),
             ),
-            Instruction::Compare(how, Ty::Int(64), Operand::Register(new), Operand::Number(total)),
+            Instruction::Compare(
+                how,
+                Ty::Int(test_bits),
+                Operand::Register(new),
+                Operand::Number(total),
+            ),
             Instruction::Branch(Operand::Register(done), end, again),
         ) = (&add.does, &test.does, &branch.does)
         else {
             return Err(wrong());
         };
+        // The reader takes a step by a word or by 64 bits, so the index never wraps before the end of an object.
         let is_shape = is_even
+            && [add_bits, test_bits, step_bits]
+                .iter()
+                .all(|it| *it == bits)
             && *op == Integer::Add
             && *flags == Default::default()
             && *how == Compare::Eq

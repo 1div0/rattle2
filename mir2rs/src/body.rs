@@ -3,7 +3,7 @@
 use crate::arms;
 use crate::emit::{Dispatch, Emitter, Method, Purpose, number};
 use crate::fold;
-use crate::fuse::{Fused, Reader, Steps};
+use crate::fuse::{Argument, Fused, Reader, Splat, Steps};
 use crate::ops::{self, Scalar};
 use crate::syntax::*;
 use crate::types::{Environment, Id, Result, Type, lookup};
@@ -50,6 +50,8 @@ struct Body<'e, 't, 'p> {
     lanes: Option<u64>,
     /// What gave the locals here their values.
     steps: Steps,
+    /// Vector locals that are known to contain one scalar in every lane.
+    splats: HashMap<usize, Splat>,
     numbers: HashMap<*const Statement, usize>,
     /// The number of the one that it writes.
     statement: Option<usize>,
@@ -119,6 +121,7 @@ pub fn text(
         depth: 1,
         lanes: None,
         steps: Steps::default(),
+        splats: HashMap::new(),
         numbers: marks::numbers(statements),
         statement: None,
     };
@@ -149,6 +152,47 @@ fn ends(statements: &[Statement]) -> bool {
         statements.last(),
         Some(Statement::Return(_) | Statement::Abort | Statement::Unreachable | Statement::Exit(_))
     )
+}
+
+/// Locals that any statement in this tree writes, including statements in nested control flow.
+fn written_locals(statements: &[Statement]) -> BTreeSet<usize> {
+    let mut written = BTreeSet::new();
+    fn visit(statements: &[Statement], written: &mut BTreeSet<usize>) {
+        for statement in statements {
+            match statement {
+                Statement::Assign(local, _)
+                | Statement::Bulk(local, ..)
+                | Statement::Vector(local, _)
+                | Statement::Call(local, ..)
+                | Statement::ReadConstant(local, ..) => {
+                    written.insert(*local);
+                }
+                Statement::Storage(local, _, body) => {
+                    written.insert(*local);
+                    visit(body, written);
+                }
+                Statement::WithWitness(opened) => visit(&opened.body, written),
+                Statement::Cond(_, on_true, on_false) => {
+                    visit(on_true, written);
+                    visit(on_false, written);
+                }
+                Statement::Switch(_, arms, otherwise) => {
+                    for (_, body) in arms {
+                        visit(body, written);
+                    }
+                    visit(otherwise, written);
+                }
+                Statement::Block(body) | Statement::Loop(body) => visit(body, written),
+                Statement::Store(..)
+                | Statement::Exit(_)
+                | Statement::Return(_)
+                | Statement::Abort
+                | Statement::Unreachable => {}
+            }
+        }
+    }
+    visit(statements, &mut written);
+    written
 }
 
 impl Body<'_, '_, '_> {
@@ -200,9 +244,35 @@ impl Body<'_, '_, '_> {
         self.depth += 1;
         // Another branch may have come before this one in the text, but not as it runs.
         self.steps.clear();
+        let outer_splats = self.splats.clone();
+        let written = written_locals(statements);
+        self.invalidate_splats(&written);
         self.statements(statements)?;
         self.depth -= 1;
+        // A branch or a block may not run, so values discovered only inside it cannot be assumed afterwards. A loop uses
+        // `inner_loop` below when an outer, loop-hoisted splat is deliberately useful inside its body.
+        self.invalidate_splats(&written);
+        self.splats
+            .retain(|local, source| outer_splats.get(local) == Some(source));
         Ok(())
+    }
+
+    fn inner_loop(&mut self, statements: &[Statement]) -> Result<()> {
+        self.depth += 1;
+        self.steps.clear();
+        let written = written_locals(statements);
+        self.invalidate_splats(&written);
+        self.statements(statements)?;
+        self.depth -= 1;
+        self.invalidate_splats(&written);
+        Ok(())
+    }
+
+    fn invalidate_splats(&mut self, written: &BTreeSet<usize>) {
+        self.splats.retain(|local, splat| {
+            !written.contains(local)
+                && !matches!(splat, Splat::Local(source) if written.contains(source))
+        });
     }
 
     fn statements(&mut self, statements: &[Statement]) -> Result<()> {
@@ -272,6 +342,20 @@ impl Body<'_, '_, '_> {
             None => None,
         };
         // Other statements hold more of them, or go elsewhere, and other calls may do anything.
+        let written_any = match statement {
+            Statement::Assign(local, _) | Statement::Vector(local, _) => Some(*local),
+            Statement::Call(local, ..) => Some(*local),
+            Statement::Bulk(local, ..)
+            | Statement::ReadConstant(local, ..)
+            | Statement::Storage(local, ..) => Some(*local),
+            _ => None,
+        };
+        if let Some(local) = written_any {
+            self.splats.remove(&local);
+            self.splats
+                .retain(|_, splat| !matches!(splat, Splat::Local(source) if *source == local));
+        }
+        // Unknown calls cannot be tracked as steps, but they still invalidate the local they write.
         let written = match statement {
             Statement::Assign(local, _) | Statement::Vector(local, _) => Some(*local),
             Statement::Call(local, ..) if step.is_some() => Some(*local),
@@ -284,11 +368,29 @@ impl Body<'_, '_, '_> {
             (Some(local), Some(fused)) => self.fused(local, &fused)?,
             _ => false,
         };
-        if !is_done {
+        let is_shift = if let (Some(step), Statement::Call(local, _, _)) = (&step, statement)
+            && let Some((op, arguments)) = Steps::shift(step)
+        {
+            self.shift_call(*local, op, arguments)?
+        } else {
+            false
+        };
+        if !is_done && !is_shift {
             self.lines_of(statement)?;
         }
         match written {
-            Some(local) => self.steps.assign(local, step),
+            Some(local) => {
+                let splat = step
+                    .as_ref()
+                    .and_then(Steps::splat)
+                    .and_then(|splat| self.known_splat(splat));
+                if matches!(self.emitter.types.get(self.locals[local]), Type::Simd(..))
+                    && let Some(splat) = splat
+                {
+                    self.splats.insert(local, splat);
+                }
+                self.steps.assign(local, step)
+            }
             None => self.steps.clear(),
         }
         self.statement = around;
@@ -321,6 +423,41 @@ impl Body<'_, '_, '_> {
         self.emitter.has_vectors = true;
         let name = self.emitter.ty(own)?;
         self.set(local, &format!("{name}(simd::{function}(SET{values}))"));
+        Ok(true)
+    }
+
+    fn shift_call(&mut self, local: usize, op: Binary, arguments: [Argument; 2]) -> Result<bool> {
+        let own = self.local(local)?;
+        let Type::Simd(lane, count) = *self.emitter.types.get(own) else {
+            return Ok(false);
+        };
+        let Some(number) = (match self.emitter.types.get(lane) {
+            Type::Int(number) => Some(*number),
+            _ => None,
+        }) else {
+            return Ok(false);
+        };
+        if self.registers_hold(lane).is_err() {
+            return Ok(false);
+        }
+        let [a, b] = arguments.map(|argument| match argument {
+            Argument::Local(local) => Operand::Copy(local),
+            Argument::Constant(bits) => Operand::Constant(bits, Ty::Int(number)),
+        });
+        let ((a_lanes, left), (_, right)) = (self.lanes_of(&a, count)?, self.lanes_of(&b, count)?);
+        if left != self.scalar(lane)? || left != right || !matches!(left, Scalar::Number(_)) {
+            return Ok(false);
+        }
+        let is_left = matches!(op, Binary::Shl(_));
+        let Some((amount, _)) = self.scalar_shift_amount(&b, count)? else {
+            return Ok(false);
+        };
+        let step = ops::binary(op, left, right, "a", &amount)?;
+        let value =
+            format!("simd::shift_scalar(SET, {is_left}, {a_lanes}, {amount} as u32, |a| {step})");
+        let name = self.emitter.ty(own)?;
+        self.emitter.has_vectors = true;
+        self.set(local, &format!("{name}({value})"));
         Ok(true)
     }
 
@@ -484,9 +621,20 @@ impl Body<'_, '_, '_> {
         } else {
             format!("'b{label}: {{")
         });
-        self.inner(body)?;
+        let outer_splats = self.splats.clone();
+        if is_loop {
+            self.inner_loop(body)?;
+        } else {
+            self.inner(body)?;
+        }
         self.line("}");
         let exits = self.scopes.pop().and_then(|it| it.exits);
+        if is_loop {
+            // Keep only splats that were already established before the loop and survived every pass through its body.
+            // New assignments in a loop are not available after its first iteration is complete.
+            self.splats
+                .retain(|local, source| outer_splats.get(local) == Some(source));
+        }
         // A loop's end goes round again, so only an `exit` of a block around it gets any further.
         self.assigned = match is_loop {
             true => None,
@@ -800,6 +948,56 @@ impl Body<'_, '_, '_> {
         })
     }
 
+    /// A shift amount that is one scalar in every lane, either because MIR gave a scalar operand or because the vector was
+    /// made by a `Simd::splat` whose source has not been reassigned.
+    fn scalar_shift_amount(
+        &mut self,
+        operand: &Operand,
+        count: u64,
+    ) -> Result<Option<(String, Scalar)>> {
+        let (value, ty) = self.operand(operand)?;
+        match *self.emitter.types.get(ty) {
+            Type::Simd(lane, lanes) if lanes == count => {
+                let Operand::Copy(local) = *operand else {
+                    return Ok(None);
+                };
+                let Some(splat) = self.splats.get(&local).copied() else {
+                    return Ok(None);
+                };
+                match splat {
+                    Splat::Local(source) => {
+                        let (value, found) = self.operand(&Operand::Copy(source))?;
+                        if found != lane {
+                            return Ok(None);
+                        }
+                        Ok(Some((value, self.scalar(found)?)))
+                    }
+                    Splat::Constant(bits) => {
+                        let value = self.emitter.scalar(bits, lane)?;
+                        Ok(Some((value, self.scalar(lane)?)))
+                    }
+                }
+            }
+            _ => Ok(Some((value, self.scalar(ty)?))),
+        }
+    }
+
+    fn known_splat(&self, splat: Splat) -> Option<Splat> {
+        match splat {
+            Splat::Constant(_) => Some(splat),
+            Splat::Local(source)
+                if !matches!(self.emitter.types.get(self.locals[source]), Type::Simd(..)) =>
+            {
+                Some(splat)
+            }
+            Splat::Local(source) => self
+                .splats
+                .get(&source)
+                .copied()
+                .and_then(|splat| self.known_splat(splat)),
+        }
+    }
+
     /// The lanes of an operator that some target has an instruction for. The caller has checked its types.
     fn in_registers(&mut self, rvalue: &Rvalue, lane: Id, count: u64) -> Result<Option<String>> {
         let Ok(result) = self.registers_hold(lane) else {
@@ -821,15 +1019,26 @@ impl Body<'_, '_, '_> {
             (Rvalue::Binary(op @ (Binary::Shl(mode) | Binary::Shr(mode)), _, a, b), _)
                 if *mode == Mode::Wrapping =>
             {
-                let ((a, left), (b, right)) = (self.lanes_of(a, count)?, self.lanes_of(b, count)?);
+                let ((a_lanes, left), (b_lanes, right)) =
+                    (self.lanes_of(a, count)?, self.lanes_of(b, count)?);
                 if left != right || !matches!(left, Scalar::Number(_)) {
                     return Ok(None);
                 }
-                let step = ops::binary(*op, left, right, "a", "b")?;
                 let is_left = matches!(op, Binary::Shl(_));
-                Some(format!(
-                    "simd::shift(SET, {is_left}, {a}, {b}, |a| a as u32, |a, b| {step})"
-                ))
+                match self.scalar_shift_amount(b, count)? {
+                    Some((amount, _)) => {
+                        let step = ops::binary(*op, left, right, "a", &amount)?;
+                        Some(format!(
+                            "simd::shift_scalar(SET, {is_left}, {a_lanes}, {amount} as u32, |a| {step})"
+                        ))
+                    }
+                    None => {
+                        let step = ops::binary(*op, left, right, "a", "b")?;
+                        Some(format!(
+                            "simd::shift(SET, {is_left}, {a_lanes}, {b_lanes}, |a| a as u32, |a, b| {step})"
+                        ))
+                    }
+                }
             }
             (Rvalue::Binary(op, _, a, b), _) => {
                 let Some(name) = register_op(*op) else {

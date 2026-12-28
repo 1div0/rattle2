@@ -144,3 +144,43 @@ for a in [0u64, 1, 0x36ee7c87, 1 << 63, 0xfeedface01234567, u64::MAX] {
         assert_eq!(mir::product(a as u32, b as u32), expected as u32);
     }
 }
+
+// Each width and sign through memory, against the definition one bit at a time.
+macro_rules! check {
+    ($ty:ty, $bits:ty, $deposit:ident, $extract:ident, $product:ident) => {
+        // Alternating bits, both ends, all of the low or the high half, and numbers without a pattern.
+        let half = <$bits>::MAX >> (<$bits>::BITS / 2);
+        let mixed = 0x9e3779b97f4a7c15f39cc0605cedc835u128;
+        let top = 1 << (<$bits>::BITS - 1);
+        let all: [$bits; 10] = [
+            0, 1, top, top | 1, <$bits>::MAX, half, !half, <$bits>::MAX / 3, mixed as $bits,
+            (mixed >> 64) as $bits,
+        ];
+        for a in all {
+            for b in all {
+                let (mut deposited, mut extracted, mut product, mut rank) = (0, 0, 0, 0);
+                for i in 0..<$bits>::BITS {
+                    if b >> i & 1 != 0 {
+                        deposited |= (a >> rank & 1) << i;
+                        extracted |= (a >> i & 1) << rank;
+                        product ^= a << i;
+                        rank += 1;
+                    }
+                }
+                let (mut x, mut y, mut out) = (a as $ty, b as $ty, [0 as $ty; 3]);
+                let (x, y) = ((&raw mut x).cast(), (&raw mut y).cast());
+                mir::$deposit(x, y, (&raw mut out[0]).cast());
+                mir::$extract(x, y, (&raw mut out[1]).cast());
+                mir::$product(x, y, (&raw mut out[2]).cast());
+                let expected = [deposited, extracted, product];
+                assert_eq!(out.map(|it| it as $bits), expected, "{} {a:#x} {b:#x}", stringify!($ty));
+            }
+        }
+    };
+}
+check!(i8, u8, deposit_i8, extract_bits_i8, product_i8);
+check!(i16, u16, deposit_i16, extract_bits_i16, product_i16);
+check!(i32, u32, deposit_i32, extract_bits_i32, product_i32);
+check!(i64, u64, deposit_i64, extract_bits_i64, product_i64);
+check!(i128, u128, deposit_i128, extract_bits_i128, product_i128);
+check!(u128, u128, deposit_u128, extract_bits_u128, product_u128);
