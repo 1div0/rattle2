@@ -475,7 +475,8 @@
 {"call":"write_setup","args":["Lite07",{"probe":"None","path":null,"role":null,"cost":null,"hop":"12","node":null,"token":null,"ietf":false,"track_resync":false,"implementation":null}],"result":{"Ok":"0100"}}
 {"call":"read_setup","args":["Lite07","0100"],"result":{"Ok":{"message":{"probe":"None","path":null,"role":null,"cost":null,"hop":null,"node":null,"token":null,"ietf":false,"track_resync":false,"implementation":null},"consumed":"2"}}}
 {"call":"read_announce","args":["Lite07",""],"result":{"Err":"Short"}}
-{"call":"write_announce","args":["Lite07","Skipped"],"result":{"Err":"Unsupported"}}
+{"call":"write_announce","args":["Lite07","Ok"],"result":{"Ok":"0600"}}
+{"call":"read_announce","args":["Lite07","0600"],"result":{"Ok":{"message":"Ok","consumed":"2"}}}
 {"call":"read_subscribe","args":["Lite07",""],"result":{"Err":"Short"}}
 {"call":"write_subscribe","args":["Lite07",{"id":"2","broadcast":"demo/me","identity":null,"node":null,"track":"video","priority":1,"max_delay":null,"ranges":[{"start":null,"end":null,"priority":1,"order":"Descending"}],"order":"Ascending","meta":false}],"result":{"Ok":"18020764656d6f2f6d6500000005766964656f018100000000"}}
 {"call":"read_subscribe","args":["Lite07","18020764656d6f2f6d6500000005766964656f018100000000"],"result":{"Ok":{"message":{"id":"2","broadcast":"demo/me","identity":null,"node":null,"track":"video","priority":1,"max_delay":null,"ranges":[{"start":null,"end":null,"priority":1,"order":"Descending"}],"order":"Descending","meta":false},"consumed":"25"}}}

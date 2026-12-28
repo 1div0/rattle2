@@ -14,7 +14,7 @@
 // - `+ transfer` gives an `EncodedVideoChunk` each buffer that the loop has made, and `+ byob` reads into one buffer again and again.
 // - `+ reuse` copies each chunk of a stream to one buffer of JavaScript's, in the very loop that `linear` has for the module's memory.
 
-import { named } from "./bench.mjs";
+import { named } from "./glue.mjs";
 
 const hasCodecs = typeof EncodedVideoChunk !== "undefined";
 /** Two varints of 9 bytes. */

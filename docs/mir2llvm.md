@@ -416,31 +416,32 @@ By the name of the construct, and of the function that has it:
 
 | | Exports | the former WebAssembly GC backend | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
 |---|---:|---:|---:|---:|---:|
-| `moq_auth` | 41 | 55,153 / 65,466 | 37,175 / 49,543 | 48,799 / 61,167 | 24% |
-| `moq_wire` | 10 | 129,748 / 145,483 | 81,690 / 98,261 | 109,967 / 126,538 | 32% |
-| `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,951 / 47,804 | 44,864 / 58,717 | 29% |
-| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,204 / 58,205 | 61,133 / 75,134 | 34% |
-| `moq_route` | 55 | 627,815 / 639,271 | 268,096 / 281,426 | 568,264 / 581,594 | 56% |
-| `moq_track` | 73 | 165,355 / 176,014 | 98,072 / 110,776 | 145,309 / 158,013 | 37% |
-| `qmux` | 52 | 149,936 / 160,473 | 82,735 / 95,325 | 115,469 / 128,059 | 41% |
+| `moq_auth` | 41 | 55,153 / 65,466 | 37,163 / 50,467 | 48,797 / 62,101 | 23% |
+| `moq_wire` | 24 | 129,748 / 145,483 | 84,889 / 102,963 | 113,770 / 131,844 | 29% |
+| `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,963 / 48,740 | 44,876 / 59,653 | 28% |
+| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,214 / 59,139 | 61,146 / 76,071 | 33% |
+| `moq_wire`, per-message read and write | 14 | — | 26,309 / 39,725 | 33,382 / 46,798 | — |
+| `moq_route` | 55 | 627,815 / 639,271 | 268,105 / 282,359 | 568,274 / 582,528 | 56% |
+| `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,523 | 146,919 / 160,547 | 36% |
+| `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,260 | 115,482 / 128,996 | 40% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 56,873 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. The generic exports remain for compatibility.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
 
-**Modules of only the recorded cases**, `-Oz` / `-O3`, with the 415 bytes of JavaScript that lend a slice. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
+**Modules of only the recorded cases**, `-Oz` / `-O3`, with the 820 bytes of JavaScript that lend a slice. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
 | | `mir2rs` | the former WebAssembly GC backend | `mir2llvm` |
 |---|---:|---:|---:|
-| `varint` | 13,691 / 13,553 | 1,416 / 1,357 | 1,987 / 2,169 |
-| `comb` | 14,009 / 13,646 | 1,610 / 1,613 | 2,606 / 2,577 |
-| `moq_auth` | 45,732 / 55,806 | 55,364 / 51,658 | 36,234 / 46,163 |
-| `moq_wire` | 157,352 / 222,879 | 257,580 / 251,348 | 154,042 / 215,154 |
-| `moq_route` | 236,779 / 530,525 | 622,439 / 611,211 | 264,617 / 562,479 |
-| `moq_track` | 100,616 / 150,626 | 156,096 / 153,631 | 90,801 / 134,610 |
-| `qmux` | 96,093 / 139,499 | 163,659 / 160,207 | 89,915 / 123,744 |
-| `moq_mux_core` | 32,177 / 38,183 | 27,016 / 25,991 | 20,270 / 25,774 |
-| `slab` | 23,900 / 25,049 | 15,522 / 14,977 | 11,286 / 13,421 |
-| `moq_json` | 20,355 / 22,036 | 11,652 / 11,121 | 9,458 / 11,987 |
-| `moq_msf` | 33,104 / 39,008 | 34,359 / 30,677 | 22,028 / 27,838 |
+| `varint` | 14,096 / 13,958 | 1,416 / 1,357 | 2,400 / 2,583 |
+| `comb` | 14,414 / 14,051 | 1,610 / 1,613 | 3,021 / 2,993 |
+| `moq_auth` | 46,137 / 56,211 | 55,364 / 51,658 | 36,663 / 46,595 |
+| `moq_wire` | 157,741 / 223,171 | 257,580 / 251,348 | 154,457 / 215,576 |
+| `moq_route` | 237,184 / 530,930 | 622,439 / 611,211 | 265,031 / 562,894 |
+| `moq_track` | 101,009 / 151,074 | 156,096 / 153,631 | 91,170 / 135,057 |
+| `qmux` | 96,498 / 139,904 | 163,659 / 160,207 | 90,331 / 124,158 |
+| `moq_mux_core` | 32,582 / 38,588 | 27,016 / 25,991 | 20,685 / 26,190 |
+| `slab` | 24,305 / 25,454 | 15,522 / 14,977 | 11,702 / 13,842 |
+| `moq_json` | 20,760 / 22,441 | 11,652 / 11,121 | 9,874 / 12,400 |
+| `moq_msf` | 33,509 / 39,413 | 34,359 / 30,677 | 22,443 / 28,257 |
 
 `mir2rs -Oz` stays smaller on `moq_route` alone, by 11%, and takes 0.7 to 1.5 times as long as ours at `-Oz` on MoQ's cores.
 

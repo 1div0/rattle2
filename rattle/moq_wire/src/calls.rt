@@ -250,7 +250,7 @@ fn wrappers(log: &mut Log<Here>) {
         call!(log, read_setup(version, bytes.as_slice()));
     }
     call!(log, read_announce(version, &[]));
-    if let Ok(bytes) = call!(log, write_announce(version, Announce::Skipped)) {
+    if let Ok(bytes) = call!(log, write_announce(version, Announce::Ok)) {
         call!(log, read_announce(version, bytes.as_slice()));
     }
     let subscribe = Subscribe {

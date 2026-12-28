@@ -75,10 +75,21 @@ PACKAGES = {
     "moq_wire": ("moq_wire", []),
     "moq_wire, read": ("moq_wire", [WIRE + "read"]),
     "moq_wire, read and write": ("moq_wire", [WIRE + "read", WIRE + "write"]),
+    "moq_wire, per-message": ("moq_wire", [WIRE + it for it in (
+        "read_group", "write_group", "read_datagram", "write_datagram", "read_setup", "write_setup",
+        "read_announce", "write_announce", "read_subscribe", "write_subscribe", "read_tracks", "write_tracks",
+        "read_goaway", "write_goaway",
+    )]),
     "moq_route": ("moq_route", []),
     "moq_track": ("moq_track", []),
     "qmux": ("qmux", []),
 }
+
+def package_exports(crate):
+    """The exports of `snek js` without `--include-tests`."""
+    rs = tomllib.loads((REPO / "rattle" / crate / "snek.toml").read_text())["rs"]
+    interpreted = set(rs.get("interpreted", []))
+    return [path for path in rs["exports"] if path not in interpreted and "::cases::" not in path]
 
 def paths(crate):
     if crate == "collections":
@@ -116,12 +127,14 @@ def wire_sizes():
         folder = OUT / f"wire-{name}"
         flags = [flag for it in exports for flag in ("--export", f"moq_wire::messages::{it}")]
         run(example("web"), folder, "rattle/moq_wire", *( ["--size"] if exports else []), *flags, cwd=REPO)
-        files = [folder / f"index.{ext}" for ext in ("wasm", "mjs", "json")]
+        files = [folder / file for file in ("index.wasm", "index.mjs", "index.json", "shared.mjs")]
         sizes[name] = {"wasm": gzipped(files[0]), "runtime": gzipped(*files)}
     return sizes
 
 def package_sizes(name):
     crate, exports = PACKAGES[name]
+    if not exports:
+        exports = package_exports(crate)
     folder = OUT / "packages" / name.replace(", ", "-").replace(" ", "-")
     folders = {it: folder / it.replace(" ", "") for it in ("llvm -Oz", "llvm -O3")}
     folder.mkdir(parents=True, exist_ok=True)
@@ -284,7 +297,7 @@ def main():
     run("cargo", "build", "-q", "--release", "-p", "mir2llvm", "--examples", cwd=REPO)
     if arguments == ["web"]:
         return web()
-    glue = HERE / "bench.mjs"
+    glue = HERE / "glue.mjs"
     micro = OUT / "micro.wasm"
     run("wasm-as", *(f"--enable-{it}" for it in FEATURES), HERE / "micro.wat", "-o", micro)
     crates = ["comb", *CASES]
