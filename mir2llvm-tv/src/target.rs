@@ -1,8 +1,8 @@
 //! What LLVM's instructions do, by its language reference. Those that nothing else can see run here, until one that can be seen comes.
 
 use crate::llvm::{
-    Argument, Cast, Compare, CompareFloats, Floating, Instruction, Integer, Line, Operand, Target,
-    Ty, own_align, stored_bytes,
+    Argument, Cast, Compare, CompareFloats, Floating, Instruction, Integer, Line, Operand, Ty,
+    own_align, stored_bytes,
 };
 use crate::rope::{Piece, Rope};
 use crate::term::{Arithmetic, Count, Float, Op, T, signed};
@@ -518,12 +518,6 @@ impl<'p> Walk<'_, 'p> {
                     .collect();
                 self.give(line, Reg::Lanes(lanes.ok_or("a shuffle has no such lane")?))?;
             }
-            // `mir2llvm` tests a strict operator there, and nothing in MIR is that branch.
-            Instruction::Branch(_, _, to)
-                if self.m.llvm.target == Target::Wasm32 && to == "trap" =>
-            {
-                return Err("a branch to `llvm.trap`, which tests an operator at 32 bits".into());
-            }
             // It never returns, so MIR has to stop there too.
             Instruction::Call {
                 callee: Operand::Global(name, 0),
@@ -783,11 +777,12 @@ impl<'p> Walk<'_, 'p> {
                 Cast::UiToFp => walk.m.terms.float(Float::OfUnsigned, vec![a], width),
                 Cast::FpExt | Cast::FpTrunc => walk.m.terms.float(Float::Convert, vec![a], width),
                 Cast::FpToSi | Cast::FpToUi => {
-                    let (op, fits) = match how {
-                        Cast::FpToSi => (Float::ToSigned, Float::FitsSigned),
-                        _ => (Float::ToUnsigned, Float::FitsUnsigned),
+                    let is_signed = how == Cast::FpToSi;
+                    let op = match is_signed {
+                        true => Float::ToSigned,
+                        false => Float::ToUnsigned,
                     };
-                    let goal = walk.m.fits_float(fits, a, width);
+                    let goal = walk.m.terms.fits_float(a, is_signed, width);
                     walk.must(state, goal, &|| format!("`{how}` is of a number that fits"));
                     walk.m.terms.float(op, vec![a], width)
                 }
@@ -1097,18 +1092,22 @@ impl<'p> Walk<'_, 'p> {
             return Ok(true);
         }
         if let Some((sign, how)) = overflowing(name) {
-            let a = self.number(state, ty, operands[0])?;
-            let b = self.number(state, ty, operands[1])?;
-            let low = match how {
-                Arithmetic::Add => self.m.terms.add(a, b),
-                Arithmetic::Sub => self.m.terms.sub(a, b),
-                Arithmetic::Mul => self.m.terms.binary(Op::Mul, a, b),
-            };
-            let overflows = self.m.terms.overflows(how, sign, a, b);
-            self.give(
-                line,
-                Reg::Struct(vec![Reg::Term(low), Reg::Term(overflows)]),
-            )?;
+            let a = self.lanes_of(state, ty, operands[0])?;
+            let b = self.lanes_of(state, ty, operands[1])?;
+            let (mut low, mut flags) = (Vec::new(), Vec::new());
+            for (a, b) in a.into_iter().zip(b) {
+                low.push(Reg::Term(match how {
+                    Arithmetic::Add => self.m.terms.add(a, b),
+                    Arithmetic::Sub => self.m.terms.sub(a, b),
+                    Arithmetic::Mul => self.m.terms.binary(Op::Mul, a, b),
+                }));
+                flags.push(Reg::Term(self.m.terms.overflows(how, sign, a, b)));
+            }
+            let parts = [low, flags].map(|mut it| match ty.lanes() {
+                Some(_) => Reg::Lanes(it),
+                None => it.swap_remove(0),
+            });
+            self.give(line, Reg::Struct(parts.into()))?;
             return Ok(true);
         }
         // The last operand of these is a flag, and of one type.
@@ -1320,7 +1319,7 @@ impl<'p> Walk<'_, 'p> {
 
 fn overflowing(name: &str) -> Option<(bool, Arithmetic)> {
     let (first, rest) = name.split_once(".with.overflow.")?;
-    rest.starts_with('i').then_some(())?;
+    rest.starts_with(['i', 'v']).then_some(())?;
     let how = match first.get(1..)? {
         "add" => Arithmetic::Add,
         "sub" => Arithmetic::Sub,

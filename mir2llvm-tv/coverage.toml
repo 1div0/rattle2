@@ -1,5 +1,8 @@
 # What the gate checks, and each function there that isn't validated. A function that fails, or that no solver settles, is never fine.
 #
+# Each path is checked for x86-64 Linux, by its own lists, and for wasm32, by those of its `wasm32`. A path without that has nothing to list
+# for wasm32, and is checked for it all the same.
+#
 # `untranslated` are exports that `mir2llvm` refuses, so they have no LLVM. `unreached` are functions and statics that nothing
 # validated ever calls or names, where MIR lets it get to: mostly a generic's branch that its arguments rule out. `refused` are those
 # that this has no rule for, and there are none now.
@@ -38,13 +41,56 @@ unreached = [
   "core::slice::views::to_mut_array",
 ]
 
+["rattle/boundary".wasm32]
+untranslated = [
+  "boundary::aliases::asked",
+  "boundary::cases::count_if",
+  "boundary::cases::deposit",
+  "boundary::cases::deposit_cases",
+  "boundary::cases::levels",
+  "boundary::cases::operators",
+  "boundary::cases::remaining",
+  "boundary::cases::remaining_cases",
+  "boundary::owned::impl-Vault::deposit",
+  "boundary::owned::owned_cases",
+  "boundary::owned::returned",
+  "boundary::values::chosen",
+  "boundary::values::coded",
+  "boundary::values::piped",
+  "boundary::values::sent",
+  "boundary::values::values_cases",
+]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::simd::shuffles::alternate",
+  "core::simd::shuffles::recount",
+  "core::simd::shuffles::reversed",
+  "core::simd::shuffles::rotated",
+  "core::simd::shuffles::woven",
+  "core::slice::views::to_mut_array",
+]
+
 ["rattle/h264_transform"]
 unreached = [
   "core::slice::views::empty_mut",
   "core::slice::views::to_mut_array",
 ]
 
+["rattle/h264_transform".wasm32]
+unreached = [
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
 ["rattle/kuic_wire"]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/kuic_wire".wasm32]
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -59,10 +105,31 @@ unreached = [
   "core::slice::views::to_mut_array",
 ]
 
+["rattle/moq_auth".wasm32]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
 ["rattle/moq_track"]
 unreached = ["LEDGER"]
 
+["rattle/moq_track".wasm32]
+unreached = [
+  "LEDGER",
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
+]
+
 ["rattle/moq_wire"]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/moq_wire".wasm32]
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -74,6 +141,13 @@ unreached = [
 ["rattle/varint"]
 
 ["rattle/wire_simd"]
+unreached = [
+  "core::process::abort",
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/wire_simd".wasm32]
 unreached = [
   "core::process::abort",
   "core::slice::views::empty_mut",

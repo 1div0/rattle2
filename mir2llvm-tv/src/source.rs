@@ -18,6 +18,15 @@ pub struct Address {
     pub is_unaligned: bool,
 }
 
+/// A strict operator in one lane of a vector, at 32 bits.
+pub struct Strict {
+    /// Where it has a result.
+    holds: T,
+    /// How many branches LLVM has for that.
+    tests: usize,
+    what: String,
+}
+
 /// A witness, or the address of a table for one.
 pub enum Witness {
     Known(Id),
@@ -141,25 +150,49 @@ impl Walk<'_, '_> {
         self.given(state, fact)
     }
 
-    /// What Rattle's proof says of a strict operator, by which the program never faults there. The proof is for 64 bits. With fewer an
-    /// operator on a `usize` may have no result, so there this takes only what holds anyway.
-    fn proved(&mut self, state: &mut State, fact: T, what: &dyn Fn() -> String) -> Step<()> {
+    /// Goes on from a strict operator, which has a result only where `holds`. Rattle proves for 64 bits that this is always so. With
+    /// fewer nothing is taken from that proof: LLVM has to test it, and to trap where it doesn't hold.
+    ///
+    /// `tests` is how many branches `mir2llvm` writes for that. It only says where they end, so a wrong number fails a goal.
+    fn strict(
+        &mut self,
+        state: &mut State,
+        holds: T,
+        tests: usize,
+        what: &dyn Fn() -> String,
+    ) -> Step<()> {
         if self.m.terms.word() == 64 {
-            return self.given(state, fact);
+            return self.given(state, holds);
         }
-        match self.m.terms.is_true(fact) || state.known.contains(&fact) {
-            true => Ok(()),
-            false => Err(format!(
-                "no rule at 32 bits for {}, which may have no result",
-                what()
-            )
-            .into()),
+        match &mut self.lanes {
+            // LLVM tests all lanes at once.
+            Some(all) => all.push(Strict {
+                holds,
+                tests,
+                what: what(),
+            }),
+            None => self.traps_unless(state, holds, tests, what)?,
         }
+        Ok(())
     }
 
-    fn proved_not(&mut self, state: &mut State, it: T, what: &dyn Fn() -> String) -> Step<()> {
-        let fact = self.m.terms.not(it);
-        self.proved(state, fact, what)
+    /// Does an operator in each lane of a vector.
+    fn each_lane(&mut self, state: &mut State, rvalue: &Rvalue, count: u64) -> Step<Vec<T>> {
+        let before = self.lanes.replace(Vec::new());
+        let lanes: Step<Vec<T>> = (0..count)
+            .map(|lane| self.operator(state, rvalue, Some(lane)))
+            .collect();
+        let all = std::mem::replace(&mut self.lanes, before);
+        let lanes = lanes?;
+        let all = all.unwrap_or_default();
+        if let Some(first) = all.first() {
+            let mut holds = first.holds;
+            for it in &all[1..] {
+                holds = self.m.terms.and(holds, it.holds);
+            }
+            self.traps_unless(state, holds, first.tests, &|| first.what.clone())?;
+        }
+        Ok(lanes)
     }
 
     /// A value that nothing is known of, as a call gives one. The name is for a counterexample.
@@ -693,7 +726,8 @@ impl Walk<'_, '_> {
             (Kind::Bool | Kind::Unsigned | Kind::Signed, Unary::Not) => self.m.terms.not(a),
             (Kind::Signed, Unary::Neg) => {
                 let overflows = self.m.terms.overflows(Arithmetic::Sub, true, zero, a);
-                self.proved_not(state, overflows, &|| format!("`{op:?}`"))?;
+                let fits = self.m.terms.not(overflows);
+                self.strict(state, fits, 1, &|| format!("`{op:?}`"))?;
                 self.m.terms.sub(zero, a)
             }
             (Kind::Signed, Unary::Abs(mode)) => {
@@ -701,7 +735,8 @@ impl Walk<'_, '_> {
                 let is_least = self.m.terms.equal(a, least);
                 match mode {
                     Mode::Strict => {
-                        self.proved_not(state, is_least, &|| format!("`{op:?}`"))?;
+                        let fits = self.m.terms.not(is_least);
+                        self.strict(state, fits, 1, &|| format!("`{op:?}`"))?;
                         self.m.terms.absolute(a)
                     }
                     Mode::Wrapping => self.m.terms.absolute(a),
@@ -843,7 +878,8 @@ impl Walk<'_, '_> {
             match mode {
                 Mode::Strict => {
                     let overflows = self.m.terms.overflows(how, is_signed, a, b);
-                    self.proved_not(state, overflows, &|| format!("`{op:?}`"))?;
+                    let fits = self.m.terms.not(overflows);
+                    self.strict(state, fits, 1, &|| format!("`{op:?}`"))?;
                 }
                 Mode::Wrapping => {}
                 Mode::Saturating => return Ok(self.m.terms.saturating(how, is_signed, a, b)),
@@ -860,7 +896,15 @@ impl Walk<'_, '_> {
                 let is_rem = matches!(op, Binary::Rem(_));
                 let zero = self.m.terms.constant(0, width);
                 let is_zero = self.m.terms.equal(b, zero);
-                self.proved_not(state, is_zero, &|| format!("`{op:?}`"))?;
+                let mut holds = self.m.terms.not(is_zero);
+                let mut tests = 1;
+                if mode == Mode::Strict && is_signed {
+                    let fits = self.m.terms.quotient_fits(a, b);
+                    holds = self.m.terms.and(holds, fits);
+                    tests = 2;
+                }
+                // `mir2llvm` tests it in each mode.
+                self.strict(state, holds, tests, &|| format!("`{op:?}`"))?;
                 let how = match (is_rem, is_signed) {
                     (false, false) => Op::UDiv,
                     (false, true) => Op::SDiv,
@@ -869,14 +913,7 @@ impl Walk<'_, '_> {
                 };
                 match mode {
                     Mode::AnyNan => return refused(),
-                    Mode::Strict | Mode::Wrapping | Mode::Saturating if !is_signed => {
-                        self.m.terms.binary(how, a, b)
-                    }
-                    Mode::Strict => {
-                        let fits = self.m.terms.quotient_fits(a, b);
-                        self.proved(state, fits, &|| format!("`{op:?}`"))?;
-                        self.m.terms.binary(how, a, b)
-                    }
+                    _ if !is_signed || mode == Mode::Strict => self.m.terms.binary(how, a, b),
                     // Only a quotient by -1 can be out of range, and that is the opposite.
                     _ => {
                         let zero = self.m.terms.constant(0, width);
@@ -913,11 +950,13 @@ impl Walk<'_, '_> {
                     Mode::Strict => {
                         let end = self.m.terms.constant(width.into(), self.m.terms.width(b));
                         let is_inside = self.m.terms.less(false, b, end);
-                        self.proved(state, is_inside, &|| format!("`{op:?}`"))?;
-                        // It is the same number at the other width.
+                        // It is the same number at the other width, so this says no more.
                         let end = self.m.terms.constant(width.into(), width);
-                        let is_inside = self.m.terms.less(false, amount, end);
-                        self.given(state, is_inside)?;
+                        let is_same = self.m.terms.less(false, amount, end);
+                        let holds = self.m.terms.and(is_inside, is_same);
+                        // `mir2llvm` tests a wider amount before it cuts that, and once more after.
+                        let tests = 1 + usize::from(right.width() > width);
+                        self.strict(state, holds, tests, &|| format!("`{op:?}`"))?;
                         self.shift(op, is_signed, a, amount)
                     }
                     Mode::Wrapping => {
@@ -1002,45 +1041,49 @@ impl Walk<'_, '_> {
             }
             Cast::Exact if is_integer(from) && is_integer(to) => {
                 let sign = self.m.terms.extract(a, own - 1, 1);
-                let what = || format!("the cast `{cast:?}` from {from:?} to {to:?}");
                 // The number has to be one of both types.
+                let mut holds = self.m.terms.bit(true);
+                let mut fits = |walk: &mut Self, is_signed: bool| {
+                    let it = walk.m.terms.fits(a, is_signed, width);
+                    holds = walk.m.terms.and(holds, it);
+                };
+                // `mir2llvm` tests whether it is the same back at its own type, and mostly also a sign.
+                let mut tests = 1;
                 match (from.is_signed(), to.is_signed()) {
-                    (false, false) if own > width => {
-                        let fits = self.m.terms.fits(a, false, width);
-                        self.proved(state, fits, &what)?;
-                    }
-                    (true, true) if own > width => {
-                        let fits = self.m.terms.fits(a, true, width);
-                        self.proved(state, fits, &what)?;
-                    }
+                    (false, false) if own > width => fits(self, false),
+                    (true, true) if own > width => fits(self, true),
                     (true, false) => {
-                        self.proved_not(state, sign, &what)?;
                         if own > width {
-                            let fits = self.m.terms.fits(a, false, width);
-                            self.proved(state, fits, &what)?;
+                            fits(self, false);
                         }
+                        let is_positive = self.m.terms.not(sign);
+                        holds = self.m.terms.and(holds, is_positive);
+                        tests = 2;
                     }
                     (false, true) if own >= width => {
-                        let top = self.m.terms.extract(a, width - 1, 1);
-                        self.proved_not(state, top, &what)?;
                         if own > width {
-                            for is_signed in [false, true] {
-                                let fits = self.m.terms.fits(a, is_signed, width);
-                                self.proved(state, fits, &what)?;
-                            }
+                            fits(self, true);
+                            fits(self, false);
                         }
+                        let top = self.m.terms.extract(a, width - 1, 1);
+                        let is_positive = self.m.terms.not(top);
+                        holds = self.m.terms.and(holds, is_positive);
+                        tests = 2;
                     }
                     _ => {}
                 }
+                self.strict(state, holds, tests, &|| {
+                    format!("the cast `{cast:?}` from {from:?} to {to:?}")
+                })?;
                 self.resize(a, from.is_signed(), width)
             }
             Cast::Exact | Cast::Truncating if from.is_float() && is_integer(to) => {
-                let (op, fits) = match to.is_signed() {
-                    true => (Float::ToSigned, Float::FitsSigned),
-                    false => (Float::ToUnsigned, Float::FitsUnsigned),
+                let op = match to.is_signed() {
+                    true => Float::ToSigned,
+                    false => Float::ToUnsigned,
                 };
-                let fits = self.m.fits_float(fits, a, width);
-                self.proved(state, fits, &|| {
+                let fits = self.m.terms.fits_float(a, to.is_signed(), width);
+                self.strict(state, fits, 2, &|| {
                     format!("the cast `{cast:?}` from {from:?} to {to:?}")
                 })?;
                 self.m.terms.float(op, vec![a], width)
@@ -1111,17 +1154,12 @@ impl Walk<'_, '_> {
         let vector_only = || Stop::Refused("a vector operation's result isn't a vector".into());
         Ok(match vector {
             Vector::EachLane(rvalue) => {
-                let mut all = Vec::new();
-                for lane in 0..count.ok_or_else(vector_only)? {
-                    all.push(self.operator(state, rvalue, Some(lane))?);
-                }
-                Value::Lanes(all)
+                Value::Lanes(self.each_lane(state, rvalue, count.ok_or_else(vector_only)?)?)
             }
             Vector::AllOnesIf(rvalue) => {
                 let (scalar, _, count) = own.ok_or_else(vector_only)?;
                 let mut all = Vec::new();
-                for lane in 0..count {
-                    let it = self.operator(state, rvalue, Some(lane))?;
+                for it in self.each_lane(state, rvalue, count)? {
                     all.push(self.m.terms.sign_extend(it, scalar.width()));
                 }
                 Value::Lanes(all)
@@ -1363,7 +1401,7 @@ impl Walk<'_, '_> {
                 let (width, own) = (self.scalar(ty)?.width(), self.scalar(own)?);
                 let end = self.m.terms.constant(width.into(), own.width());
                 let is_inside = self.m.terms.less(false, amount, end);
-                self.proved(state, is_inside, &|| format!("`{intrinsic:?}`"))?;
+                self.strict(state, is_inside, 1, &|| format!("`{intrinsic:?}`"))?;
                 let amount = self.amount(own, width, amount);
                 let is_left = *intrinsic == Intrinsic::FunnelShl;
                 word(self.m.terms.funnel(is_left, high, low, amount))
