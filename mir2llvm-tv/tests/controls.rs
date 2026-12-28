@@ -684,3 +684,54 @@ fn a_table_without_its_padding() {
     let found = found.expect("its loads need 8");
     assert!(found.name.starts_with("table."), "{found:?}");
 }
+
+/// `mir2llvm-fuzz` found it: 255 is past all lanes, so MIR gives a 0, and LLVM's lane is only an arm of a `select` that isn't taken.
+#[test]
+fn a_swizzle_with_a_known_index_past_the_end() {
+    let lanes = ["255:u8"; 16].join(", ");
+    let mir = format!(
+        "fn t::f(_0: non_null) -> u8 {{
+           term t0 = [u8; 16] term t1 = simd [u8; 16]
+           let _1: t0 let _2: t1 let _3: t1 let _4: u8
+           _1 = load *(_0: t0)
+           _2 = vector from_array _1
+           _1 = construct t0.0({lanes})
+           _3 = vector from_array _1
+           _3 = vector swizzle _2, _3
+           _1 = vector to_array _3
+           _4 = extract _1.0.3
+           return _4
+         }}"
+    );
+    validates(&mir);
+    catches(
+        &mir,
+        "%v43 = select i1 %v41, i8 %v42, i8 0",
+        "%v43 = select i1 %v41, i8 %v42, i8 1",
+        "the result",
+    );
+}
+
+/// `mir2llvm-fuzz` found it: with one number in all lanes, the lane at any index is that number, which is still fine where nothing
+/// looked it up.
+#[test]
+fn a_swizzle_of_one_number() {
+    let lanes = ["_1"; 16].join(", ");
+    let mir = format!(
+        "fn t::f(_0: non_null, _1: u8) -> u8 {{
+           term t0 = [u8; 16] term t1 = simd [u8; 16]
+           let _2: t0 let _3: t1 let _4: t1 let _5: u8
+           _2 = load *(_0: t0)
+           _4 = vector from_array _2
+           _2 = construct t0.0({lanes})
+           _3 = vector from_array _2
+           _4 = vector swizzle _3, _4
+           _2 = vector to_array _4
+           _5 = extract _2.0.3
+           _5 = bit_xor u8 _5, _1
+           store *(_0: u8) = _1
+           return _5
+         }}"
+    );
+    validates(&mir);
+}
