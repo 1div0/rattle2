@@ -245,7 +245,7 @@ fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
         let mut all = functions.iter().flat_map(|(_, own)| own);
         all.any(|it| {
             let op = it.split_whitespace().next();
-            // Apple puts the lane arrangement on the mnemonic (sqshrun.8b), Linux on the operands.
+            // Apple puts the lane arrangement on the mnemonic (sqxtun.8b), Linux on the operands.
             #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
             let op = op.and_then(|word| word.split('.').next());
             op == Some(name)
@@ -257,10 +257,7 @@ fn a_clamp_to_bytes_and_a_mean_of_bytes_are_an_instruction_each() {
             ["pmaxsw", "vpmaxsw", "pminsw", "vpminsw"].as_slice(),
         )
     } else {
-        (
-            ["sqshrun", "urhadd"].as_slice(),
-            ["smax", "smin"].as_slice(),
-        )
+        (["sqxtun", "urhadd"].as_slice(), ["smax", "smin"].as_slice())
     };
     for it in expected {
         assert!(has(it), "no {it}");

@@ -17,7 +17,7 @@
 | **A run of varints** has as many values as fit, each as `kuic_varint` [specifies it](../rattle/kuic_base/README.md#quic-base), and stops only at the end of either slice, with vectors and without | **Proven** ([`ReadsAll`](../rattle/wire_simd/specs/Lib.antt)). The values after the run can be anything |
 | **A mask** changes each byte by the right one of the key, with vectors and without | **Proven** (`masked`) |
 | `blend` gives the mean of each byte with a sample clamped to a byte, rounded up | **Proven** (`blended`) |
-| A clamp to bytes and a mean of bytes become an instruction each, such as `packuswb` and `pavgb`, or `sqshrun` and `urhadd` | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `blend`, on x86-64 and ARM64 |
+| A clamp to bytes and a mean of bytes become an instruction each, such as `packuswb` and `pavgb`, or `sqxtun` and `urhadd` | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `blend`, on x86-64 and ARM64 |
 | The Rust does what Rattle's interpreter does, on each set of registers | **Tested** on 192 and 258 inputs with SSE2, [AVX2 and FMA](#avx2-and-fma-in-a-build-for-any-x86-64), NEON natively on ARM64 Linux and ARM64 macOS, `simd128` and loops, with debug checks. SSE2 also runs in release, AddressSanitizer and Miri, and the loops in Miri and on armv7 |
 | It does what the original does | **Tested** against `kodecs-h264`'s source on 200,000 random blocks and 20,000 macroblocks, and against other varint and mask code on 50,000 runs and 2,000 lengths, [with fewer in debug and on 32 bits](testing.md#which-tests-run-on-32-bits). The RFCs' examples pass too |
 
