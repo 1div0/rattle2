@@ -542,9 +542,10 @@ impl Emitter<'_, '_> {
             }
             Surface::Named { name, .. } => {
                 self.wrap(surface, id);
-                let name = self.modules.named(name, &self.path_of(id)?);
                 if self.is_value(id) {
-                    return Ok(format!("{name}__into_mir({place})"));
+                    let name = self.converter(name, "into_mir");
+                    let name = self.modules.named(&name, &self.path_of(id)?);
+                    return Ok(format!("{name}({place})"));
                 }
                 match self.is_copy(id)? {
                     true => format!("{place}.0"),
@@ -648,8 +649,9 @@ impl Emitter<'_, '_> {
                 if !self.shared.contains(&id) {
                     self.shared.push(id);
                 }
-                let name = self.modules.named(name, &self.path_of(id)?);
-                format!("{name}__ref_into_mir({place})")
+                let name = self.converter(name, "ref_into_mir");
+                let name = self.modules.named(&name, &self.path_of(id)?);
+                format!("{name}({place})")
             }
             _ => return Err(only_a_parameter(surface)),
         })
@@ -722,10 +724,12 @@ impl Emitter<'_, '_> {
             }
             Surface::Named { name, .. } => {
                 self.wrap(surface, id);
-                let name = self.modules.named(name, &self.path_of(id)?);
                 if self.is_value(id) {
-                    return Ok(format!("{name}__from_mir({value})"));
+                    let name = self.converter(name, "from_mir");
+                    let name = self.modules.named(&name, &self.path_of(id)?);
+                    return Ok(format!("{name}({value})"));
                 }
+                let name = self.modules.named(name, &self.path_of(id)?);
                 let value = match self.is_copy(id)? {
                     true => value.to_string(),
                     false => format!("core::cell::UnsafeCell::new({value})"),

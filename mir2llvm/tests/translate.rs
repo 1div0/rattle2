@@ -1932,3 +1932,176 @@ fn malformed_bit_operations_are_refused_by_both_translators() {
         assert!(llvm.contains(name), "{llvm}");
     }
 }
+
+/// LLVM calls each helper by its own name and convention, and a linker takes one of several.
+#[test]
+fn wide_helpers_are_what_llvm_calls() {
+    let named = |it: &str| it.split(['@', '(']).nth(1).map(str::to_owned);
+    for target in Target::ALL {
+        let options = Options {
+            target,
+            cpu: "some-cpu".into(),
+            features: "+some-feature".into(),
+            is_sanitized: true,
+            has_debug: true,
+            ..Options::default()
+        };
+        for options in [
+            Options {
+                target,
+                ..Options::default()
+            },
+            options,
+        ] {
+            let module = mir2llvm::wide(&options).expect("the helpers");
+            assert!(!module.needs_wide);
+            let text = module.text;
+            let defined = text.lines().filter(|it| it.starts_with("define "));
+            let (own, shown): (Vec<&str>, Vec<&str>) =
+                defined.partition(|it| it.starts_with("define internal fastcc "));
+            assert!(
+                own.len() >= 10 && own.iter().all(|it| it.contains(" #0")),
+                "{own:?}"
+            );
+            let names: Vec<_> = shown.iter().filter_map(|it| named(it)).collect();
+            let expected = [
+                "__udivti3",
+                "__umodti3",
+                "__divti3",
+                "__modti3",
+                "__floatuntidf",
+                "__floatuntisf",
+                "__floattidf",
+                "__floattisf",
+                "roundeven",
+                "roundevenf",
+            ];
+            assert_eq!(names, expected, "{}", target.name());
+            for (it, name) in shown.iter().zip(expected) {
+                assert!(it.starts_with("define linkonce_odr hidden "), "{it}");
+                assert!(it.contains(") #0"), "{it}");
+                assert_eq!(it.contains(") #0 comdat "), target.is_windows(), "{it}");
+                let group = format!("\n${name} = comdat any\n");
+                assert_eq!(text.contains(&group), target.is_windows(), "{group}");
+                let by_address = target == Target::WindowsX64 && name.starts_with("__");
+                assert_eq!(it.contains("(ptr %a0"), by_address, "{it}");
+            }
+            // Six take one number by its address, and four take two.
+            let loads = text.matches("load i128, ptr %a").count();
+            assert_eq!(loads, if target == Target::WindowsX64 { 12 } else { 0 });
+            let aligned = text.lines().filter(|it| it.contains("load i128, ptr %a"));
+            assert!(aligned.clone().all(|it| it.contains(", align 8")), "{text}");
+            if options.has_debug {
+                let attributes = text.lines().find(|it| it.starts_with("attributes #0"));
+                for it in [
+                    "nounwind",
+                    "\"target-cpu\"=\"some-cpu\"",
+                    "\"target-features\"=\"+some-feature\"",
+                    "sanitize_address",
+                    target.traceable(),
+                ] {
+                    assert!(
+                        attributes.is_some_and(|all| all.contains(it)),
+                        "{it}: {attributes:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// With debug information the names are the paths, and one without a `::` could be C's.
+#[test]
+fn a_path_is_never_a_name_of_c() {
+    let mir = "fn main(_0: u32) -> u32 { let _1: u32 _1 = call abort(_0) _1 = call c::abort(_1) return _1 }
+        fn abort(_0: u32) -> u32 { return _0 } fn c::abort(_0: u32) -> u32 { return _0 }";
+    let request = Request {
+        exports: &["main".to_string()],
+        ..Request::default()
+    };
+    let options = Options {
+        has_debug: true,
+        ..Options::default()
+    };
+    let text = kit::translate(mir, &request, &options).expect("a translation");
+    for name in ["\"::main\"", "\"::abort\"", "\"c::abort\""] {
+        assert!(
+            text.contains(&format!("define internal fastcc i32 @{name}(")),
+            "{name}: {text}"
+        );
+    }
+    assert_eq!(text.matches("@main(").count(), 1, "{text}");
+    for name in ["\"main\"", "\"abort\"", "abort"] {
+        assert!(!text.contains(&format!("@{name}(")), "{name}: {text}");
+    }
+    // Debuggers still show the path.
+    assert!(text.contains("DISubprogram(name: \"abort\""), "{text}");
+}
+
+/// LLVM's own functions want as many lanes in each operand.
+#[test]
+fn intrinsics_with_other_lanes_are_refused() {
+    let translate = |statement: &str| {
+        let mir = format!(
+            "fn t::f(_0: non_null) -> u32 {{
+               term t0 = simd [u32; 4] term t1 = simd [bool; 4] term t2 = t::Lanes term t3 = t::One
+               let _1: t0 let _2: u32 let _3: bool let _4: t1 let _5: t2 let _6: t3
+               _1 = load *(_0: t0) _2 = load *(_0: u32) _3 = load *(_0: bool) {statement} return 0:u32
+             }}
+             type t::Lanes {{ term t0 = simd [u32; 4] term t1 = simd [bool; 4] variant(t0, t1) }}
+             type t::One {{ variant(u32, bool) }}"
+        );
+        let request = Request {
+            exports: &["t::f".to_string()],
+            ..Request::default()
+        };
+        kit::translate(&mir, &request, &Options::default())
+    };
+    for (name, refused, taken) in [
+        (
+            "FunnelShl",
+            "_1 = intrinsic funnel_shl(_1, _1, _2)",
+            "_1 = intrinsic funnel_shl(_1, _1, _1)",
+        ),
+        (
+            "FunnelShr",
+            "_2 = intrinsic funnel_shr(_2, _2, _1)",
+            "_2 = intrinsic funnel_shr(_2, _2, _2)",
+        ),
+        (
+            "OverflowingAdd",
+            "_5 = intrinsic overflowing_add<t2>(_1, _1, _3)",
+            "_6 = intrinsic overflowing_add<t3>(_2, _2, _3)",
+        ),
+        (
+            "OverflowingSub",
+            "_5 = intrinsic overflowing_sub<t2>(_1, _1, _3)",
+            "_6 = intrinsic overflowing_sub<t3>(_2, _2, _3)",
+        ),
+        (
+            "OverflowingMul",
+            "_6 = intrinsic overflowing_mul<t3>(_2, _2, _3)",
+            "_6 = intrinsic overflowing_mul<t3>(_2, _2)",
+        ),
+    ] {
+        let error = translate(refused).expect_err(refused);
+        assert!(
+            error.contains(name) && error.contains("has other operands"),
+            "{error}"
+        );
+        translate(taken).expect(taken);
+    }
+}
+
+/// `ios.py` needs an iPhone, but not what it picks.
+#[test]
+fn an_iphone_gets_the_right_profile() {
+    let folder = std::path::Path::new("tests/programs");
+    let output = std::process::Command::new("python3")
+        .args(["-B", "ios_test.py"])
+        .current_dir(folder)
+        .output()
+        .expect("python3");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+}
