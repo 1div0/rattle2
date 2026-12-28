@@ -109,14 +109,12 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
             lang: native_languages,
             out: Some(bindings.clone()),
             lock: false,
-            check: false,
+            check: true,
             breaking: allow_breaking
                 && breaking_allowed(&repo, &folder, &library, &source, &package_version)?,
         })
         .with_context(|| format!("generate bindings for {program}"))?;
     }
-
-    verify_generated_bindings(&repo, &bindings)?;
 
     if languages.iter().any(|it| matches!(it, Language::Web)) {
         build_web(&library.api.crates, &bindings.join("web"))?;
@@ -125,7 +123,7 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
     let libraries = output.join("libraries");
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
-    build_native(&repo, &package_name, &languages, &libraries, commit.trim())?;
+    build_native(&repo, &package_name, &languages, &libraries)?;
     if languages.iter().any(|it| matches!(it, Language::Kotlin)) {
         build_kotlin(&bindings, &libraries.join("kotlin"), &repo.root)?;
     }
@@ -192,19 +190,38 @@ fn breaking_allowed(
     if !lock.is_file() {
         return Ok(false);
     }
-    let old = Lock::read(&fs::read_to_string(&lock)?).map_err(|it| anyhow!(it))?;
+    let relative_lock = lock
+        .strip_prefix(&repo.root)
+        .unwrap_or(&lock)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let changed = git(
+        &repo.root,
+        ["log", "-n", "1", "--format=%H", "--", &relative_lock],
+    )?;
+    let changed = changed.trim();
+    if changed.is_empty() {
+        return Ok(false);
+    }
+    let parent = git(&repo.root, ["rev-parse", &format!("{changed}^")])?;
+    let parent = parent.trim();
+    let old_lock = match git(&repo.root, ["show", &format!("{parent}:{relative_lock}")]) {
+        Ok(it) => it,
+        Err(_) => return Ok(false),
+    };
+    let old = Lock::read(&old_lock).map_err(|it| anyhow!(it))?;
     let breaks = old.breaks(&library.lock()).map_err(|it| anyhow!(it))?;
     if breaks.is_empty() {
         return Ok(false);
     }
-    let relative = source
+    let relative_manifest = source
         .strip_prefix(&repo.root)
         .unwrap_or(source)
-        .parent()
-        .unwrap_or(Path::new("."));
+        .to_string_lossy()
+        .replace('\\', "/");
     let old_manifest = git(
         &repo.root,
-        ["show", &format!("HEAD^:{}/Cargo.toml", relative.display())],
+        ["show", &format!("{parent}:{relative_manifest}")],
     )?;
     let old_version = cargo_version_text(&old_manifest)?;
     ensure!(
@@ -249,75 +266,6 @@ fn incompatible_version(old: &str, new: &str) -> bool {
     } else {
         new.0 > old.0
     }
-}
-
-fn verify_generated_bindings(repo: &Repo, bindings: &Path) -> Result<()> {
-    let generated = bindings.join(&repo.crates_dir);
-    if !generated.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(&generated)? {
-        let entry = entry?;
-        let source = entry.path();
-        if !source.is_dir() {
-            continue;
-        }
-        let Some(name) = source.file_name() else {
-            continue;
-        };
-        let committed = repo.root.join(&repo.crates_dir).join(name);
-        ensure!(
-            committed.is_dir(),
-            "generated FFI crate {} is not committed",
-            source.display()
-        );
-        let mut paths = BTreeSet::new();
-        for root in [&source, &committed] {
-            for (relative, path) in walk_files(root)? {
-                if !relative.starts_with("mir/") {
-                    paths.insert(relative.clone());
-                }
-                if path.file_name().is_some_and(|it| it == "sources.sha256") {
-                    paths.remove(&relative);
-                }
-            }
-        }
-        for relative in paths {
-            let left = source.join(&relative);
-            let right = committed.join(&relative);
-            ensure!(
-                left.is_file() && right.is_file() && fs::read(&left)? == fs::read(&right)?,
-                "generated FFI crate {} differs from committed {}",
-                source.display(),
-                committed.display()
-            );
-        }
-    }
-    Ok(())
-}
-
-fn walk_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    fn visit(root: &Path, current: &Path, result: &mut Vec<(String, PathBuf)>) -> Result<()> {
-        if !current.is_dir() {
-            return Ok(());
-        }
-        for entry in fs::read_dir(current)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                visit(root, &path, result)?;
-            } else {
-                let relative = path
-                    .strip_prefix(root)?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                result.push((relative, path));
-            }
-        }
-        Ok(())
-    }
-    let mut result = Vec::new();
-    visit(root, root, &mut result)?;
-    Ok(result)
 }
 
 fn mir_inputs(
@@ -436,13 +384,7 @@ fn language_name(language: Language) -> &'static str {
     }
 }
 
-fn build_native(
-    repo: &Repo,
-    name: &str,
-    languages: &[Language],
-    libraries: &Path,
-    source_commit: &str,
-) -> Result<()> {
+fn build_native(repo: &Repo, name: &str, languages: &[Language], libraries: &Path) -> Result<()> {
     let executable = std::env::current_exe().context("find snek executable")?;
     for language in languages {
         let (suffix, extra, variants): (&str, &[&str], &[&str]) = match language {
@@ -486,6 +428,9 @@ fn build_native(
                 .arg(&out)
                 .args(extra)
                 .current_dir(&repo.root);
+            if matches!(language, Language::ReactNative) {
+                command.arg("--name").arg(name);
+            }
             if suffix == "py" {
                 command.arg(variant);
             }
@@ -534,23 +479,9 @@ fn build_native(
                     String::from_utf8_lossy(&result.stderr)
                 ));
             }
-            for target in targets {
-                let target = out.join(target);
-                if target.is_dir() {
-                    write_native_attestation(&target, source_commit, &crate_name)?;
-                }
-            }
         }
     }
     Ok(())
-}
-
-fn write_native_attestation(root: &Path, source_commit: &str, crate_name: &str) -> Result<()> {
-    fs::write(
-        root.join("metadata.json"),
-        format!("{{\"crate\":\"{crate_name}\",\"source_commit\":\"{source_commit}\"}}\n"),
-    )
-    .with_context(|| root.display().to_string())
 }
 
 fn build_web(crates: &[String], out: &Path) -> Result<()> {
@@ -581,11 +512,27 @@ fn build_web(crates: &[String], out: &Path) -> Result<()> {
 fn build_kotlin(bindings: &Path, libraries: &Path, root: &Path) -> Result<()> {
     fs::create_dir_all(libraries)?;
     let classes = libraries.join("classes.jar");
+    let script = r#"
+set -eu
+fast="$3.fastnative.jar"
+kotlinc "$1" -d "$fast"
+coroutines="$(find /nix/store -maxdepth 1 -name 'kotlinx-coroutines-core-jvm-*.jar' -print -quit)"
+kotlinc -classpath "$fast${coroutines:+:$coroutines}" "$2"/*.kt -d "$3"
+rm -f "$fast"
+"#;
     let result = Command::new("nix")
-        .args(["develop", ".#kotlin", "--command", "kotlinc"])
+        .args([
+            "develop",
+            ".#kotlin",
+            "--command",
+            "bash",
+            "-eu",
+            "-c",
+            script,
+            "snek-kotlin",
+        ])
         .arg(bindings.join("compileOnly/FastNative.kt"))
-        .arg(bindings.join("kotlin/Bindings.kt"))
-        .arg("-d")
+        .arg(bindings.join("kotlin"))
         .arg(&classes)
         .current_dir(root)
         .output()

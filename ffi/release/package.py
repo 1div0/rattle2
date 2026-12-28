@@ -305,13 +305,6 @@ def wheel(
     target: str,
 ) -> str:
     entries = directory_entries(binding / "python", "")
-    entries.update(
-        {
-            f"lib/{relative}": path.read_bytes()
-            for relative, path in native_files(libraries)
-            if path.suffix in {".so", ".dylib", ".pyd"}
-        }
-    )
     package = str(args.name).replace("-", "_")
     entries[f"{package}/py.typed"] = b""
     candidates = [
@@ -322,7 +315,11 @@ def wheel(
     if not candidates:
         fail(f"no Python extension was built in {libraries}")
     extension = next((path for path in candidates if "linux-x64/" in str(path)), candidates[0])
-    extension_name = "_native.abi3t" if abi.startswith("cp315") else "_native.abi3"
+    extension_name = (
+        "_native"
+        if target.startswith("windows-")
+        else "_native.abi3t" if abi.startswith("cp315") else "_native.abi3"
+    )
     extension_suffix = ".pyd" if extension.suffix == ".pyd" else ".so"
     entries[f"{package}/{extension_name}{extension_suffix}"] = extension.read_bytes()
     dist = f"{package}-{args.version}.dist-info"
@@ -373,9 +370,27 @@ def sdist(out: Path, args: argparse.Namespace, info: dict[str, object], binding:
         "[project]\n"
         f"name = \"{args.name}\"\nversion = \"{args.version}\"\n"
         "requires-python = \">=3.11\"\n"
-        "[tool.setuptools]\npackages = [\""
-        + str(args.name).replace("-", "_")
-        + "\"]\n"
+    ).encode()
+    entries[f"{root}/setup.py"] = (
+        "from pathlib import Path\n"
+        "import platform\n"
+        "import shutil\n"
+        "import sys\n"
+        "from setuptools import find_packages, setup\n\n"
+        "root = Path(__file__).parent\n"
+        f"name = {args.name.replace('-', '_')!r}\n"
+        "machine = platform.machine().lower()\n"
+        "if sys.platform == 'darwin': target = 'mac-arm64' if machine in ('arm64', 'aarch64') else 'mac-x64'\n"
+        "elif sys.platform == 'win32': target = 'windows-arm64' if machine in ('arm64', 'aarch64') else 'windows-x64'\n"
+        "else: target = 'linux-arm64' if machine in ('arm64', 'aarch64') else 'linux-x64'\n"
+        "abi = 'abi3t' if getattr(sys, '_is_gil_enabled', lambda: True)() is False else 'abi3'\n"
+        "source = next((p for p in (root / 'lib' / abi / target).iterdir() if p.suffix in ('.so', '.dylib', '.pyd')), None)\n"
+        "if source is None: raise RuntimeError(f'no native library for {abi}/{target}')\n"
+        "package = root / name\n"
+        "package.mkdir(exist_ok=True)\n"
+        "suffix = '.pyd' if target.startswith('windows-') else '.so'\n"
+        "shutil.copyfile(source, package / f'_native{suffix}')\n"
+        f"setup(name=name, version={args.version!r}, packages=find_packages(), package_data={{name: ['_native.*', 'py.typed']}})\n"
     ).encode()
     for relative, path in native_files(libraries):
         entries[f"{root}/lib/{relative}"] = path.read_bytes()
@@ -416,9 +431,16 @@ def jar(out: Path, filename: str, info: dict[str, object], binding: Path, librar
             if not item.is_dir():
                 entries[item.filename] = compiled.read(item.filename)
     entries = {name: data for name, data in entries.items() if not name.endswith(".kt")}
+    dependency = (
+        "<dependencies><dependency><groupId>org.jetbrains.kotlinx</groupId>"
+        "<artifactId>kotlinx-coroutines-core-jvm</artifactId><version>1.10.2</version>"
+        "</dependency></dependencies>"
+        if (binding / "kotlin" / "Readers.kt").is_file()
+        else ""
+    )
     entries["META-INF/maven/pom.xml"] = (
         f"<project><modelVersion>4.0.0</modelVersion><groupId>snek.ffi</groupId>"
-        f"<artifactId>{info['name']}</artifactId><version>{info['version']}</version></project>\n"
+        f"<artifactId>{info['name']}</artifactId><version>{info['version']}</version>{dependency}</project>\n"
     ).encode()
     entries["META-INF/snek-ffi.json"] = package_info(info, entries)
     zip_write(out / filename, entries)
@@ -428,39 +450,64 @@ def jar(out: Path, filename: str, info: dict[str, object], binding: Path, librar
 def swift(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path) -> str:
     entries = xcframework_entries(args, binding, libraries)
     entries.update({f"swift/{name}": data for name, data in directory_entries(binding / "swift").items()})
-    for name, path in directory_entries(binding / "include"):
+    for name, path in directory_entries(binding / "include").items():
         if name != "snek/std.h":
             entries[f"swift/include/{name}"] = path.read_bytes()
-    entries["snek-ffi.json"] = package_info(info, entries)
-    name = f"{args.name}-{args.version}.xcframework.zip"
-    zip_write(out / name, entries)
     escaped_name = json.dumps(args.name)
     package = (
         "// swift-tools-version: 5.9\n"
         "import PackageDescription\n\n"
         f"let package = Package(name: {escaped_name}, products: [.library(name: {escaped_name}, targets: [{escaped_name}])], targets: [.binaryTarget(name: \"{args.name}Binary\", path: \"{args.name}.xcframework\"), .target(name: {escaped_name}, dependencies: [\"{args.name}Binary\"], path: \"swift\")])\n"
     )
-    (out / "Package.swift").write_text(package)
+    entries["Package.swift"] = package.encode()
+    entries["snek-ffi.json"] = package_info(info, entries)
+    name = f"{args.name}-{args.version}.xcframework.zip"
+    zip_write(out / name, entries)
     return name
 
 
 def xcframework_entries(args: argparse.Namespace, binding: Path, libraries: Path) -> dict[str, bytes]:
-    apple = ["mac-arm64", "mac-x64", "ios-arm64", "ios-simulator-arm64"]
     if shutil.which("xcodebuild") is None:
         fail("xcodebuild is required to create an XCFramework")
     with tempfile.TemporaryDirectory() as directory:
+        directory = Path(directory)
         framework = Path(directory) / f"{args.name}.xcframework"
-        command = ["xcodebuild", "-create-xcframework"]
-        for target in apple:
+        mac = directory / f"lib{args.name}-mac.a"
+        lipo = shutil.which("lipo")
+        if lipo is None:
+            fail("lipo is required to combine macOS XCFramework slices")
+        def static_library(target: str) -> Path:
             root = libraries / target
             candidates = sorted(path for _, path in native_files(root) if path.suffix == ".a")
             if not candidates:
                 fail(f"no Apple static library was built in {root}")
-            command += ["-library", str(candidates[0]), "-headers", str(binding / "include")]
-        result = subprocess.run(command + ["-output", str(framework)], capture_output=True, text=True, check=False)
+            return candidates[0]
+
+        mac_slices = [static_library(target) for target in ["mac-arm64", "mac-x64"]]
+        result = subprocess.run(
+            [lipo, "-create", *map(str, mac_slices), "-output", str(mac)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            fail(f"lipo failed: {result.stderr.strip()}")
+        command = ["xcodebuild", "-create-xcframework"]
+        for library in [
+            mac,
+            static_library("ios-arm64"),
+            static_library("ios-simulator-arm64"),
+        ]:
+            command += ["-library", str(library), "-headers", str(binding / "include")]
+        result = subprocess.run(
+            command + ["-output", str(framework)], capture_output=True, text=True, check=False
+        )
         if result.returncode:
             fail(f"xcodebuild -create-xcframework failed: {result.stderr.strip()}")
-        return {f"{args.name}.xcframework/{relative}": path.read_bytes() for relative, path in directory_entries(framework)}
+        return {
+            f"{args.name}.xcframework/{relative}": path.read_bytes()
+            for relative, path in directory_entries(framework).items()
+        }
 
 
 def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: Path, libraries: Path, react: bool, web: bool = False) -> str:
@@ -478,6 +525,29 @@ def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: P
     elif not react:
         package_json.update({"main": "./index.mjs", "types": "./index.d.ts", "exports": {".": {"types": "./index.d.ts", "default": "./index.mjs"}, "./package.json": "./package.json"}})
     entries = dict(source_entries)
+    if not react and not web:
+        index = entries.get("index.mjs")
+        if index is not None:
+            text = index.decode()
+            target = (
+                "const target = ({\n"
+                '  "linux:x64": "linux-x64", "linux:arm64": "linux-arm64",\n'
+                '  "darwin:x64": "mac-x64", "darwin:arm64": "mac-arm64",\n'
+                '  "android:x64": "android-x64", "android:arm64": "android-arm64",\n'
+                "})[`${process.platform}:${process.arch}`];\n"
+                "if (!target) throw new Error(`unsupported native target ${process.platform}/${process.arch}`);\n"
+            )
+            text = text.replace(
+                "export async function load() {\n\tconst get = createRequire(import.meta.url);\n\treturn bindNative(get(\"./"
+                + args.name
+                + ".node\"), get(\"./index.json\"));\n}",
+                "export async function load() {\n\tconst get = createRequire(import.meta.url);\n\t"
+                + target
+                + "return bindNative(get(`./libs/${target}/"
+                + args.name
+                + ".node`), get(\"./index.json\"));\n}",
+            )
+            entries["index.mjs"] = text.encode()
     entries["package.json"] = (json.dumps(package_json, sort_keys=True, separators=(",", ":")) + "\n").encode()
     if react:
         entries.update(react_native_libraries(args, binding, libraries))
@@ -486,7 +556,10 @@ def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: P
         if host is None:
             fail(f"no Linux x64 Node addon was built in {libraries}")
         entries[f"{args.name}.node"] = host.read_bytes()
-        entries.update({f"libs/{relative}": path.read_bytes() for relative, path in native_files(libraries)})
+        for relative, path in native_files(libraries):
+            target, _, _ = relative.partition("/")
+            name = f"{args.name}.node" if path.suffix == ".node" else path.name
+            entries[f"libs/{target}/{name}"] = path.read_bytes()
     entries["snek-ffi.json"] = package_info(info, entries)
     name = f"{args.name}-{'react-native-' if react else 'web-' if web else ''}{args.version}.tgz"
     tar_write(out / name, {f"package/{relative}": data for relative, data in entries.items()})
@@ -566,18 +639,49 @@ def main() -> None:
             artifacts.append(jar(args.out, f"{args.name}-{args.version}-maven.jar", info, binding, libraries))
             artifacts.append(aar(args.out, args, info, binding, libraries))
         elif language in {"c", "cpp", "go"}:
-            support = {
-                "cmake/{}Config.cmake".format(args.name): (
-                    f"add_library({args.name} INTERFACE)\n"
-                    f"target_include_directories({args.name} INTERFACE ${{CMAKE_CURRENT_LIST_DIR}}/../include)\n"
-                ).encode(),
-                "pkgconfig/{}.pc".format(args.name): (
-                    f"prefix=${{pcfiledir}}/..\nName: {args.name}\nVersion: {args.version}\n"
-                    f"Cflags: -I${{prefix}}/include\nLibs: -L${{prefix}}/lib/linux-x64 -l{args.name}_c\n"
-                ).encode(),
-            }
+            support = {}
+            cmake_name = args.name.replace("-", "_")
+            support[f"cmake/{args.name}Config.cmake"] = (
+                f"set(_snek_root \"${{CMAKE_CURRENT_LIST_DIR}}/..\")\n"
+                f"if(ANDROID)\n"
+                f"  if(CMAKE_ANDROID_ARCH_ABI STREQUAL \"arm64-v8a\")\n    set(_snek_target android-arm64)\n"
+                f"  else()\n    set(_snek_target android-x64)\n  endif()\n"
+                f"elseif(WIN32)\n"
+                f"  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"^(ARM64|aarch64)\")\n    set(_snek_target windows-arm64)\n"
+                f"  else()\n    set(_snek_target windows-x64)\n  endif()\n"
+                f"elseif(APPLE)\n"
+                f"  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"^(arm64|aarch64)\")\n    set(_snek_target mac-arm64)\n"
+                f"  else()\n    set(_snek_target mac-x64)\n  endif()\n"
+                f"else()\n"
+                f"  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"^(aarch64|arm64)\")\n    set(_snek_target linux-arm64)\n"
+                f"  else()\n    set(_snek_target linux-x64)\n  endif()\n"
+                f"endif()\n"
+                f"if(WIN32)\n  set(_snek_library \"${{_snek_root}}/lib/${{_snek_target}}/{args.name}_c.lib\")\n"
+                f"else()\n  set(_snek_library \"${{_snek_root}}/lib/${{_snek_target}}/lib{args.name}_c.a\")\nendif()\n"
+                f"add_library({cmake_name} UNKNOWN IMPORTED)\n"
+                f"set_target_properties({cmake_name} PROPERTIES IMPORTED_LOCATION \"${{_snek_library}}\" INTERFACE_INCLUDE_DIRECTORIES \"${{_snek_root}}/include\")\n"
+            ).encode()
+            for target in [
+                "linux-x64", "linux-arm64", "mac-x64", "mac-arm64", "windows-x64", "windows-arm64",
+                "android-x64", "android-arm64", "ios-arm64", "ios-simulator-arm64",
+            ]:
+                support[f"pkgconfig/{target}/{args.name}.pc"] = (
+                    f"prefix=${{pcfiledir}}/../..\nName: {args.name}\nVersion: {args.version}\n"
+                    f"Cflags: -I${{prefix}}/include\nLibs: -L${{prefix}}/lib/{target} -l{args.name}_c\n"
+                ).encode()
             if language == "go":
                 support["go.mod"] = f"module {args.name}\n\ngo 1.23\n".encode()
+                go_package = args.name.replace("-", "_")
+                support[f"go/{go_package}/snek_ffi_release.go"] = (
+                    f"package {go_package}\n\n/*\n"
+                    f"#cgo linux,amd64 LDFLAGS: -L${{SRCDIR}}/../../lib/linux-x64 -l{args.name}_c\n"
+                    f"#cgo linux,arm64 LDFLAGS: -L${{SRCDIR}}/../../lib/linux-arm64 -l{args.name}_c\n"
+                    f"#cgo darwin,amd64 LDFLAGS: -L${{SRCDIR}}/../../lib/mac-x64 -l{args.name}_c\n"
+                    f"#cgo darwin,arm64 LDFLAGS: -L${{SRCDIR}}/../../lib/mac-arm64 -l{args.name}_c\n"
+                    f"#cgo windows,amd64 LDFLAGS: -L${{SRCDIR}}/../../lib/windows-x64 -l{args.name}_c\n"
+                    f"#cgo windows,arm64 LDFLAGS: -L${{SRCDIR}}/../../lib/windows-arm64 -l{args.name}_c\n"
+                    "import \"C\"\n"
+                ).encode()
             roots = ["include", language] if language != "go" else ["go"]
             artifacts.append(archive(args.out, f"{args.name}-{args.version}-{language}.tar.gz", info, binding, libraries, roots, support))
         elif language == "node":
