@@ -8,28 +8,25 @@
     deny(clippy::expect_used, clippy::panic, clippy::unwrap_used)
 )]
 
-pub mod api;
 mod body;
 mod boundary;
 mod config;
 mod emit;
 mod fold;
 mod fuse;
-mod library;
 mod map;
 mod modules;
 mod ops;
 mod surface;
 
+pub use config::files;
 pub use config::{MAP, build, generate, write};
 pub use emit::Goal;
-pub use library::{Library, MANIFEST};
 pub use map::Map;
-pub use modules::Module;
 pub use rattle_ir::pkg::Package;
 pub use rattle_ir::proof::{package, store};
 pub use rattle_ir::syntax::Program;
-use rattle_ir::{arms, interface, layout, syntax, types};
+use rattle_ir::{interface, layout, syntax, types};
 
 /// The names and the text of the files of support code that each translation has a copy of.
 pub fn runtime() -> [(&'static str, String); 2] {
@@ -58,9 +55,13 @@ const DOC_LINTS: &str = "#![allow(rustdoc::all)]\n";
 fn module(items: &str) -> String {
     format!(
         "// Written by mir2rs. Don't edit it.\n{LINTS}#![allow(clippy::undocumented_unsafe_blocks)]\n\nuse crate::{{rt, simd}};\nuse simd::BUILD as SET;\n\n\
-         #[cfg(not(all(target_endian = \"little\", any(target_pointer_width = \"64\", target_arch = \"wasm32\", target_arch = \"arm\"))))]\n\
-         compile_error!(\"mir2rs translates for little-endian targets with 64 bits, and for wasm32 and arm\");\n\n\
-         const _: () = {{ rt::check_layout::<u64>(8, 8); rt::check_layout::<f64>(8, 8); }};\n\n{items}"
+         #[cfg(not(any(target_pointer_width = \"32\", target_pointer_width = \"64\")))]\n\
+         compile_error!(\"mir2rs requires 32-bit or 64-bit pointers\");\n\
+         #[cfg(all(target_arch = \"x86\", not(target_feature = \"sse2\")))]\n\
+         compile_error!(\"mir2rs requires SSE2 on 32-bit x86 to avoid x87 double rounding\");\n\n\
+         const _: () = {{\n    let align = align_of::<u64>();\n    \
+         assert!(matches!((size_of::<usize>(), align), (4, 4 | 8) | (8, 8)), \"unsupported mir2rs target layout\");\n    \
+         rt::check_layout::<u64>(8, align);\n    rt::check_layout::<f64>(8, align);\n}};\n\n{items}"
     )
 }
 
@@ -68,8 +69,19 @@ fn module(items: &str) -> String {
 /// [`runtime`].
 /// Its functions are `unsafe`, and nothing says what they ask of a caller.
 pub fn translate(program: &Program, entries: &[String]) -> Result<String, String> {
+    let roots: Vec<_> = entries.iter().map(|it| (it.clone(), Vec::new())).collect();
+    let unit = rattle_lower::mono::lower(
+        types::Types::new(program),
+        Default::default(),
+        &rattle_lower::mono::Request {
+            entries: &roots,
+            hooks: &[rattle_lower::mono::RuntimeHook::HasKept],
+            runs_models: true,
+            ..Default::default()
+        },
+    );
     let output = emit::emit(
-        &mut types::Types::new(program),
+        &unit,
         &emit::Request {
             interface: &interface::Interface::default(),
             stand_ins: &Default::default(),

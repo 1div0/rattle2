@@ -112,7 +112,7 @@ fn succeeds(command: &mut Command, folder: &Path) -> String {
 /// The guarded transmute has a different matching arm on each target. Each enum goes through a by-value copy
 /// with unused bytes before its pointer is read back.
 fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
-    let mir = "
+    let mir = r#"
         fn word(_0: usize) -> u64 {
             let _1: usize let _2: bool let _3: u64 let _4: u32
             _1 = size_of usize _2 = eq usize _1, 8:usize
@@ -136,16 +136,66 @@ fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
             _4 = load *(_0: u8)
             return _4
         }
+        fn first(_0: t1) -> u64 {
+            term t0 = u8 term t1 = [t0; 16] term t2 = A::Data
+            let _1: usize let _2: bool let _3: t2 let _4: u64
+            _1 = size_of t2 _2 = eq usize _1, 16:usize
+            cond _2 {
+                _3 = intrinsic transmute<t1, t2>(_0)
+                _4 = extract _3.0.1
+                return _4
+            }
+            return 0:u64
+        }
+        static A::Bytes: t1 { term t0 = u8 term t1 = [t0; 3] initial bytes t1.0 "123456" }
+        static A::Byte: raw_pointer { initial static A::Bytes 1 }
+        fn byte() -> u8 {
+            let _0: non_null let _1: raw_pointer let _2: u8
+            _0 = static_pointer A::Byte _1 = load *(_0: raw_pointer)
+            _2 = load *(_1: u8) return _2
+        }
+        type A::Data { variant(u8, u64) }
         type A::Eight { variant() variant(non_null, u64) }
         type A::Sixteen { variant() variant(non_null, u128) }
-        type A::ThirtyTwo { variant() variant(non_null) align 32 }";
+        type A::ThirtyTwo { variant() variant(non_null) align 32 }"#;
     let main = r#"
         for word in [0, 7, usize::MAX] {
             assert_eq!(mir::word(word), word as u64);
         }
+        assert_eq!(mir::byte(), 0x34);
         let mut byte = 37;
-        assert_eq!(mir::pointers(&raw mut byte), 37);"#;
-    build(mir, &["word", "pointers"], main)
+        assert_eq!(mir::pointers(&raw mut byte), 37);
+        let input = [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let word = u64::from_ne_bytes(input[8..].try_into().unwrap());
+        assert_eq!(mir::first(input), if align_of::<u64>() == 4 { 0 } else { word });"#;
+    build(mir, &["word", "pointers", "first", "byte"], main)
+}
+
+/// Rattle's offset into this static is right for armv7 and wasm32 too, but i686 puts
+/// the second field four bytes earlier despite the wrapper keeping its size,
+/// alignment and field offset.
+fn offset_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    let mir = r#"
+        type A::Data { variant(u8, u64) }
+        type A::Wrapper { term t0 = A::Data variant(t0) align 16 }
+        static A::S: t1 {
+            term t0 = A::Data term t1 = A::Wrapper
+            initial construct t1.0(construct t0.0(1:u8, 42:u64))
+        }
+        static A::At: raw_pointer { initial static A::S 8 }
+        fn value() -> u64 {
+            let _0: non_null let _1: raw_pointer let _2: u64
+            _0 = static_pointer A::At _1 = load *(_0: raw_pointer)
+            _2 = load *(_1: u64) return _2
+        }"#;
+    build(mir, &["value"], "assert_eq!(mir::value(), 42);")
+}
+
+#[test]
+fn nonzero_static_offsets_on_eight_aligned_targets() {
+    let (folder, program) = offset_fixture();
+    succeeds(&mut Command::new(program), folder.path());
+    check_32_bit_targets(folder.path());
 }
 
 #[test]
@@ -192,7 +242,12 @@ path = "main.rs"
 "#,
     )
     .unwrap();
-    for target in ["x86_64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"] {
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabihf",
+        "i686-unknown-linux-gnu",
+        "s390x-unknown-linux-gnu",
+    ] {
         succeeds(
             Command::new("cargo")
                 .args(["miri", "run", "--offline", "--target", target])
@@ -200,6 +255,27 @@ path = "main.rs"
             path,
         );
     }
+    let (offsets, _) = offset_fixture();
+    std::fs::copy(path.join("Cargo.toml"), offsets.path().join("Cargo.toml")).unwrap();
+    let mut run = Command::new("cargo");
+    run.current_dir(offsets.path())
+        .args(["miri", "run", "--offline", "--target"]);
+    let output = run.arg("i686-unknown-linux-gnu").output().unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && errors.contains("four-byte u64 alignment"),
+        "{errors}"
+    );
+    succeeds(
+        Command::new("cargo").args([
+            "miri",
+            "run",
+            "--offline",
+            "--target",
+            "s390x-unknown-linux-gnu",
+        ]),
+        offsets.path(),
+    );
 }
 
 /// The locals that `mir2rs` starts as zeros, in a function that begins with these statements. rustc refuses to build a
@@ -550,6 +626,35 @@ fn only_what_does_the_same_is_there_once() {
     assert_eq!(run(mir, &["f"], r#"println!("{}", mir::f(5));"#), "60408\n");
 }
 
+/// `size` of a pointer and of a word do the same on each target, so what calls them does too. Only 32 bits share either.
+#[test]
+fn functions_that_ask_for_equal_sizes_are_there_once_on_32_bits() {
+    let mir = "
+        fn f(_0: u64) -> usize {
+            term t0 = raw_pointer term t1 = usize term t2 = u64 let _1: usize let _2: usize
+            _1 = call outer<t0>(_0) _2 = call outer<t1>(_0) _1 = mul.wrapping usize _1, 100:usize _1 = add.wrapping usize _1, _2
+            _2 = call outer<t2>(_0) _1 = mul.wrapping usize _1, 100:usize _1 = add.wrapping usize _1, _2 return _1
+        }
+        fn outer<t0>(_0: u64) -> usize { let _1: usize _1 = call size<t0>(_0) _1 = add.wrapping usize _1, 1:usize return _1 }
+        fn size<t0>(_0: u64) -> usize { let _1: usize let _2: usize _1 = size_of t0 _2 = align_of t0 _1 = add.wrapping usize _1, _2 return _1 }";
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert_eq!(items(&text), (7, 0));
+    let aliases: Vec<&str> = text
+        .lines()
+        .filter(|it| it.contains("use self::"))
+        .collect();
+    assert_eq!(aliases.len(), 2, "{aliases:?}");
+    let cfg = |bits: u32, next: &str| {
+        let line = format!("#[cfg(target_pointer_width = \"{bits}\")]\n{next}");
+        text.matches(&line).count()
+    };
+    assert_eq!((cfg(32, "pub use self::"), cfg(64, "/// `")), (2, 2));
+    assert_eq!(
+        run(mir, &["f"], r#"println!("{}", mir::f(0));"#),
+        "171717\n"
+    );
+}
+
 /// Two that call only each other, or themselves, still do the same.
 #[test]
 fn functions_that_go_round_are_there_once() {
@@ -660,6 +765,20 @@ const STEPS: &str = "
     }
     fn s::other(_0: bool) -> bool { return _0 }
 ";
+
+#[test]
+fn saturating_a_scalar_in_each_lane() {
+    let mir = "fn broadcast(_0: i16) -> t1 {
+        term t0 = simd [u8; 8] term t1 = [u8; 8] let _1: t0 let _2: t1
+        _1 = vector each_lane saturating_cast i16 -> u8 _0
+        _2 = vector to_array _1 return _2
+    }";
+    run(
+        mir,
+        &["broadcast"],
+        "for i in [-1i16, 0, 42, 255, 256] { assert_eq!(mir::broadcast(i), [i.clamp(0, 255) as u8; 8]); }",
+    );
+}
 
 /// Runs bodies that make `_10`, eight lanes of `u8`, from the vectors `_3` and `_4`, whose lanes have every pair of these
 /// values. Beside each body is what a lane is, in Rust, and whether it is to use this function of `simd.rs`.

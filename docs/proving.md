@@ -100,7 +100,7 @@ ARM64 Linux proves as x86-64 does: `snek toolchain` gets one bundle, and `prove`
 
 **Tested**, not proven: `just ci` on either host fails if a crate gives other MIR, answers, sources or lines than Git has. So a host that proves everything has compared all of them with the other's. [`snek.toml`](../snek.toml) pins the compiler and the bundle of each host. Each `sources.sha256` attests all of these, so both write the same bytes. What a host has proven is kept under the hashes of its own compiler and bundle alone, and never counts on another.
 
-**A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/rbsp/README.md) on either host.
+**A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/loudness/README.md) on either host.
 
 **The `main` of a program that we translate** runs only on x86-64 Linux, where `just mir` and `just ci` fail if it does. ARM64 prints the same MIR and runs only the interpreter.
 
@@ -156,18 +156,18 @@ List the crates a library uses in `deps`. A crate with `src/main.rt` can also se
 ```toml
 [external.rbsp]
 git = "https://github.com/moq-dev/kodecs"
-rev = "17f1035e79815a7bc54e1acd9493c00362af6ce7" # All 40 digits: no branch, tag or shorter hash.
+rev = "b1bdd46b74bd151ac62ec91a73fdcd7dbb747470" # All 40 digits: no branch, tag or shorter hash.
 path = "rattle/rbsp"
 ```
 
 - **It brings what it uses**: the crates beside it in that commit, and those that the `[external]` of that commit's root pins. Two crates of one name are refused, unless both are the same folder of the same commit.
-- **`~/.cache/snek/git/COMMIT` has all files of a commit**, read-only. Only what proves or asks what is proven (`just prove`, `just mir`, `just status`) gets it. `just fetch` and a build of the Rust don't: they need the hash in `mir/rpkg.sha256`, and `just fetch` only checks that the MIR is of the pinned commits.
+- **`~/.cache/snek/git/COMMIT` has all files of a commit**, read-only. Only what proves or asks what is proven (`just prove`, `just mir`, `just status`) gets it. `just fetch` and a build of the Rust don't: they need the hash in `mir/rpkg.sha256`, and `just fetch` only checks that the MIR is of the pinned commits. `just fetch --sources` gets them too, for a web package of `mir2llvm`, whose translator refuses some sources.
 - **Each file is checked against the hash that the commit has for it whenever it is read**, and an edited one is refused. Rattle's sandbox has them as it has ours, by their contents, which are in the key of each step. `sources.sha256` lists them as `COMMIT:PATH`, which `git show` takes, with each `snek.toml` that decided what they use.
 - **Proven or tested**: with the [pinned Rattle](../snek.toml) of this repository, each of these crates is proven here again, for 64 bits, and no verdict of its owner counts. What reads the pins and gets the commits is Rust, which is only **tested**, [without Rattle](../snek/src/external/test.rs) and [with it](../rattle/test_external.sh) by `just test-external`.
 
 **`snek rs` is the Rust/LLVM backend for bootstrapping**, beside Rattle's own compiler, whose binaries `just prove --executable` makes. `snek rs emit` writes the Rust that a build makes, which only tests check. Both call the [`mir2rs`](../mir2rs/src/lib.rs) library, and nothing that proves does. So an edit to the translator makes tests run again, and never a proof. Another translator starts from [`rattle-ir`](../rattle-ir/src/lib.rs), the library that reads [a crate's package](#the-package-of-a-crate) for `mir2rs`: it gives the syntax, the types with nothing generic left, their layouts, and the types in each signature. It writes no code.
 
-**[`rattle_lower::mono`](../rattle-lower/src/mono.rs) lowers a whole program once, and `mir2llvm` writes what it has.** It fills in every generic argument, finds which functions each table of a `dyn` leads to, and says where each function comes from: its MIR, the target's heap, the backend's runtime, C or a stand-in. Beside that are [what each function may do](../rattle-lower/src/mono/effects.rs), such as wait, allocate or loop, and [what the crate exports](../rattle-lower/src/export.rs). `snek ffi` and `snek inspect wide` read the first of those. Only a backend whose callers prove nothing asks which exports are safe for them, and `mir2llvm` does not. `mir2rs` still has all of this on its own. Rattle proves only the MIR that this starts from, and the lowering is **tested**.
+**[`rattle_lower::mono`](../rattle-lower/src/mono.rs) lowers a whole program once.** It fills in generic arguments, closes the tables of a `dyn`, and records the origin of each function. A frozen `LoweredUnit` holds this program, its [layouts](../rattle-lower/src/mono/table.rs), [what each function may do](../rattle-lower/src/mono/effects.rs) and [what the crate exports](../rattle-lower/src/export.rs). `mir2rs`, `mir2llvm` and `snek ffi` read these tables. Rust and the foreign bindings opt into the same [safe library checks](../rattle-lower/src/safe.rs). The two can still have different effects because native Rattle runs heap code for which Rust supplies a constant answer. Rattle proves only the input MIR with 64-bit `core` and `alloc`. The lowering and the generated bindings are **tested**.
 
 ## The package of a crate
 
@@ -193,7 +193,7 @@ A crate of Rattle can be a package of Rust in the same folder: a `Cargo.toml` be
 
 **Rattle proved the MIR, for a 64-bit `core` and `alloc`.** `mir2rs`, `rustc` and the package are only **tested**, which the crate's docs and what is generated say too.
 
-`snek rs emit` keeps the Rust in `~/.cache/snek/rs`, by the hash of the MIR, the crate's `snek.toml`, the translator, `--size` and each `--export`. So the same again needs no MIR, also after an edit of the rest of `snek`. `snek rs translator-digest` prints the hash of that translator, which is of the sources of `mir2rs` and `rattle-ir`. That may have a tenth of `--cache-gb`, and `snek cache prune` tidies it too. Cargo runs `build.rs` again once the `snek` that it found on `PATH` changes. With a `build.rs` from before it did that, or another `PATH`, run `cargo clean -p CRATE`.
+`snek rs emit` keeps the Rust in `~/.cache/snek/rs`, by the hash of the MIR, the crate's `snek.toml`, the translator, `--size` and each `--export`. So the same again needs no MIR, also after an edit of the rest of `snek`. `snek rs translator-digest` prints the hash of that translator, which is of the manifests and sources of `mir2rs`, `rattle-ir`, `rattle-lower` and, when present, `mir2rs-rt`. That may have a tenth of `--cache-gb`, and `snek cache prune` tidies it too. Cargo runs `build.rs` again once the `snek` that it found on `PATH` changes. With a `build.rs` from before it did that, or another `PATH`, run `cargo clean -p CRATE`.
 
 A release takes three steps:
 
@@ -289,9 +289,31 @@ snek release plan --changed origin/main  # only what this branch can move, for a
 snek release plan --package NAME         # the same for one crate
 snek release plan --candidate REV        # as merging REV would leave it
 snek release bump                        # edit the manifests and Cargo.lock, and package each crate against the others
+snek release publish                     # publish the checked batch, then tag and release it
+snek release publish --dry-run           # show the dependency order without side effects
 ```
 
 A change is a `fix`, `additive` or `breaking`, by what `cargo-semver-checks`, rustdoc, the features and a `!` in a commit say. Cargo's rules turn that into a version: on `0.x` a break takes a minor and an addition a patch. `plan` exits with 1 if a crate is over its ceiling, and with 2 if it can't tell. `cargo-semver-checks` has to be on `PATH`, as it is in `nix develop`.
+
+Rattle-backed packages get a fast input-side interface diff before rustdoc. It verifies the
+committed `mir/rpkg.sha256` and `sources.sha256`, compares the package from the last
+`<crate>-v<version>` tag, and scopes gating findings to `[rs].exports`. Changes outside those
+exports remain notes. A missing or older baseline is reported and the Rust-side check continues.
+Use `--all-checks` when a Rattle ceiling failure should still collect the Rust findings.
+
+`bump` and `publish` materialize generated Rust in an isolated release operation and remove files
+they created when the operation ends. `bump` stages packages in dependency order so a batch can
+verify against sibling versions before any upload. `publish` uses `cargo publish --locked`, waits
+for sparse-index visibility, pushes `<crate>-v<version>` tags only after visibility, and creates
+the corresponding GitHub Releases. A prebuilt archive can be supplied with `--archive FILE
+NAME@VERSION`. Re-running the command resumes indexed and tagged steps.
+
+Rattle proves the MIR only. The release suite tests interface-record validation, baseline
+interface gating, semver classification, standalone and nested materialization, packaging,
+Rust-package offline verification, staged Rattle verification setup, and publish dry-run
+planning against local fixtures. The staged Rattle test observes the isolated `CARGO_HOME` that
+the verifier receives. Live registry, OIDC, and GitHub services are not part of the suite. They
+are exercised only by the platform commands after the local checks pass.
 
 All configuration is the `[release]` of the `snek.toml` at the repository's root, which then needs no `repository`. One in a crate's `snek.toml` is refused, and so is `[workspace.metadata.release]` in `Cargo.toml`.
 

@@ -104,7 +104,14 @@ pub(super) fn parts(
     if target.runtime.is_some() && is_chosen(TRANSLATOR) {
         parts.insert(Part::Runtime);
     }
-    parts.extend(target.refuses.filter(|it| is_chosen(it)).map(Part::Refusal));
+    parts.extend(
+        target
+            .refuses
+            .iter()
+            .copied()
+            .filter(|it| is_chosen(it))
+            .map(Part::Refusal),
+    );
     Ok(parts)
 }
 
@@ -169,7 +176,7 @@ pub(super) fn gate(
                 false
             }
             Part::Refusal(it) => {
-                tried.refused = Some(it);
+                tried.refused.push(it);
                 false
             }
         };
@@ -187,8 +194,7 @@ pub(super) fn gate(
         })
         .collect();
     passed.extend(outcome.built.into_iter().map(Part::Build));
-    let refused = tried.refused.filter(|_| outcome.has_refused);
-    passed.extend(refused.map(Part::Refusal));
+    passed.extend(outcome.refused.into_iter().map(Part::Refusal));
     if checkout.is_unchanged() {
         for it in &passed {
             let key = keys.get(it).with_context(|| format!("{it} has no key"))?;

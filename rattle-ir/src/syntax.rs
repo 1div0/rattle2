@@ -161,7 +161,7 @@ pub enum Callee {
     Indirect(Operand),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Strict,
     Wrapping,
@@ -169,7 +169,7 @@ pub enum Mode {
     AnyNan,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rounding {
     TowardZero,
     TowardNegative,
@@ -178,7 +178,7 @@ pub enum Rounding {
     TiesEven,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Unary {
     Neg,
     Not,
@@ -194,7 +194,7 @@ pub enum Unary {
     ToWhole(Rounding),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Binary {
     Add(Mode),
     Sub(Mode),
@@ -226,7 +226,7 @@ pub enum Binary {
     ThreeWay,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cast {
     /// It never changes the number.
     Exact,
@@ -236,13 +236,13 @@ pub enum Cast {
     Bits,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
     AcquireRelease,
     SeqCst,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Intrinsic {
     OverflowingAdd,
     OverflowingSub,
@@ -305,7 +305,7 @@ pub enum Rvalue {
     Intrinsic(Intrinsic, Vec<Ty>, Vec<Operand>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bulk {
     Copy,
     CopyNonoverlapping,
@@ -337,7 +337,7 @@ pub enum Vector {
     Sha256Schedule(Operand),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mask {
     /// The top bit of each lane.
     TopBits,
@@ -393,13 +393,13 @@ pub struct Function {
 }
 
 /// What a function's attributes ask of the optimizer. They change nothing that it computes.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Hint {
     pub inline: Option<Inline>,
     pub is_cold: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Inline {
     Hint,
     Always,

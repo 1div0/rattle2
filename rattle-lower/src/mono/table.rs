@@ -1,7 +1,7 @@
 //! The types of a program and their layouts, once nothing adds another.
 
 use super::MonoTypeId;
-use rattle_ir::layout::{Layout, Width};
+use rattle_ir::layout::{Abi, Layout};
 use rattle_ir::syntax::{Format, Int, Ty};
 use rattle_ir::types::{Environment, Id, Result, Type, Types, lookup};
 use std::collections::HashMap;
@@ -96,7 +96,7 @@ pub(super) fn freeze(mut types: Types) -> (TypeTable, LayoutTable) {
     }
     let mut all = Vec::new();
     while let Some(id) = types.nth(all.len()) {
-        all.push([Width::Bits32, Width::Bits64].map(|it| types.layout(id, it)));
+        all.push(Abi::ALL.map(|it| types.layout(id, it)));
     }
     let (types, ids) = types.into_parts();
     let table = TypeTable {
@@ -110,6 +110,10 @@ pub(super) fn freeze(mut types: Types) -> (TypeTable, LayoutTable) {
 }
 
 impl TypeTable {
+    pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
+        self.types.iter().map(|ty| self.ids[ty])
+    }
+
     pub fn len(&self) -> usize {
         self.types.len()
     }
@@ -179,18 +183,20 @@ impl TypeTable {
     }
 }
 
-/// Where the parts of each type lie, for pointers of both widths.
+/// Where the parts of each type lie, in the order of [`Abi::ALL`].
 #[derive(Debug)]
 pub struct LayoutTable {
-    all: Vec<[Result<Rc<Layout>>; 2]>,
+    all: Vec<[Result<Rc<Layout>>; 3]>,
 }
 
 impl LayoutTable {
-    pub fn get(&self, id: MonoTypeId, width: Width) -> Result<Rc<Layout>> {
-        let [narrow, wide] = &self.all[id.index()];
-        match width {
-            Width::Bits32 => narrow.clone(),
-            Width::Bits64 => wide.clone(),
-        }
+    /// In ABI order, for a backend that emits one program for all targets.
+    pub fn all(&self, id: MonoTypeId) -> Result<[Rc<Layout>; 3]> {
+        let [a, b, c] = self.all[id.index()].clone();
+        Ok([a?, b?, c?])
+    }
+
+    pub fn get(&self, id: MonoTypeId, abi: impl Into<Abi>) -> Result<Rc<Layout>> {
+        self.all[id.index()][abi.into() as usize].clone()
     }
 }

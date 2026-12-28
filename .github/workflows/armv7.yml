@@ -22,6 +22,8 @@ on:
       - worker/**
       - mir2rs/**
       - mir2rs-rt/**
+      - rattle-ir/**
+      - rattle-lower/**
       - snek/**
       - generated/**
       - Cargo.*

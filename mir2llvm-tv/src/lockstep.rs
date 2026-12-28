@@ -170,6 +170,7 @@ impl<'m, 'p> Walk<'m, 'p> {
             accesses: Vec::new(),
             poison: HashMap::new(),
             filling: None,
+            lanes: None,
         })
     }
 
@@ -476,6 +477,56 @@ impl<'m, 'p> Walk<'m, 'p> {
             } if name == by => Ok(()),
             _ => self.differs(line, expected),
         }
+    }
+
+    /// Goes past LLVM's tests of a strict operator at 32 bits, each of which is a branch to a block that only traps. MIR has a result just
+    /// where `holds`, and nothing that comes after the operator is known yet. So two things are to show:
+    ///
+    /// - LLVM never traps where MIR has a result: `holds` gives the condition of each test.
+    /// - It always does where MIR has none: the conditions give `holds`. What LLVM does up to a test, it does without knowing that.
+    pub fn traps_unless(
+        &mut self,
+        state: &mut State,
+        holds: T,
+        tests: usize,
+        what: &dyn Fn() -> String,
+    ) -> Step<()> {
+        let mut defined = state.clone();
+        let has_result = match self.given(&mut defined, holds) {
+            Err(Stop::Dead) => false,
+            it => it.map(|()| true)?,
+        };
+        for _ in 0..tests {
+            let line = self.next(state)?;
+            let Instruction::Branch(condition, on, trap) = &line.does else {
+                break;
+            };
+            if !self.only_traps(trap) {
+                break;
+            }
+            let condition = self.number(state, &Type_::Int(1), condition)?;
+            if has_result {
+                defined.at = state.at;
+                self.must(&defined, condition, &|| {
+                    format!("{} has a result where LLVM traps", what())
+                });
+            }
+            self.interval += 1;
+            self.given(state, condition)?;
+            self.goes_to(state, on)?;
+        }
+        self.must(state, holds, &|| {
+            format!("{} has a result where LLVM goes on", what())
+        });
+        self.given(state, holds)
+    }
+
+    /// Whether the block does nothing but trap.
+    fn only_traps(&self, label: &str) -> bool {
+        let block = self.code.labels.get(label);
+        let block = block.and_then(|it| self.code.blocks.get(*it));
+        let first = block.and_then(|it| it.first()).map(|it| &it.does);
+        matches!(first, Some(Instruction::Call { callee: Llvm::Global(name, 0), .. }) if name == "llvm.trap")
     }
 
     fn differs<A>(&self, line: &Line, expected: &str) -> Step<A> {
@@ -1322,7 +1373,10 @@ impl<'m, 'p> Walk<'m, 'p> {
         let (callee, table) = self.callee(state, callee, Purpose::Pointer)?;
         Ok(match (callee, table) {
             (Ok(it), _) => Value::Scalar(it),
-            (Err(symbol), None) => Value::Scalar(self.symbol(symbol)),
+            (Err(symbol), None) => {
+                self.m.points_to(&symbol);
+                Value::Scalar(self.symbol(symbol))
+            }
             (Err(symbol), Some(table)) => {
                 let pointer = self.m.types.intern(Type::RawPointer);
                 self.calls(state, Err(symbol), Some(table), &[], pointer)?
@@ -1346,11 +1400,8 @@ impl<'m, 'p> Walk<'m, 'p> {
                 self.m.takes(path, arguments, &types, result)?;
             }
             Err(_) => {}
-            // Rattle takes `usize` for `u64`, and nothing here says which of them the callee has.
-            Ok(_) if self.m.terms.word() == 32 => {
-                return Err("no rule at 32 bits for a call by a pointer".into());
-            }
-            Ok(_) => {}
+            // Which functions that can be, the module checks once it has them all.
+            Ok(_) => self.m.calls_pointer(types, result),
         }
         let line = self.next(state)?;
         let Instruction::Call {
@@ -1517,6 +1568,12 @@ impl<'m, 'p> Walk<'m, 'p> {
         let mut all = Vec::new();
         for it in operands {
             all.push(self.one(state, it, None)?);
+        }
+        // WebAssembly has nowhere to show the message of a panic, so LLVM leaves that out, and nothing of it is written.
+        if self.m.llvm.target == Target::Wasm32
+            && matches!(intrinsic, Intrinsic::SystemCall(name) if name == "report")
+        {
+            return Ok(Value::Scalar(self.m.terms.zero()));
         }
         let line = self.next(state)?;
         let unit = Value::Bytes(Rope::new());

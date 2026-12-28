@@ -70,6 +70,11 @@ pub struct Task {
     breaking: bool,
 }
 
+fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
+    let source = rattle_lower::library::Library::read(folder).map_err(|it| anyhow!(it))?;
+    snek_ffi::from_source(folder, source, caller, None).map_err(|it| anyhow!(it))
+}
+
 pub fn run(task: Task) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
@@ -82,7 +87,7 @@ pub fn run(task: Task) -> Result<()> {
     let callers = task.lang.iter().map(|it| it.caller()).chain(locked);
     let mut libraries = BTreeMap::new();
     for caller in callers.collect::<BTreeSet<_>>() {
-        let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
+        let library = bindings(&folder, caller)?;
         libraries.insert(caller, library);
     }
     let read = |caller| libraries.get(&caller).context("a library that wasn't read");
@@ -199,7 +204,7 @@ pub fn generated(repo: &Repo, manifest: &Manifest, it: &Generated) -> Result<Fil
         _ => bail!("a new language"),
     };
     let (folder, is_several) = place(repo, manifest, &it.from)?;
-    let library = snek_ffi::read(&folder, caller).map_err(|it| anyhow!(it))?;
+    let library = bindings(&folder, caller)?;
     if is_several && caller == Caller::Kotlin {
         refuse_polls(manifest, &library)?;
     }
@@ -261,16 +266,21 @@ fn differing(
     Ok(differ.iter().map(|it| repo.path(it)).collect())
 }
 
-/// How another crate names what these have, and those below them.
+/// How another crate names what these have, and those below them. `snek fetch` asks this too, on hosts that get no other repository,
+/// so it reads none.
 fn names(repo: &Repo, manifest: &Manifest, library: &Library) -> Result<Names> {
     let mut names = Names::default();
     let mut folders = BTreeSet::new();
     for name in &library.api.crates {
-        let chain = manifest.chain(manifest.folder(name)?);
+        let chain = manifest.declared(manifest.folder(name)?);
         folders.extend(chain.with_context(|| format!("no crate is named {name}"))?);
     }
     let brought = tempfile::tempdir()?;
     for it in folders {
+        if manifest.outside(&it).is_some() {
+            names.add_outside(name_of(&it));
+            continue;
+        }
         let folder = match manifest.is_brought(&it) {
             true => bundle::unpack_crate(&it, brought.path())?,
             false => repo.folder(&it),

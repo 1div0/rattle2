@@ -17,6 +17,8 @@ type Place = Vec<String>;
 #[derive(Default)]
 pub struct Names {
     modules: HashMap<Place, Module>,
+    /// The crates of other repositories, whose sources no host needs for this.
+    outside: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -46,6 +48,17 @@ impl Names {
             ));
         }
         self.file(vec![name.to_string()], &root, &source)
+    }
+
+    /// Notes a crate of another repository, so that a type of it is refused for that.
+    pub fn add_outside(&mut self, name: &str) {
+        self.outside.insert(name.to_string());
+    }
+
+    /// Whether what the source has at this path is of a crate of another repository.
+    pub fn is_outside(&self, path: &str) -> bool {
+        self.outside
+            .contains(path.split("::").next().unwrap_or_default())
     }
 
     /// Reads a module, whose own modules are in `folder`.

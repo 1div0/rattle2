@@ -257,7 +257,58 @@ fn types_that_backends_ask_for() {
             .layouts
             .get(types.known.usize, rattle_ir::layout::Width::Bits32);
         assert_eq!(narrow.expect("a layout").size, 4);
+        for id in [
+            types.known.u64,
+            types.known.i64,
+            types.known.f64,
+            types.known.maybe_nan_f64,
+        ] {
+            let alignments =
+                rattle_ir::layout::Abi::ALL.map(|abi| unit.layouts.get(id, abi).unwrap().align);
+            assert_eq!(alignments, [4, 8, 8]);
+        }
         let error = find(Type::Array(types.known.bool, 3)).expect_err("nothing has it");
         assert_eq!(error, "the program has no type [bool; 3]");
+    });
+}
+
+/// Calls through a cycle share only if the whole cycle agrees. A single distinct leaf must split its callers.
+#[test]
+fn recursive_sharing_follows_calls() {
+    let mir = "
+        fn c::f(_0: u32) -> u32 { _0 = call a(_0) _0 = call b(_0) _0 = call c(_0) return _0 }
+        fn a(_0: u32) -> u32 { _0 = call x(_0) return _0 }
+        fn b(_0: u32) -> u32 { _0 = call y(_0) return _0 }
+        fn c(_0: u32) -> u32 { _0 = call z(_0) return _0 }
+        fn x(_0: u32) -> u32 { _0 = call a(_0) return 1:u32 }
+        fn y(_0: u32) -> u32 { _0 = call b(_0) return 1:u32 }
+        fn z(_0: u32) -> u32 { _0 = call c(_0) return 2:u32 }";
+    lowered(mir, Request::default(), |unit, id| {
+        let sharing = share::Sharing::new(unit, &[]);
+        let own = calls(unit, id);
+        let [a, b, c] = [0, 1, 2].map(|i| sharing.function(direct(&own[i])));
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+    });
+}
+
+/// Only the offset survives an address projection. A different offset on even one ABI prevents sharing.
+#[test]
+fn address_sharing_checks_all_layouts() {
+    let mir = "
+        fn c::f(_0: non_null) -> raw_pointer { let _1: raw_pointer
+            _1 = call a(_0) _1 = call b(_0) _1 = call c(_0) return _1 }
+        fn a(_0: non_null) -> raw_pointer { term t0 = A let _1: raw_pointer _1 = address_of *(_0: t0).0.1 return _1 }
+        fn b(_0: non_null) -> raw_pointer { term t0 = B let _1: raw_pointer _1 = address_of *(_0: t0).0.1 return _1 }
+        fn c(_0: non_null) -> raw_pointer { term t0 = C let _1: raw_pointer _1 = address_of *(_0: t0).0.1 return _1 }
+        type A { variant(u32, u64) }
+        type B { variant(i32, i64) }
+        type C { variant(u64, u64) }";
+    lowered(mir, Request::default(), |unit, id| {
+        let sharing = share::Sharing::new(unit, &[]);
+        let own = calls(unit, id);
+        let [a, b, c] = [0, 1, 2].map(|i| direct(&own[i]));
+        assert_eq!(sharing.function(a), sharing.function(b));
+        assert_ne!(sharing.narrow(a), sharing.narrow(c));
     });
 }

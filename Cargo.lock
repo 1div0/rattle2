@@ -510,22 +510,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kodecs_h265"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
-name = "kodecs_rtmp_wire"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "kuic_base"
 version = "0.0.0"
 dependencies = [
@@ -765,6 +749,7 @@ version = "0.0.0"
 dependencies = [
  "rattle-fixtures",
  "rattle-ir",
+ "rattle-lower",
  "serde",
  "tempfile",
  "toml",
@@ -773,6 +758,14 @@ dependencies = [
 [[package]]
 name = "mir2rs-rt"
 version = "0.0.0"
+
+[[package]]
+name = "mir2rs_portability"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
 
 [[package]]
 name = "mir2wasmgc"
@@ -1178,8 +1171,10 @@ version = "0.0.0"
 dependencies = [
  "rattle-fixtures",
  "rattle-ir",
+ "serde",
  "sha2",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -1270,19 +1265,6 @@ dependencies = [
  "rust2-std",
  "serde_json",
  "slab",
- "swole",
-]
-
-[[package]]
-name = "rbsp"
-version = "0.0.0"
-dependencies = [
- "kodecs_h264",
- "memchr",
- "mir2rs",
- "moq_mux_core",
- "rbsp",
- "record",
  "swole",
 ]
 
@@ -1645,7 +1627,6 @@ name = "snek-ffi"
 version = "0.0.0"
 dependencies = [
  "mir2llvm",
- "mir2rs",
  "rattle-fixtures",
  "rattle-ir",
  "rattle-lower",
@@ -1664,14 +1645,17 @@ dependencies = [
  "anyhow",
  "clap",
  "flate2",
+ "rattle-ir",
  "semver",
  "serde",
  "serde_json",
  "sha2",
+ "snek-semver",
  "tar",
  "tempfile",
  "toml",
  "toml_edit",
+ "zstd",
 ]
 
 [[package]]

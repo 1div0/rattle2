@@ -1,0 +1,89 @@
+//! Small interpreter cases for the target layouts and native byte orders of mir2rs.
+
+#![total]
+
+use std::simd::{ToBytes, u8x8, u32x2};
+
+/// The bool gives Option<Sample> a niche.
+#[derive(Clone, Copy)]
+pub struct Sample {
+    pub flag: bool,
+    pub word: u64,
+    pub real: f64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Number {
+    Word(u64),
+    Real(f64),
+}
+
+#[derive(Clone, Copy)]
+pub struct Wide {
+    pub flag: bool,
+    pub bits: u128,
+}
+
+pub fn tagged(value: Number, samples: &[Sample]) -> Wide {
+    let item = match samples {
+        &[first, ..] => Some(first),
+        _ => None,
+    };
+    let low = match value {
+        Number::Word(word) => word,
+        Number::Real(real) => real.to_bits(),
+    };
+    match item {
+        Some(sample) => {
+            let high = if sample.flag { sample.word } else { sample.real.to_bits() };
+            Wide { flag: true, bits: (high as u128) << 64 | low as u128 }
+        }
+        None => Wide { flag: false, bits: low as u128 },
+    }
+}
+
+/// Overwrite the first elements without reallocating either block.
+pub fn replace(words: &[u64], reals: &[f64], mut a: Vec<u64>, mut b: Vec<f64>) -> (Vec<u64>, Vec<f64>) {
+    if !words.is_empty() && !a.is_empty() {
+        a[0] = words[0];
+    }
+    if !reals.is_empty() && !b.is_empty() {
+        b[0] = reals[0];
+    }
+    (a, b)
+}
+
+/// Read and write different orders so two wrong conversions cannot cancel each other.
+pub fn bytes(input: [u8; 8]) -> ([u8; 8], [u8; 8], [u8; 8], [u32; 2]) {
+    let little = u64::from_le_bytes(input);
+    let big = u64::from_be_bytes(input);
+    let [a, b, c, d, e, f, g, h] = input;
+    let lanes = u32x2::from_array([u32::from_be_bytes([a, b, c, d]), u32::from_be_bytes([e, f, g, h])]);
+    let read = u32x2::from_le_bytes(u8x8::from_array(input));
+    (little.to_be_bytes(), big.to_le_bytes(), lanes.to_le_bytes().to_array(), read.to_array())
+}
+
+pub fn exercise(input: &[u8]) -> u64 {
+    let x = match input { &[x, ..] => x, _ => 0 };
+    let data = [x, 2, 3, 4, 5, 6, 7, 8];
+    let (a, b, c, d) = bytes(data);
+    let word = u64::from_le_bytes(a);
+    let real = f64::from_bits(u64::from_le_bytes(b));
+    let mut words = Vec::new();
+    let mut reals = Vec::new();
+    words.push(0);
+    reals.push(0.0);
+    let (words, reals) = replace(&[word], &[real], words, reals);
+    let value = if x == 0 { Number::Word(word) } else { Number::Real(real) };
+    let samples = [Sample { flag: x == 1, word, real }];
+    let wide = if x == 0 { tagged(value, &[]) } else { tagged(value, &samples) };
+    let high = (wide.bits >> 64) as u64;
+    let low = (wide.bits % 18446744073709551616) as u64;
+    let w = words.first().copied().unwrap_or(0);
+    let r = reals.first().copied().unwrap_or(0.0);
+    high.wrapping_add(low).wrapping_add(w).wrapping_add(r.to_bits()) ^ u64::from_be_bytes(c) ^ d[0] as u64
+}
+
+fn main() -> u8 {
+    if exercise(&[1]) == 0 { 1 } else { 0 }
+}

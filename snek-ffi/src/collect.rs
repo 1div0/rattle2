@@ -1,49 +1,37 @@
-//! Fills an [`Api`] with what safe Rust can call of the crate that `mir2rs` makes of a proven one. `mir2rs` says what that is, so
-//! this only decides how each item crosses: what is plain, what stays behind a handle, and what a result borrows. It refuses the
-//! rest by name.
+//! Fills an [`Api`] from the same lowered exports as the Rust backend. This decides how each
+//! item crosses the foreign boundary, and refuses what the requested language cannot represent.
 
 use crate::ir::{
     Access, Api, Arg, Closure, Enum, Field, Form, Function, Int, Mutability, Object, Opaque, Param,
     Receiver, Record, Type, Variant,
 };
 use crate::name::{join, single, snake};
-use mir2rs::api::{self, Form as Shape, Kind, Named};
+use rattle_ir::interface::Form as Shape;
+use rattle_ir::layout::Abi;
 use rattle_ir::surface::{Callback, Surface};
 use rattle_ir::syntax::Format;
-use rattle_ir::types::Types;
-use rattle_lower::export::ExportSchema;
-use rattle_lower::mono::effects::EffectFlags;
-use rattle_lower::mono::{Request, lower};
+use rattle_lower::export::ExportedFunction;
+use rattle_lower::library::short;
+use rattle_lower::mono::{LoweredUnit, effects::EffectFlags};
+use rattle_lower::safe::{Conversion, Kind, Named};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, String>;
 
 /// What safe Rust can call of a proven crate, or of a library of several.
-pub fn collect(source: &mir2rs::Library, caller: crate::Caller) -> Result<(Api, Sources)> {
-    let mut made = source.api()?;
-    for it in &mut made.types {
-        // Rust's type may have more, as `mir2rs` derives them where it can.
-        let shape = source.interface.types.get(&it.path);
-        let has = |name: &str| shape.is_some_and(|it| it.implements.iter().any(|own| own == name));
-        // JNI can call Rattle's own derives even when mir2rs cannot inspect the
-        // private type of a field. Only request hashes that actually exist there.
-        if caller == crate::Caller::Kotlin && it.is_copy && matches!(&*it.kind, Kind::Opaque(_)) {
-            it.is_eq = has("PartialEq") && has("Eq");
-            it.is_hash = it.is_eq && has("Hash");
-        }
-        if let Kind::Value(value) = Rc::make_mut(&mut it.kind) {
-            value.traits.clone &= has("Clone");
-            value.traits.debug &= has("Debug");
-        }
-    }
-    let mut api = convert(&source.name, &made, &effects(source, &made))?;
+pub fn collect(name: &str, unit: &LoweredUnit, caller: crate::Caller) -> Result<(Api, Sources)> {
+    let functions = unit.exports.functions().map(|(_, it)| {
+        let effects = it
+            .function
+            .filter(|_| it.signature.is_some_and(|it| it.is_total))
+            .map(|id| unit.effects[id]);
+        (it, effects)
+    });
+    let api = convert(name, unit, caller, functions)?;
     if caller == crate::Caller::C {
         check_opaque(&api)?;
     }
-    api.crates.clone_from(&source.crates);
-    let sources = sources(&source.name, &made);
-    Ok((api, sources))
+    Ok((api, sources(name, unit)))
 }
 
 /// Python and JavaScript keep these values inside Rattle. Only the C family passes their bytes by value.
@@ -77,24 +65,26 @@ pub struct Sources {
     pub parts: BTreeMap<String, String>,
 }
 
-fn sources(name: &str, made: &api::Api) -> Sources {
+fn sources(name: &str, unit: &LoweredUnit) -> Sources {
+    let made = &unit.exports;
     let place = |module: &Option<String>, parts: &[&str]| -> Vec<String> {
         let start = [name].into_iter().chain(module.as_deref());
         let all = start.chain(parts.iter().copied());
         all.map(str::to_string).collect()
     };
-    let copies = made.types.iter().filter(|it| it.is_copy);
+    let copies = made.named.iter().filter(|it| it.is_copy);
     let copies = copies.map(|it| place(&it.module, &[&it.name])).collect();
-    let types = made.types.iter();
+    let types = made.named.iter();
     let types: HashMap<_, _> = types
         .map(|it| (place(&it.module, &[&it.name]), it.path.clone()))
         .collect();
-    let functions = made.functions.iter().map(|it| {
+    let functions = made.functions().map(|(_, it)| {
+        let name = short(&it.path);
         let owner = it.owner.as_ref().map(path_of);
         let owner = owner.and_then(|path| types.iter().find(|it| it.1 == path));
         let path = match owner {
-            Some((own, _)) => own.iter().cloned().chain([it.name.clone()]).collect(),
-            None => place(&it.module, &[&it.name]),
+            Some((own, _)) => own.iter().cloned().chain([name.clone()]).collect(),
+            None => place(&it.module, &[&name]),
         };
         (path, it.path.clone())
     });
@@ -108,27 +98,17 @@ fn sources(name: &str, made: &api::Api) -> Sources {
     }
 }
 
-/// What each function that Rattle proved to end may do, by its path. One that isn't here may do anything.
-fn effects<'a>(source: &mir2rs::Library, made: &'a api::Api) -> HashMap<&'a str, EffectFlags> {
-    let stand_ins: Vec<String> = source.stand_ins.keys().cloned().collect();
-    let mut types = Types::new(&source.program);
-    let mut exports = ExportSchema::new(Vec::new(), None, &stand_ins);
-    let mut paths = Vec::new();
-    for it in made.functions.iter().filter(|it| it.is_total) {
-        if exports.add(&mut types, &it.path, &[]).is_ok() {
-            paths.push(it.path.as_str());
-        }
-    }
-    let unit = lower(types, exports, &Request::default());
-    let own = unit.exports.functions().zip(paths);
-    own.filter_map(|((_, it), path)| Some((path, unit.effects[it.function?])))
-        .collect()
-}
-
-fn convert(name: &str, made: &api::Api, effects: &HashMap<&str, EffectFlags>) -> Result<Api> {
+fn convert<'a>(
+    name: &str,
+    unit: &LoweredUnit,
+    caller: crate::Caller,
+    functions: impl Iterator<Item = (&'a ExportedFunction<'a>, Option<EffectFlags>)> + Clone,
+) -> Result<Api> {
+    let made = &unit.exports;
     let mut collector = Collector {
         name,
-        made,
+        unit,
+        caller,
         types: HashMap::new(),
         api: Api {
             crates: vec![name.to_string()],
@@ -136,13 +116,17 @@ fn convert(name: &str, made: &api::Api, effects: &HashMap<&str, EffectFlags>) ->
         },
     };
     let of_type = |it: &Named, error| format!("no C form of the type {}: {error}", it.name);
-    collector.sort();
-    for it in &made.types {
+    let mut objects = Vec::new();
+    for (it, _) in functions.clone() {
+        objects.extend(lenders(it)?);
+    }
+    collector.sort(objects);
+    for it in &made.named {
         collector.named(it).map_err(|error| of_type(it, error))?;
     }
-    for it in &made.functions {
+    for (it, effects) in functions {
         collector
-            .function(it, effects.get(it.path.as_str()).copied())
+            .function(it, effects)
             .map_err(|error| format!("no C form of {}: {error}", it.path))?;
     }
     for it in &made.conversions {
@@ -151,7 +135,7 @@ fn convert(name: &str, made: &api::Api, effects: &HashMap<&str, EffectFlags>) ->
             .conversion(it)
             .map_err(|error| format!("no C form of `From<{from}> for {to}`: {error}"))?;
     }
-    for it in &made.types {
+    for it in &made.named {
         collector.derived(it).map_err(|error| of_type(it, error))?;
     }
     // Each may have lists and tuples that nothing else has.
@@ -165,7 +149,8 @@ fn convert(name: &str, made: &api::Api, effects: &HashMap<&str, EffectFlags>) ->
 
 struct Collector<'a> {
     name: &'a str,
-    made: &'a api::Api,
+    unit: &'a LoweredUnit<'a>,
+    caller: crate::Caller,
     /// How each type of the crate crosses, by its path in MIR. Two modules can each have one of the same name.
     types: HashMap<&'a str, Type>,
     api: Api,
@@ -192,11 +177,10 @@ struct Traits {
 impl<'a> Collector<'a> {
     /// Decides which types are plain, and names each. One that holds an object isn't plain, nor one that lends a part of itself,
     /// as a value that crosses as a copy has no place to lend from.
-    fn sort(&mut self) {
-        let mut objects: Vec<&str> = self.made.functions.iter().flat_map(lenders).collect();
+    fn sort<'b>(&'b mut self, mut objects: Vec<&'b str>) {
         loop {
             let before = objects.len();
-            for it in &self.made.types {
+            for it in &self.unit.exports.named {
                 if !objects.contains(&it.path.as_str()) && is_object(it, &objects) {
                     objects.push(&it.path);
                 }
@@ -205,20 +189,20 @@ impl<'a> Collector<'a> {
                 break;
             }
         }
-        for it in &self.made.types {
-            let (path, docs) = (self.path(&it.module, &[&it.name]), text(&it.docs));
+        for it in &self.unit.exports.named {
+            let (path, docs) = (self.path(&it.module, &[&it.name]), text(&it.shape.docs));
             let methods = Vec::new();
             let ty = if objects.contains(&it.path.as_str()) {
                 self.api.objects.push(Object {
                     path,
                     docs,
                     form: Form::Hidden,
-                    sync: it.is_sync,
-                    lifetimes: it.lifetimes.len(),
+                    sync: it.shape.is_sync,
+                    lifetimes: it.shape.lifetimes.len(),
                     methods,
                 });
                 Type::Object(self.api.objects.len() - 1)
-            } else if it.is_enum {
+            } else if it.shape.variants.is_some() {
                 self.api.enums.push(Enum {
                     path,
                     docs,
@@ -249,8 +233,8 @@ impl<'a> Collector<'a> {
     }
 
     /// The type that MIR has at this path.
-    fn made(&self, path: &str) -> Option<&'a Named> {
-        self.made.types.iter().find(|it| it.path == path)
+    fn made(&self, path: &str) -> Option<&'a Named<'a>> {
+        self.unit.exports.named.iter().find(|it| it.path == path)
     }
 
     /// The path of a method of a type.
@@ -264,13 +248,14 @@ impl<'a> Collector<'a> {
         let mut variants = self.variants(it)?;
         match self.types.get(it.path.as_str()) {
             Some(&Type::Object(i)) => {
-                if !it.is_send {
+                if !it.shape.is_send {
                     return Err(
                         "it isn't `Send`, and no handle has a value that stays on one thread"
                             .into(),
                     );
                 }
-                self.api.objects[i].form = match (it.is_enum, variants.is_empty()) {
+                self.api.objects[i].form = match (it.shape.variants.is_some(), variants.is_empty())
+                {
                     (_, true) => Form::Hidden,
                     (true, _) => Form::Enum(variants),
                     (false, _) => Form::Struct(variants.remove(0).fields),
@@ -283,7 +268,13 @@ impl<'a> Collector<'a> {
                     (record.fields, record.tuple) = (only.fields, only.tuple);
                 }
                 if let Kind::Opaque(_) = &*it.kind {
-                    record.opaque = it.room.map(|(size, align)| Opaque { size, align });
+                    let (mut size, mut align) = (0, 1);
+                    for abi in Abi::ALL {
+                        let layout = self.unit.layouts.get(it.ty, abi)?;
+                        size = size.max(layout.size);
+                        align = align.max(layout.align);
+                    }
+                    record.opaque = Some(Opaque { size, align });
                 }
                 if record.fields.is_empty() && record.opaque.is_none() {
                     let name = &it.name;
@@ -306,7 +297,10 @@ impl<'a> Collector<'a> {
             let mut fields = Vec::new();
             for part in parts {
                 let ty = (self.ty(&part.surface))
-                    .and_then(|ty| self.check_part(&ty, !it.lifetimes.is_empty()).map(|()| ty))
+                    .and_then(|ty| {
+                        self.check_part(&ty, !it.shape.lifetimes.is_empty())
+                            .map(|()| ty)
+                    })
                     .map_err(|error| format!("its field `{}`: {error}", part.name))?;
                 fields.push(Field {
                     name: plain(&part.name),
@@ -323,7 +317,12 @@ impl<'a> Collector<'a> {
             }
             variants.push(Variant {
                 name: plain(name),
-                docs: it.variant_docs.get(n).map_or(String::new(), |it| text(it)),
+                docs: it
+                    .shape
+                    .variants
+                    .as_ref()
+                    .and_then(|all| all.get(n))
+                    .map_or(String::new(), |it| text(&it.docs)),
                 discriminant,
                 fields,
                 tuple: *form != Shape::Named,
@@ -543,9 +542,22 @@ impl<'a> Collector<'a> {
         let path = self.types.iter().find(|it| it.1 == ty).map(|it| *it.0);
         let made = path.and_then(|it| self.made(it));
         let clone = |it: &Named| match &*it.kind {
-            Kind::Value(value) => value.traits.clone,
+            Kind::Value(value) => value.traits.clone && implements(it, "Clone"),
             Kind::Opaque(_) => false,
         };
+        // JNI can use the crate's own derives even for fields whose private types have no public description.
+        if let Some(it) = made
+            && self.caller == crate::Caller::Kotlin
+            && it.is_copy
+            && matches!(&*it.kind, Kind::Opaque(_))
+        {
+            let eq = implements(it, "PartialEq") && implements(it, "Eq");
+            return Traits {
+                clone: true,
+                eq,
+                hash: eq && implements(it, "Hash"),
+            };
+        }
         Traits {
             clone: made.is_some_and(|it| it.is_copy || clone(it)),
             eq: made.is_some_and(|it| it.is_eq),
@@ -555,7 +567,7 @@ impl<'a> Collector<'a> {
 
     // ---- Functions
 
-    fn function(&mut self, it: &api::Function, effects: Option<EffectFlags>) -> Result<()> {
+    fn function(&mut self, it: &ExportedFunction, effects: Option<EffectFlags>) -> Result<()> {
         let owner = (it.owner.as_ref())
             .map(|it| match self.types.get(path_of(it)) {
                 Some(ty) => Ok(ty.clone()),
@@ -567,18 +579,23 @@ impl<'a> Collector<'a> {
             .transpose()?;
         let owner = owner.as_ref();
         let path = match owner {
-            Some(owner) => self.below(owner, &it.name),
-            None => self.path(&it.module, &[&it.name]),
+            Some(owner) => self.below(owner, &short(&it.path)),
+            None => self.path(&it.module, &[&short(&it.path)]),
         };
+        let signature = it.signature.ok_or("missing public signature")?;
+        let (receiver, parameters) = parameters(it)?;
         let mut function = self.finish(Raw {
             path,
-            docs: text(&it.docs),
-            receiver: it.receiver.clone(),
-            params: it.parameters.clone(),
-            result: it.result.clone(),
+            docs: text(&signature.docs),
+            receiver: receiver.cloned(),
+            params: parameters
+                .iter()
+                .map(|it| Ok((it.name.to_owned(), it.written.clone()?)))
+                .collect::<Result<_>>()?,
+            result: it.result.written.clone()?,
             access: Access::Call,
         })?;
-        function.total = it.is_total;
+        function.total = signature.is_total;
         // Its MIR says nothing of what the glue drops around it.
         let is_dropping = self.is_dropping(owner, &function);
         let effects = effects.filter(|_| !is_dropping);
@@ -610,7 +627,7 @@ impl<'a> Collector<'a> {
     }
 
     /// `From` or `TryFrom`, as a function of the type that it makes, or else of the one that it takes.
-    fn conversion(&mut self, it: &api::Conversion) -> Result<()> {
+    fn conversion(&mut self, it: &Conversion) -> Result<()> {
         let from = self.ty(&it.from)?;
         let to = self.ty(&it.to)?;
         let result = match &it.error {
@@ -705,7 +722,7 @@ impl<'a> Collector<'a> {
         let err_ty = err.map(|it| self.ty(it)).transpose().map_err(in_result)?;
 
         // Which argument each lifetime of the result is of.
-        let lifetimes = Lifetimes::new(raw.receiver.as_ref(), &raw.params);
+        let lifetimes = Lifetimes::new(raw.receiver.as_ref(), raw.params.iter().map(|it| &it.1));
         let mut loans = Vec::new();
         for slot in slots.into_iter().chain(err) {
             let ty = self.ty(slot)?;
@@ -763,8 +780,9 @@ impl<'a> Collector<'a> {
             self.check_lender(&raw.receiver, &function.params, *loan, function.holds)?;
         }
         let surfaces = raw.params.iter().map(|it| &it.1);
-        function.rebuilds = (surfaces.chain(&raw.receiver).chain([&raw.result]))
-            .any(|it| self.is_rebuilt(it, &mut Vec::new()));
+        for it in surfaces.chain(&raw.receiver).chain([&raw.result]) {
+            function.rebuilds |= self.is_rebuilt(it, &mut Vec::new())?;
+        }
         Ok(function)
     }
 
@@ -853,39 +871,28 @@ impl<'a> Collector<'a> {
     }
 
     /// Whether a value has a list whose items `mir2rs` converts one by one, as they are laid out in another way in MIR.
-    fn is_rebuilt(&self, surface: &Surface, seen: &mut Vec<String>) -> bool {
-        match surface {
-            Surface::Vec(it) if !self.is_exact(it) => true,
-            Surface::Named { .. } if !seen.iter().any(|it| it == path_of(surface)) => {
-                seen.push(path_of(surface).to_string());
-                let Some(Kind::Value(value)) = self.made(path_of(surface)).map(|it| &*it.kind)
-                else {
-                    return false;
+    fn is_rebuilt(&self, surface: &Surface, seen: &mut Vec<String>) -> Result<bool> {
+        let parts = match surface {
+            Surface::Vec(it) if !self.unit.exports.is_exact(it)? => return Ok(true),
+            Surface::Named { path, .. } if !seen.contains(path) => {
+                seen.push(path.clone());
+                let Some(Kind::Value(value)) = self.made(path).map(|it| &*it.kind) else {
+                    return Ok(false);
                 };
-                let mut parts = value.variants.iter().flat_map(|(.., parts)| parts);
-                parts.any(|it| self.is_rebuilt(&it.surface, seen))
+                value
+                    .variants
+                    .iter()
+                    .flat_map(|(.., parts)| parts.iter().map(|it| &it.surface))
+                    .collect()
             }
-            it => (it.parts().iter()).any(|it| self.is_rebuilt(it, seen)),
-        }
-    }
-
-    fn is_exact(&self, surface: &Surface) -> bool {
-        match surface {
-            Surface::Unit | Surface::Float(_) | Surface::MaybeNan(_) => true,
-            Surface::Scalar(name) => !name.ends_with("128"),
-            Surface::Array { element, .. } => self.is_exact(element),
-            Surface::Named { .. } => {
-                match self
-                    .made(path_of(surface))
-                    .map(|it| (it.is_enum, &*it.kind))
-                {
-                    Some((false, Kind::Opaque(_))) => true,
-                    Some((false, Kind::Value(it))) => it.order.is_some(),
-                    _ => false,
-                }
+            it => it.parts(),
+        };
+        for part in parts {
+            if self.is_rebuilt(part, seen)? {
+                return Ok(true);
             }
-            _ => false,
         }
+        Ok(false)
     }
 
     // ---- What the glue adds
@@ -893,7 +900,8 @@ impl<'a> Collector<'a> {
     /// What Rattle derives for a type of the crate.
     fn derived(&mut self, it: &Named) -> Result<()> {
         let ty = self.types[it.path.as_str()].clone();
-        let debug = matches!(&*it.kind, Kind::Value(value) if value.traits.debug);
+        let debug =
+            matches!(&*it.kind, Kind::Value(value) if value.traits.debug && implements(it,"Debug"));
         if debug {
             let path = self.api.path(&ty).cloned().unwrap_or_default();
             let mut function = made_up(
@@ -1267,25 +1275,53 @@ fn path_of(surface: &Surface) -> &str {
     }
 }
 
+fn implements(it: &Named, name: &str) -> bool {
+    it.shape.implements.iter().any(|it| it == name)
+}
+
+fn parameters<'a>(
+    it: &'a ExportedFunction<'a>,
+) -> Result<(
+    Option<&'a Surface>,
+    &'a [rattle_lower::export::ExportedValue<'a>],
+)> {
+    let sig = it.signature.ok_or("missing public signature")?;
+    if sig.receiver.is_none() {
+        return Ok((None, &it.parameters));
+    }
+    let (receiver, others) = it.parameters.split_first().ok_or("missing receiver")?;
+    Ok((
+        Some(receiver.written.as_ref().map_err(Clone::clone)?),
+        others,
+    ))
+}
+
 /// The types of the arguments that a function's result borrows from, by their paths.
-fn lenders(it: &api::Function) -> Vec<&str> {
-    let arguments = Lifetimes::new(it.receiver.as_ref(), &it.parameters);
-    let lenders = arguments.lenders(&it.result).into_iter();
-    let surfaces = lenders.filter_map(|arg| match arg {
-        Arg::Receiver => it.receiver.as_ref(),
-        Arg::Param(n) => it.parameters.get(n).map(|it| &it.1),
-        Arg::Static => None,
-    });
-    let names = surfaces.filter_map(|it| match it {
-        Surface::Reference { target, .. } => Some(path_of(target)),
-        _ => None,
-    });
-    names.collect()
+fn lenders<'a>(it: &'a ExportedFunction<'a>) -> Result<Vec<&'a str>> {
+    let (receiver, params) = parameters(it)?;
+    let surfaces = params
+        .iter()
+        .map(|it| it.written.as_ref().map_err(Clone::clone))
+        .collect::<Result<Vec<_>>>()?;
+    let arguments = Lifetimes::new(receiver, surfaces.iter().copied());
+    let lenders = arguments.lenders(it.result.written.as_ref().map_err(Clone::clone)?);
+    Ok(lenders
+        .into_iter()
+        .filter_map(|arg| match arg {
+            Arg::Receiver => receiver,
+            Arg::Param(n) => surfaces.get(n).copied(),
+            Arg::Static => None,
+        })
+        .filter_map(|it| match it {
+            Surface::Reference { target, .. } => Some(path_of(target)),
+            _ => None,
+        })
+        .collect())
 }
 
 /// Whether a type has to stay behind a handle: it owns memory, borrows, or drops, or holds one of `objects`.
 fn is_object(it: &Named, objects: &[&str]) -> bool {
-    if !it.lifetimes.is_empty() || !it.is_send {
+    if !it.shape.lifetimes.is_empty() || !it.shape.is_send {
         return true;
     }
     match &*it.kind {
@@ -1319,17 +1355,17 @@ struct Lifetimes {
 }
 
 impl Lifetimes {
-    fn new(receiver: Option<&Surface>, params: &[(String, Surface)]) -> Self {
+    fn new<'a>(receiver: Option<&Surface>, params: impl Iterator<Item = &'a Surface>) -> Self {
         let mut all = Lifetimes {
             named: Vec::new(),
             elided: Vec::new(),
             receiver: None,
         };
         let own = receiver.map(|it| (Arg::Receiver, it));
-        let params = params.iter().enumerate();
+        let params = params.enumerate();
         for (arg, surface) in own
             .into_iter()
-            .chain(params.map(|(n, it)| (Arg::Param(n), &it.1)))
+            .chain(params.map(|(n, it)| (Arg::Param(n), it)))
         {
             for it in lifetimes_of(surface) {
                 match it {

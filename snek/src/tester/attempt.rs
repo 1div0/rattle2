@@ -21,8 +21,8 @@ pub struct Tried {
     pub only_built: BTreeSet<String>,
     /// The runtime's own tests, whose crate is `mir2rs`.
     pub has_runtime: bool,
-    /// The crate that the target has to refuse.
-    pub refused: Option<&'static str>,
+    /// The crates that the target has to refuse.
+    pub refused: Vec<&'static str>,
 }
 
 /// What came of that.
@@ -32,8 +32,8 @@ pub struct Outcome {
     pub passed: Vec<String>,
     /// The crates that built, of those that only have to.
     pub built: BTreeSet<String>,
-    /// Whether the target refused what it has to.
-    pub has_refused: bool,
+    /// Crates refused for the expected reason.
+    pub refused: Vec<&'static str>,
     /// How many tests ran.
     pub count: u64,
     /// What is wrong with the others.
@@ -235,7 +235,7 @@ impl Tester<'_> {
         if !tried.only_built.is_empty() {
             self.only_build(target, into, &tried.only_built, written, &mut outcome)?;
         }
-        if let Some(name) = tried.refused {
+        for &name in &tried.refused {
             self.refuse(target, into, name, written, &mut outcome)?;
         }
         Ok(outcome)
@@ -360,13 +360,14 @@ impl Tester<'_> {
         &self,
         target: &Target,
         into: &Path,
-        name: &str,
+        name: &'static str,
         written: &Written,
         outcome: &mut Outcome,
     ) -> Result<()> {
         let how = Building {
-            is_only_crates: true,
-            ..Building::default()
+            // Miri defers compiling test binaries. Build the library as their dependency.
+            is_only_crates: target.tool != Tool::Miri,
+            select: &["--tests"],
         };
         let built = self.build(target, into, &[name.to_owned()].into(), &how)?;
         let own = self.checkout.workspace.below(name)?;
@@ -381,7 +382,7 @@ impl Tester<'_> {
             .get(name)
             .is_some_and(|it| is_refusal(name, it))
         {
-            outcome.has_refused = true;
+            outcome.refused.push(name);
         } else {
             outcome.problems.push(said(&built));
         }
