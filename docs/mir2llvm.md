@@ -65,7 +65,7 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 
 ## Each function against its MIR
 
-[`mir2llvm-tv`](../mir2llvm-tv) reads the MIR and the IR that `mir2llvm` wrote for it, with all facts on and before `opt`, and shows for each function that whatever MIR defines, LLVM does the same, on x86-64 Linux and [on wasm32](#what-is-validated-for-wasm32): for all inputs and any number of rounds of a loop, and not only for the calls that a test makes. `just ci` runs it when `mir2llvm`, `rattle-ir`, `rattle-lower` or the MIR of one of these crates changes, in 5 seconds after its build.
+[`mir2llvm-tv`](../mir2llvm-tv) reads the MIR and the IR that `mir2llvm` wrote for it before `opt`, with all facts on for x86-64 Linux and none for wasm32, and shows for each function that whatever MIR defines, LLVM does the same, on x86-64 Linux and [on wasm32](#what-is-validated-for-wasm32): for all inputs and any number of rounds of a loop, and not only for the calls that a test makes. `just ci` runs it when `mir2llvm`, `rattle-ir`, `rattle-lower` or the MIR of one of these crates changes, in 5 seconds after its build.
 
 **Of floats it shows only that both sides do the same operators on the same operands.** Integers, memory and control flow are exact, but a float's operator is a function that the solvers know nothing of, so no verdict says what IEEE 754 makes of it.
 
