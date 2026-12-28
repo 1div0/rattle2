@@ -813,7 +813,7 @@ impl Glue<'_> {
         for it in passes.iter().filter_map(|it| it.ready.as_ref()) {
             let _ = writeln!(lines, "    {it}");
         }
-        let result = self.key(&crate::native::result(function))?;
+        let result = self.key(&crate::native::result(function))?.to_string();
         // What the borrow that a call keeps or changes is of.
         let lender = function.keeps().or_else(|| {
             let changes =
@@ -833,6 +833,10 @@ impl Glue<'_> {
         let changing = (self.writer).changing(&around, function, owner, &args, &passes)?;
         let is_kept = keeping.is_some() || changing.is_some();
         if let Some(body) = keeping {
+            if function.keeps().is_some() {
+                // What it keeps is a `Packed`, also where nothing lends JavaScript a list.
+                self.writer.generics.insert(PACKED);
+            }
             lines += &body;
         } else if let Some(body) = changing {
             let _ = writeln!(lines, "{body}    give_{result}(env, given)");

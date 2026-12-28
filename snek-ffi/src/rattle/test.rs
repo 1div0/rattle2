@@ -156,6 +156,12 @@ fn a_value_that_borrows_in_javascript() {
         values.contains("Some(Value::c_Own(it)) => it.dispose(),"),
         "{values}"
     );
+    // Nothing here lends JavaScript a list, but what is kept is still a `Packed`.
+    let proofs = find("c_node/proofs/Invariants.antt");
+    assert!(
+        proofs.contains("ffi_runtime-cross-Packed-is_parametric"),
+        "{proofs}"
+    );
     let made = find("c_node/src/functions.rt");
     assert!(made.contains("= shared_Vec_u8(env, o0,"), "{made}");
     assert!(!made.contains("bytes(env, o0"), "{made}");

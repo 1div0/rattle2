@@ -43,7 +43,14 @@ const uses = {
 		return {
 			handles: [reader, raw.kept["Page::reader"](raw.kept["Page::new"](new Uint8Array(1)))],
 			takes: [Reader.next, raw.kept["Reader::next"]],
-			work: () => Reader.next(Page.reader(page)),
+			work: () => {
+				const it = Page.reader(page);
+				try {
+					Reader.next(it);
+				} finally {
+					it[Symbol.dispose]();
+				}
+			},
 			holds: () => api.kept.sum(reader) === 0n,
 		};
 	},
