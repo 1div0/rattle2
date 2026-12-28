@@ -42,6 +42,16 @@ snek-ffi-javascript *parts:
 snek-ffi-app step:
     quest gate snek-ffi/javascript/app.sh {{ step }}
 
+# Pack a crate by `snek ffi pack` in two new checkouts, and compare the bytes: all native languages and targets, or those of these arguments.
+[group('ffi')]
+ffi-release crate="slab" *args:
+    quest gate ffi/release/reproduce.sh {{ crate }} {{ args }}
+
+# Install the packages of `moq_wire` outside of this checkout, and make the recorded calls with each, or only those of these languages.
+[group('ffi')]
+ffi-release-consume *languages:
+    quest gate ffi/release/consume.sh {{ languages }}
+
 # Compare the TypeScript and Python of rattle2-moq's library with its Rust, or only one: typescript, python.
 [group('ffi')]
 ffi-test *languages:

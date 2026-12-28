@@ -1627,6 +1627,7 @@ dependencies = [
  "mir2wasmgc",
  "rattle-ir",
  "rattle-lower",
+ "semver",
  "serde",
  "serde_json",
  "sha1",

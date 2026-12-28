@@ -18,20 +18,39 @@
 
 ## Packing a release
 
-`snek ffi pack CRATE` materializes all eight native language packages from one checkout. It builds
-the committed C, Python, Kotlin and Node Rattle crates for every target that `snek c` supports,
-then writes the C and C++ archives, Go module, Python `abi3` and `abi3t` wheels plus sdist, Swift
-XCFramework and SwiftPM manifest, Kotlin JAR and Android AAR, and Node and React Native npm
-tarballs. Node and React Native omit Windows targets because the existing LLVM N-API path needs
-a Windows-specific export declaration. Use `--lang` with a comma-separated subset while
-developing. `--out` selects the artifact directory.
+`snek ffi pack CRATE` writes the packages of the eight native languages from the MIR of one clean checkout, and publishes nothing:
 
-Each artifact contains `snek-ffi.json`. It names the package version, source commit, every MIR
-digest, and the pinned Rattle commit. Archives use a fixed timestamp and sorted entries, so two
-clean checkouts of one commit have identical bytes. The builder refuses a missing committed MIR,
-a stale native attestation, a missing exported symbol, or a timestamped archive. Archive layouts,
-metadata, and the generated bindings are **tested**. Rattle's **proof** covers the MIR only, and does not cover
-translation, LLVM output, packaging, consumer installation, or registry behavior.
+```bash
+rattle/snek.sh ffi pack slab                                     # all eight, for every target, in .tmp/ffi-pack/slab/VERSION
+rattle/snek.sh ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
+rattle/snek.sh ffi pack slab --lang web                          # the npm package of what `snek js` writes
+just ffi-release slab                                            # pack it in two new checkouts, and compare the bytes
+just ffi-release-consume                                         # install those of `moq_wire`, and make the recorded calls
+```
+
+| Language | Package | Targets |
+|---|---|---|
+| Python | `cp311-abi3` and `cp315-abi3t` wheels, and an sdist that has their libraries | Linux, macOS and Windows |
+| Swift | One zip: a SwiftPM package around a static XCFramework | macOS, iOS and its simulator on ARM64 |
+| Kotlin and Java | A JAR that loads its own library, and an AAR | Linux, macOS and Windows, and Android |
+| C and C++ | An archive each, with files for CMake and `pkg-config` | All ten of `snek c` |
+| Go | A module that links the static library in it | Linux, macOS and Windows |
+| Node | An npm package | Linux, macOS and Android. Windows needs a list of Node-API's exports, which `snek c` doesn't write |
+| React Native | An npm package | iOS, its simulator on ARM64, and Android |
+
+- **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the commit of Rattle that proved it, the targets, and the hash of each file.
+- **What it refuses:** a checkout with changes, a crate without committed MIR, bindings of other MIR, and a library that isn't the one it built of this commit and MIR. For C, C++, Go and Swift, it also refuses a library that lacks a function of the header.
+- **A break needs an incompatible version.** It compares what the crate exports to C with the `api.json` of the last release: the highest `NAME-ffi-vVERSION` tag below this commit, or `--baseline COMMIT`. Without either, there is nothing to break. If that release has no `api.json`, it counts as a break. This is so whichever native languages are packed.
+- **Any host packs all of it**, also the XCFramework, as no step needs Xcode.
+
+| Claim | How we know |
+|---|---|
+| The crate's MIR and that of its glue have what [their sections](catalog.md) say | **Proven** by Rattle. No proof covers what LLVM makes of it, the bindings in each language, or anything of a package |
+| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host and for React Native. Both checkouts are on one host, with one `snek`. Whether two hosts give the same isn't tested |
+| Each package works with nothing of this checkout | **Tested** by [`consume.sh`](../ffi/release/consume.sh): it installs those of `moq_wire`, and makes the calls that Rattle's interpreter recorded, from C, C++, Go, Python 3.11, 3.15 and 3.15 without a GIL, the sdist, Kotlin on HotSpot, Node, Bun and the web's in Node. Only for the host's own system, and Swift's only on a Mac |
+| React Native's package has each library where its CMake and its XCFramework name it | **Tested** there. `just ci` builds no app of it |
+| The iOS and Windows libraries, and the AAR, work once installed | Not tested |
+| It refuses a stale library, a missing symbol and a timestamp in an archive | **Tested** by [`test_package.py`](../ffi/release/test_package.py), and the version of a break by [a test of `snek`](../snek/src/ffi/pack/test.rs) |
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
@@ -376,7 +395,7 @@ just mir slab_kt
 just c slab_kt
 ```
 
-Compile `compileOnly/FastNative.kt` as a separate jar on the compiler classpath. Leave it out of the application. Compile the generated `kotlin/*.kt` with Kotlin’s standard library and, for a reader pump, kotlinx.coroutines. Put the shared library on the JVM library path. [Java](../snek-ffi/kotlin/Caller.java) can call the static methods on `Bindings` directly.
+Compile `compileOnly/FastNative.kt` as a separate jar on the compiler classpath. Leave it out of the application. Compile the generated `kotlin/*.kt` with Kotlin’s standard library and, for a reader pump, kotlinx.coroutines. Put the shared library on the JVM library path, or in the JAR as `lib/TARGET/`, where [the packager](#packing-a-release) has it. [Java](../snek-ffi/kotlin/Caller.java) can call the static methods on `Bindings` directly.
 
 For `moq_track`, `engine.readers.nextCopy(reader)` suspends and `stepsCopy(reader)` returns a `Flow`. A chunk includes a snapshot of the bytes copied before the next command invalidates the loan. Cancellation closes that reader. While using the pump, give each reader a single consumer, wait for writer capacity with `hold`, and run other commands through `change`. The pump owns the native wake queue. Use the underlying `Bindings` directly for a borrowed view with no copy. Generate a crate with a poll pair on its own. The generator refuses a combined library containing such a pair.
 

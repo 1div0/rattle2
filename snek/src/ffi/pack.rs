@@ -6,16 +6,24 @@
 //! builds native libraries from committed MIR when they are available, and passes the attested
 //! inputs to the builder.
 
-use super::{Language, Task};
+use super::{Language, Task, place};
 use crate::repo::Repo;
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use semver::Version;
+use serde_json::json;
 use snek::manifest::{Manifest, name_of};
 use snek_ffi::Caller;
 use snek_ffi::lock::Lock;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(test)]
+mod test;
 
 const LANGUAGES: [Language; 8] = [
     Language::Python,
@@ -28,7 +36,26 @@ const LANGUAGES: [Language; 8] = [
     Language::ReactNative,
 ];
 
-pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>) -> Result<()> {
+/// What to pack, and from where.
+pub(super) struct Request<'a> {
+    pub program: &'a str,
+    /// All eight native ones if there is none.
+    pub languages: Vec<Language>,
+    pub out: Option<PathBuf>,
+    /// Only for these. The attestation of each package names those that it has.
+    pub targets: Vec<String>,
+    /// The commit of the release to compare `api.json` with, instead of that of the last tag.
+    pub baseline: Option<String>,
+}
+
+pub(super) fn run(request: Request) -> Result<()> {
+    let Request {
+        program,
+        languages: requested,
+        out,
+        targets,
+        baseline,
+    } = request;
     let repo = Repo::find()?;
     ensure!(
         git(&repo.root, ["status", "--porcelain"])?
@@ -38,7 +65,7 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
     );
     let commit = git(&repo.root, ["rev-parse", "HEAD"])?;
     let manifest = repo.manifest()?;
-    let folder = resolve(&repo, &manifest, program)?;
+    let (folder, _) = place(&repo, &manifest, program)?;
     let languages = if requested.is_empty() {
         LANGUAGES.to_vec()
     } else {
@@ -97,45 +124,62 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
         .copied()
         .filter(|it| !matches!(it, Language::Web))
         .collect();
-    let allow_breaking = languages.iter().any(|it| {
-        matches!(
-            it,
-            Language::C | Language::Cpp | Language::Go | Language::Swift
-        )
-    });
     if !native_languages.is_empty() {
+        check_release(
+            &repo.root,
+            &folder,
+            &source,
+            &package_version,
+            &package_name,
+            baseline,
+            || {
+                Ok(snek_ffi::read(&folder, Caller::C)
+                    .map_err(|it| anyhow!(it))?
+                    .lock())
+            },
+        )?;
         super::run(Task {
             programs: vec![program.to_owned()],
             lang: native_languages,
             out: Some(bindings.clone()),
             lock: false,
             check: true,
-            breaking: allow_breaking
-                && breaking_allowed(&repo, &folder, &library, &source, &package_version)?,
+            // The `api.json` of this commit has to be of its MIR. A release that breaks an earlier one is another matter.
+            breaking: false,
+            targets: Vec::new(),
+            baseline: None,
         })
         .with_context(|| format!("generate bindings for {program}"))?;
     }
 
     if languages.iter().any(|it| matches!(it, Language::Web)) {
-        build_web(&library.api.crates, &bindings.join("web"))?;
+        build_web(&repo.root, &library.api.crates, &bindings.join("web"))?;
     }
 
     let libraries = output.join("libraries");
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
-    build_native(&repo, &package_name, &languages, &libraries)?;
+    let shell = llvm_shell(&repo.root)?;
+    build_native(
+        &repo,
+        &package_name,
+        &languages,
+        &targets,
+        commit.trim(),
+        &shell,
+        &libraries,
+    )?;
     if languages.iter().any(|it| matches!(it, Language::Kotlin)) {
         build_kotlin(&bindings, &libraries.join("kotlin"), &repo.root)?;
     }
 
     let rattle_commit = root_rattle_commit(&repo.root)?;
     let mir = mir_inputs(&repo, &manifest, &library, &languages)?;
-    let mut command = Command::new("nix");
+    let mut command = Command::new("python3");
     command
-        .arg("develop")
-        .arg(".#llvm")
-        .arg("--command")
-        .arg("python3")
+        .env_clear()
+        .envs(shell)
+        .current_dir(&repo.root)
         .arg(repo.root.join("ffi/release/package.py"))
         .arg("--source")
         .arg(source.parent().unwrap_or(&folder))
@@ -179,57 +223,85 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
     Ok(())
 }
 
-fn breaking_allowed(
-    repo: &Repo,
+/// Refuses what breaks a caller of the last release, unless this version is an incompatible one. That release is the highest
+/// `NAME-ffi-vVERSION` tag below this commit, or what `--baseline` says. Without either, there is nothing to break.
+fn check_release(
+    root: &Path,
     folder: &Path,
-    library: &snek_ffi::Library,
-    source: &Path,
-    current_version: &str,
-) -> Result<bool> {
-    let lock = folder.join(snek_ffi::lock::FILE);
-    if !lock.is_file() {
-        return Ok(false);
-    }
-    let relative_lock = lock
-        .strip_prefix(&repo.root)
-        .unwrap_or(&lock)
-        .to_string_lossy()
-        .replace('\\', "/");
-    let changed = git(
-        &repo.root,
-        ["log", "-n", "1", "--format=%H", "--", &relative_lock],
-    )?;
-    let changed = changed.trim();
-    if changed.is_empty() {
-        return Ok(false);
-    }
-    let parent = git(&repo.root, ["rev-parse", &format!("{changed}^")])?;
-    let parent = parent.trim();
-    let old_lock = match git(&repo.root, ["show", &format!("{parent}:{relative_lock}")]) {
-        Ok(it) => it,
-        Err(_) => return Ok(false),
+    manifest: &Path,
+    version: &str,
+    name: &str,
+    baseline: Option<String>,
+    now: impl FnOnce() -> Result<Lock>,
+) -> Result<()> {
+    let (commit, old_version) = match baseline {
+        Some(it) => {
+            let commit = git(root, ["rev-parse", "--verify", &format!("{it}^{{commit}}")])?;
+            let commit = commit.trim().to_owned();
+            let text = shown(root, &commit, manifest)?
+                .with_context(|| format!("--baseline {it} has no {}", manifest.display()))?;
+            (commit, parsed(&cargo_version_text(&text)?)?)
+        }
+        None => {
+            let prefix = format!("{name}-ffi-v");
+            let tags = git(
+                root,
+                ["tag", "--merged", "HEAD", "--list", &format!("{prefix}*")],
+            )?;
+            let mut last: Option<(String, Version)> = None;
+            for tag in tags.lines() {
+                let version = parsed(tag.strip_prefix(&prefix).context("another tag")?)
+                    .with_context(|| format!("the tag {tag}"))?;
+                if last.as_ref().is_none_or(|it| it.1 < version) {
+                    last = Some((tag.to_owned(), version));
+                }
+            }
+            match last {
+                Some((tag, version)) => (format!("refs/tags/{tag}"), version),
+                None => {
+                    println!("no {prefix}* tag is below this commit, so this breaks no release");
+                    return Ok(());
+                }
+            }
+        }
     };
-    let old = Lock::read(&old_lock).map_err(|it| anyhow!(it))?;
-    let breaks = old.breaks(&library.lock()).map_err(|it| anyhow!(it))?;
-    if breaks.is_empty() {
-        return Ok(false);
-    }
-    let relative_manifest = source
-        .strip_prefix(&repo.root)
-        .unwrap_or(source)
-        .to_string_lossy()
-        .replace('\\', "/");
-    let old_manifest = git(
-        &repo.root,
-        ["show", &format!("{parent}:{relative_manifest}")],
-    )?;
-    let old_version = cargo_version_text(&old_manifest)?;
+    let breaks = match shown(root, &commit, &folder.join(snek_ffi::lock::FILE))? {
+        Some(old) => {
+            let old = Lock::read(&old).map_err(|it| anyhow!(it))?;
+            old.breaks(&now()?).map_err(|it| anyhow!(it))?
+        }
+        // Nothing says what it exported.
+        None => vec![format!("{commit} has no {}", snek_ffi::lock::FILE)],
+    };
     ensure!(
-        incompatible_version(&old_version, current_version),
-        "breaking FFI changes require an incompatible package version bump from {old_version} to {current_version}:\n{}",
+        breaks.is_empty() || is_incompatible(&old_version, &parsed(version)?),
+        "this may break callers of {name} {old_version}, so {version} has to be an incompatible version:\n{}",
         breaks.join("\n")
     );
-    Ok(true)
+    Ok(())
+}
+
+/// A file as it was in a commit, if that has it.
+fn shown(root: &Path, commit: &str, path: &Path) -> Result<Option<String>> {
+    let path = path.strip_prefix(root)?.to_string_lossy();
+    if git(root, ["ls-tree", "--name-only", commit, "--", &path])?.is_empty() {
+        return Ok(None);
+    }
+    git(root, ["show", &format!("{commit}:{path}")]).map(Some)
+}
+
+fn parsed(version: &str) -> Result<Version> {
+    Version::parse(version).with_context(|| format!("{version} is no version"))
+}
+
+/// Whether Cargo and npm would never take the new version for the old one.
+fn is_incompatible(old: &Version, new: &Version) -> bool {
+    let series = |it: &Version| match (it.major, it.minor) {
+        (0, 0) => (0, 0, it.patch),
+        (0, minor) => (0, minor, 0),
+        (major, _) => (major, 0, 0),
+    };
+    new > old && series(new) != series(old)
 }
 
 fn cargo_version_text(text: &str) -> Result<String> {
@@ -240,32 +312,6 @@ fn cargo_version_text(text: &str) -> Result<String> {
         .and_then(toml::Value::as_str)
         .map(str::to_owned)
         .context("Cargo.toml has no package.version")
-}
-
-fn incompatible_version(old: &str, new: &str) -> bool {
-    let parse = |value: &str| {
-        let mut parts = value
-            .split('.')
-            .map(|it| it.split('-').next().unwrap_or(it));
-        Some((
-            parts.next()?.parse::<u64>().ok()?,
-            parts.next()?.parse::<u64>().ok()?,
-            parts.next()?.parse::<u64>().ok()?,
-        ))
-    };
-    let (Some(old), Some(new)) = (parse(old), parse(new)) else {
-        return false;
-    };
-    if new <= old {
-        return false;
-    }
-    if old.0 == 0 && old.1 == 0 {
-        new != old
-    } else if old.0 == 0 {
-        new.1 > old.1
-    } else {
-        new.0 > old.0
-    }
 }
 
 fn mir_inputs(
@@ -305,17 +351,6 @@ fn mir_inputs(
     Ok(result)
 }
 
-fn resolve(repo: &Repo, manifest: &Manifest, program: &str) -> Result<PathBuf> {
-    let several = repo.root.join(program);
-    let is_library = several.join(snek_ffi::MANIFEST).exists();
-    let folder = match (is_library, manifest.folder(program)) {
-        (true, Ok(_)) => bail!("both a crate and a library are called {program}"),
-        (true, Err(_)) => several,
-        (false, it) => repo.folder(it?),
-    };
-    Ok(folder)
-}
-
 fn cargo_manifest(repo: &Repo, folder: &Path, name: &str) -> Result<PathBuf> {
     let candidates = [
         folder.join("Cargo.toml"),
@@ -334,13 +369,7 @@ fn cargo_manifest(repo: &Repo, folder: &Path, name: &str) -> Result<PathBuf> {
 
 fn cargo_version(manifest: &Path) -> Result<String> {
     let text = fs::read_to_string(manifest).with_context(|| manifest.display().to_string())?;
-    let value: toml::Value = toml::from_str(&text).context("parse Cargo.toml")?;
-    value
-        .get("package")
-        .and_then(|it| it.get("version"))
-        .and_then(toml::Value::as_str)
-        .map(str::to_owned)
-        .context("Cargo.toml has no package.version")
+    cargo_version_text(&text)
 }
 
 fn root_rattle_commit(root: &Path) -> Result<String> {
@@ -384,107 +413,261 @@ fn language_name(language: Language) -> &'static str {
     }
 }
 
-fn build_native(repo: &Repo, name: &str, languages: &[Language], libraries: &Path) -> Result<()> {
-    let executable = std::env::current_exe().context("find snek executable")?;
+/// One library of one crate, for some targets.
+struct Kind {
+    /// Where the packager looks for it.
+    folder: &'static str,
+    suffix: &'static str,
+    flags: &'static [&'static str],
+    targets: &'static [&'static str],
+}
+
+const DESKTOP: [&str; 6] = [
+    "linux-x64",
+    "linux-arm64",
+    "mac-x64",
+    "mac-arm64",
+    "windows-x64",
+    "windows-arm64",
+];
+
+fn kinds(language: Language) -> &'static [Kind] {
+    match language {
+        Language::C | Language::Cpp | Language::Go | Language::Swift => &[Kind {
+            folder: "c",
+            suffix: "c",
+            flags: &[],
+            targets: &[
+                "linux-x64",
+                "linux-arm64",
+                "mac-x64",
+                "mac-arm64",
+                "windows-x64",
+                "windows-arm64",
+                "ios-arm64",
+                "ios-simulator-arm64",
+                "android-x64",
+                "android-arm64",
+            ],
+        }],
+        Language::Python => &[
+            Kind {
+                folder: "python/abi3",
+                suffix: "py",
+                flags: &["--python", "abi3"],
+                targets: &DESKTOP,
+            },
+            Kind {
+                folder: "python/abi3t",
+                suffix: "py",
+                flags: &["--python", "abi3t"],
+                targets: &DESKTOP,
+            },
+        ],
+        Language::Kotlin => &[Kind {
+            folder: "kotlin",
+            suffix: "kt",
+            flags: &[],
+            targets: &[
+                "linux-x64",
+                "linux-arm64",
+                "mac-x64",
+                "mac-arm64",
+                "windows-x64",
+                "windows-arm64",
+                "android-x64",
+                "android-arm64",
+            ],
+        }],
+        // Windows needs a list of what Node-API exports, which `snek c` doesn't write.
+        Language::Node => &[Kind {
+            folder: "node",
+            suffix: "node",
+            flags: &["--node"],
+            targets: &[
+                "linux-x64",
+                "linux-arm64",
+                "mac-x64",
+                "mac-arm64",
+                "android-x64",
+                "android-arm64",
+            ],
+        }],
+        Language::ReactNative => &[Kind {
+            folder: "react-native",
+            suffix: "node",
+            flags: &["--react-native"],
+            targets: &[
+                "ios-arm64",
+                "ios-simulator-arm64",
+                "android-x64",
+                "android-arm64",
+            ],
+        }],
+        Language::Web => &[],
+    }
+}
+
+/// What the LLVM shell sets. Each `nix develop` evaluates it again, and the daemon refuses many at once.
+fn llvm_shell(root: &Path) -> Result<Vec<(OsString, OsString)>> {
+    let output = Command::new("nix")
+        .args(["develop", ".#llvm", "--command", "env", "-0"])
+        .current_dir(root)
+        .output()
+        .context("start nix")?;
+    ensure!(
+        output.status.success(),
+        "no LLVM shell: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut all = Vec::new();
+    for it in output
+        .stdout
+        .split(|it| *it == 0)
+        .filter(|it| !it.is_empty())
+    {
+        let at = it
+            .iter()
+            .position(|it| *it == b'=')
+            .context("a variable without a value")?;
+        let of = |it: &[u8]| Ok::<_, anyhow::Error>(OsString::from(std::str::from_utf8(it)?));
+        all.push((of(&it[..at])?, of(&it[at + 1..])?));
+    }
+    Ok(all)
+}
+
+/// Builds each library that the languages need once, and writes beside it of which commit and MIR it is, with the hash of each file.
+fn build_native(
+    repo: &Repo,
+    name: &str,
+    languages: &[Language],
+    only: &[String],
+    commit: &str,
+    shell: &[(OsString, OsString)],
+    libraries: &Path,
+) -> Result<()> {
+    let known: BTreeSet<_> = LANGUAGES
+        .iter()
+        .flat_map(|it| kinds(*it))
+        .flat_map(|it| it.targets)
+        .collect();
+    for it in only {
+        ensure!(known.contains(&it.as_str()), "there is no target {it}");
+    }
+    let mut wanted = BTreeMap::new();
     for language in languages {
-        let (suffix, extra, variants): (&str, &[&str], &[&str]) = match language {
-            Language::C | Language::Cpp | Language::Go | Language::Swift => ("c", &[], &[""]),
-            Language::Python => ("py", &["--python"], &["abi3", "abi3t"]),
-            Language::Kotlin => ("kt", &[], &[""]),
-            Language::Node => ("node", &["--node"], &[""]),
-            Language::ReactNative => ("node", &["--react-native"], &[""]),
-            Language::Web => continue,
-        };
-        let crate_name = format!("{name}_{suffix}");
-        let generated_crate = repo.root.join(&repo.crates_dir).join(&crate_name);
-        if !generated_crate.join("snek.toml").exists() {
-            // A library can have a language binding generated without a committed MIR crate.
-            // Packaging such a language would produce an artifact that has no proven native
-            // implementation, so fail with the exact missing construct.
-            bail!(
-                "cannot pack {name} as {}: generated crate {} is missing; run `snek prove --write {crate_name}` first",
+        for kind in kinds(*language) {
+            let is_wanted = |it: &&&str| only.is_empty() || only.iter().any(|one| one == **it);
+            let targets: Vec<&str> = kind.targets.iter().filter(is_wanted).copied().collect();
+            ensure!(
+                !targets.is_empty(),
+                "{} has no library for {}",
                 language_name(*language),
-                generated_crate.display()
+                only.join(", ")
             );
+            wanted.insert(kind.folder, (kind, targets));
         }
-        if !generated_crate.join("mir/rpkg.sha256").is_file() {
-            bail!(
-                "cannot pack {name} as {}: {} has no committed MIR",
-                language_name(*language),
-                generated_crate.display()
-            );
-        }
-        for variant in variants {
-            let out = libraries.join(language_name(*language)).join(variant);
-            let mut command = Command::new("nix");
-            command
-                .arg("develop")
-                .arg(".#llvm")
-                .arg("--command")
-                .arg(&executable)
-                .arg("c")
-                .arg(&crate_name)
-                .arg("--out")
-                .arg(&out)
-                .args(extra)
-                .current_dir(&repo.root);
-            if matches!(language, Language::ReactNative) {
-                command.arg("--name").arg(name);
-            }
-            if suffix == "py" {
-                command.arg(variant);
-            }
-            let targets: &[&str] = if suffix == "node" {
-                &[
-                    "linux-x64",
-                    "linux-arm64",
-                    "mac-x64",
-                    "mac-arm64",
-                    "ios-arm64",
-                    "ios-simulator-arm64",
-                    "android-x64",
-                    "android-arm64",
-                ]
-            } else {
-                &[
-                    "linux-x64",
-                    "linux-arm64",
-                    "mac-x64",
-                    "mac-arm64",
-                    "ios-arm64",
-                    "ios-simulator-arm64",
-                    "android-x64",
-                    "android-arm64",
-                    "windows-x64",
-                    "windows-arm64",
-                ]
-            };
-            if suffix == "node" {
-                // Node-API addons are host modules. LLVM cannot make a Windows addon from the
-                // portable N-API contract because Windows requires an explicit SDK export list.
-                for target in targets {
-                    command.arg("--target").arg(target);
+    }
+    let mut jobs = Vec::new();
+    for (kind, targets) in wanted.values() {
+        let glue = format!("{name}_{}", kind.suffix);
+        let folder = repo.root.join(&repo.crates_dir).join(&glue);
+        ensure!(
+            folder.join("mir/rpkg.sha256").is_file(),
+            "{} has no committed MIR: run `snek ffi` for that language, and `snek prove --write {glue}`",
+            folder.display()
+        );
+        jobs.extend(targets.iter().map(|it| (*kind, glue.clone(), *it)));
+    }
+    let next = AtomicUsize::new(0);
+    let failed = Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism()?.get().min(jobs.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some((kind, glue, target)) =
+                    jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    if let Err(error) = build_one(repo, name, kind, glue, target, shell, libraries)
+                        && let Ok(mut failed) = failed.lock()
+                    {
+                        failed.push(format!("{glue} for {target}: {error:#}"));
+                    }
                 }
-            } else {
-                command.arg("--target").arg("all");
-            }
-            let result = command
-                .output()
-                .with_context(|| format!("build {crate_name} {variant}"))?;
-            if !result.status.success() {
-                return Err(anyhow!(
-                    "native build for {} failed:\n{}{}",
-                    language_name(*language),
-                    String::from_utf8_lossy(&result.stdout),
-                    String::from_utf8_lossy(&result.stderr)
-                ));
+            });
+        }
+    });
+    let failed = failed
+        .into_inner()
+        .map_err(|_| anyhow!("a build panicked"))?;
+    ensure!(failed.is_empty(), "{}", failed.join("\n"));
+    for (kind, _) in wanted.values() {
+        let glue = format!("{name}_{}", kind.suffix);
+        let folder = libraries.join(kind.folder);
+        let mut files = BTreeMap::new();
+        for target in fs::read_dir(&folder)? {
+            let target = target?;
+            for file in fs::read_dir(target.path())? {
+                let file = file?;
+                if file.file_type()?.is_file() {
+                    let name = format!(
+                        "{}/{}",
+                        target.file_name().to_string_lossy(),
+                        file.file_name().to_string_lossy()
+                    );
+                    files.insert(name, sha256(&file.path())?);
+                }
             }
         }
+        let mir = repo
+            .root
+            .join(&repo.crates_dir)
+            .join(&glue)
+            .join("mir/rpkg.sha256");
+        let mir = sha256(&mir)?;
+        let text = json!({ "source_commit": commit, "crate": glue, "mir": mir, "files": files });
+        fs::write(folder.join("snek-ffi.json"), text.to_string())?;
     }
     Ok(())
 }
 
-fn build_web(crates: &[String], out: &Path) -> Result<()> {
+fn sha256(path: &Path) -> Result<String> {
+    let bytes = fs::read(path).with_context(|| path.display().to_string())?;
+    Ok(snek::Digest::of(&bytes).to_string())
+}
+
+fn build_one(
+    repo: &Repo,
+    name: &str,
+    kind: &Kind,
+    glue: &str,
+    target: &str,
+    shell: &[(OsString, OsString)],
+    libraries: &Path,
+) -> Result<()> {
+    let mut command = Command::new(std::env::current_exe().context("find snek executable")?);
+    command
+        .env_clear()
+        .envs(shell.iter().cloned())
+        .args(["c", glue, "--target", target])
+        .args(kind.flags)
+        .arg("--out")
+        .arg(libraries.join(kind.folder))
+        .current_dir(&repo.root);
+    if kind.suffix == "node" {
+        command.args(["--name", name]);
+    }
+    let result = command.output().context("start snek c")?;
+    ensure!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(())
+}
+
+fn build_web(root: &Path, crates: &[String], out: &Path) -> Result<()> {
     let executable = std::env::current_exe().context("find snek executable")?;
     let mut command = Command::new("nix");
     command
@@ -497,7 +680,8 @@ fn build_web(crates: &[String], out: &Path) -> Result<()> {
         .arg("js")
         .args(crates)
         .arg("--out")
-        .arg(out);
+        .arg(out)
+        .current_dir(root);
     let result = command.output().context("build web binding")?;
     if !result.status.success() {
         bail!(
@@ -516,9 +700,13 @@ fn build_kotlin(bindings: &Path, libraries: &Path, root: &Path) -> Result<()> {
 set -eu
 fast="$3.fastnative.jar"
 kotlinc "$1" -d "$fast"
-coroutines="$(find /nix/store -maxdepth 1 -name 'kotlinx-coroutines-core-jvm-*.jar' -print -quit)"
-kotlinc -classpath "$fast${coroutines:+:$coroutines}" "$2"/*.kt -d "$3"
+kotlinc -classpath "$fast:$COROUTINES" "$2"/*.kt -d "$3"
 rm -f "$fast"
+# What the JAR's POM asks for, from the names that Maven has these jars by.
+{
+	unzip -p "$KOTLIN_STDLIB" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Implementation-Version: //p' | head -n 1
+	unzip -p "$COROUTINES" META-INF/kotlinx_coroutines_core.version
+} >"$(dirname "$3")/versions"
 "#;
     let result = Command::new("nix")
         .args([
@@ -545,16 +733,4 @@ rm -f "$fast"
         );
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod test {
-    use super::language_name;
-    use crate::ffi::Language;
-
-    #[test]
-    fn language_names_are_stable() {
-        assert_eq!(language_name(Language::ReactNative), "react-native");
-        assert_eq!(language_name(Language::Python), "python");
-    }
 }

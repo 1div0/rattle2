@@ -73,6 +73,13 @@ pub struct Task {
     /// Let it break them
     #[arg(long, requires = "lock")]
     breaking: bool,
+    /// For `pack`: only have libraries for these targets, such as mac-arm64
+    #[arg(long = "target", value_name = "TARGET", value_delimiter = ',')]
+    targets: Vec<String>,
+    /// For `pack`: the commit of the release that this may not break without an incompatible version, instead of the last
+    /// NAME-ffi-vVERSION tag
+    #[arg(long, value_name = "COMMIT")]
+    baseline: Option<String>,
 }
 
 pub fn run(task: Task) -> Result<()> {
@@ -80,8 +87,22 @@ pub fn run(task: Task) -> Result<()> {
         let [_, program] = task.programs.as_slice() else {
             bail!("snek ffi pack CRATE");
         };
-        return pack::run(program, task.lang, task.out);
+        ensure!(
+            !task.lock && !task.check && !task.breaking,
+            "`snek ffi pack` takes no --lock, --check or --breaking"
+        );
+        return pack::run(pack::Request {
+            program,
+            languages: task.lang,
+            out: task.out,
+            targets: task.targets,
+            baseline: task.baseline,
+        });
     }
+    ensure!(
+        task.targets.is_empty() && task.baseline.is_none(),
+        "only `snek ffi pack` takes --target and --baseline"
+    );
     let [program] = task.programs.as_slice() else {
         bail!("snek ffi CRATE --lang LANGUAGE");
     };
