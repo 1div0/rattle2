@@ -464,6 +464,12 @@ impl Body<'_, '_> {
         if !is_plain || scalar.lanes.is_some() || scalar.bits() > 64 {
             return Err(format!("no translation for an atomic {name}"));
         }
+        // A generic function's own MIR doesn't say so.
+        if self.code.options.target.is_wasm() && scalar.bits() > 32 {
+            return Err(format!(
+                "no translation on wasm32 for an atomic {name}, which has 64 bits"
+            ));
+        }
         let stored = scalar.stored();
         let (own, align) = (stored.text(), stored.bytes(self.code.width()));
         let mut values = Vec::new();

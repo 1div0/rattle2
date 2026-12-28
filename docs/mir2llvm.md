@@ -328,7 +328,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 ## For the web
 
-**Recommendation: go.** Replace [`mir2wasmgc`](mir2wasmgc.md#straight-to-webassembly-gc) with this as the backend of `snek js`. `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2wasmgc-and-mir2rs):
+**This is to replace [`mir2wasmgc`](mir2wasmgc.md#straight-to-webassembly-gc) as the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2wasmgc-and-mir2rs):
 
 - **24% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
 - **1.6 to 5.1 times as fast** on the recorded cases of MoQ's five larger cores at `-Oz`, and 2.5 to 8.4 at `-O3`, which is as fast as `mir2rs` through `rustc`.
@@ -337,7 +337,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 **What it costs:** nobody collects a handle that JavaScript forgets. A program has to dispose of each one, or run a request in an [arena](#handles-regions-and-arenas). And tiny modules are larger, by the allocator: `varint` by 571 bytes and `comb` by 996, where `comb` is slower too.
 
-Nothing ships it yet. `snek js` still writes WasmGC, and [a cutover](https://github.com/kixel-ai/rattle2/issues/568) has to come first.
+Nothing ships it yet. `snek js` still writes WasmGC, and [the cutover](https://github.com/kixel-ai/rattle2/issues/568) has to come first.
 
 | | How we know |
 |---|---|
@@ -379,7 +379,7 @@ const isValid = api.arena(() => {
 
 - **A handle is a block of the module's memory.** A call that takes it by value consumes it, and so does `split`. Any other stays until its `[Symbol.dispose]`, or `using`.
 - **`arena(run)`** puts the allocator back to where it was, so it frees whatever `run` made in one step, without a call for each. `run` can't wait, and handles from outside can't go in. A package has none if one of its statics could keep what an arena frees, and says so.
-- **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory, whose `.bytes` is a `Uint8Array` that a stream, `copyTo` or a socket can fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. Don't change its bytes while something borrows them, as nothing checks that. `RegionPool` keeps some for frames in flight.
+- **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory, whose `.bytes` is a `Uint8Array` that a stream, `copyTo` or a socket can fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. So is what borrowed any of its bytes before a call that may write to them, also by another region of the same window, and no call gets both at once. Don't change its bytes while something borrows them, as nothing checks that. `RegionPool` keeps some for frames in flight.
 - **Bytes come out without a copy:** `view(handle)` is a `Uint8Array` over a `Vec<u8>`, a `String` or a slice, until the next call. `copyOut` and `copyBytes` are the copies, by name.
 - **A trap ends the instance**, as with WasmGC, since memory may be halfway through a change.
 
@@ -406,7 +406,7 @@ By the name of the construct, and of the function that has it:
 #### What no error shows on wasm32
 
 - **A wrapping operator on an `usize` wraps at 32 bits, and `as usize` from a `u64` cuts there,** if MIR has them as `wrapping` or `truncating`. `mir2rs` does the same. Rattle's own `as` never cuts, and traps here.
-- **A program may ask for more than there is:** 4 GiB at most, and 2 GiB for a block. The allocator then fails as Rattle lets it.
+- **A program may ask for more than there is:** 4 GiB at most, and 2 GiB for a block. The allocator then fails as Rattle lets it, and `web.mjs` throws a `RangeError` before it takes any handle.
 - **A block never goes back to the engine.** Freed ones are used again for the same size, so memory stays at its peak.
 
 ### Beside `mir2wasmgc` and `mir2rs`

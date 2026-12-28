@@ -14,8 +14,8 @@ function refuses(Kind, run, why) {
 	throw new Error(`accepted what is "${why}"`);
 }
 
-/** An instance, and how many blocks its allocator has out. */
-export async function started(folder, json, host) {
+/** An instance, and how many blocks its allocator has out. `change` gives it other exports than its own. */
+export async function started(folder, json, host, change = (it) => it) {
 	const { instantiate } = await host.load(folder + "/index.mjs");
 	const wasm = await host.bytes(folder + "/index.wasm");
 	const plain = WebAssembly.instantiate;
@@ -23,7 +23,7 @@ export async function started(folder, json, host) {
 	WebAssembly.instantiate = async (...given) => {
 		const instance = await plain.apply(WebAssembly, given);
 		own = instance.exports;
-		return instance;
+		return { exports: change(own) };
 	};
 	try {
 		return { api: await instantiate(wasm, json), live: () => own.live(), memory: () => own.memory.buffer };
@@ -231,6 +231,141 @@ export async function borrows({ folder }, host) {
 	refuses(TypeError, () => api.split(second), "expired borrow");
 	for (const it of [field, second]) it[Symbol.dispose]();
 	assert(live() === 0, "nothing of a slice is left");
+	return true;
+}
+
+/** A call that may write to a region ends whatever borrows from it, and gets none of that itself. */
+export async function lends({ folder }, host) {
+	const { api, live } = await started(folder, await host.text(folder + "/index.json"), host);
+	const { same, text, open, count, spoil, both, View } = api.t;
+	const shown = (it) => String(api.view(it));
+	const ended = (it, what) => {
+		refuses(TypeError, () => api.view(it), "expired borrow");
+		assert(it[Symbol.dispose]() === undefined, what);
+	};
+	const abcd = [97, 98, 99, 100];
+
+	const own = api.reserve(4);
+	const other = api.reserve(4);
+	own.bytes.set(abcd);
+	other.bytes.set(abcd);
+	const word = text(own);
+	assert(shown(word) === "97,98,99,100", "a text of a region");
+	spoil(own);
+	ended(word, "a text whose bytes are no text any more");
+	own.bytes.set(abcd);
+
+	// The same bytes to write to and to read, in one call.
+	const slice = same(own);
+	const view = View.make({ bytes: slice });
+	refuses(TypeError, () => both(own, view), "object is also borrowed");
+	assert(String(own.bytes) === "97,98,99,100" && shown(slice) === "97,98,99,100", "a refused call changes nothing");
+	assert(both(other, view) === 4n && other.bytes[0] === 255 && shown(slice) === "97,98,99,100", "another region is none of its own");
+	slice[Symbol.dispose]();
+
+	// Those who only read share.
+	const readers = [same(own), same(own)];
+	assert(count(own) === 4n && readers.every((it) => shown(it) === "97,98,99,100"), "readers share a region");
+	spoil(own);
+	readers.forEach((it) => ended(it, "a reader after a change"));
+
+	// Who may write is alone, until somebody else has the region.
+	for (const use of [count, spoil, (it) => same(it)[Symbol.dispose](), (it) => open(it)[Symbol.dispose]()]) {
+		const writer = open(own);
+		api.copyInto(writer, Uint8Array.from(abcd));
+		assert(String(own.bytes) === "97,98,99,100" && shown(writer) === "97,98,99,100", "it writes to the region");
+		use(own);
+		ended(writer, "a writer after another use");
+	}
+	for (const it of [own, other]) api.release(it);
+	assert(live() === 0, "nothing of a region is left");
+
+	// Each region of the window is a token of its own, also for bytes that another one has.
+	const [whole, end, far, empty] = [api.region(16, 4), api.region(18, 2), api.region(20, 4), api.region(17, 0)];
+	whole.bytes.set(abcd);
+	const first = same(whole);
+	assert(count(end) === 2n && both(far, View.make({ bytes: first })) === 4n, "neighbours don't overlap");
+	const none = same(empty);
+	spoil(far);
+	assert(shown(first) === "97,98,99,100", "a change beside it");
+	refuses(TypeError, () => both(end, View.make({ bytes: first })), "object is also borrowed");
+	refuses(TypeError, () => both(api.region(16, 4), View.make({ bytes: first })), "object is also borrowed");
+	spoil(end);
+	ended(first, "a borrow of what another region changed");
+	assert(shown(none) === "", "no bytes are nobody's");
+	const last = open(api.region(16, 4));
+	count(end);
+	ended(last, "a writer of what another region has");
+	const again = same(api.region(16, 4));
+	count(api.region(16, 4));
+	assert(shown(again) === "97,98,255,100", "a new borrow");
+	return true;
+}
+
+/** Each allocation of each operation fails once, and leaves all handles and all memory as they were. */
+export async function exhausted({ folder }, host) {
+	const json = await host.text(folder + "/index.json");
+	let left = Infinity;
+	const { api, live } = await started(folder, json, host, (own) => ({
+		...own,
+		allocate: (size, align) => (left-- === 0 ? 0 : own.allocate(size, align)),
+	}));
+	const { types, memories } = JSON.parse(json);
+	const bytes = types.findIndex((it) => it.vec);
+	const pair = types.findIndex((it) => it.struct);
+	const pairs = types.findIndex((it) => it.slice && memories[it.slice.memory].of === pair);
+	const list = () => api.copyIn(bytes, [7, 8, 9]);
+	const one = () => api.make(pair, "", list(), list());
+	const disposed = (all) => all.forEach((it) => it?.[Symbol.dispose]?.());
+	const operations = {
+		"call by value": [() => [one()], (it) => [api.t.taken(it, 5n)], 2],
+		"call by reference": [() => [api.copyIn(pairs, [one()])], (it) => [api.t.all(it)], 1],
+		make: [() => [list(), list()], (a, b) => [api.make(pair, "", a, b)], 1],
+		split: [() => [one()], (it) => api.split(it).fields, 2],
+		"copyIn of bytes": [() => [], () => [list()], 2],
+		"copyIn of handles": [() => [one(), one()], (a, b) => [api.copyIn(pairs, [a, b])], 2],
+		"copyOut of handles": [() => [api.copyIn(pairs, [one(), one()])], (it) => api.copyOut(it), 2],
+	};
+	for (const [name, [make, run, count]] of Object.entries(operations)) {
+		for (let at = 0; at <= count; at++) {
+			const given = make();
+			const before = live();
+			left = at;
+			let made = [];
+			if (at < count) {
+				refuses(RangeError, () => run(...given), "out of memory");
+				assert(live() === before, `${name} leaves a block without the allocation ${at}`);
+			} else made = run(...given);
+			left = Infinity;
+			disposed([...made, ...given]);
+			assert(live() === 0, `${name} loses a handle without the allocation ${at}`);
+		}
+	}
+
+	// What `copy` takes runs no code of the caller's between, and is the same bytes to the end.
+	class Odd extends Uint8Array {
+		get byteLength() {
+			return 2;
+		}
+		slice() {
+			throw new Error("its own code");
+		}
+	}
+	const shared = new Uint8Array(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer, 0, 3);
+	shared.set([1, 2, 3]);
+	for (const [source, wanted] of [[Odd.of(1, 2, 3), "1,2"], [shared, "1,2,3"], [Uint8Array.of(1, 2, 3).subarray(1), "2,3"]]) {
+		assert(String(api.copy(source).bytes) === wanted, `a copy of ${wanted}`);
+	}
+	api.end();
+	assert(live() === 0, "nothing of a copy is left");
+	return true;
+}
+
+/** What one call leaves in a thread local, the next one finds. */
+export async function kept({ folder }, host) {
+	const { api } = await started(folder, await host.text(folder + "/index.json"), host);
+	assert([5, 7, 9].map((it) => api.t.swapped(it)).join() === "0,5,7", "a thread local keeps its value");
+	refuses(TypeError, () => api.arena(() => 0), "may keep what an arena frees");
 	return true;
 }
 

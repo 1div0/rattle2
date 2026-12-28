@@ -12,6 +12,7 @@ mod engines;
 use engines::{Engine, at_once};
 use kit::Crate;
 use mir2llvm::web::{self, Built, Level, Source};
+use mir2llvm::{Options, Request, Target};
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::fs;
@@ -378,6 +379,155 @@ fn a_borrow_ends_with_its_memory() {
     for seen in everywhere(&Engine::ALL, &given) {
         assert_eq!(seen, json!(true));
     }
+}
+
+/// A package of one crate `t`, and what this part of `web.mjs` gives with it.
+#[track_caller]
+fn passes(run: &str, interface: &str, mir: &str) {
+    let package = rattle_fixtures::package("t", interface, mir).expect("a package");
+    let exports = package.interface.functions.keys().cloned().collect();
+    let source = Source::new(package, exports, &[]).expect("a source");
+    let out = tempfile::tempdir().expect("a folder");
+    build(&source, Level::Speed, out.path());
+    let given = json!({ "run": run, "folder": out.path() });
+    for seen in everywhere(&Engine::ALL, &given) {
+        assert_eq!(seen, json!(true));
+    }
+}
+
+/// A region that a call may write to is lent to nobody else, whichever token or handle has its bytes.
+#[test]
+fn a_change_ends_each_borrow_of_a_region() {
+    let interface = "public_fn t::same {
+        lifetime \"a\"
+        parameter it \"&'a [u8]\"
+        result \"&'a [u8]\"
+    }
+    public_fn t::text {
+        lifetime \"a\"
+        parameter it \"&'a str\"
+        result \"&'a str\"
+    }
+    public_fn t::open {
+        lifetime \"a\"
+        parameter it \"&'a mut [u8]\"
+        result \"&'a mut [u8]\"
+    }
+    public_fn t::count {
+        parameter it \"&[u8]\"
+        result \"usize\"
+    }
+    public_fn t::spoil {
+        parameter it \"&mut [u8]\"
+        result \"()\"
+    }
+    public_fn t::both {
+        lifetime \"a\"
+        parameter it \"&mut [u8]\"
+        parameter other \"View<'a>\" \"t::View\"
+        result \"usize\"
+    }
+    public_type t::View {
+        lifetime \"a\"
+        derive \"Drop\"
+        field \"bytes\" \"&'a [u8]\" public
+    }";
+    let mir = "fn t::same(_0: t1) -> t1 { term t0 = u8 term t1 = core::slice::RefSlice<t0> return _0 }
+    fn t::text(_0: t0) -> t0 { term t0 = core::str::RefStr return _0 }
+    fn t::open(_0: t1) -> t1 { term t0 = u8 term t1 = core::slice::MutSlice<t0> return _0 }
+    fn t::count(_0: t1) -> usize { term t0 = u8 term t1 = core::slice::RefSlice<t0> let _1: usize _1 = extract _0.0.1 return _1 }
+    fn t::spoil(_0: t1) -> unit {
+        term t0 = u8 term t1 = core::slice::MutSlice<t0> let _1: non_null
+        _1 = extract _0.0.0
+        store *(_1: u8) = 255:u8
+        return 0:unit
+    }
+    fn t::both(_0: t1, _1: t2) -> usize {
+        term t0 = u8 term t1 = core::slice::MutSlice<t0> term t2 = t::View term t3 = core::slice::RefSlice<t0>
+        let _2: non_null let _3: t3 let _4: usize
+        _2 = extract _0.0.0
+        store *(_2: u8) = 255:u8
+        _3 = extract _1.0.0
+        _4 = extract _3.0.1
+        return _4
+    }
+    type t::View { term t0 = u8 term t1 = core::slice::RefSlice<t0> variant(t1) }
+    type core::str::RefStr { variant(non_null, usize) }
+    type core::slice::RefSlice<t0> { variant(non_null, usize) }
+    type core::slice::MutSlice<t0> { variant(non_null, usize) }";
+    passes("lends", interface, mir);
+}
+
+/// Memory that runs out takes nothing from the caller: each handle that a call would have consumed is as before.
+#[test]
+fn a_call_without_memory_changes_nothing() {
+    let interface = "public_fn t::taken {
+        parameter it \"Pair\" \"t::Pair\"
+        parameter by \"u128\"
+        result \"Pair\" \"t::Pair\"
+    }
+    public_fn t::all {
+        lifetime \"a\"
+        parameter it \"&'a [Pair]\" \"t::Pair\"
+        result \"&'a [Pair]\" \"t::Pair\"
+    }
+    public_type t::Pair {
+        derive \"Drop\"
+        drop \"t::impl-Drop-for-Pair::drop\"
+        field \"left\" \"Vec<u8>\" public
+        field \"right\" \"Vec<u8>\" public
+    }";
+    let mir = "fn t::taken(_0: t0, _1: u128) -> t0 { term t0 = t::Pair return _0 }
+    fn t::all(_0: t1) -> t1 { term t0 = t::Pair term t1 = core::slice::RefSlice<t0> return _0 }
+    fn \"t::impl-Drop-for-Pair::drop\"(_0: non_null) -> unit {
+        term t0 = t::Pair let _1: raw_pointer let _2: usize let _3: unit
+        _1 = load *(_0: t0).0.0.0.0.0.0
+        _2 = load *(_0: t0).0.0.0.0.0.1
+        _3 = call \"heap::alloc::impl-Allocator-for-Heap::deallocate\"(_0, _1, _2, 1:usize)
+        _1 = load *(_0: t0).0.1.0.0.0.0
+        _2 = load *(_0: t0).0.1.0.0.0.1
+        _3 = call \"heap::alloc::impl-Allocator-for-Heap::deallocate\"(_0, _1, _2, 1:usize)
+        return _3
+    }
+    fn \"heap::alloc::impl-Allocator-for-Heap::deallocate\"(_0: non_null, _1: raw_pointer, _2: usize, _3: usize) -> unit { return 0:unit }
+    type t::Pair {
+        term t0 = u8 term t1 = alloc::alloc::Global term t2 = impl \"alloc::alloc::impl-Allocator-for-Global\"
+        term t3 = alloc::vec::Vec<t0, t1, t2> variant(t3, t3)
+    }
+    type core::slice::RefSlice<t0> { variant(non_null, usize) }
+    type alloc::vec::Vec<t0, t1, t2> { term t3 = alloc::vec::Header<t0> variant(t3, t1) }
+    type alloc::vec::Header<t0> { variant(non_null, usize, usize) }
+    type alloc::alloc::Global { variant() }";
+    passes("exhausted", interface, mir);
+}
+
+/// There is one thread, whose own memory is a plain global.
+#[test]
+fn a_thread_local() {
+    let mir = "fn t::swapped(_0: u32) -> u32 {
+        let _1: non_null let _2: u32
+        _1 = thread_local_pointer t::KEPT
+        _2 = load *(_1: u32)
+        store *(_1: u32) = _0
+        return _2
+    }
+    thread_local t::KEPT: u32 { }";
+    let options = Options {
+        target: Target::Wasm32,
+        ..Options::default()
+    };
+    let request = Request {
+        exports: &["t::swapped".to_string()],
+        ..Request::default()
+    };
+    let text = kit::translate(mir, &request, &options).expect("a module");
+    let work = tempfile::tempdir().expect("a folder");
+    let module = work.path().join("module.ll");
+    fs::write(&module, &text).expect("a file");
+    let mut opt = Command::new("opt");
+    engines::succeeds(opt.args(["-passes=verify", "-disable-output"]).arg(&module));
+    let interface = "public_fn t::swapped {\nparameter it \"u32\"\nresult \"u32\"\n}\n";
+    passes("kept", interface, mir);
 }
 
 /// Two objects of one call, a borrow that ended, and slices that overlap.

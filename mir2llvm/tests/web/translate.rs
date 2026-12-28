@@ -180,6 +180,31 @@ fn a_constant_has_to_fit() {
     );
 }
 
+/// An arm that 32 bits never get to is refused like any other such constant, and not left out.
+#[test]
+fn what_a_switch_looks_for_has_to_fit() {
+    let switch = |ty: &str, key: &str| {
+        let mir = format!(
+            "fn t::f(_0: {ty}) -> u32 {{ switch _0 {{ 1, {key} => {{ return 1:u32 }} otherwise => {{ return 2:u32 }} }} }}"
+        );
+        of(&mir, &options())
+    };
+    let error = switch("usize", "4294967296").expect_err("33 bits");
+    assert!(
+        error.contains("the constant 4294967296 doesn't fit in the 32 bits of wasm32's usize"),
+        "{error}"
+    );
+    switch("isize", "2147483648").expect_err("32 bits and a sign");
+    for (ty, key) in [
+        ("usize", "4294967295"),
+        ("isize", "2147483647"),
+        ("u64", "4294967296"),
+    ] {
+        let text = switch(ty, key).expect(ty);
+        assert!(text.contains(&format!(" {key}, label %case")), "{text}");
+    }
+}
+
 #[test]
 fn what_needs_64_bits_is_refused() {
     refuses(
@@ -187,6 +212,34 @@ fn what_needs_64_bits_is_refused() {
         "an atomic of 64 bits",
     );
     translate("_2 = intrinsic atomic_load.acquire_release<u32>(_1)").expect("one of 32 bits");
+    // The MIR of a generic function doesn't have the type yet.
+    for (name, given) in [
+        ("atomic_load.acquire_release", "_0"),
+        ("swap.acquire_release", "_0, _1"),
+        ("compare_exchange.acquire_release", "_0, _1, _1"),
+        ("fetch.add.wrapping.acquire_release", "_0, _1"),
+    ] {
+        let of_type = |ty: &str, options: &Options| {
+            let mir = format!(
+                "fn t::f(_0: non_null, _1: {ty}) -> {ty} {{ term t0 = {ty} let _2: {ty} _2 = call t::g<t0>(_0, _1) return _2 }}
+                 fn t::g<t0>(_0: non_null, _1: t0) -> t0 {{ let _2: t0 _2 = intrinsic {name}<t0>({given}) return _2 }}"
+            );
+            of(&mir, options)
+        };
+        for ty in ["u64", "i64"] {
+            let error = of_type(ty, &options()).expect_err(name);
+            assert!(
+                error.contains(&format!(
+                    "no translation on wasm32 for an atomic {ty}, which has 64 bits"
+                )),
+                "{name}: {error}"
+            );
+            of_type(ty, &Options::default()).expect("64 bits have it");
+        }
+        for ty in ["u32", "usize"] {
+            of_type(ty, &options()).expect(name);
+        }
+    }
     for name in ["to_le_bytes", "from_be_bytes", "to_ne_bytes"] {
         for owner in ["usize", "isize"] {
             let path = format!("core::num::bits::impl-{owner}::{name}");

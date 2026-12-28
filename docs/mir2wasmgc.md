@@ -7,7 +7,7 @@
 | [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
 
-**`mir2llvm` for wasm32 is to replace it**, [as recommended](mir2llvm.md#for-the-web): it is smaller and faster on MoQ's cores, and refuses less. Until [that cutover](https://github.com/kixel-ai/rattle2/issues/568) `snek js` writes WasmGC, and it gets no new features.
+**`mir2llvm` for wasm32 [is to replace it](mir2llvm.md#for-the-web)**: it is smaller and faster on MoQ's cores, and refuses less. Until [that cutover](https://github.com/kixel-ai/rattle2/issues/568) `snek js` writes WasmGC, and it gets no new features.
 
 [`snek js`](../snek/src/js.rs) compiles one or more proven crates into one package. [`mir2wasmgc`](../mir2wasmgc/src/lib.rs) joins their MIR and interfaces before inferring pointer types. That gives the app a single standard library, one linear memory and one GC heap. A `Vec<String>` returned by one crate can move into another without copying its contents. Separate instances reject each other's handles.
 

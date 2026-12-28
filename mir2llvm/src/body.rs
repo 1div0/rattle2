@@ -631,9 +631,9 @@ impl<'e, 't> Body<'e, 't> {
         for (keys, _) in arms {
             let label = self.label("case");
             for &key in keys {
+                let key = self.emitter.narrowed(own, key)?;
                 // One that the type can't have is never there.
-                let key = self.emitter.narrowed(own, key);
-                if let Ok(key) = key.and_then(|it| literal(stored, it)) {
+                if let Ok(key) = literal(stored, key) {
                     let _ = write!(table, " {ty} {key}, label %{label}");
                 }
             }
@@ -1111,6 +1111,10 @@ impl<'e, 't> Body<'e, 't> {
             Rvalue::ThreadLocalPointer(path) => {
                 let id = self.emitter.unit.program.thread_local_id(path)?;
                 let name = self.emitter.thread_local_name(id);
+                // There it is a plain global, of which LLVM refuses to ask for this thread's.
+                if self.code.options.target.is_wasm() {
+                    return Ok((Value::one(name), pointer));
+                }
                 let value = self.code.value(format_args!(
                     "call ptr @llvm.threadlocal.address.p0(ptr {name})"
                 ));

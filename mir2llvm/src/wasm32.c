@@ -129,7 +129,7 @@ static void give(u8 *block, u32 size) {
 
 /* One that is aligned to more has room for that, and the address of all of it right before its own. */
 static u32 with_room(u32 size, u32 align) {
-	return size > MOST - align ? MOST + 1 : size + align;
+	return align > MOST || size > MOST - align ? MOST + 1 : size + align;
 }
 
 EXPORT("allocate") void *mir2llvm_allocate(u32 size, u32 align) {

@@ -42,7 +42,6 @@ export async function instantiate(wasm, json) {
 	for (const it of functions) {
 		it.isDirect = it.parameters.every(({ of }) => isDirect(types[of]));
 		it.canBorrow = borrowed.has(it.result);
-		it.overlaps = it.parameters.length > 1 && it.parameters.some((p) => p.lent !== null && p.is_changed);
 	}
 
 	// ---- Memory
@@ -87,6 +86,18 @@ export async function instantiate(wasm, json) {
 		if (size !== 0) invoke("deallocate", at, size, align);
 	}
 
+	/** A block for each of these layouts, or an error and none of them. */
+	function allocateAll(needed) {
+		const blocks = [];
+		try {
+			for (const { size, align } of needed) blocks.push(allocate(size, align));
+		} catch (error) {
+			if (!trapped) blocks.forEach((at, i) => free(at, needed[i].size, needed[i].align));
+			throw error;
+		}
+		return blocks;
+	}
+
 	const isAlive = (item) => item.arena === null || item.arena === arena;
 
 	// ---- Regions
@@ -95,8 +106,31 @@ export async function instantiate(wasm, json) {
 	const temporary = new Set();
 	let window = null;
 
+	// The loans of a block's bytes, by where they are. Each region of the window is another token, which may have the bytes of others.
+	const unlent = () => ({ readers: new Map(), writers: new Map() });
+	const overlaps = (a, b) => Math.max(a.at, b.at) < Math.min(a.end, b.end);
+
+	/** The loans that can't go on while a call has this region, and the map that has each. */
+	function conflicts(item, isChanged) {
+		const { readers, writers } = item.loans;
+		const found = [];
+		for (const lent of isChanged ? [readers, writers] : [writers]) {
+			for (const [key, loan] of lent) if (overlaps(loan, item)) found.push({ lent, key, loan });
+		}
+		return found;
+	}
+
+	/** The loan of a region's bytes to a result. Those who read the same bytes share one. */
+	function borrow({ at, end, length, loans }, unique) {
+		const lent = unique ? loans.writers : loans.readers;
+		// A region of the window has at most 2^20 bytes, and an address has 32 bits. One of `reserve` is alone in its block.
+		const key = at * 2 ** 21 + Math.min(length, WINDOW);
+		if (!lent.has(key)) lent.set(key, { ended: false, unique, at, end });
+		return lent.get(key);
+	}
+
 	function region(at, length, more) {
-		const item = { at, end: at + length, length, view: null, loan: null, arena, ...more };
+		const item = { at, end: at + length, length, view: null, loans: unlent(), arena, ...more };
 		const token = Object.freeze({
 			at,
 			length,
@@ -127,7 +161,7 @@ export async function instantiate(wasm, json) {
 
 	/** Frees a region, and ends what still borrows from it. */
 	function giveBack(token, item) {
-		ends(item);
+		for (const lent of [item.loans.readers, item.loans.writers]) for (const loan of lent.values()) loan.ended = true;
 		ranges.delete(token);
 		free(item.at, item.length, 16);
 	}
@@ -137,8 +171,8 @@ export async function instantiate(wasm, json) {
 			checkLength(offset);
 			checkLength(length);
 			if (offset + length > WINDOW) throw new RangeError(`byte range past ${WINDOW}, for which there is reserve()`);
-			if (window === null || !isAlive(window)) window = { at: allocate(WINDOW, 16), arena };
-			return region(window.at + offset, length, { arena: window.arena });
+			if (window === null || !isAlive(window)) window = { at: allocate(WINDOW, 16), loans: unlent(), arena };
+			return region(window.at + offset, length, { loans: window.loans, arena: window.arena });
 		},
 		reserve(length) {
 			checkLength(length);
@@ -152,8 +186,7 @@ export async function instantiate(wasm, json) {
 		},
 		copy(source) {
 			if (!(source instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
-			// The new memory may take away what the bytes are of.
-			const from = source.buffer === own.memory.buffer ? source.slice() : source;
+			const from = bytesOf(source);
 			const token = region(allocate(from.byteLength, 16), from.byteLength);
 			token.bytes.set(from);
 			temporary.add(token);
@@ -340,20 +373,23 @@ export async function instantiate(wasm, json) {
 		}
 	}
 
-	/** What is at an address: a number as it is, and else a handle of its own with the same bytes. */
-	function take(of, at, loans, more) {
-		if (isPlain(types[of])) return readPlain(of, at);
-		const { size, align } = layouts[of];
-		const to = allocate(size, align);
-		bytes.copyWithin(to, at, at + size);
-		return handle(of, to, loans, more);
+	/** What is at these addresses: each number as it is, and else a handle of its own with the same bytes. Without memory it takes none. */
+	function take(parts, loans, more) {
+		const blocks = allocateAll(parts.filter(({ of }) => !isPlain(types[of])).map(({ of }) => layouts[of]));
+		let next = 0;
+		return parts.map(({ of, at }) => {
+			if (isPlain(types[of])) return readPlain(of, at);
+			const to = blocks[next++];
+			bytes.copyWithin(to, at, at + layouts[of].size);
+			return handle(of, to, loans, more);
+		});
 	}
 
 	// Everything is checked before anything moves. Nothing of the caller's runs between.
-	function inputs(overlaps = false) {
+	function inputs() {
 		const uses = new Map();
 		const loans = new Set();
-		const slices = overlaps ? [] : null;
+		const regions = [];
 
 		function use(of, value, access) {
 			const item = get(value);
@@ -383,25 +419,27 @@ export async function instantiate(wasm, json) {
 
 		function lend(token, { lent, of, is_changed }, canBorrow) {
 			const item = range(token);
-			const { at, end, length } = item;
+			const { at, length } = item;
 			const stride = memories[lent].linear;
 			if (at % stride !== 0) throw new RangeError("region offset is not aligned to element size");
 			if (length % stride !== 0) throw new RangeError("region byte length is not a multiple of element size");
-			if (slices && length) {
-				for (const prior of slices) {
-					if ((is_changed || prior.is_changed) && at < prior.end && prior.at < end) throw new TypeError("overlapping slice borrows");
-				}
-				slices.push({ at, end, is_changed });
+			for (const prior of regions) {
+				if ((is_changed || prior.is_changed) && overlaps(prior.item, item)) throw new TypeError("overlapping slice borrows");
 			}
 			if (types[of].text) decode(token.bytes);
-			if (canBorrow) loans.add(item.loan ??= { ended: false, unique: false });
+			regions.push({ item, is_changed, canBorrow, stale: conflicts(item, is_changed) });
 			return [at, length / stride];
 		}
 
-		function commit() {
+		/** Takes what the call uses, and allocates these layouts for it. An error leaves each handle and region as it was. */
+		function commit(needed) {
 			for (const { item, access } of uses.values()) {
 				if ((access !== "shared" || item.loan?.unique) && loans.has(item.loan)) throw new TypeError("object is also borrowed");
 			}
+			for (const { stale } of regions) {
+				if (stale.some(({ loan }) => loans.has(loan))) throw new TypeError("object is also borrowed");
+			}
+			const blocks = allocateAll(needed);
 			for (const [token, { item, access }] of uses) {
 				if (item.loan && (access !== "shared" || item.loan.unique)) item.loan.ended = true;
 				if (access === "move") handles.delete(token);
@@ -410,7 +448,14 @@ export async function instantiate(wasm, json) {
 					loans.add(item.loan);
 				}
 			}
-			return [...loans];
+			for (const { item, is_changed, canBorrow, stale } of regions) {
+				for (const { lent, key, loan } of stale) {
+					loan.ended = true;
+					lent.delete(key);
+				}
+				if (canBorrow) loans.add(borrow(item, is_changed));
+			}
+			return { loans: [...loans], blocks };
 		}
 		return { use, move, lend, commit };
 	}
@@ -420,17 +465,22 @@ export async function instantiate(wasm, json) {
 	function call(path, ...args) {
 		const fn = exports.get(path);
 		if (!fn || args.length !== fn.parameters.length) throw new TypeError("unknown export or wrong arity");
+		const { result } = fn;
+		// Where a result goes that isn't a number.
+		const returned = isDirect(types[result]) ? [] : [layouts[result]];
 		const given = [];
 		const blocks = [];
 		let loans = [];
+		let to;
 		if (fn.isDirect) {
 			fn.parameters.forEach(({ of }, i) => {
 				const it = plain(of, args[i]);
 				// A unit has no size, so its address may be any.
 				given.push(it === null ? 1 : it);
 			});
+			[to] = allocateAll(returned);
 		} else {
-			const input = inputs(fn.overlaps);
+			const input = inputs();
 			const numbers = [];
 			const number = (of, value) => {
 				plain(of, value);
@@ -454,28 +504,26 @@ export async function instantiate(wasm, json) {
 					given.push(item.at);
 				}
 			});
-			loans = input.commit();
-			for (const [at, of, value] of numbers) {
-				const { size, align } = layouts[of];
-				const block = { of, at: allocate(size, align) };
-				writePlain(of, block.at, value);
-				blocks.push(block);
-				given[at] = block.at;
-			}
+			const made = input.commit([...returned, ...numbers.map(([, of]) => layouts[of])]);
+			loans = made.loans;
+			if (returned.length) to = made.blocks.shift();
+			numbers.forEach(([index, of, value], i) => {
+				const at = made.blocks[i];
+				writePlain(of, at, value);
+				blocks.push({ of, at });
+				given[index] = at;
+			});
 		}
-		const { result } = fn;
-		if (isDirect(types[result])) {
+		if (to === undefined) {
 			const value = invoke(path, ...given);
 			blocks.forEach(freeBlock);
 			return shown(result, value);
 		}
-		const { size, align } = layouts[result];
-		const to = allocate(size, align);
 		invoke(path, to, ...given);
 		blocks.forEach(freeBlock);
 		if (!isPlain(types[result])) return handle(result, to, loans);
 		const value = readPlain(result, to);
-		free(to, size, align);
+		freeBlock({ of: result, at: to });
 		return value;
 	}
 
@@ -486,9 +534,8 @@ export async function instantiate(wasm, json) {
 		if (!variant || variant.members.length !== fields.length) throw new TypeError("wrong variant or arity");
 		const input = inputs();
 		const moves = variant.members.map((it, i) => input.move(it.of, fields[i]));
-		const loans = input.commit();
-		const { size, align, tag: place } = layouts[of];
-		const at = allocate(size, align);
+		const { tag: place } = layouts[of];
+		const { loans, blocks: [at] } = input.commit([layouts[of]]);
 		moves.forEach((it, i) => it(at + variant.members[i].at));
 		if (place && variant.tag !== undefined) {
 			const [offset, size] = place;
@@ -507,9 +554,9 @@ export async function instantiate(wasm, json) {
 		const t = types[item.of];
 		if (!t.struct && !t.enum) throw new TypeError("no fields");
 		const { name, members } = variantAt(item.of, item.at);
+		const parts = members.map(({ of, at }) => ({ of, at: item.at + at }));
+		const fields = take(parts, item.loans, { readOnly: item.readOnly });
 		consume(token, item);
-		const more = { readOnly: item.readOnly };
-		const fields = members.map(({ of, at }) => take(of, item.at + at, item.loans, more));
 		freeBlock(item);
 		return { tag: name, fields };
 	}
@@ -531,28 +578,28 @@ export async function instantiate(wasm, json) {
 		if (!list || opaque.has(of)) throw new TypeError("expected the number of a list's type");
 		const { of: element, linear } = memories[list.memory];
 		const stride = linear ?? 0;
-		let count, fill, loans = [];
+		const needed = (count) => [{ size: count * stride, align: layouts[element].align }, layouts[of]];
+		let count, fill, made;
 		if (isBytes(element)) {
 			const from = bytesOf(source);
 			if (t.string || t.text) decode(from);
 			count = from.byteLength;
+			made = { loans: [], blocks: allocateAll(needed(count)) };
 			fill = (to) => bytes.set(from, to);
 		} else {
 			const items = Array.from(source);
 			const input = inputs();
 			const moves = items.map((it) => input.move(element, it));
-			loans = input.commit();
 			count = items.length;
+			made = input.commit(needed(count));
 			fill = (to) => moves.forEach((it, i) => it(to + i * stride));
 		}
-		const { align } = layouts[element];
-		const pointer = allocate(count * stride, align);
-		const { size, align: own, list: offsets } = layouts[of];
-		const at = allocate(size, own);
+		const [pointer, at] = made.blocks;
+		const offsets = layouts[of].list;
 		fill(pointer);
 		view.setUint32(at + offsets[0], pointer, true);
 		for (const offset of offsets.slice(1)) view.setUint32(at + offset, count, true);
-		return handle(of, at, loans, { isOwn: offsets.length === 2 });
+		return handle(of, at, made.loans, { isOwn: offsets.length === 2 });
 	}
 
 	function bytesIn(token) {
@@ -572,8 +619,8 @@ export async function instantiate(wasm, json) {
 		let result;
 		if (isBytes(parts.element)) result = bytesIn(token).slice();
 		else {
-			const more = { readOnly: !isOwn };
-			result = Array.from({ length: parts.length }, (_, i) => take(parts.element, parts.pointer + i * parts.stride, item.loans, more));
+			const all = Array.from({ length: parts.length }, (_, i) => ({ of: parts.element, at: parts.pointer + i * parts.stride }));
+			result = take(all, item.loans, { readOnly: !isOwn });
 		}
 		consume(token, item);
 		if (isOwn) freeElements(parts);
@@ -598,7 +645,7 @@ export async function instantiate(wasm, json) {
 	function duplicate(token) {
 		const item = get(token);
 		if (!copyTypes.has(item.of)) throw new TypeError("type is not Copy");
-		return take(item.of, item.at, item.loans, { readOnly: item.readOnly });
+		return take([item], item.loans, { readOnly: item.readOnly })[0];
 	}
 
 	function inArena(run) {

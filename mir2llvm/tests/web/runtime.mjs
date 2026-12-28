@@ -85,6 +85,10 @@ function allocator(own, below) {
 	for (const size of [0x7fff_fff1, 0xffff_ffff, 0x7fff_ffff]) {
 		assert(own.allocate(size, 1) === 0 && own.allocate(size, 256) === 0, `a block of ${size} bytes`);
 	}
+	// The largest power of two alone is more than a block has room for, so the sum of both must not wrap.
+	for (const size of [1, 0x7fff_fff0, 0x8000_0010, 0xffff_ffff]) {
+		for (const name of ["allocate", "mir2llvm_allocate_zeroed"]) assert(own[name](size, 0x8000_0000) === 0, `${name}(${size}) aligned to 2 GiB`);
+	}
 	assert(own.live() === start, "no block is no block");
 }
 
