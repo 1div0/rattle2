@@ -478,7 +478,7 @@ mod test {
     }
 
     /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
-    /// The package is generated on x86-64 because the pinned Rattle compiler is x86-64-only,
+    /// The package is generated on x86-64 because its generator runs our tools as Rattle compiles them, which is only for x86-64,
     /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
     #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
     #[test]

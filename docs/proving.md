@@ -94,7 +94,7 @@ These are single runs. The MIR had the same bytes each time.
 
 ARM64 Linux proves as x86-64 does: `snek toolchain` gets one bundle, and `prove`, `check` and `mir --upload` need no Nix, `bwrap` or LLVM. AnTT checks the same obligations about the same MIR there, for Rattle's [one model of a host](https://github.com/kixel-ai/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/logic/linux/host/src/Host.antt), x86-64 Linux. What runs that check differs, and **no proof covers it**:
 
-- **The compiler** is of the pinned source, but [`mir2llvm`](mir2llvm.md) compiled its MIR, as Rattle has no backend for ARM64. Rust's compiler made AnTT, as on x86-64. [`bootstrap-arm64.sh`](../rattle/bootstrap-arm64.sh) links both into one static executable. It takes AnTT and its build script from [a commit of our fork](https://github.com/kixel-ai/rattle/pull/4) that changed only `rattle/bootstrap`.
+- **The compiler** is of the pinned source, but [`mir2llvm`](mir2llvm.md) compiled its MIR, as Rattle has no backend for ARM64. Rust's compiler made AnTT, as on x86-64. [`bootstrap-arm64.sh`](../rattle/bootstrap-arm64.sh) links both into one static executable. It takes AnTT and its build script from [a commit of our fork](https://github.com/kixel-ai/rattle/pull/4) that changed only `rattle/bootstrap`. For speed it also links [mimalloc](../nix/shells/llvm.nix), which is C that the x86-64 compiler does without.
 - **Our tools** `mirtext`, `interpret` and `lines` are in that bundle too, compiled the same way, with `helpers.sha256`, which has the hash of each one's sources. After an edit of those sources, `snek` compiles them again, which needs `nix develop .#llvm`.
 - **The standard library** was proven again on ARM64, by that compiler.
 
@@ -102,7 +102,9 @@ ARM64 Linux proves as x86-64 does: `snek toolchain` gets one bundle, and `prove`
 
 **A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/rbsp/README.md) on either host.
 
-**Executables** of `just prove --executable`, `--tests` and `just bench` come from `mir2llvm` on ARM64, are only **tested**, and need `nix develop .#llvm`. `snek` compiles one as proven only if the MIR of its `main` has the bytes of the one that the verdict is about. It refuses a program that calls Linux in a way that [the hosted runtime](../mir2llvm/tests/hosted/README.md) lacks, such as the lockdown of `native_relay`.
+**The `main` of a program that we translate** runs only on x86-64 Linux, where `just mir` and `just ci` fail if it does. ARM64 prints the same MIR and runs only the interpreter.
+
+**Executables** of `just prove --executable`, `--unproved` and `--tests` and of `just bench` come from `mir2llvm` on ARM64, are only **tested**, and need `nix develop .#llvm`. `snek` compiles one as proven only if the MIR of its `main` has the bytes of the one that the verdict is about. It refuses a program that calls Linux in a way that [the hosted runtime](../mir2llvm/tests/hosted/README.md) lacks, such as the lockdown of `native_relay`.
 
 To make the bundle again, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit.
 

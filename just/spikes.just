@@ -26,7 +26,7 @@ packages folder=".tmp/packages": toolchain
 
 # On ARM64 Linux, compile what `just packages` wrote to .tmp/rattle-arm64, and build the bundle that `just toolchain` downloads there as .tmp/stdlib.tar.zst.
 [group('spikes')]
-stdlib-arm64 folder=".tmp/packages":
+stdlib-arm64 folder=".tmp/packages": toolchain
     nix develop .#bootstrap --command quest gate --timeout 2h bash -euc 'rattle/bootstrap-arm64.sh "$1" .tmp/rattle-arm64; sum=$(sha256sum <.tmp/rattle-arm64); SNEK_BOOTSTRAP=$1 rattle/stdlib.sh .tmp/stdlib.tar.zst .tmp/rattle-arm64 "${sum%% *}"' - {{ folder }}
 
 # Try to prove the standard library for pointers of 32 bits, and rewrite rattle/stdlib32/catalog.txt with what fails. Takes 20 to 30 minutes.
