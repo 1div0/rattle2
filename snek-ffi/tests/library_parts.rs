@@ -63,12 +63,33 @@ exports = ["slab::cache::impl-Cache::new"]
 "#;
 
 #[test]
+fn a_foreign_parameter_needs_a_name() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(
+        folder.path().join("snek.toml"),
+        "[rs]\nexports = [\"c::f\"]\n",
+    )
+    .unwrap();
+    let package = rattle_fixtures::package(
+        "c",
+        "public_fn c::f {\nparameter _ \"u32\"\nresult \"u32\"\n}\n",
+        "fn c::f(_0: u32) -> u32 { return _0 }",
+    )
+    .unwrap();
+    let source = rattle_lower::library::Library::of_crate(folder.path(), package, None).unwrap();
+    let error = snek_ffi::from_source(folder.path(), source, Caller::C, None)
+        .err()
+        .expect("no name for the binding");
+    assert!(error.contains("parameter 1 has no name"), "{error}");
+}
+
+#[test]
 fn listed_crates_merge_parts_for_c_and_python() {
     let fixture = Fixture::new();
     fixture.crate_from("kept", "kept", "");
     fixture.crate_from("slab", "slab", "");
     let folder = fixture.library(CRATES);
-    let resolved = mir2rs::Library::read(&folder).expect("resolved crate folders");
+    let resolved = rattle_lower::library::Library::read(&folder).expect("resolved crate folders");
     assert_eq!(resolved.crate_folders.len(), 2);
     assert!(resolved.crate_folders.contains_key("kept"));
     assert!(resolved.crate_folders.contains_key("slab"));

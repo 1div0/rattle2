@@ -98,7 +98,7 @@ fn a_copy_that_would_change_nothing_is_refused() {
                  let _1: f64 _1 = mul_add.any_nan f64 1:f64, 1:f64, 1:f64 return 0:unit }
                type core::object::MutDyn<t0> { variant(non_null, non_null) }";
     let error = crate_of(interface, mir, true).expect_err("a callback");
-    assert!(error.contains(message), "{error}");
+    assert!(error.contains(message) && error.contains("c::f"), "{error}");
 }
 
 /// A program may compare a pointer that a copy made with one of the plain functions'.

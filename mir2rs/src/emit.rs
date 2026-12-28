@@ -3,117 +3,54 @@
 //! It starts with the exports and goes on to what they use, with every generic argument filled in. The whole program is
 //! known, so a call through a `dyn` picks one of the functions that its tables can lead to.
 
-use crate::api::Api;
-use crate::arms::Instance;
 use crate::body;
-use crate::fold::{self, Item as Written};
+use crate::fold::{self, Written};
 use crate::interface::Interface;
 use crate::layout::{Abi, Layout, Width};
 use crate::map::Map;
 use crate::modules::{Module, Modules};
 use crate::ops::{self, Scalar};
-use crate::surface::Kind;
-use crate::syntax::{Binary, Constant, Inline, Mode, Rvalue, Statement, Term, Ty, Vector};
-use crate::types::{Environment, HEAP, Held, Id, Result, Type, Types, pick};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use crate::syntax::{Binary, Constant, Inline, Mode, Rvalue, Statement, Ty, Vector};
+use crate::types::{Environment, Id, Result, Type, pick};
+use rattle_lower::mono::effects::EffectFlags;
+use rattle_lower::mono::share::Sharing;
+use rattle_lower::mono::{
+    ConstantTarget, DispatchArm, DispatchId, FuncKind, Item, LoweredUnit, MonoFuncId, Purpose,
+    RuntimeHook, TypeTable,
+};
+use rattle_lower::safe::Inspect;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::rc::Rc;
 
-/// Whether Rattle's own heap keeps a freed block of this size. It is only a hint, whose contract allows any answer, and
-/// a program with Rust's allocator has none.
-const HAS_KEPT: &str = "heap::alloc::kept::has";
 /// What a thread of Rattle's drops as it ends, such as the value of a `std::thread_local!` that has a drop. A whole program does
 /// that itself.
 const DROPPED_AT_EXIT: &str = "os::thread_local::REGISTERED";
 
-/// What a pointer to a table is for. The code tells the tables apart at run time.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Purpose {
-    Call(Method),
-    Pointer(Method),
-    Constant(usize, Id),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Method {
-    pub index: usize,
-    /// The method's own generic arguments.
-    pub more: Vec<Id>,
-    pub parameters: Vec<Id>,
-    pub result: Id,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Dispatch {
-    pub trait_name: String,
-    /// The part of the table's own witness that is of this trait, if it isn't that itself.
-    pub part: Option<usize>,
-    pub purpose: Purpose,
-}
-
-enum Item {
-    Function(usize, Instance),
-    /// What a pointer to a function leads to.
-    Addressed(usize, Instance),
-    Dispatch(usize, Dispatch),
-    Static(String),
-    ThreadLocal(String),
-}
-
-/// Numbers in the order in which something first asks for a name.
-struct Names<K>(HashMap<K, usize>);
-
-impl<K: Clone + Eq + std::hash::Hash> Names<K> {
-    /// The number, and whether it is new.
-    fn number(&mut self, key: &K) -> (usize, bool) {
-        let next = self.0.len();
-        match self.0.get(key) {
-            Some(&number) => (number, false),
-            None => {
-                self.0.insert(key.clone(), next);
-                (next, true)
-            }
-        }
-    }
-}
-
 pub struct Emitter<'t, 'p> {
-    pub types: &'t mut Types<'p>,
-    /// Every witness that has had a table. A pass that finds more has to be done again.
-    pub tables: &'t mut Vec<Id>,
-    /// The functions that `arms::fits` found to use each witness as one of its own trait.
-    pub fits: &'t mut HashSet<Instance>,
+    pub unit: &'t LoweredUnit<'p>,
+    pub types: &'t TypeTable,
+    sharing: Sharing,
     pub interface: &'t Interface,
     /// The Rust module that takes the place of each of these crates.
     pub stand_ins: &'t BTreeMap<String, String>,
     pub modules: Modules<'t>,
     /// The types of which MIR gets a value while Rust still has its own, behind a `&`.
     pub shared: Vec<Id>,
-    /// The impls in the interface that have become Rust.
-    pub converted: BTreeSet<usize>,
-    /// The library's items so far.
-    pub api: Api,
-    /// What each public type of the crate is in Rust. `None` while that is being decided.
-    pub kinds: HashMap<Id, Option<Result<Rc<Kind>>>>,
     /// The functions that keep their names, for unsafe Rust to call.
     entries: &'t [String],
     /// The names of all public items and exports, one of which may be what a conversion would be called.
     public: BTreeSet<String>,
-    functions: Names<Instance>,
-    addressed: Names<Instance>,
-    dispatches: Names<Dispatch>,
-    named: Names<Id>,
-    /// What `has_pointer` found.
-    pointers: HashMap<Id, bool>,
-    statics: Names<String>,
-    thread_locals: Names<String>,
-    queue: VecDeque<Item>,
+    named: HashMap<Id, String>,
+    seen_types: HashSet<Id>,
+    addressed: BTreeSet<MonoFuncId>,
+    calls: Vec<Item>,
+    roots: BTreeSet<Item>,
+    avx2: bool,
+    clones: BTreeSet<Item>,
     pub crates: BTreeSet<String>,
     definitions: Vec<Written>,
-    items: Vec<Written>,
     goal: Goal,
-    /// Whether the function that it writes does anything for which AVX2 or FMA has an instruction.
-    pub has_vectors: bool,
 }
 
 /// What rustc optimizes the translation for.
@@ -144,114 +81,145 @@ pub struct Output {
     pub mir: String,
     /// Of the module `mir`.
     pub map: Map,
-    pub api: Api,
 }
 
-pub fn emit(types: &mut Types, request: &Request) -> Result<Output> {
-    let mut tables = Vec::new();
-    let mut fits = HashSet::new();
+pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
     let interface = request.interface;
     let exports = request.modules.iter().flat_map(|it| &it.exports);
     let paths = interface.functions.keys().chain(interface.types.keys());
-    let public: BTreeSet<String> = paths.chain(exports).map(|it| short(it)).collect();
-    loop {
-        let before = tables.len();
-        let mut emitter = Emitter {
-            types,
-            tables: &mut tables,
-            fits: &mut fits,
-            interface: request.interface,
-            stand_ins: request.stand_ins,
-            modules: Modules::new(request.modules),
-            shared: Vec::new(),
-            converted: BTreeSet::new(),
-            api: Api::default(),
-            kinds: HashMap::new(),
-            entries: request.entries,
-            public: public.clone(),
-            functions: Names(HashMap::new()),
-            addressed: Names(HashMap::new()),
-            dispatches: Names(HashMap::new()),
-            named: Names(HashMap::new()),
-            pointers: HashMap::new(),
-            statics: Names(HashMap::new()),
-            thread_locals: Names(HashMap::new()),
-            queue: VecDeque::new(),
-            crates: BTreeSet::new(),
-            definitions: Vec::new(),
-            items: Vec::new(),
-            goal: request.goal,
-            has_vectors: false,
-        };
-        emitter.library()?;
-        for path in request.entries {
-            emitter.function(path, &[])?;
-        }
-        while let Some(item) = emitter.queue.pop_front() {
-            let item = emitter.item(item)?;
-            emitter.items.push(item);
-        }
-        if !request.modules.is_empty() && emitter.thread_locals.0.contains_key(DROPPED_AT_EXIT) {
-            let why = "no translation for a thread local with a drop, which a thread of Rust's wouldn't run";
-            return Err(why.to_string());
-        }
-        let check = match request.modules {
-            [] => String::new(),
-            _ => emitter.target_check()?,
-        };
-        let library = emitter.modules_text()?;
-        let mut items = std::mem::take(&mut emitter.definitions);
-        items.append(&mut emitter.items);
-        let api = std::mem::take(&mut emitter.api);
-        if tables.len() == before {
-            let mut folded = fold::fold(items)?;
-            return Ok(Output {
-                library: folded.library(&library, request.avx2)?,
-                mir: format!("{check}{}", folded.items),
-                map: folded.map.after(check.lines().count()),
-                api,
-            });
-        }
+    let public = paths.chain(exports).map(|it| short(it)).collect();
+    let mut emitter = Emitter {
+        unit,
+        types: &unit.program.types,
+        sharing: Sharing::new(unit, request.entries),
+        interface,
+        stand_ins: request.stand_ins,
+        modules: Modules::new(request.modules),
+        shared: Vec::new(),
+        entries: request.entries,
+        public,
+        named: HashMap::new(),
+        seen_types: HashSet::new(),
+        addressed: BTreeSet::new(),
+        calls: Vec::new(),
+        roots: BTreeSet::new(),
+        avx2: request.avx2,
+        clones: BTreeSet::new(),
+        crates: BTreeSet::new(),
+        definitions: Vec::new(),
+        goal: request.goal,
+    };
+    emitter.library()?;
+    for path in request.entries {
+        emitter.function(path, &[])?;
     }
+    let mut items: Vec<(Item, Written)> = Vec::new();
+    let mut indices = HashMap::new();
+    for &item in &unit.program.items {
+        emitter.calls.clear();
+        let mut written = emitter.item(item)?;
+        if let Item::Function(id) = item {
+            let first = emitter.sharing.function(id);
+            if id != first {
+                // Check even an instance whose body another will supply. Never hide a refusal by sharing.
+                let index: usize = *indices
+                    .get(&first)
+                    .ok_or("missing representative function")?;
+                let other = &mut items[index].1;
+                other.doc += &written.doc;
+                other.paths.append(&mut written.paths);
+                continue;
+            }
+            indices.insert(id, items.len());
+        }
+        if !matches!(item, Item::Function(_)) {
+            emitter.roots.insert(item);
+        }
+        written.calls = std::mem::take(&mut emitter.calls);
+        items.push((item, written));
+    }
+    for id in std::mem::take(&mut emitter.addressed) {
+        emitter
+            .roots
+            .insert(Item::Function(emitter.sharing.function(id)));
+        let it = emitter.addressed_text(id)?;
+        emitter.definitions.push(it);
+    }
+    if !request.modules.is_empty() && unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
+        return Err(
+            "no translation for a thread local with a drop, which a thread of Rust's wouldn't run"
+                .into(),
+        );
+    }
+    if request.avx2 && emitter.clones.is_empty() {
+        let mut names = unit
+            .program
+            .functions()
+            .filter(|(id, _)| unit.effects[*id].contains(EffectFlags::USES_SIMD))
+            .map(|(_, it)| it.path)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.is_empty() {
+            names = "none".into();
+        }
+        return Err(format!(
+            "no export that could use AVX2 or FMA, so `avx2 = true` does nothing. Vector users without an eligible export: {names}"
+        ));
+    }
+    let check = if request.modules.is_empty() {
+        String::new()
+    } else {
+        emitter.target_check()?
+    };
+    let library = emitter.modules_text();
+    let (mir, map) = fold::write(
+        check,
+        emitter.definitions,
+        items,
+        emitter.roots,
+        emitter.clones,
+    )?;
+    Ok(Output { library, mir, map })
 }
 
-/// The end of a path as a Rust name.
-pub fn short(path: &str) -> String {
-    let end = path.rsplit("::").next().unwrap_or(path);
-    end.chars()
-        .map(|it| if it.is_ascii_alphanumeric() { it } else { '_' })
-        .collect()
-}
+pub use rattle_lower::library::short;
 
 impl Emitter<'_, '_> {
     fn item(&mut self, item: Item) -> Result<Written> {
         Ok(match item {
-            Item::Function(number, (path, arguments)) => {
-                let name = self.function_name(number, &path);
-                let own = format!("{path}{}", self.types.names(&arguments));
-                self.has_vectors = false;
-                let text = self
-                    .function_text(&name, &path, &arguments)
+            Item::Function(id) => {
+                let function = &self.unit.program[id];
+                let path = function.path;
+                let name = self.function_name(id);
+                let own = format!("{path}{}", self.types.names(&function.arguments));
+                let (text, lines) = self
+                    .function_text(&name, id)
                     .map_err(|error| format!("in {own}: {error}"))?;
+                let first = self.sharing.narrow(id);
                 Written {
-                    text: self.attributes(&path) + &text,
-                    // Unsafe Rust calls an entry by its own name.
-                    name: (!self.is_entry(&path)).then_some(name),
+                    text,
+                    lines,
+                    attributes: self.attributes(path),
+                    alias: (first != id)
+                        .then(|| (Item::Function(first), self.function_name(first), name)),
                     doc: format!("/// `{own}`\n"),
-                    path: Some(path),
-                    kind: fold::Kind::Function {
-                        has_vectors: self.has_vectors,
-                    },
+                    paths: vec![path.into()],
+                    ..Written::default()
                 }
             }
-            Item::Addressed(number, instance) => self.addressed_text(number, &instance)?,
-            Item::Dispatch(number, dispatch) => self.dispatch_text(number, &dispatch)?,
-            Item::Static(path) => self
-                .static_text(&path)
-                .map_err(|error| format!("in the static {path}: {error}"))?,
-            Item::ThreadLocal(path) => self
-                .thread_local_text(&path)
-                .map_err(|error| format!("in the thread local {path}: {error}"))?,
+            Item::Dispatch(id) => self.dispatch_text(id)?,
+            Item::Static(id) => {
+                let path = self.unit.program[id].path;
+                self.static_text(path)
+                    .map_err(|error| format!("in the static {path}: {error}"))?
+            }
+            Item::ThreadLocal(id) => {
+                let path = self.unit.program[id].path;
+                self.thread_local_text(path)
+                    .map_err(|error| format!("in the thread local {path}: {error}"))?
+            }
         })
     }
 
@@ -259,8 +227,8 @@ impl Emitter<'_, '_> {
 
     /// The function's own attributes. Rust may ignore each of them, as Rattle may.
     fn attributes(&self, path: &str) -> String {
-        let hint = self.types.program.functions[path].hint;
-        let is_shift_wrapper = self.types.program.functions[path]
+        let hint = self.unit.program.source.functions[path].hint;
+        let is_shift_wrapper = self.unit.program.source.functions[path]
             .body
             .as_ref()
             .ok()
@@ -298,11 +266,61 @@ impl Emitter<'_, '_> {
         self.entries.iter().any(|it| it == path)
     }
 
-    fn function_name(&self, number: usize, path: &str) -> String {
+    fn function_name(&self, id: MonoFuncId) -> String {
+        let first = self.sharing.function(id);
+        let path = self.unit.program[first].path;
         match self.is_entry(path) {
             true => short(path),
-            false => fold::name(&self.numbered(format!("f{number}_{}", short(path)))),
+            false => self.numbered(format!("f{}_{}", first.index(), short(path))),
         }
+    }
+
+    pub fn export_call(&mut self, id: MonoFuncId, values: &str, callback: bool) -> String {
+        self.roots.insert(Item::Function(self.sharing.function(id)));
+        let name = self.function_name(id);
+        if self.avx2 && !callback && self.unit.effects[id].contains(EffectFlags::USES_SIMD) {
+            self.clones
+                .insert(Item::Function(self.sharing.function(id)));
+            format!("mir::pick!({name}({values}))")
+        } else {
+            format!("mir::{name}({values})")
+        }
+    }
+
+    pub fn call(&mut self, id: MonoFuncId) -> String {
+        self.calls.push(Item::Function(self.sharing.function(id)));
+        self.function_name(id)
+    }
+
+    pub fn check_call(&self, id: MonoFuncId, parameters: &[Id], result: Id) -> Result<()> {
+        let function = &self.unit.program[id];
+        let own = function.signature.as_ref().map_err(Clone::clone)?;
+        // The lowerer admits what Rattle takes for one on 64 bits. A Rust call must also work on 32.
+        if own.parameters.len() != parameters.len() {
+            return Err(format!(
+                "a call of {} has {} arguments, expected {}",
+                function.path,
+                parameters.len(),
+                own.parameters.len()
+            ));
+        }
+        for (&a, &b) in own
+            .parameters
+            .iter()
+            .chain([&own.result])
+            .zip(parameters.iter().chain([&result]))
+        {
+            let pointer = |id| matches!(self.types.get(id), Type::RawPointer | Type::NonNull);
+            if a != b && !(pointer(a) && pointer(b)) {
+                return Err(format!(
+                    "no translation for a call of {} with different MIR types on 32 bits (`{}` and `{}`)",
+                    function.path,
+                    self.types.name(a),
+                    self.types.name(b)
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A name that starts with a kind and a number, or a longer one if an entry keeps that name.
@@ -322,51 +340,30 @@ impl Emitter<'_, '_> {
         name
     }
 
-    /// The name of a function with these arguments, which it adds to the output.
     pub fn function(&mut self, path: &str, arguments: &[Id]) -> Result<String> {
-        if !self.types.program.functions.contains_key(path) {
-            // No crate has it, so it has only a number.
-            if path.starts_with('#') {
-                return Err("no translation for a call of foreign code".into());
-            }
-            return Err(format!("the function {path} isn't in the input"));
-        }
-        if arguments.iter().any(|&it| self.types.nests_too_deeply(it)) {
-            return Err(format!(
-                "no translation for {path}, which needs a copy for each of endless types"
-            ));
-        }
-        let key = (path.to_string(), arguments.to_vec());
-        let (number, is_new) = self.functions.number(&key);
-        if is_new {
-            self.queue.push_back(Item::Function(number, key));
-        }
-        Ok(self.function_name(number, path))
+        let id = self.unit.program.function(path, arguments)?;
+        self.roots.insert(Item::Function(self.sharing.function(id)));
+        Ok(self.function_name(id))
     }
 
-    /// A pointer to this function, which MIR may compare with another. rustc can give a function that it may inline another
-    /// address in each part of the crate, so this leads to one that it never inlines, and that only calls the function.
-    pub fn address(&mut self, path: &str, arguments: &[Id]) -> Result<String> {
-        self.function(path, arguments)?;
-        let key = (path.to_string(), arguments.to_vec());
-        let (number, is_new) = self.addressed.number(&key);
-        if is_new {
-            self.queue.push_back(Item::Addressed(number, key));
-        }
-        Ok(fold::pointer(&fold::name(
-            &self.numbered(format!("ptr{number}")),
-        )))
+    /// All references lead to the one out-of-line entry in the ordinary set, including in optimized builds.
+    pub fn address(&mut self, id: MonoFuncId) -> String {
+        self.addressed.insert(id);
+        let name = self.numbered(format!("ptr{}", id.index()));
+        format!("crate::mir::{name} as *const () as *mut u8")
     }
 
-    fn addressed_text(&mut self, number: usize, (path, own): &Instance) -> Result<Written> {
-        let function = self.function(path, own)?;
+    fn addressed_text(&mut self, id: MonoFuncId) -> Result<Written> {
+        let it = &self.unit.program[id];
+        let (path, own) = (it.path, &it.arguments);
+        let function = self.function_name(id);
         let (types, result) = self.signature(path, own)?;
         let (mut parameters, mut arguments) = (Vec::new(), Vec::new());
         for (index, ty) in types.into_iter().enumerate() {
             parameters.push(format!("a{index}: {}", self.ty(ty)?));
             arguments.push(format!("a{index}"));
         }
-        let name = fold::name(&self.numbered(format!("ptr{number}")));
+        let name = self.numbered(format!("ptr{}", id.index()));
         Ok(Written {
             text: format!(
                 "#[inline(never)]\npub unsafe fn {name}({}) -> {} {{\n    {function}({})\n}}\n",
@@ -374,53 +371,48 @@ impl Emitter<'_, '_> {
                 self.ty(result)?,
                 arguments.join(", ")
             ),
-            name: Some(name),
             doc: format!(
                 "/// What each pointer to `{path}{}` leads to\n",
                 self.types.names(own)
             ),
-            path: None,
-            kind: fold::Kind::Function { has_vectors: false },
+            ..Written::default()
         })
     }
 
-    pub fn signature(&mut self, path: &str, arguments: &[Id]) -> Result<(Vec<Id>, Id)> {
-        let program = self.types.program;
-        let function = program
-            .functions
-            .get(path)
-            .ok_or(format!("the function {path} isn't in the input"))?;
-        let environment = self.types.instantiate(&function.generics, arguments, 0)?;
-        let parameters = &function.locals[..function.parameters];
-        let parameters: Result<Vec<Id>> = parameters
-            .iter()
-            .map(|&it| self.types.resolve(it, &environment))
-            .collect();
-        Ok((
-            parameters?,
-            self.types.resolve(function.result, &environment)?,
-        ))
+    pub fn signature(&self, path: &str, arguments: &[Id]) -> Result<(Vec<Id>, Id)> {
+        let id = self.unit.program.function(path, arguments)?;
+        let own = self.unit.program[id]
+            .signature
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok((own.parameters.clone(), own.result))
     }
 
-    fn function_text(&mut self, name: &str, path: &str, arguments: &[Id]) -> Result<String> {
-        let program = self.types.program;
-        let function = &program.functions[path];
-        let environment = self.types.instantiate(&function.generics, arguments, 0)?;
-        if let Some(operation) = path.strip_prefix(HEAP) {
-            return self.allocator_text(name, path, operation);
-        }
-        if path == HAS_KEPT {
-            return Ok(format!(
-                "pub unsafe fn {name}(_size: usize) -> bool {{\n    false\n}}\n"
-            ));
-        }
+    fn function_text(
+        &mut self,
+        name: &str,
+        id: MonoFuncId,
+    ) -> Result<(String, Vec<Option<usize>>)> {
+        let it = &self.unit.program[id];
+        let path = it.path;
         if let Some((first, _)) = path.split_once("::") {
-            self.crates.insert(first.to_string());
-            if let Some(module) = self.stand_ins.get(first) {
-                return self.stand_in(name, path, module);
-            }
+            self.crates.insert(first.to_owned());
         }
-        body::text(self, name, function, environment)
+        let text = match &it.kind {
+            FuncKind::Body => return body::text(self, name, it),
+            FuncKind::Heap(op) => self.allocator_text(name, path, op.name())?,
+            FuncKind::Hook(RuntimeHook::HasKept) => {
+                format!("pub unsafe fn {name}(_size: usize) -> bool {{\n    false\n}}\n")
+            }
+            FuncKind::StandIn(of) => self.stand_in(
+                name,
+                path,
+                self.stand_ins.get(of).ok_or("missing stand-in")?,
+            )?,
+            FuncKind::Refused(error) => return Err(error.clone()),
+            kind => return Err(format!("no translation for {kind:?}")),
+        };
+        Ok((text, Vec::new()))
     }
 
     fn allocator_text(&mut self, name: &str, path: &str, operation: &str) -> Result<String> {
@@ -452,7 +444,7 @@ impl Emitter<'_, '_> {
         let Type::Named(_, arguments) = self.types.get(result).clone() else {
             return Err("the allocator's result isn't a `Result`".into());
         };
-        let pointer = self.types.intern(Type::RawPointer);
+        let pointer = self.types.known.pointer;
         let error = match arguments[..] {
             [first, error] if first == pointer => error,
             _ => return Err("the allocator's result has other types".into()),
@@ -478,105 +470,38 @@ impl Emitter<'_, '_> {
 
     // ---- Tables
 
-    /// The number of a witness's table.
-    pub fn table(&mut self, witness: Id) -> usize {
-        match self.tables.iter().position(|&it| it == witness) {
-            Some(number) => number,
-            None => {
-                self.tables.push(witness);
-                self.tables.len() - 1
-            }
-        }
-    }
-
-    /// The address of a witness's table.
     pub fn table_pointer(&mut self, witness: Id) -> Result<String> {
-        // A trait's first part is its `Self`.
-        let ty = self.types.part(witness, 0, 0)?;
-        let number = self.table(witness);
-        let name = self.types.name(witness);
-        let ty = match self.types.get(ty) {
-            Type::Witness(..) | Type::Const(_) => {
-                return Err(format!("the table of {name} has no type"));
-            }
-            _ => self.stored(ty)?,
-        };
-        Ok(format!("rt::table_for::<{ty}, {number}>()"))
+        let table = self.unit.program.table(witness)?;
+        let ty = self.stored(self.unit.program[table].ty)?;
+        Ok(format!("rt::table_for::<{ty}, {}>()", table.index()))
     }
 
-    /// The tables that can be where one of this trait is asked for, with the witness of the trait in each.
-    pub fn candidates(
-        &mut self,
-        trait_name: &str,
-        part: Option<usize>,
-    ) -> Result<Vec<(usize, Id)>> {
-        let mut found = Vec::new();
-        for (number, table) in self.tables.clone().into_iter().enumerate() {
-            let witness = match part {
-                None => table,
-                // Another trait may have fewer parts, or something else there.
-                Some(index) => match self.types.part(table, index, 0) {
-                    Ok(it) if matches!(self.types.get(it), Type::Witness(..)) => it,
-                    _ => continue,
-                },
-            };
-            if self.types.trait_of(witness)? == trait_name {
-                found.push((number, witness));
-            }
-        }
-        Ok(found)
+    pub fn dispatch(&mut self, id: DispatchId) -> String {
+        self.calls.push(Item::Dispatch(id));
+        self.numbered(format!("dyn{}", id.index()))
     }
 
-    pub fn dispatch(&mut self, dispatch: Dispatch) -> String {
-        let (number, is_new) = self.dispatches.number(&dispatch);
-        if is_new {
-            self.queue.push_back(Item::Dispatch(number, dispatch));
-        }
-        fold::name(&self.numbered(format!("dyn{number}")))
-    }
-
-    fn dispatch_text(&mut self, number: usize, dispatch: &Dispatch) -> Result<Written> {
+    fn dispatch_text(&mut self, id: DispatchId) -> Result<Written> {
+        let it = &self.unit.program[id];
+        let dispatch = &it.dispatch;
         let mut arms = self.external_arms(dispatch)?;
-        for (table, witness) in self.candidates(&dispatch.trait_name, dispatch.part)? {
-            let value = match &dispatch.purpose {
-                Purpose::Constant(index, ty) => {
-                    let ty = *ty;
-                    self.constant_of(witness, &dispatch.trait_name, *index, ty)?
+        for &(table, target) in it.arms.as_ref().map_err(Clone::clone)? {
+            let value = match (&dispatch.purpose, target) {
+                (Purpose::Constant(_, ty), DispatchArm::Constant(target)) => {
+                    self.constant_of(target, *ty)?
                 }
-                Purpose::Call(method) | Purpose::Pointer(method) => {
-                    let (path, arguments) = self.types.method(
-                        witness,
-                        &dispatch.trait_name,
-                        method.index,
-                        &method.more,
-                    )?;
-                    let (parameters, result) = self.signature(&path, &arguments)?;
-                    if let Purpose::Pointer(_) = dispatch.purpose {
-                        self.address(&path, &arguments)?
-                    } else {
-                        let own = [&parameters[..], &[result]].concat();
-                        let asked = [&method.parameters[..], &[method.result]].concat();
-                        if own != asked {
-                            // A call with other types would be undefined, so this table never gets here. But Rattle
-                            // takes `usize` and `u64` for one type.
-                            let [own, asked] = [own, asked].map(|it| -> Vec<Id> {
-                                it.into_iter().map(|it| self.types.in_rattle(it)).collect()
-                            });
-                            if own == asked {
-                                return Err(format!(
-                                    "no translation for a call of {path} that takes a `usize` for a `u64`"
-                                ));
-                            }
-                            continue;
-                        }
-                        let name = self.function(&path, &arguments)?;
-                        let names: Vec<String> =
-                            (0..parameters.len()).map(|it| format!("a{it}")).collect();
-                        format!("{name}({})", names.join(", "))
-                    }
+                (Purpose::Pointer(_), DispatchArm::Function(id)) => self.address(id),
+                (Purpose::Call(method), DispatchArm::Function(id)) => {
+                    self.check_call(id, &method.parameters, method.result)?;
+                    let name = self.call(id);
+                    let names: Vec<_> = (0..method.parameters.len())
+                        .map(|it| format!("a{it}"))
+                        .collect();
+                    format!("{name}({})", names.join(", "))
                 }
+                _ => return Err("a dispatch arm has another purpose".into()),
             };
-            let _ = writeln!(arms, "        {table} => {value},");
+            let _ = writeln!(arms, "        {} => {value},", table.index());
         }
         let mut parameters = "table: *mut u8".to_string();
         let (kind, result) = match &dispatch.purpose {
@@ -592,130 +517,91 @@ impl Emitter<'_, '_> {
             ),
             Purpose::Constant(index, ty) => (format!("constant {index}"), self.ty(*ty)?),
         };
-        let name = fold::name(&self.numbered(format!("dyn{number}")));
+        let name = self.numbered(format!("dyn{}", id.index()));
         Ok(Written {
             text: format!(
                 "pub unsafe fn {name}({parameters}) -> {result} {{\n    \
                  match rt::table(table).id {{\n{arms}        _ => rt::abort(),\n    }}\n}}\n"
             ),
-            name: Some(name),
             doc: format!(
                 "/// The {kind} of a `dyn` of the trait `{}`\n",
                 dispatch.trait_name
             ),
-            path: None,
-            kind: fold::Kind::Function { has_vectors: false },
+            ..Written::default()
         })
     }
 
-    /// `is_same` compares tables. That is wrong if two of `Any` are for types that Rattle takes for one.
-    pub fn check_types_differ(&mut self) -> Result<()> {
-        let mut seen = HashMap::new();
-        for table in self.tables.clone() {
-            if let Some(other) = seen.insert(self.types.in_rattle(table), table) {
-                return Err(format!(
-                    "no translation for `is_same` with both {} and {}",
-                    self.types.name(other),
-                    self.types.name(table)
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// The value of a witness's constant.
-    pub fn constant_of(
-        &mut self,
-        witness: Id,
-        trait_name: &str,
-        index: usize,
-        ty: Id,
-    ) -> Result<String> {
-        match self.types.constant(witness, trait_name, index)? {
-            Held::Number(number) => self.word(number),
-            Held::Static(path) => {
-                let name = self.static_name(&path)?;
+    pub fn constant_of(&mut self, target: ConstantTarget, ty: Id) -> Result<String> {
+        match target {
+            ConstantTarget::Number(number) if ty == self.types.known.usize => self.word(number),
+            ConstantTarget::Static(id) => {
+                let it = &self.unit.program[id];
+                let actual = it.ty.clone()?;
+                if ty != actual && self.sharing.ty(ty) != self.sharing.ty(actual) {
+                    return Err(format!(
+                        "a constant of {} is a {}",
+                        self.types.name(ty),
+                        self.types.name(actual)
+                    ));
+                }
+                let name = self.static_name(it.path)?;
                 Ok(format!("{name}.get().cast::<{}>().read()", self.ty(ty)?))
             }
+            _ => Err(format!(
+                "no translation for a witness constant of {}",
+                self.types.name(ty)
+            )),
         }
     }
 
     pub fn word(&mut self, number: u64) -> Result<String> {
-        let usize = self.types.intern(Type::Usize);
-        self.scalar(number.into(), usize)
+        self.scalar(number.into(), self.types.known.usize)
     }
 
-    // ---- Statics
-
-    pub fn static_name(&mut self, path: &str) -> Result<String> {
-        if !self.types.program.statics.contains_key(path) {
-            // An item of Rattle's runtime, such as its arguments, is in no crate, so it has only a number.
-            if path.starts_with('#') {
-                return Err("no translation for a static of Rattle's runtime".into());
-            }
-            return Err(format!("the static {path} isn't in the input"));
-        }
-        let (number, is_new) = self.statics.number(&path.to_string());
-        if is_new {
-            self.queue.push_back(Item::Static(path.to_string()));
-        }
-        Ok(self.numbered(format!("S{number}_{}", short(path))))
+    pub fn static_name(&self, path: &str) -> Result<String> {
+        let id = self.unit.program.static_id(path)?;
+        Ok(self.numbered(format!("S{}_{}", id.index(), short(path))))
     }
 
-    pub fn thread_local_name(&mut self, path: &str) -> Result<String> {
-        if !self.types.program.thread_locals.contains_key(path) {
-            return Err(format!("the thread local {path} isn't in the input"));
-        }
-        let (number, is_new) = self.thread_locals.number(&path.to_string());
-        if is_new {
-            self.queue.push_back(Item::ThreadLocal(path.to_string()));
-        }
-        Ok(self.numbered(format!("L{number}_{}", short(path))))
-    }
-
-    fn static_environment(&mut self, terms: &[Term]) -> Environment {
-        let mut environment = Vec::new();
-        self.types.add_terms(terms, &mut environment, 0);
-        environment
+    pub fn thread_local_name(&self, path: &str) -> Result<String> {
+        let id = self.unit.program.thread_local_id(path)?;
+        Ok(self.numbered(format!("L{}_{}", id.index(), short(path))))
     }
 
     fn static_text(&mut self, path: &str) -> Result<Written> {
-        let item = &self.types.program.statics[path];
+        let item = &self.unit.program[self.unit.program.static_id(path)?];
         let name = self.static_name(path)?;
-        let environment = self.static_environment(&item.terms);
-        let ty = self.types.resolve(item.ty, &environment)?;
-        let mut initial = self.initial(&item.initial, &environment)?;
+        let ty = item.ty.clone()?;
+        let mut initial = self.initial(
+            &self.unit.program.source.statics[path].initial,
+            &item.environment,
+        )?;
         if self.is_wide(ty) {
             initial = format!("rt::Aligned16({initial})");
         }
         let ty = self.stored(ty)?;
         // Each static is a place of its own.
         Ok(Written {
-            name: None,
             doc: format!("/// `{path}`\n"),
-            path: None,
-            kind: fold::Kind::Other,
             text: format!(
                 "pub static {name}: rt::Static<{ty}> = rt::Static::new(unsafe {{ {initial} }});\n"
             ),
+            ..Written::default()
         })
     }
 
     fn thread_local_text(&mut self, path: &str) -> Result<Written> {
-        let item = &self.types.program.thread_locals[path];
+        let item = &self.unit.program[self.unit.program.thread_local_id(path)?];
         let name = self.thread_local_name(path)?;
-        let environment = self.static_environment(&item.terms);
-        let ty = self.types.resolve(item.ty, &environment)?;
+        let ty = item.ty.clone()?;
         let ty = self.stored(ty)?;
         let text = format!(
             "std::thread_local! {{\n    /// `{path}`\n    pub static {name}: rt::Static<{ty}> = const {{ rt::Static::new(unsafe {{ rt::zeroed() }}) }};\n}}\n"
         );
         Ok(Written {
-            name: None,
             doc: String::new(),
-            path: None,
-            kind: fold::Kind::Other,
             text,
+            ..Written::default()
         })
     }
 
@@ -753,7 +639,7 @@ impl Emitter<'_, '_> {
             }
             Constant::Function(path, arguments) => {
                 let arguments = pick(environment, arguments)?;
-                self.address(path, &arguments)?
+                self.address(self.unit.program.function(path, &arguments)?)
             }
             Constant::Table(term) => {
                 let witness = crate::types::lookup(environment, *term)?;
@@ -763,9 +649,9 @@ impl Emitter<'_, '_> {
             // The offset is one that Rattle computed for its own target.
             Constant::Static(path, offset) => {
                 let name = self.static_name(path)?;
-                let item = &self.types.program.statics[path];
-                let environment = self.static_environment(&item.terms);
-                let ty = self.types.resolve(item.ty, &environment)?;
+                let ty = self.unit.program[self.unit.program.static_id(path)?]
+                    .ty
+                    .clone()?;
                 let offset = self.static_offset(ty, *offset)?;
                 format!("{name}.get().wrapping_add({offset})")
             }
@@ -798,9 +684,9 @@ impl Emitter<'_, '_> {
             }
             needs_align8 |= differs(&narrow4);
             match self.types.get(id).clone() {
-                Type::Named(path, arguments) => {
-                    let variants = self.types.variants(&path, &arguments)?;
-                    pending.extend(variants.into_iter().flatten());
+                Type::Named(..) => {
+                    let variants = self.types.variants(id)?;
+                    pending.extend(variants.iter().flatten().copied());
                 }
                 Type::Array(_, 0) => {}
                 Type::Array(inner, _) | Type::MaybeUninit(inner) | Type::Simd(inner, _) => {
@@ -851,8 +737,8 @@ impl Emitter<'_, '_> {
         let mut wide = Vec::new();
         let expected = match self.types.get(ty).clone() {
             Type::Array(_, len) | Type::Simd(_, len) if variant == 0 => len,
-            Type::Named(path, arguments) => {
-                let variants = self.types.variants(&path, &arguments)?;
+            Type::Named(..) => {
+                let variants = self.types.variants(ty)?;
                 let types = variants
                     .get(variant)
                     .ok_or(format!("{own} has no variant {variant}"))?;
@@ -890,56 +776,15 @@ impl Emitter<'_, '_> {
 
     /// Whether a type is a Rust struct, and not bytes that an enum's tag is somewhere in.
     pub fn is_struct(&self, ty: Id) -> Result<bool> {
-        let Type::Named(path, _) = self.types.get(ty) else {
-            return Ok(false);
-        };
-        let definition = self
-            .types
-            .program
-            .definitions
-            .get(path)
-            .ok_or(format!("the type {path} isn't in the input"))?;
-        Ok(definition.variants.len() == 1 && definition.repr.tag.is_none())
+        self.unit.is_struct(ty)
     }
 
-    pub fn layouts(&mut self, ty: Id) -> Result<[Rc<Layout>; 3]> {
-        let [narrow4, narrow8, wide] = Abi::ALL.map(|it| self.types.layout(ty, it));
-        Ok([narrow4?, narrow8?, wide?])
+    pub fn layouts(&self, ty: Id) -> Result<[Rc<Layout>; 3]> {
+        self.unit.layouts.all(ty)
     }
 
-    /// Whether any of the type's bytes are a pointer's.
-    fn has_pointer(&mut self, id: Id) -> Result<bool> {
-        // Types that share a part could have it more often than we can count.
-        if let Some(&it) = self.pointers.get(&id) {
-            return Ok(it);
-        }
-        let found = match self.types.get(id).clone() {
-            Type::RawPointer | Type::NonNull => true,
-            Type::Array(inner, _) | Type::Simd(inner, _) | Type::MaybeUninit(inner) => {
-                self.has_pointer(inner)?
-            }
-            Type::Named(path, arguments) => {
-                let mut any = false;
-                for ty in self.types.variants(&path, &arguments)?.concat() {
-                    if self.has_pointer(ty)? {
-                        any = true;
-                    }
-                }
-                any
-            }
-            _ => false,
-        };
-        self.pointers.insert(id, found);
-        Ok(found)
-    }
-
-    /// Whether Rust may align the type to less than Rattle does, as ARM's `u128` is.
     pub fn is_wide(&self, id: Id) -> bool {
-        match *self.types.get(id) {
-            Type::Int(int) => int.bits() == 128,
-            Type::Array(element, _) => self.is_wide(element),
-            _ => false,
-        }
+        self.unit.is_wide(id)
     }
 
     /// The type of a place that holds one. It has Rattle's alignment on each target, and the same address.
@@ -970,28 +815,42 @@ impl Emitter<'_, '_> {
             }
             Type::MaybeUninit(_) => {
                 let layouts = self.layouts(id)?;
-                blob(&layouts, self.has_pointer(id)?)?
+                blob(&layouts, self.sharing.has_pointer(id)?)?
             }
             Type::Simd(..) | Type::Named(..) => {
-                let (number, is_new) = self.named.number(&id);
+                let key = self.sharing.ty(id);
+                let number = self.seen_types.len();
+                if !self.seen_types.insert(id) {
+                    return self
+                        .named
+                        .get(&key)
+                        .cloned()
+                        .ok_or_else(|| "missing storage type".into());
+                }
+                if let Some(name) = self.named.get(&key).cloned() {
+                    // Keep first-use numbering stable for later types, including fields used here for the first time.
+                    if matches!(self.types.get(id), Type::Named(..)) {
+                        for &field in self.types.variants(id)?.iter().flatten() {
+                            self.ty(field)?;
+                        }
+                    }
+                    return Ok(name);
+                }
                 let own = self.types.name(id);
                 let name = match self.types.get(id) {
                     Type::Named(path, _) => format!("T{number}_{}", short(path)),
                     _ => format!("V{number}"),
                 };
-                let name = fold::name(&self.numbered(name));
-                if is_new {
-                    let text = self
-                        .definition(&name, id)
-                        .map_err(|error| format!("in the type {own}: {error}"))?;
-                    self.definitions.push(Written {
-                        name: Some(name.clone()),
-                        doc: format!("/// `{own}`\n"),
-                        path: None,
-                        kind: fold::Kind::Other,
-                        text,
-                    });
-                }
+                let name = self.numbered(name);
+                self.named.insert(key, name.clone());
+                let text = self
+                    .definition(&name, id)
+                    .map_err(|error| format!("in the type {own}: {error}"))?;
+                self.definitions.push(Written {
+                    doc: format!("/// `{own}`\n"),
+                    text,
+                    ..Written::default()
+                });
                 name
             }
             Type::Const(_) | Type::Witness(..) => {
@@ -1005,8 +864,8 @@ impl Emitter<'_, '_> {
         let size = number(layouts.each_ref().map(|it| it.size));
         let align = number(layouts.each_ref().map(|it| it.align));
         let check = format!("rt::check_layout::<{name}>({size}, {align});");
-        let (path, arguments) = match self.types.get(id).clone() {
-            Type::Named(path, arguments) => (path, arguments),
+        let path = match self.types.get(id).clone() {
+            Type::Named(path, _) => path,
             Type::Simd(lane, count) => {
                 if layouts.iter().any(|it| it.align != layouts[0].align) {
                     return Err("a vector's alignment depends on the target".into());
@@ -1018,13 +877,13 @@ impl Emitter<'_, '_> {
             }
             _ => return Err("it has no fields".into()),
         };
-        let variants = self.types.variants(&path, &arguments)?;
+        let variants = self.types.variants(id)?;
         let mut names = Vec::new();
-        for fields in &variants {
+        for fields in variants {
             let fields: Result<Vec<String>> = fields.iter().map(|&it| self.ty(it)).collect();
             names.push(fields?);
         }
-        let repr = &self.types.program.definitions[&path].repr;
+        let repr = &self.unit.program.source.definitions[&path].repr;
         if self.is_struct(id)? {
             let fields = &names[0];
             let order = match repr.orders.first() {
@@ -1052,7 +911,7 @@ impl Emitter<'_, '_> {
             return Ok(format!("{text}}}\nconst _: () = {{ {checks} }};\n"));
         }
 
-        let blob = blob(&layouts, self.has_pointer(id)?)?;
+        let blob = blob(&layouts, self.sharing.has_pointer(id)?)?;
         let mut text = format!(
             "#[derive(Clone, Copy)]\n#[repr(transparent)]\npub struct {name}({blob});\nconst _: () = {{ {check} }};\n\nimpl {name} {{\n"
         );

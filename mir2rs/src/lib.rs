@@ -8,28 +8,25 @@
     deny(clippy::expect_used, clippy::panic, clippy::unwrap_used)
 )]
 
-pub mod api;
 mod body;
 mod boundary;
 mod config;
 mod emit;
 mod fold;
 mod fuse;
-mod library;
 mod map;
 mod modules;
 mod ops;
 mod surface;
 
+pub use config::files;
 pub use config::{MAP, build, generate, write};
 pub use emit::Goal;
-pub use library::{Library, MANIFEST};
 pub use map::Map;
-pub use modules::Module;
 pub use rattle_ir::pkg::Package;
 pub use rattle_ir::proof::{package, store};
 pub use rattle_ir::syntax::Program;
-use rattle_ir::{arms, interface, layout, syntax, types};
+use rattle_ir::{interface, layout, syntax, types};
 
 /// The names and the text of the files of support code that each translation has a copy of.
 pub fn runtime() -> [(&'static str, String); 2] {
@@ -72,8 +69,19 @@ fn module(items: &str) -> String {
 /// [`runtime`].
 /// Its functions are `unsafe`, and nothing says what they ask of a caller.
 pub fn translate(program: &Program, entries: &[String]) -> Result<String, String> {
+    let roots: Vec<_> = entries.iter().map(|it| (it.clone(), Vec::new())).collect();
+    let unit = rattle_lower::mono::lower(
+        types::Types::new(program),
+        Default::default(),
+        &rattle_lower::mono::Request {
+            entries: &roots,
+            hooks: &[rattle_lower::mono::RuntimeHook::HasKept],
+            runs_models: true,
+            ..Default::default()
+        },
+    );
     let output = emit::emit(
-        &mut types::Types::new(program),
+        &unit,
         &emit::Request {
             interface: &interface::Interface::default(),
             stand_ins: &Default::default(),
