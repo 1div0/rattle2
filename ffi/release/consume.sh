@@ -45,13 +45,18 @@ if [ -z "${PACKED:-}" ]; then
 	find "$work/host" "$work/phones" -maxdepth 1 -name 'moq_wire-*' -exec mv {} "$packed/" \; 2>/dev/null || true
 fi
 packed=$(realpath "$packed")
+# What the development shell sets for its own Python would mislead another one.
+unset PYTHONPATH _PYTHON_SYSCONFIGDATA_NAME _PYTHON_HOST_PLATFORM
 answers=$work/answers/moq_wire/mir
 mkdir -p "$answers"
 cp rattle/moq_wire/mir/c{all,ase}s.txt "$answers/"
 snek-ffi/example.sh replay "$work/writer"
 writer=$work/writer
+# shellcheck disable=SC2329
 nixpkgs() { nix shell --inputs-from "$repo" "${tools[@]/#/nixpkgs#}" --command "$@"; }
 
+# The loop at the end calls each of these.
+# shellcheck disable=SC2329
 use_c() {
 	local tools=(pkg-config) flags
 	mkdir package
@@ -62,7 +67,9 @@ use_c() {
 	# shellcheck disable=SC2086 # It has several.
 	cc -std=c11 -D_GNU_SOURCE -I . calls.c $flags -lpthread -o calls
 	timeout 120 ./calls "$answers"
+	echo "C agrees"
 }
+# shellcheck disable=SC2329
 use_cpp() {
 	local tools=(cmake)
 	mkdir package
@@ -81,7 +88,9 @@ use_cpp() {
 	nixpkgs cmake -S . -B build -Dmoq_wire_DIR="$PWD/package/cmake"
 	nixpkgs cmake --build build
 	timeout 120 build/calls "$answers"
+	echo "C++ agrees"
 }
+# shellcheck disable=SC2329
 use_go() {
 	mkdir package client
 	tar -xzf "$packed"/moq_wire-*-go.tar.gz -C package
@@ -104,6 +113,7 @@ use_go() {
 	env -u CGO_LDFLAGS RATTLE="$work/answers" GOTOOLCHAIN=local GOPROXY=off GOCACHE="$work/go/cache" \
 		nix develop "$repo#go" --command go test -timeout 120s -count=1 -v .
 }
+# shellcheck disable=SC2329
 use_python() {
 	# The archive without a language in its name.
 	source_of() { find "$packed" -name "$1-*.tar.gz" | grep -E "/$1-[0-9.]+\.tar\.gz$"; }
@@ -136,15 +146,18 @@ use_python() {
 	PYTHONPATH=$(echo "$pip"/lib/python*/site-packages) built/venv/bin/python -m pip --disable-pip-version-check install --no-index built/*.whl
 	built/venv/bin/python calls.py "$answers"
 }
+# shellcheck disable=SC2329
 use_kotlin() {
 	(cd "$repo" && "$writer" kotlin rattle/moq_wire) >Calls.kt
 	cp "$packed"/moq_wire-*-maven.jar moq_wire.jar
 	# With no java.library.path: the JAR has the library.
+	# shellcheck disable=SC2016 # That shell sets them.
 	nix develop "$repo#kotlin" --command bash -euc '
 		kotlinc -J-Xmx3g -nowarn -cp moq_wire.jar Calls.kt -d calls.jar
 		java -Xcheck:jni -cp "calls.jar:moq_wire.jar:$KOTLIN_STDLIB" CallsKt
 	'
 }
+# shellcheck disable=SC2329
 use_node() {
 	local it
 	echo '{ "type": "module", "private": true }' >package.json
@@ -169,6 +182,7 @@ print(json.dumps([it.rsplit("::", 1)[1] for it in rs["interpreted"]]))' "$repo/r
 	END
 	for it in node bun; do timeout 120 "$it" calls.mjs "$answers"; done
 }
+# shellcheck disable=SC2329
 use_web() {
 	echo '{ "type": "module", "private": true }' >package.json
 	npm install --offline --ignore-scripts --no-audit --no-fund --cache "$work/web/cache" "$packed"/moq_wire-web-*.tgz
@@ -181,14 +195,17 @@ use_web() {
 
 		const text = (path) => readFile(path, "utf8");
 		const table = JSON.parse(await text("node_modules/moq_wire/index.json"));
-		const read = (file) => text(`${process.argv[2]}/${file}`).catch(() => undefined);
-		// The package has none of the functions that `cases.txt` is of.
+		// The package has none of the crate's test functions, of which the interpreter recorded calls too.
+		const exported = new Set(table.functions.map((it) => it.call));
+		const has = (line) => line === "" || !line.includes('"call"') || exported.has(JSON.parse(line).call);
+		const read = async (file) => (await text(`${process.argv[2]}/${file}`)).split("\n").filter(has).join("\n");
 		const got = await replay(new Web(await load(), table), table.functions, read, []);
 		if (!got.calls || got.wrong || got.uncalled.length) throw new Error(JSON.stringify(got));
 		console.log(`${got.calls} calls agree`);
 	END
 	timeout 120 node calls.mjs "$answers"
 }
+# shellcheck disable=SC2329
 use_react_native() {
 	local it
 	tar -xzf "$packed"/moq_wire-react-native-*.tgz
@@ -210,6 +227,7 @@ use_react_native() {
 	END
 	echo "every library that the build files name is there"
 }
+# shellcheck disable=SC2329
 use_swift() {
 	[ "$(uname)" = Darwin ] || { echo "Swift needs a Mac" >&2 && return 1; }
 	mkdir -p client/Sources/calls

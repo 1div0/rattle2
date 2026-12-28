@@ -679,13 +679,12 @@ def c_support(args: argparse.Namespace) -> dict[str, bytes]:
         f"add_library({cmake_name} UNKNOWN IMPORTED)\n"
         f"set_target_properties({cmake_name} PROPERTIES IMPORTED_LOCATION \"${{_snek_library}}\" INTERFACE_INCLUDE_DIRECTORIES \"${{_snek_root}}/include\")\n"
     ).encode()
-    for target in [
-        "linux-x64", "linux-arm64", "mac-x64", "mac-arm64", "windows-x64", "windows-arm64",
-        "android-x64", "android-arm64", "ios-arm64", "ios-simulator-arm64",
-    ]:
+    for target in [*DESKTOP, "android-x64", "android-arm64", "ios-arm64", "ios-simulator-arm64"]:
+        # By its path, as CMake's: `-l` would take the shared library beside it, which a program then has to find when it runs.
+        library = f"{args.name}_c.lib" if target.startswith("windows-") else f"lib{args.name}_c.a"
         support[f"pkgconfig/{target}/{args.name}.pc"] = (
             f"prefix=${{pcfiledir}}/../..\nName: {args.name}\nDescription: The C functions of {args.name}\nVersion: {args.version}\n"
-            f"Cflags: -I${{prefix}}/include\nLibs: -L${{prefix}}/lib/{target} -l{args.name}_c\n"
+            f"Cflags: -I${{prefix}}/include\nLibs: ${{prefix}}/lib/{target}/{library}\n"
         ).encode()
     return support
 
