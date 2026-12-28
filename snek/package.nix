@@ -93,14 +93,18 @@ in
     postInstall = ''
       wrapProgram "$out/bin/snek" \
       --set MIR2LLVM_CLANG ${llvmPackages_23.clang-unwrapped}/bin/clang \
-        --suffix PATH : ${
+        --prefix PATH : ${
           lib.makeBinPath [
-            curl
-            git
             binaryen
             llvmPackages_23.clang
             llvmPackages_23.llvm
             llvmPackages_23.lld
+          ]
+        } \
+        --suffix PATH : ${
+          lib.makeBinPath [
+            curl
+            git
             gnutar
             python3
           ]

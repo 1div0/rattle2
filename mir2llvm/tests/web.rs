@@ -156,6 +156,81 @@ fn qmux() {
     agrees("qmux", None);
 }
 
+#[test]
+fn moq_json() {
+    agrees("moq_json", None);
+}
+
+#[test]
+fn moq_msf() {
+    agrees("moq_msf", None);
+}
+
+#[test]
+fn moq_mux_core() {
+    agrees("moq_mux_core", None);
+}
+
+#[test]
+fn slab() {
+    agrees("slab", None);
+}
+
+/// Reads a crate whose web exports are declared under `[js.exports]`, rather than `[rs]`.
+fn js_exports(folder: &Path) -> Vec<String> {
+    let text = fs::read_to_string(folder.join("snek.toml")).expect("its manifest");
+    let manifest: toml::Table = text.parse().expect("its manifest syntax");
+    manifest
+        .get("js")
+        .and_then(toml::Value::as_table)
+        .and_then(|it| it.get("exports"))
+        .and_then(toml::Value::as_table)
+        .expect("[js.exports]")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn collections() {
+    let folder = source("collections");
+    let exports = js_exports(&folder);
+    let calls = fs::read_to_string(folder.join("mir/calls.txt")).expect("its calls");
+    let drops = calls
+        .lines()
+        .filter(|it| it.starts_with("{\"drop\":"))
+        .count();
+    let calls_count = calls.lines().count() - drops;
+    let wanted = json!({
+        "calls": calls_count,
+        "cases": 0,
+        "drops": drops,
+        "uncalled": 0,
+        "wrong": 0,
+        "first": [],
+        "left": 0,
+    });
+    let source = Source::read(&folder, exports).expect("its sources");
+    let cases = Vec::<String>::new();
+    let level = |level: Level, engines: &'static [Engine]| {
+        let (source, folder, cases, wanted) = (&source, &folder, &cases, &wanted);
+        move || {
+            let out = tempfile::tempdir().expect("a folder");
+            build(source, level, out.path());
+            let given = json!({
+                "run": "replay", "folder": out.path(), "crate": folder, "cases": cases,
+                "hasCalls": true,
+            });
+            for (engine, seen) in engines.iter().zip(everywhere(engines, &given)) {
+                assert_eq!(&seen, wanted, "collections in {engine:?} with {level:?}");
+            }
+        }
+    };
+    let fast: Box<dyn FnOnce() + Send> = Box::new(level(Level::Speed, &Engine::ALL));
+    let small: Box<dyn FnOnce() + Send> = Box::new(level(Level::Size, &[Engine::Node]));
+    at_once(vec![fast, small]);
+}
+
 /// It has a `HashMap`, which the web backend refuses.
 #[test]
 fn a_hash_map() {

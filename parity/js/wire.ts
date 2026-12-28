@@ -50,9 +50,12 @@ export async function wire(api, lines, measure) {
 			const [method, selectors, row] = JSON.parse(line);
 			const bytes = bytesOf(row.hex);
 			if (method === "announce") {
-				const trace = api.split(core.announces(7, api.copy(bytes))).fields[0];
-				const got = hexOf(api.copyOut(core.Trace.bytes(trace)));
-				api.end();
+				const got = api.arena(() => {
+					const trace = api.split(core.announces(7, api.copy(bytes))).fields[0];
+					const got = hexOf(api.copyOut(core.Trace.bytes(trace)));
+					api.end();
+					return got;
+				});
 				if (got !== selectors || canonical(await announce(bytes)) !== canonical({ events: row.events, consumed: row.consumed }))
 					throw new Error("announcement " + line);
 				streams++;

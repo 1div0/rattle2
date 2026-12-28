@@ -372,12 +372,16 @@ export async function main([folder]: string[], host: Json) {
 		return api.split(api.moq_mux_core.Timestamp.ticks(take("self"), take("to"))).fields[0];
 	}, ({ args }) => functions["mux.Timestamp.ticks"](args));
 	measure("fragment", fragments, ({ args, it }) => {
-		const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
-			it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
-		const track = api.duplicate(web.objects.get(String(it.args.track.on)));
-		const result = api.moq_mux_core.fragment_frames(api.copy(args.data), shown, track);
-		api.end();
-		return result;
+		return api.arena(() => {
+			const shown = web.take(web.functions.get("moq_mux_core.fragment_frames").parameters[1].of,
+				it.args.shown ? { object: String(it.args.shown.on) } : null)[0];
+			const track = api.duplicate(web.objects.get(String(it.args.track.on)));
+			const result = api.moq_mux_core.fragment_frames(api.copy(args.data), shown, track);
+			api.end();
+			return result;
+		});
 	}, ({ args }) => frames(args));
-	return { report: report.join("\n"), times: await timings() };
+	const times = await timings();
+	for (const handle of new Set(web.objects.values())) handle?.[Symbol.dispose]?.();
+	return { report: report.join("\n"), times };
 }

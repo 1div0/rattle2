@@ -221,7 +221,7 @@ rattle2_moq_wire_read(version, kind, chunk, &read, &read_error, &status);       
 
 The 33,480 calls that TypeScript and Python make no longer go through C. They vary what the crates compute, which is the same MIR, and not how a value crosses. A few errors are in no recorded call, so nothing checks their numbers in C but [the shared generator's tests](../snek-ffi/test.sh).
 
-**How large it is** is [above](#other-languages-without-rust2). Most of it is a C function for each getter, constructor, comparison, hash and text for debugging of each type, and an app that links the static library only gets those that it calls. There is no `.wasm` of it any more, as `mir2llvm` has no such target. `mir2llvm` is used for browser packages.
+**How large it is** is [above](#other-languages-without-rust2). Most of it is a C function for each getter, constructor, comparison, hash and text for debugging of each type, and an app that links the static library only gets those that it calls. This native FFI has no WebAssembly package. Browser packages use `mir2llvm` directly.
 
 ## Go
 

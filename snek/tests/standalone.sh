@@ -66,6 +66,32 @@ has slab_py cpython cpython_glue cpython_raw cpython_values ffi_free ffi_runtime
 if "$snek" drift >"$work/log" 2>&1; then fail "a repository without ports has a drift"; fi
 says 'none of these ports any file'
 
+# `snek js` resolves a source named by an external commit and still reads the bundled `record` crate.
+rev=$(git -C "$ours" rev-parse origin/main)
+rm -r rattle/slab_store
+cat >>snek.toml <<TOML
+
+[external.slab_store]
+git = "https://github.com/kixel-ai/rattle2.git"
+rev = "$rev"
+path = "rattle/slab_store"
+TOML
+python3 - "$rev" <<'PYTHON'
+from pathlib import Path
+import sys
+
+path = Path("rattle/slab/mir/sources.sha256")
+lines = []
+for line in path.read_text().splitlines():
+    digest, name = line.split("  ", 1)
+    if name.startswith("rattle/slab_store/"):
+        name = f"{sys.argv[1]}:{name}"
+    lines.append(f"{digest}  {name}")
+path.write_text("\n".join(lines) + "\n")
+PYTHON
+run js slab --out "$work/js"
+[ -s "$work/js/index.wasm" ] || fail "snek js wrote no external package"
+
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.
 	case $(uname -sm) in "Linux x86_64" | "Linux aarch64") fail "it can't prove on this host" ;; esac

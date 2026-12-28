@@ -188,8 +188,9 @@ def mean(all):
 
 
 def main():
-    if sys.argv[1:] != ["web"]:
-        raise SystemExit("run.py web")
+    arguments = sys.argv[1:]
+    if arguments not in ([], ["web"]):
+        raise SystemExit("run.py [web]")
     OUT.mkdir(parents=True, exist_ok=True)
     run("cargo", "build", "-q", "--release", "-p", "mir2llvm", "--example", "frames", cwd=REPO)
     return web()

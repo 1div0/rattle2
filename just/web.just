@@ -1,10 +1,10 @@
 # The WebAssembly of `mir2llvm`.
 
-# Test `mir2llvm`, or only its tests with this name.
+# Test the web packages of `mir2llvm`, or only the tests with this name.
 [group('test')]
 [positional-arguments]
 web-test *args:
-    quest gate cargo test -p mir2llvm "$@"
+    just llvm-web {{ args }}
 
 # Compare mir2llvm WebAssembly with mir2rs and moq/js. With web, time receive and publish loops through streams and WebCodecs.
 [group('bench')]

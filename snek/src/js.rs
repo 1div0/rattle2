@@ -49,7 +49,7 @@ pub fn run(task: Task) -> Result<()> {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| repo.folder(&folder));
         let exports = exports(&manifest, &folder, task.include_tests)?;
-        let texts = texts(&repo, &manifest, &externals, &path)?;
+        let texts = texts(&repo, &externals, &path)?;
         let package = proof::package(&path).map_err(|it| anyhow!(it))?;
         sources.push(Source::new(package, exports, &texts).map_err(|it| anyhow!(it))?);
     }
@@ -93,7 +93,6 @@ fn exports(manifest: &Manifest, folder: &str, include_tests: bool) -> Result<Vec
 /// checkout, at a crate bundled by snek, or at a pinned external checkout.
 fn texts(
     repo: &Repo,
-    manifest: &Manifest,
     externals: &crate::external::Externals,
     folder: &Path,
 ) -> Result<Vec<(String, String)>> {
@@ -108,7 +107,7 @@ fn texts(
         if !path.ends_with(".rt") {
             continue;
         }
-        let bytes = source_file(repo, manifest, externals, path)?;
+        let bytes = source_file(repo, externals, path)?;
         ensure!(
             proof::hash_of(&bytes) == hash,
             "{path} isn't what the proof of its MIR read"
@@ -119,53 +118,20 @@ fn texts(
     Ok(texts)
 }
 
-fn source_file(
-    repo: &Repo,
-    manifest: &Manifest,
-    externals: &crate::external::Externals,
-    path: &str,
-) -> Result<Vec<u8>> {
+fn source_file(repo: &Repo, externals: &crate::external::Externals, path: &str) -> Result<Vec<u8>> {
     if let Some((commit, inside)) = path.split_once(':')
         && commit.len() == 40
         && commit.bytes().all(|it| it.is_ascii_hexdigit())
+        && let Some(bytes) = externals.source(commit, inside)?
     {
-        for folder in manifest
-            .crates()
-            .filter(|it| manifest.outside(it).is_some())
-        {
-            let Some(from) = manifest.outside(folder).map(|it| &it.from) else {
-                continue;
-            };
-            if from.rev != commit {
-                continue;
-            }
-            let Some(place) = externals.place(folder) else {
-                continue;
-            };
-            let mut root = place.to_owned();
-            for _ in from.path.split('/').filter(|it| !it.is_empty()) {
-                root.pop();
-            }
-            let candidate = root.join(inside);
-            if candidate.is_file() {
-                return fs::read(&candidate)
-                    .with_context(|| format!("can't read {}", candidate.display()));
-            }
-        }
+        return Ok(bytes);
     }
     let candidate = repo.root.join(path);
     if candidate.is_file() {
         return fs::read(&candidate).with_context(|| format!("can't read {}", candidate.display()));
     }
-    if let Some(inside) = path.strip_prefix("rattle/")
-        && let Some((crate_name, file)) = inside.split_once('/')
-        && let Some(found) = crate::bundle::crate_at(crate_name)
-            .into_iter()
-            .flatten()
-            .find(|(name, _)| *name == file)
-            .map(|(_, bytes)| bytes.to_vec())
-    {
-        return Ok(found);
+    if let Some(bytes) = crate::bundle::file(path) {
+        return Ok(bytes.to_vec());
     }
     bail!("there is no {path} in the checkout, its bundle or its pinned externals")
 }
