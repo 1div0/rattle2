@@ -343,8 +343,10 @@ impl<'a> Collector<'a> {
                 "i128" => Type::I128,
                 name => Type::Int(Int::named(name).ok_or(format!("C has no `{name}`"))?),
             },
-            Surface::Float(Format::F32) | Surface::MaybeNan(Format::F32) => Type::F32,
-            Surface::Float(Format::F64) | Surface::MaybeNan(Format::F64) => Type::F64,
+            Surface::Float(Format::F32) => Type::F32,
+            Surface::Float(Format::F64) => Type::F64,
+            Surface::MaybeNan(Format::F32) => Type::MaybeNanF32,
+            Surface::MaybeNan(Format::F64) => Type::MaybeNanF64,
             Surface::Slice {
                 is_mut, element, ..
             } => reference(*is_mut, Type::Slice(self.list(element)?)),
@@ -517,7 +519,7 @@ impl<'a> Collector<'a> {
             })
         };
         match ty {
-            Type::F32 | Type::F64 => Traits {
+            Type::F32 | Type::F64 | Type::MaybeNanF32 | Type::MaybeNanF64 => Traits {
                 eq: false,
                 hash: false,
                 ..all
@@ -1231,8 +1233,8 @@ pub fn key(api: &Api, ty: &Type) -> String {
         Type::Int(it) => it.rust().into(),
         Type::U128 => "u128".into(),
         Type::I128 => "i128".into(),
-        Type::F32 => "f32".into(),
-        Type::F64 => "f64".into(),
+        Type::F32 | Type::MaybeNanF32 => "f32".into(),
+        Type::F64 | Type::MaybeNanF64 => "f64".into(),
         Type::Array(n, it) => format!("array_{}_{n}", key(api, it)),
         Type::Option(it) => format!("option_{}", key(api, it)),
         Type::Result(ok, err) => format!("result_{}_{}", key(api, ok), key(api, err)),

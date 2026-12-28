@@ -47,6 +47,7 @@ struct Glue<'a> {
     drops: String,
     frees: String,
     types: String,
+    direct_lists: BTreeMap<String, String>,
     /// What an external has of each value that borrows, beside its items: the types, and their names.
     rests: String,
     rest_names: Vec<String>,
@@ -72,6 +73,7 @@ pub fn files(
         drops: String::new(),
         frees: String::new(),
         types: String::new(),
+        direct_lists: BTreeMap::new(),
         rests: String::new(),
         rest_names: Vec::new(),
         functions: BTreeMap::new(),
@@ -166,16 +168,131 @@ impl Glue<'_> {
         self.add("values", &ours(own), own, text)
     }
 
+    /// A direct object handle can be reserved without moving its value. Keep that reservation until every part is checked.
+    fn direct_take(&self, ty: &Type, js: &str, at: &str) -> Result<Option<(String, String)>> {
+        let Type::Object(i) = ty else {
+            return Ok(None);
+        };
+        if self.native.api.objects[*i].lifetimes > 0 {
+            return Err("a kept value cannot be nested in a destructively taken value".into());
+        }
+        let key = self.key(ty)?;
+        let suffix = if self.native.api.objects[*i].sync {
+            ""
+        } else {
+            ".into_inner()"
+        };
+        Ok(Some((
+            format!("taken_{key}(env, {js}, {at})"),
+            suffix.into(),
+        )))
+    }
+
+    /// A linear staging buffer for a list whose items are direct object handles.
+    fn direct_list(&mut self, ty: &Type) -> Result<String> {
+        let Type::Object(i) = ty else {
+            return Err("a direct list item is not an object".into());
+        };
+        if self.native.api.objects[*i].lifetimes > 0 {
+            return Err("a kept value cannot be nested in a destructively taken value".into());
+        }
+        let key = self.key(ty)?.to_string();
+        let name = format!("TakenList_{key}");
+        if self.direct_lists.contains_key(&name) {
+            return Ok(name);
+        }
+        let held = self.writer.held(*i)?;
+        let own = self.writer.own(ty)?;
+        let suffix = if self.native.api.objects[*i].sync {
+            ""
+        } else {
+            ".into_inner()"
+        };
+        let text = format!(
+            "struct {name}<'s> {{\n    slots: std::slot::Slots<ffi_runtime::call::Taken<'s, {held}>>,\n    len: usize,\n    capacity: usize,\n    ghost packed: {{ capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) }},\n    ghost narrow: {{ capacity < 2 ^ 32 }},\n}}\n\n\
+             impl<'s> {name}<'s> {{\n    fn new(capacity: usize) -> {name}<'s>\n        requires {{ capacity < 2 ^ 32 }}\n    {{\n        {name} {{ slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }}\n    }}\n\n    fn push(&mut self, value: ffi_runtime::call::Taken<'s, {held}>)\n        requires {{ self.old.len < self.old.capacity }}\n        ensures {{ self.new.len ≡ self.old.len + 1 }}\n    {{\n        self.slots.put(self.len, value);\n        self.len += 1;\n    }}\n\n    fn undo(self) {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            item.undo();\n        }}\n        items.destroy_empty();\n    }}\n\n    fn finish(self) -> Vec<{own}> {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut all = Vec::new();\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            all.push(item.into_value(){suffix});\n        }}\n        all.reverse();\n        items.destroy_empty();\n        all\n    }}\n}}\n\n"
+        );
+        self.direct_lists.insert(name.clone(), text);
+        Ok(name)
+    }
+
+    fn direct_proofs(&self, crate_name: &str) -> String {
+        let goals: String = self
+            .direct_lists
+            .keys()
+            .map(|key| {
+                format!(
+                    "from Rattle.{crate_name}.crate.needs use types-impl-{key}-s-push-invariant_of-self-goal\n"
+                )
+            })
+            .collect();
+        let mut out = format!(
+            "from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\
+             from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌\n\
+             from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_take\n\
+             from Rattle.core.specs.Unsafe.Slot use AreFull\n\
+             from native.List use get_elem?, length, length-take_of_le, lengths, set, take\n\
+             from std.List use List\n\
+             from std.Option use Option, none, some\n\
+             from std.Path use ◌∙◌, ◌≡◌, refl, subst, sym\n\
+             from std.Logic use inl, inr\n{goals}\
+             mod _ {{A : Type 0}} where\n  full_after_set : (slots : List (Option A)) (len : ℕ) (value : A)\n    → len < length slots\n    → AreFull (take len slots)\n    → AreFull (take (len + 1) (set slots len (some value)))\n  full_after_set slots len value below full i empty =\n    let size : length (take (len + 1) (set slots len (some value))) ≡ len + 1 =\n      length-take_of_le (len + 1) (set slots len (some value)) (grind lengths) in\n    let inside : i < len + 1 = omega (at_bound (take (len + 1) (set slots len (some value))) i empty, size) in\n    let at : get_elem? (take (len + 1) (set slots len (some value))) i ≡ get_elem? (set slots len (some value)) i =\n      at_take (set slots len (some value)) (len + 1) i inside in\n    elim (at_set slots len i (some value) (sym at ∙ empty)) [\n      | inl here ↦ absurd (grind only here)\n      | inr other ↦\n          let before : i < len = omega only (inside, other.0) in\n          let old : get_elem? (take len slots) i ≡ get_elem? slots i = at_take slots len i before in\n          full i (old ∙ other.1)\n    ]\n\n"
+        );
+        for key in self.direct_lists.keys() {
+            let _ = writeln!(
+                out,
+                "pub types-impl-{key}-s-push-invariant_of-self {{𝓁}} : types-impl-{key}-s-push-invariant_of-self-goal {{𝓁}}\n\
+types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.old in\n  let packed = known.ranges.self-invariant.packed in\n  let narrow = known.ranges.self-invariant.narrow in\n  let below : old.len < length old.slots = omega (known.requires, packed.0) in\n  let full = full_after_set old.slots old.len _ below packed.2 in\n  let full = subst (λ slots. AreFull (take (old.len + 1) slots)) (sym known.put.ensures.value) full in\n  record {{ packed = (grind (packed.0, known.put.ensures.value, lengths), omega, full); narrow = narrow }}\n"
+            );
+        }
+        out
+    }
+
+    fn undo(names: &[usize], indent: &str) -> String {
+        names
+            .iter()
+            .rev()
+            .map(|n| format!("{indent}f{n}.undo();\n"))
+            .collect()
+    }
+
     /// The lines that take each part of an array, from this place on.
     fn takes(&self, parts: &[Part], first: usize, indent: &str) -> Result<String> {
         let mut out = String::new();
-        for (n, it) in parts.iter().enumerate() {
+        for (n, _) in parts.iter().enumerate() {
             let _ = writeln!(
                 out,
-                "{indent}let it = raw::item(env, js, {})?;\n{indent}let f{n} = take_{}(env, it, at)?;",
-                n + first,
-                self.key(&it.of)?
+                "{indent}let j{n} = raw::item(env, js, {})?;",
+                n + first
             );
+        }
+        let mut taken = Vec::new();
+        for (n, it) in parts.iter().enumerate() {
+            let Some((call, _)) = self.direct_take(&it.of, &format!("j{n}"), "at")? else {
+                continue;
+            };
+            let fail = Self::undo(&taken, &format!("{indent}    "));
+            let _ = write!(
+                out,
+                "{indent}let f{n} = match {call} {{\n{indent}    Ok(it) => it,\n{indent}    Err(error) => {{\n{fail}{indent}        return Err(error);\n{indent}    }}\n{indent}}};\n"
+            );
+            taken.push(n);
+        }
+        for (n, it) in parts.iter().enumerate() {
+            if self.direct_take(&it.of, &format!("j{n}"), "at")?.is_some() {
+                continue;
+            }
+            let fail = Self::undo(&taken, &format!("{indent}    "));
+            let key = self.key(&it.of)?;
+            let _ = write!(
+                out,
+                "{indent}let f{n} = match take_{key}(env, j{n}, at) {{\n{indent}    Ok(it) => it,\n{indent}    Err(error) => {{\n{fail}{indent}        return Err(error);\n{indent}    }}\n{indent}}};\n"
+            );
+        }
+        for (n, it) in parts.iter().enumerate() {
+            if let Some((_, suffix)) = self.direct_take(&it.of, &format!("j{n}"), "at")? {
+                let _ = writeln!(out, "{indent}let f{n} = f{n}.into_value(){suffix};");
+            }
         }
         Ok(out)
     }
@@ -277,7 +394,13 @@ impl Glue<'_> {
         let ty = &entry.ty;
         if matches!(
             entry.is,
-            Is::Unit | Is::Boolean | Is::Single | Is::Double | Is::Integer(..)
+            Is::Unit
+                | Is::Boolean
+                | Is::Single
+                | Is::Double
+                | Is::MaybeSingle
+                | Is::MaybeDouble
+                | Is::Integer(..)
         ) {
             return Ok(());
         }
@@ -435,12 +558,20 @@ impl Glue<'_> {
                 "    give_bytes(env, value.as_slice())\n".into(),
             ],
             Form::List(it) => {
-                let item = self.key(it)?;
-                [
-                    format!(
-                        "    let count = count(env, js, at)?;\n    let mut all = Vec::new();\n    'items: for n in 0..count {{\n        \
-                         let it = raw::item(env, js, n)?;\n        all.push(take_{item}(env, it, at)?);\n    }}\n    Ok(all)\n"
+                let item = self.key(it)?.to_string();
+                let take = match self.direct_take(it, "it", "at")? {
+                    None => format!(
+                        "    let count = count(env, js, at)?;\n    let mut all = Vec::new();\n    'items: for n in 0..count {{\n        let it = raw::item(env, js, n)?;\n        all.push(take_{item}(env, it, at)?);\n    }}\n    Ok(all)\n"
                     ),
+                    Some((call, _)) => {
+                        let staging = self.direct_list(it)?;
+                        format!(
+                            "    let count = count(env, js, at)?;\n    let mut taken = {staging}::new(count as usize);\n    'items: while taken.len < taken.capacity {{\n        let n = taken.len;\n        let it = match raw::item(env, js, n as u32) {{\n            Ok(it) => it,\n            Err(error) => {{\n                taken.undo();\n                return Err(error);\n            }}\n        }};\n        let item = match {call} {{\n            Ok(it) => it,\n            Err(error) => {{\n                taken.undo();\n                return Err(error);\n            }}\n        }};\n        taken.push(item);\n    }}\n    Ok(taken.finish())\n"
+                        )
+                    }
+                };
+                [
+                    take,
                     format!(
                         "    let count = room(env, value.len())?;\n    let array = raw::array(env, count)?;\n    let mut n = 0;\n    'items: for it in value {{\n        \
                          let it = give_{item}(env, it)?;\n        put(env, array, n, it)?;\n        n = n.saturating_add(1);\n    }}\n    Ok(array)\n"
@@ -907,6 +1038,8 @@ impl Glue<'_> {
                 format!("{{Value, {}}}", self.rest_names.join(", ")),
             ),
         };
+        let direct_lists: String = self.direct_lists.values().cloned().collect();
+        let all_types = format!("{direct_lists}{}", self.types);
         let raw_text = format!(
             "{HEAD}
 //! What an external of {library} has, and the two functions that reach it. `mir2llvm` writes them over Node-API.
@@ -941,6 +1074,8 @@ use napi_values::number::*;
 use napi_values::parts::{{check, count, put, room, tag}};
 use napi_values::raw::{{self, Env, Js, Raised}};
 use {raw}::{reach};
+ghost {{ from Rattle.core.specs.Unsafe.Slot use AreFull }};
+ghost {{ from native.List use take }};
 
 {}
 /// Node-API calls it once JavaScript has lost an external, or if there is none.
@@ -968,8 +1103,12 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
 {}",
             REACH.replace("RAW", &raw),
             self.drops,
-            self.types
+            all_types
         );
+        let addon_proofs = match self.direct_lists.is_empty() {
+            true => TACTIC.into(),
+            false => format!("{TACTIC}\n{}", self.direct_proofs(&name)),
+        };
         let named = self.writer.crates.borrow().clone();
         let mut deps: BTreeSet<&str> = named.iter().map(String::as_str).collect();
         deps.extend(["ffi_runtime", "history", "napi_raw", "napi_values"]);
@@ -1044,7 +1183,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
             (format!("{name}/snek.toml"), manifest),
             (format!("{name}/src/main.rt"), main),
             (format!("{name}/imports.axioms"), axioms(&raw)),
-            (format!("{name}/proofs/Lib.antt"), TACTIC.into()),
+            (format!("{name}/proofs/Lib.antt"), addon_proofs),
         ];
         // Rattle has no such goal of a type that no function uses, and refuses a file that names one.
         // Nor has it one of `Kept` where that is in no handle, as here.

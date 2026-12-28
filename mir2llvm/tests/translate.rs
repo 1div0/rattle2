@@ -1015,7 +1015,13 @@ fn addon(
     };
     let mut module = mir2llvm::translate(&program, &request, &Options::default())?;
     change(&mut addon, &mut foreign.binding, &mut interface);
-    let calls = addon.add(&mut module, &foreign.binding, &interface, host)?;
+    let calls = addon.add(
+        &mut module,
+        Options::default().target,
+        &foreign.binding,
+        &interface,
+        host,
+    )?;
     Ok((module.text, calls))
 }
 

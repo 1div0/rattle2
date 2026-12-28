@@ -48,3 +48,14 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 ## Related
 
 - [Stop committing large generated FFI glue crates](/quest/m13/stop-committing-generated-ffi-glue.md) - removes checked-in `moq_wire_node` bloat
+
+## Validation
+
+- **Proven:** regenerated `kept_node`, `slab_node`, and `moq_wire_node` glue passed Rattle theorem, MIR, executable, print, and interpreter stages, and their 64-bit MIR was uploaded with `just mir --upload`. The proof covers Rattle's MIR and its stated contracts.
+- **Tested:** `just ci` passed all 28 gate checks, including `Target::ALL` Node LLVM IR verification, float and `MaybeNan` parity across Node, Bun, Deno, Hermes, Web, and WasmGC, handle rollback, Go kept-borrow concurrency, Swift and C/C++ glue, and standalone generation. `snek-ffi/javascript/test.sh`, `snek-ffi/test.sh go`, `cargo test -p snek-ffi --lib`, and clippy also passed. Translator, generated glue, foreign calls, and runtime behavior are tested rather than proven by Rattle.
+- **Safety assumption:** Node list lengths are bounded by `count()` below `2^32`, and each direct-handle staging list carries and preserves that bound before the checked `usize` to `u32` index conversion.
+- **API and wire impact:** JavaScript now consistently rejects non-number, NaN plain-float, and non-exact `f32` inputs while accepting `MaybeNan` NaN. There is no wire-format change. Windows Node targets continue to refuse cleanly.
+
+## Models
+
+Size: S

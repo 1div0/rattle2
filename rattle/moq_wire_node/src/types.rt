@@ -13,6 +13,8 @@ use napi_values::number::*;
 use napi_values::parts::{check, count, put, room, tag};
 use napi_values::raw::{self, Env, Js, Raised};
 use moq_wire_node_raw::Value;
+ghost { from Rattle.core.specs.Unsafe.Slot use AreFull };
+ghost { from native.List use take };
 
 /// What this library's external has, or none for any other value.
 #[inline]
@@ -113,6 +115,141 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {
             Ok(())
         }
         Err(why) => Err(why),
+    }
+}
+
+struct TakenList_String<'s> {
+    slots: std::slot::Slots<ffi_runtime::call::Taken<'s, std::string::String>>,
+    len: usize,
+    capacity: usize,
+    ghost packed: { capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) },
+    ghost narrow: { capacity < 2 ^ 32 },
+}
+
+impl<'s> TakenList_String<'s> {
+    fn new(capacity: usize) -> TakenList_String<'s>
+        requires { capacity < 2 ^ 32 }
+    {
+        TakenList_String { slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }
+    }
+
+    fn push(&mut self, value: ffi_runtime::call::Taken<'s, std::string::String>)
+        requires { self.old.len < self.old.capacity }
+        ensures { self.new.len ≡ self.old.len + 1 }
+    {
+        self.slots.put(self.len, value);
+        self.len += 1;
+    }
+
+    fn undo(self) {
+        let TakenList_String { slots, len, capacity: _ } = self;
+        let mut items = slots.into_vec(len);
+        while let Some(item) = items.pop() {
+            item.undo();
+        }
+        items.destroy_empty();
+    }
+
+    fn finish(self) -> Vec<std::string::String> {
+        let TakenList_String { slots, len, capacity: _ } = self;
+        let mut all = Vec::new();
+        let mut items = slots.into_vec(len);
+        while let Some(item) = items.pop() {
+            all.push(item.into_value());
+        }
+        all.reverse();
+        items.destroy_empty();
+        all
+    }
+}
+
+struct TakenList_moq_coding_object_Property<'s> {
+    slots: std::slot::Slots<ffi_runtime::call::Taken<'s, moq_coding::object::Property>>,
+    len: usize,
+    capacity: usize,
+    ghost packed: { capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) },
+    ghost narrow: { capacity < 2 ^ 32 },
+}
+
+impl<'s> TakenList_moq_coding_object_Property<'s> {
+    fn new(capacity: usize) -> TakenList_moq_coding_object_Property<'s>
+        requires { capacity < 2 ^ 32 }
+    {
+        TakenList_moq_coding_object_Property { slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }
+    }
+
+    fn push(&mut self, value: ffi_runtime::call::Taken<'s, moq_coding::object::Property>)
+        requires { self.old.len < self.old.capacity }
+        ensures { self.new.len ≡ self.old.len + 1 }
+    {
+        self.slots.put(self.len, value);
+        self.len += 1;
+    }
+
+    fn undo(self) {
+        let TakenList_moq_coding_object_Property { slots, len, capacity: _ } = self;
+        let mut items = slots.into_vec(len);
+        while let Some(item) = items.pop() {
+            item.undo();
+        }
+        items.destroy_empty();
+    }
+
+    fn finish(self) -> Vec<moq_coding::object::Property> {
+        let TakenList_moq_coding_object_Property { slots, len, capacity: _ } = self;
+        let mut all = Vec::new();
+        let mut items = slots.into_vec(len);
+        while let Some(item) = items.pop() {
+            all.push(item.into_value());
+        }
+        all.reverse();
+        items.destroy_empty();
+        all
+    }
+}
+
+struct TakenList_moq_wire_messages_Interest<'s> {
+    slots: std::slot::Slots<ffi_runtime::call::Taken<'s, moq_wire::messages::Interest>>,
+    len: usize,
+    capacity: usize,
+    ghost packed: { capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) },
+    ghost narrow: { capacity < 2 ^ 32 },
+}
+
+impl<'s> TakenList_moq_wire_messages_Interest<'s> {
+    fn new(capacity: usize) -> TakenList_moq_wire_messages_Interest<'s>
+        requires { capacity < 2 ^ 32 }
+    {
+        TakenList_moq_wire_messages_Interest { slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }
+    }
+
+    fn push(&mut self, value: ffi_runtime::call::Taken<'s, moq_wire::messages::Interest>)
+        requires { self.old.len < self.old.capacity }
+        ensures { self.new.len ≡ self.old.len + 1 }
+    {
+        self.slots.put(self.len, value);
+        self.len += 1;
+    }
+
+    fn undo(self) {
+        let TakenList_moq_wire_messages_Interest { slots, len, capacity: _ } = self;
+        let mut items = slots.into_vec(len);
+        while let Some(item) = items.pop() {
+            item.undo();
+        }
+        items.destroy_empty();
+    }
+
+    fn finish(self) -> Vec<moq_wire::messages::Interest> {
+        let TakenList_moq_wire_messages_Interest { slots, len, capacity: _ } = self;
+        let mut all = Vec::new();
+        let mut items = slots.into_vec(len);
+        while let Some(item) = items.pop() {
+            all.push(item.into_value());
+        }
+        all.reverse();
+        items.destroy_empty();
+        all
     }
 }
 
@@ -289,14 +426,25 @@ pub fn take_Result_moq_wire_messages_Read_moq_wire_messages_ReadError<'s>(env: &
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Read(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Read(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(Ok(f0))
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_ReadError(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_ReadError(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Err(f0))
         }
         _ => Err(unfit(env, at, "Result<moq_wire::messages::Read, moq_wire::messages::ReadError>")),
@@ -349,10 +497,22 @@ pub fn give_moq_wire_messages_Read<'s>(env: &Env<'s>, value: moq_wire::messages:
 
 pub fn open_moq_wire_messages_Read<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Read, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_wire_messages_Message(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_usize(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_moq_wire_messages_Message(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_usize(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::messages::Read { message: f0, consumed: f1 })
 }
 
@@ -393,182 +553,352 @@ pub fn open_moq_wire_messages_Message<'s>(env: &mut Env<'s>, js: &'s Js, at: &st
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_group_Group(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_group_Group(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::Group { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_probe_Probe(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_probe_Probe(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::Probe { 0: f0 })
         }
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Datagram(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Datagram(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Datagram { 0: f0 })
         }
         3 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_AuthError(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_AuthError(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::AuthError { 0: f0 })
         }
         4 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_stream_ControlType(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_stream_ControlType(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::Control { 0: f0 })
         }
         5 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_stream_DataType(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_stream_DataType(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::Data { 0: f0 })
         }
         6 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Client(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Client(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Client { 0: f0 })
         }
         7 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Server(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Server(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Server { 0: f0 })
         }
         8 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Setup(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Setup(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Setup { 0: f0 })
         }
         9 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_info_SessionInfo(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_info_SessionInfo(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::SessionInfo { 0: f0 })
         }
         10 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_AnnounceRequest(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_AnnounceRequest(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::AnnounceRequest { 0: f0 })
         }
         11 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::AnnounceInit { 0: f0 })
         }
         12 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_AnnounceOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_AnnounceOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::AnnounceOk { 0: f0 })
         }
         13 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Announce(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Announce(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Announce { 0: f0 })
         }
         14 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Subscribe(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Subscribe(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Subscribe { 0: f0 })
         }
         15 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_SubscribeUpdate(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_SubscribeUpdate(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::SubscribeUpdate { 0: f0 })
         }
         16 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_SubscribeResponse(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_SubscribeResponse(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::SubscribeResponse { 0: f0 })
         }
         17 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Fetch(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Fetch(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Fetch { 0: f0 })
         }
         18 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Track(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Track(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Track { 0: f0 })
         }
         19 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_TrackInfo(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_TrackInfo(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::TrackInfo { 0: f0 })
         }
         20 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Option_moq_wire_messages_TrackProperties(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_Option_moq_wire_messages_TrackProperties(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::TrackProperties { 0: f0 })
         }
         21 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Tracks(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Tracks(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Tracks { 0: f0 })
         }
         22 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_TracksEvent(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_TracksEvent(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::TracksEvent { 0: f0 })
         }
         23 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Datagrams(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Datagrams(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Datagrams { 0: f0 })
         }
         24 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_datagram_DatagramsUpdate(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_datagram_DatagramsUpdate(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::DatagramsUpdate { 0: f0 })
         }
         25 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_DatagramsInfo(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_DatagramsInfo(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Message::DatagramsInfo { 0: f0 })
         }
         26 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Goaway { 0: f0 })
         }
         27 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u8(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_u8(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::Auth { 0: f0 })
         }
         28 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_AuthReply(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_AuthReply(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::AuthReply { 0: f0 })
         }
         29 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_DatagramsResponse(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_DatagramsResponse(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Message::DatagramsResponse { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::Message")),
@@ -822,12 +1152,27 @@ pub fn close_moq_wire_messages_Message<'s>(env: &mut Env<'s>, value: moq_wire::m
 
 pub fn take_moq_lite_group_Group<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::Group, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::Group { subscribe: f0, key: f1, frame_start: f2 })
 }
 
@@ -845,10 +1190,20 @@ pub fn give_moq_lite_group_Group<'s>(env: &mut Env<'s>, value: moq_lite::Group) 
 
 pub fn take_moq_lite_probe_Probe<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::Probe, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_Option_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::Probe { bitrate: f0, rtt: f1 })
 }
 
@@ -901,14 +1256,38 @@ pub fn give_moq_wire_messages_Datagram<'s>(env: &Env<'s>, value: moq_wire::messa
 
 pub fn open_moq_wire_messages_Datagram<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Datagram, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Vec_u8(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f3 = match taken_Vec_u8(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f3 = f3.into_value();
     Ok(moq_wire::messages::Datagram { subscribe: f0, sequence: f1, timestamp: f2, payload: f3 })
 }
 
@@ -982,10 +1361,22 @@ pub fn give_moq_wire_messages_AuthError<'s>(env: &Env<'s>, value: moq_wire::mess
 
 pub fn open_moq_wire_messages_AuthError<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::AuthError, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::messages::AuthError { code: f0, reason: f1 })
 }
 
@@ -1103,10 +1494,23 @@ pub fn give_moq_wire_messages_Client<'s>(env: &Env<'s>, value: moq_wire::message
 
 pub fn open_moq_wire_messages_Client<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Client, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Vec_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Vec_u8(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_Vec_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match taken_Vec_u8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
+    let f1 = f1.into_value();
     Ok(moq_wire::messages::Client { versions: f0, parameters: f1 })
 }
 
@@ -1190,10 +1594,22 @@ pub fn give_moq_wire_messages_Server<'s>(env: &Env<'s>, value: moq_wire::message
 
 pub fn open_moq_wire_messages_Server<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Server, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Vec_u8(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f1 = match taken_Vec_u8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::messages::Server { version: f0, parameters: f1 })
 }
 
@@ -1232,26 +1648,76 @@ pub fn give_moq_wire_messages_Setup<'s>(env: &Env<'s>, value: moq_wire::messages
 
 pub fn open_moq_wire_messages_Setup<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Setup, Raised> {
     check(env, js, 10, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_lite_setup_ProbeLevel(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_lite_setup_Role(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_Option_moq_wire_messages_NodeName(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_Option_Vec_u8(env, it, at)?;
-    let it = raw::item(env, js, 7)?;
-    let f7 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 8)?;
-    let f8 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 9)?;
-    let f9 = take_Option_String(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let j7 = raw::item(env, js, 7)?;
+    let j8 = raw::item(env, js, 8)?;
+    let j9 = raw::item(env, js, 9)?;
+    let f0 = match take_moq_lite_setup_ProbeLevel(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_lite_setup_Role(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_u64(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match take_Option_u64(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f5 = match take_Option_moq_wire_messages_NodeName(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f6 = match take_Option_Vec_u8(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f7 = match take_bool(env, j7, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f8 = match take_bool(env, j8, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f9 = match take_Option_String(env, j9, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::Setup { probe: f0, path: f1, role: f2, cost: f3, hop: f4, node: f5, token: f6, ietf: f7, track_resync: f8, implementation: f9 })
 }
 
@@ -1357,10 +1823,20 @@ pub fn give_Option_moq_wire_messages_NodeName<'s>(env: &mut Env<'s>, value: Opti
 
 pub fn take_moq_wire_messages_NodeName<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::NodeName, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_bool(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::NodeName { relay: f0, marked: f1 })
 }
 
@@ -1390,8 +1866,13 @@ pub fn give_Option_Vec_u8<'s>(env: &mut Env<'s>, value: Option<std::vec::Vec<u8>
 
 pub fn take_moq_lite_info_SessionInfo<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::SessionInfo, Raised> {
     check(env, js, 1, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let f0 = match take_Option_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::SessionInfo { bitrate: f0 })
 }
 
@@ -1428,10 +1909,22 @@ pub fn give_moq_wire_messages_AnnounceRequest<'s>(env: &Env<'s>, value: moq_wire
 
 pub fn open_moq_wire_messages_AnnounceRequest<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::AnnounceRequest, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::messages::AnnounceRequest { prefix: f0, exclude_hop: f1 })
 }
 
@@ -1470,12 +1963,26 @@ pub fn give_Vec_String<'s>(env: &Env<'s>, value: std::vec::Vec<std::string::Stri
 
 pub fn open_Vec_String<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<std::vec::Vec<std::string::String>, Raised> {
     let count = count(env, js, at)?;
-    let mut all = Vec::new();
-    'items: for n in 0..count {
-        let it = raw::item(env, js, n)?;
-        all.push(take_String(env, it, at)?);
+    let mut taken = TakenList_String::new(count as usize);
+    'items: while taken.len < taken.capacity {
+        let n = taken.len;
+        let it = match raw::item(env, js, n as u32) {
+            Ok(it) => it,
+            Err(error) => {
+                taken.undo();
+                return Err(error);
+            }
+        };
+        let item = match taken_String(env, it, at) {
+            Ok(it) => it,
+            Err(error) => {
+                taken.undo();
+                return Err(error);
+            }
+        };
+        taken.push(item);
     }
-    Ok(all)
+    Ok(taken.finish())
 }
 
 pub fn close_Vec_String<'s>(env: &mut Env<'s>, value: std::vec::Vec<std::string::String>) -> Result<&'s Js, Raised> {
@@ -1492,10 +1999,20 @@ pub fn close_Vec_String<'s>(env: &mut Env<'s>, value: std::vec::Vec<std::string:
 
 pub fn take_moq_wire_messages_AnnounceOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::AnnounceOk, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::AnnounceOk { origin: f0, active: f1 })
 }
 
@@ -1536,114 +2053,274 @@ pub fn open_moq_wire_messages_Announce<'s>(env: &mut Env<'s>, js: &'s Js, at: &s
     match tag(env, js, at)? {
         0 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_PathRef(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Vec_u64(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f0 = match taken_moq_wire_messages_PathRef(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match taken_Vec_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f2 = match take_u64(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
+            let f1 = f1.into_value();
             Ok(moq_wire::messages::Announce::Active { suffix: f0, hops: f1, cost: f2 })
         }
         1 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Vec_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match taken_Vec_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
+            let f1 = f1.into_value();
             Ok(moq_wire::messages::Announce::Ended { suffix: f0, hops: f1 })
         }
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::EndedId { id: f0 })
         }
         3 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Vec_u64(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f1 = match taken_Vec_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f2 = match take_u64(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f1 = f1.into_value();
             Ok(moq_wire::messages::Announce::Update { id: f0, hops: f1, cost: f2 })
         }
         4 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_PathRef(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_moq_wire_messages_Identity(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_moq_wire_messages_Claim(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f0 = match taken_moq_wire_messages_PathRef(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match taken_moq_wire_messages_Identity(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f2 = match taken_moq_wire_messages_Claim(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
+            let f1 = f1.into_value();
+            let f2 = f2.into_value();
             Ok(moq_wire::messages::Announce::Start { suffix: f0, identity: f1, claim: f2 })
         }
         5 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_moq_wire_messages_Claim(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f1 = match taken_moq_wire_messages_Claim(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f1 = f1.into_value();
             Ok(moq_wire::messages::Announce::Change { id: f0, claim: f1 })
         }
         6 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_bool(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_bool(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::End { id: f0, lost: f1 })
         }
         7 => Ok(moq_wire::messages::Announce::Skipped),
         8 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::Synced { prefix: f0 })
         }
         9 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_bool(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Vec_u64(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_Vec_moq_wire_messages_Interest(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f1 = match taken_Vec_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f2 = match taken_Vec_moq_wire_messages_Interest(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = match take_bool(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f2.undo();
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f1 = f1.into_value();
+            let f2 = f2.into_value();
             Ok(moq_wire::messages::Announce::Request { more: f0, remove: f1, add: f2 })
         }
         10 => Ok(moq_wire::messages::Announce::Ok),
         11 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_Offer(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_Offer(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::Announce::Route { offer: f0 })
         }
         12 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::RouteEnd { id: f0 })
         }
         13 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_RouteHop(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_moq_wire_messages_NodeName(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_moq_wire_messages_RouteHop(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_moq_wire_messages_NodeName(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::Dead { hop: f0, far: f1 })
         }
         14 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_NodeName(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_NodeName(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::Drain { node: f0 })
         }
         15 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Announce::Floor { id: f0, revision: f1 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::Announce")),
@@ -1820,12 +2497,30 @@ pub fn give_moq_wire_messages_PathRef<'s>(env: &Env<'s>, value: moq_wire::messag
 
 pub fn open_moq_wire_messages_PathRef<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::PathRef, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_String(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f2 = match taken_String(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f2 = f2.into_value();
     Ok(moq_wire::messages::PathRef { base: f0, keep: f1, rest: f2 })
 }
 
@@ -1866,10 +2561,22 @@ pub fn give_moq_wire_messages_Identity<'s>(env: &Env<'s>, value: moq_wire::messa
 
 pub fn open_moq_wire_messages_Identity<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Identity, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_bool(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::messages::Identity { text: f0, minted: f1 })
 }
 
@@ -1908,22 +2615,70 @@ pub fn give_moq_wire_messages_Claim<'s>(env: &Env<'s>, value: moq_wire::messages
 
 pub fn open_moq_wire_messages_Claim<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Claim, Raised> {
     check(env, js, 8, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_Vec_u64(env, it, at)?;
-    let it = raw::item(env, js, 7)?;
-    let f7 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let j7 = raw::item(env, js, 7)?;
+    let f6 = match taken_Vec_u64(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_i8(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_bool(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f7 = match take_bool(env, j7, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f6 = f6.into_value();
     Ok(moq_wire::messages::Claim { epoch: f0, above: f1, cost: f2, priority: f3, draining: f4, unavailable: f5, chain: f6, marked: f7 })
 }
 
@@ -1974,12 +2729,26 @@ pub fn give_Vec_moq_wire_messages_Interest<'s>(env: &Env<'s>, value: std::vec::V
 
 pub fn open_Vec_moq_wire_messages_Interest<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<std::vec::Vec<moq_wire::messages::Interest>, Raised> {
     let count = count(env, js, at)?;
-    let mut all = Vec::new();
-    'items: for n in 0..count {
-        let it = raw::item(env, js, n)?;
-        all.push(take_moq_wire_messages_Interest(env, it, at)?);
+    let mut taken = TakenList_moq_wire_messages_Interest::new(count as usize);
+    'items: while taken.len < taken.capacity {
+        let n = taken.len;
+        let it = match raw::item(env, js, n as u32) {
+            Ok(it) => it,
+            Err(error) => {
+                taken.undo();
+                return Err(error);
+            }
+        };
+        let item = match taken_moq_wire_messages_Interest(env, it, at) {
+            Ok(it) => it,
+            Err(error) => {
+                taken.undo();
+                return Err(error);
+            }
+        };
+        taken.push(item);
     }
-    Ok(all)
+    Ok(taken.finish())
 }
 
 pub fn close_Vec_moq_wire_messages_Interest<'s>(env: &mut Env<'s>, value: std::vec::Vec<moq_wire::messages::Interest>) -> Result<&'s Js, Raised> {
@@ -2019,10 +2788,22 @@ pub fn give_moq_wire_messages_Interest<'s>(env: &Env<'s>, value: moq_wire::messa
 
 pub fn open_moq_wire_messages_Interest<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Interest, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_bool(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::messages::Interest { prefix: f0, hidden: f1 })
 }
 
@@ -2061,16 +2842,46 @@ pub fn give_moq_wire_messages_Offer<'s>(env: &Env<'s>, value: moq_wire::messages
 
 pub fn open_moq_wire_messages_Offer<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Offer, Raised> {
     check(env, js, 5, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Vec_moq_wire_messages_RouteHop(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let f0 = match taken_Vec_moq_wire_messages_RouteHop(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_bool(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_i8(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_u64(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::messages::Offer { path: f0, draining: f1, priority: f2, cost: f3, marked: f4 })
 }
 
@@ -2137,10 +2948,20 @@ pub fn close_Vec_moq_wire_messages_RouteHop<'s>(env: &mut Env<'s>, value: std::v
 
 pub fn take_moq_wire_messages_RouteHop<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::RouteHop, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_wire_messages_NodeName(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_moq_wire_messages_NodeName(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::RouteHop { node: f0, session: f1 })
 }
 
@@ -2179,26 +3000,103 @@ pub fn give_moq_wire_messages_Subscribe<'s>(env: &Env<'s>, value: moq_wire::mess
 
 pub fn open_moq_wire_messages_Subscribe<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Subscribe, Raised> {
     check(env, js, 10, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_wire_messages_Identity(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_wire_messages_NodeName(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 7)?;
-    let f7 = take_Vec_moq_wire_messages_Range(env, it, at)?;
-    let it = raw::item(env, js, 8)?;
-    let f8 = take_moq_coding_Order(env, it, at)?;
-    let it = raw::item(env, js, 9)?;
-    let f9 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let j7 = raw::item(env, js, 7)?;
+    let j8 = raw::item(env, js, 8)?;
+    let j9 = raw::item(env, js, 9)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match taken_String(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f7 = match taken_Vec_moq_wire_messages_Range(env, j7, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_wire_messages_Identity(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_wire_messages_NodeName(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_i8(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f6 = match take_Option_u64(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f8 = match take_moq_coding_Order(env, j8, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f9 = match take_bool(env, j9, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
+    let f4 = f4.into_value();
+    let f7 = f7.into_value();
     Ok(moq_wire::messages::Subscribe { id: f0, broadcast: f1, identity: f2, node: f3, track: f4, priority: f5, max_delay: f6, ranges: f7, order: f8, meta: f9 })
 }
 
@@ -2289,14 +3187,34 @@ pub fn close_Vec_moq_wire_messages_Range<'s>(env: &mut Env<'s>, value: std::vec:
 
 pub fn take_moq_wire_messages_Range<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Range, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_wire_messages_Anchor(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_wire_messages_Anchor(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_moq_coding_Order(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f0 = match take_Option_moq_wire_messages_Anchor(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_wire_messages_Anchor(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_i8(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_moq_coding_Order(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::Range { start: f0, end: f1, priority: f2, order: f3 })
 }
 
@@ -2332,30 +3250,60 @@ pub fn take_moq_wire_messages_Anchor<'s>(env: &mut Env<'s>, js: &'s Js, at: &str
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_ranges_Position(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_ranges_Position(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Anchor::Absolute { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Anchor::Time { 0: f0 })
         }
         2 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Option_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Option_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_Option_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_Option_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Anchor::Live { min: f0, max: f1 })
         }
         3 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_ranges_Position(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Option_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_moq_lite_ranges_Position(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_Option_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Anchor::Joined { at: f0, max: f1 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::Anchor")),
@@ -2405,10 +3353,20 @@ pub fn give_moq_wire_messages_Anchor<'s>(env: &mut Env<'s>, value: moq_wire::mes
 
 pub fn take_moq_lite_ranges_Position<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::Position, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::Position { group: f0, frame: f1 })
 }
 
@@ -2462,16 +3420,46 @@ pub fn give_moq_wire_messages_SubscribeUpdate<'s>(env: &Env<'s>, value: moq_wire
 
 pub fn open_moq_wire_messages_SubscribeUpdate<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::SubscribeUpdate, Raised> {
     check(env, js, 5, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_moq_wire_messages_RangeEdit(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_moq_coding_Order(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let f3 = match taken_moq_wire_messages_RangeEdit(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_i8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_moq_coding_Order(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f3 = f3.into_value();
     Ok(moq_wire::messages::SubscribeUpdate { wanted_group: f0, priority: f1, max_delay: f2, ranges: f3, order: f4 })
 }
 
@@ -2518,18 +3506,45 @@ pub fn open_moq_wire_messages_RangeEdit<'s>(env: &mut Env<'s>, js: &'s Js, at: &
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_moq_wire_messages_Range(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_moq_wire_messages_Range(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::RangeEdit::Replace { 0: f0 })
         }
         1 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Vec_moq_wire_messages_Range(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_Vec_moq_wire_messages_Retune(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f0 = match taken_Vec_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match taken_Vec_moq_wire_messages_Range(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f2 = match taken_Vec_moq_wire_messages_Retune(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
+            let f1 = f1.into_value();
+            let f2 = f2.into_value();
             Ok(moq_wire::messages::RangeEdit::Edit { remove: f0, add: f1, retune: f2 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::RangeEdit")),
@@ -2608,12 +3623,27 @@ pub fn close_Vec_moq_wire_messages_Retune<'s>(env: &mut Env<'s>, value: std::vec
 
 pub fn take_moq_wire_messages_Retune<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Retune, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_moq_lite_ranges_Policy(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_moq_lite_ranges_Policy(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::Retune { id: f0, policy: f1, max: f2 })
 }
 
@@ -2631,10 +3661,20 @@ pub fn give_moq_wire_messages_Retune<'s>(env: &mut Env<'s>, value: moq_wire::mes
 
 pub fn take_moq_lite_ranges_Policy<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::Policy, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_moq_coding_Order(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_i8(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_moq_coding_Order(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::Policy { priority: f0, order: f1 })
 }
 
@@ -2675,44 +3715,80 @@ pub fn open_moq_wire_messages_SubscribeResponse<'s>(env: &mut Env<'s>, js: &'s J
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_SubscribeOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_SubscribeOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::SubscribeResponse::Ok { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_subscribe_SubscribeStart(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_subscribe_SubscribeStart(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::SubscribeResponse::Start { 0: f0 })
         }
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_subscribe_SubscribeEnd(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_subscribe_SubscribeEnd(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::SubscribeResponse::End { 0: f0 })
         }
         3 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_subscribe_SubscribeDrop(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_subscribe_SubscribeDrop(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::SubscribeResponse::Drop { 0: f0 })
         }
         4 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_subscribe_SubscribeSkip(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_subscribe_SubscribeSkip(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::SubscribeResponse::Skip { 0: f0 })
         }
         5 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_SubscribeOld(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_SubscribeOld(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::SubscribeResponse::Old { 0: f0 })
         }
         6 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::SubscribeResponse::Path { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::SubscribeResponse")),
@@ -2782,14 +3858,34 @@ pub fn close_moq_wire_messages_SubscribeResponse<'s>(env: &mut Env<'s>, value: m
 
 pub fn take_moq_wire_messages_SubscribeOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::SubscribeOk, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f0 = match take_i8(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_u64(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::SubscribeOk { priority: f0, max_delay: f1, start_group: f2, end_group: f3 })
 }
 
@@ -2809,12 +3905,27 @@ pub fn give_moq_wire_messages_SubscribeOk<'s>(env: &mut Env<'s>, value: moq_wire
 
 pub fn take_moq_lite_subscribe_SubscribeStart<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::SubscribeStart, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_moq_lite_subscribe_Edge(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_moq_lite_subscribe_Edge(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::SubscribeStart { id: f0, start: f1, largest: f2 })
 }
 
@@ -2836,8 +3947,13 @@ pub fn take_moq_lite_subscribe_Edge<'s>(env: &mut Env<'s>, js: &'s Js, at: &str)
         1 => Ok(moq_lite::Edge::Empty),
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_lite_subscribe_Largest(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_lite_subscribe_Largest(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_lite::Edge::Largest { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_lite::subscribe::Edge")),
@@ -2861,10 +3977,20 @@ pub fn give_moq_lite_subscribe_Edge<'s>(env: &mut Env<'s>, value: moq_lite::Edge
 
 pub fn take_moq_lite_subscribe_Largest<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::Largest, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_lite_ranges_Position(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_moq_lite_ranges_Position(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_bool(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::Largest { position: f0, ended: f1 })
 }
 
@@ -2880,8 +4006,13 @@ pub fn give_moq_lite_subscribe_Largest<'s>(env: &mut Env<'s>, value: moq_lite::L
 
 pub fn take_moq_lite_subscribe_SubscribeEnd<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::SubscribeEnd, Raised> {
     check(env, js, 1, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::SubscribeEnd { group: f0 })
 }
 
@@ -2895,8 +4026,13 @@ pub fn give_moq_lite_subscribe_SubscribeEnd<'s>(env: &mut Env<'s>, value: moq_li
 
 pub fn take_moq_lite_subscribe_SubscribeDrop<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::SubscribeDrop, Raised> {
     check(env, js, 1, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_lite_subscribe_Groups(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let f0 = match take_moq_lite_subscribe_Groups(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::SubscribeDrop { groups: f0 })
 }
 
@@ -2910,10 +4046,20 @@ pub fn give_moq_lite_subscribe_SubscribeDrop<'s>(env: &mut Env<'s>, value: moq_l
 
 pub fn take_moq_lite_subscribe_Groups<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::Groups, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::Groups { start: f0, end: f1 })
 }
 
@@ -2929,8 +4075,13 @@ pub fn give_moq_lite_subscribe_Groups<'s>(env: &mut Env<'s>, value: moq_lite::Gr
 
 pub fn take_moq_lite_subscribe_SubscribeSkip<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::SubscribeSkip, Raised> {
     check(env, js, 1, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_lite_subscribe_Groups(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let f0 = match take_moq_lite_subscribe_Groups(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::SubscribeSkip { groups: f0 })
 }
 
@@ -2944,10 +4095,20 @@ pub fn give_moq_lite_subscribe_SubscribeSkip<'s>(env: &mut Env<'s>, value: moq_l
 
 pub fn take_moq_wire_messages_SubscribeOld<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::SubscribeOld, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_lite_subscribe_Groups(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_moq_lite_subscribe_Groups(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::SubscribeOld { groups: f0, max_age: f1 })
 }
 
@@ -2986,18 +4147,59 @@ pub fn give_moq_wire_messages_Fetch<'s>(env: &Env<'s>, value: moq_wire::messages
 
 pub fn open_moq_wire_messages_Fetch<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Fetch, Raised> {
     check(env, js, 6, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_i8(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_u64(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_u64(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_Option_u64(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
+    let f1 = f1.into_value();
     Ok(moq_wire::messages::Fetch { broadcast: f0, track: f1, priority: f2, group: f3, start_frame: f4, end_frame: f5 })
 }
 
@@ -3044,14 +4246,41 @@ pub fn give_moq_wire_messages_Track<'s>(env: &Env<'s>, value: moq_wire::messages
 
 pub fn open_moq_wire_messages_Track<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Track, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_wire_messages_Identity(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_wire_messages_NodeName(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_String(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match taken_String(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_wire_messages_Identity(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_wire_messages_NodeName(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
+    let f3 = f3.into_value();
     Ok(moq_wire::messages::Track { broadcast: f0, identity: f1, node: f2, track: f3 })
 }
 
@@ -3071,16 +4300,41 @@ pub fn close_moq_wire_messages_Track<'s>(env: &mut Env<'s>, value: moq_wire::mes
 
 pub fn take_moq_wire_messages_TrackInfo<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::TrackInfo, Raised> {
     check(env, js, 5, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_wire_messages_Refresh(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_moq_lite_track_Compression(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let f0 = match take_moq_wire_messages_Refresh(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_i8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_u64(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match take_moq_lite_track_Compression(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::TrackInfo { refresh: f0, priority: f1, max_age: f2, timescale: f3, compression: f4 })
 }
 
@@ -3102,10 +4356,20 @@ pub fn give_moq_wire_messages_TrackInfo<'s>(env: &mut Env<'s>, value: moq_wire::
 
 pub fn take_moq_wire_messages_Refresh<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Refresh, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_u32(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_Option_u32(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::Refresh { ratio: f0, interval: f1 })
 }
 
@@ -3187,10 +4451,22 @@ pub fn give_moq_wire_messages_TrackProperties<'s>(env: &Env<'s>, value: moq_wire
 
 pub fn open_moq_wire_messages_TrackProperties<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::TrackProperties, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_wire_drafts_Draft(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Vec_moq_coding_object_Property(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f1 = match taken_Vec_moq_coding_object_Property(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_moq_wire_drafts_Draft(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::messages::TrackProperties { draft: f0, values: f1 })
 }
 
@@ -3248,12 +4524,26 @@ pub fn give_Vec_moq_coding_object_Property<'s>(env: &Env<'s>, value: std::vec::V
 
 pub fn open_Vec_moq_coding_object_Property<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<std::vec::Vec<moq_coding::object::Property>, Raised> {
     let count = count(env, js, at)?;
-    let mut all = Vec::new();
-    'items: for n in 0..count {
-        let it = raw::item(env, js, n)?;
-        all.push(take_moq_coding_object_Property(env, it, at)?);
+    let mut taken = TakenList_moq_coding_object_Property::new(count as usize);
+    'items: while taken.len < taken.capacity {
+        let n = taken.len;
+        let it = match raw::item(env, js, n as u32) {
+            Ok(it) => it,
+            Err(error) => {
+                taken.undo();
+                return Err(error);
+            }
+        };
+        let item = match taken_moq_coding_object_Property(env, it, at) {
+            Ok(it) => it,
+            Err(error) => {
+                taken.undo();
+                return Err(error);
+            }
+        };
+        taken.push(item);
     }
-    Ok(all)
+    Ok(taken.finish())
 }
 
 pub fn close_Vec_moq_coding_object_Property<'s>(env: &mut Env<'s>, value: std::vec::Vec<moq_coding::object::Property>) -> Result<&'s Js, Raised> {
@@ -3293,10 +4583,22 @@ pub fn give_moq_coding_object_Property<'s>(env: &Env<'s>, value: moq_coding::obj
 
 pub fn open_moq_coding_object_Property<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_coding::object::Property, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_moq_coding_object_Value(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f1 = match taken_moq_coding_object_Value(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_coding::object::Property { id: f0, value: f1 })
 }
 
@@ -3337,14 +4639,25 @@ pub fn open_moq_coding_object_Value<'s>(env: &mut Env<'s>, js: &'s Js, at: &str)
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_coding::object::Value::Int { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u8(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_u8(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_coding::object::Value::Bytes { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_coding::object::Value")),
@@ -3397,12 +4710,30 @@ pub fn give_moq_wire_messages_Tracks<'s>(env: &Env<'s>, value: moq_wire::message
 
 pub fn open_moq_wire_messages_Tracks<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Tracks, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_wire_messages_Identity(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_wire_messages_NodeName(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_wire_messages_Identity(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_wire_messages_NodeName(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::messages::Tracks { broadcast: f0, identity: f1, node: f2 })
 }
 
@@ -3445,26 +4776,62 @@ pub fn open_moq_wire_messages_TracksEvent<'s>(env: &mut Env<'s>, js: &'s Js, at:
     match tag(env, js, at)? {
         0 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_moq_wire_messages_Listed(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_moq_wire_messages_Listed(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::TracksEvent::Added { name: f0, info: f1 })
         }
         1 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_TrackKind(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f1 = match taken_String(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = match take_moq_wire_messages_TrackKind(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f1 = f1.into_value();
             Ok(moq_wire::messages::TracksEvent::Removed { kind: f0, name: f1 })
         }
         2 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_TrackKind(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f1 = match taken_String(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = match take_moq_wire_messages_TrackKind(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                    return Err(error);
+                }
+            };
+            let f1 = f1.into_value();
             Ok(moq_wire::messages::TracksEvent::Finished { kind: f0, name: f1 })
         }
         3 => Ok(moq_wire::messages::TracksEvent::Synced),
@@ -3514,14 +4881,24 @@ pub fn take_moq_wire_messages_Listed<'s>(env: &mut Env<'s>, js: &'s Js, at: &str
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_TrackInfo(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_TrackInfo(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Listed::Groups { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_DatagramsInfo(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_DatagramsInfo(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::Listed::Datagrams { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::Listed")),
@@ -3551,10 +4928,20 @@ pub fn give_moq_wire_messages_Listed<'s>(env: &mut Env<'s>, value: moq_wire::mes
 
 pub fn take_moq_wire_messages_DatagramsInfo<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::DatagramsInfo, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_i8(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_i8(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::messages::DatagramsInfo { priority: f0, timescale: f1 })
 }
 
@@ -3608,18 +4995,59 @@ pub fn give_moq_wire_messages_Datagrams<'s>(env: &Env<'s>, value: moq_wire::mess
 
 pub fn open_moq_wire_messages_Datagrams<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::Datagrams, Raised> {
     check(env, js, 6, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_wire_messages_Identity(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_wire_messages_NodeName(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_i8(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match taken_String(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_wire_messages_Identity(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_wire_messages_NodeName(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_i8(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
+    let f4 = f4.into_value();
     Ok(moq_wire::messages::Datagrams { id: f0, broadcast: f1, identity: f2, node: f3, track: f4, priority: f5 })
 }
 
@@ -3643,8 +5071,13 @@ pub fn close_moq_wire_messages_Datagrams<'s>(env: &mut Env<'s>, value: moq_wire:
 
 pub fn take_moq_lite_datagram_DatagramsUpdate<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_lite::DatagramsUpdate, Raised> {
     check(env, js, 1, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_i8(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let f0 = match take_i8(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_lite::DatagramsUpdate { priority: f0 })
 }
 
@@ -3683,14 +5116,26 @@ pub fn open_moq_wire_messages_AuthReply<'s>(env: &mut Env<'s>, js: &'s Js, at: &
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_AuthOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_AuthOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::AuthReply::Ok { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_AuthError(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_messages_AuthError(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::AuthReply::Error { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::AuthReply")),
@@ -3743,12 +5188,32 @@ pub fn give_moq_wire_messages_AuthOk<'s>(env: &Env<'s>, value: moq_wire::message
 
 pub fn open_moq_wire_messages_AuthOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::messages::AuthOk, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Vec_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Vec_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match taken_Vec_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match taken_Vec_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
+    let f1 = f1.into_value();
     Ok(moq_wire::messages::AuthOk { publish: f0, subscribe: f1, expires: f2 })
 }
 
@@ -3791,14 +5256,25 @@ pub fn open_moq_wire_messages_DatagramsResponse<'s>(env: &mut Env<'s>, js: &'s J
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_DatagramsInfo(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_DatagramsInfo(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::DatagramsResponse::Info { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::messages::DatagramsResponse::Path { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::messages::DatagramsResponse")),
@@ -3832,8 +5308,13 @@ pub fn take_moq_wire_messages_ReadError<'s>(env: &mut Env<'s>, js: &'s Js, at: &
         1 => Ok(moq_wire::messages::ReadError::Version),
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::messages::ReadError::TooLarge { max: f0 })
         }
         3 => Ok(moq_wire::messages::ReadError::Invalid),
@@ -3861,14 +5342,25 @@ pub fn take_Result_Vec_u8_moq_coding_coding_error_EncodeError<'s>(env: &mut Env<
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u8(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_u8(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(Ok(f0))
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_coding_coding_error_EncodeError(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_coding_coding_error_EncodeError(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Err(f0))
         }
         _ => Err(unfit(env, at, "Result<Vec<u8>, moq_coding::coding::error::EncodeError>")),
@@ -3986,14 +5478,25 @@ pub fn take_Result_moq_wire_drafts_DraftRead_moq_wire_messages_ReadError<'s>(env
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftRead(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftRead(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(Ok(f0))
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_messages_ReadError(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_messages_ReadError(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Err(f0))
         }
         _ => Err(unfit(env, at, "Result<moq_wire::drafts::DraftRead, moq_wire::messages::ReadError>")),
@@ -4046,10 +5549,22 @@ pub fn give_moq_wire_drafts_DraftRead<'s>(env: &Env<'s>, value: moq_wire::drafts
 
 pub fn open_moq_wire_drafts_DraftRead<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftRead, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_moq_wire_drafts_DraftMessage(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_usize(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_moq_wire_drafts_DraftMessage(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_usize(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::drafts::DraftRead { message: f0, consumed: f1 })
 }
 
@@ -4090,152 +5605,298 @@ pub fn open_moq_wire_drafts_DraftMessage<'s>(env: &mut Env<'s>, js: &'s Js, at: 
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_moq_coding_object_Property(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_moq_coding_object_Property(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Setup { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftGoaway(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftGoaway(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Goaway { 0: f0 })
         }
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_ietf_request_RequestOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_ietf_request_RequestOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::DraftMessage::RequestOk { 0: f0 })
         }
         3 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_RequestError(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_RequestError(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::RequestError { 0: f0 })
         }
         4 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftSubscribe(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftSubscribe(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Subscribe { 0: f0 })
         }
         5 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftSubscribeOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftSubscribeOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::SubscribeOk { 0: f0 })
         }
         6 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftSubscribeUpdate(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftSubscribeUpdate(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::SubscribeUpdate { 0: f0 })
         }
         7 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_Publish(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_Publish(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Publish { 0: f0 })
         }
         8 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_PublishOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_wire_drafts_PublishOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::DraftMessage::PublishOk { 0: f0 })
         }
         9 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_PublishDone(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_PublishDone(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::PublishDone { 0: f0 })
         }
         10 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftFetch(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftFetch(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Fetch { 0: f0 })
         }
         11 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_FetchOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_FetchOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::FetchOk { 0: f0 })
         }
         12 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_TrackStatus(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_TrackStatus(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::TrackStatus { 0: f0 })
         }
         13 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_TrackStatusOk(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_TrackStatusOk(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::TrackStatusOk { 0: f0 })
         }
         14 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_PublishNamespace(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_PublishNamespace(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::PublishNamespace { 0: f0 })
         }
         15 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_PublishNamespaceUpdate(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_PublishNamespaceUpdate(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::PublishNamespaceUpdate { 0: f0 })
         }
         16 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_SubscribeNamespace(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_SubscribeNamespace(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::SubscribeNamespace { 0: f0 })
         }
         17 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_Namespace(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_Namespace(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Namespace { 0: f0 })
         }
         18 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::NamespaceDone { 0: f0 })
         }
         19 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_SubscribeTracks(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_SubscribeTracks(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::SubscribeTracks { 0: f0 })
         }
         20 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_PublishSkipped(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_PublishSkipped(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::PublishSkipped { 0: f0 })
         }
         21 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_ietf_group_GroupHeader(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_moq_ietf_group_GroupHeader(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::DraftMessage::GroupHeader { 0: f0 })
         }
         22 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::DraftMessage::FetchHeader { 0: f0 })
         }
         23 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_FetchObject(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_FetchObject(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::FetchObject { 0: f0 })
         }
         24 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_wire_drafts_DraftDatagram(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_moq_wire_drafts_DraftDatagram(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DraftMessage::Datagram { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::drafts::DraftMessage")),
@@ -4472,12 +6133,30 @@ pub fn give_moq_wire_drafts_DraftGoaway<'s>(env: &Env<'s>, value: moq_wire::draf
 
 pub fn open_moq_wire_drafts_DraftGoaway<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftGoaway, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::drafts::DraftGoaway { uri: f0, timeout: f1, request_id: f2 })
 }
 
@@ -4495,10 +6174,20 @@ pub fn close_moq_wire_drafts_DraftGoaway<'s>(env: &mut Env<'s>, value: moq_wire:
 
 pub fn take_moq_ietf_request_RequestOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::RequestOk, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_ietf_location_Location(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_Option_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_ietf_location_Location(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_ietf::RequestOk { active: f0, largest: f1 })
 }
 
@@ -4528,10 +6217,20 @@ pub fn give_Option_moq_ietf_location_Location<'s>(env: &mut Env<'s>, value: Opti
 
 pub fn take_moq_ietf_location_Location<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::Location, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_ietf::Location { group: f0, object: f1 })
 }
 
@@ -4570,12 +6269,30 @@ pub fn give_moq_wire_drafts_RequestError<'s>(env: &Env<'s>, value: moq_wire::dra
 
 pub fn open_moq_wire_drafts_RequestError<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::RequestError, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::drafts::RequestError { error_code: f0, reason_phrase: f1, retry_interval: f2 })
 }
 
@@ -4616,32 +6333,122 @@ pub fn give_moq_wire_drafts_DraftSubscribe<'s>(env: &Env<'s>, value: moq_wire::d
 
 pub fn open_moq_wire_drafts_DraftSubscribe<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftSubscribe, Raised> {
     check(env, js, 13, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_u8(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_moq_ietf_filter_Filter(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_Option_moq_ietf_filter_Fill(env, it, at)?;
-    let it = raw::item(env, js, 7)?;
-    let f7 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 8)?;
-    let f8 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 9)?;
-    let f9 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 10)?;
-    let f10 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 11)?;
-    let f11 = take_Option_moq_ietf_token_Token(env, it, at)?;
-    let it = raw::item(env, js, 12)?;
-    let f12 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let j7 = raw::item(env, js, 7)?;
+    let j8 = raw::item(env, js, 8)?;
+    let j9 = raw::item(env, js, 9)?;
+    let j10 = raw::item(env, js, 10)?;
+    let j11 = raw::item(env, js, 11)?;
+    let j12 = raw::item(env, js, 12)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match taken_String(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_u8(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_moq_ietf_group_GroupOrder(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_moq_ietf_filter_Filter(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f6 = match take_Option_moq_ietf_filter_Fill(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f7 = match take_bool(env, j7, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f8 = match take_bool(env, j8, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f9 = match take_bool(env, j9, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f10 = match take_bool(env, j10, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f11 = match take_Option_moq_ietf_token_Token(env, j11, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f12 = match take_Option_u64(env, j12, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
+    let f2 = f2.into_value();
     Ok(moq_wire::drafts::DraftSubscribe { request_id: f0, track_namespace: f1, track_name: f2, subscriber_priority: f3, group_order: f4, filter: f5, fill: f6, properties_wanted: f7, forward: f8, rendezvous: f9, range_filters: f10, authorization_token: f11, new_group: f12 })
 }
 
@@ -4700,16 +6507,31 @@ pub fn take_moq_ietf_filter_Filter<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) 
         1 => Ok(moq_ietf::Filter::NextObject),
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_ietf::Filter::Relative { 0: f0 })
         }
         3 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_ietf_location_Location(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Option_moq_ietf_filter_EndLocation(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_moq_ietf_location_Location(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_Option_moq_ietf_filter_EndLocation(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_ietf::Filter::Absolute { start: f0, end: f1 })
         }
         _ => Err(unfit(env, at, "moq_ietf::filter::Filter")),
@@ -4757,10 +6579,20 @@ pub fn give_Option_moq_ietf_filter_EndLocation<'s>(env: &mut Env<'s>, value: Opt
 
 pub fn take_moq_ietf_filter_EndLocation<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::EndLocation, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_ietf::EndLocation { group: f0, object: f1 })
 }
 
@@ -4790,12 +6622,27 @@ pub fn give_Option_moq_ietf_filter_Fill<'s>(env: &mut Env<'s>, value: Option<moq
 
 pub fn take_moq_ietf_filter_Fill<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::Fill, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_ietf_filter_Filter(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f0 = match take_Option_moq_ietf_group_GroupOrder(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_ietf_filter_Filter(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_bool(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_ietf::Fill { group_order: f0, filter: f1, range_filters: f2 })
 }
 
@@ -4878,10 +6725,22 @@ pub fn give_moq_ietf_token_Token<'s>(env: &Env<'s>, value: moq_ietf::Token) -> R
 
 pub fn open_moq_ietf_token_Token<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::Token, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Vec_u8(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f1 = match taken_Vec_u8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_ietf::Token { kind: f0, value: f1 })
 }
 
@@ -4920,12 +6779,30 @@ pub fn give_moq_wire_drafts_DraftSubscribeOk<'s>(env: &Env<'s>, value: moq_wire:
 
 pub fn open_moq_wire_drafts_DraftSubscribeOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftSubscribeOk, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_ietf_location_Location(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_moq_wire_drafts_DraftProperties(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f2 = match taken_moq_wire_drafts_DraftProperties(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_ietf_location_Location(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f2 = f2.into_value();
     Ok(moq_wire::drafts::DraftSubscribeOk { track_alias: f0, largest: f1, properties: f2 })
 }
 
@@ -4966,20 +6843,62 @@ pub fn give_moq_wire_drafts_DraftProperties<'s>(env: &Env<'s>, value: moq_wire::
 
 pub fn open_moq_wire_drafts_DraftProperties<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftProperties, Raised> {
     check(env, js, 7, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u8(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_Vec_moq_coding_object_Property(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let f6 = match taken_Vec_moq_coding_object_Property(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u8(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_ietf_group_GroupOrder(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_bool(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f6 = f6.into_value();
     Ok(moq_wire::drafts::DraftProperties { max_cache_duration: f0, timescale: f1, priority: f2, group_order: f3, dynamic_groups: f4, compress: f5, unknown: f6 })
 }
 
@@ -5042,20 +6961,55 @@ pub fn give_moq_wire_drafts_DraftSubscribeUpdate<'s>(env: &Env<'s>, value: moq_w
 
 pub fn open_moq_wire_drafts_DraftSubscribeUpdate<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftSubscribeUpdate, Raised> {
     check(env, js, 7, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u8(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_bool(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_ietf_filter_Filter(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_Option_moq_ietf_token_Token(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_Option_moq_ietf_filter_Fill(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_bool(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_ietf_filter_Filter(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match take_Option_moq_ietf_token_Token(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f5 = match take_Option_u64(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f6 = match take_Option_moq_ietf_filter_Fill(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::drafts::DraftSubscribeUpdate { request_id: f0, subscriber_priority: f1, forward: f2, filter: f3, authorization_token: f4, new_group: f5, fill: f6 })
 }
 
@@ -5118,28 +7072,113 @@ pub fn give_moq_wire_drafts_Publish<'s>(env: &Env<'s>, value: moq_wire::drafts::
 
 pub fn open_moq_wire_drafts_Publish<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::Publish, Raised> {
     check(env, js, 11, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_ietf_token_Token(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_Option_moq_ietf_location_Location(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 7)?;
-    let f7 = take_moq_wire_drafts_DraftProperties(env, it, at)?;
-    let it = raw::item(env, js, 8)?;
-    let f8 = take_Option_u8(env, it, at)?;
-    let it = raw::item(env, js, 9)?;
-    let f9 = take_Option_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 10)?;
-    let f10 = take_Option_moq_ietf_filter_Filter(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let j7 = raw::item(env, js, 7)?;
+    let j8 = raw::item(env, js, 8)?;
+    let j9 = raw::item(env, js, 9)?;
+    let j10 = raw::item(env, js, 10)?;
+    let f2 = match taken_String(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match taken_String(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f7 = match taken_moq_wire_drafts_DraftProperties(env, j7, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_moq_ietf_token_Token(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_u64(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_Option_moq_ietf_location_Location(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f6 = match take_bool(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f8 = match take_Option_u8(env, j8, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f9 = match take_Option_moq_ietf_group_GroupOrder(env, j9, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f10 = match take_Option_moq_ietf_filter_Filter(env, j10, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f7.undo();
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f2 = f2.into_value();
+    let f3 = f3.into_value();
+    let f7 = f7.into_value();
     Ok(moq_wire::drafts::Publish { authorization_token: f0, request_id: f1, track_namespace: f2, track_name: f3, track_alias: f4, largest_location: f5, forward: f6, properties: f7, subscriber_priority: f8, group_order: f9, filter: f10 })
 }
 
@@ -5173,16 +7212,41 @@ pub fn close_moq_wire_drafts_Publish<'s>(env: &mut Env<'s>, value: moq_wire::dra
 
 pub fn take_moq_wire_drafts_PublishOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::PublishOk, Raised> {
     check(env, js, 5, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_u8(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_ietf_filter_Filter(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_Option_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let f0 = match take_bool(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_u8(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_ietf_group_GroupOrder(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_ietf_filter_Filter(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match take_Option_u64(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::drafts::PublishOk { forward: f0, subscriber_priority: f1, group_order: f2, filter: f3, new_group: f4 })
 }
 
@@ -5227,12 +7291,30 @@ pub fn give_moq_wire_drafts_PublishDone<'s>(env: &Env<'s>, value: moq_wire::draf
 
 pub fn open_moq_wire_drafts_PublishDone<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::PublishDone, Raised> {
     check(env, js, 3, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_String(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let f2 = match taken_String(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f2 = f2.into_value();
     Ok(moq_wire::drafts::PublishDone { status_code: f0, stream_count: f1, reason_phrase: f2 })
 }
 
@@ -5273,22 +7355,70 @@ pub fn give_moq_wire_drafts_DraftFetch<'s>(env: &Env<'s>, value: moq_wire::draft
 
 pub fn open_moq_wire_drafts_DraftFetch<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftFetch, Raised> {
     check(env, js, 8, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_ietf_token_Token(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_u8(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_moq_wire_drafts_FetchType(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 7)?;
-    let f7 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let j7 = raw::item(env, js, 7)?;
+    let f4 = match taken_moq_wire_drafts_FetchType(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_moq_ietf_token_Token(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_u8(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_moq_ietf_group_GroupOrder(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_bool(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f6 = match take_bool(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f7 = match take_bool(env, j7, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f4.undo();
+            return Err(error);
+        }
+    };
+    let f4 = f4.into_value();
     Ok(moq_wire::drafts::DraftFetch { authorization_token: f0, request_id: f1, subscriber_priority: f2, group_order: f3, fetch_type: f4, range_filters: f5, fill_timeout: f6, properties_wanted: f7 })
 }
 
@@ -5341,40 +7471,107 @@ pub fn open_moq_wire_drafts_FetchType<'s>(env: &mut Env<'s>, js: &'s Js, at: &st
     match tag(env, js, at)? {
         0 => {
             check(env, js, 5, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_String(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_moq_ietf_location_Location(env, it, at)?;
-            let it = raw::item(env, js, 4)?;
-            let f3 = take_moq_ietf_location_Location(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let j3 = raw::item(env, js, 4)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match taken_String(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f2 = match take_moq_ietf_location_Location(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f3 = match take_moq_ietf_location_Location(env, j3, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
+            let f1 = f1.into_value();
             Ok(moq_wire::drafts::FetchType::Standalone { namespace: f0, track: f1, start: f2, end: f3 })
         }
         1 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::FetchType::RelativeJoining { subscriber_request_id: f0, group_offset: f1 })
         }
         2 => {
             check(env, js, 3, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::FetchType::AbsoluteJoining { subscriber_request_id: f0, group_id: f1 })
         }
         3 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_String(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_moq_ietf_filter_Filter(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match taken_String(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f2 = match take_moq_ietf_filter_Filter(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                f1.undo();
+                f0.undo();
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
+            let f1 = f1.into_value();
             Ok(moq_wire::drafts::FetchType::Filtered { namespace: f0, track: f1, filter: f2 })
         }
         _ => Err(unfit(env, at, "moq_wire::drafts::FetchType")),
@@ -5457,14 +7654,38 @@ pub fn give_moq_wire_drafts_FetchOk<'s>(env: &Env<'s>, value: moq_wire::drafts::
 
 pub fn open_moq_wire_drafts_FetchOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::FetchOk, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_moq_ietf_location_Location(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_ietf_location_Location(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_moq_wire_drafts_DraftProperties(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f3 = match taken_moq_wire_drafts_DraftProperties(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_bool(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_moq_ietf_location_Location(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_ietf_location_Location(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+            return Err(error);
+        }
+    };
+    let f3 = f3.into_value();
     Ok(moq_wire::drafts::FetchOk { end_of_track: f0, end_location: f1, largest: f2, properties: f3 })
 }
 
@@ -5507,16 +7728,50 @@ pub fn give_moq_wire_drafts_TrackStatus<'s>(env: &Env<'s>, value: moq_wire::draf
 
 pub fn open_moq_wire_drafts_TrackStatus<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::TrackStatus, Raised> {
     check(env, js, 5, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_ietf_token_Token(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let f2 = match taken_String(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match taken_String(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_moq_ietf_token_Token(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f3.undo();
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f2 = f2.into_value();
+    let f3 = f3.into_value();
     Ok(moq_wire::drafts::TrackStatus { authorization_token: f0, request_id: f1, track_namespace: f2, track_name: f3, properties_wanted: f4 })
 }
 
@@ -5561,10 +7816,22 @@ pub fn give_moq_wire_drafts_TrackStatusOk<'s>(env: &Env<'s>, value: moq_wire::dr
 
 pub fn open_moq_wire_drafts_TrackStatusOk<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::TrackStatusOk, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_ietf_location_Location(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_moq_wire_drafts_DraftProperties(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f1 = match taken_moq_wire_drafts_DraftProperties(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_moq_ietf_location_Location(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::drafts::TrackStatusOk { largest: f0, properties: f1 })
 }
 
@@ -5603,14 +7870,38 @@ pub fn give_moq_wire_drafts_PublishNamespace<'s>(env: &Env<'s>, value: moq_wire:
 
 pub fn open_moq_wire_drafts_PublishNamespace<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::PublishNamespace, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_moq_wire_drafts_Route(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_ietf_token_Token(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_moq_wire_drafts_Route(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_ietf_token_Token(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::drafts::PublishNamespace { request_id: f0, track_namespace: f1, route: f2, authorization_token: f3 })
 }
 
@@ -5667,10 +7958,22 @@ pub fn give_moq_wire_drafts_Route<'s>(env: &Env<'s>, value: moq_wire::drafts::Ro
 
 pub fn open_moq_wire_drafts_Route<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::Route, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Vec_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_Vec_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::drafts::Route { hops: f0, cost: f1 })
 }
 
@@ -5709,14 +8012,34 @@ pub fn give_moq_wire_drafts_PublishNamespaceUpdate<'s>(env: &Env<'s>, value: moq
 
 pub fn open_moq_wire_drafts_PublishNamespaceUpdate<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::PublishNamespaceUpdate, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_Vec_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_ietf_token_Token(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_Vec_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_ietf_token_Token(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_wire::drafts::PublishNamespaceUpdate { request_id: f0, hops: f1, cost: f2, authorization_token: f3 })
 }
 
@@ -5773,14 +8096,38 @@ pub fn give_moq_wire_drafts_SubscribeNamespace<'s>(env: &Env<'s>, value: moq_wir
 
 pub fn open_moq_wire_drafts_SubscribeNamespace<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::SubscribeNamespace, Raised> {
     check(env, js, 4, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_Option_moq_ietf_token_Token(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let f2 = match taken_String(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_Option_moq_ietf_token_Token(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_bool(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f2.undo();
+            return Err(error);
+        }
+    };
+    let f2 = f2.into_value();
     Ok(moq_wire::drafts::SubscribeNamespace { authorization_token: f0, request_id: f1, namespace: f2, hidden: f3 })
 }
 
@@ -5823,10 +8170,22 @@ pub fn give_moq_wire_drafts_Namespace<'s>(env: &Env<'s>, value: moq_wire::drafts
 
 pub fn open_moq_wire_drafts_Namespace<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::Namespace, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_Option_moq_wire_drafts_Route(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_Option_moq_wire_drafts_Route(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
     Ok(moq_wire::drafts::Namespace { suffix: f0, route: f1 })
 }
 
@@ -5865,18 +8224,54 @@ pub fn give_moq_wire_drafts_SubscribeTracks<'s>(env: &Env<'s>, value: moq_wire::
 
 pub fn open_moq_wire_drafts_SubscribeTracks<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::SubscribeTracks, Raised> {
     check(env, js, 6, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_moq_ietf_group_GroupOrder(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_Option_moq_ietf_token_Token(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_bool(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_moq_ietf_group_GroupOrder(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_Option_moq_ietf_token_Token(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f1.undo();
+            return Err(error);
+        }
+    };
+    let f1 = f1.into_value();
     Ok(moq_wire::drafts::SubscribeTracks { request_id: f0, prefix: f1, forward: f2, group_order: f3, properties_wanted: f4, authorization_token: f5 })
 }
 
@@ -5923,10 +8318,23 @@ pub fn give_moq_wire_drafts_PublishSkipped<'s>(env: &Env<'s>, value: moq_wire::d
 
 pub fn open_moq_wire_drafts_PublishSkipped<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::PublishSkipped, Raised> {
     check(env, js, 2, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_String(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_String(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let f0 = match taken_String(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match taken_String(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f0.undo();
+            return Err(error);
+        }
+    };
+    let f0 = f0.into_value();
+    let f1 = f1.into_value();
     Ok(moq_wire::drafts::PublishSkipped { suffix: f0, track_name: f1 })
 }
 
@@ -5942,16 +8350,41 @@ pub fn close_moq_wire_drafts_PublishSkipped<'s>(env: &mut Env<'s>, value: moq_wi
 
 pub fn take_moq_ietf_group_GroupHeader<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::GroupHeader, Raised> {
     check(env, js, 5, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_u8(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_moq_ietf_group_GroupFlags(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_u8(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match take_moq_ietf_group_GroupFlags(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_ietf::GroupHeader { track_alias: f0, group_id: f1, sub_group_id: f2, publisher_priority: f3, flags: f4 })
 }
 
@@ -5973,18 +8406,48 @@ pub fn give_moq_ietf_group_GroupHeader<'s>(env: &mut Env<'s>, value: moq_ietf::G
 
 pub fn take_moq_ietf_group_GroupFlags<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_ietf::GroupFlags, Raised> {
     check(env, js, 6, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_bool(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let f0 = match take_bool(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f1 = match take_bool(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f2 = match take_bool(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f3 = match take_bool(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f5 = match take_bool(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     Ok(moq_ietf::GroupFlags { has_extensions: f0, has_subgroup: f1, has_subgroup_object: f2, has_end: f3, has_priority: f4, first_object: f5 })
 }
 
@@ -6033,32 +8496,77 @@ pub fn open_moq_wire_drafts_FetchObject<'s>(env: &mut Env<'s>, js: &'s Js, at: &
     match tag(env, js, at)? {
         0 => {
             check(env, js, 6, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_moq_ietf_fetch_FetchSubgroup(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_Option_u64(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_Option_u64(env, it, at)?;
-            let it = raw::item(env, js, 4)?;
-            let f3 = take_Option_u8(env, it, at)?;
-            let it = raw::item(env, js, 5)?;
-            let f4 = take_Option_Vec_u8(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let j3 = raw::item(env, js, 4)?;
+            let j4 = raw::item(env, js, 5)?;
+            let f0 = match take_moq_ietf_fetch_FetchSubgroup(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_Option_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f2 = match take_Option_u64(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f3 = match take_Option_u8(env, j3, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f4 = match take_Option_Vec_u8(env, j4, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::FetchObject::Object { subgroup: f0, group: f1, object: f2, priority: f3, properties: f4 })
         }
         1 => {
             check(env, js, 4, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 2)?;
-            let f1 = take_u64(env, it, at)?;
-            let it = raw::item(env, js, 3)?;
-            let f2 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let j1 = raw::item(env, js, 2)?;
+            let j2 = raw::item(env, js, 3)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f1 = match take_u64(env, j1, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f2 = match take_u64(env, j2, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::FetchObject::EndOfRange { reason: f0, group: f1, object: f2 })
         }
         2 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_bool(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_bool(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::FetchObject::EndOfGroup { track: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::drafts::FetchObject")),
@@ -6113,8 +8621,13 @@ pub fn take_moq_ietf_fetch_FetchSubgroup<'s>(env: &mut Env<'s>, js: &'s Js, at: 
         2 => Ok(moq_ietf::FetchSubgroup::PriorPlusOne),
         3 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_ietf::FetchSubgroup::Explicit { 0: f0 })
         }
         4 => Ok(moq_ietf::FetchSubgroup::Datagram),
@@ -6164,20 +8677,62 @@ pub fn give_moq_wire_drafts_DraftDatagram<'s>(env: &Env<'s>, value: moq_wire::dr
 
 pub fn open_moq_wire_drafts_DraftDatagram<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<moq_wire::drafts::DraftDatagram, Raised> {
     check(env, js, 7, at)?;
-    let it = raw::item(env, js, 0)?;
-    let f0 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 1)?;
-    let f1 = take_u64(env, it, at)?;
-    let it = raw::item(env, js, 2)?;
-    let f2 = take_Option_u64(env, it, at)?;
-    let it = raw::item(env, js, 3)?;
-    let f3 = take_Option_u8(env, it, at)?;
-    let it = raw::item(env, js, 4)?;
-    let f4 = take_bool(env, it, at)?;
-    let it = raw::item(env, js, 5)?;
-    let f5 = take_Option_Vec_u8(env, it, at)?;
-    let it = raw::item(env, js, 6)?;
-    let f6 = take_moq_wire_drafts_DatagramBody(env, it, at)?;
+    let j0 = raw::item(env, js, 0)?;
+    let j1 = raw::item(env, js, 1)?;
+    let j2 = raw::item(env, js, 2)?;
+    let j3 = raw::item(env, js, 3)?;
+    let j4 = raw::item(env, js, 4)?;
+    let j5 = raw::item(env, js, 5)?;
+    let j6 = raw::item(env, js, 6)?;
+    let f6 = match taken_moq_wire_drafts_DatagramBody(env, j6, at) {
+        Ok(it) => it,
+        Err(error) => {
+            return Err(error);
+        }
+    };
+    let f0 = match take_u64(env, j0, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f1 = match take_u64(env, j1, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f2 = match take_Option_u64(env, j2, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f3 = match take_Option_u8(env, j3, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f4 = match take_bool(env, j4, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f5 = match take_Option_Vec_u8(env, j5, at) {
+        Ok(it) => it,
+        Err(error) => {
+        f6.undo();
+            return Err(error);
+        }
+    };
+    let f6 = f6.into_value();
     Ok(moq_wire::drafts::DraftDatagram { track_alias: f0, group_id: f1, object_id: f2, publisher_priority: f3, end_of_group: f4, properties: f5, body: f6 })
 }
 
@@ -6228,14 +8783,25 @@ pub fn open_moq_wire_drafts_DatagramBody<'s>(env: &mut Env<'s>, js: &'s Js, at: 
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Vec_u8(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_Vec_u8(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(moq_wire::drafts::DatagramBody::Payload { 0: f0 })
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_u64(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_u64(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(moq_wire::drafts::DatagramBody::Status { 0: f0 })
         }
         _ => Err(unfit(env, at, "moq_wire::drafts::DatagramBody")),
@@ -6278,14 +8844,24 @@ pub fn take_Result_tuple_kixel_net_path_Error<'s>(env: &mut Env<'s>, js: &'s Js,
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_unit(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_unit(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Ok(f0))
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_kixel_net_path_Error(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_kixel_net_path_Error(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Err(f0))
         }
         _ => Err(unfit(env, at, "Result<(), kixel_net::path::Error>")),
@@ -6342,14 +8918,25 @@ pub fn take_Result_String_kixel_net_path_Error<'s>(env: &mut Env<'s>, js: &'s Js
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match taken_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
+            let f0 = f0.into_value();
             Ok(Ok(f0))
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_kixel_net_path_Error(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_kixel_net_path_Error(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Err(f0))
         }
         _ => Err(unfit(env, at, "Result<String, kixel_net::path::Error>")),
@@ -6381,14 +8968,24 @@ pub fn take_Result_Option_String_kixel_net_path_Error<'s>(env: &mut Env<'s>, js:
     match tag(env, js, at)? {
         0 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_Option_String(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_Option_String(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Ok(f0))
         }
         1 => {
             check(env, js, 2, at)?;
-            let it = raw::item(env, js, 1)?;
-            let f0 = take_kixel_net_path_Error(env, it, at)?;
+            let j0 = raw::item(env, js, 1)?;
+            let f0 = match take_kixel_net_path_Error(env, j0, at) {
+                Ok(it) => it,
+                Err(error) => {
+                    return Err(error);
+                }
+            };
             Ok(Err(f0))
         }
         _ => Err(unfit(env, at, "Result<Option<String>, kixel_net::path::Error>")),
