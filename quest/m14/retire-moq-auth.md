@@ -2,12 +2,12 @@
 
 ## Goal
 
-Once `moq-dev/moq` owns `moq_auth` (and its `moq`-owned foundations `kio`, `paths`, `kixel_net`) as native Rattle for `rs/moq-auth` ([moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783)), delete `rattle/moq_auth`, `generated/moq_auth`, `parity/auth`, and `moq_auth`'s drift pin from `rattle2` (and repoint remaining `rattle2` crates and `ffi` cleanly to `moq-dev/moq`'s canonical Rattle crates via pinned external Git dependencies). `js/auth` is decoupled and follows once [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md) settles the web backend.
+Once `moq-dev/moq` owns `moq_auth` (and its `moq`-owned foundations `kio`, `paths`, `kixel_net`) as native Rattle for `rs/moq-auth` ([moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783)), delete `rattle/moq_auth`, `generated/moq_auth`, `parity/auth`, and `moq_auth`'s drift pin from `rattle2` (and repoint remaining `rattle2` crates and `ffi` cleanly to `moq-dev/moq`'s canonical Rattle crates via pinned external Git dependencies). `js/auth` is decoupled and follows once [the web backend cutover](/docs/mir2llvm.md#for-the-web) settles the web backend.
 
 ## Plan
 
 Decided 2026-12-27 (maintainer, `/quest-plan`):
-- ✅ Split [`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) so `rs/moq-auth` (Rust-only via `snek rs`) graduates immediately once `snek-v0.2.0` and `kodecs#539` land, without waiting on `js/auth` or `mir2wasmgc` (rejected: keeping `rs/moq-auth` coupled to `js/auth` on `mir2wasmgc`).
+- ✅ Split [`moq-dev/moq#13783`](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) so `rs/moq-auth` (Rust-only via `snek rs`) graduates immediately once `snek-v0.2.0` and `kodecs#539` land, without waiting on `js/auth` or the former WebAssembly GC backend (rejected: keeping `rs/moq-auth` coupled to `js/auth` on that backend).
 
 Decided 2026-12-25:
 - ✅ Graduate `moq_auth` second (Vertical Slice #2, after `kodecs_h265` proves the Rust + `crates.io` workflow) (rejected: starting with `moq_auth` first; keeping `rust2-wasm` for `js/auth`).
@@ -23,7 +23,7 @@ Steps once the `rs/moq-auth` half of [moq-dev/moq#13783](https://github.com/moq-
 
 ## Waiting
 
-- moq-dev/moq: `rs/moq-auth` (plus `kio`, `paths`, `kixel_net`) lands on `moq-dev/moq` `main` per [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) (`js/auth` follows [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md)). Check `moq-dev/moq` `main` for native-Rattle `rs/moq-auth` and migrated `parity/auth` vectors.
+- moq-dev/moq: `rs/moq-auth` (plus `kio`, `paths`, `kixel_net`) lands on `moq-dev/moq` `main` per [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) (`js/auth` follows [the web backend cutover](/docs/mir2llvm.md#for-the-web)). Check `moq-dev/moq` `main` for native-Rattle `rs/moq-auth` and migrated `parity/auth` vectors.
 
 
 ## Hosts

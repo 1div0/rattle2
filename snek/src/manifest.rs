@@ -1204,7 +1204,7 @@ impl Manifest {
         self.crates.get(folder)?.c.as_ref()
     }
 
-    /// The exports of a program kept only for WebAssembly GC tests.
+    /// The exports of a program kept only for web tests.
     pub fn js(&self, folder: &str) -> Option<&Js> {
         self.crates.get(folder)?.js.as_ref()
     }

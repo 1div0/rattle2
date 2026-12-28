@@ -1,12 +1,12 @@
-//! Runs the web packages of `mir2llvm` in Node, Bun and headless Chromium, with the harness of `mir2wasmgc`.
+//! Runs the web packages of `mir2llvm` in Node, Bun and headless Chromium, with the harness of the web backend.
 //!
 //! It needs the LLVM shell, so `cargo test` leaves it out: `just llvm-web`, or `just ci`.
 
 #[allow(dead_code, reason = "`check.rs` uses the rest")]
 mod kit;
 
-#[path = "../../mir2wasmgc/tests/run/engines.rs"]
-#[allow(dead_code, reason = "`mir2wasmgc` uses the rest")]
+#[path = "run/engines.rs"]
+#[allow(dead_code, reason = "the web backend uses the rest")]
 mod engines;
 
 use engines::{Engine, at_once};
@@ -26,7 +26,7 @@ fn own() -> PathBuf {
 
 /// The folder that has the harness, as `engines` asks for it.
 fn here() -> PathBuf {
-    own().join("../mir2wasmgc")
+    own()
 }
 
 /// The folder of a crate whose MIR the gate knows that these tests read.
@@ -156,7 +156,88 @@ fn qmux() {
     agrees("qmux", None);
 }
 
-/// It has a `HashMap`, which `mir2wasmgc` refuses.
+#[test]
+fn moq_json() {
+    agrees("moq_json", None);
+}
+
+#[test]
+fn moq_msf() {
+    agrees("moq_msf", None);
+}
+
+/// Its `Jitter` rounds an `f64`, and takes slices of `usize`.
+#[test]
+fn moq_jitter() {
+    agrees("moq_jitter", None);
+}
+
+#[test]
+fn moq_mux_core() {
+    agrees("moq_mux_core", None);
+}
+
+#[test]
+fn slab() {
+    agrees("slab", None);
+}
+
+/// Reads a crate whose web exports are declared under `[js.exports]`, rather than `[rs]`.
+fn js_exports(folder: &Path) -> Vec<String> {
+    let text = fs::read_to_string(folder.join("snek.toml")).expect("its manifest");
+    let manifest: toml::Table = text.parse().expect("its manifest syntax");
+    manifest
+        .get("js")
+        .and_then(toml::Value::as_table)
+        .and_then(|it| it.get("exports"))
+        .and_then(toml::Value::as_table)
+        .expect("[js.exports]")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn collections() {
+    let folder = source("collections");
+    let exports = js_exports(&folder);
+    let calls = fs::read_to_string(folder.join("mir/calls.txt")).expect("its calls");
+    let drops = calls
+        .lines()
+        .filter(|it| it.starts_with("{\"drop\":"))
+        .count();
+    let calls_count = calls.lines().count() - drops;
+    let wanted = json!({
+        "calls": calls_count,
+        "cases": 0,
+        "drops": drops,
+        "uncalled": 0,
+        "wrong": 0,
+        "first": [],
+        "left": 0,
+    });
+    let source = Source::read(&folder, exports).expect("its sources");
+    let cases = Vec::<String>::new();
+    let level = |level: Level, engines: &'static [Engine]| {
+        let (source, folder, cases, wanted) = (&source, &folder, &cases, &wanted);
+        move || {
+            let out = tempfile::tempdir().expect("a folder");
+            build(source, level, out.path());
+            let given = json!({
+                "run": "replay", "folder": out.path(), "crate": folder, "cases": cases,
+                "hasCalls": true,
+            });
+            for (engine, seen) in engines.iter().zip(everywhere(engines, &given)) {
+                assert_eq!(&seen, wanted, "collections in {engine:?} with {level:?}");
+            }
+        }
+    };
+    let fast: Box<dyn FnOnce() + Send> = Box::new(level(Level::Speed, &Engine::ALL));
+    let small: Box<dyn FnOnce() + Send> = Box::new(level(Level::Size, &[Engine::Node]));
+    at_once(vec![fast, small]);
+}
+
+/// It has a `HashMap`, which the web backend lowers and replays.
 #[test]
 fn a_hash_map() {
     let own = Crate::read(&source("moq_model")).expect("its MIR");
@@ -168,7 +249,7 @@ fn a_hash_map() {
     agrees("moq_model", None);
 }
 
-/// `zoo` calls through a `Box<dyn Shape>`, which `mir2wasmgc` refuses. The others have callbacks, SIMD and slices of slices.
+/// `zoo` calls through a `Box<dyn Shape>`, and the other exports exercise callbacks, SIMD and slices of slices.
 #[test]
 fn a_dyn() {
     let all = [
@@ -265,6 +346,66 @@ fn what_overflows_traps() {
     at_once(vec![level(Level::Speed), level(Level::Size)]);
 }
 
+/// `round` goes away from zero at a tie, for which WebAssembly has no instruction.
+#[test]
+fn a_half_goes_away_from_zero() {
+    let (mut mir, mut interface) = (String::new(), String::new());
+    for ty in ["f32", "f64"] {
+        writeln!(mir, "fn t::{ty}(_0: {ty}) -> {ty} {{ let _1: {ty} _1 = to_whole.any_nan.ties_away {ty} _0 return _1 }}").expect("room");
+        writeln!(
+            interface,
+            "public_fn t::{ty} {{\nparameter it \"{ty}\"\nresult \"{ty}\"\n}}"
+        )
+        .expect("room");
+    }
+    // Only this one may be given a NaN.
+    mir += "fn t::maybe(_0: maybe_nan_f64) -> maybe_nan_f64 { let _1: maybe_nan_f64 _1 = to_whole.any_nan.ties_away maybe_nan_f64 _0 return _1 }";
+    interface +=
+        "public_fn t::maybe {\nparameter it \"MaybeNan<f64>\"\nresult \"MaybeNan<f64>\"\n}";
+    passes("rounds", &interface, &mir);
+}
+
+/// A lent `&[usize]` or `&mut [isize]` has four bytes for each, in both directions.
+#[test]
+fn a_slice_of_words_has_four_bytes_for_each() {
+    let interface = "public_fn t::second {
+        parameter it \"&[usize]\"
+        result \"usize\"
+    }
+    public_fn t::count {
+        parameter it \"&[usize]\"
+        result \"usize\"
+    }
+    public_fn t::negate {
+        parameter it \"&mut [isize]\"
+        result \"()\"
+    }";
+    let mir = "fn t::second(_0: t1) -> usize {
+        term t0 = usize term t1 = core::slice::RefSlice<t0> let _1: non_null let _2: usize let _3: usize let _4: isize
+        _1 = extract _0.0.0
+        _3 = size_of t0
+        _4 = cast usize -> isize _3
+        _1 = intrinsic offset(_1, _4)
+        _2 = load *(_1: usize)
+        return _2
+    }
+    fn t::count(_0: t1) -> usize { term t0 = usize term t1 = core::slice::RefSlice<t0> let _1: usize _1 = extract _0.0.1 return _1 }
+    fn t::negate(_0: t1) -> unit {
+        term t0 = isize term t1 = core::slice::MutSlice<t0> let _1: non_null let _2: isize let _3: usize let _4: isize
+        _1 = extract _0.0.0
+        _3 = size_of t0
+        _4 = cast usize -> isize _3
+        _1 = intrinsic offset(_1, _4)
+        _2 = load *(_1: isize)
+        _2 = sub.strict isize 0:isize, _2
+        store *(_1: isize) = _2
+        return 0:unit
+    }
+    type core::slice::RefSlice<t0> { variant(non_null, usize) }
+    type core::slice::MutSlice<t0> { variant(non_null, usize) }";
+    passes("words", interface, mir);
+}
+
 // ---- The runtime
 
 /// The allocator does what a list of its blocks says, and the functions for 128 bits what `BigInt` does.
@@ -297,7 +438,7 @@ fn the_runtime() {
 
 // ---- The binding
 
-/// The harness of `mir2wasmgc` calls both bindings the same way, and `consumer.mts` has the types of both.
+/// The harness of the web backend calls both bindings the same way, and `consumer.mts` has the types of both.
 #[test]
 fn the_binding() {
     let ours: [(&str, &[&str]); 5] = [
@@ -318,7 +459,7 @@ fn the_binding() {
     let source = Source::join(sources).expect("one program");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());
-    let own = include_str!("../../mir2wasmgc/tests/consumer.mts");
+    let own = include_str!("consumer.mts");
     fs::write(out.path().join("consumer.mts"), own).expect("a file");
     fs::write(out.path().join("own.mts"), include_str!("web/consumer.mts")).expect("a file");
     engines::succeeds(

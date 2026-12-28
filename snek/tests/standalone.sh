@@ -5,11 +5,11 @@
 # the MIR of `spike` and translates that. Where `snek` proves, it also proves a crate there without Nix, `bwrap` or LLVM, and checks
 # that an edit of what is bundled reaches the keys of the proof. Elsewhere it checks that `snek` refuses to prove.
 #
-# SNEK_STANDALONE_PROVE=0 leaves out the proofs, for a host with too little memory for them.
+# SNEK_STANDALONE_PROVE=0 tests a release archive without the proof or web toolchain.
 set -euo pipefail
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'chmod -R u+w "$work" && rm -rf "$work"' EXIT
 # A copy, as another check that builds the workspace replaces the one in `target/` meanwhile.
 snek=$work/snek
 cp "$1" "$snek"
@@ -65,6 +65,44 @@ has slab_node ffi_free ffi_runtime history napi_raw napi_values
 has slab_py cpython cpython_glue cpython_raw cpython_values ffi_free ffi_runtime history
 if "$snek" drift >"$work/log" 2>&1; then fail "a repository without ports has a drift"; fi
 says 'none of these ports any file'
+
+# Archive runners have no pinned LLVM or Binaryen. Local tests and the gate require both.
+if [ "${SNEK_STANDALONE_PROVE:-1}" = 0 ]; then
+	echo "Skipping snek js in the archive smoke test (requires LLVM 23 and Binaryen 133)"
+else
+	# Move this checkout's exact slab_store sources into a separate Git repository.
+	# slab still needs the bundled record crate, and its proof names the external files by commit.
+	(
+		mkdir -p "$work/dependency/rattle" "$work/js/rattle" "$work/cache/snek"
+		ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/mir" "$work/cache/snek/mir"
+		export XDG_CACHE_HOME=$work/cache
+		cd "$work/dependency"
+		git init -q
+		touch snek.toml
+		cp -r "$work/other/rattle/slab_store" rattle/
+		git add .
+		git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false -c core.hooksPath=/dev/null commit -qm dependency
+		rev=$(git rev-parse HEAD)
+		export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.$PWD.insteadOf GIT_CONFIG_VALUE_0=https://example.com/dependency
+		cd "$work/js"
+		git init -q
+		cp -r "$work/other/rattle/slab" rattle/
+		cp "$work/other/snek.toml" .
+		cat >>snek.toml <<TOML
+
+[external.slab_store]
+git = "https://example.com/dependency"
+rev = "$rev"
+path = "rattle/slab_store"
+TOML
+		sed -i.old "s|  rattle/slab_store/|  $rev:rattle/slab_store/|" rattle/slab/mir/sources.sha256
+		run js slab --size --out "$work/package"
+		[ -s "$work/package/index.wasm" ] || fail "snek js wrote no external package"
+		sed -i.old "/$rev:.*[.]rt$/s/^[^ ]*/bad/" rattle/slab/mir/sources.sha256
+		if "$snek" js slab >"$work/log" 2>&1; then fail "snek js trusted an incorrect external hash"; fi
+		says "isn't what the proof of its MIR read"
+	)
+fi
 
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.

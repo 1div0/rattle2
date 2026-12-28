@@ -73,7 +73,7 @@ upload *programs: toolchain
 fetch *programs:
     rattle/snek.sh fetch {{ programs }}
 
-# Compile one or more proven crates to one WasmGC package in .tmp/js, or --out FOLDER.
+# Compile one or more proven crates to one wasm32 web package in .tmp/js, or --out FOLDER.
 [group('core')]
 js +arguments:
     quest gate rattle/snek.sh js {{ arguments }}

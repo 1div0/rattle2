@@ -42,12 +42,12 @@ make() {
 	done
 	(cd "$app" && npm install --offline --ignore-scripts --no-audit --no-fund --loglevel=error ./packages/*.tgz)
 	# Metro takes no `.mjs`.
-	for file in "$own"/{react-native,suite,misuse,kept,replay}.mjs mir2wasmgc/tests/{web,replay}.mjs; do
+	for file in "$own"/{react-native,suite,misuse,kept,replay}.mjs mir2llvm/tests/{shared,replay}.mjs; do
 		it=$(basename "$file" .mjs)
-		case $file in mir2wasmgc/*) it=web-$it ;; esac
-		sed 's|"\.\./\.\./mir2wasmgc/tests/\(.*\)\.mjs"|"./web-\1.js"|; s|"\./\(.*\)\.mjs"|"./\1.js"|' "$file" >"$app/suite/$it.js"
+		case $file in mir2llvm/*) it=web-$it ;; esac
+		sed 's|"\.\./\.\./mir2llvm/tests/\(.*\)\.mjs"|"./web-\1.js"|; s|"\./\(.*\)\.mjs"|"./\1.js"|' "$file" >"$app/suite/$it.js"
 	done
-	sed -i.old 's|"\./replay\.js"|"./web-replay.js"|' "$app/suite/web-web.js"
+	sed -i.old 's|"\./replay\.js"|"./web-replay.js"|' "$app/suite/web-shared.js"
 	rm "$app"/suite/*.old
 	cp "$own/consumer.ts" "$app/suite/"
 	(cd "$app/suite" && tsc --strict --target es2022 --lib es2022,esnext.disposable,dom --module esnext --moduleResolution bundler consumer.ts)
