@@ -11,7 +11,7 @@ Non-goals: changing the public Rust API generated for any crate, relaxing 32-bit
 Decided 2026-12-25: ✅ keep `mir2rs` untouched while `m9/graduate` stabilizes `crates.io` materialization, then migrate `mir2rs` onto `rattle-lower::mono` + `ExportSchema` + `EffectTable` and sever `snek-ffi` from `mir2rs` so no second monomorphizer or duplicate API IR survives long-term (rejected: touching `mir2rs` mid-graduation; leaving `mir2rs` permanently on its own middle-end).
 
 - **Consume frozen `&LoweredUnit` in [`mir2rs`](/mir2rs):**
-  - Keep `MonoProgram` width-independent (`Usize`, `Isize`, `RawPtr`, `NonNull` preserved) and query `LoweredUnit::layouts` for both `Width::Bits32` and `Width::Bits64` to emit target-generic `const` layout blocks.
+  - Keep `MonoProgram` width-independent (`Usize`, `Isize`, `RawPtr`, `NonNull` preserved) and query `LoweredUnit::layouts` for all target layouts (`Bits32Align4`, `Bits32Align8`, and `Bits64`, preserving [`/quest/m9/mir2rs-32bit-x86-and-big-endian.md`](/quest/m9/mir2rs-32bit-x86-and-big-endian.md)) to emit target-generic `const` layout blocks.
   - Delete `mir2rs/src/emit.rs`'s `loop {}` emitter restart on newly discovered vtables (vtable fixpoint and `DispatchPlan` are already closed in `MonoProgram`), `Purpose`/`Method`/`Dispatch`/`Names<K>` duplicates, and `has_vectors` tracking (read `EffectFlags::USES_SIMD` from `EffectTable` instead).
   - Replace the `\u{1}` token-rewriting item deduplication—as well as the `\u{2}` (`STATEMENT`) and `\u{3}` (`CALL`) in-band control-character protocols and `self.functions[&new]` index panic—in [`mir2rs/src/fold.rs`](/mir2rs/src/fold.rs) with `rattle-ir`'s IR-level structural deduplication on `MonoType`/`MonoFunc` plus structured statement-line and AVX2-dispatch records (and enrich `"no export that could use AVX2 or FMA"` to list which vector-using functions did not reach an export).
   - Drive [`mir2rs/src/boundary.rs`](/mir2rs/src/boundary.rs), [`mir2rs/src/library.rs`](/mir2rs/src/library.rs), and [`mir2rs/src/surface.rs`](/mir2rs/src/surface.rs) directly from `LoweredUnit::exports` (`ExportSchema`) and `rattle-ir`'s opt-in safe-boundary refusal checks, deleting [`mir2rs/src/api.rs`](/mir2rs/src/api.rs) and redundant `is_same`/`Kind` re-derivation.
@@ -28,6 +28,10 @@ Decided 2026-12-25: ✅ keep `mir2rs` untouched while `m9/graduate` stabilizes `
 ## Required
 
 - [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - waits until Slice #1 `m9/graduate` settles `crates.io` materialization before refactoring `mir2rs`
+
+## Related
+
+- [Support 32-bit x86 Linux/Android and big-endian targets in mir2rs](/quest/m9/mir2rs-32bit-x86-and-big-endian.md) - preserve its 3-way target layout (`Bits32Align4`/`Bits32Align8`/`Bits64`) and big-endian support when migrating `mir2rs` onto `rattle-lower`
 
 ## Hosts
 
