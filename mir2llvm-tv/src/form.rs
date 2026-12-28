@@ -80,8 +80,8 @@ impl Leaf {
 
 /// The most scalars of a value in registers.
 const MOST_LEAVES: usize = 2;
-/// The most bytes of any other value that a call passes in registers.
-const MOST_WORDS: u64 = 16;
+/// The most words of any other value that a call passes in registers. Each has the size of a pointer.
+const MOST_WORDS: u64 = 2;
 
 pub struct Form {
     pub shape: Rc<Shape>,
@@ -107,17 +107,18 @@ impl Module<'_> {
     }
 
     pub fn scalar(&self, id: Id) -> Option<Scalar> {
+        let word = self.llvm.target.pointer_bytes();
         let (kind, bytes) = match self.types.get(id) {
             Type::Bool => (Kind::Bool, 1),
-            Type::Usize => (Kind::Unsigned, 8),
-            Type::Isize => (Kind::Signed, 8),
+            Type::Usize => (Kind::Unsigned, word),
+            Type::Isize => (Kind::Signed, word),
             Type::Int(it) if it.is_signed() => (Kind::Signed, u64::from(it.bits() / 8)),
             Type::Int(it) => (Kind::Unsigned, u64::from(it.bits() / 8)),
             Type::Float(it) | Type::MaybeNan(it) => {
                 (Kind::Float(*it), if *it == Format::F32 { 4 } else { 8 })
             }
-            Type::RawPointer => (Kind::Pointer, 8),
-            Type::NonNull => (Kind::NonNull, 8),
+            Type::RawPointer => (Kind::Pointer, word),
+            Type::NonNull => (Kind::NonNull, word),
             _ => return None,
         };
         Some(Scalar { kind, bytes })
@@ -149,18 +150,24 @@ impl Module<'_> {
         let mut leaves = Vec::new();
         let is_flat = self.add_leaves(id, 0, &mut leaves)?;
         let mut words = None;
-        if !is_flat && shape.size <= MOST_WORDS {
+        let pointer = self.llvm.target.pointer_bytes();
+        if !is_flat && shape.size <= MOST_WORDS * pointer {
             let mut pointers = Vec::new();
             self.add_pointers(id, 0, &mut pointers)?;
             let word = |at: u64| {
-                let bytes = (shape.size - at).min(8);
-                let ty = match bytes == 8 && pointers.contains(&at) {
+                let bytes = (shape.size - at).min(pointer);
+                let ty = match bytes == pointer && pointers.contains(&at) {
                     true => Ty::Pointer,
                     false => Ty::Int(8 * bytes as u32),
                 };
                 (at, bytes, ty)
             };
-            words = Some((0..shape.size).step_by(8).map(word).collect());
+            words = Some(
+                (0..shape.size)
+                    .step_by(pointer as usize)
+                    .map(word)
+                    .collect(),
+            );
         }
         let form = Rc::new(Form {
             shape,
