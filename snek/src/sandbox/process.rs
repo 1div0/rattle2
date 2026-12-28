@@ -318,7 +318,7 @@ fn wait_windows(
     limit: Option<std::time::Duration>,
 ) -> Result<std::process::ExitStatus> {
     let (send, receive) = std::sync::mpsc::channel();
-    let status = thread::scope(|scope| {
+    let status = thread::scope(|scope| -> Result<std::process::ExitStatus> {
         scope.spawn(|| {
             let _ = send.send(child.wait());
         });
