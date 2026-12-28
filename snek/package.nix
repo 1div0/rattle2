@@ -7,6 +7,7 @@
   zstd,
   rust-bin,
   binaryen,
+  llvmPackages_23,
   curl,
   git,
   gnutar,
@@ -32,7 +33,6 @@ in
         ../Cargo.lock
         ../mir2llvm
         ../mir2rs
-        ../mir2wasmgc
         # Its hash is in `snek`, once there.
         (lib.fileset.maybeMissing ../mir2rs-rt)
         ../rattle-ir
@@ -89,14 +89,19 @@ in
     ];
     # Where nixpkgs has `zstd-sys` look.
     buildInputs = [ zstd ];
-    # Prefer the user's own tools.
+    # Pin just the LLVM and Binaryen commands. Keep the user's cc, ld and ar.
     postInstall = ''
+      tools="$out/libexec/snek-tools"
+      mkdir -p "$tools"
+      ln -s ${llvmPackages_23.clang}/bin/clang ${lib.getBin llvmPackages_23.llvm}/bin/{opt,llc} "$tools"
+      ln -s ${lib.getBin llvmPackages_23.lld}/bin/{ld.lld,ld64.lld,lld-link,wasm-ld} ${lib.getBin binaryen}/bin/wasm-opt "$tools"
       wrapProgram "$out/bin/snek" \
+        --set MIR2LLVM_CLANG ${lib.getBin llvmPackages_23.clang-unwrapped}/bin/clang \
+        --prefix PATH : "$tools" \
         --suffix PATH : ${
           lib.makeBinPath [
             curl
             git
-            binaryen
             gnutar
             python3
           ]

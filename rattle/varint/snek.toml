@@ -2,7 +2,7 @@ deps = ["moq_coding"]
 
 # The Rust that `snek rs` makes of its MIR, for bootstrapping.
 [rs]
-# Nothing ships it: `just gc-bench` times it.
+# Nothing ships it: `just web-bench` times it.
 targets = ["host", "asan", "wasm32", "armv7"]
 # What safe Rust can call.
 exports = ["varint::value", "varint::rest", "varint::size", "varint::written"]
