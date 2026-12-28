@@ -424,7 +424,7 @@ By the name of the construct, and of the function that has it:
 | `moq_track` | 73 | 165,355 / 176,014 | 98,072 / 110,776 | 145,309 / 158,013 | 37% |
 | `qmux` | 52 | 149,936 / 160,473 | 82,735 / 95,325 | 115,469 / 128,059 | 41% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,204 bytes of Wasm and 58,205 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. The generic exports remain for compatibility.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 56,873 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. The generic exports remain for compatibility.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the 415 bytes of JavaScript that lend a slice. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
