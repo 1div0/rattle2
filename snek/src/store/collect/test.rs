@@ -739,6 +739,7 @@ fn releases_go_by_age_and_then_by_size() {
                     names.push(file.unwrap().file_name().into_string().unwrap());
                 }
             }
+            names.retain(|name| name != "stray");
             names.sort();
             names
         };
@@ -755,6 +756,10 @@ fn releases_go_by_age_and_then_by_size() {
             fs::write(&path, [0; 10]).unwrap();
             let file = fs::File::options().append(true).open(path).unwrap();
             file.set_modified(day(at)).unwrap();
+        }
+        // It wrote no folder there, which counts for nothing and stops nothing.
+        for folder in RELEASES {
+            fs::create_dir(root.path().join(folder).join("stray")).unwrap();
         }
         let limits = |age, size| Limits { size, ..days(age) };
         assert_eq!(tidy(&root, limits(9, 40), 5).copies, 0);

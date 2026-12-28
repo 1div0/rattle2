@@ -96,10 +96,12 @@ impl Components {
     clippy::expect_used,
     reason = "a violated invariant of the solved versions, not an input"
 )]
-/// Find the ready units and, for each held crate, the slugs that hold it back.
+/// Find the ready units and, for each held crate, the slugs that hold it back. A crate that isn't `planned` is in no unit,
+/// so if its version moves, it holds back whoever depends on it.
 pub fn partition(
     inputs: &[Input],
     outputs: &[Output],
+    planned: &[bool],
     dependencies: &[Vec<PathDependency>],
     entries: &[&[Entry]],
 ) -> (Vec<Unit>, Vec<(usize, Vec<String>)>) {
@@ -120,7 +122,7 @@ pub fn partition(
     for (i, input) in inputs
         .iter()
         .enumerate()
-        .filter(|(i, _)| flows[*i].is_some())
+        .filter(|(i, _)| flows[*i].is_some() && planned[*i])
     {
         if input.inherits_version {
             components.join(i, *inheritor.get_or_insert(i));
@@ -130,7 +132,7 @@ pub fn partition(
         }
         for (name, req) in input.deps.iter().chain(&input.exposes) {
             let j = names[name.as_str()];
-            if flows[j].is_some() && !req.matches(&outputs[j].next) {
+            if flows[j].is_some() && planned[j] && !req.matches(&outputs[j].next) {
                 components.join(i, j);
             }
         }
@@ -169,7 +171,8 @@ pub fn partition(
     {
         for dep in deps {
             let j = names[dep.package.as_str()];
-            if flows[j].is_none() {
+            // A dev-dependency can lead from outside the plan back into it.
+            if flows[j].is_none() || !planned[i] && planned[j] {
                 continue;
             }
             if index::matching(entries[j], &dep.req, &dep.features).is_none() {
@@ -240,7 +243,7 @@ pub fn partition(
             .collect();
         let mut attachments = Vec::new();
         for (&root, m) in &members {
-            if gated.contains(&root) || !m.iter().any(|&i| rebuild(i)) {
+            if !planned[root] || gated.contains(&root) || !m.iter().any(|&i| rebuild(i)) {
                 continue;
             }
             let upstream: BTreeSet<_> = m
@@ -256,13 +259,13 @@ pub fn partition(
                 .filter(|j| gated.contains(j))
                 .collect();
             match gates.as_slice() {
-                [only] => attachments.push((root, *only)),
+                [only] if planned[*only] => attachments.push((root, *only)),
                 // A rebuild can be a breaking version move on 0.0.x. Its upstream fixes
                 // must ship with it so the artifact actually builds with their new code.
                 [] if severity[&root] == Flow::Breaking => attachments.extend(
                     upstream
                         .into_iter()
-                        .filter(|j| severity[j] == Flow::Fix)
+                        .filter(|j| severity[j] == Flow::Fix && planned[*j])
                         .map(|j| (j, root)),
                 ),
                 _ => {}
@@ -277,24 +280,24 @@ pub fn partition(
             break (members, severity, waits, reachable_waits);
         }
     };
-    let slugs = slugs(inputs, &flows, &members, &severity, rebuild);
+    // The compatible fixes in the plan release at once, so only another unit is one to wait for.
+    let gates = |j: &usize| severity[j] > Flow::Fix || !planned[*j];
+    let slugs = slugs(inputs, &flows, planned, &members, &severity, rebuild);
     let mut ready = Vec::new();
     let mut fixes = Vec::new();
     let mut blocked = Vec::new();
-    for (root, members) in members {
+    for (root, members) in members.into_iter().filter(|(root, _)| planned[*root]) {
         let flow = severity[&root];
         let mut held: BTreeSet<_> = reachable_waits[root]
             .iter()
-            .filter(|j| severity[j] > Flow::Fix)
+            .filter(|j| gates(j))
             .map(|j| slugs[j].clone())
             .collect();
         if flow != Flow::Fix {
-            for j in waits[root].iter().filter(|j| severity[j] == Flow::Fix) {
-                let gates = reachable_waits[*j]
-                    .iter()
-                    .filter(|k| severity[k] > Flow::Fix);
-                held.extend(gates.map(|k| slugs[k].clone()));
-                if !reachable_waits[*j].iter().any(|k| severity[k] > Flow::Fix) {
+            for j in waits[root].iter().filter(|j| !gates(j)) {
+                let above = reachable_waits[*j].iter().filter(|k| gates(k));
+                held.extend(above.map(|k| slugs[k].clone()));
+                if !reachable_waits[*j].iter().any(gates) {
                     held.insert("fix".to_string());
                 }
             }
@@ -375,21 +378,23 @@ fn wait_graph(
     clippy::expect_used,
     reason = "only a component with a gated member needs a slug"
 )]
+/// What each component that others can wait for is called.
 fn slugs(
     inputs: &[Input],
     flows: &[Option<Flow>],
+    planned: &[bool],
     members: &BTreeMap<usize, Vec<usize>>,
     severity: &BTreeMap<usize, Flow>,
     rebuild: impl Fn(usize) -> bool,
 ) -> BTreeMap<usize, String> {
     let roots: Vec<_> = members
         .iter()
-        .filter(|(root, _)| severity[root] > Flow::Fix)
+        .filter(|(root, _)| severity[root] > Flow::Fix || !planned[**root])
         .map(|(&root, members)| {
             let representative = members
                 .iter()
                 .copied()
-                .filter(|&i| flows[i] > Some(Flow::Fix))
+                .filter(|&i| flows[i] > Some(Flow::Fix) || !planned[i])
                 .min_by_key(|&i| {
                     let input = &inputs[i];
                     let own = input.published.is_none()
@@ -503,6 +508,7 @@ mod tests {
         let (ready, blocked) = partition(
             inputs,
             &outputs,
+            &vec![true; inputs.len()],
             &dependencies,
             &entries.iter().map(Vec::as_slice).collect::<Vec<_>>(),
         );

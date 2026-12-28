@@ -60,10 +60,12 @@ pub enum Checks {
 }
 
 /// Check each of `crates` against its baseline: one shared rustdoc build per side, then
-/// `cargo-semver-checks` on every crate, as many at once as the host has cores.
+/// `cargo-semver-checks` on every crate, as many at once as the host has cores. `included` names the crates whose next
+/// versions the caller solves for.
 pub fn check(
     workspace: &Workspace,
     baselines: &Baselines,
+    included: &BTreeSet<&str>,
     crates: &[&Crate],
     checks: Checks,
 ) -> Result<BTreeMap<String, Report>> {
@@ -188,7 +190,7 @@ pub fn check(
         rustdoc::align(&before, &mut after);
         let before = instances(&before, &published.artifacts);
         let after = instances(&after, &current.artifacts);
-        let mut report = dependencies(workspace, &base.krate, krate, &before, &after)?;
+        let mut report = dependencies(workspace, included, &base.krate, krate, &before, &after)?;
         breaks.append(&mut report.breaks);
         report.breaks = breaks;
         report.additions = additions;
@@ -550,6 +552,7 @@ fn probes<'a>(reqs: impl IntoIterator<Item = &'a VersionReq>) -> BTreeSet<Versio
 /// line it did breaks the crate too.
 fn dependencies(
     workspace: &Workspace,
+    included: &BTreeSet<&str>,
     baseline: &Crate,
     current: &Crate,
     before: &Exposure,
@@ -565,9 +568,11 @@ fn dependencies(
         out
     };
     let (published, anywhere) = (anywhere(before), anywhere(after));
-    // The workspace's own publishable member, as the current side builds it.
+    // The workspace's own publishable member, as the current side builds it. The solver has no next version for one outside
+    // the plan, which a crate can reach through a registry's crate and a `[patch]`, so that counts as it was built.
     let local = |n: &Instance| {
         n.path
+            && included.contains(n.package.as_str())
             && workspace
                 .get(&n.package)
                 .is_some_and(|m| m.publish && m.version == n.version)
@@ -840,11 +845,13 @@ mod tests {
             crates: vec![krate("types", "2.1.0", &[])],
             config: Default::default(),
         };
+        let included = workspace.crates.iter().map(|c| c.name.as_str()).collect();
         let deps = [("http", ">=1, <3", false), ("types", "2.1", true)];
         let base = krate("lib", "0.4.0", &deps);
         let check = |current: &Crate, before: &[Item], after: &[Item]| {
             dependencies(
                 &workspace,
+                &included,
                 &base,
                 current,
                 &exposure(before),
@@ -969,7 +976,15 @@ mod tests {
         );
         let aliased = declared(&[("1", None, None), ("2", Some("http2"), None)]);
         let private_dropped = declared(&[("1", None, None)]);
-        let report = dependencies(&workspace, &aliased, &private_dropped, &before, &after).unwrap();
+        let report = dependencies(
+            &workspace,
+            &included,
+            &aliased,
+            &private_dropped,
+            &before,
+            &after,
+        )
+        .unwrap();
         assert!(report.breaks.is_empty());
         // Exposed on Unix and private on Windows: narrowing only the Unix requirement breaks, though
         // the Windows one still accepts 2.
@@ -981,24 +996,40 @@ mod tests {
             ("^1", None, Some("cfg(unix)")),
             (">=1, <3", None, Some("cfg(windows)")),
         ]);
-        let report = dependencies(&workspace, &split, &narrowed, &before, &after).unwrap();
+        let report =
+            dependencies(&workspace, &included, &split, &narrowed, &before, &after).unwrap();
         assert_eq!(
             messages(&report),
             ["public API exposes http, whose requirement no longer accepts 2"]
         );
         assert_eq!(report.breaks[0].items, ["http (cfg(unix)) = \"^1\""]);
         let unconditional = declared(&[(">=1, <3", None, None)]);
-        let report = dependencies(&workspace, &unconditional, &narrowed, &before, &after).unwrap();
+        let report = dependencies(
+            &workspace,
+            &included,
+            &unconditional,
+            &narrowed,
+            &before,
+            &after,
+        )
+        .unwrap();
         assert_eq!(
             messages(&report),
             ["public API exposes http, whose requirement no longer accepts 2"]
         );
         assert_eq!(report.breaks[0].items, ["http (cfg(unix)) = \"^1\""]);
         assert!(
-            dependencies(&workspace, &unconditional, &split, &before, &after)
-                .unwrap()
-                .breaks
-                .is_empty()
+            dependencies(
+                &workspace,
+                &included,
+                &unconditional,
+                &split,
+                &before,
+                &after
+            )
+            .unwrap()
+            .breaks
+            .is_empty()
         );
 
         let unix = declared(&[(">=1, <3", None, Some("cfg(unix)"))]);
@@ -1007,13 +1038,21 @@ mod tests {
             ("^1", None, Some("cfg(windows)")),
         ]);
         assert!(
-            dependencies(&workspace, &unix, &moved_wider, &before, &after)
+            dependencies(&workspace, &included, &unix, &moved_wider, &before, &after)
                 .unwrap()
                 .breaks
                 .is_empty()
         );
         let moved_narrower = declared(&[("^1", None, Some("cfg(any(unix, windows))"))]);
-        let report = dependencies(&workspace, &unix, &moved_narrower, &before, &after).unwrap();
+        let report = dependencies(
+            &workspace,
+            &included,
+            &unix,
+            &moved_narrower,
+            &before,
+            &after,
+        )
+        .unwrap();
         assert_eq!(
             messages(&report),
             ["public API exposes http, whose requirement no longer accepts 2"]
@@ -1024,6 +1063,7 @@ mod tests {
         assert!(
             dependencies(
                 &workspace,
+                &included,
                 &private_target,
                 &private_dropped,
                 &before,
@@ -1035,7 +1075,7 @@ mod tests {
         );
         // Moved from the Unix table to every target while narrowing: still compared.
         let moved = declared(&[("^1", None, None)]);
-        let report = dependencies(&workspace, &split, &moved, &before, &after).unwrap();
+        let report = dependencies(&workspace, &included, &split, &moved, &before, &after).unwrap();
         assert_eq!(
             messages(&report),
             ["public API exposes http, whose requirement no longer accepts 2"]
@@ -1079,6 +1119,33 @@ mod tests {
         assert_eq!(
             both.exposes,
             [("types".to_string(), VersionReq::parse("^2.0.3").unwrap())]
+        );
+    }
+
+    #[test]
+    fn a_member_outside_the_plan_counts_as_it_was_built() {
+        let workspace = Workspace {
+            root: "/w".into(),
+            target_dir: "/w/target".into(),
+            crates: vec![krate("types", "2.1.0", &[])],
+            config: Default::default(),
+        };
+        let lib = krate("lib", "0.4.0", &[]);
+        let check = |included: &BTreeSet<&str>, before: &str| {
+            let before = exposure(&[("lib::f", &[("types", before, false)])]);
+            let after = exposure(&[("lib::f", &[("types", "2.1.0", true)])]);
+            dependencies(&workspace, included, &lib, &lib, &before, &after).unwrap()
+        };
+        let planned = check(&BTreeSet::from(["types"]), "1.4.0");
+        assert_eq!((planned.breaks.len(), planned.exposes.len()), (0, 1));
+        // The solver has no version of it to hold to a requirement.
+        let kept = check(&BTreeSet::new(), "2.0.3");
+        assert!(kept.breaks.is_empty() && kept.exposes.is_empty());
+        let moved = check(&BTreeSet::new(), "1.4.0");
+        assert!(moved.exposes.is_empty());
+        assert_eq!(
+            moved.breaks[0].message,
+            "public API exposes types 2.1.0 where it exposed 1.4.0"
         );
     }
 

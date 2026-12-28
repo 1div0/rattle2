@@ -187,12 +187,18 @@ impl std::str::FromStr for Ceiling {
 }
 
 /// Say that a plan used this file of the cache, as `snek cache prune` deletes what was used longest ago first.
-pub fn used(path: &Path) -> Result<()> {
-    std::fs::File::options()
+/// False if there is no such file, which that may have deleted just now.
+pub fn used(path: &Path) -> Result<bool> {
+    let touched = std::fs::File::options()
         .append(true)
         .open(path)
-        .and_then(|file| file.set_modified(std::time::SystemTime::now()))
-        .with_context(|| format!("touching {}", path.display()))
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    match touched {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        touched => touched
+            .map(|()| true)
+            .with_context(|| format!("touching {}", path.display())),
+    }
 }
 
 /// The release folder of the cache that all checkouts share, which `snek cache prune` bounds.
@@ -208,7 +214,7 @@ pub fn release_cache() -> Result<PathBuf> {
 #[derive(Debug)]
 pub struct Workspace {
     pub root: PathBuf,
-    /// Cargo's target directory, where planning caches downloaded baselines.
+    /// Cargo's target directory, where a plan documents both sides of each API. Downloads are in [`release_cache`].
     pub target_dir: PathBuf,
     pub crates: Vec<Crate>,
     pub config: Config,
@@ -659,6 +665,16 @@ fn effective_features(krate: &Crate, dep: &Dep) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pruned_file_is_no_longer_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.crate");
+        assert!(!used(&path).unwrap());
+        assert!(!path.exists());
+        std::fs::write(&path, "a").unwrap();
+        assert!(used(&path).unwrap());
+    }
 
     #[test]
     fn forwarded_features_reach_only_the_dependency_they_name() {

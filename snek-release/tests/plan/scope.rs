@@ -418,3 +418,169 @@ fn a_missing_checker_says_how_to_get_it() {
         "{err}"
     );
 }
+
+/// Replace a version or a requirement in a crate's manifest.
+fn revise(fixture: &Fixture, name: &str, from: &str, to: &str) {
+    let path = format!("{name}/Cargo.toml");
+    let manifest = std::fs::read_to_string(fixture.root.join(&path)).unwrap();
+    assert!(manifest.contains(from), "{manifest}");
+    fixture.edit(&path, &manifest.replace(from, to));
+}
+
+/// `alpha` was bumped by hand on the base branch, and a change to `beta`, which exposes it, is not about that.
+#[test]
+fn a_hand_bumped_dependency_does_not_move_a_scoped_plan() {
+    let on_alpha = "[dependencies]\nalpha = { path = \"../alpha\", version = \">=0.1.0, <0.3.0\" }\n[lib]\ncrate-type = [\"staticlib\", \"rlib\"]\n";
+    let on_base = "[dependencies]\nbase = { path = \"../base\", version = \"0.1.0\" }\n";
+    let fixture = Fixture::new(
+        "",
+        &[
+            ("alpha", "0.1.0", on_base),
+            ("base", "0.1.0", ""),
+            ("beta", "0.1.0", on_alpha),
+        ],
+    );
+    fixture.check_api();
+    fixture.edit("alpha/src/lib.rs", "pub struct Shape;\n");
+    fixture.edit("beta/src/lib.rs", "pub fn f(_: alpha::Shape) {}\n");
+    fixture.commit("feat: shapes", "");
+    fixture.publish();
+
+    revise(&fixture, "base", "0.1.0", "0.2.0");
+    revise(&fixture, "alpha", "0.1.0", "0.2.0");
+    fixture.lock();
+    fixture.commit("chore(alpha)!: 0.2.0", "");
+    fixture.edit(
+        "beta/src/lib.rs",
+        "pub fn f(_: alpha::Shape) { let _ = 1; }\n",
+    );
+    fixture.commit("fix(beta): f", "");
+    for args in [["--package", "beta"], ["--changed", "HEAD~1"]] {
+        // A version of it that crates.io can't take again isn't this plan's to refuse.
+        for yanked in [false, true] {
+            let path = fixture.index.join(index_path("alpha"));
+            let index = std::fs::read_to_string(&path).unwrap();
+            if yanked {
+                let line = json!({"name": "alpha", "vers": "0.2.0", "cksum": "0", "yanked": true});
+                write(&path, &format!("{index}{line}\n"));
+            }
+            let plan = plan_with(&fixture, &[&args[..], &["--max", "fix"]].concat())
+                .unwrap_or_else(|e| panic!("{args:?}, yanked {yanked}: {e}"));
+            write(&path, &index);
+            expect(&plan, &[("beta", "0.1.1", "patch")]);
+            assert_eq!(krate(&plan, "beta")["reasons"], json!(["code change"]));
+            assert_eq!(plan["blocked"], json!([]));
+            let units = plan["units"].as_array().unwrap();
+            assert_eq!(units.len(), 1);
+            assert_eq!(units[0]["slug"], "fix");
+            assert_eq!(units[0]["flow"], "fix");
+            assert_eq!(units[0]["auto_merge"], true);
+        }
+    }
+}
+
+/// It can't release first, and its unit isn't the dependency's.
+#[test]
+fn a_crate_waits_for_the_unpublished_version_that_it_requires() {
+    let on_both = format!(
+        "{ON_ALPHA}twin = {{ path = \"../twin\", version = \">=0.1.0, <0.3.0\" }}\n[lib]\ncrate-type = [\"staticlib\", \"rlib\"]\n"
+    );
+    for (version, slug) in [("0.1.1", "fix-alpha"), ("0.2.0", "breaking-alpha")] {
+        let fixture = Fixture::new(
+            "[release]\ngroups = { pair = [\"alpha\", \"twin\"] }\n",
+            &[
+                ("alpha", "0.1.0", ""),
+                ("beta", "0.1.0", &on_both),
+                ("solo", "0.1.0", ""),
+                ("twin", "0.1.0", ""),
+            ],
+        );
+        fixture.publish();
+        revise(&fixture, "alpha", "0.1.0", version);
+        if version == "0.2.0" {
+            // A group shares its minor, but `beta` takes the published one of this.
+            revise(&fixture, "twin", "0.1.0", version);
+        }
+        fixture.commit("chore(alpha): bump", "");
+        let requirement = format!("version = \"{version}\" }}");
+        revise(&fixture, "beta", "version = \"0.1.0\" }", &requirement);
+        fixture.edit("solo/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        fixture.lock();
+        fixture.commit("fix: require it", "");
+        let plan = plan_with(&fixture, &["--package", "beta,solo", "--max", "fix"]).unwrap();
+        expect(
+            &plan,
+            &[("beta", "0.1.1", "patch"), ("solo", "0.1.1", "patch")],
+        );
+        assert_eq!(
+            plan["blocked"],
+            json!([{"name": "beta", "blocked_by": [slug]}])
+        );
+        let units = plan["units"].as_array().unwrap();
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0]["slug"], "fix");
+        assert_eq!(units[0]["crates"][0]["name"], "solo");
+        assert_eq!(krate(&plan, "beta")["requirement_updates"], json!([]));
+    }
+}
+
+/// `beta` gets `alpha` only through a registry's crate, and the workspace patches that to its own `alpha`.
+#[test]
+fn an_exposed_crate_outside_the_plan_counts_as_it_was_built() {
+    let fixture = Fixture::build(
+        "[patch.crates-io]\nalpha = { path = \"alpha\" }\n",
+        &[("alpha", "0.1.0", ""), ("beta", "0.1.0", "")],
+    );
+    fixture.check_api();
+    fixture.edit("alpha/src/lib.rs", "pub struct Shape;\n");
+    // Cargo's stand-in for crates.io, with which it needs no network.
+    fixture.edit(
+        ".cargo/config.toml",
+        "[source.crates-io]\nreplace-with = \"vendored\"\n[source.vendored]\ndirectory = \"../vendor\"\n",
+    );
+    let vendored = |name: &str, tail: &str, source: &str| {
+        let folder = fixture.root.parent().unwrap().join("vendor").join(name);
+        write(
+            &folder.join("Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{tail}"
+            ),
+        );
+        write(&folder.join("src/lib.rs"), source);
+        write(&folder.join(".cargo-checksum.json"), "{\"files\":{}}\n");
+    };
+    vendored("alpha", "", "pub struct Shape;\n");
+    vendored(
+        "mid",
+        "[dependencies]\nalpha = \">=0.1.0\"\n",
+        "pub use alpha::Shape;\n",
+    );
+    fixture.edit(
+        "beta/Cargo.toml",
+        "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\ndescription = \"fixture\"\n[dependencies]\nmid = \"0.1.0\"\n",
+    );
+    fixture.edit("beta/src/lib.rs", "pub fn f(_: mid::Shape) {}\n");
+    fixture.lock();
+    fixture.commit("feat: shapes", "");
+    fixture.publish();
+
+    fixture.edit(
+        "beta/src/lib.rs",
+        "pub fn f(_: mid::Shape) { let _ = 1; }\n",
+    );
+    fixture.commit("fix(beta): f", "");
+    let plan = plan_with(&fixture, &["--package", "beta", "--max", "fix"]).unwrap();
+    expect(&plan, &[("beta", "0.1.1", "patch")]);
+    assert_eq!(krate(&plan, "beta")["api_checked"], true);
+    assert_eq!(plan["units"][0]["slug"], "fix");
+
+    // A version that it moved to since breaks who `beta` gives it to.
+    revise(&fixture, "alpha", "0.1.0", "0.2.0");
+    fixture.lock();
+    let plan = plan_with(&fixture, &["--package", "beta"]).unwrap();
+    expect(&plan, &[("beta", "0.2.0", "minor")]);
+    assert_eq!(
+        krate(&plan, "beta")["breaks"][0]["message"],
+        "public API exposes alpha 0.2.0 where it exposed 0.1.0"
+    );
+}

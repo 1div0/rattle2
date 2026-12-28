@@ -180,6 +180,7 @@ impl Fixture {
 
     fn lock(&self) {
         let status = fixture_command(env!("CARGO"))
+            .current_dir(&self.root)
             .args([
                 "generate-lockfile",
                 "--offline",
@@ -221,6 +222,7 @@ impl Fixture {
         let packed = self.packed();
         let mut cargo = fixture_command(env!("CARGO"));
         cargo
+            .current_dir(&self.root)
             .args([
                 "package",
                 "--no-verify",

@@ -1,4 +1,4 @@
-//! The workspace's own API checker, `[workspace.metadata.release] check`, for what rustdoc
+//! The workspace's own API checker, `check` in the `[release]` of the root `snek.toml`, for what rustdoc
 //! cannot see: bindings, FFI, or a CLI.
 //!
 //! It runs once from the workspace root and exits `0` whenever it finished its analysis,

@@ -16,7 +16,7 @@ use crate::grouping::{self, Flow};
 use crate::index::{self, Index};
 use crate::scope::Scope;
 use crate::solve::{self, Input, Level};
-use crate::workspace::{Ceiling, Crate, Workspace};
+use crate::workspace::{Ceiling, Crate, PathDependency, Workspace};
 
 /// The release plan, as `plan --json` prints it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -279,7 +279,12 @@ pub fn plan_workspace(
         .iter()
         .map(|c| workspace.edges(c))
         .collect::<Result<Vec<_>>>()?;
-    for ((krate, found), deps) in crates.iter().zip(found).zip(&normal) {
+    let dev = crates
+        .iter()
+        .map(|c| workspace.dev_edges(c))
+        .collect::<Result<Vec<_>>>()?;
+    let ahead = ahead(&crates, &planned, &published, &normal, &dev)?;
+    for (i, ((krate, found), deps)) in crates.iter().zip(found).zip(&normal).enumerate() {
         let (entries, changes) = found?;
         let published = index::latest(&entries).map(|e| e.vers.clone());
         if let Some(p) = &published
@@ -291,13 +296,23 @@ pub fn plan_workspace(
                 krate.version
             );
         }
+        // One outside the plan stays at the version that a planned crate gets of it, whatever its manifest, its own
+        // dependencies, or those it shares a version with say.
+        let is_planned = planned[i];
+        let (current, deps) = match &published {
+            Some(p) if !is_planned && !ahead[i] => (p.clone(), &[][..]),
+            _ => (krate.version.clone(), deps.as_slice()),
+        };
         inputs.push(Input {
             name: krate.name.clone(),
-            current: krate.version.clone(),
+            current,
             published: published.clone(),
-            inherits_version: krate.inherits_version,
-            group: workspace.group_of(&krate.name).map(str::to_string),
-            artifact: krate.artifact,
+            inherits_version: is_planned && krate.inherits_version,
+            group: workspace
+                .group_of(&krate.name)
+                .filter(|_| is_planned)
+                .map(str::to_string),
+            artifact: is_planned && krate.artifact,
             deps: deps
                 .iter()
                 .map(|d| (d.package.clone(), d.req.clone()))
@@ -367,6 +382,7 @@ pub fn plan_workspace(
     // nightly other than its release's skips them: they cannot raise its level, and its
     // published archive may not build on the new toolchain.
     let deps = solve::closure(&inputs);
+    let included: BTreeSet<&str> = crates.iter().map(|c| c.name.as_str()).collect();
     let mut checked = vec![false; inputs.len()];
     let has_api =
         |krate: &crate::workspace::Crate| krate.targets.iter().any(|t| api::has_api(&t.kind));
@@ -442,7 +458,7 @@ pub fn plan_workspace(
             break outputs;
         }
         let selected: Vec<_> = todo.iter().map(|&i| crates[i]).collect();
-        let mut reports = api::check(workspace, &baselines, &selected, checks)?;
+        let mut reports = api::check(workspace, &baselines, &included, &selected, checks)?;
         for i in todo {
             checked[i] = true;
             let report = reports
@@ -508,10 +524,6 @@ pub fn plan_workspace(
         }
     }
 
-    let dev = crates
-        .iter()
-        .map(|c| workspace.dev_edges(c))
-        .collect::<Result<Vec<_>>>()?;
     let entries: Vec<_> = details
         .iter()
         .map(|(entries, _)| entries.as_slice())
@@ -524,23 +536,29 @@ pub fn plan_workspace(
             normal
         })
         .collect();
-    let (units, blocked) = grouping::partition(&inputs, &outputs, &dependencies, &entries);
+    let (units, blocked) =
+        grouping::partition(&inputs, &outputs, &planned, &dependencies, &entries);
     let mut plans = Vec::new();
     let mut bootstrap = Vec::new();
     let mut published_entries = BTreeMap::new();
-    for (((((input, output), (entries, mut changes)), breaks), additions), api_checked) in inputs
+    for (
+        (((((input, output), (entries, mut changes)), breaks), additions), api_checked),
+        is_planned,
+    ) in inputs
         .into_iter()
         .zip(outputs)
         .zip(details)
         .zip(breaks)
         .zip(additions)
         .zip(checked)
+        .zip(&planned)
     {
         if entries.is_empty() {
             bootstrap.push(input.name.clone());
         }
         let published = input.published.as_ref();
-        if published != Some(&output.next)
+        if *is_planned
+            && published != Some(&output.next)
             && let Some(taken) = entries.iter().find(|e| e.vers == output.next)
         {
             // The stable line is planned; a prerelease already published, or a yanked version,
@@ -597,10 +615,8 @@ pub fn plan_workspace(
     }
     let units = units
         .into_iter()
-        .filter(|unit| unit.members.iter().any(|&i| planned[i]))
         .map(|unit| {
-            let members = unit.members.iter().filter(|&&i| planned[i]);
-            let crates: Vec<_> = members.map(|&i| plans[i].clone()).collect();
+            let crates: Vec<_> = unit.members.iter().map(|&i| plans[i].clone()).collect();
             let mut pulls = BTreeSet::new();
             let mut shas = BTreeSet::new();
             let commits = crates
@@ -636,7 +652,6 @@ pub fn plan_workspace(
         units,
         blocked: blocked
             .into_iter()
-            .filter(|(i, _)| planned[*i])
             .map(|(i, blocked_by)| BlockedCrate {
                 name: crates[i].name.clone(),
                 blocked_by,
@@ -645,6 +660,37 @@ pub fn plan_workspace(
         bootstrap,
         entries: published_entries,
     })
+}
+
+/// The crates outside the plan whose published version a planned crate's manifest rejects, itself or through another such
+/// crate. Each has to release its manifest's version first.
+fn ahead(
+    crates: &[&Crate],
+    planned: &[bool],
+    published: &[(String, index::Entry)],
+    normal: &[Vec<PathDependency>],
+    dev: &[Vec<PathDependency>],
+) -> Result<Vec<bool>> {
+    let mut ahead = vec![false; crates.len()];
+    let mut pending: Vec<usize> = (0..crates.len()).filter(|&i| planned[i]).collect();
+    while let Some(i) = pending.pop() {
+        // Only what releases now is packaged now, which its dev-dependencies have to resolve for.
+        let dev = dev[i].iter().filter(|_| planned[i]);
+        for dep in normal[i].iter().chain(dev) {
+            let j = crates
+                .iter()
+                .position(|c| c.name == dep.package)
+                .with_context(|| format!("the plan reads no {}", dep.package))?;
+            let is_met = published
+                .iter()
+                .any(|(name, entry)| *name == dep.package && dep.req.matches(&entry.vers));
+            if !planned[j] && !ahead[j] && !is_met {
+                ahead[j] = true;
+                pending.push(j);
+            }
+        }
+    }
+    Ok(ahead)
 }
 
 impl Plan {

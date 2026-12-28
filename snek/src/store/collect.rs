@@ -262,6 +262,10 @@ fn releases(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Resul
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 found => found?,
             };
+            // Nothing that a plan wrote.
+            if !meta.is_file() {
+                continue;
+            }
             held.push((meta.modified()?, file.path(), meta.len()));
         }
     }

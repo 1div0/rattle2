@@ -139,6 +139,7 @@ pub fn fetch(index: &Index, cache: &Path, name: &str, entry: &Entry) -> Result<V
     if let Ok(bytes) = std::fs::read(&path)
         && index::verify(&bytes, &entry.cksum).is_ok()
     {
+        // It is read already, so a `snek cache prune` may delete it now.
         workspace::used(&path)?;
         return Ok(bytes);
     }

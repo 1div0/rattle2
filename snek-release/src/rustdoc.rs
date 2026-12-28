@@ -293,13 +293,17 @@ pub fn baselines(
     let mut missing = Vec::new();
     for krate in crates {
         let (artifacts, json) = cached(krate);
-        if json.is_file() && artifacts.is_file() {
-            crate::workspace::used(&json)?;
-            crate::workspace::used(&artifacts)?;
-            let artifacts = std::fs::read(&artifacts)
-                .with_context(|| format!("reading {}", artifacts.display()))?;
-            let artifacts =
-                serde_json::from_slice(&artifacts).context("parsing cached artifacts")?;
+        // A `snek cache prune` may delete either at any time, which only documents the crate again.
+        let kept = if crate::workspace::used(&json)? && crate::workspace::used(&artifacts)? {
+            match std::fs::read(&artifacts) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                read => Some(read.with_context(|| format!("reading {}", artifacts.display()))?),
+            }
+        } else {
+            None
+        };
+        if let Some(kept) = kept {
+            let artifacts = serde_json::from_slice(&kept).context("parsing cached artifacts")?;
             out.insert(krate.name.to_string(), Doc { json, artifacts });
         } else {
             missing.push(krate);
