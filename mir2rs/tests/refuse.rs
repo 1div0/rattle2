@@ -1750,3 +1750,29 @@ fn a_call_must_also_match_on_narrow_targets() {
         );
     }
 }
+
+/// No function takes the array or the number here, so only the conversions say what their references lead to.
+#[test]
+fn conversions_from_what_only_they_take() {
+    let interface = function("parameter x \"T\" \"c::T\"\nresult \"u32\"")
+        + "public_type c::T {\nderive \"Copy\"\nfield \"n\" \"u32\" private\n}
+           public_impl c \"From<&[u8; 4]>\" for \"T\"\npublic_impl c \"TryFrom<&u32>\" for \"T\"\n";
+    let mir = format!(
+        "fn c::f(_0: t0) -> u32 {{ term t0 = c::T return 0:u32 }}
+         fn \"c::impl-From-for-T::from\"(_0: non_null) -> t0 {{ term t0 = c::T let _1: t0 return _1 }}
+         fn \"c::impl-TryFrom-for-T::try_from\"(_0: non_null) -> t3 {{
+             term t0 = c::T term t1 = u32 term t2 = core::ops::range::Range<t1>
+             term t3 = core::result::Result<t0, t2> let _1: t3 return _1 }}
+         type c::T {{ variant(u32) }} type core::result::Result<t0, t1> {{ variant(t0) variant(t1) }} {DIRECT}"
+    );
+    let api = export(&interface, &mir, "").expect("two conversions");
+    for part in [
+        "From<&[u8; 4]> for T",
+        "TryFrom<&u32> for T",
+        "type Error = core::ops::Range<u32>;",
+        "<[u8; 4]>(4, 1)",
+        "<u32>(4, 4)",
+    ] {
+        assert!(api.contains(part), "{part}: {api}");
+    }
+}

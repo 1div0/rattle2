@@ -255,9 +255,9 @@ A `BTreeMap` still has code of its own for each size of key and value. Checking 
 | A public struct whose fields are all `pub`, with no invariant and no destructor of its own | [A Rust struct](#plain-structs) with the same `pub` fields |
 | Any other public `Copy` struct | A type with private fields, which only proven code can make, such as its `TryFrom`, whose error can be a type of the crate too |
 | `&[T]` and `&mut [T]` of a `Copy` struct | The same, with no copy |
-| A public `enum` | [A Rust enum](#enums-and-buffers) with the same variants, whose data can be anything in this table but a callback or a reference to a type of the crate. One with an invariant is refused |
+| A public `enum` | [A Rust enum](#enums-and-buffers) with the same variants, whose data can be anything in this table but a callback or a reference to one type, number or array. One with an invariant is refused |
 | `Vec<T>`, `String`, `&mut Vec<T>`, `&mut String` | [The same](#enums-and-buffers), with no copy if both lay out a `T` in one way |
-| `&mut (dyn FnMut + Unconditional)`, `&(dyn Fn + Unconditional)` | `&mut dyn FnMut`, `&dyn Fn`. If the callback panics, the process aborts, since Rattle can't unwind. It can take and give any type here by value, but no reference to a type of the crate. A function that could keep it is refused |
+| `&mut (dyn FnMut + Unconditional)`, `&(dyn Fn + Unconditional)` | `&mut dyn FnMut`, `&dyn Fn`. If the callback panics, the process aborts, since Rattle can't unwind. It can take and give any type here by value, but no reference to one type, number or array. A function that could keep it is refused |
 | A public struct with `Drop`, its methods, and `&T` and `&mut T` of it | [The same](#owned-types), with private fields |
 | A public type with neither `Copy` nor `Drop` | Refused, since safe Rust can forget a value |
 | `Box`, `Duration` and others of the library | Refused |
@@ -301,7 +301,7 @@ boundary::reduced(&30, by);               // which divides with nothing left to 
 - **MIR gets the address**, and the wrapper copies nothing and checks no length, as the type has it. So a function can also give a reference to a part of what it got. The build compares the size and the alignment of the type with MIR's.
 - **`&u128` and `&[u128; 4]` don't build for 32-bit ARM**, nor does a slice of them, as Rust aligns a `u128` to 8 bytes there and Rattle to 16.
 - **Refused, by name:** an array behind a reference whose elements would need a copy, such as an enum, a `String` or a struct that isn't `Copy`, a reference to a `NonZero`, a `Range`, a tuple or a `char`, and a `Range` of anything but numbers.
-- **A `NonZero` has the layout of its integer**, so a slice, a `Vec` or a plain struct of them needs no conversion. A `Range` has two numbers that move.
+- **A `NonZero` has the layout of its integer**, so a slice, a `Vec` or a plain struct of them needs no conversion. One of 128 bits is the exception, as Rust may align it less: a slice or an array reference of them is refused, and a `Vec` of them has each converted. A `Range` has two numbers that move.
 - **Only Rust gets these.** A caller in C, Python or JavaScript could pass zero, or too few numbers, so `snek ffi` and the web packages refuse each by its name.
 
 ### Plain structs

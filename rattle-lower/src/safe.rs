@@ -294,7 +294,7 @@ impl<'p> Builder<'_, 'p> {
             let mut all = it.arguments.iter().chain([&it.ty]);
             if all.any(|it| it.any(&|ty| ty.path() == Some(&path)))
                 && self.converted.insert(index)
-                && let Some(own) = self.conversion(id, it)?
+                && let Some(own) = self.conversion(id, it, exports)?
             {
                 self.include(&own.from, at)?;
                 self.include(&own.to, at)?;
@@ -547,7 +547,12 @@ impl<'p> Builder<'_, 'p> {
     }
 
     /// `TryFrom` or `From`. An interface has no other, as they aren't safe Rust's to call.
-    fn conversion(&mut self, owner: Id, it: &'p Impl) -> Result<Option<Conversion<'p>>> {
+    fn conversion(
+        &mut self,
+        owner: Id,
+        it: &'p Impl,
+        exports: &mut ExportSchema<'p>,
+    ) -> Result<Option<Conversion<'p>>> {
         let method = match it.trait_name.as_str() {
             "TryFrom" => "try_from",
             "From" => "from",
@@ -566,9 +571,14 @@ impl<'p> Builder<'_, 'p> {
         }
         let from = Surface::read_for_rust(argument, None).map_err(refused)?;
         let to = Surface::read_for_rust(&it.ty, None).map_err(refused)?;
-        self.find_conversion(owner, it, method, &from, &to)
-            .map(Some)
-            .map_err(refused)
+        let (own, ids) = self
+            .find_conversion(owner, it, method, &from, &to)
+            .map_err(refused)?;
+        // MIR doesn't say what a reference leads to, and only the schema can once the program is frozen.
+        for (surface, id) in [&own.from, &own.to].into_iter().chain(&own.error).zip(ids) {
+            exports.describe(self.types, surface, id).map_err(refused)?;
+        }
+        Ok(Some(own))
     }
 
     /// Whether it is another crate's type that nothing which is exported has. Rust has no such type to convert.
@@ -596,7 +606,7 @@ impl<'p> Builder<'_, 'p> {
         method: &str,
         from: &Surface,
         to: &Surface,
-    ) -> Result<Conversion<'p>> {
+    ) -> Result<(Conversion<'p>, Vec<Id>)> {
         let trait_name = it.trait_name.as_str();
         let start = format!("{}::impl-{trait_name}-", it.module);
         let end = format!("::{method}");
@@ -622,24 +632,26 @@ impl<'p> Builder<'_, 'p> {
                 _ => continue,
             };
             if self.check(from, parameter).is_ok() && self.check(to, own).is_ok() {
-                found.push((path, parameter, result, error));
+                found.push((path, parameter, own, error));
             }
         }
-        let [(path, _, _, error)] = found[..] else {
+        let [(path, parameter, own, error)] = found[..] else {
             return Err(format!("its MIR has {} functions for it", found.len()));
         };
+        let ids = [parameter, own].into_iter().chain(error).collect();
         let error = error
             .map(|id| self.surface_of(id))
             .transpose()
             .map_err(|it| format!("its error: {it}"))?;
-        Ok(Conversion {
+        let own = Conversion {
             owner,
             source: it,
             path,
             from: from.clone(),
             to: to.clone(),
             error,
-        })
+        };
+        Ok((own, ids))
     }
 
     pub fn path_of(&self, id: Id) -> Result<String> {
@@ -1022,6 +1034,8 @@ pub trait Inspect {
                     Box::new(self.surface_of(ok)?),
                     Box::new(self.surface_of(err)?),
                 ),
+                (NON_ZERO, &[number, _]) => Surface::NonZero(self.name(number)),
+                (RANGE, &[number]) => Surface::Range(Box::new(self.surface_of(number)?)),
                 (_, []) if let Some(shape) = self.public(&path) => {
                     if let Some(it) = shape.lifetimes.first() {
                         return Err(format!("no name here for the lifetime `{it}` of {path}"));

@@ -157,8 +157,8 @@ calls = "boundary::recorded"
 clock = "stand_ins::clock"
 codec = "stand_ins::codec"
 
-# What `snek ffi` leaves out, as no language gets it. A test in `snek-ffi` says why it refuses each. The last only counts what a `Loan`
-# dropped, of which nobody has one then.
+# What `snek ffi` leaves out, as no language gets it. A test in `snek-ffi` says why it refuses each. `returned` only counts what a
+# `Loan` dropped, of which nobody has one then.
 [ffi]
 # Some of its exports panic, so the proof of its glue doesn't say that no function does.
 may-panic = true

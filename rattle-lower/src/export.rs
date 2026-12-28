@@ -428,7 +428,12 @@ impl<'p> ExportSchema<'p> {
     }
 
     /// The number of a type, which it describes if nothing did.
-    fn describe(&mut self, types: &mut Types, surface: &Surface, id: Id) -> Result<ExportedTypeId> {
+    pub(crate) fn describe(
+        &mut self,
+        types: &mut Types,
+        surface: &Surface,
+        id: Id,
+    ) -> Result<ExportedTypeId> {
         let key = (format!("{surface:?}"), id);
         if let Some(&it) = self.known.get(&key) {
             return match &self.types[it.0].structure {
