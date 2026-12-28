@@ -22,8 +22,9 @@
 the committed C, Python, Kotlin and Node Rattle crates for every target that `snek c` supports,
 then writes the C and C++ archives, Go module, Python `abi3` and `abi3t` wheels plus sdist, Swift
 XCFramework and SwiftPM manifest, Kotlin JAR and Android AAR, and Node and React Native npm
-tarballs. Use `--lang` with a comma-separated subset while developing. `--out` selects the
-artifact directory.
+tarballs. Node and React Native omit Windows targets because the existing LLVM N-API path needs
+a Windows-specific export declaration. Use `--lang` with a comma-separated subset while
+developing. `--out` selects the artifact directory.
 
 Each artifact contains `snek-ffi.json`. It names the package version, source commit, every MIR
 digest, and the pinned Rattle commit. Archives use a fixed timestamp and sorted entries, so two
