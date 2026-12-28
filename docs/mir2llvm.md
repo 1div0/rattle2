@@ -408,7 +408,7 @@ By the name of the construct, and of the function that has it:
 - **A program may ask for more than there is:** 4 GiB at most, and 2 GiB for a block. The allocator then fails as Rattle lets it, and `web.mjs` throws a `RangeError` before it takes any handle.
 - **A block never goes back to the engine.** Freed ones are used again for the same size, so memory stays at its peak.
 
-### Beside the former WebAssembly GC backend and `mir2rs`
+### Beside `mir2rs`
 
 `just gc-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
 
