@@ -12,8 +12,8 @@ from Rattle.core.specs.Numbers.Bits use of_big_endian
 from RattleDenotation.Sha256 use word
 from Rattle.sha256.types use K
 from Rattle.sha256.specs use add, blocks, bytes, compress, loaded, mix, next_word, pad, rounds, schedule, sha256, state_values
-from native.List use drop-drop, drop-set-add, drop-take, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-drop, length-set, take-add, take-set, take-take, drop, replicate, set, take, take_of_length-le
-from std.List use ◌∷◌, append-nil, append_assoc, ◌++◌, zip_with
+from native.List use drop-drop, drop-set-add, drop-take, drop-append, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-drop, length-set, length-take, length-take_of_le, set-eq-take-append-cons-drop, take-add, take-append, take-set, take-take, drop, replicate, set, take, take_of_length-le
+from std.List use List, ◌∷◌, append-nil, append_assoc, ◌++◌, zip_with
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -262,14 +262,14 @@ schedule-extend-preserved known =
       ∙ length-set words0 (known.extend.i + 1) known.element-value-2.value
       ∙ length-set known.extend.words known.extend.i known.element-value.value
       ∙ known.extend.invariant.4 in
-    let new : [ known.element-value-21.value, known.element-value-22.value, known.element-value-23.value, known.element-value-24.value,
-        known.element-value-25.value, known.element-value-26.value, known.element-value-27.value, known.element-value-28.value,
-        known.element-value-29.value, known.element-value-30.value, known.element-value-31.value, known.element-value-32.value,
-        known.element-value-33.value, known.element-value-34.value, known.element-value-35.value, known.element-value-36.value ] ≡ known.from_array-window-2.result =
-      grind only (known.element-value-21.is, known.element-value-22.is, known.element-value-23.is, known.element-value-24.is,
-        known.element-value-25.is, known.element-value-26.is, known.element-value-27.is, known.element-value-28.is,
-        known.element-value-29.is, known.element-value-30.is, known.element-value-31.is, known.element-value-32.is,
-        known.element-value-33.is, known.element-value-34.is, known.element-value-35.is, known.element-value-36.is,
+    let new : [ known.element-value-9.value, known.element-value-10.value, known.element-value-11.value, known.element-value-12.value,
+        known.element-value-13.value, known.element-value-14.value, known.element-value-15.value, known.element-value-16.value,
+        known.element-value-17.value, known.element-value-18.value, known.element-value-19.value, known.element-value-20.value,
+        known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value ] ≡ known.from_array-window-2.result =
+      grind only (known.element-value.is, known.element-value-2.is, known.element-value-3.is, known.element-value-4.is,
+        known.element-value-9.is, known.element-value-10.is, known.element-value-11.is, known.element-value-12.is,
+        known.element-value-13.is, known.element-value-14.is, known.element-value-15.is, known.element-value-16.is,
+        known.element-value-17.is, known.element-value-18.is, known.element-value-19.is, known.element-value-20.is,
         known.from_array-window-2.range-length, known.from_array-window-2.ensures.value,
         known.to_array-_next_w0.ensures.value, known.to_array-_next_w0.range-length,
         get_elem?-eq-get_or known.to_array-_next_w0.result 0 {n = 0} (omega),
@@ -326,6 +326,24 @@ schedule-extend-preserved known =
           known.element-value-17.value, known.element-value-18.value, known.element-value-19.value, known.element-value-20.value ]
           ++ take 4 (drop 12 (drop (n + 4) known.extend.words)) =
       split ∙ ap (λ it. it ++ take 4 (drop 12 (drop (n + 4) known.extend.words))) base in
+    let set_four : (tail : List ℕ) → length tail ≡ 4 →
+        set (set (set (set ([ known.element-value-9.value, known.element-value-10.value, known.element-value-11.value, known.element-value-12.value,
+          known.element-value-13.value, known.element-value-14.value, known.element-value-15.value, known.element-value-16.value,
+          known.element-value-17.value, known.element-value-18.value, known.element-value-19.value, known.element-value-20.value ] ++ tail)
+          12 known.element-value.value) 13 known.element-value-2.value)
+          14 known.element-value-3.value) 15 known.element-value-4.value ≡
+        [ known.element-value-9.value, known.element-value-10.value, known.element-value-11.value, known.element-value-12.value,
+          known.element-value-13.value, known.element-value-14.value, known.element-value-15.value, known.element-value-16.value,
+          known.element-value-17.value, known.element-value-18.value, known.element-value-19.value, known.element-value-20.value,
+          known.element-value.value, known.element-value-2.value, known.element-value-3.value, known.element-value-4.value ] =
+      λ tail tail_length.
+        grind only (set-eq-take-append-cons-drop, length-append, length-drop, length-take, take-append, drop-append,
+          take_of_length-le, append_assoc, append-nil, tail_length) in
+    let available : 4 ≤ length (drop 12 (drop (n + 4) known.extend.words)) =
+      omega (length-drop (n + 4) known.extend.words, length-drop 12 (drop (n + 4) known.extend.words),
+        known.extend.invariant.2, known.extend.invariant.3, known.extend.invariant.4) in
+    let tail_length : length (take 4 (drop 12 (drop (n + 4) known.extend.words))) ≡ 4 =
+      length-take_of_le 4 (drop 12 (drop (n + 4) known.extend.words)) (omega available) in
     let shifted : take 16 (drop (n + 4) words3) ≡
         [ known.element-value-9.value, known.element-value-10.value, known.element-value-11.value, known.element-value-12.value,
           known.element-value-13.value, known.element-value-14.value, known.element-value-15.value, known.element-value-16.value,
@@ -343,9 +361,9 @@ schedule-extend-preserved known =
       ∙ ap (λ it. set (set (set it 13 known.element-value-2.value) 14 known.element-value-3.value) 15 known.element-value-4.value)
         (take-set 16 (drop (n + 4) known.extend.words) 12 known.element-value.value)
       ∙ ap (λ it. set (set (set (set it 12 known.element-value.value) 13 known.element-value-2.value) 14 known.element-value-3.value) 15 known.element-value-4.value) prefix
-      ∙ refl in
+      ∙ set_four _ tail_length in
     let new_window : known.from_array-window-2.result ≡ take 16 (drop (known.i.result - 16) words3) =
-      new ∙ ap (λ it. take 16 (drop it words3)) (omega known.i.is) ∙ shifted in
+      sym new ∙ sym shifted ∙ sym (ap (λ it. take 16 (drop it words3)) (omega known.i.is)) in
     (final, new_window, omega, omega, length3,
       grind only (known.extend.invariant.5, known.i.is))
 pub schedule-returns {𝓁} : needs.schedule-returns-goal {𝓁}
