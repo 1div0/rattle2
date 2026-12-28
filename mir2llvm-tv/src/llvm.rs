@@ -632,9 +632,15 @@ impl Reader<'_> {
                     let bits = u64::from_str_radix(digits, 16).map_err(|it| it.to_string())?;
                     Operand::Number(match ty {
                         Ty::Float => match bits {
-                            // The only one there is, whose sign and first bit stay.
+                            // The only NaN there is, whose sign and first bit stay.
                             0x7FF8_0000_0000_0000 => 0x7FC0_0000,
-                            _ => return Err(format!("no rule for the constant `{word}`")),
+                            _ => {
+                                let number = f64::from_bits(bits) as f32;
+                                if f64::from(number).to_bits() != bits {
+                                    return Err(format!("no rule for the constant `{word}`"));
+                                }
+                                number.to_bits().into()
+                            }
                         },
                         _ => bits.into(),
                     })

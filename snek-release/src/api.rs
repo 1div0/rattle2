@@ -37,6 +37,8 @@ pub enum Source {
     Library,
     /// The public API surface diff over each side's rustdoc JSON.
     Rustdoc,
+    /// The public interface recorded in a Rattle MIR package.
+    RattleInterface,
 }
 
 /// One crate's verdict.

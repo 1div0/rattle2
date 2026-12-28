@@ -90,6 +90,7 @@ pub struct History {
 }
 
 /// What changed since one baseline commit.
+#[derive(Default)]
 struct Since {
     /// Files the working tree changed since it, under the pathspecs of every crate on it.
     touched: Vec<String>,
@@ -421,9 +422,15 @@ impl Repo<'_> {
         nested: &[&Path],
         version: &Version,
         baseline: &Baseline,
+        allow_missing_tag: bool,
     ) -> Result<Changes> {
-        let base = history.base(&krate.name, version)?;
-        let since = &history.since[base];
+        let base = match history.base(&krate.name, version) {
+            Ok(base) => base,
+            Err(_error) if allow_missing_tag => "HEAD",
+            Err(error) => return Err(error),
+        };
+        let empty = Since::default();
+        let since = history.since.get(base).unwrap_or(&empty);
         let dir = relative(self.root, &krate.dir)?;
         // Where the crate lived when it shipped, as Cargo recorded it, so commits from before a
         // move still count.
@@ -441,9 +448,11 @@ impl Repo<'_> {
         // Markdown that code compiles in as data ships like code; documentation does not.
         let compiled = compiled_inputs(&[&baseline.dir, &krate.dir], &baseline.files)?;
         let mut files = BTreeSet::new();
+        let rattle_generated = has_rattle_source(&krate.dir);
         // A copied file the crate itself holds and compiles in as data still ships as code.
         let shipped_code = |f: &str| {
-            !generated(f)
+            (!rattle_generated || !generated_rust(f))
+                && !generated(f)
                 && (code(f) || compiled.contains(f))
                 && (!copied.contains(f) || (compiled.contains(f) && krate.dir.join(f).is_file()))
         };
@@ -686,6 +695,39 @@ impl Repo<'_> {
             .filter(|f| after.get(*f) != before.get(*f))
             .any(|f| differ.contains(f) && (then.covers(f) || current.covers(f))))
     }
+}
+
+fn generated_rust(path: &str) -> bool {
+    path == "src/generated"
+        || path.starts_with("src/generated/")
+        || path.split('/').any(|part| part == "src") && path.contains("/src/generated/")
+}
+
+fn has_rattle_source(package: &Path) -> bool {
+    if package.join("snek.toml").is_file() && package.join("mir/rpkg.sha256").is_file() {
+        return true;
+    }
+    let mut pending = vec![package.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+                if !matches!(entry.file_name().to_str(), Some(".git" | "target" | ".tmp")) {
+                    pending.push(path);
+                }
+            } else if entry.file_name() == "snek.toml"
+                && path
+                    .parent()
+                    .is_some_and(|parent| parent.join("mir/rpkg.sha256").is_file())
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// One commit of `git log -z --name-only --format=%x00%H%x00%s%x00%b`.

@@ -1,10 +1,12 @@
-//! Checks what `mir2llvm` writes for the crates of `coverage.toml`, which has to list each function that isn't validated:
+//! Checks what `mir2llvm` writes for the crates of `coverage.toml`, for x86-64 Linux and for wasm32. The file has to list each function that
+//! isn't validated:
 //! `nix develop .#tv --command cargo run -p mir2llvm-tv -- [--report FILE] [--dump-smt FOLDER] [CRATE]...`
 //!
 //! `--report` writes a line for each function that is fine, and one for each thing that is wrong with another: what it is, the crate,
-//! LLVM's name, MIR's path, why, where, and its file in the folder of `--dump-smt`, with tabs between them. `--dump-smt` writes each
+//! the target, LLVM's name, MIR's path, why, where, and its file in the folder of `--dump-smt`, with tabs between them. `--dump-smt` writes each
 //! goal that isn't proved to a file of its own for `z3` or `bitwuzla`.
 
+use mir2llvm::Target;
 use mir2llvm_tv::subject::Subject;
 use mir2llvm_tv::verdict::{self, Kind, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,9 +20,10 @@ const COVERAGE: &str = "mir2llvm-tv/coverage.toml";
 /// How long each solver has for a goal. All that it has to settle take milliseconds.
 const SECONDS: u64 = 20;
 
-/// What the list says of a crate, or of a file of MIR.
+/// What the list says of a crate, or of a file of MIR, for one target.
 struct Entry {
     path: String,
+    target: Target,
     /// Only for a file.
     exports: Vec<String>,
     /// Exports that `mir2llvm` refuses.
@@ -29,17 +32,15 @@ struct Entry {
     others: BTreeSet<(Kind, String)>,
 }
 
-fn entries(root: &Path) -> Result<Vec<Entry>> {
-    let path = root.join(COVERAGE);
-    let text = std::fs::read_to_string(&path).map_err(|it| format!("{path:?}: {it}"))?;
-    let all: toml::Table = text.parse().map_err(|it| format!("{path:?}: {it}"))?;
-    let mut entries = Vec::new();
-    for (path, own) in all {
-        let own = own
-            .as_table()
-            .ok_or_else(|| format!("{path} is no table"))?;
+impl Entry {
+    fn name(&self) -> String {
+        format!("{} for {}", self.path, self.target.name())
+    }
+
+    fn read(path: &str, target: Target, own: &toml::Table) -> Result<Entry> {
         let mut entry = Entry {
-            path,
+            path: path.into(),
+            target,
             exports: Vec::new(),
             untranslated: Vec::new(),
             others: BTreeSet::new(),
@@ -48,7 +49,7 @@ fn entries(root: &Path) -> Result<Vec<Entry>> {
             let names: Option<Vec<String>> = names
                 .as_array()
                 .and_then(|it| it.iter().map(|it| it.as_str().map(String::from)).collect());
-            let names = names.ok_or_else(|| format!("{key} isn't a list of paths"))?;
+            let names = names.ok_or_else(|| format!("{path}: {key} isn't a list of paths"))?;
             let kind = match key.as_str() {
                 "exports" => {
                     entry.exports = names;
@@ -60,11 +61,37 @@ fn entries(root: &Path) -> Result<Vec<Entry>> {
                 }
                 "unreached" => Kind::Unreached,
                 "refused" => Kind::Refused,
-                _ => return Err(format!("{}: there is no list {key}", entry.path)),
+                _ => return Err(format!("{path}: there is no list {key}")),
             };
             entry.others.extend(names.into_iter().map(|it| (kind, it)));
         }
-        entries.push(entry);
+        Ok(entry)
+    }
+}
+
+/// Each path is checked for both targets, so what the file says nothing of is still found.
+fn entries(root: &Path) -> Result<Vec<Entry>> {
+    let path = root.join(COVERAGE);
+    let text = std::fs::read_to_string(&path).map_err(|it| format!("{path:?}: {it}"))?;
+    let all: toml::Table = text.parse().map_err(|it| format!("{path:?}: {it}"))?;
+    let mut entries = Vec::new();
+    for (path, own) in all {
+        let toml::Value::Table(mut own) = own else {
+            return Err(format!("{path} is no table"));
+        };
+        let mut wasm = match own.remove("wasm32") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(it)) => it,
+            Some(_) => return Err(format!("{path}: wasm32 is no table")),
+        };
+        // A file has the same for each.
+        if let Some(it) = own.get("exports")
+            && wasm.insert("exports".into(), it.clone()).is_some()
+        {
+            return Err(format!("{path}: wasm32 has the same exports"));
+        }
+        entries.push(Entry::read(&path, Target::LinuxX64, &own)?);
+        entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
     }
     Ok(entries)
 }
@@ -103,7 +130,7 @@ fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool) -> bool {
         .iter()
         .map(|(kind, count)| format!("{count} {kind:?}"))
         .collect();
-    println!("{}: {}", entry.path, counts.join(", ").to_lowercase());
+    println!("{}: {}", entry.name(), counts.join(", ").to_lowercase());
     is_fine
 }
 
@@ -115,8 +142,9 @@ fn rows(entry: &Entry, verdict: &Verdict, has_files: bool) -> String {
         let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
         let (name, path) = (&verdict.name, &verdict.path);
         format!(
-            "{kind}\t{}\t{name}\t{path}\t{why}\t{place}\t{file}\n",
-            entry.path
+            "{kind}\t{}\t{}\t{name}\t{path}\t{why}\t{place}\t{file}\n",
+            entry.path,
+            entry.target.name()
         )
     };
     if verdict.findings.is_empty() {
@@ -177,8 +205,8 @@ fn run() -> Result<bool> {
     let walk = |entry: &Entry| {
         let path = root.join(&entry.path);
         let subject = match path.is_dir() {
-            true => Subject::of_crate(&path, &entry.untranslated)?,
-            false => Subject::of_file(&path, entry.exports.clone())?,
+            true => Subject::of_crate(&path, entry.target, &entry.untranslated)?,
+            false => Subject::of_file(&path, entry.target, entry.exports.clone())?,
         };
         subject.walk()
     };
@@ -190,7 +218,7 @@ fn run() -> Result<bool> {
     });
     let mut reports = Vec::new();
     for (entry, it) in entries.iter().zip(walked) {
-        reports.push(it.map_err(|why| format!("{}: {why}", entry.path))?);
+        reports.push(it.map_err(|why| format!("{}: {why}", entry.name()))?);
     }
     let walked = start.elapsed();
     let (verdicts, work) = verdict::settle(&reports, SECONDS)?;

@@ -303,6 +303,8 @@ pub struct Walk<'m, 'p> {
     pub poison: HashMap<T, T>,
     /// The only object that may be written while a loop that fills one is read.
     pub filling: Option<usize>,
+    /// While an operator goes through the lanes of a vector at 32 bits, what each lane needs to have a result.
+    pub lanes: Option<Vec<crate::source::Strict>>,
 }
 
 impl<'p> Walk<'_, 'p> {

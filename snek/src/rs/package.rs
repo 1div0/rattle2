@@ -1,8 +1,8 @@
 //! What crates.io gets: `snek rs materialize` writes a crate's Rust into its package, and `snek rs verify-package` builds the
 //! package as someone does who has no `snek`.
 //!
-//! The package is the folder of the crate itself, with a `Cargo.toml` beside the `snek.toml`. snek/tests/consumer has the rest
-//! that it needs.
+//! The package is either the folder of the crate itself, with a `Cargo.toml` beside the
+//! `snek.toml`, or a Rattle source folder nested below an enclosing Cargo package.
 
 use super::Made;
 use super::cache::Files;
@@ -41,19 +41,23 @@ pub fn packaged(made: Made, translator: &str) -> Files {
     rust.chain([("snek.toml".to_owned(), manifest)]).collect()
 }
 
-fn check(folder: &Path) -> Result<()> {
-    ensure!(
-        folder.join("Cargo.toml").exists(),
-        "{} has no Cargo.toml: the package of a crate is its own folder, as in snek/tests/consumer",
+/// Return the Cargo package that ships this Rattle source folder.
+fn layout(folder: &Path) -> Result<(PathBuf, PathBuf)> {
+    for package in folder.ancestors() {
+        if package.join("Cargo.toml").is_file() {
+            return Ok((package.to_path_buf(), folder.to_path_buf()));
+        }
+    }
+    bail!(
+        "{} has no Cargo.toml in it or an enclosing folder: the package of a crate needs a Cargo manifest",
         folder.display()
-    );
-    Ok(())
+    )
 }
 
 /// Writes these files into the package in this folder, and returns where.
 pub fn materialize(folder: &Path, files: &Files) -> Result<PathBuf> {
-    check(folder)?;
-    let out = folder.join(GENERATED);
+    let (_, source) = layout(folder)?;
+    let out = source.join(GENERATED);
     fs::create_dir_all(&out).with_context(|| format!("can't create {}", out.display()))?;
     for entry in fs::read_dir(&out)? {
         let name = entry?.file_name();
@@ -77,9 +81,9 @@ pub fn materialize(folder: &Path, files: &Files) -> Result<PathBuf> {
 
 /// Packs the package in this folder, which has to have these files, and builds and tests what is in it. Returns its size.
 pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
-    check(folder)?;
+    let (package, source) = layout(folder)?;
     for (name, text) in files {
-        let path = folder.join(GENERATED).join(name);
+        let path = source.join(GENERATED).join(name);
         ensure!(
             fs::read_to_string(&path).is_ok_and(|it| it == *text),
             "{} isn't the Rust of the crate's MIR: run `snek rs materialize` first",
@@ -94,7 +98,7 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
         // `verify` does more than Cargo's own check, which has a `snek`.
         .args(["package", "--allow-dirty", "--no-verify", "--target-dir"])
         .arg(&target)
-        .current_dir(folder))?;
+        .current_dir(&package))?;
     let packed = only(&target.join("package"), |it| {
         it.extension().is_some_and(|it| it == "crate")
     })?;
@@ -110,7 +114,7 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
         .arg(&packed)
         .current_dir(&unpacked))?;
     let unpacked = only(&unpacked, |_| true)?;
-    check_contents(folder, &unpacked)?;
+    check_contents(&package, &source, &unpacked)?;
 
     let (path, cache) = (without_snek(&place.join("path"))?, place.join("cache"));
     fs::create_dir(&cache)?;
@@ -133,11 +137,16 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
 }
 
 /// That the package has its Rust and what was proven, and nothing that only our tests read.
-fn check_contents(folder: &Path, unpacked: &Path) -> Result<()> {
-    let mut wanted = BTreeSet::from(["snek.toml".into(), "mir/rpkg.sha256".into()]);
+fn check_contents(package: &Path, source: &Path, unpacked: &Path) -> Result<()> {
+    let prefix = source
+        .strip_prefix(package)
+        .context("the Rattle folder is outside its Cargo package")?;
+    let mut wanted = BTreeSet::from([prefix.join("snek.toml"), prefix.join("mir/rpkg.sha256")]);
     for part in ["src", "specs", "lemmas", "proofs"] {
-        if folder.join(part).exists() {
-            list(folder, Path::new(part), &mut wanted)?;
+        if source.join(part).exists() {
+            let mut files = BTreeSet::new();
+            list(source, Path::new(part), &mut files)?;
+            wanted.extend(files.into_iter().map(|path| prefix.join(path)));
         }
     }
     let lacks: Vec<_> = wanted
@@ -151,8 +160,8 @@ fn check_contents(folder: &Path, unpacked: &Path) -> Result<()> {
         lacks.join(", ")
     );
     let mut mir = BTreeSet::new();
-    list(unpacked, Path::new("mir"), &mut mir)?;
-    mir.remove(Path::new("mir/rpkg.sha256"));
+    list(unpacked, &prefix.join("mir"), &mut mir)?;
+    mir.remove(&prefix.join("mir/rpkg.sha256"));
     if let Some(it) = mir.first() {
         bail!(
             "the package has {}, which only tests read: its `include` should name just mir/rpkg.sha256",
@@ -224,4 +233,30 @@ fn run(command: &mut Command) -> Result<()> {
         .with_context(|| format!("can't start {command:?}"))?;
     ensure!(status.success(), "{command:?} failed: {status}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_rattle_package_gets_its_own_generated_directory() {
+        let root = tempfile::tempdir().expect("workspace");
+        let nested = root.path().join("codec");
+        fs::create_dir_all(&nested).expect("nested package");
+        fs::write(
+            root.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"codec\"]\n",
+        )
+        .expect("workspace manifest");
+        fs::write(
+            nested.join("Cargo.toml"),
+            "[package]\nname = \"codec\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("package manifest");
+        fs::write(nested.join("snek.toml"), "[rs]\n").expect("snek manifest");
+        let files = vec![(ROOT.to_owned(), "pub fn f() {}\n".to_owned())];
+        let out = materialize(&nested, &files).expect("materialized");
+        assert_eq!(out, nested.join(GENERATED));
+    }
 }
