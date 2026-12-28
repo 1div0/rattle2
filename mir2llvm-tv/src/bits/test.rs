@@ -20,7 +20,7 @@ fn prove(terms: &Terms, goals: &[(&str, Vec<T>, T)]) {
 /// All of it, for as many bits as a solver can take at once.
 #[test]
 fn two_halves_move_as_the_whole() {
-    let mut terms = Terms::default();
+    let mut terms = Terms::new(64);
     let mut goals = Vec::new();
     for width in [8, 16] {
         for (what, deposit) in [("a deposit", true), ("an extract", false)] {
@@ -38,7 +38,7 @@ fn two_halves_move_as_the_whole() {
 /// shift of all that is moved is a shift of each bit. With a `count` of 0 they say the same of the lower half.
 #[test]
 fn each_step_of_128_bits_is_one_of_64() {
-    let mut terms = Terms::default();
+    let mut terms = Terms::new(64);
     let t = &mut terms;
     let (source, count, other) = (t.variable(128), t.variable(128), t.variable(128));
     let (rank, bit) = (t.variable(64), t.variable(1));
@@ -92,7 +92,7 @@ fn numbers_of_128_bits_move_alike() {
     masks.extend((0..100).map(|_| next() & next() & next()));
     for mask in masks {
         let source = next();
-        let mut terms = Terms::default();
+        let mut terms = Terms::new(64);
         let [a, b] = [source, mask].map(|it| terms.constant(it, 128));
         for deposit in [false, true] {
             let whole = terms.move_bits(a, b, deposit);

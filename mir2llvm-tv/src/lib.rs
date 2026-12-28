@@ -20,6 +20,8 @@
 //! - That an operator on floats gives the same bits in both, also which NaN: in [`smt`] they are functions that nothing is known of. So
 //!   integers, memory and control flow are exact, and of floats it shows only that both sides do the same operators on the same operands,
 //!   and nothing of what IEEE 754 says they give.
+//! - For wasm32, whose addresses and `usize` have 32 bits, that an index is in its array and that memory is where MIR reads or writes
+//!   it. Rattle proves both for 64 bits alone. A strict operator that may have no result there is refused, and so is LLVM's trap for it.
 //! - That the runtime allocates, waits and writes as `mir2llvm` declares it.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

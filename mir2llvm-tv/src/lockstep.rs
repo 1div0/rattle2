@@ -5,11 +5,13 @@
 //! is a new unknown then, and so are the bytes of LLVM's `alloca` for it, after a check that both had one value on each way. That is the
 //! whole of the loop's invariant, and an induction over the times that a program gets there.
 
-use crate::llvm::{Instruction, Line, Operand as Llvm, Order as Ordering, Ty as Type_, Update};
+use crate::llvm::{
+    Instruction, Line, Operand as Llvm, Order as Ordering, Target, Ty as Type_, Update,
+};
 use crate::module::{Module, Purpose, Symbol, Table, Way};
 use crate::rope::{Piece, Rope};
 use crate::source::{Address, Witness};
-use crate::term::T;
+use crate::term::{T, signed};
 use crate::walk::{
     Here, Key, Live, Mark, Notes, Object, Owner, Part, Private, Reg, State, Step, Stop, Value,
     Walk, failed,
@@ -629,7 +631,7 @@ impl<'m, 'p> Walk<'m, 'p> {
         }
         for index in left {
             let space = self.m.terms.space();
-            let start = self.m.terms.number(0);
+            let start = self.m.terms.zero();
             let own = &mut state.objects[index];
             own.bytes = match own.narrow {
                 None => Rope::slice(space, start, 0, own.size),
@@ -894,7 +896,7 @@ impl<'m, 'p> Walk<'m, 'p> {
         otherwise: &'p [Statement],
     ) -> Step<Option<State>> {
         let mut state = state;
-        let (value, _) = self.one(&state, operand, None)?;
+        let (value, own_ty) = self.one(&state, operand, None)?;
         // LLVM has a `bool` as a byte here.
         let value = match self.m.terms.width(value) {
             1 => self.m.terms.zero_extend(value, 8),
@@ -920,11 +922,18 @@ impl<'m, 'p> Walk<'m, 'p> {
         let (mut ways, mut label) = (Vec::new(), None);
         let mut rest = Vec::new();
         for (keys, body) in arms {
-            // One that the type can't have is never there.
-            let keys: Vec<u128> = keys.iter().copied().filter(|it| *it <= limit).collect();
+            // One that the type can't have is never there, but what only 64 bits of a word hold is refused.
+            let mut own = Vec::new();
+            for &key in keys {
+                match self.m.types.get(own_ty) {
+                    Type::Usize | Type::Isize => own.push(self.m.narrow(key, own_ty)?),
+                    _ if key <= limit => own.push(key),
+                    _ => {}
+                }
+            }
             let mut target: Option<&String> = None;
             let mut any = self.m.terms.bit(false);
-            for key in keys {
+            for key in own {
                 let to = left.remove(&key);
                 let to =
                     to.ok_or_else(|| Stop::Failed(format!("LLVM's switch has no case for {key}")))?;
@@ -1069,7 +1078,7 @@ impl<'m, 'p> Walk<'m, 'p> {
         {
             return failed("an `alloca` is smaller than its value, or less aligned");
         }
-        let address = self.m.terms.variable(64);
+        let address = self.m.terms.any_word();
         state.objects[index].bound = Some(address);
         state.live.push(Live {
             object: index,
@@ -1163,7 +1172,7 @@ impl<'m, 'p> Walk<'m, 'p> {
             let Some(end) = end else {
                 return failed(format!(
                     "LLVM writes {len} bytes at {} of a value of {size}",
-                    offset as i64
+                    signed(offset.into(), self.m.terms.word())
                 ));
             };
             let own = bytes.part(&mut self.m.terms, offset, len)?;
@@ -1214,7 +1223,7 @@ impl<'m, 'p> Walk<'m, 'p> {
         let expected = match bulk {
             Bulk::Compare => {
                 // It loads both runs, and no block of Rattle's is at null.
-                let zero = self.m.terms.number(0);
+                let zero = self.m.terms.zero();
                 let is_empty = self.m.terms.equal(size, zero);
                 for address in [first, second] {
                     let is_null = self.m.terms.equal(address, zero);
@@ -1231,10 +1240,10 @@ impl<'m, 'p> Walk<'m, 'p> {
                 let zero = self.m.terms.constant(0, 32);
                 return Ok(Value::Scalar(self.m.terms.three_way(true, it, zero)));
             }
-            Bulk::Copy => ["llvm.memmove.p0.p0.i64", "llvm.memmove.p0.p0.i64"],
+            Bulk::Copy => ["llvm.memmove.p0.p0", "llvm.memmove.p0.p0"],
             // Its two runs are apart, so either will do.
-            Bulk::CopyNonoverlapping => ["llvm.memcpy.p0.p0.i64", "llvm.memmove.p0.p0.i64"],
-            Bulk::Fill => ["llvm.memset.p0.i64", "llvm.memset.p0.i64"],
+            Bulk::CopyNonoverlapping => ["llvm.memcpy.p0.p0", "llvm.memmove.p0.p0"],
+            Bulk::Fill => ["llvm.memset.p0", "llvm.memset.p0"],
         };
         let line = self.next(state)?;
         let Instruction::Call {
@@ -1245,7 +1254,9 @@ impl<'m, 'p> Walk<'m, 'p> {
         else {
             return self.differs(line, "a bulk operation");
         };
-        if !expected.contains(&name.as_str()) || arguments.iter().any(|it| it.align != 1) {
+        if !expected.iter().any(|it| self.writer(it) == *name)
+            || arguments.iter().any(|it| it.align != 1)
+        {
             return self.differs(line, "a bulk operation");
         }
         for (own, it) in [first, second, size].into_iter().zip(arguments) {
@@ -1525,7 +1536,7 @@ impl<'m, 'p> Walk<'m, 'p> {
                     })?;
                 }
                 if let Intrinsic::SystemCall(_) = intrinsic {
-                    let it = self.m.terms.variable(64);
+                    let it = self.m.terms.any_word();
                     self.registers[line.result.ok_or("a call without a result")?] =
                         Some(Reg::Term(it));
                     result = Some(Value::Scalar(it));
@@ -1552,7 +1563,7 @@ impl<'m, 'p> Walk<'m, 'p> {
                     own.push(self.m.terms.zero_extend(*it, 8 * scalar.bytes as u32));
                 }
                 self.given_aligned(state, at, scalar.bytes)?;
-                self.touches(state, None, at, scalar.bytes);
+                self.touches(state, None, at, scalar.bytes)?;
                 // Only the ones that MIR asks for, or stronger ones, would do. LLVM's are the same.
                 let (to, given, orders, align) = match (&line.does, intrinsic) {
                     (
@@ -1616,7 +1627,7 @@ impl<'m, 'p> Walk<'m, 'p> {
                 }
                 if let Some(index) = line.result {
                     let space = self.m.terms.space();
-                    let start = self.m.terms.number(0);
+                    let start = self.m.terms.zero();
                     let bytes = Rope::slice(space, start, 0, scalar.bytes);
                     let it = self.register_of(&register, &bytes)?;
                     self.registers[index] = Some(match &line.does {
@@ -1665,10 +1676,13 @@ impl<'m, 'p> Walk<'m, 'p> {
 
     /// The function of `runtime.c` for an intrinsic, and its arguments. Its header says what each does.
     fn system(&mut self, it: &Intrinsic, all: &[(T, Id)]) -> Step<(&'static str, Vec<T>)> {
+        if self.m.llvm.target == Target::Wasm32 {
+            return Err(format!("{it:?}, as wasm32 has no system and no other thread").into());
+        }
         let own: Vec<T> = all.iter().map(|it| it.0).collect();
         Ok(match (it, &own[..]) {
             (Intrinsic::Wait, &[word, expected]) => {
-                let (time, no) = (self.m.terms.number(0), self.m.terms.bit(false));
+                let (time, no) = (self.m.terms.zero(), self.m.terms.bit(false));
                 ("mir2llvm_wait", vec![word, expected, time, no])
             }
             (Intrinsic::Wait, &[word, expected, time]) => {
