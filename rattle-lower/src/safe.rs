@@ -1035,7 +1035,10 @@ pub trait Inspect {
                     Box::new(self.surface_of(err)?),
                 ),
                 (NON_ZERO, &[number, _]) => Surface::NonZero(self.name(number)),
-                (RANGE, &[number]) => Surface::Range(Box::new(self.surface_of(number)?)),
+                (RANGE, &[number]) => match self.surface_of(number)? {
+                    it if it.is_number() => Surface::Range(Box::new(it)),
+                    _ => return refused(self),
+                },
                 (_, []) if let Some(shape) = self.public(&path) => {
                     if let Some(it) = shape.lifetimes.first() {
                         return Err(format!("no name here for the lifetime `{it}` of {path}"));

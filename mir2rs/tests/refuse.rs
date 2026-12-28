@@ -1775,4 +1775,15 @@ fn conversions_from_what_only_they_take() {
     ] {
         assert!(api.contains(part), "{part}: {api}");
     }
+    // MIR alone says what the error is, and its two ends move only if they are numbers.
+    let pairs = mir.replace("Range<t1>", "Range<t4>");
+    let pairs = pairs.replace(
+        "term t1 = u32 term t2",
+        "term t1 = u32 term t4 = [t1; 2] term t2",
+    );
+    cannot_export(
+        &interface,
+        &pairs,
+        "its error: no safe Rust type for core::ops::range::Range<[u32; 2]>",
+    );
 }
