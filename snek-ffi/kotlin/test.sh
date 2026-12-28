@@ -14,13 +14,13 @@ elif [ "$(uname)" = Darwin ]; then
 	extension=dylib
 fi
 names=("$@")
-if [ "${#names[@]}" = 0 ]; then names=(slab moq_auth moq_wire moq_track gates rattle2_moq); fi
+if [ "${#names[@]}" = 0 ]; then names=(slab moq_auth moq_wire moq_track gates snek_moq); fi
 sources=()
 tests=()
 for name in "${names[@]}"; do
 	case $name in
 	gates) given=snek-ffi/kotlin/gates ;;
-	rattle2_moq) given=ffi ;;
+	snek_moq) given=ffi ;;
 	*) given=rattle/$name ;;
 	esac
 	made=$out/$name

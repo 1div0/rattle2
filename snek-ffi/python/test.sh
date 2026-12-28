@@ -22,7 +22,7 @@ elsewhere() {
 }
 # What Python calls a library.
 name() {
-	if [ "$1" = ffi ]; then echo rattle2_moq; else echo "$1"; fi
+	if [ "$1" = ffi ]; then echo snek_moq; else echo "$1"; fi
 }
 # The folder that has it, whose `mir` has the answers of a crate.
 folder() {

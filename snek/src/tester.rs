@@ -89,7 +89,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
     let checkout = Checkout::open(repo, &processes)?;
     let passes = Passes::new(
-        caches.join("rattle2-ci"),
+        caches.join("snek/tests"),
         words.no_cache,
         &checkout,
         &processes,

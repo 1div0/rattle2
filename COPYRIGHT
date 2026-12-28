@@ -1,4 +1,4 @@
-rattle2 is licensed under either of
+snek is licensed under either of
 
 - the Apache License, Version 2.0 (LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0), or
 - the MIT license (LICENSE-MIT or https://opensource.org/licenses/MIT),
@@ -14,5 +14,5 @@ These are under another license instead:
   Anthropic PBC);
 - generated/CRATE, which is translated from rattle/CRATE and has its license.
 
-Unless you state otherwise, any contribution you submit for inclusion in rattle2, as defined in the
+Unless you state otherwise, any contribution you submit for inclusion in snek, as defined in the
 Apache-2.0 license, is dual licensed as above, without any additional terms or conditions.

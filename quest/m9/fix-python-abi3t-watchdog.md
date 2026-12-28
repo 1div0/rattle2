@@ -14,7 +14,7 @@ The cause of the timeout in [#437](https://github.com/kixel-ai/rattle2/issues/43
 
 ## Waiting
 
-- kixel-ai/rattle2: a gate log in which `snek-ffi-python` prints `Timeout (0:00:40)!`, which reports go to [#437](https://github.com/kixel-ai/rattle2/issues/437) for
+- kixel-ai/snek: a gate log in which `snek-ffi-python` prints `Timeout (0:00:40)!`, which reports go to [#437](https://github.com/kixel-ai/rattle2/issues/437) for
 
 ## Closes
 

@@ -1,7 +1,7 @@
 // Same inputs and seven rounds of 50,000 operations as ffi/measure.py. Reuse direct
 // input buffers. Include explicit close of each owned result, including moved handles.
-import org.kixel.rattle.rattle2_moq.*
-import org.kixel.rattle.rattle2_moq.Bindings as B
+import org.kixel.rattle.snek_moq.*
+import org.kixel.rattle.snek_moq.Bindings as B
 import java.nio.ByteBuffer
 import kotlin.time.measureTime
 

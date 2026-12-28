@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-const CHILD: &str = "RATTLE2_PANICS";
+const CHILD: &str = "SNEK_PANICS";
 
 #[test]
 fn a_callback_panics() {
@@ -18,7 +18,7 @@ fn a_callback_panics() {
     }
     let test = std::env::current_exe().expect("this test");
     // The kernel can't start a program for another machine.
-    let mut command = match std::env::var_os("RATTLE2_EMULATOR") {
+    let mut command = match std::env::var_os("SNEK_EMULATOR") {
         Some(emulator) => {
             let mut command = Command::new(emulator);
             command.arg(test);

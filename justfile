@@ -9,7 +9,7 @@ default:
 [group('core')]
 [env("MBX_LEARNED_INCREMENTAL", "false")] # So that mbx caches a crate that changes often, for all checkouts.
 ci *args:
-    {{ if args =~ "--no-cache" { "RATTLE2_NO_CACHE=1" } else { "" } }} quest test --tier gate --all {{ args }}
+    {{ if args =~ "--no-cache" { "SNEK_NO_CACHE=1" } else { "" } }} quest test --tier gate --all {{ args }}
 
 # Format all that `just ci` wants formatted, as nix/fmt.nix lists it.
 [group('core')]
