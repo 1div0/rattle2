@@ -70,18 +70,18 @@ says 'none of these ports any file'
 js_other="$work/js-other"
 cp -a . "$js_other"
 (
-cd "$js_other"
-rev=$(git -C "$ours" rev-parse origin/main)
-rm -r rattle/slab_store
-cp rattle/slab/mir/sources.sha256 "$work/slab.sources.sha256"
-cat >>snek.toml <<TOML
+	cd "$js_other"
+	rev=$(git -C "$ours" rev-parse origin/main)
+	rm -r rattle/slab_store
+	cp rattle/slab/mir/sources.sha256 "$work/slab.sources.sha256"
+	cat >>snek.toml <<TOML
 
 [external.slab_store]
 git = "https://github.com/kixel-ai/rattle2.git"
 rev = "$rev"
 path = "rattle/slab_store"
 TOML
-python3 - "$rev" <<'PYTHON'
+	python3 - "$rev" <<'PYTHON'
 from pathlib import Path
 import sys
 
