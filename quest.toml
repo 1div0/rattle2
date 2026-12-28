@@ -1069,6 +1069,7 @@ paths = [
   "worker/**",
   # What is bundled in `snek`.
   "flake.lock",
+  "nix/shells/llvm.nix",
   "rattle/corpus/join/**",
   "rattle/ffi_free/**",
   "rattle/ffi_parked/**",
@@ -1096,7 +1097,15 @@ paths = [
   "nix/shells/default.nix",
 ]
 after = ["snek", "mir"]
-run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test'
+run = '''
+if [ "$(uname -s)" = Darwin ]; then
+  # Darwin 27's clang 21 AddressSanitizer can stall before main. Keep the default shell's clang for mbx sharing, and run the
+  # sanitizer target with the repository's LLVM 23 shell instead.
+  nix develop .#llvm --command env SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test
+else
+  SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test
+fi
+'''
 
 # What three proven crates export, called from three versions of CPython with AddressSanitizer.
 [tests.snek-ffi-python]
