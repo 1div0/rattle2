@@ -322,7 +322,7 @@ impl<'p> Module<'p> {
     }
 
     /// Rattle takes `usize` for `u64`, which they are only with 64 bits.
-    fn are_same(&mut self, a: Id, b: Id) -> bool {
+    pub(crate) fn are_same(&mut self, a: Id, b: Id) -> bool {
         a == b
             || self.are_same_in_rattle(a, b)
                 && (self.llvm.target.pointer_bits() == 64 || self.is_pointer(a))

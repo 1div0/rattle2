@@ -473,14 +473,15 @@ impl Body<'_, '_> {
         if !is_plain || scalar.lanes.is_some() || scalar.bits() > 64 {
             return Err(format!("no translation for an atomic {name}"));
         }
-        // A generic function's own MIR doesn't say so.
-        if self.code.options.target.is_wasm() && scalar.bits() > 32 {
+        // A generic function's own MIR doesn't give the size. A pointer has the target's width.
+        let stored = scalar.stored();
+        let bytes = stored.bytes(self.code.width());
+        if self.code.options.target.is_wasm() && bytes > 4 {
             return Err(format!(
                 "no translation on wasm32 for an atomic {name}, which has 64 bits"
             ));
         }
-        let stored = scalar.stored();
-        let (own, align) = (stored.text(), stored.bytes(self.code.width()));
+        let own = stored.text();
         let mut values = Vec::new();
         for value in given {
             values.push(value::to_stored(&mut self.code, scalar, value));
@@ -489,13 +490,13 @@ impl Body<'_, '_> {
             (Intrinsic::AtomicLoad(order), []) => {
                 let order = ordering(*order, "acquire");
                 self.code.value(format_args!(
-                    "load atomic {own}, ptr {at} {order}, align {align}"
+                    "load atomic {own}, ptr {at} {order}, align {bytes}"
                 ))
             }
             (Intrinsic::AtomicStore(order), [value]) => {
                 let order = ordering(*order, "release");
                 self.code.line(format_args!(
-                    "store atomic {own} {value}, ptr {at} {order}, align {align}"
+                    "store atomic {own} {value}, ptr {at} {order}, align {bytes}"
                 ));
                 return Ok(None);
             }
