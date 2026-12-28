@@ -1,4 +1,4 @@
-//! The text of MIR, for people, `rattle/mir2wasm` and Rattle's corpus. [`crate::parse`] reads it too.
+//! The text of MIR, for people and Rattle's corpus. [`crate::parse`] reads it too.
 
 use super::wire::*;
 use std::collections::{BTreeMap, BTreeSet};

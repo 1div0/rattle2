@@ -1,7 +1,7 @@
 //! Compares the translation with the answers of Rattle's interpreter, which `just mir` wrote. Both run the same
 //! source, and here it calls only the safe functions.
 
-use wire_simd::{Read, mask, read_varints, scalar_mask, scalar_read_varints};
+use wire_simd::{Read, blend, mask, read_varints, scalar_mask, scalar_read_varints};
 
 #[path = "../../../rattle/wire_simd/src/cases.rt"]
 #[rustfmt::skip]
@@ -24,6 +24,13 @@ fn mask_cases() {
 }
 
 #[test]
+fn blend_cases() {
+    record::each_set(wire_simd::allow_avx2, || {
+        record::replay(CASES, "blend_cases", cases::blend_cases);
+    });
+}
+
+#[test]
 fn no_other_function_has_cases() {
-    record::has_only(CASES, &["varints_cases", "mask_cases"]);
+    record::has_only(CASES, &["varints_cases", "mask_cases", "blend_cases"]);
 }

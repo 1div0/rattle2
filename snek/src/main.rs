@@ -353,6 +353,13 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Plan and bump the next release of a Cargo workspace
+    ///
+    /// The `[release]` of the snek.toml at the repository's root has its ceilings, groups and hooks. All of this is tested, and no
+    /// proof covers it.
+    #[cfg(feature = "release")]
+    #[command(subcommand)]
+    Release(snek_release::Command),
     /// Tidy the cache that all checkouts of this host share
     #[command(subcommand)]
     Cache(cmd::cache::Cache),
@@ -1667,6 +1674,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         ),
         Task::Lookup(it) => lookup::run(&it),
         Task::Status { chosen, target } => cmd::status::run(chosen, target),
+        #[cfg(feature = "release")]
+        Task::Release(command) => command.run(snek_release::Checks::All),
         Task::Cache(command) => cmd::cache::run(command, limits),
         Task::Explain { chosen, target } => cmd::explain::run(chosen, target),
         Task::Fetch { crates } => cmd::fetch::run(crates),
@@ -1777,6 +1786,8 @@ fn scale() -> bool {
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "release")]
+    snek_release::wrap_rustc();
     if std::env::args_os()
         .nth(1)
         .as_deref()

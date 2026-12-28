@@ -76,13 +76,14 @@ struct Gone {
 pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Collected> {
     let runs = root.join("runs");
     if !runs.exists() {
-        // No run opened it yet.
+        // No run opened it yet, but `snek release` may have.
+        let released = releases(root, limits, now, is_dry)?;
         return Ok(Collected {
             entries: 0,
             objects: 0,
-            copies: 0,
-            freed: 0,
-            left: 0,
+            copies: released.files,
+            freed: released.freed,
+            left: released.left,
         });
     }
     // No run pins anything until this is over, so the pins stay as they are.
@@ -183,6 +184,10 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
             }
         }
     }
+    let released = releases(root, limits, now, is_dry)?;
+    collected.copies = collected.copies.saturating_add(released.files);
+    collected.freed = collected.freed.saturating_add(released.freed);
+    collected.left = collected.left.saturating_add(released.left);
     if is_dry {
         return Ok(collected);
     }
@@ -230,6 +235,62 @@ pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Re
         }
     }
     Ok(collected)
+}
+
+/// What `snek release` keeps: the documented APIs of published crates, and their archives.
+const RELEASES: [&str; 2] = ["release/rustdoc", "release/crates"];
+
+/// What a collection of those did.
+struct Released {
+    files: usize,
+    freed: u64,
+    left: u64,
+}
+
+/// Deletes the old ones of those, and what was written longest ago while they are over the size by themselves. No proof uses
+/// one, and a plan that misses one fetches or documents it again.
+fn releases(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Released> {
+    let mut held = Vec::new();
+    for folder in RELEASES.map(|it| root.join(it)) {
+        if !folder.is_dir() || folder.is_symlink() {
+            continue;
+        }
+        for file in fs::read_dir(&folder)? {
+            let file = file?;
+            // A plan that ends in the meantime renames what it was writing.
+            let meta = match file.metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                found => found?,
+            };
+            // Nothing that a plan wrote.
+            if !meta.is_file() {
+                continue;
+            }
+            held.push((meta.modified()?, file.path(), meta.len()));
+        }
+    }
+    held.sort();
+    let sizes = held.iter().map(|(_, _, size)| *size);
+    let mut done = Released {
+        files: 0,
+        freed: 0,
+        left: sizes.fold(0, u64::saturating_add),
+    };
+    for (at, path, size) in held {
+        if !is_old(at, limits, now) && done.left <= limits.size {
+            continue;
+        }
+        if !is_dry {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                removed => removed?,
+            }
+        }
+        done.files = done.files.saturating_add(1);
+        done.freed = done.freed.saturating_add(size);
+        done.left = done.left.saturating_sub(size);
+    }
+    Ok(done)
 }
 
 /// All that live runs pin.
