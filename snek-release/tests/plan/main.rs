@@ -2927,13 +2927,16 @@ fn rattle_interface_breaks_gate_exports_and_note_internal_changes() {
 
     fixture.check_api();
     fixture.edit("alpha/src/lib.rs", "pub fn wrapper_renamed() {}\n");
-    fixture.commit("feat(alpha)!: break the Rust wrapper", "");
+    fixture.commit("fix(alpha): break the Rust wrapper", "");
     let error = fixture
         .run_with(|command| {
             command.env("SNEK", &snek);
         })
         .unwrap_err();
-    assert!(error.contains("above its additive ceiling"), "{error}");
+    assert!(
+        error.contains("breaks: pub fn removed or renamed (function alpha::f"),
+        "{error}"
+    );
 }
 
 #[test]
