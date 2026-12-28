@@ -25,9 +25,6 @@ Steps once the `rs/moq-auth` half of [moq-dev/moq#13783](https://github.com/moq-
 
 - moq-dev/moq: `rs/moq-auth` (plus `kio`, `paths`, `kixel_net`) lands on `moq-dev/moq` `main` per [moq-dev/moq#13783](https://github.com/moq-dev/moq/issues/13783#issuecomment-8126317129) (`js/auth` follows [the web backend cutover](/docs/mir2llvm.md#for-the-web)). Check `moq-dev/moq` `main` for native-Rattle `rs/moq-auth` and migrated `parity/auth` vectors.
 
-## Related
-
-- [Retire kodecs_h265 and rbsp shadow ports after kodecs graduation](/quest/m9/graduate/retire-kodecs-h265.md) - Vertical Slice #1 preceding `moq_auth`
 
 ## Hosts
 

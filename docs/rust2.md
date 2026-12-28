@@ -48,7 +48,7 @@ That test found a difference that no test of Rust alone had: a declared length a
 | `mux` alone | 136,506 | 51,906 | 119,017 | 48,119 |
 | None: rust2's own code and `std` | 53,707 | 21,040 | 50,868 | 20,386 |
 
-It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Each browser that has WebCodecs' `VideoDecoder` has it. To find a unit then takes 164 ns from Node. It took 301 ns with a loop over bytes, and 593 ns by [the search for start codes](../rattle/rbsp/README.md#whole-streams) without the registers.
+It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Each browser that has WebCodecs' `VideoDecoder` has it. To find a unit then takes 164 ns from Node. It took 301 ns with a loop over bytes, and 593 ns by [the search for start codes](https://github.com/kixel-ai/rattle2/blob/65bdc95e46fbc5c814e98677200a03c19e1af860/rattle/rbsp/README.md#whole-streams) without the registers.
 
 `read` and `write` take any message, so a page that reads one kind has the code of all. Before, `moq_wire` had only the four kinds that the tests send, and took 98,785 bytes at `opt-level = 3`, 36,588 gzipped.
 

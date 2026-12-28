@@ -323,13 +323,12 @@ paths = [
   "rattle/**/snek.toml",
   "rattle/boundary/mir/**",
   "rattle/c_abi_models/mir/**",
-  "rattle/kodecs_h265/**",
+  "rattle/kodecs_h264/**",
   "rattle/loudness/mir/**",
   "rattle/moq_auth/**",
   "rattle/moq_jitter/mir/**",
   "rattle/moq_json/mir/**",
   "rattle/native_ffi/native_ffi.verdict.axioms",
-  "rattle/rbsp/mir/**",
   "rattle/snek_ledger/src/command.rt",
   # The artifact transfer test copies programs and checks their source hashes.
   "rattle/slab/**",
@@ -694,6 +693,8 @@ paths = [
 ]
 after = ["mir"]
 run = """
+# The translator reads the sources of a web package, and `moq_mux_core` has some of another repository.
+.tmp/targets/setup/debug/snek fetch --sources moq_mux_core
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-web"
 nix develop .#llvm --command cargo test -p mir2llvm --test web
 """

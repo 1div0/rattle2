@@ -24,7 +24,7 @@ use environment::inherited;
 use passes::Passes;
 use process::Processes;
 use scratch::Scratch;
-use snek::testing::targets::{Tool, choose};
+use snek::testing::targets::choose;
 use snek::testing::workspace::TRANSLATOR;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -88,15 +88,13 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     let folder: PathBuf = scratch.folder.clone();
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
     let checkout = Checkout::open(repo, &processes)?;
-    let miri = chosen.targets.iter().find(|it| it.tool == Tool::Miri);
-    let miri = miri.map(|it| miri::version(&processes, &checkout.root, it));
     let passes = Passes::new(
         caches.join("rattle2-ci"),
         words.no_cache,
         &checkout,
         &processes,
         &rustc,
-        miri.transpose()?.unwrap_or_default(),
+        miri::version(&processes, &checkout.root, &chosen.targets)?,
     )?;
     // With more, they slow each other down, and all take a third more CPU time.
     let translators = cpus.div_euclid(4).max(2);

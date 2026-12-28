@@ -62,15 +62,28 @@ pub const fn signed_word(number: i64) -> isize {
 
 /// Picks a layout's number for the size of a pointer.
 pub const fn pick(narrow: u64, wide: u64) -> usize {
-    pick_tag(narrow, wide) as usize
+    if size_of::<usize>() == 4 {
+        word(narrow)
+    } else {
+        wide as usize
+    }
 }
 
-pub const fn pick_tag(narrow: u64, wide: u64) -> u64 {
-    if size_of::<usize>() == 4 {
-        narrow
+/// Only layouts with eight-byte scalars can need a third choice.
+pub const fn pick_layout(narrow4: u64, narrow8: u64, wide: u64) -> usize {
+    if align_of::<u64>() == 4 {
+        word(narrow4)
     } else {
-        wide
+        pick(narrow8, wide)
     }
+}
+
+pub const fn only_align8(offset: usize) -> usize {
+    assert!(
+        align_of::<u64>() == 8,
+        "a static has another layout with four-byte u64 alignment"
+    );
+    offset
 }
 
 /// An offset that Rattle computed for its own target.
@@ -315,7 +328,7 @@ fn product_x86(a: u64, b: u64) -> u128 {
     unsafe { core::mem::transmute(product) }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "aes")]
 fn product_arm(a: u64, b: u64) -> u128 {
     core::arch::aarch64::vmull_p64(a, b)
@@ -328,7 +341,7 @@ fn product(a: u64, b: u64) -> u128 {
         // SAFETY: PCLMULQDQ was detected above.
         return unsafe { product_x86(a, b) };
     }
-    #[cfg(all(target_arch = "aarch64", not(mir2rs_scalar)))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little", not(mir2rs_scalar)))]
     if std::arch::is_aarch64_feature_detected!("aes")
         && std::arch::is_aarch64_feature_detected!("pmull")
     {
@@ -433,7 +446,7 @@ fn sha256_schedule_x86(words: [u32; 16]) -> [u32; 4] {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "sha2")]
 fn sha256_rounds_arm(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
     use core::arch::aarch64::{uint32x4_t, vsha256h2q_u32, vsha256hq_u32};
@@ -445,7 +458,7 @@ fn sha256_rounds_arm(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "sha2")]
 fn sha256_schedule_arm(words: [u32; 16]) -> [u32; 4] {
     use core::arch::aarch64::{uint32x4_t, vsha256su0q_u32, vsha256su1q_u32};
@@ -463,7 +476,7 @@ pub fn sha256_rounds(state: [u32; 8], words: [u32; 4]) -> [u32; 8] {
         // SAFETY: all features required by the callee were detected above.
         return unsafe { sha256_rounds_x86(state, words) };
     }
-    #[cfg(all(target_arch = "aarch64", not(mir2rs_scalar)))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little", not(mir2rs_scalar)))]
     if std::arch::is_aarch64_feature_detected!("sha2") {
         // SAFETY: the feature test above is for this call.
         return unsafe { sha256_rounds_arm(state, words) };
@@ -478,7 +491,7 @@ pub fn sha256_schedule(words: [u32; 16]) -> [u32; 4] {
         // SAFETY: all features required by the callee were detected above.
         return unsafe { sha256_schedule_x86(words) };
     }
-    #[cfg(all(target_arch = "aarch64", not(mir2rs_scalar)))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little", not(mir2rs_scalar)))]
     if std::arch::is_aarch64_feature_detected!("sha2") {
         // SAFETY: the feature test above is for this call.
         return unsafe { sha256_schedule_arm(words) };
@@ -565,7 +578,7 @@ pub const unsafe fn transmute<From: Copy, To: Copy>(value: From) -> To {
     unsafe { (&raw const value).cast::<To>().read_unaligned() }
 }
 
-/// A transmute guarded by the pointer width in MIR. Abort if it runs on the wrong target.
+/// A transmute guarded by the layout in MIR. Abort if the sizes differ here.
 ///
 /// # Safety
 /// When the sizes match, the bytes have to be a value of `To`.
@@ -1045,6 +1058,7 @@ pub use futex::{wait, wake};
 /// Linux's own futexes, on the machines where our tests have run.
 #[cfg(all(
     target_os = "linux",
+    target_endian = "little",
     any(
         all(target_arch = "x86_64", target_pointer_width = "64"),
         all(target_arch = "aarch64", target_pointer_width = "64"),
@@ -1058,7 +1072,7 @@ pub mod sleepers {
 
     #[cfg(target_arch = "x86_64")]
     const FUTEX: c_long = 202;
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     const FUTEX: c_long = 98;
     #[cfg(target_arch = "arm")]
     const FUTEX: c_long = 240;
@@ -1104,6 +1118,7 @@ pub mod sleepers {
 /// Everywhere else `std` has to do. A thread that waits for one address may be woken for another, as the machine allows.
 #[cfg(not(all(
     target_os = "linux",
+    target_endian = "little",
     any(
         all(target_arch = "x86_64", target_pointer_width = "64"),
         all(target_arch = "aarch64", target_pointer_width = "64"),
