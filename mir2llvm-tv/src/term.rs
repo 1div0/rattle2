@@ -65,9 +65,6 @@ pub enum Float {
     /// To an integer without the fraction. It is only said of a number that fits.
     ToUnsigned,
     ToSigned,
-    /// Whether that number fits.
-    FitsUnsigned,
-    FitsSigned,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -507,6 +504,19 @@ impl Terms {
         } else {
             (a, b)
         };
+        // A number whose high bits are cut off is the same if those are 0.
+        for (short, whole) in [(a, b), (b, a)] {
+            if let Node::Concat(parts) = self.node(short)
+                && let [low, zeros] = parts[..]
+                && self.known(zeros) == Some(0)
+            {
+                let (at, more) = (self.width(low), self.width(zeros));
+                if self.known(whole).is_none() && self.extract(whole, 0, at) == low {
+                    let above = self.extract(whole, at, more);
+                    return self.equal(above, zeros);
+                }
+            }
+        }
         if let Some(value) = self.known(b) {
             if self.width(a) == 1 {
                 return if value == 1 { a } else { self.not(a) };
@@ -578,6 +588,14 @@ impl Terms {
     }
 
     pub fn at_most(&mut self, is_signed: bool, a: T, b: T) -> T {
+        // The same question has one term.
+        if let Some(last) = self.known(b)
+            && !is_signed
+            && last < mask(self.width(b))
+        {
+            let end = self.constant(last + 1, self.width(b));
+            return self.less(false, a, end);
+        }
         let above = self.less(is_signed, b, a);
         self.not(above)
     }
@@ -854,6 +872,29 @@ impl Terms {
         let above = self.extract(a, width, own - width);
         let zero = self.constant(0, own - width);
         self.equal(above, zero)
+    }
+
+    /// Whether a float without its fraction is a number of this type. A NaN is less than nothing, and at most nothing.
+    ///
+    /// Each end is a power of two or 0, which both formats have just as it is, but for 2^128 as an `f32`. There infinity does as well.
+    pub fn fits_float(&mut self, a: T, is_signed: bool, width: u32) -> T {
+        let own = self.width(a);
+        let bits = |it: f64| match own {
+            32 => u128::from((it as f32).to_bits()),
+            _ => u128::from(it.to_bits()),
+        };
+        let (first, end) = match is_signed {
+            true => (-2f64.powi(width as i32 - 1), 2f64.powi(width as i32 - 1)),
+            false => (0.0, 2f64.powi(width as i32)),
+        };
+        let (first, end) = (
+            self.constant(bits(first), own),
+            self.constant(bits(end), own),
+        );
+        let whole = self.intern(Node::Unknown("to zero", vec![a]), own);
+        let is_least = self.float(Float::LessOrEqual, vec![first, whole], 1);
+        let is_below = self.float(Float::Less, vec![whole, end], 1);
+        self.and(is_least, is_below)
     }
 
     /// The least number stays itself.
