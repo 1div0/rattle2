@@ -85,9 +85,22 @@ pub fn refused(folder: &Path, caller: Caller) -> Result<Vec<String>> {
 
 /// As [`read`], but with this one of what the caller doesn't get, for a test of why.
 pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Result<Library> {
+    from_source(
+        folder,
+        rattle_lower::library::Library::read(folder)?,
+        caller,
+        put_back,
+    )
+}
+
+pub fn from_source(
+    folder: &Path,
+    mut source: rattle_lower::library::Library,
+    caller: Caller,
+    put_back: Option<&str>,
+) -> Result<Library> {
     let left_out = refused(folder, caller)?;
     let left_out = left_out.iter().filter(|it| Some(it.as_str()) != put_back);
-    let mut source = mir2rs::Library::read(folder)?;
     let own = || {
         for path in left_out {
             let mut modules = source.modules.iter_mut();
@@ -97,8 +110,11 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
             });
             found.ok_or(format!("it doesn't export {path}, which is to be left out"))?;
         }
-        let (mut api, mut sources) = collect(&source, caller)?;
-        let (parts, poll, may_panic) = if folder.join(mir2rs::MANIFEST).exists() {
+        // The bindings call native Rattle. Its heap can run code that Rust's constant HasKept hook skips.
+        let unit = source.lower(&[])?;
+        let (mut api, mut sources) = collect(&source.name, &unit, caller)?;
+        api.crates.clone_from(&source.crates);
+        let (parts, poll, may_panic) = if folder.join(rattle_lower::library::MANIFEST).exists() {
             let (parts, may_panic) = library_ffi(&source, &api, &sources)?;
             (parts, manifest(folder)?.poll, may_panic)
         } else {
@@ -137,9 +153,9 @@ pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Resul
 }
 
 /// The `[ffi]` declarations of a multi-crate library, with the listed crates' declarations taking
-/// their metadata from the folders that `mir2rs` resolved for the manifest.
+/// their metadata from the folders that the library resolved for the manifest.
 fn library_ffi(
-    source: &mir2rs::Library,
+    source: &rattle_lower::library::Library,
     api: &Api,
     sources: &Sources,
 ) -> Result<(BTreeMap<String, String>, bool)> {

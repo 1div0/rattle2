@@ -31,7 +31,7 @@ mod glue;
 mod hosted_llvm;
 mod http;
 mod image;
-#[cfg(feature = "wasmgc")]
+#[cfg(feature = "llvm")]
 mod js;
 mod lines;
 mod lookup;
@@ -344,8 +344,8 @@ enum Task {
         #[command(subcommand)]
         task: rs::Task,
     },
-    /// Compile proven crates into one WebAssembly GC package. The translation and glue are only tested.
-    #[cfg(feature = "wasmgc")]
+    /// Compile proven crates into one wasm32 web package. The translation and glue are only tested.
+    #[cfg(feature = "llvm")]
     Js(js::Task),
     /// Write bindings and the Rattle functions that C or CPython calls
     ///
@@ -1843,7 +1843,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         #[cfg(feature = "rs")]
         Task::Rs { task } => rs::run(task, limits).map(|()| ExitCode::SUCCESS),
-        #[cfg(feature = "wasmgc")]
+        #[cfg(feature = "llvm")]
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),

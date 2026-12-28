@@ -4,12 +4,12 @@
 
 Eliminate repetitive consumer wrapper types across `kodecs` and `moq` crates by extending `rattle-ir`'s canonical `ExportSchema` and `mir2rs`'s safe Rust boundary to accept zero-copy `&[T; N]` / `&mut [T; N]`, `&T` / `&mut T` on primitive scalars, `core::num::NonZero<T>`, and `core::ops::Range<T>`.
 
-Non-goals: adding wildcard or non-mangled `[rs].exports` selector syntax (which spans `snek/src/plan.rs`, `rattle/mirtext`, `snek/src/answers.rs`, and `mir2wasmgc/src/config.rs`, and where wildcards weaken explicit export opt-in), allowing hidden allocations or copies behind `&Struct` for structs containing nested `Vec<NonExactStruct>` (keep refused per `AGENTS.md`'s explicit-cost rule), or exporting functions with unchecked `requires` contracts.
+Non-goals: adding wildcard or non-mangled `[rs].exports` selector syntax (which spans `snek/src/plan.rs`, `rattle/mirtext`, `snek/src/answers.rs`, and `mir2llvm/src/web.rs`, and where wildcards weaken explicit export opt-in), allowing hidden allocations or copies behind `&Struct` for structs containing nested `Vec<NonExactStruct>` (keep refused per `AGENTS.md`'s explicit-cost rule), or exporting functions with unchecked `requires` contracts.
 
 ## Plan
 
 Decided 2026-12-25:
-- ✅ Land these zero-copy surface additions on `rattle-ir::surface` + `ExportSchema` right after [`mir2rs-on-rattle-ir`](/quest/m13/mir2rs-on-rattle-ir.md) so `mir2rs` (and other backends consuming `ExportSchema`) share one canonical implementation instead of duplicating rules across `mir2rs/src/surface.rs` and `rattle-ir/src/surface.rs` (rejected: patching `mir2rs/src/surface.rs` ahead of `mir2rs-on-rattle-ir`).
+- ✅ Land these zero-copy surface additions on `rattle-ir::surface` + `ExportSchema` so `mir2rs` (and other backends consuming `ExportSchema`) share one canonical implementation instead of duplicating rules across `mir2rs/src/surface.rs` and `rattle-ir/src/surface.rs` (rejected: patching `mir2rs/src/surface.rs` ahead of `mir2rs-on-rattle-ir`).
 - ✅ Restrict new reference crossings strictly to zero-copy, layout-exact representations (`&[T; N]`/`&mut [T; N]` with exact `T`, `&`/`&mut` to scalars, `NonZero<T>`, `Range<T>` of scalars), explicitly refusing `&mut u128` / `&[u128; N]` on 32-bit `armv7` where alignment differs from Rattle's 16-byte alignment (rejected: copying non-exact nested `Vec` structs behind `&T`, which hides allocations from callers; rejected: adding `mod::*` wildcards or export-selector rewriting into this quest, keeping exports explicit and this quest free of `mirtext` / x86-64 changes).
 
 Implementation:
@@ -23,7 +23,3 @@ Implementation:
   - **Proven:** only input 64-bit Rattle MIR. **Tested only:** `rattle-ir` schema rules, `mir2rs` safe wrappers, and runtime crossing fidelity.
   - Add round-trip crossing tests in [`generated/boundary/tests/`](/generated/boundary/tests) exercising `&[u8; 16]`, `&mut [i16; 16]`, `&mut u8`, `&u32`, `NonZero<u32>`, and `Range<u32>` against Rattle's interpreter across debug, release, ASan, `wasm32`, `armv7`, and Miri, plus negative tests in [`mir2rs/tests/refuse.rs`](/mir2rs/tests/refuse.rs).
   - Run `just ci` and `just miri boundary`.
-
-## Required
-
-- [Migrate mir2rs onto rattle-ir's shared middle-end and sever snek-ffi from mir2rs](/quest/m13/mir2rs-on-rattle-ir.md) - consolidates `mir2rs` onto `rattle-ir::ExportSchema` first

@@ -172,9 +172,11 @@ pub fn linker(objects: &[PathBuf], helpers: Option<&Path>) -> Command {
 
 fn optimizer(from: &Path, features: &str, level: Level, to: &Path) -> Result<Command> {
     let version = run_within(Command::new("wasm-opt").arg("--version"), LIMIT)?;
-    if version.trim() != BINARYEN {
-        let version = version.trim();
-        return Err(format!("a web package needs {BINARYEN}, and not {version}"));
+    if !wasm_opt_version_is_supported(&version) {
+        return Err(format!(
+            "a web package needs {BINARYEN}, and not {}",
+            version.trim()
+        ));
     }
     let mut optimizer = Command::new("wasm-opt");
     optimizer.args(FEATURES);
@@ -187,6 +189,14 @@ fn optimizer(from: &Path, features: &str, level: Level, to: &Path) -> Result<Com
     });
     optimizer.arg(from).arg("-o").arg(to);
     Ok(optimizer)
+}
+
+fn wasm_opt_version_is_supported(output: &str) -> bool {
+    // The official Windows build includes the release tag after the version.
+    matches!(
+        output.trim(),
+        "wasm-opt version 133" | "wasm-opt version 133 (version_133)"
+    )
 }
 
 /// Adds a custom section to the end of a module.
@@ -209,4 +219,22 @@ fn leb128(mut number: usize) -> Vec<u8> {
     }
     bytes.push(number as u8);
     bytes
+}
+
+#[cfg(test)]
+mod test {
+    use super::wasm_opt_version_is_supported;
+
+    #[test]
+    fn accepts_supported_binaryen_versions() {
+        assert!(wasm_opt_version_is_supported("wasm-opt version 133\n"));
+        assert!(wasm_opt_version_is_supported("wasm-opt version 133\r\n"));
+        assert!(wasm_opt_version_is_supported(
+            "wasm-opt version 133 (version_133)\r\n"
+        ));
+        assert!(!wasm_opt_version_is_supported(
+            "wasm-opt version 133 (version_132)\r\n"
+        ));
+        assert!(!wasm_opt_version_is_supported("wasm-opt version 132\n"));
+    }
 }

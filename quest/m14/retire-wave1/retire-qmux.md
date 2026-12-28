@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once `moq-dev/moq` owns `qmux` and its full transitive closure (`qmux`, `qmux_{wire,half,order,streams,connection}`, `kuic_{varint,base,ack,fields,frame,params,buffer}`, and `slab_store`, reusing `kio` from `#13783` and `rangemap` from `retire-moq-mux`) as native Rattle for `rs/qmux` (re-filed after `moq-dev/moq#14294` closed `NOT_PLANNED`; `js/qmux` decoupled behind [the web backend cutover](/quest/m14/snek-js-on-mir2llvm.md)), delete those shadow ports, `generated/qmux`, `generated/kuic_base`, `generated/kuic_buffer`, `kuic_buffer/` (`rattle-kuic-buffer`), `parity/qmux`, `parity/kuic`, and `[upstream.moq.pins].qmux` from `rattle2`, repointing remaining dependents (`kuic_*`, `wire_simd`, `native_crypto`, `native_kuic_provider`, `slab`, `cancellation`, `track_*`, `worker`) onto `moq-dev/moq` via pinned `[external.*]` entries.
+Once `moq-dev/moq` owns `qmux` and its full transitive closure (`qmux`, `qmux_{wire,half,order,streams,connection}`, `kuic_{varint,base,ack,fields,frame,params,buffer}`, and `slab_store`, reusing `kio` from `#13783` and `rangemap` from `retire-moq-mux`) as native Rattle for `rs/qmux` (re-filed after `moq-dev/moq#14294` closed `NOT_PLANNED`; `js/qmux` decoupled behind [the web backend cutover](/docs/mir2llvm.md#for-the-web)), delete those shadow ports, `generated/qmux`, `generated/kuic_base`, `generated/kuic_buffer`, `kuic_buffer/` (`rattle-kuic-buffer`), `parity/qmux`, `parity/kuic`, and `[upstream.moq.pins].qmux` from `rattle2`, repointing remaining dependents (`kuic_*`, `wire_simd`, `native_crypto`, `native_kuic_provider`, `slab`, `cancellation`, `track_*`, `worker`) onto `moq-dev/moq` via pinned `[external.*]` entries.
 
 ## Plan
 
@@ -12,7 +12,7 @@ Steps once native-Rattle `rs/qmux` lands on `moq-dev/moq` `main`:
 - Add pinned `[external.*]` entries in root [`snek.toml`](/snek.toml) for every moved crate still depended on by ungraduated `rattle2` crates (`kuic_varint`, `kuic_base`, `kuic_ack`, `kuic_fields`, `kuic_frame`, `kuic_params`, `kuic_buffer`, `slab_store`, `qmux_half`, `qmux_order`, `qmux_streams`) and advance **all** `moq-dev/moq` `[external.*]` entries in root `snek.toml` together to one shared landed `moq-dev/moq` commit SHA so `snek` never sees duplicate crates across commits.
 - Before deleting `parity/kuic` and `parity/qmux`, move the shared files still compiled by staying `kuic_*` harnesses: move `parity/kuic/src/harness.rs` to a shared location under `parity/` (repointing `#[path]` in `parity/kuic_ids/src/lib.rs`, `parity/kuic_recovery/src/lib.rs`, `parity/kuic_streams/src/lib.rs`, and `parity/kuic_wire/src/lib.rs`) and move `parity/qmux/src/{edge,explain}.rs` into `parity/kuic_streams/src/` (repointing `parity/kuic_streams/src/lib.rs`).
 - Delete `rattle/qmux`, `rattle/qmux_{wire,half,order,streams,connection}`, `rattle/kuic_{varint,base,ack,fields,frame,params,buffer}`, `rattle/slab_store`, `generated/qmux`, `generated/kuic_base`, `generated/kuic_buffer`, `kuic_buffer/`, `parity/qmux`, `parity/kuic`, and `[upstream.moq.pins].qmux` (keeping `[upstream.moq.pins]."quic-base"` and `"quic-assembler"` until `kuic_ids`, `kuic_recovery`, and `kuic_wire` graduate).
-- Update [`Cargo.toml`](/Cargo.toml), [`quest.toml`](/quest.toml), `snek/src/testing/targets/test.rs`, `mir2wasmgc/tests/web.rs`, and [`README.md`](/README.md), re-prove remaining dependents (`kuic_*`, `wire_simd`, `native_crypto`, `native_kuic_provider`, `slab`, `cancellation`, `track_*`, `worker`), upload updated MIR, and verify `just ci` and `just parity kuic_ids kuic_recovery kuic_streams kuic_wire` pass and `just drift` no longer lists `qmux`.
+- Update [`Cargo.toml`](/Cargo.toml), [`quest.toml`](/quest.toml), `snek/src/testing/targets/test.rs`, `mir2llvm/tests/web.rs`, and [`README.md`](/README.md), re-prove remaining dependents (`kuic_*`, `wire_simd`, `native_crypto`, `native_kuic_provider`, `slab`, `cancellation`, `track_*`, `worker`), upload updated MIR, and verify `just ci` and `just parity kuic_ids kuic_recovery kuic_streams kuic_wire` pass and `just drift` no longer lists `qmux`.
 
 ## Waiting
 
@@ -24,7 +24,7 @@ Steps once native-Rattle `rs/qmux` lands on `moq-dev/moq` `main`:
 
 ## Related
 
-- [Eliminate silent WasmGC host-to-GC slice copies, strip test exports, and add WebCodecs RegionPool](/docs/mir2wasmgc.md#host-copies) - removes the host→GC copy on `qmux::edge::Endpoint::handle_record` ahead of `js/qmux` cutover
+- [Eliminate silent WasmGC host-to-GC slice copies (done, and that backend is deleted), strip test exports, and add WebCodecs RegionPool](/docs/mir2llvm.md#for-the-web) - the wasm32 backend lends `qmux::edge::Endpoint::handle_record` its bytes without a copy, ahead of `js/qmux` cutover
 
 ## Hosts
 

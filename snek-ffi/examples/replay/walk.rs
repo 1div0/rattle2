@@ -337,9 +337,13 @@ impl<'a, L: Language> Walk<'a, L> {
         let shape = match ty {
             Type::Unit => return Ok(String::new()),
             Type::Bool => Shape::Bool(value.as_bool().ok_or("not a bool")?),
-            Type::Int(_) | Type::U128 | Type::I128 | Type::F32 | Type::F64 => {
-                Shape::Number(number(value)?)
-            }
+            Type::Int(_)
+            | Type::U128
+            | Type::I128
+            | Type::F32
+            | Type::F64
+            | Type::MaybeNanF32
+            | Type::MaybeNanF64 => Shape::Number(number(value)?),
             Type::Ref(_, it) => return self.plain(it, value),
             Type::Option(_) if value.is_null() => Shape::None,
             Type::Option(it) => Shape::Some(self.plain(it, value)?),
@@ -409,7 +413,13 @@ impl<'a, L: Language> Walk<'a, L> {
         match ty {
             Type::Unit => {}
             Type::Bool => is(self, &Shape::Bool(value.as_bool().ok_or("not a bool")?))?,
-            Type::Int(_) | Type::U128 | Type::I128 | Type::F32 | Type::F64 => {
+            Type::Int(_)
+            | Type::U128
+            | Type::I128
+            | Type::F32
+            | Type::F64
+            | Type::MaybeNanF32
+            | Type::MaybeNanF64 => {
                 is(self, &Shape::Number(number(value)?))?;
             }
             Type::Option(_) if value.is_null() => is(self, &Shape::None)?,
@@ -1082,8 +1092,8 @@ impl<'a, L: Language> Walk<'a, L> {
             Type::Bool => Some(json!(true)),
             Type::Int(_) => Some(json!(3)),
             Type::U128 | Type::I128 => Some(json!("3")),
-            Type::F32 => Some(json!(1.5f32.to_bits())),
-            Type::F64 => Some(json!(1.5f64.to_bits().to_string())),
+            Type::F32 | Type::MaybeNanF32 => Some(json!(1.5f32.to_bits())),
+            Type::F64 | Type::MaybeNanF64 => Some(json!(1.5f64.to_bits().to_string())),
             Type::Array(n, it) if is_byte(it) => Some(json!("07".repeat(*n))),
             Type::Array(n, it) => all(&vec![(**it).clone(); *n]),
             Type::Option(it) | Type::Ref(_, it) => self.sample(it, depth),

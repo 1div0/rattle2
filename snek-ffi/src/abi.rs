@@ -172,8 +172,8 @@ impl<'a> Abi<'a> {
             Type::Unit => Ty::Void,
             Type::Bool => Ty::Bool,
             Type::Int(int) => Ty::Int(*int),
-            Type::F32 => Ty::F32,
-            Type::F64 => Ty::F64,
+            Type::F32 | Type::MaybeNanF32 => Ty::F32,
+            Type::F64 | Type::MaybeNanF64 => Ty::F64,
             // An `i128` crosses as its bits, which a caller reads as signed.
             Type::U128 | Type::I128 => Ty::U128,
             Type::Record(i) => Ty::Struct(self.record(*i)),

@@ -6,7 +6,7 @@ import { Group } from "../../.tmp/auth/moq/js/net/src/lite/group.ts";
 import { Probe } from "../../.tmp/auth/moq/js/net/src/lite/probe.ts";
 import { AuthError } from "../../.tmp/auth/moq/js/net/src/lite/auth.ts";
 import { VarInt } from "../../.tmp/auth/moq/js/qmux/src/varint.ts";
-import { bytesOf, hexOf } from "../../mir2wasmgc/tests/replay.mjs";
+import { bytesOf, hexOf } from "../../mir2llvm/tests/replay.mjs";
 
 export const canonical = (it: unknown) => JSON.stringify(it, (_, v) =>
 	v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
@@ -48,7 +48,7 @@ async function encode(draft, kind, it) {
 
 export function checksForWeb(api, web, measure) {
 	const datagrams = [];
-	const wasm = ({ subscribe, timestamp, payload }) => {
+	const wasm = ({ subscribe, timestamp, payload }) => api.arena(() => {
 		const version = api.moq_coding.Version.make("Lite07", {});
 		const value = api.moq_wire.Datagram.make({
 			subscribe, timestamp, sequence: api.types.Option_u64.make("None", {}), payload: api.types.Vec_u8.make(payload),
@@ -56,7 +56,7 @@ export function checksForWeb(api, web, measure) {
 		const result = api.split(api.moq_wire.write(version, api.moq_wire.Message.make("Datagram", { _0: value })));
 		if (result.tag !== "Ok") throw new Error("datagram encoding failed");
 		return api.copyOut(result.fields[0]);
-	};
+	});
 	const js = ({ subscribe, timestamp, payload, draft }) => new Datagram(subscribe, undefined, timestamp, payload).encode(draft);
 	let reads = 0, accepted = 0, writes = 0, wider = 0, skipped = 0;
 	return {
@@ -165,9 +165,7 @@ async function traces(api, folder, host, measure) {
 	const paired = { asked: [], datagram: [], late: [] };
 	let drained = 0, different = 0;
 	function wasm({ name, bytes }) {
-		const trace = api.moq_track[name + "_trace"](api.copy(bytes));
-		const out = api.copyOut(trace);
-		api.end();
+		const out = api.arena(() => api.copyOut(api.moq_track[name + "_trace"](api.copy(bytes))));
 		const view = new DataView(out.buffer);
 		// The final datagram byte count belongs to the Rust cache only.
 		const count = out.length / 8 - (name === "datagram" ? 2 : 0);
@@ -177,11 +175,12 @@ async function traces(api, folder, host, measure) {
 	let total = 0;
 	for (const line of lines) {
 		const [core, name, hex, expected] = line.split(" ");
-		const input = api.copy(bytesOf(hex));
-		const route = api.moq_route;
-		const trace = core === "moq_route" ? route[name](input) : api.moq_track[name + "_trace"](input);
-		const bytes = api.copyOut(core === "moq_route" ? route.Trace.bytes(trace) : trace);
-		api.end();
+		const bytes = api.arena(() => {
+			const input = api.copy(bytesOf(hex));
+			const route = api.moq_route;
+			const trace = core === "moq_route" ? route[name](input) : api.moq_track[name + "_trace"](input);
+			return api.copyOut(core === "moq_route" ? route.Trace.bytes(trace) : trace);
+		});
 		const want = bytesOf(expected);
 		const at = bytes.findIndex((v, i) => v !== want[i]);
 		if (at !== -1 || bytes.length !== want.length)
@@ -247,13 +246,16 @@ async function qmux(api, folder, host, measure) {
 		values.push(state, state >> 2n);
 	}
 	for (const value of values) {
-		const got = api.split(own.new(value));
+		const got = api.arena(() => {
+			const result = api.split(own.new(value));
+			return { tag: result.tag, value: result.tag === "Some" ? own.get(result.fields[0]) : undefined };
+		});
 		let want;
 		try { want = VarInt.from(value).value; }
 		catch (error) { if (value <= VarInt.MAX) throw error; }
-		if ((got.tag === "Some" ? own.get(got.fields[0]) : undefined) !== want) throw new Error("QMux " + value);
+		if ((got.tag === "Some" ? got.value : undefined) !== want) throw new Error("QMux " + value);
 	}
 	measure("varint", values.filter((v) => v <= VarInt.MAX),
-		(v) => own.get(api.split(own.new(v)).fields[0]), (v) => VarInt.from(v).value);
+		(v) => api.arena(() => own.get(api.split(own.new(v)).fields[0])), (v) => VarInt.from(v).value);
 	return values.length + " QMux integers";
 }
