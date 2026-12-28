@@ -766,16 +766,53 @@ impl Emitter<'_, '_> {
                 let item = &self.types.program.statics[path];
                 let environment = self.static_environment(&item.terms);
                 let ty = self.types.resolve(item.ty, &environment)?;
-                let [narrow4, narrow8, wide] = self.layouts(ty)?;
-                let offset = if narrow8 != wide {
-                    format!("rt::only_wide({offset})")
-                } else if narrow4 != wide {
-                    format!("rt::only_align8({offset})")
-                } else {
-                    offset.to_string()
-                };
+                let offset = self.static_offset(ty, *offset)?;
                 format!("{name}.get().wrapping_add({offset})")
             }
+        })
+    }
+
+    /// A byte offset carries no field path. Even if a wrapper keeps its size,
+    /// alignment and offsets, its fields can have moved inside it.
+    fn static_offset(&mut self, ty: Id, offset: u64) -> Result<String> {
+        let mut pending = vec![ty];
+        let mut seen = HashSet::new();
+        let mut needs_align8 = false;
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let [narrow4, narrow8, wide] = self.layouts(id)?;
+            // Inside another value the field's alignment is already accounted for
+            // in its parent's offsets. Its own contents still have to match.
+            let differs = |other: &Layout| {
+                (id == ty && other.align != wide.align)
+                    || other.size != wide.size
+                    || other.offsets != wide.offsets
+                    || other.tag != wide.tag
+                    || other.tags != wide.tags
+                    || other.untagged != wide.untagged
+            };
+            if differs(&narrow8) {
+                return Ok(format!("rt::only_wide({offset})"));
+            }
+            needs_align8 |= differs(&narrow4);
+            match self.types.get(id).clone() {
+                Type::Named(path, arguments) => {
+                    let variants = self.types.variants(&path, &arguments)?;
+                    pending.extend(variants.into_iter().flatten());
+                }
+                Type::Array(_, 0) => {}
+                Type::Array(inner, _) | Type::MaybeUninit(inner) | Type::Simd(inner, _) => {
+                    pending.push(inner);
+                }
+                _ => {}
+            }
+        }
+        Ok(if needs_align8 {
+            format!("rt::only_align8({offset})")
+        } else {
+            offset.to_string()
         })
     }
 

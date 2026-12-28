@@ -112,7 +112,7 @@ fn succeeds(command: &mut Command, folder: &Path) -> String {
 /// The guarded transmute has a different matching arm on each target. Each enum goes through a by-value copy
 /// with unused bytes before its pointer is read back.
 fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
-    let mir = "
+    let mir = r#"
         fn word(_0: usize) -> u64 {
             let _1: usize let _2: bool let _3: u64 let _4: u32
             _1 = size_of usize _2 = eq usize _1, 8:usize
@@ -147,46 +147,48 @@ fn width_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
             }
             return 0:u64
         }
+        static A::Bytes: t1 { term t0 = u8 term t1 = [t0; 3] initial bytes t1.0 "123456" }
+        static A::Byte: raw_pointer { initial static A::Bytes 1 }
+        fn byte() -> u8 {
+            let _0: non_null let _1: raw_pointer let _2: u8
+            _0 = static_pointer A::Byte _1 = load *(_0: raw_pointer)
+            _2 = load *(_1: u8) return _2
+        }
         type A::Data { variant(u8, u64) }
         type A::Eight { variant() variant(non_null, u64) }
         type A::Sixteen { variant() variant(non_null, u128) }
-        type A::ThirtyTwo { variant() variant(non_null) align 32 }";
+        type A::ThirtyTwo { variant() variant(non_null) align 32 }"#;
     let main = r#"
         for word in [0, 7, usize::MAX] {
             assert_eq!(mir::word(word), word as u64);
         }
+        assert_eq!(mir::byte(), 0x34);
         let mut byte = 37;
         assert_eq!(mir::pointers(&raw mut byte), 37);
         let input = [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
         let word = u64::from_ne_bytes(input[8..].try_into().unwrap());
         assert_eq!(mir::first(input), if align_of::<u64>() == 4 { 0 } else { word });"#;
-    build(mir, &["word", "pointers", "first"], main)
+    build(mir, &["word", "pointers", "first", "byte"], main)
 }
 
 /// Rattle's offset into this static is right for armv7 and wasm32 too, but i686 puts
-/// the second field four bytes earlier. A byte array has the same layout everywhere.
+/// the second field four bytes earlier despite the wrapper keeping its size,
+/// alignment and field offset.
 fn offset_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let mir = r#"
         type A::Data { variant(u8, u64) }
-        static A::S: t0 { term t0 = A::Data initial construct t0.0(1:u8, 42:u64) }
+        type A::Wrapper { term t0 = A::Data variant(t0) align 16 }
+        static A::S: t1 {
+            term t0 = A::Data term t1 = A::Wrapper
+            initial construct t1.0(construct t0.0(1:u8, 42:u64))
+        }
         static A::At: raw_pointer { initial static A::S 8 }
-        static A::Bytes: t1 { term t0 = u8 term t1 = [t0; 3] initial bytes t1.0 "123456" }
-        static A::Byte: raw_pointer { initial static A::Bytes 1 }
         fn value() -> u64 {
             let _0: non_null let _1: raw_pointer let _2: u64
             _0 = static_pointer A::At _1 = load *(_0: raw_pointer)
             _2 = load *(_1: u64) return _2
-        }
-        fn byte() -> u8 {
-            let _0: non_null let _1: raw_pointer let _2: u8
-            _0 = static_pointer A::Byte _1 = load *(_0: raw_pointer)
-            _2 = load *(_1: u8) return _2
         }"#;
-    build(
-        mir,
-        &["value", "byte"],
-        "assert_eq!(mir::value(), 42); assert_eq!(mir::byte(), 0x34);",
-    )
+    build(mir, &["value"], "assert_eq!(mir::value(), 42);")
 }
 
 #[test]
