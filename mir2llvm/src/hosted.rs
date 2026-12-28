@@ -99,7 +99,8 @@ pub(crate) const EXECUTABLE: &str = "\
 ";
 
 /// Makes the objects of a hosted program's units, for a position-independent executable: all but that of [`RUNTIME`]. A single unit becomes one module with
-/// [`crate::RUNTIME`], which LLVM optimizes as a whole. Several, a sanitized one and one at level 0 keep that apart.
+/// [`crate::RUNTIME`], which LLVM optimizes as a whole. Optimized multi-unit builds use ThinLTO when selected. Sanitized builds, level 0 and an explicit
+/// [`Lto::None`] keep the runtime in its own object.
 pub fn objects(
     units: &[Module],
     folder: &Path,

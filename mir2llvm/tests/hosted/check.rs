@@ -2,6 +2,7 @@
 
 use crate::kit::tools;
 use mir2llvm::{Facts, Options, hosted};
+use std::collections::BTreeSet;
 use std::env;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -27,6 +28,24 @@ fn allocator(folder: &Path) -> Result<(), String> {
     let Some(allocator) = env::var_os("MIR2LLVM_TEST_ALLOCATOR") else {
         return Ok(());
     };
+    let allocator_path = Path::new(&allocator);
+    let symbols = tools::run(
+        Command::new("llvm-nm")
+            .args(["--extern-only", "--defined-only", "--format=just-symbols"])
+            .arg(allocator_path),
+    )?;
+    let prefix = if cfg!(target_os = "macos") { "_" } else { "" };
+    let symbols: BTreeSet<_> = symbols
+        .lines()
+        .map(|it| it.strip_prefix(prefix).unwrap_or(it))
+        .collect();
+    for name in ["malloc", "calloc", "realloc", "free", "posix_memalign"] {
+        if !symbols.contains(name) {
+            return Err(format!(
+                "allocator object {allocator_path:?} does not define {name}"
+            ));
+        }
+    }
     let folder = tempfile::tempdir_in(folder).map_err(|it| it.to_string())?;
     let folder = folder.path();
     let header = include_str!("../programs/system.h").replace("#pragma once", "");

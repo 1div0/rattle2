@@ -366,6 +366,15 @@ def variants(crate, folder, options, cpu, whole):
     return both | (hosted_variants() if whole else {})
 
 
+def allocator_inputs():
+    """Allocator objects whose bytes affect hosted benchmark outputs."""
+    return [
+        Path(path)
+        for name in ("MIMALLOC", "HEAP")
+        if (path := os.environ.get(f"MIR2LLVM_BENCH_{name}"))
+    ]
+
+
 def run(crates, runs):
     rows = []
     for crate in crates:
@@ -406,7 +415,7 @@ def run(crates, runs):
             # It gives each input to each function, whichever has it as a case.
             lines = (ROOT / f"rattle/{crate}/mir/cases.txt").read_text().splitlines()
             cases.write_text("".join(f"{it}\n" for it in dict.fromkeys(line.split(" ")[1] for line in lines)))
-        inputs = [cases, whole, ROOT / f"rattle/{crate}/mir/rpkg.sha256", source, ROOT / "mir2llvm/src/hosted.c"]
+        inputs = [cases, whole, ROOT / f"rattle/{crate}/mir/rpkg.sha256", source, ROOT / "mir2llvm/src/hosted.c", *allocator_inputs()]
         inputs += sorted((ROOT / f"mir2llvm/bench/bench_{crate}/src").glob("*.rt"))
         rounds = CRATES[crate]
         answers = {}
@@ -519,7 +528,7 @@ def compile_all(crates, runs):
                 rows.append(cost(crate, f"{name}, {when}" if "debug" in name else name, steps, given, mirs))
         if whole:
             build = [HOSTED, "--facts", "all", "--level", "3", "--program", whole, f"bench_{crate}::main", "1", folder / "timed-whole"]
-            rows.append(cost(crate, "mir2llvm -O3, whole and linked", {"all": many(runs, *build)}, [build], [whole]))
+            rows.append(cost(crate, "mir2llvm -O3, whole and linked", {"all": many(runs, *build)}, [build], [whole, *allocator_inputs()]))
             cgus = [int(it) for it in os.environ.get("MIR2LLVM_BENCH_CGUS", "1,4,64").split(",")]
             allocators = ["system"] + [
                 name
@@ -535,7 +544,7 @@ def compile_all(crates, runs):
                     else:
                         build += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
                     build += ["--program", whole, f"bench_{crate}::main", str(units), folder / f"timed-whole-{units}-{allocator}"]
-                    rows.append(cost(crate, f"mir2llvm -O3, whole {units} CGUs {allocator}", {"all": many(runs, *build)}, [build], [whole]))
+                    rows.append(cost(crate, f"mir2llvm -O3, whole {units} CGUs {allocator}", {"all": many(runs, *build)}, [build], [whole, *allocator_inputs()]))
         if X64 and not MAC:
             inside, build = with_rattle(crate, folder / "rattle")
             rows.append(cost(crate, "Rattle -O3, from source", {"all": many(runs, *build, inside=inside)}, [build], []))
