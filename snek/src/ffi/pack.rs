@@ -90,13 +90,20 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
         .copied()
         .filter(|it| !matches!(it, Language::Web))
         .collect();
+    let allow_breaking = languages.iter().any(|it| {
+        matches!(
+            it,
+            Language::C | Language::Cpp | Language::Go | Language::Swift
+        )
+    });
     if !native_languages.is_empty() {
         super::run(Task {
             programs: vec![program.to_owned()],
             lang: native_languages,
             out: Some(bindings.clone()),
             lock: false,
-            breaking: breaking_allowed(&repo, &folder, &library, &source, &package_version)?,
+            breaking: allow_breaking
+                && breaking_allowed(&repo, &folder, &library, &source, &package_version)?,
         })
         .with_context(|| format!("generate bindings for {program}"))?;
     }
