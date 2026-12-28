@@ -186,8 +186,8 @@ impl Go<'_> {
             Type::Unit => "struct{}".into(),
             Type::Bool => "bool".into(),
             Type::Int(int) => go_int(*int).into(),
-            Type::F32 => "float32".into(),
-            Type::F64 => "float64".into(),
+            Type::F32 | Type::MaybeNanF32 => "float32".into(),
+            Type::F64 | Type::MaybeNanF64 => "float64".into(),
             Type::U128 => format!("{of}U128"),
             Type::I128 => format!("{of}I128"),
             Type::Record(i) => format!("{of}{}", pascal(&api.records[*i].path[1..])),
@@ -788,6 +788,12 @@ impl Writer<'_> {
                 body.enters += &format!(
                     "\tif err = {e}.enter_(); err != nil {{\n\t\treturn\n\t}}\n\tdefer {e}.leave_()\n"
                 );
+                if self.is_borrowing(*object) {
+                    let keeps = format!("{e}.keeps_()");
+                    body.enters += &format!(
+                        "\tif keeps := {keeps}; keeps != nil && keeps.enter_() == nil {{\n\t\tdefer keeps.leave_()\n\t}}\n"
+                    );
+                }
                 if is_owned {
                     body.ends += &format!("\t{e}.end_()\n");
                 }
@@ -805,6 +811,12 @@ impl Writer<'_> {
                 } else {
                     body.enters += &format!(
                         "\tif err = {e}.enter_(); err != nil {{\n\t\treturn\n\t}}\n\tdefer {e}.lender.leave_()\n"
+                    );
+                }
+                if self.is_borrowing(*i) {
+                    let keeps = format!("{e}.lender.keeps_()");
+                    body.enters += &format!(
+                        "\tif keeps := {keeps}; keeps != nil && keeps.enter_() == nil {{\n\t\tdefer keeps.leave_()\n\t}}\n"
                     );
                 }
                 let suffix = if matches!(c, Ty::Mut(_)) {

@@ -48,8 +48,8 @@ impl Go<'_> {
     fn number(&self, ty: &Type, digits: &str) -> Result<String> {
         let go = self.0.gives(ty);
         Ok(match ty {
-            Type::F32 => format!("float32_of({digits})"),
-            Type::F64 => format!("float64_of({digits})"),
+            Type::F32 | Type::MaybeNanF32 => format!("float32_of({digits})"),
+            Type::F64 | Type::MaybeNanF64 => format!("float64_of({digits})"),
             Type::U128 | Type::I128 => {
                 let it: u128 = match digits.starts_with('-') {
                     true => digits.parse::<i128>()?.cast_unsigned(),
@@ -128,8 +128,8 @@ impl Language for Go<'_> {
         Ok(match shape {
             Shape::Bool(it) => format!("{got} == {it}"),
             Shape::Number(it) => match ty {
-                Type::F32 => format!("bits_of_float32({got}) == {it}"),
-                Type::F64 => format!("bits_of_float64({got}) == {it}"),
+                Type::F32 | Type::MaybeNanF32 => format!("bits_of_float32({got}) == {it}"),
+                Type::F64 | Type::MaybeNanF64 => format!("bits_of_float64({got}) == {it}"),
                 _ => format!("{got} == ({})", self.number(ty, it)?),
             },
             Shape::None => format!("!{got}.Some"),
