@@ -254,6 +254,19 @@ fn resume_indexed_tags(
         };
         if entry.vers == krate.version && remote.is_none() {
             candidates.push((krate, entry.cksum.clone(), entries.len() == 1));
+        } else if !dry_run
+            && entry.vers == krate.version
+            && remote.as_deref() == Some(commit)
+            && !github_release_exists(
+                repository_root,
+                workspace,
+                &tag(&krate.name, &krate.version),
+            )?
+        {
+            // The tag was pushed, but GitHub Release creation failed. Return it to the normal
+            // publish loop so registration, tag verification, and release creation are retried in
+            // their intended order.
+            candidates.push((krate, entry.cksum.clone(), entries.len() == 1));
         }
     }
     if candidates.is_empty() {
@@ -307,7 +320,6 @@ fn resume_indexed_tags(
             "published {} does not match the current checkout, so its missing tag cannot be resumed",
             krate.name
         );
-        push_tag(repository_root, &tag(&krate.name, &krate.version), commit)?;
     }
     Ok(resume)
 }
@@ -549,7 +561,6 @@ fn upload_archive(
         "license",
         "license-file",
         "repository",
-        "readme",
         "links",
     ] {
         if let Some(value) = package.get(key) {
@@ -615,50 +626,76 @@ fn add_dependencies(
     target: Option<&str>,
 ) {
     for (key, value) in entries {
-        let (version_req, package_name, features, optional, default_features, registry) =
-            match value {
-                toml::Value::String(req) => {
-                    (req.clone(), key.clone(), Vec::new(), false, true, None)
-                }
-                toml::Value::Table(value) => (
-                    value
-                        .get("version")
-                        .and_then(toml::Value::as_str)
-                        .unwrap_or("*")
-                        .to_owned(),
-                    value
-                        .get("package")
-                        .and_then(toml::Value::as_str)
-                        .unwrap_or(key)
-                        .to_owned(),
-                    value
-                        .get("features")
-                        .and_then(toml::Value::as_array)
-                        .map(|it| {
-                            it.iter()
-                                .filter_map(toml::Value::as_str)
-                                .map(str::to_owned)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    value
-                        .get("optional")
-                        .and_then(toml::Value::as_bool)
-                        .unwrap_or(false),
-                    value
-                        .get("default-features")
-                        .and_then(toml::Value::as_bool)
-                        .unwrap_or(true),
-                    value.get("registry").and_then(toml::Value::as_str),
-                ),
-                _ => ("*".to_owned(), key.clone(), Vec::new(), false, true, None),
-            };
+        let (
+            version_req,
+            package_name,
+            features,
+            optional,
+            default_features,
+            registry,
+            explicit_name_in_toml,
+        ) = match value {
+            toml::Value::String(req) => (
+                req.clone(),
+                key.clone(),
+                Vec::new(),
+                false,
+                true,
+                None,
+                false,
+            ),
+            toml::Value::Table(value) => (
+                value
+                    .get("version")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or("*")
+                    .to_owned(),
+                value
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(key)
+                    .to_owned(),
+                value
+                    .get("features")
+                    .and_then(toml::Value::as_array)
+                    .map(|it| {
+                        it.iter()
+                            .filter_map(toml::Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                value
+                    .get("optional")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(false),
+                value
+                    .get("default-features")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(true),
+                value.get("registry").and_then(toml::Value::as_str),
+                value
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|package| package != key),
+            ),
+            _ => (
+                "*".to_owned(),
+                key.clone(),
+                Vec::new(),
+                false,
+                true,
+                None,
+                false,
+            ),
+        };
         let mut dependency = json!({
             "name": package_name,
             "version_req": version_req,
             "features": features,
             "optional": optional,
             "default_features": default_features,
+            "explicit_name_in_toml": explicit_name_in_toml,
             "kind": kind,
         });
         if let Some(target) = target {

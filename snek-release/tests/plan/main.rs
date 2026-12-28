@@ -2826,6 +2826,74 @@ fn publish_dry_run_uses_the_local_index_without_side_effects() {
     assert_eq!(fixture.git(&["show-ref", "--tags"]), before);
 }
 
+fn add_rattle_fixture(root: &Path, path: &str) {
+    let source = root.join(path);
+    write(&source.join("snek.toml"), "[rs]\nexports = []\n");
+    let package = b"{}\n";
+    let hash: String = Sha256::digest(package)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    write(
+        &source.join("mir/rpkg.json"),
+        std::str::from_utf8(package).unwrap(),
+    );
+    write(
+        &source.join("mir/rpkg.sha256"),
+        &format!("{hash}  rpkg.json\n"),
+    );
+}
+
+#[test]
+fn release_materializes_standalone_and_nested_rattle_packages() {
+    let fixture = Fixture::new(
+        "\n[package]\nname = \"rootcrate\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\ndescription = \"root\"\n",
+        &[("member", "0.1.0", "")],
+    );
+    add_rattle_fixture(&fixture.root, "member");
+    add_rattle_fixture(&fixture.root, "rattle/one");
+    add_rattle_fixture(&fixture.root, "rattle/two");
+    fixture.publish();
+    fixture.edit("src/lib.rs", "pub fn root_change() {}\n");
+    fixture.edit("member/src/lib.rs", "pub fn member_change() {}\n");
+    fixture.commit("fix: materialize Rattle packages", "");
+
+    let log = fixture.root.join("materialized.log");
+    let snek = tool(
+        &fixture,
+        "tools/snek",
+        "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$3\" >> \"$MATERIALIZED_LOG\"\ncase \"$3\" in\n  member) dir=member ;;\n  one|two) dir=rattle/$3 ;;\n  *) exit 1 ;;\nesac\nmkdir -p \"$dir/src/generated\"\nprintf 'pub fn generated() {}\\n' > \"$dir/src/generated/lib.rs\"\n",
+        "@echo off\necho %3>>%MATERIALIZED_LOG%\n",
+    );
+    let plan = fixture
+        .run_with(|command| {
+            command.env("SNEK", fixture.root.join(snek));
+            command.env("MATERIALIZED_LOG", &log);
+        })
+        .unwrap();
+    assert!(
+        plan["crates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|krate| { krate["name"] == "rootcrate" })
+    );
+    assert!(
+        plan["crates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|krate| { krate["name"] == "member" })
+    );
+    let materialized_text = std::fs::read_to_string(log).unwrap();
+    let mut materialized: Vec<_> = materialized_text.lines().collect();
+    materialized.sort();
+    assert_eq!(materialized, ["member", "one", "two"]);
+    assert!(!fixture.root.join("member/src/generated").exists());
+    assert!(!fixture.root.join("rattle/one/src/generated").exists());
+    assert!(!fixture.root.join("rattle/two/src/generated").exists());
+}
+
 #[test]
 fn first_release_is_additive_and_fails_a_fix_ceiling() {
     let fixture = Fixture::new(

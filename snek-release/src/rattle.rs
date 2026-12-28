@@ -46,6 +46,11 @@ pub fn check(
         .get("mir_url")
         .and_then(toml::Value::as_str)
         .map(str::to_owned);
+    let crates_dir = root_manifest(&root)?
+        .get("crates_dir")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("rattle")
+        .to_owned();
     let cache = cache_dir()?;
     let mut reports = BTreeMap::new();
     for krate in crates {
@@ -58,7 +63,7 @@ pub fn check(
                 continue;
             }
             let source = &rattle.source;
-            let hash = committed(source, &root)?;
+            let hash = committed(source, &root, &crates_dir)?;
             let Some(version) = published.get(&krate.name) else {
                 report.notes.push(format!(
                     "{}: no published Rattle baseline, so the interface diff is skipped",
@@ -333,7 +338,7 @@ fn hash_line(bytes: &[u8]) -> Result<String> {
 /// Verify the committed records before using a package. This catches a merge of MIR from one
 /// proof with source records from another proof, which would otherwise make the semver result
 /// meaningless.
-fn committed(source: &Path, repository: &Path) -> Result<String> {
+fn committed(source: &Path, repository: &Path, crates_dir: &str) -> Result<String> {
     let mir = source.join("mir");
     let hash_file = fs::read(mir.join("rpkg.sha256"))
         .with_context(|| format!("reading {}/mir/rpkg.sha256", source.display()))?;
@@ -371,7 +376,7 @@ fn committed(source: &Path, repository: &Path) -> Result<String> {
                 || name == "SNEK_PRINT_DIGEST"
                 || name == "SNEK_INTERPRET_DIGEST"
                 || name.contains(':')
-                || bundled_source(name)
+                || bundled_source(name, crates_dir)
             {
                 continue;
             }
@@ -402,13 +407,19 @@ fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn bundled_source(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("rattle/") else {
+fn bundled_source(name: &str, crates_dir: &str) -> bool {
+    let mut components = Path::new(name).components();
+    let Some(Component::Normal(root)) = components.next() else {
         return false;
     };
-    let folder = rest.split('/').next().unwrap_or_default();
+    if root != "rattle" && root != crates_dir {
+        return false;
+    }
+    let Some(Component::Normal(folder)) = components.next() else {
+        return false;
+    };
     matches!(
-        folder,
+        folder.to_str().unwrap_or_default(),
         "mirtext"
             | "interpret"
             | "cpython"
@@ -583,7 +594,33 @@ mod tests {
         )
         .expect("hash file");
         assert_eq!(
-            committed(&source, root.path()).expect("fresh records"),
+            committed(&source, root.path(), "rattle").expect("fresh records"),
+            package_hash
+        );
+    }
+
+    #[test]
+    fn committed_skips_bundled_sources_under_custom_crates_dir() {
+        let root = tempfile::tempdir().expect("repository");
+        let source = root.path().join("rs/example");
+        let mir = source.join("mir");
+        fs::create_dir_all(&mir).expect("mir directory");
+        fs::create_dir_all(source.join("src")).expect("source directory");
+        fs::write(source.join("src/lib.rt"), b"fn example() {}").expect("source");
+        let source_hash = hex(Sha256::digest(b"fn example() {}"));
+        let bundled_hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let sources =
+            format!("{source_hash}  rs/example/src/lib.rt\n{bundled_hash}  rs/record/src/lib.rt\n");
+        fs::write(mir.join("sources.sha256"), &sources).expect("sources");
+        let sources_hash = hex(Sha256::digest(sources.as_bytes()));
+        let package_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        fs::write(
+            mir.join("rpkg.sha256"),
+            format!("{package_hash}  rpkg.json\n{sources_hash}  sources.sha256\n"),
+        )
+        .expect("hash file");
+        assert_eq!(
+            committed(&source, root.path(), "rs").expect("fresh records"),
             package_hash
         );
     }
