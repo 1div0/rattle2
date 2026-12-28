@@ -174,7 +174,10 @@ fn moq_jitter_usize_slice_width() {
     let folder = source("moq_jitter");
     let source = Source::read(
         &folder,
-        vec!["moq_jitter::jitter::impl-Jitter::expect".to_owned()],
+        vec![
+            "moq_jitter::jitter::impl-Jitter::expect".to_owned(),
+            "moq_jitter::jitter::impl-Jitter::new".to_owned(),
+        ],
     )
     .expect("its sources");
     let out = tempfile::tempdir().expect("a folder");
@@ -193,6 +196,10 @@ fn moq_jitter_usize_slice_width() {
         .as_u64()
         .expect("lent slice");
     assert_eq!(description["memories"][lent as usize]["linear"], 4);
+    let given = json!({ "run": "jitter", "folder": out.path() });
+    for seen in everywhere(&Engine::ALL, &given) {
+        assert_eq!(seen, json!(true));
+    }
 }
 
 #[test]

@@ -171,10 +171,11 @@ function getElement(view, at, type, stride = type.integer?.[0] / 8) {
 }
 
 export async function main([input], host) {
-	const { folder, crates, borrows, first, second, lent, widths, nan } = JSON.parse(input);
+	const { run, folder, crates, borrows, first, second, lent, widths, nan } = JSON.parse(input);
 	if (first && second) return contractChecks(first, second, host);
 	if (lent) return lentChecks(lent, JSON.parse(input).crate, host);
 	if (widths) return lentWidthChecks(widths, host);
+	if (run === "jitter") return jitterWidth(folder, host);
 	const { instantiate, RegionPool } = await host.load(folder + "/index.mjs");
 	const json = await host.text(folder + "/index.json");
 	const description = JSON.parse(json);
@@ -204,6 +205,19 @@ export async function main([input], host) {
 		results[name].uncalled = results[name].uncalled.length;
 	}
 	return results;
+}
+
+async function jitterWidth(folder, host) {
+	const { instantiate } = await host.load(folder + "/index.mjs");
+	const json = await host.text(folder + "/index.json");
+	const api = await instantiate(await host.bytes(folder + "/index.wasm"), json);
+	const jitter = api.moq_jitter.Jitter.new(0n, 1n, 1n, false);
+	const region = api.region(16384, 8);
+	const view = new DataView(region.bytes.buffer, region.bytes.byteOffset, region.bytes.byteLength);
+	view.setUint32(0, 5, true);
+	view.setUint32(4, 7, true);
+	api.moq_jitter.Jitter.expect(jitter, region);
+	return true;
 }
 
 async function contractChecks(first, second, host) {

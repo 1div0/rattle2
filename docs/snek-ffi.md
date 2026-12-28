@@ -415,7 +415,7 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 - **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `rattle2-moq` have, a value that borrows another inside an `Option`, a tuple or any other value, one that isn't `Sync` or borrows for two lifetimes, and a call that changes two such values, or changes one and gives a borrow. The package for Node has no `package.json` until [the packager](../quest/m13/ffi-release.md) writes one.
 
-**Bulk byte copies reduce WebAssembly payload conversion time.** `just snek-ffi-javascript-measure` makes the same calls through `snek ffi`, rust2, and WebAssembly in one Node 24 process. At a 1,200-byte payload, its current medians are shown below. The WebAssembly path uses one bulk Wasm call and one independent `Uint8Array` copy.
+**Bulk byte copies reduce WebAssembly payload conversion time.** `just snek-ffi-javascript-measure` makes the same calls through `snek ffi`, the former rust2 WebAssembly path, and the current WebAssembly package in one Node 24 process. At a 1,200-byte payload, its current medians are shown below. The WebAssembly path uses one bulk Wasm call and one independent `Uint8Array` copy.
 
 | With a payload of 1,200 bytes | rust2 copies | `snek ffi` copies | rust2 | `snek ffi` | WebAssembly by `snek js` |
 |---|---:|---:|---:|---:|---:|
@@ -430,7 +430,7 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 | Get one, copied | 2 | 1 | 0.903 µs | 2.309 µs | 4.494 µs |
 | Make a cache, and drop it | 0 | 0 | 0.098 µs | 0.625 µs | 0.633 µs |
 
-These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's byte-list conversions use one bulk Wasm call and one independent `Uint8Array` copy.
+These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. The former rust2 WebAssembly path's byte-list conversions used one bulk Wasm call and one independent `Uint8Array` copy. The current `snek js` package has the same conversion contract.
 
 | Bytes of the addon for x86-64 Linux | `snek ffi` | rust2 |
 |---|---:|---:|

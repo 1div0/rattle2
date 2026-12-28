@@ -116,5 +116,7 @@ function shared(given, host) {
 
 export function main([input], host) {
 	const { run, ...given } = JSON.parse(input);
-	return { replay: replays, operators, runtime, binding, borrows, lends, exhausted, kept, trapped, shared }[run](given, host);
+	return { replay: replays, operators, runtime, binding, borrows, lends, exhausted, kept, trapped, shared,
+		jitter: (given, host) => checks([JSON.stringify({ run: "jitter", ...given })], host),
+	}[run](given, host);
 }
