@@ -6,8 +6,9 @@ targets = ["host", "wasm32"]
 repository = "kixel-ai/rattle2"
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+[rattle.hosts.x86_64-linux]
 compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-stdlib = { release = "stdlib-3237c149", sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa" }
+stdlib = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
 [upstream.moq]
 url = "https://github.com/moq-dev/moq"
 pins = { wire = "e0c7a57fbdca1d71c3e7b57f670f848f2e3d18a5" }
@@ -266,7 +267,10 @@ fn an_unknown_key_is_refused() {
     }
     for more in [
         "target = []\n",
-        "[rattle.stdlib2]\n",
+        "[rattle.stdlib]\n",
+        "[rattle.hosts.aarch64-darwin]\ncompiler = \"f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0\"\n\
+         stdlib = \"ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa\"\n",
+        "[rattle.hosts.aarch64-linux]\ncompiler = \"f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0\"\n",
         "[upstream.a]\nurl = \"\"\npin = {}\n",
     ] {
         let text = if more.starts_with('[') {
@@ -300,10 +304,6 @@ fn only_a_commit_is_a_pin() {
         Manifest::new(toml::from_str(&ROOT.replace(from, to)).unwrap(), Vec::new()).unwrap_err()
     };
     // A script would run it.
-    assert!(matches!(
-        changed("stdlib-3237c149", "$(id)"),
-        Error::BadWord(_)
-    ));
     assert!(matches!(
         changed("kixel-ai/rattle2", "--repo"),
         Error::BadWord(_)

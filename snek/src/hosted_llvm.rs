@@ -175,7 +175,7 @@ pub(crate) fn host_target() -> Result<Target> {
 
 /// Whether this binary should use the hosted backend for executable-running paths.
 pub(crate) const fn use_hosted() -> bool {
-    !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    !crate::is_native()
 }
 
 /// Checks the tools only on the path that is about to compile native code.
@@ -222,6 +222,27 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
     )
 }
 
+/// Refuses to compile other MIR than what a verdict is about. The package is of the same joined bodies as `joined`, and has
+/// `os::thread_local::destroy_all` of the proven standard library besides.
+pub(crate) fn check_proven(
+    entry: &str,
+    joined: Option<&[u8]>,
+    verdict: Option<&[u8]>,
+    is_proven: bool,
+) -> Result<()> {
+    match (joined, verdict) {
+        (None, None) if !is_proven => Ok(()),
+        (Some(joined), Some(verdict)) => {
+            anyhow::ensure!(
+                joined == verdict,
+                "the joined MIR of `{entry}` isn't the one that was proven, so nothing compiles it"
+            );
+            Ok(())
+        }
+        _ => bail!("the hosted build of `{entry}` lacks the MIR to compare with its proof"),
+    }
+}
+
 /// A content-addressed hosted executable builder.
 pub(crate) struct Builder {
     target: Target,
@@ -234,6 +255,15 @@ impl Builder {
             target: host_target()?,
             cache,
         })
+    }
+
+    /// One for ARM64 Linux on any host, for tests that compile nothing.
+    #[cfg(test)]
+    pub(crate) fn of_arm64(cache: PathBuf) -> Self {
+        Self {
+            target: Target::LinuxArm64,
+            cache,
+        }
     }
 
     /// Compiles a hosted package and returns its executable. A matching cache entry uses no LLVM.
@@ -386,6 +416,24 @@ mod test {
     const FIXTURE: &[u8] = br#"{"hosted_version":1,"program":[{"function":{"body":[{"return":["u8","0"]}],"entry":null,"generics":{"parameters":0,"terms":[]},"hint":[],"name":"fixture::main","parameters":[],"result":"u8","variables":[]}}],"shims":[]}"#;
 
     #[test]
+    fn a_proven_build_needs_the_mir_of_its_proof() {
+        let check = |joined: Option<&str>, verdict: Option<&str>, is_proven| {
+            let [joined, verdict] = [joined, verdict].map(|it| it.map(str::as_bytes));
+            check_proven("a::main", joined, verdict, is_proven).map_err(|it| it.to_string())
+        };
+        check(Some("same"), Some("same"), true).unwrap();
+        check(None, None, false).unwrap();
+        for is_proven in [true, false] {
+            let error = check(Some("other"), Some("same"), is_proven).unwrap_err();
+            assert!(error.contains("isn't the one that was proven"), "{error}");
+        }
+        for (joined, verdict) in [(None, None), (Some("same"), None), (None, Some("same"))] {
+            let error = check(joined, verdict, true).unwrap_err();
+            assert!(error.contains("lacks the MIR"), "{error}");
+        }
+    }
+
+    #[test]
     fn hosted_selection_keeps_x86_native_default() {
         assert_eq!(
             use_hosted(),
@@ -430,7 +478,7 @@ mod test {
     }
 
     /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
-    /// The package is generated on x86-64 because the pinned Rattle compiler is x86-64-only,
+    /// The package is generated on x86-64 because its generator runs our tools as Rattle compiles them, which is only for x86-64,
     /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
     #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
     #[test]

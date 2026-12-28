@@ -39,9 +39,7 @@ pub fn status(chosen: &Chosen, target: Option<Target>) -> Result<()> {
             println!("{it}");
         }
     }
-    println!(
-        "this host cannot run Rattle or hosted mir2llvm programs, so nothing can be proven or tested here"
-    );
+    println!("this `snek` can't run Rattle on this host, so nothing can be proven or tested here");
     Ok(())
 }
 

@@ -6,6 +6,8 @@ set -euo pipefail
 unset RATTLE2_NO_CACHE
 
 cd "$(dirname "$0")/.."
+# Elsewhere `mir2llvm` makes the executables, with the LLVM of its shell.
+if [ "$(uname -m)" != x86_64 ] && [ -z "${MIR2LLVM_CLANG:-}" ]; then exec nix develop .#llvm --command rattle/test.sh; fi
 here=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -26,6 +28,8 @@ fail() {
 # Rattle's own cache stays the same, and `snek` gets a new one.
 mkdir -p "$work/cache" "$work/one/rattle"
 ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/rattle2" "$work/cache/rattle2"
+# Elsewhere the Rust decides, and the toolchain has no runner.
+if [ "$(uname -m)" != x86_64 ]; then export SNEK_RUNNER="${SNEK_RUNNER:-rust}"; fi
 # Keep the toolchain's runner but none of the receipts of other runs.
 if [ -z "${SNEK_RUNNER:-}" ]; then
 	mkdir "$work/cache/snek"
@@ -536,7 +540,8 @@ tests() { "$snek" prove --tests rattle/test_double >"$work/log" 2>&1; }
 if tests; then fail "a crate without tests passed them"; fi
 printf '#[test]\nfn doubles() {\n    assert!(double(3) == 6);\n}\n' >>"$double"
 tests || fail "a passing test"
-says "rattle/test_double: tested (Rattle's own binary)"
+if [ "$(uname -m)" = x86_64 ]; then made="Rattle's own binary"; else made=mir2llvm; fi
+says "rattle/test_double: tested ($made)"
 sed -i 's/double(3) == 6/double(3) == 7/' "$double"
 if tests; then fail "a failing test passed"; fi
 says '0 passed, 1 failed'

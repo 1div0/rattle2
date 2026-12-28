@@ -1,42 +1,28 @@
 #!/usr/bin/env bash
-# bootstrap-arm64-tools.sh BOOTSTRAP_STDLIB OUTPUT [LIBRARY...]
+# bootstrap-arm64-tools.sh PACKAGES OUTPUT
 #
-# Compile the five unproved tools from the x86-64 bundle's hosted MIR on ARM64.
-# No executable from the bootstrap directory runs here.
+# Compiles the five unproved tools from the MIR that `packages.sh` wrote on ARM64, each as one static executable, and keeps that MIR
+# beside them. It runs in the same shell as bootstrap-arm64.sh.
 set -euo pipefail
 
-[ $# -ge 2 ] || {
-	echo "usage: $0 BOOTSTRAP_STDLIB OUTPUT [LIBRARY...]" >&2
-	exit 2
+[ $# = 2 ] || {
+	echo "usage: $0 PACKAGES OUTPUT" >&2; exit 2
 }
 [ "$(uname -m)" = aarch64 ] || {
-	echo "error: this bootstrap must run on aarch64" >&2
-	exit 1
+	echo "error: this bootstrap must run on aarch64" >&2; exit 1
 }
-
 bootstrap=$(realpath "$1")
 output=$(realpath -m "$2")
-shift 2
-tools=(join hosted_mir mirtext interpret lines)
-mkdir -p "$output"
-for name in "${tools[@]}"; do
-	cp "$bootstrap/$name.hosted.json" "$output/"
-done
+: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
-cd "$repo"
-cargo build --manifest-path "$repo/Cargo.toml" -p mir2llvm --example hosted
-driver=${CARGO_TARGET_DIR:-$repo/target}/debug/examples/hosted
-[ -x "$driver" ] || {
-	echo "error: cargo did not build $driver" >&2
-	exit 1
-}
-jobs=${JOBS:-$(nproc)}
-for tool in "${tools[@]}"; do
-	"$driver" "$output/$tool.hosted.json" "$tool::main" "$jobs" "$output/$tool" "$@"
-	readelf -h "$output/$tool" | grep -q 'Machine:.*AArch64' || {
-		echo "error: $output/$tool is not an AArch64 executable" >&2
-		exit 1
-	}
+cd "$(dirname "$0")/.."
+mkdir -p "$output"
+cargo build --release -p mir2llvm --example hosted
+for tool in join hosted_mir mirtext interpret lines; do
+	cp "$bootstrap/$tool.hosted.json" "$output/"
+	"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" "$output/$tool.hosted.json" "$tool::main" \
+		64 "$output/$tool"
+	llvm-strip --strip-debug "$output/$tool"
+	rattle/static.sh "$output/$tool"
+	sha256sum "$output/$tool"
 done
-sha256sum "$output"/{join,hosted_mir,mirtext,interpret,lines}

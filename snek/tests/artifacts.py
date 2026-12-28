@@ -125,8 +125,12 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
         archive.addfile(info, io.BytesIO(b"tool"))
     bundle = packed(tar.getvalue())
     commit = "0" * 40
-    config.write_text(base + f'[rattle]\ncommit = "{commit}"\ncompiler = "{sha(b"tool")}"\n'
-                      f'[rattle.stdlib]\nrelease = "pinned"\nsha256 = "{sha(bundle)}"\n')
+    config.write_text(base + f'[rattle]\ncommit = "{commit}"\nhosts = {{}}\n')
+    run("toolchain", error="which has none")
+    # A host that can't prove, such as macOS, takes the bundle of x86-64 Linux.
+    config.write_text(base + f'[rattle]\ncommit = "{commit}"\n' + "".join(
+        f'[rattle.hosts.{host}]\ncompiler = "{sha(b"tool")}"\nstdlib = "{sha(bundle)}"\n'
+        for host in ["aarch64-linux", "x86_64-linux"]))
     (root / "rattle2" / commit / "src").mkdir(parents=True)
     stdlib = f"/public/stdlib-{sha(bundle)}.tar.zst"
     objects[stdlib] = b"wrong"

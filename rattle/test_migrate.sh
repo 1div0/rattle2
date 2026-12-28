@@ -3,6 +3,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# Elsewhere `mir2llvm` makes the executables, with the LLVM of its shell.
+if [ "$(uname -m)" != x86_64 ] && [ -z "${MIR2LLVM_CLANG:-}" ]; then exec nix develop .#llvm --command rattle/test_migrate.sh; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

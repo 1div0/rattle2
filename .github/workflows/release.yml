@@ -68,12 +68,13 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           VERSION: ${{ inputs.version }}
         run: snek/release.sh "$PLATFORM" "$VERSION" release
-      # From the archive, in a repository of its own. No runner has our proven standard library, so it proves nothing.
+      # From the archive, in a repository of its own. These runners have too little memory for the proofs, which `just ci` tests.
       - name: Test
         env:
           PLATFORM: ${{ matrix.platform }}
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
+          SNEK_STANDALONE_PROVE: "0"
         run: |
           mkdir installed
           tar -xzf "release/snek-$PLATFORM.tar.gz" -C installed
@@ -118,5 +119,5 @@ jobs:
         run: |
           cd release
           gh release create "$TAG" --latest --target "$GITHUB_SHA" --title "$TAG" \
-            --notes 'The `snek` of this commit for hosts without Nix. Only x86-64 Linux proves. `snek` stages each trusted step in a fresh read-only directory without `bwrap` or Nix `rattle-root`.' \
+            --notes 'The `snek` of this commit for hosts without Nix. x86-64 and ARM64 Linux prove. `snek` stages each trusted step in a fresh read-only directory without `bwrap` or Nix `rattle-root`.' \
             snek-*.tar.gz SHA256SUMS
