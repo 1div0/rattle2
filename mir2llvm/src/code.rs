@@ -681,6 +681,12 @@ impl<'o> Code<'o> {
                 self.value(format_args!("select {flag} {is_nan}, {ty} {nan}, {ty} {a}"))
             }
             (Kind::Float(_), Unary::Sqrt) => self.intrinsic("sqrt", scalar, &[a]),
+            // WebAssembly has an instruction for each but this one, and there LLVM would call C.
+            (Kind::Float(_), Unary::ToWhole(Rounding::TiesAway))
+                if self.options.target.is_wasm() =>
+            {
+                self.rounded_away(scalar, a)
+            }
             (Kind::Float(_), Unary::ToWhole(way)) => {
                 let name = match way {
                     Rounding::TowardZero => "trunc",
@@ -689,17 +695,29 @@ impl<'o> Code<'o> {
                     Rounding::TiesAway => "round",
                     Rounding::TiesEven => "roundeven",
                 };
-                // ARM64 has an instruction for each. For x86-64 LLVM may call C, and not each system has a `roundeven`. WebAssembly has
-                // one for each but `round`, and `Self::check_calls` refuses that.
-                self.check_calls(
-                    way == Rounding::TiesAway,
-                    "`round`, with ties away from zero",
-                )?;
+                // ARM64 has an instruction for each. For x86-64 LLVM may call C, and not each system has a `roundeven`.
                 self.needs_wide |= way == Rounding::TiesEven && self.options.target.is_x86();
                 self.intrinsic(name, scalar, &[a])
             }
             _ => return no_rule("the operator", op, scalar),
         })
+    }
+
+    /// The nearest whole number, with ties away from zero, of instructions that WebAssembly has. Adding a half first would round
+    /// twice. A zero keeps its sign, and an infinity and a NaN stay, as their difference is no number.
+    fn rounded_away(&mut self, scalar: Scalar, a: &str) -> String {
+        let (ty, flag) = (scalar.text(), scalar.with(Kind::Bool).text());
+        let whole = self.intrinsic("trunc", scalar, &[a]);
+        // The difference is exact.
+        let rest = self.value(format_args!("fsub {ty} {a}, {whole}"));
+        let rest = self.intrinsic("fabs", scalar, &[&rest]);
+        let half = scalar.number("0x3FE0000000000000");
+        let is_up = self.value(format_args!("fcmp oge {ty} {rest}, {half}"));
+        let one = self.intrinsic("copysign", scalar, &[&scalar.number("1.0"), a]);
+        let more = self.value(format_args!("fadd {ty} {whole}, {one}"));
+        self.value(format_args!(
+            "select {flag} {is_up}, {ty} {more}, {ty} {whole}"
+        ))
     }
 
     fn is_nan(&mut self, scalar: Scalar, a: &str) -> String {

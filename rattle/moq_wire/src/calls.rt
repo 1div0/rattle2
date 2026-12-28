@@ -11,7 +11,9 @@ use crate::messages::{
     DatagramsResponse,
     Fetch, Identity, Interest, Kind, Listed, Message, NodeName, Offer, PathRef, Range, RangeEdit, Read, ReadError, Refresh, Retune,
     RouteHop, Server, Setup, Subscribe, SubscribeOk, SubscribeOld, SubscribeResponse, SubscribeUpdate, Track, TrackInfo, TrackKind,
-    TrackProperties, Tracks, TracksEvent, read, write,
+    TrackProperties, Tracks, TracksEvent, GroupRead, DatagramRead, SetupRead, AnnounceRead, SubscribeRead, TracksRead, GoawayRead,
+    read, read_announce, read_datagram, read_goaway, read_group, read_setup, read_subscribe,
+    read_tracks, write, write_announce, write_datagram, write_goaway, write_group, write_setup, write_subscribe, write_tracks,
 };
 use crate::path::{check_path, join_paths, relative_path, resolve_path, strip_prefix};
 use crate::{
@@ -54,6 +56,13 @@ shown! {
     }
 }
 shown! { struct Read { message, consumed } }
+shown! { struct GroupRead { message, consumed } }
+shown! { struct DatagramRead { message, consumed } }
+shown! { struct SetupRead { message, consumed } }
+shown! { struct AnnounceRead { message, consumed } }
+shown! { struct SubscribeRead { message, consumed } }
+shown! { struct TracksRead { message, consumed } }
+shown! { struct GoawayRead { message, consumed } }
 shown! { struct Group { subscribe, key, frame_start } }
 shown! { struct Probe { bitrate, rtt } }
 shown! { struct Datagram { subscribe, sequence, timestamp, payload } }
@@ -207,7 +216,68 @@ pub fn script() -> String {
     draft_objects(&mut log);
     texts(&mut log);
     whole(&mut log);
+    wrappers(&mut log);
     log.into_text()
+}
+
+/// Keeps the lite-07 player entrypoints in the interpreter recording.
+fn wrappers(log: &mut Log<Here>) {
+    let version = Version::Lite07;
+    let group = Group { subscribe: 7, key: 900, frame_start: 3 };
+    call!(log, read_group(version, &[]));
+    if let Ok(bytes) = call!(log, write_group(version, group)) {
+        call!(log, read_group(version, bytes.as_slice()));
+    }
+    let datagram = Datagram { subscribe: 3, sequence: Some(8), timestamp: 90_000, payload: vec![1, 2, 255] };
+    call!(log, read_datagram(version, &[]));
+    if let Ok(bytes) = call!(log, write_datagram(version, datagram)) {
+        call!(log, read_datagram(version, bytes.as_slice()));
+    }
+    let setup = Setup {
+        probe: ProbeLevel::None,
+        path: None,
+        role: None,
+        cost: None,
+        hop: Some(12),
+        node: None,
+        token: None,
+        ietf: false,
+        track_resync: false,
+        implementation: None,
+    };
+    call!(log, read_setup(version, &[]));
+    if let Ok(bytes) = call!(log, write_setup(version, setup)) {
+        call!(log, read_setup(version, bytes.as_slice()));
+    }
+    call!(log, read_announce(version, &[]));
+    if let Ok(bytes) = call!(log, write_announce(version, Announce::Ok)) {
+        call!(log, read_announce(version, bytes.as_slice()));
+    }
+    let subscribe = Subscribe {
+        id: 2,
+        broadcast: text("demo/me"),
+        identity: None,
+        node: None,
+        track: text("video"),
+        priority: 1,
+        max_delay: None,
+        ranges: vec![range(None, None)],
+        order: Order::Ascending,
+        meta: false,
+    };
+    call!(log, read_subscribe(version, &[]));
+    if let Ok(bytes) = call!(log, write_subscribe(version, subscribe)) {
+        call!(log, read_subscribe(version, bytes.as_slice()));
+    }
+    let tracks = Tracks { broadcast: text("demo/me"), identity: None, node: Some(node(3)) };
+    call!(log, read_tracks(version, &[]));
+    if let Ok(bytes) = call!(log, write_tracks(version, tracks)) {
+        call!(log, read_tracks(version, bytes.as_slice()));
+    }
+    call!(log, read_goaway(version, &[]));
+    if let Ok(bytes) = call!(log, write_goaway(version, text("https://example.com"))) {
+        call!(log, read_goaway(version, bytes.as_slice()));
+    }
 }
 
 /// Writes a message, and reads it again.

@@ -222,7 +222,7 @@ rattle2_moq_wire_read(version, kind, chunk, &read, &read_error, &status);       
 
 The 33,480 calls that TypeScript and Python make no longer go through C. They vary what the crates compute, which is the same MIR, and not how a value crosses. A few errors are in no recorded call, so nothing checks their numbers in C but [the shared generator's tests](../snek-ffi/test.sh).
 
-**How large it is** is [above](#other-languages-without-rust2). Most of it is a C function for each getter, constructor, comparison, hash and text for debugging of each type, and an app that links the static library only gets those that it calls. There is no `.wasm` of it any more, as `mir2llvm` has no such target. [`mir2wasmgc`](../mir2wasmgc) is for a browser.
+**How large it is** is [above](#other-languages-without-rust2). Most of it is a C function for each getter, constructor, comparison, hash and text for debugging of each type, and an app that links the static library only gets those that it calls. This native FFI has no WebAssembly package. Browser packages use `mir2llvm` directly.
 
 ## Go
 
@@ -368,7 +368,7 @@ Run `just snek-ffi-kotlin` for HotSpot or `just snek-ffi-kotlin-android` for ART
 
 ## Node and React Native
 
-`--lang node` writes a Node-API addon as Rattle, which Node, Bun and Deno load, and `--lang react-native` the package of a TurboModule over **the same Rattle**. Both have [the API of `snek js`](mir2wasmgc.md#straight-to-webassembly-gc), so a program goes from WebAssembly to native code by its import.
+`--lang node` writes a Node-API addon as Rattle, which Node, Bun and Deno load, and `--lang react-native` the package of a TurboModule over **the same Rattle**. Both have [the API of `snek js`](mir2llvm.md#for-the-web), so a program goes from WebAssembly to native code by its import.
 
 ```bash
 rattle/snek.sh ffi slab --lang node,react-native # both packages, and the Rattle addon in rattle/slab_node and rattle/slab_node_raw
@@ -406,32 +406,32 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 | One program compiles against the packages for Node, React Native and the web, and answers the same | **Tested** there, by `tsc --strict` on [`consumer.ts`](../snek-ffi/javascript/consumer.ts) |
 | No number is rounded, and a handle that moved, was freed, or is of another type, library or thread is refused | **Tested** there too, by [`misuse.mjs`](../snek-ffi/javascript/misuse.mjs), with `u64`s up to 2^64 - 1, and forged handles below the API |
 
-- **Numbers:** 64 and 128 bits are `bigint`s, and at most 32 bits `number`s. A result of at most 32 unsigned bits has the type `U53`. [No larger one does yet](../quest/m14/wasmgc-subtype-enums.md), also where a type says that it is at most 2^53 - 1. Any other argument throws, and none is converted.
+- **Numbers:** 64 and 128 bits are `bigint`s, and at most 32 bits `number`s. A result of at most 32 unsigned bits has the type `U53`. No larger one has that type yet, also where a type says that it is at most 2^53 - 1. Any other argument throws, and none is converted.
 - **Each conversion is a call.** `view` lends JavaScript's bytes, `Vec_u8.make` and `String.make` copy to values of Rattle's, and `bytes` and `split` copy back.
-- **What a value keeps is never JavaScript's memory**, which a program may change, detach or transfer at any time. So a function whose result borrows its `&[u8]` or `&str` takes a `Vec_u8` or a `String`, and no region: `Reader.over(Vec_u8.make(bytes))`. `snek js` has a region there, the one place where the two APIs differ.
+- **What a value keeps is never JavaScript's memory**, which a program may change, detach or transfer at any time. So a function whose result borrows its `&[u8]` or `&str` takes a `Vec_u8` or a `String`, and no region: `Reader.over(Vec_u8.make(bytes))`. `snek js` has a region there, and its wasm32 linear-memory handles are not garbage-collected.
 - **Nobody makes a value that borrows** but a function of the crate, so its type has no `make`, and `duplicate` refuses it. `split` gives the fields of one that shows them, with what it borrows as a borrow of its own, and ends its use of the lender.
 - **WebAssembly byte staging is limited to 4 GiB per instance.** A region past 4 GiB refuses, and after one that ends there no later byte conversion has room to stage.
-- **`[Symbol.dispose]()` drops a value**, also at the end of a `using`, and does nothing the second time. It throws while [something borrows the value](#values-that-borrow-another). A value that the engine collects is dropped too. React Native does that at the next call, or when the runtime ends, since Hermes may collect on another thread.
+- **`[Symbol.dispose]()` drops a value**, also at the end of a `using`, and does nothing the second time. It throws while [something borrows the value](#values-that-borrow-another). Native bindings eventually drop a value that their engine collects. WebAssembly has no finalizer, so web callers must use `using`, call `dispose`, or wrap synchronous work in `arena`. Otherwise linear memory grows until allocation fails.
 - **A handle belongs to one `load`.** A worker loads the library itself. React Native's module refuses every thread but the one that installed it, so it can't be called where React Native runs JavaScript on the UI thread.
 - **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `rattle2-moq` have, a value that borrows another inside an `Option`, a tuple or any other value, one that isn't `Sync` or borrows for two lifetimes, and a call that changes two such values, or changes one and gives a borrow. The package for Node has no `package.json` until [the packager](../quest/m13/ffi-release.md) writes one.
 
-**Bulk byte copies reduce WebAssembly payload conversion time.** `just snek-ffi-javascript-measure` makes the same calls through `snek ffi`, rust2, and WebAssembly in one Node 24 process. At a 1,200-byte payload, its current medians are shown below. The WebAssembly path uses one bulk Wasm call and one independent `Uint8Array` copy.
+**A call costs less natively than through WebAssembly where it has a payload.** `just snek-ffi-javascript-measure` makes the same calls through rust2's Node addon, `snek ffi`'s, and the wasm32 package of `snek js` in one Node 24 process. The WebAssembly package has to copy a payload into its own memory first.
 
 | With a payload of 1,200 bytes | rust2 copies | `snek ffi` copies | rust2 | `snek ffi` | WebAssembly by `snek js` |
 |---|---:|---:|---:|---:|---:|
-| Call a method that gives a number | 0 | 0 | 0.025 µs | 0.141 µs | 0.732 µs |
-| Read a `GROUP` | 0 | 0 | 0.121 µs | 3.000 µs | 3.737 µs |
-| Write one | 0 | 0 | 0.712 µs | 3.115 µs | 3.532 µs |
-| Read one, and write it | 0 | 0 | 0.986 µs | 5.568 µs | 5.535 µs |
-| Read a datagram | 3 | 2 | 0.955 µs | 6.483 µs | 11.886 µs |
-| Write a datagram | 4 | 3 | 1.389 µs | 7.152 µs | 18.500 µs |
-| Read one, and write it again | 7 | 3 | 1.688 µs | 7.530 µs | 30.392 µs |
-| Put a frame in the cache | 2 | 1 | 0.127 µs | 0.427 µs | 3.833 µs |
-| Get one, copied | 2 | 1 | 0.903 µs | 2.309 µs | 4.494 µs |
-| Make a cache, and drop it | 0 | 0 | 0.098 µs | 0.625 µs | 0.633 µs |
+| Call a method that gives a number | 0 | 0 | 0.051 µs | 0.312 µs | 0.312 µs |
+| Read a `GROUP` | 0 | 0 | 0.234 µs | 4.245 µs | 6.015 µs |
+| Write one | 0 | 0 | 1.266 µs | 6.054 µs | 4.642 µs |
+| Read one, and write it | 0 | 0 | 1.487 µs | 7.274 µs | 8.850 µs |
+| Read a datagram | 3 | 2 | 1.479 µs | 7.006 µs | 12.436 µs |
+| Write a datagram | 4 | 3 | 1.748 µs | 6.516 µs | 25.115 µs |
+| Read one, and write it again | 7 | 3 | 2.997 µs | 9.342 µs | 25.979 µs |
+| Put a frame in the cache | 2 | 1 | 0.218 µs | 0.686 µs | 2.747 µs |
+| Get one, copied | 2 | 1 | 1.734 µs | 3.208 µs | 6.138 µs |
+| Make a cache, and drop it | 0 | 0 | 0.203 µs | 0.812 µs | 0.999 µs |
 
-These are medians of nine rounds of CPU time in Node 24 on a shared and busy host, so only compare them with each other. WebAssembly's byte-list conversions use one bulk Wasm call and one independent `Uint8Array` copy.
+These are medians of nine rounds of CPU time on a shared and busy ARM64 Linux host, so only compare them with each other.
 
 | Bytes of the addon for x86-64 Linux | `snek ffi` | rust2 |
 |---|---:|---:|

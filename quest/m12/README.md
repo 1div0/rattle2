@@ -2,7 +2,7 @@
 
 ## Goal
 
-Fewer things to trust between a contract and what runs: move `snek`'s trimmed 6-crate certificate-checking kernel (`snek_key`, `snek_ledger`, `snek_plan`, `snek_schedule`, `snek_builds`, `snek_standing`, plus proven `declares_foreign` and `modules::of_program`) to a native Rattle runner (`snek-runner`) behind the untrusted Rust planner. (Translation validation of `mir2llvm` is done, and replaced the `wasm2lean` leaf proofs; see [README.md](/docs/mir2llvm.md#each-function-against-its-mir). `mir2wasm` soundness is done for functions without floats; see [its summary](/docs/mir2wasmgc.md#a-compiler-written-in-rattle).)
+Fewer things to trust between a contract and what runs: move `snek`'s trimmed 6-crate certificate-checking kernel (`snek_key`, `snek_ledger`, `snek_plan`, `snek_schedule`, `snek_builds`, `snek_standing`, plus proven `declares_foreign` and `modules::of_program`) to a native Rattle runner (`snek-runner`) behind the untrusted Rust planner. (Translation validation of `mir2llvm` is done, and replaced the `wasm2lean` leaf proofs; see [README.md](/docs/mir2llvm.md#each-function-against-its-mir). The wasm32 web target is tested only; see [its summary](/docs/mir2llvm.md#for-the-web).)
 
 ## Plan
 
