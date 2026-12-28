@@ -505,6 +505,7 @@ dependencies = [
 name = "kodecs_h264"
 version = "0.0.0"
 dependencies = [
+ "kodecs_h264",
  "mir2rs",
  "record",
 ]

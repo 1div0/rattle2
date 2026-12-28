@@ -583,3 +583,24 @@ fn program_deps_are_resolved_and_checked() {
     assert_eq!(manifest.declared("a").unwrap(), ["external/b", "a"]);
     assert_eq!(manifest.library_declared("a").unwrap(), ["a"]);
 }
+
+#[test]
+fn both_dispatch_modes_run_on_cpus_missing_a_feature() {
+    let manifest = of(&[
+        (
+            "parser",
+            "[rs]\nexports = []\navx2 = \"leaves\"\navx2_roots = [\"parser::scan\"]",
+        ),
+        ("kernel", "[rs]\nexports = []\navx2 = true"),
+        ("other", "[rs]\nexports = []\navx2 = false"),
+    ])
+    .unwrap();
+    assert_eq!(manifest.tested_on(Runner::Avx2), ["kernel", "parser"]);
+    assert!(
+        of(&[("other", "[rs]\nexports = []\navx2_roots = [\"other::f\"]")])
+            .unwrap_err()
+            .to_string()
+            .contains("avx2_roots")
+    );
+    assert!(toml::from_str::<Rs>("exports = []\navx2 = \"leaf\"").is_err());
+}

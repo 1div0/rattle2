@@ -96,6 +96,7 @@ impl Debug for EffectFlags {
 #[derive(Debug)]
 pub struct EffectTable {
     functions: Vec<EffectFlags>,
+    direct_simd: Vec<bool>,
 }
 
 impl Index<MonoFuncId> for EffectTable {
@@ -114,15 +115,23 @@ struct Node {
 }
 
 impl EffectTable {
+    /// Only vector locals, vector statements and fused multiply-adds in the function's own MIR.
+    /// Unlike USES_SIMD this is neither inherited from callees nor assumed for unknown calls.
+    pub fn has_direct_simd(&self, id: MonoFuncId) -> bool {
+        self.direct_simd[id.0]
+    }
+
     /// Goes once through the program, each function after all that it calls. Those that call each other share what they do.
     pub(super) fn new(program: &MonoProgram) -> EffectTable {
         let mut nodes = Vec::new();
+        let mut direct_simd = Vec::with_capacity(program.functions.len());
         let wide = Wide::new(program.source);
         for it in &program.functions {
             let mut seeds = Seeds {
                 program,
                 wide: &wide,
                 own: Node::default(),
+                direct_simd: false,
             };
             match &it.kind {
                 FuncKind::Body => seeds.function(it.source, &it.scope),
@@ -136,6 +145,10 @@ impl EffectTable {
                 | FuncKind::Declared
                 | FuncKind::Refused(_) => seeds.own.flags = EffectFlags::ALL,
             }
+            if seeds.direct_simd {
+                seeds.own.flags |= EffectFlags::USES_SIMD;
+            }
+            direct_simd.push(seeds.direct_simd);
             nodes.push(seeds.own);
         }
         for it in &program.dispatches {
@@ -155,7 +168,10 @@ impl EffectTable {
         }
         let mut functions = settle(&nodes);
         functions.truncate(program.functions.len());
-        EffectTable { functions }
+        EffectTable {
+            functions,
+            direct_simd,
+        }
     }
 }
 
@@ -223,6 +239,7 @@ struct Seeds<'t, 'p> {
     program: &'t MonoProgram<'p>,
     wide: &'t Wide<'p>,
     own: Node,
+    direct_simd: bool,
 }
 
 impl Seeds<'_, '_> {
@@ -241,7 +258,7 @@ impl Seeds<'_, '_> {
             Err(_) => false,
         };
         if scope.locals.iter().any(is_vector) {
-            self.own.flags |= EffectFlags::USES_SIMD;
+            self.direct_simd = true;
         }
         let kind = |ty: Ty| {
             let own = types.resolve(ty, &scope.environment);
@@ -293,7 +310,7 @@ impl Seeds<'_, '_> {
         match statement {
             Statement::Assign(_, rvalue) => self.rvalue(rvalue),
             Statement::Vector(_, vector) => {
-                self.own.flags |= EffectFlags::USES_SIMD;
+                self.direct_simd = true;
                 if let Vector::EachLane(it) | Vector::AllOnesIf(it) = vector {
                     self.rvalue(it);
                 }
@@ -356,7 +373,7 @@ impl Seeds<'_, '_> {
             Rvalue::Intrinsic(it, ..) => it,
             // One instruction with FMA, and a call of a function without.
             Rvalue::MulAdd(..) => {
-                self.own.flags |= EffectFlags::USES_SIMD;
+                self.direct_simd = true;
                 return;
             }
             _ => return,

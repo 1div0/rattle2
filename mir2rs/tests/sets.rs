@@ -1,4 +1,4 @@
-//! What a crate has with `avx2 = true`: a second copy of what reaches a vector, and only for a CPU that has AVX2 and FMA.
+//! Dispatch at exports or SIMD leaves, and only to a set the CPU can run.
 
 /// The files of a crate that exports `c::f`, with this MIR.
 fn crate_of(interface: &str, mir: &str, avx2: bool) -> Result<[(&'static str, String); 6], String> {
@@ -9,7 +9,7 @@ fn crate_of(interface: &str, mir: &str, avx2: bool) -> Result<[(&'static str, St
 fn crate_of_goal(
     interface: &str,
     mir: &str,
-    avx2: bool,
+    avx2: impl std::fmt::Display,
     goal: mir2rs::Goal,
 ) -> Result<[(&'static str, String); 6], String> {
     let folder = tempfile::tempdir().expect("a folder");
@@ -36,6 +36,142 @@ fn c::f(_0: f64) -> f64 { let _1: f64 _1 = call c::g(_0) return _1 }
 fn c::g(_0: f64) -> f64 { hint inline_always let _1: f64 let _2: f64 _1 = mul_add.any_nan f64 _0, _0, _0 _2 = call c::h(_1) return _2 }
 fn c::h(_0: f64) -> f64 { return _0 }
 ";
+
+#[test]
+fn leaf_dispatch_keeps_the_caller_and_the_check_out_of_the_copy() {
+    let files = crate_of_goal(FLOATS, REACHES, r#""leaves""#, mir2rs::Goal::Speed).unwrap();
+    assert!(!file(&files, "api.rs").contains("pick!"));
+    let (own, copy) = file(&files, "mir.rs").split_once("pub mod avx2 {").unwrap();
+    assert!(own.contains("crate::mir::pick!(f1_g(_0))"), "{own}");
+    assert!(!copy.contains("c::f") && !copy.contains("pick!"), "{copy}");
+    assert!(
+        copy.contains("#[target_feature(enable = \"avx2,fma\")]\npub unsafe fn f1_g("),
+        "{copy}"
+    );
+    assert!(copy.contains("fn f2_h("), "{copy}");
+}
+
+/// A helper reached both directly and via a vector entry needs different calls in the two bodies.
+#[test]
+fn shared_callees_pick_only_in_the_ordinary_set() {
+    let mir = "fn c::f(_0: f64) -> f64 { let _1: f64 _1 = call c::shared(_0) _1 = call c::outer(_1) return _1 }
+        fn c::outer(_0: f64) -> f64 { let _1: f64 _1 = mul_add.any_nan f64 _0, _0, _0 _1 = call c::shared(_1) return _1 }
+        fn c::shared(_0: f64) -> f64 { let _1: f64 _1 = call c::inner(_0) return _1 }
+        fn c::inner(_0: f64) -> f64 { let _1: f64 _1 = mul_add.any_nan f64 _0, _0, _0 return _1 }";
+    let files = crate_of_goal(FLOATS, mir, r#""leaves""#, mir2rs::Goal::Speed).unwrap();
+    let (own, copy) = file(&files, "mir.rs").split_once("pub mod avx2 {").unwrap();
+    assert_eq!(own.matches("pick!(").count(), 2, "{own}");
+    assert!(copy.contains("c::shared") && copy.contains("c::inner"));
+    assert!(!copy.contains("pick!"), "{copy}");
+}
+
+#[test]
+fn explicit_roots_can_move_the_check_out_of_a_loop() {
+    let mir = "fn c::f(_0: f64) -> f64 { let _1: f64 _1 = call c::looped(_0) return _1 }
+        fn c::looped(_0: f64) -> f64 { let _1: f64 block { loop { _1 = call c::g(_0) exit 1 } } return _1 }
+        fn c::g(_0: f64) -> f64 { let _1: f64 _1 = mul_add.any_nan f64 _0, _0, _0 return _1 }";
+    let with = |root: &str| {
+        crate_of_goal(
+            FLOATS,
+            mir,
+            format!(
+                r#""leaves"
+avx2_roots = ["{root}"]"#
+            ),
+            mir2rs::Goal::Speed,
+        )
+    };
+    let files = with("c::looped").unwrap();
+    let (own, copy) = file(&files, "mir.rs").split_once("pub mod avx2 {").unwrap();
+    assert_eq!(own.matches("pick!(").count(), 1, "{own}");
+    assert!(own.contains("pick!(f1_looped("), "{own}");
+    assert!(
+        copy.contains("c::looped") && copy.contains("c::g"),
+        "{copy}"
+    );
+    assert!(!copy.contains("c::f") && !copy.contains("pick!"), "{copy}");
+    let files = with("c::f").unwrap();
+    assert!(file(&files, "api.rs").contains("pick!(f0_f("));
+    assert!(with("c::typo").unwrap_err().contains("c::typo"));
+}
+
+#[test]
+fn an_unknown_call_is_no_reason_to_copy_its_caller() {
+    let mir = r#"
+        fn c::f(_0: f64) -> f64 {
+            let _1: f64 let _2: raw_pointer let _3: u32
+            _2 = function_pointer c::identity
+            _1 = call indirect _2(_0)
+            _3 = call d::other(0:u32)
+            _1 = call c::g(_1)
+            return _1
+        }
+        fn c::identity(_0: f64) -> f64 { return _0 }
+        fn d::other(_0: u32) -> u32 { return _0 }
+        fn c::g(_0: f64) -> f64 { let _1: f64 _1 = mul_add.any_nan f64 _0, _0, _0 return _1 }
+    "#;
+    let files = crate_of_goal(
+        FLOATS,
+        mir,
+        r#""leaves"
+[rs.stand-ins]
+d = "real""#,
+        mir2rs::Goal::Speed,
+    )
+    .unwrap();
+    let (own, copy) = file(&files, "mir.rs").split_once("pub mod avx2 {").unwrap();
+    for path in ["c::f", "c::identity", "d::other"] {
+        assert!(own.contains(path) && !copy.contains(path), "{path}: {copy}");
+    }
+    assert!(copy.contains("c::g"));
+}
+
+#[test]
+fn only_the_start_code_scanner_and_its_dependencies_are_copied() {
+    for (name, callers) in [
+        (
+            "kodecs_h264",
+            [
+                "kodecs_h264::nal::split_annex_b",
+                "kodecs_h264::nal::impl-Nalu-a::next",
+            ],
+        ),
+        (
+            "moq_mux_core",
+            [
+                "moq_mux_core::annexb::find_start_code",
+                "moq_mux_core::whole::annexb_units",
+            ],
+        ),
+    ] {
+        let path = std::path::Path::new("../rattle").join(name);
+        let files = mir2rs::generate(
+            &path,
+            mir2rs::package(&path).unwrap(),
+            mir2rs::Goal::Speed,
+            None,
+        )
+        .unwrap();
+        let (own, copy) = file(&files, "mir.rs").split_once("pub mod avx2 {").unwrap();
+        assert!(!copy.contains("pick!"));
+        for path in callers {
+            assert!(own.contains(path) && !copy.contains(path), "{path}");
+        }
+        let (_, scanner) = copy.split_once("`rbsp::start_code::find`").unwrap();
+        let (_, signature) = scanner.split_once("pub unsafe fn ").unwrap();
+        let (function, _) = signature.split_once('(').unwrap();
+        assert!(own.contains(&format!("pick!({function}(")), "{function}");
+        #[cfg(target_arch = "x86_64")]
+        assert!(
+            instructions(name).iter().any(|(label, code)| {
+                label.contains("4avx2")
+                    && label.contains(function)
+                    && code.iter().any(|it| it.contains("%ymm"))
+            }),
+            "{name}: no YMM instructions in {function}"
+        );
+    }
+}
 
 #[test]
 fn a_copy_has_all_that_it_calls() {
@@ -92,6 +228,12 @@ fn a_copy_that_would_change_nothing_is_refused() {
     let plain = "fn c::f(_0: f64) -> f64 { return _0 }";
     let error = crate_of(FLOATS, plain, true).expect_err("no vector");
     assert!(error.contains(message), "{error}");
+    let error =
+        crate_of_goal(FLOATS, plain, r#""leaves""#, mir2rs::Goal::Speed).expect_err("no leaf");
+    assert!(
+        error.contains(r#"`avx2 = "leaves"` does nothing"#),
+        "{error}"
+    );
     // Rust's own closure is compiled once, so what calls it is too.
     let interface = "public_fn c::f {\nparameter x \"&mut (dyn FnMut() + Unconditional)\"\n}\n";
     let mir = "fn c::f(_0: t1) -> unit { term t0 = unit term t1 = core::object::MutDyn<t0>
