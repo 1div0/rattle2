@@ -488,7 +488,7 @@ mod c {
     use super::Entry;
 
     unsafe extern "C" {
-        pub fn rattle2_udp_send(
+        pub fn snek_udp_send(
             socket: i32,
             is_v6: bool,
             entries: *const Entry,
@@ -496,7 +496,7 @@ mod c {
             bytes: *const u8,
             length: usize,
         ) -> i32;
-        pub fn rattle2_udp_receive(
+        pub fn snek_udp_receive(
             socket: i32,
             entries: *mut Entry,
             count: usize,
@@ -504,7 +504,7 @@ mod c {
             length: usize,
         ) -> i32;
         /// What `receive` reads the kernel's control messages with. `rattle_native::udp` leaves it out, as only this calls it.
-        pub fn rattle2_udp_read_control(entry: *mut Entry, message: *mut libc::msghdr);
+        pub fn snek_udp_read_control(entry: *mut Entry, message: *mut libc::msghdr);
     }
 }
 
@@ -537,7 +537,7 @@ fn read_control(messages: &[Control]) -> (u32, u16) {
     message.msg_controllen = used as _;
     let mut entry = Entry::default();
     // SAFETY: both outlive the call, and the control messages are within the array.
-    unsafe { c::rattle2_udp_read_control(&raw mut entry, &raw mut message) };
+    unsafe { c::snek_udp_read_control(&raw mut entry, &raw mut message) };
     (entry.ecn, entry.segment)
 }
 
@@ -588,18 +588,18 @@ fn null_is_no_bytes() {
     // SAFETY: each call gets one entry and no bytes, or nothing at all.
     unsafe {
         assert_eq!(
-            c::rattle2_udp_send(sender, false, &long, 1, null(), 0),
+            c::snek_udp_send(sender, false, &long, 1, null(), 0),
             -libc::EINVAL
         );
-        assert_eq!(c::rattle2_udp_send(sender, false, null(), 0, null(), 0), 0);
+        assert_eq!(c::snek_udp_send(sender, false, null(), 0, null(), 0), 0);
         assert_eq!(
-            c::rattle2_udp_receive(receiver, null_mut(), 0, null_mut(), 0),
+            c::snek_udp_receive(receiver, null_mut(), 0, null_mut(), 0),
             0
         );
-        assert_eq!(c::rattle2_udp_send(sender, false, &entry, 1, null(), 0), 1);
+        assert_eq!(c::snek_udp_send(sender, false, &entry, 1, null(), 0), 1);
         wait(&to);
         assert_eq!(
-            c::rattle2_udp_receive(receiver, &mut entry, 1, null_mut(), 0),
+            c::snek_udp_receive(receiver, &mut entry, 1, null_mut(), 0),
             1
         );
     }

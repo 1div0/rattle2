@@ -2,10 +2,10 @@
 
 ## Goal
 
-Extend `mir2llvm-tv` from a 10-crate in-repo check into a reusable validation gate for shipping cores — both inside `rattle2` and in graduated downstream repositories (`moq`, `kodecs`, `klaw`):
+Extend `mir2llvm-tv` from a 10-crate in-repo check into a reusable validation gate for shipping cores — both inside `snek` and in graduated downstream repositories (`moq`, `kodecs`, `klaw`):
 
 1. **Optional `snek tv [CRATE...]` subcommand:** wire `mir2llvm-tv` behind an optional Cargo feature (`tv`, kept **out** of `default` so [`snek/release.sh`](/snek/release.sh) and Nix release builds stay lean until binary size overhead is checked) on [`snek`](/snek/Cargo.toml) so any repo with `snek.toml` + proven `.rpkg.zst` bundles can run SMT translation validation directly (`snek tv CRATE --target linux-x64,wasm32`, using `Target::named` spellings matching `snek c --target`), failing loud with clear instructions when `z3`/`bitwuzla` are missing from `PATH`.
-2. **Broader shipping crate coverage in [`mir2llvm-tv/coverage.toml`](/mir2llvm-tv/coverage.toml):** add the longer-lived shipping `[rs]`-exported cores staying in `rattle2` (`flate`, `kodecs_h264`, `moq_model`, `moq_route`, `kuic_connection`) with zero `refused` or `timeout` functions, fixing any real `mir2llvm` or `mir2llvm-tv` gaps uncovered along the way.
+2. **Broader shipping crate coverage in [`mir2llvm-tv/coverage.toml`](/mir2llvm-tv/coverage.toml):** add the longer-lived shipping `[rs]`-exported cores staying in `snek` (`flate`, `kodecs_h264`, `moq_model`, `moq_route`, `kuic_connection`) with zero `refused` or `timeout` functions, fixing any real `mir2llvm` or `mir2llvm-tv` gaps uncovered along the way.
 3. **Strict CI cost ceiling:** keep everyday `just ci` fast by splitting heavyweight crates into their own path-scoped gate if needed so unrelated PRs pay **0s** and `mir2llvm` PRs stay within a tight, profiled CPU budget.
 
 Non-goals: requiring `z3`/`bitwuzla` in default `snek` release binaries or normal `snek prove`/`snek c`/`snek js` workflows, silently skipping refused/timed-out functions, or adding shadow ports already scheduled for immediate retirement (`kodecs_h265`/`rbsp` are graduated, and Wave 1 crates `moq_json`/`moq_msf`/`moq_mux_core`/`moq_jitter`/`qmux` are scheduled for deletion by [`quest/m14/retire-wave1`](/quest/m14/retire-wave1/README.md) — validate those directly in `moq-dev/moq` via `snek tv` instead of adding churn to `coverage.toml`).
@@ -13,7 +13,7 @@ Non-goals: requiring `z3`/`bitwuzla` in default `snek` release binaries or norma
 ## Plan
 
 Decided 2026-12-28 (maintainer, `/quest-plan`; refined in PR `#630` review):
-- ✅ Expand `coverage.toml` to the longer-lived shipping cores (`flate`, `kodecs_h264`, `moq_model`, `moq_route`, `kuic_connection`) AND add an optional `snek tv` CLI command so graduated repos (`moq`, `kodecs`, `klaw`, including Wave 1 crates once retired) can validate their own crates in CI/release, keeping CI CPU bounded via path-scoped/split gates (rejected: expanding `coverage.toml` only with no external CLI; adding `snek tv` without expanding `rattle2` coverage; adding ephemeral Wave 1 crates right before `retire-wave1` deletes them).
+- ✅ Expand `coverage.toml` to the longer-lived shipping cores (`flate`, `kodecs_h264`, `moq_model`, `moq_route`, `kuic_connection`) AND add an optional `snek tv` CLI command so graduated repos (`moq`, `kodecs`, `klaw`, including Wave 1 crates once retired) can validate their own crates in CI/release, keeping CI CPU bounded via path-scoped/split gates (rejected: expanding `coverage.toml` only with no external CLI; adding `snek tv` without expanding `snek` coverage; adding ephemeral Wave 1 crates right before `retire-wave1` deletes them).
 - ✅ Keep `tv` out of `snek`'s `default` features so [`snek/release.sh:22`](/snek/release.sh#L22) and Nix release packages do not ship `mir2llvm-tv` until binary-size overhead is checked; enable `--features tv` explicitly in dev/CI commands and require external `z3`/`bitwuzla` on `PATH` rather than bundling solvers.
 
 Implementation steps:

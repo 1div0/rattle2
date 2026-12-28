@@ -38,7 +38,7 @@ resolver = "3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
-repository = "https://github.com/kixel-ai/rattle2"
+repository = "https://github.com/kixel-ai/snek"
 
 [workspace.lints.rust]
 # Translations use no vector registers with `mir2rs_scalar`, which the benchmarks compare. `record/choose.py` sets the other.

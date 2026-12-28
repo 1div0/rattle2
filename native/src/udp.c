@@ -82,7 +82,7 @@ static size_t put(union control *to, size_t at, int level, int type, const void 
 }
 
 // Asks for the ECN bits of what comes, and for runs of datagrams in one piece if `coalesces`.
-int32_t rattle2_udp_setup(int32_t socket, bool is_v6, bool coalesces) {
+int32_t snek_udp_setup(int32_t socket, bool is_v6, bool coalesces) {
 	int on = 1, gro = coalesces;
 	if (setsockopt(socket, IPPROTO_IP, IP_RECVTOS, &on, sizeof(on)) != 0 ||
 	    (is_v6 && setsockopt(socket, IPPROTO_IPV6, IPV6_RECVTCLASS, &on, sizeof(on)) != 0) ||
@@ -93,7 +93,7 @@ int32_t rattle2_udp_setup(int32_t socket, bool is_v6, bool coalesces) {
 }
 
 // Sends the first entries, up to one that would have to wait or fails. It returns an error only if that is the first.
-int32_t rattle2_udp_send(int32_t socket, bool is_v6, const struct entry *entries, size_t count, const uint8_t *bytes,
+int32_t snek_udp_send(int32_t socket, bool is_v6, const struct entry *entries, size_t count, const uint8_t *bytes,
 			 size_t length) {
 	struct mmsghdr messages[BATCH];
 	struct iovec pieces[BATCH];
@@ -138,7 +138,7 @@ static bool holds(const struct cmsghdr *it, size_t size) {
 
 // Takes the ECN bits and the segments' size from what came with a message, and skips a value that is too short.
 // Only the tests call it from outside.
-void rattle2_udp_read_control(struct entry *it, struct msghdr *message) {
+void snek_udp_read_control(struct entry *it, struct msghdr *message) {
 	for (struct cmsghdr *at = CMSG_FIRSTHDR(message); at != NULL; at = CMSG_NXTHDR(message, at)) {
 		if (at->cmsg_level == IPPROTO_IP && at->cmsg_type == IP_TOS && holds(at, 1)) {
 			it->ecn = *CMSG_DATA(at) & ECN;
@@ -157,7 +157,7 @@ void rattle2_udp_read_control(struct entry *it, struct msghdr *message) {
 
 // Fills the first entries, each up to its `len`, with what has already come. An entry that is too short for a datagram
 // loses its end, and says so with a `len` of 0.
-int32_t rattle2_udp_receive(int32_t socket, struct entry *entries, size_t count, uint8_t *bytes, size_t length) {
+int32_t snek_udp_receive(int32_t socket, struct entry *entries, size_t count, uint8_t *bytes, size_t length) {
 	struct mmsghdr messages[BATCH];
 	struct iovec pieces[BATCH];
 	union address addresses[BATCH];
@@ -190,7 +190,7 @@ int32_t rattle2_udp_receive(int32_t socket, struct entry *entries, size_t count,
 		struct msghdr *message = &messages[i].msg_hdr;
 		*it = (struct entry){.start = it->start, .len = message->msg_flags & MSG_TRUNC ? 0 : messages[i].msg_len};
 		read_address(it, &addresses[i]);
-		rattle2_udp_read_control(it, message);
+		snek_udp_read_control(it, message);
 	}
 	return received;
 }

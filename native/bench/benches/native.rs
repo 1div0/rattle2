@@ -1,7 +1,7 @@
 //! What a call between native Rattle and foreign code costs, a QUIC packet sealed or opened, and datagrams in batches, each
 //! beside the same work in Rust alone. `rattle/native_bench.sh` runs it, in the sandbox.
 //!
-//! `RATTLE2_NATIVE_BENCH` is the shared object that has `rattle/native_bench`.
+//! `SNEK_NATIVE_BENCH` is the shared object that has `rattle/native_bench`.
 
 use std::fmt;
 use std::io::IoSliceMut;
@@ -16,7 +16,7 @@ use rattle_native::udp::{self, Entry};
 use swole::bench;
 
 static RATTLE: LazyLock<&'static Table> = LazyLock::new(|| {
-    let path = std::env::var_os("RATTLE2_NATIVE_BENCH").expect("the shared object's path");
+    let path = std::env::var_os("SNEK_NATIVE_BENCH").expect("the shared object's path");
     load(Path::new(&path))
 });
 
@@ -293,7 +293,7 @@ fn send_rust_with_c(it: &mut Rust) {
 
 // ring.c, which can stand in for udp.c.
 unsafe extern "C" {
-    fn rattle2_ring_send(
+    fn snek_ring_send(
         socket: i32,
         is_v6: bool,
         entries: *const Entry,
@@ -301,7 +301,7 @@ unsafe extern "C" {
         bytes: *const u8,
         length: usize,
     ) -> i32;
-    fn rattle2_ring_receive(
+    fn snek_ring_receive(
         socket: i32,
         entries: *mut Entry,
         count: usize,
@@ -315,7 +315,7 @@ fn send_rust_with_ring(it: &mut Rust) {
     let (entries, bytes) = (&it.entries, &it.bytes);
     // SAFETY: both are slices with their lengths, which the C only reads, stays within, and forgets once it returns.
     let sent = unsafe {
-        rattle2_ring_send(
+        snek_ring_send(
             it.socket.as_raw_fd(),
             false,
             entries.as_ptr(),
@@ -367,7 +367,7 @@ fn receive_rust_with_ring(it: &mut Rust) {
     receive(it, |socket, places, room| {
         // SAFETY: both are slices with their lengths, which the C stays within, and forgets once it returns.
         unsafe {
-            rattle2_ring_receive(
+            snek_ring_receive(
                 socket,
                 places.as_mut_ptr(),
                 places.len(),

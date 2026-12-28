@@ -6,7 +6,7 @@
 | [TypeScript and Python](#other-languages) get the same as Rust does from the codecs, the frame cache, the auth decisions and the media parsers | **Tested**, [in detail](#other-languages) |
 <!-- /proven -->
 
-[`rattle2-moq`](../ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go, Python and [Kotlin](snek-ffi.md#kotlinjvm-and-android) get [the same crates from `snek ffi`](snek-ffi.md#a-library-of-several-crates), without that Rust:
+[`snek-moq`](../ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go, Python and [Kotlin](snek-ffi.md#kotlinjvm-and-android) get [the same crates from `snek ffi`](snek-ffi.md#a-library-of-several-crates), without that Rust:
 
 - [moq-lite's messages](../rattle/moq_wire/src/messages.rt) of `moq_wire`, as plain values. The tests of each language send `GROUP`, `PROBE`, `AUTH_ERROR` and datagrams, and none of the others yet
 - the frame [cache](../rattle/slab/README.md#slabs) of `slab`
@@ -14,14 +14,14 @@
 - `mux`: [`moq_mux_core`'s parsers](../rattle/moq_mux_core/src/whole.rt) for units, fragments and timestamps. A parser gives offsets into the buffer that it got, so no payload is copied out
 
 ```ts
-const answer = read("Lite07", "Datagram", bytes); // rattle2-moq in a browser or Node, over a .wasm
+const answer = read("Lite07", "Datagram", bytes); // snek-moq in a browser or Node, over a .wasm
 if (answer.ok && answer.value.message.tag === "Datagram") {
 	const { subscribe, timestamp, payload } = answer.value.message._0;
 }
 ```
 
 ```python
-from rattle2_moq import wire
+from snek_moq import wire
 group = wire.Group.from_fields(3, 70_000, 0)  # subscribe, key, frame_start
 wire.write(wire.Version.LITE07, wire.Message.new_group(group)).read()  # a memoryview, where the bytes lie
 ```

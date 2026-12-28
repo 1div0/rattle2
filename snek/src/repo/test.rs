@@ -403,7 +403,7 @@ fn the_shell_gets_the_pins() {
     let pins = Repo::pins_for(&root, caches, "x86_64", "linux").unwrap();
     let script = format!("{}echo \"$RATTLE_CACHE\"; echo \"$STDLIB\"", pins.shell);
     let said = output(Command::new("bash").args(["-euc", &script])).unwrap();
-    let cache = format!("/home/it's/$HOME/rattle2/{}", root.rattle.commit);
+    let cache = format!("/home/it's/$HOME/snek/rattle/{}", root.rattle.commit);
     assert_eq!(pins.checkout, Path::new(&cache).join("src"));
     assert_eq!(said, format!("{cache}\n{}\n", pins.stdlib.display()));
 }

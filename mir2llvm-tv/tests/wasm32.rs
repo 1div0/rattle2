@@ -113,6 +113,21 @@ fn addresses_that_wrap_around() {
     catches(mir, "2147483647", "2147483646", "the result");
 }
 
+/// Only a fetch takes a word in place of a pointer. All five operations touch four bytes.
+#[test]
+fn pointer_atomics() {
+    let mir = "fn t::f(_0: non_null, _1: raw_pointer, _2: usize) -> raw_pointer {
+        let _3: raw_pointer let _4: unit
+        _3 = intrinsic atomic_load.acquire_release<raw_pointer>(_0)
+        _3 = intrinsic swap.acquire_release<raw_pointer>(_0, _3)
+        _3 = intrinsic compare_exchange.acquire_release<raw_pointer>(_0, _3, _1)
+        _4 = intrinsic atomic_store.acquire_release<raw_pointer>(_0, _3)
+        _3 = intrinsic fetch.min.strict.seq_cst<raw_pointer>(_0, _2)
+        return _3
+    }";
+    catches(mir, "atomicrmw umin", "atomicrmw min", "another atomic");
+}
+
 /// A call passes one of up to 8 bytes in registers here, and the address of a larger one, which a target of 64 bits would pass so too.
 #[test]
 fn values_of_a_few_words() {

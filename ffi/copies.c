@@ -11,7 +11,7 @@ static int copies[2];
 static void count(size_t length, const void *caller) {
 	Dl_info info;
 	if (length < least) return;
-	int is_ours = dladdr(caller, &info) && info.dli_fname && strstr(info.dli_fname, "librattle2_moq") != NULL;
+	int is_ours = dladdr(caller, &info) && info.dli_fname && strstr(info.dli_fname, "libsnek_moq") != NULL;
 	copies[is_ours]++;
 }
 

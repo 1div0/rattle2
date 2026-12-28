@@ -7,7 +7,7 @@ import json
 import pathlib
 import sys
 
-from rattle2_moq import Bytes, String, Tuple_String_String, Vec_String, Vec_Tuple_String_String, auth, mux, slab, wire
+from snek_moq import Bytes, String, Tuple_String_String, Vec_String, Vec_Tuple_String_String, auth, mux, slab, wire
 
 MODULES = {"auth": auth, "mux": mux}
 VERSIONS = {f"Lite0{number}": wire.Version[f"LITE0{number}"] for number in range(1, 8)} | {"Kixel": wire.Version.KIXEL}

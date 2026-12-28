@@ -1620,19 +1620,29 @@ impl<'m, 'p> Walk<'m, 'p> {
                     return Err(format!("no rule for {intrinsic:?}").into());
                 };
                 let ty = self.resolve(ty)?;
+                // A pointer fetch changes the address by a `usize` in bytes. LLVM returns the old
+                // word, which `inttoptr` preserves. MIR decodes the same bytes as a pointer below.
+                let operand = match (intrinsic, self.m.types.get(ty)) {
+                    (Intrinsic::Fetch(..), Type::RawPointer) => self.m.types.intern(Type::Usize),
+                    _ => ty,
+                };
                 let scalar = self
                     .m
-                    .scalar(ty)
+                    .scalar(operand)
                     .filter(|it| !it.is_float() && it.bytes <= 8);
                 let scalar = scalar.ok_or("an atomic of another type")?;
-                let register = Type_::Int(8 * scalar.bytes as u32);
                 let register = match scalar.register() {
-                    Type_::Pointer => Type_::Pointer,
-                    _ => register,
+                    Type_::Int(1) => Type_::Int(8),
+                    it => it,
                 };
                 let (at, _) = *all.first().ok_or("an atomic without an address")?;
                 let mut own = Vec::new();
-                for (it, _) in &all[1..] {
+                for (it, given) in &all[1..] {
+                    if !self.m.are_same(*given, operand) {
+                        let expected = self.m.types.name(operand);
+                        let found = self.m.types.name(*given);
+                        return Err(format!("{intrinsic:?} expects {expected}, got {found}").into());
+                    }
                     own.push(self.m.terms.zero_extend(*it, 8 * scalar.bytes as u32));
                 }
                 self.given_aligned(state, at, scalar.bytes)?;
