@@ -26,6 +26,12 @@ enum Argument {
     Constant(u128),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Splat {
+    Local(usize),
+    Constant(u128),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     action: Action,
@@ -59,6 +65,28 @@ impl Steps {
             && !step.arguments.contains(&own)
         {
             self.0.insert(local, step);
+        }
+    }
+
+    /// Whether this step puts one scalar value in every lane.
+    pub fn splat(step: &Step) -> Option<Splat> {
+        if !matches!(step.action, Action::Same) {
+            return None;
+        }
+        match step.arguments.as_slice() {
+            [Argument::Local(local)] => Some(Splat::Local(*local)),
+            [Argument::Constant(value)] => Some(Splat::Constant(*value)),
+            _ => None,
+        }
+    }
+
+    /// The wrapping shift represented by this step, if any.
+    pub fn shift(step: &Step) -> Option<Binary> {
+        match step.action {
+            Action::Binary(op @ (Binary::Shl(Mode::Wrapping) | Binary::Shr(Mode::Wrapping)), _) => {
+                Some(op)
+            }
+            _ => None,
         }
     }
 

@@ -884,6 +884,141 @@ fn a_mean_of_bytes_is_one_step() {
 }
 
 #[test]
+fn uniform_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn f(_0: t0, _1: u16) -> t0 {
+            hint inline
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+    assert!(
+        text.contains("#[inline(always)]\npub unsafe fn f("),
+        "{text}"
+    );
+    assert!(!text.contains("amounts.iter().all"), "{text}");
+}
+
+#[test]
+fn splat_vector_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn f(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = call splat(_1)
+            _3 = vector each_lane shr.wrapping u16 _0, _2
+            return _3
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+}
+
+#[test]
+fn wrapped_splat_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn shift(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+        fn f(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = call splat(_1)
+            _3 = call shift(_0, _2)
+            return _3
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+    assert!(!text.contains("simd::shift(SET, false"), "{text}");
+}
+
+#[test]
+fn constant_splat_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn shift(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+        fn f(_0: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0 let _2: t0
+            _1 = call splat(3:u16)
+            _2 = call shift(_0, _1)
+            return _2
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(
+        text.contains("simd::shift_scalar(SET, false, _0.0, 3u16"),
+        "{text}"
+    );
+}
+
+#[test]
+fn loop_hoisted_splats_use_scalar_runtime_path() {
+    let mir = r#"
+        fn f(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0 let _4: bool
+            _2 = vector each_lane _1
+            _4 = 1:bool
+            block {
+                loop {
+                    _3 = vector each_lane shr.wrapping u16 _0, _2
+                    cond _4 { exit 1 }
+                }
+            }
+            return _3
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+}
+
+#[test]
+fn variable_vector_shifts_keep_variable_runtime_path() {
+    let mir = r#"
+        fn f(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift(SET, false"), "{text}");
+    assert!(!text.contains("simd::shift_scalar"), "{text}");
+}
+
+#[test]
 fn bit_operations() {
     let mir = include_str!("../../mir2llvm/tests/bits.mir");
     let entries = [

@@ -223,6 +223,24 @@ fn shift<S: Set, T: Sample, const N: usize>(
     }
 }
 
+fn shift_scalar<S: Set, T: Sample, const N: usize>(
+    set: S,
+    is_left: bool,
+    count: fn(T) -> u32,
+    in_lane: fn(T, u32) -> T,
+) {
+    let mut random = Random(17);
+    for _ in 0..ROUNDS {
+        let a = T::vector::<N>(&mut random);
+        for amount in [0, 1, 7, 8, 15, 16, 31, 32, 63, 64, u32::MAX] {
+            let amount = amount.wrapping_add(count(T::sample(&mut random)));
+            let expected: [T; N] = core::array::from_fn(|i| in_lane(a[i], amount));
+            let found = simd::shift_scalar(set, is_left, a, amount, |a| in_lane(a, amount));
+            assert_eq!(found, expected, "{is_left} {:?}: {a:?} {amount}", T::KIND);
+        }
+    }
+}
+
 #[test]
 fn shifts() {
     each_set!(|set| {
@@ -239,6 +257,29 @@ fn shifts() {
                     false,
                     |b| b as u32,
                     |a, b| a.wrapping_shr(b as u32)
+                ));
+            };
+        }
+        integers!(check: i8 u8 u8 u8 i16 u16 u16 u16 i32 u32 u32 u32 i64 u64 u64 u64);
+    });
+}
+
+#[test]
+fn scalar_shifts() {
+    each_set!(|set| {
+        macro_rules! check {
+            ($ty:ident $_:ident) => {
+                each_length!(shift_scalar::<$ty>(
+                    set,
+                    true,
+                    |b| b as u32,
+                    |a, b| a.wrapping_shl(b)
+                ));
+                each_length!(shift_scalar::<$ty>(
+                    set,
+                    false,
+                    |b| b as u32,
+                    |a, b| a.wrapping_shr(b)
                 ));
             };
         }
