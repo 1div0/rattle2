@@ -220,6 +220,7 @@ impl Externals {
     }
 
     /// Reads a file by the commit and path recorded in a proof's `sources.sha256`.
+    #[cfg(feature = "llvm")]
     pub fn source(&self, commit: &str, path: &str) -> Result<Option<Vec<u8>>> {
         let Some(tree) = self.trees.get(commit) else {
             return Ok(None);

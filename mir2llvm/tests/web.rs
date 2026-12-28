@@ -166,40 +166,10 @@ fn moq_msf() {
     agrees("moq_msf", None);
 }
 
+/// Its `Jitter` rounds an `f64`, and takes slices of `usize`.
 #[test]
-fn moq_jitter_usize_slice_width() {
-    // The full replay also reaches float rounding, which wasm32 deliberately refuses.
-    // Build the exported method itself and assert that its lent &[usize] ABI uses the
-    // four-byte wasm32 layout.
-    let folder = source("moq_jitter");
-    let source = Source::read(
-        &folder,
-        vec![
-            "moq_jitter::jitter::impl-Jitter::expect".to_owned(),
-            "moq_jitter::jitter::impl-Jitter::new".to_owned(),
-        ],
-    )
-    .expect("its sources");
-    let out = tempfile::tempdir().expect("a folder");
-    build(&source, Level::Size, out.path());
-    let description: Value = serde_json::from_str(
-        &fs::read_to_string(out.path().join("index.json")).expect("its description"),
-    )
-    .expect("its description JSON");
-    let function = description["functions"]
-        .as_array()
-        .expect("functions")
-        .iter()
-        .find(|it| it["export"] == "moq_jitter::jitter::impl-Jitter::expect")
-        .expect("expect export");
-    let lent = function["parameters"][1]["lent"]
-        .as_u64()
-        .expect("lent slice");
-    assert_eq!(description["memories"][lent as usize]["linear"], 4);
-    let given = json!({ "run": "jitter", "folder": out.path() });
-    for seen in everywhere(&Engine::ALL, &given) {
-        assert_eq!(seen, json!(true));
-    }
+fn moq_jitter() {
+    agrees("moq_jitter", None);
 }
 
 #[test]
@@ -374,6 +344,62 @@ fn what_overflows_traps() {
         }
     };
     at_once(vec![level(Level::Speed), level(Level::Size)]);
+}
+
+/// `round` goes away from zero at a tie, for which WebAssembly has no instruction.
+#[test]
+fn a_half_goes_away_from_zero() {
+    let (mut mir, mut interface) = (String::new(), String::new());
+    for ty in ["f32", "f64"] {
+        writeln!(mir, "fn t::{ty}(_0: {ty}) -> {ty} {{ let _1: {ty} _1 = to_whole.any_nan.ties_away {ty} _0 return _1 }}").expect("room");
+        writeln!(
+            interface,
+            "public_fn t::{ty} {{\nparameter it \"{ty}\"\nresult \"{ty}\"\n}}"
+        )
+        .expect("room");
+    }
+    passes("rounds", &interface, &mir);
+}
+
+/// A lent `&[usize]` or `&mut [isize]` has four bytes for each, in both directions.
+#[test]
+fn a_slice_of_words_has_four_bytes_for_each() {
+    let interface = "public_fn t::second {
+        parameter it \"&[usize]\"
+        result \"usize\"
+    }
+    public_fn t::count {
+        parameter it \"&[usize]\"
+        result \"usize\"
+    }
+    public_fn t::negate {
+        parameter it \"&mut [isize]\"
+        result \"()\"
+    }";
+    let mir = "fn t::second(_0: t1) -> usize {
+        term t0 = usize term t1 = core::slice::RefSlice<t0> let _1: non_null let _2: usize let _3: usize let _4: isize
+        _1 = extract _0.0.0
+        _3 = size_of t0
+        _4 = cast usize -> isize _3
+        _1 = intrinsic offset(_1, _4)
+        _2 = load *(_1: usize)
+        return _2
+    }
+    fn t::count(_0: t1) -> usize { term t0 = usize term t1 = core::slice::RefSlice<t0> let _1: usize _1 = extract _0.0.1 return _1 }
+    fn t::negate(_0: t1) -> unit {
+        term t0 = isize term t1 = core::slice::MutSlice<t0> let _1: non_null let _2: isize let _3: usize let _4: isize
+        _1 = extract _0.0.0
+        _3 = size_of t0
+        _4 = cast usize -> isize _3
+        _1 = intrinsic offset(_1, _4)
+        _2 = load *(_1: isize)
+        _2 = sub.strict isize 0:isize, _2
+        store *(_1: isize) = _2
+        return 0:unit
+    }
+    type core::slice::RefSlice<t0> { variant(non_null, usize) }
+    type core::slice::MutSlice<t0> { variant(non_null, usize) }";
+    passes("words", interface, mir);
 }
 
 // ---- The runtime

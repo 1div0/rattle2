@@ -95,6 +95,7 @@ pub fn text(path: &str) -> Result<&'static str> {
 }
 
 /// The exact file at this path in the repository that `snek` bundles.
+#[cfg(feature = "llvm")]
 pub fn file(path: &str) -> Option<&'static [u8]> {
     FILES
         .iter()

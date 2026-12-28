@@ -335,12 +335,12 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 - **It takes what the former WebAssembly GC backend refuses:** `HashMap`, `dyn`, function pointers and all operators on `i128` and `u128` but casts from floats. Nothing has to infer what a pointer leads to, or replace a function of Rattle's library.
 - **One translator to keep, for native code and the web.** `mir2llvm-tv` [checks what it writes for both](#what-is-validated-for-wasm32).
 
-**What it costs:** nobody collects a handle that JavaScript forgets. A program has to dispose of each one, or run a request in an [arena](#handles-regions-and-arenas). And tiny modules are larger, by the allocator: `varint` by 571 bytes and `comb` by 996, where `comb` is slower too.
+**What it costs:** nobody collects a handle that JavaScript forgets. A program has to dispose of each one, or run a request in an [arena](#handles-regions-and-arenas). And tiny modules are larger, by the allocator: `varint` by 579 bytes and `comb` by 1,006, with the same glue counted for both, where `comb` is slower too.
 
 | | How we know |
 |---|---|
 | The 64-bit MIR of each crate does what its contracts say | **Proven** by Rattle. That says nothing of 32 bits |
-| A package gives what Rattle's interpreter recorded, and leaves no block behind | **Tested** in Node, Bun and headless Chromium at `-O3`, and in Node at `-Oz`, on all recordings of `varint`, `comb`, `moq_auth`, `moq_wire`, `moq_route`, `moq_track` and `qmux`, on `moq_model` with its `HashMap` and on `boundary` with a `dyn`, by [`web.rs`](../mir2llvm/tests/web.rs) |
+| A package gives what Rattle's interpreter recorded, and leaves no block behind | **Tested** in Node, Bun and headless Chromium at `-O3`, and in Node at `-Oz`, on all recordings of `varint`, `comb`, `moq_auth`, `moq_wire`, `moq_route`, `moq_track`, `qmux` and `moq_jitter`, on `moq_model` with its `HashMap` and on `boundary` with a `dyn`, by [`web.rs`](../mir2llvm/tests/web.rs) |
 | A strict operator, a division, a shift or a cast traps where its result doesn't fit | **Tested** for each of them and each type of number, against `BigInt` in the same engines |
 | It refuses [what it can't do at 32 bits](#what-it-refuses-at-32-bits) | **Tested**, [each by its name](../mir2llvm/tests/web/translate.rs) |
 | The [runtime](../mir2llvm/src/wasm32.c), 328 lines of C for allocation, arenas and 128-bit numbers | **Tested** against a model of it, with random calls |
@@ -412,12 +412,12 @@ By the name of the construct, and of the function that has it:
 
 `just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
 
-**Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. the former WebAssembly GC backend has one kind, which `wasm-opt -O3` made:
+**Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. The former WebAssembly GC backend has one kind, which `wasm-opt -O3` made:
 
 | | Exports | the former WebAssembly GC backend | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
 |---|---:|---:|---:|---:|---:|
 | `moq_auth` | 41 | 55,153 / 65,466 | 37,163 / 50,467 | 48,797 / 62,101 | 23% |
-| `moq_wire` | 24 | 129,748 / 145,483 | 84,889 / 102,963 | 113,770 / 131,844 | 29% |
+| `moq_wire` | 24, and 10 for the former | 129,748 / 145,483 | 84,889 / 102,963 | 113,770 / 131,844 | 29%, with 14 more exports |
 | `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,963 / 48,740 | 44,876 / 59,653 | 28% |
 | `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,214 / 59,139 | 61,146 / 76,071 | 33% |
 | `moq_wire`, per-message read and write | 14 | — | 26,309 / 39,725 | 33,382 / 46,798 | — |
@@ -427,7 +427,7 @@ By the name of the construct, and of the function that has it:
 
 The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
 
-**Modules of only the recorded cases**, `-Oz` / `-O3`, with the 820 bytes of JavaScript that lend a slice. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
+**Modules of only the recorded cases**, `-Oz` / `-O3`, with the JavaScript that lends a slice. That is 820 bytes, but the former backend's column was measured with an earlier 415. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
 | | `mir2rs` | the former WebAssembly GC backend | `mir2llvm` |
 |---|---:|---:|---:|

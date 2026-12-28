@@ -24,7 +24,7 @@ Steps once native-Rattle `rs/qmux` lands on `moq-dev/moq` `main`:
 
 ## Related
 
-- [Eliminate silent wasm32 web backend host-to-module slice copies, strip test exports, and add WebCodecs RegionPool](/docs/mir2llvm.md#for-the-web) - removes the host-to-module copy on `qmux::edge::Endpoint::handle_record` ahead of `js/qmux` cutover
+- [Eliminate silent WasmGC host-to-GC slice copies (done, and that backend is deleted), strip test exports, and add WebCodecs RegionPool](/docs/mir2llvm.md#for-the-web) - the wasm32 backend lends `qmux::edge::Endpoint::handle_record` its bytes without a copy, ahead of `js/qmux` cutover
 
 ## Hosts
 

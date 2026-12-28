@@ -5,7 +5,7 @@
 // The harness is the web backend's, as both bindings have the same calls. JSON says which part to `run`, and what that needs.
 import { Values, replay } from "./replay.mjs";
 import { Web, main as checks } from "./shared.mjs";
-import { binding, borrows, exhausted, kept, lends, started, trapped } from "./web/binding.mjs";
+import { binding, borrows, exhausted, kept, lends, rounds, started, trapped, words } from "./web/binding.mjs";
 import { operators } from "./web/operators.mjs";
 import { runtime } from "./web/runtime.mjs";
 
@@ -116,7 +116,5 @@ function shared(given, host) {
 
 export function main([input], host) {
 	const { run, ...given } = JSON.parse(input);
-	return { replay: replays, operators, runtime, binding, borrows, lends, exhausted, kept, trapped, shared,
-		jitter: (given, host) => checks([JSON.stringify({ run: "jitter", ...given })], host),
-	}[run](given, host);
+	return { replay: replays, operators, runtime, binding, borrows, lends, exhausted, kept, trapped, rounds, words, shared }[run](given, host);
 }
