@@ -154,10 +154,12 @@ pub(crate) fn thinlto(
                 std::fs::read_dir(parent).map_err(|it| format!("{}: {it}", parent.display()))?
             {
                 let path = entry.map_err(|it| it.to_string())?.path();
-                if path.file_name().is_some_and(|name| {
-                    name.to_string_lossy()
-                        .starts_with(prefix_name.to_string_lossy().as_ref())
-                }) {
+                if path != response_path
+                    && path.file_name().is_some_and(|name| {
+                        name.to_string_lossy()
+                            .starts_with(prefix_name.to_string_lossy().as_ref())
+                    })
+                {
                     let _ = std::fs::remove_file(path);
                 }
             }
