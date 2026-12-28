@@ -4,7 +4,7 @@
 
 Close the P0/P1 FFI correctness and ABI regressions from [`#480`](https://github.com/kixel-ai/rattle2/pull/480), [`#538`](https://github.com/kixel-ai/rattle2/pull/538), [`#547`](https://github.com/kixel-ai/rattle2/pull/547), and [`#477`](https://github.com/kixel-ai/rattle2/pull/477): make `mir2llvm/src/node.rs` match `abi.rs` across all targets (verified over `Target::ALL`), unify JS `MaybeNan`/strict-`f32` validation in `snek-ts/src/shared.mjs` across both WebAssembly and Node, eliminate destructive partial handle moves on Node call errors, reject detached `ArrayBuffer`s cleanly in `mir2llvm/src/node.rs`, and close the Go `#cgo nocallback` kept-borrow crash hazard.
 
-Non-goals: Windows N-API delay-load `.node` linking (refuse `--node --target windows-x64` cleanly for now), Python extension ABI fixes (already landed in [`#544`](https://github.com/kixel-ai/rattle2/pull/544)), React Native JSI (`snek_jsi.hpp` / `react.rs`) fixes (React Native is dropped per [`VISION.md`](/VISION.md)), or adding `Kept` borrows to Node (owned by [`/quest/m13/ffi-node-kept-borrows.md`](/quest/m13/ffi-node-kept-borrows.md)).
+Non-goals: Windows N-API delay-load `.node` linking (refuse `--node --target windows-x64` cleanly for now), Python extension ABI fixes (already landed in [`#544`](https://github.com/kixel-ai/rattle2/pull/544)), React Native JSI (`snek_jsi.hpp` / `react.rs`) fixes (React Native is dropped per [`VISION.md`](/VISION.md)), or changing [`Kept` borrows in Node](/docs/snek-ffi.md#values-that-borrow-another), which are done.
 
 ## Plan
 
@@ -48,4 +48,3 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 ## Related
 
 - [Stop committing large generated FFI glue crates](/quest/m13/stop-committing-generated-ffi-glue.md) - removes checked-in `moq_wire_node` bloat
-- [Support kept borrows in Node and React Native bindings](/quest/m13/ffi-node-kept-borrows.md) - touches `snek-ffi/src/rattle/node.rs`

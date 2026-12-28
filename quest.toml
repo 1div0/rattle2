@@ -1258,6 +1258,7 @@ paths = [
   "rattle/**/src/lib.rt",
   "rattle/*_node/**",
   "rattle/*_node_raw/**",
+  "rattle/kept/mir/**",
   "rattle/moq_wire/mir/**",
   "rattle/slab/mir/**",
   "rattle/sha256/**",

@@ -2,7 +2,7 @@
 # app.sh make | android | ios
 #
 # `make` writes an app of React Native's to .tmp/react-native-app, for Android and iOS: its template with the packages that `snek ffi`
-# writes for `slab` and `moq_wire`, and their libraries for each target, which any host makes. app/package-lock.json pins what it takes
+# writes for `slab`, `moq_wire` and `kept`, and their libraries for each target, which any host makes. app/package-lock.json pins what it takes
 # of npm, and no script of a package runs. `android` then builds it for release and runs it on a device of its own, in the shell
 # `nix develop .#react-native`, and `ios` in a simulator of its own, on a Mac with Xcode and CocoaPods. Both print what test.sh prints
 # of Hermes, and fail unless the app says that all went well. They only need the app, which may be copied to another host.
@@ -24,7 +24,7 @@ make() {
 	# The libraries are for iOS 16, which is newer than what the template asks for.
 	sed -i.old "s/min_ios_version_supported/'16.0'/" "$app/ios/Podfile"
 	cp "$own/app/index.js" "$app/"
-	for it in slab moq_wire; do
+	for it in slab moq_wire kept; do
 		rattle/snek.sh ffi "$it" --lang react-native --out "$app/packages/$it" >/dev/null
 		to=$app/packages/$it/react-native/libs
 		native "$it" --target android-arm64 --target android-x64 --out "$to" &
@@ -34,7 +34,7 @@ make() {
 	done
 	for it in "${jobs[@]}"; do wait "$it" || failed=1; done
 	[ "$failed" = 0 ]
-	for it in slab moq_wire; do
+	for it in slab moq_wire kept; do
 		rm -r "$app/packages/$it"/react-native/libs/*/work "$app/packages/$it"/react-native/libs/*/*/work
 		# As npm has it of a registry, but that this suite looks into the package.
 		(cd "$app/packages/$it/react-native" && jq 'del(.exports)' package.json >own.json && mv own.json package.json)
@@ -42,7 +42,7 @@ make() {
 	done
 	(cd "$app" && npm install --offline --ignore-scripts --no-audit --no-fund --loglevel=error ./packages/*.tgz)
 	# Metro takes no `.mjs`.
-	for file in "$own"/{react-native,suite,misuse,replay}.mjs mir2wasmgc/tests/{web,replay}.mjs; do
+	for file in "$own"/{react-native,suite,misuse,kept,replay}.mjs mir2wasmgc/tests/{web,replay}.mjs; do
 		it=$(basename "$file" .mjs)
 		case $file in mir2wasmgc/*) it=web-$it ;; esac
 		sed 's|"\.\./\.\./mir2wasmgc/tests/\(.*\)\.mjs"|"./web-\1.js"|; s|"\./\(.*\)\.mjs"|"./\1.js"|' "$file" >"$app/suite/$it.js"

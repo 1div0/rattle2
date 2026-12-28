@@ -1,0 +1,39 @@
+// Written by `snek ffi`. Do not edit.
+
+use crate::types::*;
+use ffi_runtime::call;
+use ffi_runtime::cross::Borrow;
+use napi_values::number::*;
+use napi_values::raw::{self, Env, Js, Raised};
+use ffi_runtime::retained;
+
+/// `label`.
+pub fn f6_label<'s>(env: &mut Env<'s>, o0: &'s Js) -> Result<&'s Js, Raised> {
+    let a0 = shared_Vec_u8(env, o0, "label() argument 'bytes'")?;
+    let mut rest = None;
+    let some = &mut rest;
+    let (a0, lent) = a0.lend(move |it| {
+        let (rest, items) = split_kept_cases_Label(kept::label(it.as_slice()));
+        *some = Some(rest);
+        items
+    });
+    let made = retained::parts(lent, rest);
+    a0.end();
+    let made = match made {
+        Err(why) => {
+            return Err(napi_values::error::refused(env, "label() argument 'bytes'", why));
+        }
+        Ok(it) => it,
+    };
+    give_kept_cases_Label(env, made)
+}
+
+/// `sum`.
+pub fn f7_sum<'s>(env: &mut Env<'s>, o0: &'s Js) -> Result<&'s Js, Raised> {
+    let a0 = taken_kept_cases_Reader(env, o0, "sum() argument 'reader'")?;
+    let ka0 = join_kept_cases_Reader(a0.rest(), a0.items());
+    let given = kept::sum(ka0);
+    a0.finish();
+    give_u64(env, given)
+}
+

@@ -1,0 +1,68 @@
+# Written by `snek ffi`. Do not edit.
+deps = [
+  "ffi_free",
+  "ffi_runtime",
+  "history",
+  "kept",
+  "kept_node_raw",
+  "napi_raw",
+  "napi_values",
+]
+
+[c]
+handles = ["kept_node_raw::Value"]
+opaque = ["napi_raw::Env", "napi_raw::Js"]
+
+[c.node]
+end = "kept_node::types::end"
+
+[c.node.functions]
+"::free" = "kept_node::values::free"
+"::make_Bytes" = "kept_node::values::make_Bytes"
+"::read_Bytes" = "kept_node::values::read_Bytes"
+"::split_Bytes" = "kept_node::values::split_Bytes"
+"::split_Label" = "kept_node::values::split_Label"
+"Page::new" = "kept_node::of_page::f0_new"
+"Page::push" = "kept_node::of_page::f1_push"
+"Page::reader" = "kept_node::of_page::f2_reader"
+"Reader::next" = "kept_node::of_reader::f3_next"
+"Reader::over" = "kept_node::of_reader::f4_over"
+"Reader::rest" = "kept_node::of_reader::f5_rest"
+"label" = "kept_node::functions::f6_label"
+"sum" = "kept_node::functions::f7_sum"
+
+[c.exports]
+"kept_node::functions::f6_label" = "kept_node_functions_f6_label"
+"kept_node::functions::f7_sum" = "kept_node_functions_f7_sum"
+"kept_node::of_page::f0_new" = "kept_node_of_page_f0_new"
+"kept_node::of_page::f1_push" = "kept_node_of_page_f1_push"
+"kept_node::of_page::f2_reader" = "kept_node_of_page_f2_reader"
+"kept_node::of_reader::f3_next" = "kept_node_of_reader_f3_next"
+"kept_node::of_reader::f4_over" = "kept_node_of_reader_f4_over"
+"kept_node::of_reader::f5_rest" = "kept_node_of_reader_f5_rest"
+"kept_node::types::end" = "kept_node_types_end"
+"kept_node::values::free" = "kept_node_values_free"
+"kept_node::values::make_Bytes" = "kept_node_values_make_Bytes"
+"kept_node::values::read_Bytes" = "kept_node_values_read_Bytes"
+"kept_node::values::split_Bytes" = "kept_node_values_split_Bytes"
+"kept_node::values::split_Label" = "kept_node_values_split_Label"
+
+[c.imports]
+"kept_node_raw::store" = "mir2llvm_node_store"
+"kept_node_raw::value" = "mir2llvm_node_value"
+"napi_raw::array" = "mir2llvm_node_array"
+"napi_raw::bigint" = "mir2llvm_node_bigint"
+"napi_raw::boolean" = "mir2llvm_node_boolean"
+"napi_raw::bytes" = "mir2llvm_node_bytes"
+"napi_raw::copied" = "mir2llvm_node_copied"
+"napi_raw::get_bigint" = "mir2llvm_node_get_bigint"
+"napi_raw::get_boolean" = "mir2llvm_node_get_boolean"
+"napi_raw::get_integer" = "mir2llvm_node_get_integer"
+"napi_raw::get_number" = "mir2llvm_node_get_number"
+"napi_raw::item" = "mir2llvm_node_item"
+"napi_raw::kind" = "mir2llvm_node_kind"
+"napi_raw::length" = "mir2llvm_node_length"
+"napi_raw::null" = "mir2llvm_node_null"
+"napi_raw::number" = "mir2llvm_node_number"
+"napi_raw::put" = "mir2llvm_node_put"
+"napi_raw::throw" = "mir2llvm_node_throw"
