@@ -691,6 +691,8 @@ paths = [
 ]
 after = ["mir"]
 run = """
+# The translator reads the sources of a web package, and `moq_mux_core` has some of another repository.
+.tmp/targets/setup/debug/snek fetch --sources moq_mux_core
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-web"
 nix develop .#llvm --command cargo test -p mir2llvm --test web
 """
