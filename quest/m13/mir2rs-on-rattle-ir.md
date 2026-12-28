@@ -2,13 +2,13 @@
 
 ## Goal
 
-Once `m9/graduate` finishes Slice #1 `crates.io` graduation, migrate [`mir2rs`](/mir2rs) onto `rattle-ir`'s frozen width-independent `MonoProgram`, dual 32/64-bit `LayoutTable`, structural IR deduplication, `EffectTable`, and `ExportSchema` — deleting `mir2rs`'s duplicated monomorphizer, full-emitter `tables` retry loop (`mir2rs/src/emit.rs`), text-rewriting item deduplication in `mir2rs/src/fold.rs` (keeping only Rust-specific statement line maps and AVX2 clone dispatch), and `mir2rs/src/api.rs`, and severing `snek-ffi`'s `Cargo.toml` dependency on `mir2rs` so all three backends (`mir2rs`, `mir2llvm`, `snek-ffi`) are thin stateless emitters over `&LoweredUnit`.
+Once `m9/graduate` finishes Slice #1 `crates.io` graduation, migrate [`mir2rs`](/mir2rs) onto `rattle-ir`'s frozen width-independent `MonoProgram`, three-target `LayoutTable` (`Bits32Align4`, `Bits32Align8`, `Bits64`), structural IR deduplication, `EffectTable`, and `ExportSchema` — deleting `mir2rs`'s duplicated monomorphizer, full-emitter `tables` retry loop (`mir2rs/src/emit.rs`), text-rewriting item deduplication in `mir2rs/src/fold.rs` (keeping only Rust-specific statement line maps and AVX2 clone dispatch), and `mir2rs/src/api.rs`, and severing `snek-ffi`'s `Cargo.toml` dependency on `mir2rs` so all three backends (`mir2rs`, `mir2llvm`, `snek-ffi`) are thin stateless emitters over `&LoweredUnit`.
 
 Non-goals: changing the public Rust API generated for any crate, relaxing 32-bit checked-arithmetic safety, or degrading `wasm32` size or AVX2/native benchmark performance.
 
 ## Plan
 
-Decided 2026-12-25: ✅ keep `mir2rs` untouched while `m9/graduate` stabilizes `crates.io` materialization, then migrate `mir2rs` onto `rattle-lower::mono` + `ExportSchema` + `EffectTable` and sever `snek-ffi` from `mir2rs` so no second monomorphizer or duplicate API IR survives long-term (rejected: touching `mir2rs` mid-graduation; leaving `mir2rs` permanently on its own middle-end).
+Decided 2026-12-25: ✅ hold off on migrating `mir2rs`'s middle-end onto `rattle-lower` while `m9/graduate` stabilizes `crates.io` materialization, then migrate `mir2rs` onto `rattle-lower::mono` + `ExportSchema` + `EffectTable` and sever `snek-ffi` from `mir2rs` so no second monomorphizer or duplicate API IR survives long-term (rejected: refactoring `mir2rs`'s middle-end mid-graduation; leaving `mir2rs` permanently on its own middle-end). Decided 2026-12-27 (maintainer, `/quest-plan`): ✅ [`/quest/m9/mir2rs-32bit-x86-and-big-endian.md`](/quest/m9/mir2rs-32bit-x86-and-big-endian.md) is exempt from this hold and lands directly in `m9` as a targeted layout/portability change.
 
 - **Consume frozen `&LoweredUnit` in [`mir2rs`](/mir2rs):**
   - Keep `MonoProgram` width-independent (`Usize`, `Isize`, `RawPtr`, `NonNull` preserved) and query `LoweredUnit::layouts` for all target layouts (`Bits32Align4`, `Bits32Align8`, and `Bits64`, preserving [`/quest/m9/mir2rs-32bit-x86-and-big-endian.md`](/quest/m9/mir2rs-32bit-x86-and-big-endian.md)) to emit target-generic `const` layout blocks.
