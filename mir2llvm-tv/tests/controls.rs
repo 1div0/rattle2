@@ -522,8 +522,8 @@ fn what_has_no_rule() {
     // Each says something that nothing here checks.
     for (from, to) in [
         (
-            "{ nounwind }",
-            "{ nounwind \"target-cpu\"=\"x86-64\" noreturn }",
+            " \"no-builtin-free\" }",
+            " \"no-builtin-free\" \"target-cpu\"=\"x86-64\" noreturn }",
         ),
         (
             "@f0.f(i32 %a0, i32 %a1)\n",

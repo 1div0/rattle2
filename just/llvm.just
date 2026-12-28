@@ -52,5 +52,5 @@ android:
 # Compare `mir2llvm` with `mir2rs` through `rustc`, and with Rattle's own compiler where that runs: `run` for the code, `compile` for the time to make it.
 [group('bench')]
 llvm-bench part *args:
-    cargo build --release -p mir2llvm --example emit
+    cargo build --release -p mir2llvm --example emit --example hosted
     nix develop .#llvm --command quest gate python3 mir2llvm/bench/bench.py {{ part }} {{ args }}

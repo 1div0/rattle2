@@ -46,6 +46,7 @@ pub mod units;
 mod value;
 mod vector;
 pub mod web;
+mod whole;
 
 use rattle_ir::interface::Interface;
 use rattle_ir::syntax::Program;
