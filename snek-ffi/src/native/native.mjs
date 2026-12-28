@@ -92,7 +92,7 @@ export function bindNative(native, { functions, types, bindings }) {
 	// `keep` has what lent the borrows in it, which has to stay for as long as they do.
 	function wrap(of, raw, keep) {
 		const { is } = types[of];
-		if (["unit", "boolean", "single", "double"].includes(is) || is.integer) return raw;
+		if (["unit", "boolean", "single", "double", "maybe_single", "maybe_double"].includes(is) || is.integer) return raw;
 		return Object.freeze(new Handle({ of, raw, keep: lends[of] ? keep : null }));
 	}
 

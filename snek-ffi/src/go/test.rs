@@ -103,6 +103,24 @@ fn one_name_for_two() {
     );
 }
 
+#[test]
+fn a_kept_consume_enters_its_lender() {
+    let library = crate::read(std::path::Path::new("../rattle/kept"), crate::Caller::C).unwrap();
+    let generated = files(&library).unwrap();
+    let source = &generated[0].1;
+    let (_, sum) = source.split_once("func Sum(").expect("Sum");
+    let body = sum.split_once("\n}\n").expect("Sum body").0;
+    assert!(
+        body.contains("if keeps := reader.h.keeps_(); keeps != nil && keeps.enter_() == nil"),
+        "{body}"
+    );
+    assert!(body.contains("defer keeps.leave_()"), "{body}");
+    assert!(
+        !source.contains("#cgo nocallback go_kept_sum\n"),
+        "a call that consumes a kept borrow cannot be marked nocallback"
+    );
+}
+
 /// A parameter hides nothing that a body uses, and a method no field.
 #[test]
 fn names() {

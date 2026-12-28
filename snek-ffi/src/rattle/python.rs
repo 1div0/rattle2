@@ -398,8 +398,8 @@ impl<'a> Glue<'a> {
             Type::Int(it) => it.rust(),
             Type::U128 => "u128",
             Type::I128 => "i128",
-            Type::F32 => "f32",
-            Type::F64 => "f64",
+            Type::F32 | Type::MaybeNanF32 => "f32",
+            Type::F64 | Type::MaybeNanF64 => "f64",
             _ => return None,
         })
     }

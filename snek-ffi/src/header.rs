@@ -229,10 +229,14 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
             self.line(format!("typedef int32_t {};\nenum {{", abi.tag(i)));
             for v in &it.variants {
                 self.out += &comment(&v.docs, "\t");
+                let discriminant = match v.discriminant {
+                    -2_147_483_648 => "-2147483647 - 1".into(),
+                    it => it.to_string(),
+                };
                 self.line(format!(
                     "\t{} = {},",
                     abi.constant(i, &v.name),
-                    v.discriminant
+                    discriminant
                 ));
             }
             self.line("};\n");

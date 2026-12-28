@@ -18,7 +18,6 @@ use rattle_ir::types::{Id, Result, Type};
 use rattle_ir::written::id_of;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use snek_ts::public_name;
 use std::collections::HashMap;
 use wasm_encoder::{Instruction as I, ValType};
 
@@ -148,6 +147,13 @@ fn name_of(surface: &Surface) -> String {
         Surface::Option(it) => format!("Option<{}>", name_of(it)),
         _ => own,
     }
+}
+
+/// The names of foundation crates as their public JavaScript packages expose them.
+fn public_name(name: &str) -> String {
+    name.replace("slab_store::store::", "slab::store::")
+        .replace("kuic_varint::coding::", "kuic_base::coding::")
+        .replace("kuic_varint::varint::", "kuic_base::varint::")
 }
 
 /// The stable ABI contract for a described web module.

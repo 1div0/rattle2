@@ -14,6 +14,8 @@ use napi_values::number::*;
 use napi_values::parts::{check, count, put, room, tag};
 use napi_values::raw::{self, Env, Js, Raised};
 use kept_node_raw::{Value, kept_cases_Reader_rest, kept_cases_Label_rest};
+ghost { from Rattle.core.specs.Unsafe.Slot use AreFull };
+ghost { from native.List use take };
 
 /// What this library's external has, or none for any other value.
 #[inline]

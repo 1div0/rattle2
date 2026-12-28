@@ -766,6 +766,20 @@ const STEPS: &str = "
     fn s::other(_0: bool) -> bool { return _0 }
 ";
 
+#[test]
+fn saturating_a_scalar_in_each_lane() {
+    let mir = "fn broadcast(_0: i16) -> t1 {
+        term t0 = simd [u8; 8] term t1 = [u8; 8] let _1: t0 let _2: t1
+        _1 = vector each_lane saturating_cast i16 -> u8 _0
+        _2 = vector to_array _1 return _2
+    }";
+    run(
+        mir,
+        &["broadcast"],
+        "for i in [-1i16, 0, 42, 255, 256] { assert_eq!(mir::broadcast(i), [i.clamp(0, 255) as u8; 8]); }",
+    );
+}
+
 /// Runs bodies that make `_10`, eight lanes of `u8`, from the vectors `_3` and `_4`, whose lanes have every pair of these
 /// values. Beside each body is what a lane is, in Rust, and whether it is to use this function of `simd.rs`.
 #[track_caller]

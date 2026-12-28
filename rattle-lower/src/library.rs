@@ -1,14 +1,12 @@
 //! What a library is made of: a proven crate with its `snek.toml`, or several, which a `library.toml` lists.
 
-use crate::api::Api;
-use crate::config::{self, Config};
-use crate::emit::{self, Goal, Output, Request};
-use crate::interface::Interface;
-use crate::modules::{Module, crate_of, twice};
-use crate::syntax::Program;
-use crate::types::Types;
+use crate::export::{self, ExportSchema};
+use crate::mono::{self, LoweredUnit, RuntimeHook};
+use rattle_ir::interface::Interface;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
+use rattle_ir::syntax::Program;
+use rattle_ir::types::Types;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -190,32 +188,27 @@ impl Library {
         Ok(self)
     }
 
-    fn request(&self, goal: Goal, avx2: bool) -> Request<'_> {
-        Request {
-            interface: &self.interface,
-            stand_ins: &self.stand_ins,
-            modules: &self.modules,
-            entries: &[],
-            goal,
-            avx2,
-        }
-    }
-
-    pub(crate) fn emit(&self, goal: Goal) -> Result<Output> {
-        let request = self.request(goal, self.avx2);
-        emit::emit(&mut Types::new(&self.program), &request)
-    }
-
-    /// What safe Rust can call of it.
-    pub fn api(&self) -> Result<Api> {
-        let request = self.request(Goal::Speed, false);
-        let output = emit::emit(&mut Types::new(&self.program), &request)?;
-        Ok(output.api)
-    }
-
-    /// The names and the text of the files of its Rust.
-    pub fn files(&self, goal: Goal) -> Result<Vec<(&'static str, String)>> {
-        config::files(self, goal).map(Vec::from)
+    /// Select the safe boundary once, including its conversions and destructors, before freezing the program.
+    pub fn lower(&self, hooks: &[RuntimeHook]) -> Result<LoweredUnit<'_>> {
+        let mut types = Types::new(&self.program);
+        let modules = self
+            .modules
+            .iter()
+            .map(|it| export::Module {
+                name: it.name.as_deref(),
+                of: &it.of,
+                interface: &self.interface,
+            })
+            .collect();
+        let mut exports = ExportSchema::new(modules, None, self.stand_ins.keys());
+        exports.has_own_heap = types.has_own_heap();
+        let entries = crate::safe::prepare(self, &mut types, &mut exports)?;
+        let request = mono::Request {
+            entries: &entries,
+            hooks,
+            ..mono::Request::default()
+        };
+        Ok(mono::lower(types, exports, &request))
     }
 }
 
@@ -318,5 +311,130 @@ fn is_name(name: &str) -> Result<()> {
         false => Err(format!(
             "`{name}` isn't a name of lowercase letters, digits and `_`"
         )),
+    }
+}
+/// A crate of the library, and what safe Rust can call of it.
+#[derive(Clone, Debug)]
+pub struct Module {
+    /// None for the library's root, where a crate is alone.
+    pub name: Option<String>,
+    /// The crate, as MIR names it.
+    pub of: String,
+    pub exports: Vec<String>,
+}
+
+/// Why two modules can't both have an item of a crate that the library doesn't list.
+pub fn twice(path: &str, modules: [&str; 2]) -> String {
+    let ([one, two], of) = (modules, crate_of(path));
+    format!(
+        "the modules `{one}` and `{two}` would each define {path}. List its crate `{of}` too, whose module then has it"
+    )
+}
+
+/// The crate of an item, as its path starts.
+pub fn crate_of(path: &str) -> &str {
+    path.split("::").next().unwrap_or_default()
+}
+/// The end of a path as a Rust name.
+pub fn short(path: &str) -> String {
+    let end = path.rsplit("::").next().unwrap_or(path);
+    end.chars()
+        .map(|it| if it.is_ascii_alphanumeric() { it } else { '_' })
+        .collect()
+}
+
+use config::Config;
+pub mod config {
+    use super::{BTreeMap, Deserialize, Path, PathBuf, Result, read};
+    /// A crate's `snek.toml`. `snek` has the rest of it, and refuses a key that it doesn't know.
+    #[derive(Debug, Deserialize)]
+    struct Manifest {
+        rs: Option<Config>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    pub struct Config {
+        /// The name of its package, if that isn't its folder's.
+        pub package: Option<String>,
+        /// The functions that safe Rust can call. The first is of the crate itself, and the others may be of crates that it uses.
+        pub exports: Vec<String>,
+        /// Those that a file in `mir/` has the interpreter's answers of.
+        #[serde(default)]
+        pub interpreted: Vec<String>,
+        /// The Rust module that takes the place of a Rattle crate.
+        #[serde(default)]
+        pub stand_ins: BTreeMap<String, String>,
+        /// Whether each export that reaches a vector is compiled a second time for AVX2 and FMA, with all that it calls.
+        #[serde(default)]
+        pub avx2: bool,
+    }
+
+    /// The `snek.toml` at a repository's root, of which `snek` has the rest.
+    #[derive(Debug, Deserialize)]
+    struct Root {
+        crates_dir: Option<PathBuf>,
+    }
+
+    /// The root of the repository that has this folder, which isn't a proven crate's.
+    pub fn root(here: &Path) -> Result<&Path> {
+        let root = here.ancestors().find(|it| it.join("snek.toml").exists());
+        Ok(root.ok_or("no folder above it has a snek.toml")?)
+    }
+
+    /// The folder of the proven crates in the repository that has this one.
+    pub fn rattle(here: &Path) -> Result<PathBuf> {
+        let root = root(here)?;
+        let config = root.join("snek.toml");
+        let own: Root = toml::from_str(&read(&config)?)
+            .map_err(|error| format!("{}: {error}", config.display()))?;
+        Ok(root.join(own.crates_dir.unwrap_or_else(|| "rattle".into())))
+    }
+
+    /// The `[rs]` of the crate in this folder.
+    pub fn of(folder: &Path) -> Result<Option<Config>> {
+        Ok(parse_config(&folder.join("snek.toml"))?.rs)
+    }
+
+    /// The folders of all crates that have a `snek.toml`.
+    fn crates(rattle: &Path) -> Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
+        // The deepest are in a folder of another crate.
+        let mut folders = subfolders(rattle)?;
+        while let Some(folder) = folders.pop() {
+            let config = folder.join("snek.toml");
+            if !config.exists() {
+                continue;
+            }
+            folders.extend(subfolders(&folder)?);
+            found.push(folder);
+        }
+        Ok(found)
+    }
+
+    /// The folder of the crate of this name, which has to be one of ours.
+    pub fn named(rattle: &Path, name: &str) -> Result<PathBuf> {
+        let mut found = crates(rattle)?;
+        found.retain(|it| it.file_name().is_some_and(|it| it == name));
+        match <[PathBuf; 1]>::try_from(found) {
+            Ok([it]) => Ok(it),
+            Err(found) => Err(format!("{} crates are called `{name}`", found.len())),
+        }
+    }
+
+    fn subfolders(folder: &Path) -> Result<Vec<PathBuf>> {
+        let failed = |error| format!("can't read {}: {error}", folder.display());
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            if entry.file_type().map_err(failed)?.is_dir() {
+                found.push(entry.path());
+            }
+        }
+        Ok(found)
+    }
+
+    fn parse_config(config: &Path) -> Result<Manifest> {
+        toml::from_str(&read(config)?).map_err(|error| format!("{}: {error}", config.display()))
     }
 }
