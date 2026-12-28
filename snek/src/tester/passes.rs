@@ -37,7 +37,7 @@ const FORGET_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const FORGET_STAMP: &str = ".forget-stamp";
 
 /// The tools that build and run the tests.
-const TOOLS: [&str; 5] = ["rustc", "cc", "ld", "wasmtime", "qemu-x86_64"];
+const TOOLS: [&str; 6] = ["rustc", "cc", "clang", "ld", "wasmtime", "qemu-x86_64"];
 
 pub struct Passes {
     folder: PathBuf,

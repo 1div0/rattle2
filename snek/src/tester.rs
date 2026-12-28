@@ -140,6 +140,9 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         });
         ensure!(is_tested, "none of these targets tests {it}");
     }
+    if chosen.targets.iter().any(|it| it.name == "asan") {
+        environment::probe_asan(&processes.environment)?;
+    }
     let mut written = BTreeMap::new();
     for is_for_size in [false, true] {
         if jobs.iter().any(|it| it.0.is_for_size() == is_for_size) {
