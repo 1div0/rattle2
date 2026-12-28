@@ -200,9 +200,17 @@ pub fn judge(
     (passed, problems)
 }
 
-/// Whether a build failed because `mir2rs` refuses this crate for a machine with 32 bits.
+/// Whether the target refused this crate for the intended reason.
 pub fn is_refusal(name: &str, output: &str) -> bool {
-    output.contains(&format!(
-        "Rattle proved `{name}` only for x86_64-linux, which has 64 bits"
-    ))
+    match name {
+        "boundary" => {
+            output.contains("mir2rs requires 64-bit atomics to have the alignment of u64")
+        }
+        "mir2rs_portability" => {
+            output.contains("mir2rs requires SSE2 on 32-bit x86 to avoid x87 double rounding")
+        }
+        _ => output.contains(&format!(
+            "Rattle proved `{name}` only for x86_64-linux, which is 64-bit little-endian"
+        )),
+    }
 }

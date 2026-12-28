@@ -375,7 +375,8 @@ fn uniform_shifts_are_register_operations_for_speed_and_size() {
             // Apple LLVM spells a right shift by a negated count as `ushl`.
             ["ushr", "ushl"].as_slice()
         } else {
-            ["ushr"].as_slice()
+            // A negative register count shifts right. USHR takes an immediate.
+            ["ushl"].as_slice()
         };
         assert!(
             assembly

@@ -11,7 +11,7 @@ const MAX_BYTES: u64 = 1 << 46;
 /// Rattle's default `--max-type-depth`.
 const MAX_DEPTH: usize = 128;
 
-/// How large a pointer is, by which a layout tells our targets apart.
+/// How large a pointer is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Width {
     Bits32,
@@ -25,17 +25,42 @@ impl Width {
             Width::Bits64 => 8,
         }
     }
+}
 
-    /// The most that an integer is aligned to: `int_max_align` in `Target.antt`. Rattle has a row only for x86-64. For wasm32
-    /// and armv7, which have 32 bits here, we take the same.
-    fn int_max_align(self) -> u64 {
+/// Pointer width and the alignment of eight-byte scalars. Only mir2rs also targets
+/// 32-bit machines like i686 Linux where a u64 needs just four bytes of alignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Abi {
+    Narrow4,
+    Narrow8,
+    Wide,
+}
+
+impl From<Width> for Abi {
+    fn from(width: Width) -> Self {
+        match width {
+            Width::Bits32 => Self::Narrow8,
+            Width::Bits64 => Self::Wide,
+        }
+    }
+}
+
+impl Abi {
+    pub const ALL: [Self; 3] = [Self::Narrow4, Self::Narrow8, Self::Wide];
+
+    pub fn width(self) -> Width {
         match self {
-            Width::Bits32 | Width::Bits64 => 16,
+            Self::Narrow4 | Self::Narrow8 => Width::Bits32,
+            Self::Wide => Width::Bits64,
         }
     }
 
+    // mir2rs gives 128-bit integers 16-byte alignment itself, even on 32-bit targets.
     fn int_align(self, size: u64) -> u64 {
-        size.min(self.int_max_align())
+        match (self, size) {
+            (Self::Narrow4, 8) => 4,
+            _ => size.min(16),
+        }
     }
 }
 
@@ -79,9 +104,9 @@ impl Layout {
         }
     }
 
-    fn int(size: u64, width: Width) -> Layout {
+    fn int(size: u64, abi: Abi) -> Layout {
         Layout {
-            align: width.int_align(size),
+            align: abi.int_align(size),
             ..Layout::scalar(size)
         }
     }
@@ -248,7 +273,7 @@ struct Plan {
 }
 
 /// The fewest bytes that hold the discriminants, widened over any padding that would follow.
-fn tag_size(cases: &[Case], discriminants: &[i64], width: Width) -> u64 {
+fn tag_size(cases: &[Case], discriminants: &[i64], abi: Abi) -> u64 {
     let room = cases
         .iter()
         .map(|case| {
@@ -269,21 +294,21 @@ fn tag_size(cases: &[Case], discriminants: &[i64], width: Width) -> u64 {
         })
     };
     let narrowest = [1, 2, 4].into_iter().find(fits).unwrap_or(8);
-    if room <= 16 && width.int_align(room) == room {
+    if room <= 16 && abi.int_align(room) == room {
         narrowest.max(room.min(8))
     } else {
         narrowest
     }
 }
 
-fn with_tag_in_front(cases: &[Case], size: Option<u64>, cases_align: u64, width: Width) -> Plan {
+fn with_tag_in_front(cases: &[Case], size: Option<u64>, cases_align: u64, abi: Abi) -> Plan {
     let discriminants: Vec<i64> = cases
         .iter()
         .filter(|it| !it.has_no_values())
         .map(|it| it.discriminant)
         .collect();
-    let size = size.unwrap_or_else(|| tag_size(cases, &discriminants, width));
-    let align = width.int_align(size).max(cases_align);
+    let size = size.unwrap_or_else(|| tag_size(cases, &discriminants, abi));
+    let align = abi.int_align(size).max(cases_align);
     let number = |it: i64| (it as i128).rem_euclid(numbers(size) as i128) as u128;
     let end = cases.iter().map(|it| it.place(size).1).fold(size, u64::max);
     let used: Vec<u128> = discriminants.iter().map(|&it| number(it)).collect();
@@ -357,10 +382,10 @@ fn with_tag_in_niche(cases: &[Case], cases_align: u64) -> Option<Plan> {
     })
 }
 
-fn plan(repr: &Repr, cases: &[Case], width: Width) -> Plan {
+fn plan(repr: &Repr, cases: &[Case], abi: Abi) -> Plan {
     let cases_align = cases.iter().map(|it| it.align).fold(1, u64::max);
     if let Some(tag) = repr.tag {
-        return with_tag_in_front(cases, Some(u64::from(tag.bits()) / 8), cases_align, width);
+        return with_tag_in_front(cases, Some(u64::from(tag.bits()) / 8), cases_align, abi);
     }
     let mut present = cases.iter().filter(|it| it.is_present());
     let only = present.next();
@@ -376,7 +401,7 @@ fn plan(repr: &Repr, cases: &[Case], width: Width) -> Plan {
             niche: only.map_or(Niche::default(), |it| it.niche),
         };
     }
-    let plain = with_tag_in_front(cases, None, cases_align, width);
+    let plain = with_tag_in_front(cases, None, cases_align, abi);
     match with_tag_in_niche(cases, cases_align) {
         Some(other)
             if other.size < plain.size
@@ -389,34 +414,34 @@ fn plan(repr: &Repr, cases: &[Case], width: Width) -> Plan {
 }
 
 impl Types<'_> {
-    pub fn layout(&mut self, id: Id, width: Width) -> Result<Rc<Layout>> {
-        self.layout_within(id, width, 0)
+    pub fn layout(&mut self, id: Id, abi: impl Into<Abi>) -> Result<Rc<Layout>> {
+        self.layout_within(id, abi.into(), 0)
     }
 
-    fn layout_within(&mut self, id: Id, width: Width, depth: usize) -> Result<Rc<Layout>> {
-        if let Some(layout) = self.layouts.get(&(id, width)) {
+    fn layout_within(&mut self, id: Id, abi: Abi, depth: usize) -> Result<Rc<Layout>> {
+        if let Some(layout) = self.layouts.get(&(id, abi)) {
             return Ok(layout.clone());
         }
         if depth > MAX_DEPTH {
             return Err(format!("the type {} nests too deeply", self.name(id)));
         }
-        let pointer = width.bytes();
+        let pointer = abi.width().bytes();
         let layout = match self.get(id).clone() {
             Type::Unit => Layout::scalar(0),
             Type::Bool => Layout::scalar(1).with_niche(2, 254),
             Type::Usize | Type::Isize => Layout::scalar(pointer),
             Type::RawPointer => Layout::scalar(pointer).with_niche(0, 0),
             Type::NonNull => Layout::scalar(pointer).with_niche(0, 1),
-            Type::Int(int) => Layout::int(u64::from(int.bits()) / 8, width),
+            Type::Int(int) => Layout::int(u64::from(int.bits()) / 8, abi),
             Type::Float(format) | Type::MaybeNan(format) => {
                 let size = match format {
                     crate::syntax::Format::F32 => 4,
                     crate::syntax::Format::F64 => 8,
                 };
-                Layout::int(size, width)
+                Layout::int(size, abi)
             }
             Type::Array(element, len) => {
-                let element = self.layout_within(element, width, depth + 1)?;
+                let element = self.layout_within(element, abi, depth + 1)?;
                 let size = element.size.checked_mul(len);
                 Layout {
                     size: size.unwrap_or(u64::MAX),
@@ -432,7 +457,7 @@ impl Types<'_> {
             }
             // It lies in memory as an array does, but is aligned to its size.
             Type::Simd(lane, count) => {
-                let lane = self.layout_within(lane, width, depth + 1)?;
+                let lane = self.layout_within(lane, abi, depth + 1)?;
                 let size = lane.size.checked_mul(count);
                 // A vector is aligned to its size, which has to be a power of two for that.
                 let size = size.filter(|it| count.is_power_of_two() && it.is_power_of_two());
@@ -445,7 +470,7 @@ impl Types<'_> {
                 }
             }
             Type::MaybeUninit(inner) => {
-                let inner = self.layout_within(inner, width, depth + 1)?;
+                let inner = self.layout_within(inner, abi, depth + 1)?;
                 Layout {
                     size: inner.size,
                     align: inner.align,
@@ -457,7 +482,7 @@ impl Types<'_> {
                     "only C knows what is in {name}, so nothing here can look into one, copy it or drop it"
                 ));
             }
-            Type::Named(name, arguments) => self.aggregate(&name, &arguments, width, depth)?,
+            Type::Named(name, arguments) => self.aggregate(&name, &arguments, abi, depth)?,
             Type::Const(_) | Type::Witness(..) => {
                 return Err(format!("{} isn't a type", self.name(id)));
             }
@@ -469,7 +494,7 @@ impl Types<'_> {
             ));
         }
         let layout = Rc::new(layout);
-        self.layouts.insert((id, width), layout.clone());
+        self.layouts.insert((id, abi), layout.clone());
         Ok(layout)
     }
 
@@ -477,7 +502,7 @@ impl Types<'_> {
         &mut self,
         name: &str,
         arguments: &[Id],
-        width: Width,
+        abi: Abi,
         depth: usize,
     ) -> Result<Layout> {
         let variants = self.variants(name, arguments)?;
@@ -495,11 +520,11 @@ impl Types<'_> {
         for (index, fields) in variants.iter().enumerate() {
             let fields: Result<Vec<_>> = fields
                 .iter()
-                .map(|&it| self.layout_within(it, width, depth + 1))
+                .map(|&it| self.layout_within(it, abi, depth + 1))
                 .collect();
             cases.push(Case::new(repr, index, fields?));
         }
-        let plan = plan(repr, &cases, width);
+        let plan = plan(repr, &cases, abi);
         let mut used: Vec<u128> = plan.tags.iter().flatten().copied().collect();
         used.sort();
         if used.windows(2).any(|it| it[0] == it[1]) {

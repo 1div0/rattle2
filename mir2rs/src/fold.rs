@@ -4,6 +4,10 @@
 //! callees are called. Two items are one if their text is the same, and if each name in the one is of the same item as
 //! the name in its place in the other. LLVM merges some of these functions itself, but late, and none whose types only
 //! have other names.
+//!
+//! On 32-bit targets, where size matters most, functions that also ask for the size or alignment of types with other
+//! names but the same layouts are one too. 64-bit targets keep each of those, since a function with one caller inlines
+//! better than one that several share.
 
 use crate::map::Map;
 use crate::types::Result;
@@ -18,6 +22,30 @@ const STATEMENT: char = '\u{2}';
 
 /// Around the name of a function that the library calls, and around what it gives it.
 const CALL: char = '\u{3}';
+
+/// Around what asks for a type's size or alignment, and around the number that it gives on each target.
+const QUERY: char = '\u{4}';
+
+/// What asks for a type's size or alignment, which is `number` for every type with the same layouts.
+pub fn query(asks: &str, number: &str) -> String {
+    format!("{QUERY}{asks}{QUERY}{number}{QUERY}")
+}
+
+/// The text with what each [`query`] asks, and with its number instead.
+fn queried(text: &str) -> (String, String) {
+    let (mut asks, mut numbers) = (String::new(), String::new());
+    for (index, part) in text.split(QUERY).enumerate() {
+        match index % 3 {
+            1 => asks += part,
+            2 => numbers += part,
+            _ => {
+                asks += part;
+                numbers += part;
+            }
+        }
+    }
+    (asks, numbers)
+}
 
 /// For each line of an item, the number of its statement.
 type Statements = Vec<Option<usize>>;
@@ -103,6 +131,10 @@ struct Function {
     reaches_vectors: bool,
 }
 
+/// Before what only targets of one pointer size have.
+const NARROW: &str = "#[cfg(target_pointer_width = \"32\")]\n";
+const WIDE: &str = "#[cfg(target_pointer_width = \"64\")]\n";
+
 /// What every function of the second copy has, or a caller into which it is inlined.
 const AVX2: &str = "#[target_feature(enable = \"avx2,fma\")]\n";
 pub const INLINE_ALWAYS: &str = "#[inline(always)]\n";
@@ -170,28 +202,21 @@ fn reached(text: &str) -> Vec<&str> {
         .collect()
 }
 
-pub fn fold(mut items: Vec<Item>) -> Result<Folded> {
-    let mut statements = Vec::new();
-    for item in &mut items {
-        let (text, own) = numbered(&item.text);
-        item.text = text;
-        statements.push(own);
-    }
-    let mut found = HashMap::new();
-    for (index, item) in items.iter().enumerate() {
-        if let Some(name) = &item.name {
-            found.insert(name.trim_matches(MARK), index);
-        }
-    }
+/// The class of each item, by its text here, and how many there are. They are numbered in the order of their first items.
+fn same(
+    items: &[Item],
+    texts: &[&str],
+    found: &HashMap<&str, usize>,
+) -> Result<(Vec<usize>, usize)> {
     // What each is without its names, and which items these are.
-    let mut texts = HashMap::new();
+    let mut distinct = HashMap::new();
     let mut shapes = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let (text, names) = split(&item.text);
+    for (index, (item, text)) in items.iter().zip(texts).enumerate() {
+        let (text, names) = split(text);
         // One that keeps its name is only ever itself.
         let own = item.name.is_none().then_some(index);
-        let next = texts.len();
-        let text = *texts.entry((text, own)).or_insert(next);
+        let next = distinct.len();
+        let text = *distinct.entry((text, own)).or_insert(next);
         let names: Result<Vec<usize>> = names
             .iter()
             .map(|it| {
@@ -222,6 +247,28 @@ pub fn fold(mut items: Vec<Item>) -> Result<Folded> {
         }
         count = numbers.len();
     }
+    Ok((classes, count))
+}
+
+pub fn fold(mut items: Vec<Item>) -> Result<Folded> {
+    let (mut statements, mut shared) = (Vec::new(), Vec::new());
+    for item in &mut items {
+        let (text, own) = numbered(&item.text);
+        let (asks, numbers) = queried(&text);
+        item.text = asks;
+        statements.push(own);
+        shared.push(numbers);
+    }
+    let mut found = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        if let Some(name) = &item.name {
+            found.insert(name.trim_matches(MARK), index);
+        }
+    }
+    let asks: Vec<&str> = items.iter().map(|it| it.text.as_str()).collect();
+    let (classes, count) = same(&items, &asks, &found)?;
+    let shared: Vec<&str> = shared.iter().map(String::as_str).collect();
+    let (narrow, _) = same(&items, &shared, &found)?;
 
     // A class has the name of its first, and says what all of them are.
     let mut members: Vec<Vec<(&Item, &Statements)>> = vec![Vec::new(); count];
@@ -262,10 +309,27 @@ pub fn fold(mut items: Vec<Item>) -> Result<Folded> {
             }
         }
     }
+    // The name of the first function that is the same on 32-bit targets.
+    let mut firsts = HashMap::new();
+    for (item, &class) in items.iter().zip(&narrow) {
+        if let (Kind::Function { .. }, Some(name)) = (item.kind, &item.name) {
+            firsts.entry(class).or_insert(folded.text(name)?);
+        }
+    }
+    let narrow_of: HashMap<&str, usize> = found.iter().map(|(&it, &at)| (it, narrow[at])).collect();
     let mut line = 1;
     for (class, &reaches_vectors) in members.iter().zip(&reaches) {
         let docs: String = class.iter().map(|it| it.0.doc.as_str()).collect();
         let text = folded.text(&class[0].0.text)?;
+        let mut alias = String::new();
+        if let (Kind::Function { .. }, Some(name)) = (class[0].0.kind, &class[0].0.name) {
+            let first = &firsts[&narrow_of[name.trim_matches(MARK)]];
+            let own = folded.text(name)?;
+            if *first != own {
+                alias = format!("{NARROW}pub use self::{first} as {own};\n{WIDE}");
+            }
+        }
+        line += alias.lines().count();
         for (item, statements) in class {
             if let Some(path) = &item.path {
                 folded
@@ -292,6 +356,7 @@ pub fn fold(mut items: Vec<Item>) -> Result<Folded> {
         }
         let text = format!("{docs}{text}\n");
         line += text.lines().count();
+        folded.items += &alias;
         folded.items += &text;
     }
     Ok(folded)

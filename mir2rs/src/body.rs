@@ -1311,11 +1311,8 @@ impl Body<'_, '_, '_> {
                     Type::Simd(..) => format!("{value}.0[{index}]"),
                     _ if self.emitter.is_struct(ty)? => format!("{value}.f{index}"),
                     _ => {
-                        let [narrow, wide] = self.emitter.layouts(ty)?;
-                        let offset = number(
-                            narrow.offsets[*variant][*index],
-                            wide.offsets[*variant][*index],
-                        );
+                        let layouts = self.emitter.layouts(ty)?;
+                        let offset = number(layouts.map(|it| it.offsets[*variant][*index]));
                         let field = self.emitter.ty(field)?;
                         format!("rt::field::<_, {field}>(&{value}, {variant}, {offset})")
                     }
@@ -1360,13 +1357,23 @@ impl Body<'_, '_, '_> {
                 (value, place.ty)
             }
             Rvalue::AddressOf(place) => (self.place(place)?.pointer, pointer),
-            Rvalue::SizeOf(ty) => {
+            Rvalue::SizeOf(ty) | Rvalue::AlignOf(ty) => {
                 let ty = self.resolve(*ty)?;
-                (format!("size_of::<{}>()", self.emitter.ty(ty)?), usize)
-            }
-            Rvalue::AlignOf(ty) => {
-                let ty = self.resolve(*ty)?;
-                (format!("align_of::<{}>()", self.emitter.stored(ty)?), usize)
+                let is_size = matches!(rvalue, Rvalue::SizeOf(_));
+                let layouts = self.emitter.layouts(ty)?;
+                let numbers = layouts.map(|it| if is_size { it.size } else { it.align });
+                let asks = if is_size {
+                    format!("size_of::<{}>()", self.emitter.ty(ty)?)
+                } else {
+                    format!("align_of::<{}>()", self.emitter.stored(ty)?)
+                };
+                // One that is the same on every target is no reason to share.
+                let value = if numbers == [numbers[0]; 3] {
+                    asks
+                } else {
+                    fold::query(&asks, &number(numbers))
+                };
+                (value, usize)
             }
             Rvalue::SizeFrom(generic) => (self.table_field(generic, "size")?, usize),
             Rvalue::AlignFrom(generic) => (self.table_field(generic, "align")?, usize),
@@ -1519,13 +1526,13 @@ impl Body<'_, '_, '_> {
             ty: self.resolve(place.ty)?,
             is_unaligned: false,
         };
-        // Offsets by width that no text has yet.
-        let mut offset = (0, 0);
-        let flush = |at: &mut Address, offset: &mut (u64, u64)| {
-            if *offset != (0, 0) {
-                let bytes = number(offset.0, offset.1);
+        // Offsets by layout that no text has yet.
+        let mut offset = [0; 3];
+        let flush = |at: &mut Address, offset: &mut [u64; 3]| {
+            if *offset != [0; 3] {
+                let bytes = number(*offset);
                 let _ = write!(at.pointer, ".wrapping_add({bytes})");
-                *offset = (0, 0);
+                *offset = [0; 3];
             }
         };
         for projection in &place.projections {
@@ -1535,7 +1542,7 @@ impl Body<'_, '_, '_> {
                     let fields = self.fields(at.ty, *variant)?;
                     let field = fields.get(*index);
                     let field = field.ok_or(format!("a place has no field {variant}.{index}"))?;
-                    let [narrow, wide] = match fields {
+                    let offsets = match fields {
                         Fields::Each(_) => self
                             .emitter
                             .layouts(at.ty)?
@@ -1545,7 +1552,9 @@ impl Body<'_, '_, '_> {
                             .layouts(field)?
                             .map(|it| it.size * *index as u64),
                     };
-                    offset = (offset.0 + narrow, offset.1 + wide);
+                    for (total, part) in offset.iter_mut().zip(offsets) {
+                        *total += part;
+                    }
                     at.ty = field;
                 }
                 Projection::Further(count) => {
@@ -1705,13 +1714,12 @@ impl Body<'_, '_, '_> {
             (Intrinsic::Transmute, [value]) if named.len() == 2 => {
                 self.same(found[0], named[0])?;
                 let (from, to) = (self.emitter.ty(named[0])?, self.emitter.ty(named[1])?);
-                let [from32, from64] = self.emitter.layouts(named[0])?;
-                let [to32, to64] = self.emitter.layouts(named[1])?;
-                // Rattle panics on a mismatch. A size guard in MIR can leave one width's transmute unreachable.
-                let call = match (from32.size == to32.size, from64.size == to64.size) {
-                    (true, true) => format!("rt::transmute::<{from}, {to}>({value})"),
-                    (false, false) => "rt::abort()".into(),
-                    _ => format!("rt::transmute_or_abort::<{from}, {to}>({value})"),
+                let sizes = self.emitter.layouts(named[0])?.map(|it| it.size);
+                // A size guard in MIR can leave one layout's transmute unreachable.
+                let call = if sizes == self.emitter.layouts(named[1])?.map(|it| it.size) {
+                    format!("rt::transmute::<{from}, {to}>({value})")
+                } else {
+                    format!("rt::transmute_or_abort::<{from}, {to}>({value})")
                 };
                 (call, named[1])
             }
@@ -1893,7 +1901,13 @@ fn atomic(ty: &Type) -> Option<&'static str> {
 }
 
 fn at_atomic(name: &str, pointer: &str) -> String {
-    format!("core::sync::atomic::{name}::from_ptr({pointer}.cast())")
+    let at = format!("core::sync::atomic::{name}::from_ptr({pointer}.cast())");
+    match name {
+        "AtomicU64" | "AtomicI64" => format!(
+            "{{ const _: () = assert!(align_of::<u64>() == align_of::<core::sync::atomic::{name}>(), \"mir2rs requires 64-bit atomics to have the alignment of u64\"); {at} }}"
+        ),
+        _ => at,
+    }
 }
 
 /// Rattle's weakest order acquires and releases, so none is relaxed.

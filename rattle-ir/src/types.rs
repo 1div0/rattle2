@@ -1,6 +1,6 @@
 //! Types and witnesses with nothing generic left. `logic/semantics/language/src/Types.antt` in Rattle has the rules.
 
-use crate::layout::{Layout, Width};
+use crate::layout::{Abi, Layout};
 use crate::syntax::{
     Callee, Format, Function, Generics, ImplConstant, Int, Operand, Program, Rvalue, Statement,
     Term, Ty,
@@ -160,7 +160,7 @@ pub struct Types<'p> {
     environments: HashMap<Id, Rc<Environment>>,
     /// What `in_rattle` found.
     same: HashMap<Id, Id>,
-    pub(crate) layouts: HashMap<(Id, Width), Rc<Layout>>,
+    pub(crate) layouts: HashMap<(Id, Abi), Rc<Layout>>,
     /// The types that have no layout here.
     pub(crate) hidden: HashSet<String>,
 }
