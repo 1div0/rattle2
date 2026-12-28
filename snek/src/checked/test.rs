@@ -79,3 +79,13 @@ fn an_edit_that_was_undone_shows() {
     assert_eq!(before.key, after.key);
     assert_ne!(before, after);
 }
+
+#[test]
+fn the_running_program_hashes_the_same_each_time() {
+    open_own().unwrap();
+    let file = File::open(std::env::current_exe().unwrap()).unwrap();
+    let whole = hash(&file).unwrap();
+    assert_eq!(own().unwrap(), whole);
+    // Not the hash of nothing, though the file was read to its end.
+    assert_eq!(own().unwrap(), whole);
+}

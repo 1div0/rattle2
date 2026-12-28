@@ -13,7 +13,9 @@ use anyhow::{Context, Result};
 use snek::Digest;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
+use std::io::Seek;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
@@ -25,6 +27,27 @@ pub const FOLDER: &str = "checked";
 /// How long a pass counts. The whole run marks what it uses in the cache as used, whose entries `snek cache prune` would delete
 /// otherwise, by days, and finds what a disk lost.
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The program that runs, open since it started.
+static OWN: OnceLock<File> = OnceLock::new();
+
+/// Opens the program that runs, before a build replaces its file. Only Linux can still find it by a path after that.
+pub fn open_own() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let path = PathBuf::from("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let path = std::env::current_exe().context("can't locate the running snek")?;
+    let file = File::open(path).context("can't read the running snek")?;
+    OWN.get_or_init(|| file);
+    Ok(())
+}
+
+/// The hash of the program that runs.
+fn own() -> Result<Digest> {
+    let mut file = OWN.get().context("the running snek was not opened")?;
+    file.rewind()?;
+    hash(file)
+}
 
 /// All that decides what such a run shows.
 #[derive(Debug, PartialEq, Eq)]
@@ -51,17 +74,13 @@ impl Tree {
         }
 
         let toolchain = &host.toolchain;
-        // Linux exposes the running executable at /proc/self/exe. `current_exe` is the portable equivalent on macOS.
-        let own = std::env::current_exe().context("can't locate the running snek")?;
         let mut parts: Vec<Vec<u8>> = vec![
             b"snek checked 2".to_vec(),
             host.runner
                 .as_ref()
                 .map(|it| it.digest.as_bytes().to_vec())
                 .unwrap_or_default(),
-            hash(&File::open(&own).context("can't read the running snek")?)?
-                .as_bytes()
-                .to_vec(),
+            own()?.as_bytes().to_vec(),
             toolchain.compiler.as_bytes().to_vec(),
             toolchain.stdlib.as_bytes().to_vec(),
             toolchain.checkout.as_bytes().to_vec(),
