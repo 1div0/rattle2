@@ -46,7 +46,7 @@ just ffi-release-consume                                         # install those
 | Claim | How we know |
 |---|---|
 | The crate's MIR and that of its glue have what [their sections](catalog.md) say | **Proven** by Rattle. No proof covers what LLVM makes of it, the bindings in each language, or anything of a package |
-| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host and for React Native. Both checkouts are on one host, with one `snek`. Whether two hosts give the same isn't tested |
+| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host and for React Native. Both checkouts are on one host. That an ARM64 Mac and x86-64 Linux give the same bytes of all of `slab`'s was **tested once**, on 2026-12-27 |
 | Each package works with nothing of this checkout | **Tested** by [`consume.sh`](../ffi/release/consume.sh): it installs those of `moq_wire`, and makes the calls that Rattle's interpreter recorded, from C, C++, Go, Python 3.11, 3.15 and 3.15 without a GIL, the sdist, Kotlin on HotSpot, Node, Bun and the web's in Node. Only for the host's own system, and Swift's only on a Mac |
 | React Native's package has each library where its CMake and its XCFramework name it | **Tested** there. `just ci` builds no app of it |
 | The iOS and Windows libraries, and the AAR, work once installed | Not tested |
