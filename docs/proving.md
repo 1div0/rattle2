@@ -262,14 +262,14 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 - **`snek ffi CRATE --lang c`** writes the C functions as Rattle to `rattle/CRATE_c`, as here. `snek prove --write CRATE_c` proves them, with the runtime, and `snek c CRATE_c` makes the library. That needs LLVM's `clang`, `opt` and their like on `PATH`, which no `snek` brings: `nix develop github:kixel-ai/rattle2#llvm` has them.
 - **`snek ffi CRATE --lang python`** writes the extension as Rattle to `rattle/CRATE_py` and `rattle/CRATE_pyraw`, and the package to `.tmp/ffi/CRATE/python`. `snek prove --write CRATE_py` proves it, and `snek c CRATE_py --python abi3` makes the extension.
 - **`snek ffi CRATE --lang kotlin`** writes the JNI crate to `rattle/CRATE_kt` and the wrappers to `.tmp/ffi/CRATE/kotlin`. Run `snek prove --write CRATE_kt` and `snek c CRATE_kt` to build the [direct JNI library](snek-ffi.md#kotlinjvm-and-android).
-- **`mir/cases.txt`** has the inputs that the interpreter runs, with a line `FUNCTION INPUT` for each. `snek record` picks them only in this repository, so write them by hand: `snek prove --write` adds the answers.
+- **`mir/cases.txt`** has the inputs that the interpreter runs, with a line `FUNCTION INPUT` for each. `snek record` picks them only in this repository, so write them by hand: `snek prove --write` adds the answers. At least one line of each function has to end in ` miri`, [for Miri to run](testing.md#which-cases-miri-runs), or `snek prove --check` refuses it.
 - **Git should ignore `.tmp/`**, where `snek` writes.
 - **`rattle/** -text` in `.gitattributes`** keeps Git for Windows from changing line endings, as `snek` hashes the files as they are. Without it, `fetch` there takes all MIR for that of other sources.
 
 | Where | How to get it | What it does |
 | --- | --- | --- |
 | x86-64 Linux | The flake or [release archive](https://github.com/kixel-ai/rattle2/releases), with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
-| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). An executable needs LLVM's `clang`, `opt` and `llc` on `PATH` |
+| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). An executable needs LLVM's `clang`, `opt`, `llvm-link` and `llc` on `PATH` |
 | Other hosts | The flake on Unix, or a release archive for ARM64 macOS or x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
 
 `snek toolchain --can-prove` exits with 0 where it proves, and needs no repository.
