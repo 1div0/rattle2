@@ -58,7 +58,11 @@ pub struct ExportSchema<'p> {
     pub modules: Vec<Module<'p>>,
     pub binding: Option<&'p Binding>,
     /// The crates that something else stands in for.
-    pub stand_ins: &'p [String],
+    pub stand_ins: Vec<&'p str>,
+    pub has_own_heap: bool,
+    /// Types and conversions selected by the opt-in safe library boundary, in first-use order.
+    pub named: Vec<crate::safe::Named<'p>>,
+    pub conversions: Vec<crate::safe::Conversion<'p>>,
     functions: Vec<ExportedFunction<'p>>,
     types: Vec<ExportedType<'p>>,
     /// The number of each type, by its source and its number in the program. `Self` is another type in each `impl`, and a
@@ -68,6 +72,8 @@ pub struct ExportSchema<'p> {
 
 #[derive(Clone, Debug)]
 pub struct ExportedFunction<'p> {
+    pub module: Option<String>,
+    pub owner: Option<Surface>,
     pub path: String,
     pub arguments: Vec<MonoTypeId>,
     /// `None` until the program is [lowered](crate::mono::lower).
@@ -200,17 +206,17 @@ impl<'p> ExportSchema<'p> {
     pub fn new(
         modules: Vec<Module<'p>>,
         binding: Option<&'p Binding>,
-        stand_ins: &'p [String],
+        stand_ins: impl IntoIterator<Item = &'p String>,
     ) -> Self {
         ExportSchema {
             modules,
             binding,
-            stand_ins,
+            stand_ins: stand_ins.into_iter().map(String::as_str).collect(),
             ..ExportSchema::default()
         }
     }
 
-    pub fn functions(&self) -> impl Iterator<Item = (ExportId, &ExportedFunction<'p>)> {
+    pub fn functions(&self) -> impl Iterator<Item = (ExportId, &ExportedFunction<'p>)> + Clone {
         let all = self.functions.iter().enumerate();
         all.map(|(at, it)| (ExportId(at), it))
     }
@@ -276,13 +282,26 @@ impl<'p> ExportSchema<'p> {
 
     /// Adds a function.
     pub fn add(&mut self, types: &mut Types, path: &str, arguments: &[Id]) -> Result<ExportId> {
+        self.add_in(types, path, arguments, None)
+    }
+
+    pub(crate) fn add_in(
+        &mut self,
+        types: &mut Types,
+        path: &str,
+        arguments: &[Id],
+        library: Option<&crate::library::Module>,
+    ) -> Result<ExportId> {
         let (ids, result) = types.signature(path, arguments)?;
         let signature = self.signature(path);
         let nothing = "nothing says what the source has here";
         let mut values = Vec::new();
         if let Some(it) = signature {
             let owner = it.owner.as_ref().map(|it| &it.ty);
-            let read = |ty: &interface::Type| whole(ty, |it| Surface::read(it, owner));
+            let read = |ty: &interface::Type| match library {
+                Some(_) => Surface::read(ty, owner),
+                None => whole(ty, |it| Surface::read(it, owner)),
+            };
             if let Some(it) = &it.receiver {
                 values.push(("self", Some(it), Surface::read(it, owner)));
             }
@@ -315,7 +334,13 @@ impl<'p> ExportSchema<'p> {
         }
         let result = own.pop().ok_or("a function has no result")?;
         let symbol = self.binding.and_then(|it| it.exports.get(path));
+        let owner = match library.and(signature).and_then(|it| it.owner.as_ref()) {
+            Some(it) => Some(Surface::read(&it.ty, None)?),
+            None => None,
+        };
         self.functions.push(ExportedFunction {
+            module: library.and_then(|it| it.name.clone()),
+            owner,
             path: path.into(),
             arguments: arguments.into(),
             function: None,
@@ -678,6 +703,11 @@ impl<'p> ExportSchema<'p> {
     /// Refuses what a caller would have to prove, and each type that such a caller can't have. Only a backend whose own callers prove
     /// nothing asks this.
     pub fn check_safe(&self, id: ExportId) -> Result<()> {
+        self.check_boundary(id, false)
+    }
+
+    /// Rust libraries also provide closure trampolines, and can keep private representations opaque.
+    pub(crate) fn check_boundary(&self, id: ExportId, callbacks: bool) -> Result<()> {
         let own = self.function(id);
         let Some(signature) = own.signature else {
             return Err("it isn't a public function of the crate".into());
@@ -685,6 +715,9 @@ impl<'p> ExportSchema<'p> {
         check(signature, !own.arguments.is_empty())?;
         let mut open = Vec::new();
         for it in own.parameters.iter().chain([&own.result]) {
+            if callbacks && it.crossing == Crossing::Callback {
+                continue;
+            }
             open.push((it.described.clone()?, false));
         }
         let mut seen = BTreeSet::new();

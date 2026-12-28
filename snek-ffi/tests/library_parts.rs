@@ -68,7 +68,7 @@ fn listed_crates_merge_parts_for_c_and_python() {
     fixture.crate_from("kept", "kept", "");
     fixture.crate_from("slab", "slab", "");
     let folder = fixture.library(CRATES);
-    let resolved = mir2rs::Library::read(&folder).expect("resolved crate folders");
+    let resolved = rattle_lower::library::Library::read(&folder).expect("resolved crate folders");
     assert_eq!(resolved.crate_folders.len(), 2);
     assert!(resolved.crate_folders.contains_key("kept"));
     assert!(resolved.crate_folders.contains_key("slab"));

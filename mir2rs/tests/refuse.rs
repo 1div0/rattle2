@@ -1470,3 +1470,19 @@ fn coroutines() {
         );
     }
 }
+
+/// The interpreter can identify these on 64 bits. A single Rust translation has to work on 32 bits too.
+#[test]
+fn a_call_must_also_match_on_narrow_targets() {
+    for (a, b) in [("usize", "u64"), ("i64", "isize")] {
+        let mir = format!(
+            "fn f(_0: {a}) -> unit {{ let _1: unit _1 = call g(_0) return _1 }}
+                           fn g(_0: {b}) -> unit {{ return 0:unit }}"
+        );
+        let error = translated(&mir, "f").expect_err("target-dependent signature");
+        assert!(
+            error.contains("call of g") && error.contains(a) && error.contains(b),
+            "{error}"
+        );
+    }
+}

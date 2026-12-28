@@ -236,7 +236,7 @@ What each crate adds to a `wasm32-wasip1` program at `opt-level = "z"`, in bytes
 
 At `"s"`, `moq_wire` went from 501,300 to 466,063, `moq_route` from 1,310,905 to 1,001,784, and `rangemap` from 67,225 to 51,846. moq's side of `moq_wire` also describes each message for its fuzzer, so it is larger than it has to be. Both sides of `moq_route` run the scripts that test it, which are part of these sizes. What `moq_route` was before is a port of an older `kixel-net`, which these two changes took to 763,378.
 
-- **Types and functions that differ only in names are written once**, at any level. LLVM merges such functions too, but not if their types have other names.
+- **Types and functions that differ only in names are written once**, at any level. [`rattle-lower`](../rattle-lower/src/mono/share.rs) compares storage fields, the resolved operations and all three layouts before emitting Rust. It splits groups with different callees until the groups stop changing, including recursive calls. Each addressed instance keeps its own out-of-line entry, which both the ordinary and AVX2 sets use.
 - **Functions that ask for the size or alignment of different types with equal layouts are written once for 32-bit targets only.** There the others are aliases of the first. 64-bit targets keep one for each type, as sharing them made two of `moq_route`'s ARM64 benchmarks up to 1.2% slower.
 - **At `"s"` and `"z"`, `#[inline(always)]` becomes `#[inline]`.** Rattle's `BTreeMap` has it on what each caller would then have a copy of. In wasmtime, moq's codecs then take 18% longer. Level 3 keeps it, also for one crate by `[profile.release.package.NAME]`, and there `swole` counts the same instructions as before, within 0.3%.
 

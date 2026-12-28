@@ -1,14 +1,14 @@
 //! Writes functions that safe Rust can call. It refuses one that asks a caller for more than its types say.
 
-use crate::api;
-use crate::emit::{Dispatch, Emitter, Purpose, number, short};
-use crate::fold;
-use crate::interface::{self, Form, Impl, Interface, Shape, Signature, Variant};
-use crate::surface::{Callback, Kind, Part, Surface, Traits, Value};
+use crate::emit::{Emitter, number, short};
+use crate::interface::{self, Form, Interface};
+use crate::surface::{Callback, Surface};
 use crate::types::{Id, Type};
+use rattle_lower::export::ExportedFunction;
+use rattle_lower::mono::{Dispatch, Purpose};
+use rattle_lower::safe::{Conversion, Inspect, Kind, Part, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
-use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -68,51 +68,42 @@ impl Emitter<'_, '_> {
     /// The safe functions of each module, and the types and conversions that their callers need.
     pub fn library(&mut self) -> Result<()> {
         self.check_closure_traits()?;
-        let mut names = Vec::new();
-        for (at, module) in self.modules.all.iter().enumerate() {
+        let mut names = vec![BTreeSet::new(); self.modules.all.len()];
+        for (_, export) in self.unit.exports.functions() {
+            let at = self.modules.index(&export.module)?;
             self.modules.at = at;
-            let mut own = BTreeSet::new();
-            for path in &module.exports {
-                let owner = self
-                    .interface
-                    .functions
-                    .get(path)
-                    .and_then(|it| it.owner.as_ref());
-                // Two types may each have a method of this name.
-                let name = match owner {
-                    Some(owner) => {
-                        format!("{}::{}", owner.ty.path().unwrap_or_default(), short(path))
-                    }
-                    None => short(path),
-                };
-                if !own.insert(name) {
-                    let of = self.modules.of(at);
-                    return Err(format!("two exports{of} are called {}", short(path)));
-                }
-                let text = self
-                    .export(path)
-                    .map_err(|error| format!("can't export {path}: {error}"))?;
-                self.modules.texts[at] += &text;
+            let path = &export.path;
+            let owner = export.signature.and_then(|it| it.owner.as_ref());
+            // Two types may each have a method of this name.
+            let name = match owner {
+                Some(owner) => format!("{}::{}", owner.ty.path().unwrap_or_default(), short(path)),
+                None => short(path),
+            };
+            if !names[at].insert(name) {
+                let of = self.modules.of(at);
+                return Err(format!("two exports{of} are called {}", short(path)));
             }
-            names.push(own);
+            let text = self
+                .export(export)
+                .map_err(|error| format!("can't export {path}: {error}"))?;
+            self.modules.texts[at] += &text;
         }
-        // A type's conversions may need another type.
-        let mut done = 0;
-        while let Some(wrapped) = self.modules.wrapped.get(done) {
-            done += 1;
-            let (name, id, at) = (wrapped.name.clone(), wrapped.id, wrapped.module);
+        let named = &self.unit.exports.named;
+        for (index, it) in named.iter().enumerate() {
+            let (name, id, at) = (&it.name, it.ty, self.modules.index(&it.module)?);
             self.modules.at = at;
-            let others = self.modules.wrapped[..done - 1].iter();
-            let mut others = others.filter(|it| it.module == at && it.name == name);
-            if let Some(other) = others.next().map(|it| it.id) {
-                return Err(self.one_name(other, id, at)?);
+            if let Some(other) = named[..index]
+                .iter()
+                .find(|other| other.module == it.module && other.name == it.name)
+            {
+                return Err(self.one_name(other.ty, id, at)?);
             }
             if TAKEN.contains(&name.as_str()) || !names[at].insert(name.clone()) {
                 let of = self.modules.of(at);
                 return Err(format!("can't export a type{of} that is called {name}"));
             }
             let text = self
-                .wrapper(&name, id)
+                .wrapper(name, id)
                 .map_err(|error| format!("can't export the type {name}: {error}"))?;
             self.modules.texts[at] += &text;
         }
@@ -120,13 +111,11 @@ impl Emitter<'_, '_> {
         let mut done = 0;
         while let Some(&id) = self.shared.get(done) {
             done += 1;
-            let wrapped = self.modules.wrapped.iter().find(|it| it.id == id);
-            let Some((name, at)) = wrapped.map(|it| (it.name.clone(), it.module)) else {
-                return Err(format!("{} has no Rust type", self.types.name(id)));
-            };
+            let wrapped = self.unit.exports.named_type(id)?;
+            let (name, at) = (&wrapped.name, self.modules.index(&wrapped.module)?);
             self.modules.at = at;
             let text = self
-                .shared_text(&name, id)
+                .shared_text(name, id)
                 .map_err(|error| format!("can't lend the type {name}: {error}"))?;
             self.modules.texts[at] += &text;
         }
@@ -144,7 +133,7 @@ impl Emitter<'_, '_> {
 
     /// The pin fixes these names, but a new pin could change them.
     fn check_closure_traits(&self) -> Result<()> {
-        for (path, it) in &self.types.program.impls {
+        for (path, it) in &self.unit.program.source.impls {
             let expected = if path.ends_with("::FnMut") {
                 FN_MUT
             } else if path.ends_with("::Fn") {
@@ -162,60 +151,39 @@ impl Emitter<'_, '_> {
         Ok(())
     }
 
-    fn export(&mut self, path: &str) -> Result<String> {
-        let interface: &Interface = self.interface;
-        let signature = interface
-            .functions
-            .get(path)
+    fn export(&mut self, export: &ExportedFunction) -> Result<String> {
+        let path = &export.path;
+        let signature = export
+            .signature
             .ok_or("it isn't a public function of the crate")?;
-        check_contract(signature)?;
-        signature.check_elided()?;
-        let own_type = signature.owner.as_ref().map(|it| &it.ty);
-        let owner = match &signature.owner {
-            Some(it) => {
-                let surface = Surface::read(&it.ty, None)?;
-                let id = self.target(&surface)?;
-                self.wrap(&surface, id);
-                Some(surface)
-            }
-            None => None,
-        };
-        let (own, own_result) = self.signature(path, &[])?;
+        let owner = &export.owner;
         let receiver_count = usize::from(signature.receiver.is_some());
-        if own.len() != receiver_count + signature.parameters.len() {
-            return Err("its MIR has another number of parameters".into());
-        }
-
+        let own_result = export.result.ty;
         let mut parameters = Vec::new();
         // The body has names of its own, so that none of the source's can hide what it uses.
         let (mut places, mut names) = (Vec::new(), Vec::new());
         let mut has_callback = false;
-        let (mut own_receiver, mut surfaces) = (None, Vec::new());
         let mut values = Vec::new();
         // What MIR only has for the call, and what Rust gets back after it.
         let (mut before, mut after) = (String::new(), String::new());
-        if let Some(receiver) = &signature.receiver {
-            let surface = Surface::read(receiver, own_type)?;
+        if signature.receiver.is_some() {
+            let receiver = &export.parameters[0];
+            let surface = receiver.written.clone()?;
             parameters.push(receiver_text(&surface)?);
-            values.push(match self.lent(&surface, own[0], "self")? {
+            values.push(match self.lent(&surface, receiver.ty, "self")? {
                 Some(it) => it.add(&mut before, &mut after),
-                None => self.incoming(&surface, own[0], "self")?,
+                None => self.incoming(&surface, receiver.ty, "self")?,
             });
-            own_receiver = Some(surface);
         }
-        for (index, (parameter, &id)) in signature
-            .parameters
-            .iter()
-            .zip(&own[receiver_count..])
-            .enumerate()
-        {
-            check_name(index, &parameter.name)?;
-            let surface = Surface::read(&parameter.ty, own_type)?;
+        for (index, parameter) in export.parameters[receiver_count..].iter().enumerate() {
+            check_name(index, parameter.name)?;
+            let surface = parameter.written.clone()?;
+            let id = parameter.ty;
             let name = format!("a{index}");
             let is_callback = matches!(surface, Surface::Callback(_));
             has_callback |= is_callback;
             places.push(format!("{}{name}", if is_callback { "mut " } else { "" }));
-            names.push(parameter.name.clone());
+            names.push(parameter.name);
             parameters.push(format!(
                 "{}: {}",
                 parameter.name,
@@ -225,25 +193,15 @@ impl Emitter<'_, '_> {
                 Some(it) => it.add(&mut before, &mut after),
                 None => self.incoming(&surface, id, &name)?,
             });
-            surfaces.push((parameter.name.clone(), surface));
         }
-        let result = Surface::read(&signature.result, own_type)?;
-        // The callback is only there until the function returns.
-        if self.may_borrow(&result) {
-            if has_callback {
-                return Err("its result could keep the callback".into());
-            }
-            if !before.is_empty() {
-                return Err("its result could keep a value that MIR only has for the call".into());
-            }
+        let result = export.result.written.clone()?;
+        if !before.is_empty() && self.unit.may_borrow(&result) {
+            return Err("its result could keep a value that MIR only has for the call".into());
         }
-        let name = self.function(path, &[])?;
-        let values = values.join(", ");
-        // Rust's closures aren't compiled for another set, so MIR that calls one stays with the build's own.
-        let call = match has_callback {
-            true => format!("mir::{name}({values})"),
-            false => fold::call(&name, &values),
-        };
+        let id = export
+            .function
+            .ok_or_else(|| format!("{path} wasn't lowered"))?;
+        let call = self.export_call(id, &values.join(", "), has_callback);
         let value = match before.is_empty() {
             true => self.outgoing(&result, own_result, &call)?,
             false => format!(
@@ -266,7 +224,7 @@ impl Emitter<'_, '_> {
             ""
         };
         let generics = lifetimes(&signature.lifetimes);
-        let (start, end) = match (&signature.owner, &owner) {
+        let (start, end) = match (&signature.owner, owner) {
             (Some(it), Some(surface)) => (
                 format!(
                     "impl{} {} {{\n",
@@ -284,17 +242,6 @@ impl Emitter<'_, '_> {
             parameters.join(", "),
             self.modules.rust(&result),
         );
-        self.api.functions.push(api::Function {
-            path: path.to_string(),
-            module: self.modules.name(),
-            name: short(path),
-            docs: signature.docs.clone(),
-            owner,
-            receiver: own_receiver,
-            parameters: surfaces,
-            result,
-            is_total: signature.is_total,
-        });
         Ok(text)
     }
 
@@ -310,11 +257,11 @@ impl Emitter<'_, '_> {
         else {
             return Ok(None);
         };
-        let own = self.target(target)?;
+        let own = self.unit.target(target)?;
         if !self.is_lent(target, own)? {
             return Ok(None);
         }
-        self.check(surface, id)?;
+        self.unit.check(surface, id)?;
         if lifetime.as_ref().is_some_and(|it| it != "'_") {
             return Err(format!(
                 "`{}` could be kept after the call, for which alone MIR has what it leads to",
@@ -353,19 +300,17 @@ impl Emitter<'_, '_> {
 
     fn wrapper(&mut self, name: &str, id: Id) -> Result<String> {
         let path = self.path_of(id)?;
-        let interface: &Interface = self.interface;
-        let shape = &interface.types[&path];
-        let kind = self.kind(id)?;
-        let described = self.describe(name, &path, id)?;
-        self.api.types.push(described);
-        let reason = match &*kind {
+        let named = self.unit.exports.named_type(id)?;
+        let shape = named.shape;
+        let kind = &named.kind;
+        let reason = match &**kind {
             Kind::Value(it) => {
                 return Ok(self.value_text(name, id, it)? + &self.conversions(id)?);
             }
             Kind::Opaque(Some(it)) => format!(" It is opaque, since {it}."),
             Kind::Opaque(None) => String::new(),
         };
-        let is_copy = self.is_copy(id)?;
+        let is_copy = self.unit.is_copy(id)?;
         let destructor = match (is_copy, &shape.drop) {
             (true, _) => None,
             (false, Some(path)) => Some(self.destructor(path)?),
@@ -408,7 +353,7 @@ impl Emitter<'_, '_> {
                 );
             }
         }
-        if self.is_eq(id)? {
+        if self.unit.exports.named_type(id)?.is_eq {
             text += &self.equal_text(name, &generics, id)?;
         }
         Ok(text + &self.conversions(id)?)
@@ -416,7 +361,17 @@ impl Emitter<'_, '_> {
 
     /// The `==` that Rattle derives for a type of numbers, and a hash of the same ones unless the crate has its own.
     fn equal_text(&mut self, name: &str, generics: &str, id: Id) -> Result<String> {
-        let all = self.numbers(id, "self.0")?.unwrap_or_default();
+        let all: Vec<_> = self
+            .unit
+            .exports
+            .named_type(id)?
+            .compared
+            .iter()
+            .map(|path| {
+                path.iter()
+                    .fold("self.0".to_string(), |s, i| format!("{s}.f{i}"))
+            })
+            .collect();
         let equal: Vec<String> = all
             .iter()
             .map(|it| format!("{it} == {}", it.replacen("self", "other", 1)))
@@ -429,7 +384,7 @@ impl Emitter<'_, '_> {
             "impl{generics} PartialEq for {name}{generics} {{\n    #[inline]\n    fn eq(&self, other: &Self) -> bool {{\n        {equal}\n    }}\n}}\n\n\
              impl{generics} Eq for {name}{generics} {{}}\n\n"
         );
-        if !self.is_hash(id)? {
+        if !self.unit.exports.named_type(id)?.is_hash {
             return Ok(text);
         }
         let mut hash: Vec<String> = (all.iter())
@@ -445,203 +400,25 @@ impl Emitter<'_, '_> {
         Ok(text)
     }
 
-    /// The conversions from and to a type, unless another type's text already has them.
     fn conversions(&mut self, id: Id) -> Result<String> {
-        let interface: &Interface = self.interface;
-        let path = self.path_of(id)?;
-        let is_own = |it: &interface::Type| it.path() == Some(&path);
-        let mut text = String::new();
-        for (index, it) in interface.impls.iter().enumerate() {
-            let mut types = it.arguments.iter().chain([&it.ty]);
-            // One may be between two of the crate's types.
-            if types.any(|it| it.any(&is_own)) && self.converted.insert(index) {
-                text += &self.conversion(it)?;
-            }
-        }
-        Ok(text)
+        let all = self
+            .unit
+            .exports
+            .conversions
+            .iter()
+            .filter(|it| it.owner == id);
+        all.map(|it| self.conversion(it)).collect()
     }
 
-    /// What a public type of the crate is in Rust, or why it can't be anything.
-    pub fn kind(&mut self, id: Id) -> Result<Rc<Kind>> {
-        match self.kinds.get(&id) {
-            Some(Some(it)) => return it.clone(),
-            Some(None) => return Err(format!("{} holds itself", self.types.name(id))),
-            None => {}
-        }
-        self.kinds.insert(id, None);
-        let kind = self.find_kind(id).map(Rc::new);
-        self.kinds.insert(id, Some(kind.clone()));
-        kind
-    }
-
-    fn find_kind(&mut self, id: Id) -> Result<Kind> {
-        let path = self.path_of(id)?;
-        let interface: &Interface = self.interface;
-        let name = path.split("::").next().unwrap_or_default();
-        if self.stand_ins.contains_key(name) {
-            return Err(format!(
-                "{path} is of a crate that a Rust module stands in for"
-            ));
-        }
-        let shape = interface
-            .types
-            .get(&path)
-            .ok_or_else(|| format!("{path} isn't a public type of the crate"))?;
-        if let Some(it) = shape.generics.first() {
-            return Err(format!(
-                "no translation for its generic parameter or bound `{it}`"
-            ));
-        }
-        if let Some(field) = shape.exposed.first() {
-            return Err(format!("its invariant mentions its public field `{field}`"));
-        }
-        if let Some(variants) = &shape.variants {
-            return Ok(Kind::Value(self.value(id, &path, shape, variants)?));
-        }
-        if shape.fields.is_empty() || shape.fields.iter().any(|it| !it.is_public) {
-            return Ok(Kind::Opaque(None));
-        }
-        let is_tuple = shape.fields[0].name == "0";
-        let only = Variant {
-            name: String::new(),
-            docs: Vec::new(),
-            form: if is_tuple { Form::Tuple } else { Form::Named },
-            fields: shape.fields.clone(),
-            ghosts: shape.ghosts.clone(),
-        };
-        Ok(match self.value(id, &path, shape, &[only]) {
-            Ok(it) => Kind::Value(it),
-            Err(error) => Kind::Opaque(Some(error)),
-        })
-    }
-
-    /// Safe Rust can make any value of a type with these variants, so none may break what Rattle's proof assumes of one.
-    fn value(&mut self, id: Id, path: &str, shape: &Shape, variants: &[Variant]) -> Result<Value> {
-        let part = |variant: &str, field: &str| match variant {
-            "" => format!("its field `{field}`"),
-            _ => format!("its field `{variant}.{field}`"),
-        };
-        let whole = |variant: &str| match variant {
-            "" => "it".to_string(),
-            _ => format!("its variant `{variant}`"),
-        };
-        if shape.has_owns {
-            return Err("its own `Owns` can be an invariant, which safe Rust could break".into());
-        }
-        for variant in variants {
-            if let Some(ghost) = variant.ghosts.first() {
-                return Err(format!(
-                    "{} has the invariant `{ghost}`, which safe Rust could break",
-                    whole(&variant.name)
-                ));
-            }
-        }
-        let is_copy = self.is_copy(id)?;
-        match &shape.drop {
-            _ if is_copy => {}
-            None => return Err(LINEAR.into()),
-            // Rust then drops what each field has, as this does.
-            Some(it) if *it == format!("{path}::impl-Drop::drop") => {}
-            Some(_) => {
-                return Err("it has a destructor of its own, which Rust wouldn't run".into());
-            }
-        }
-        let own = self.types.variants(path, &[])?;
-        if own.len() != variants.len() || own.is_empty() {
-            return Err(format!("its MIR has {} variants", own.len()));
-        }
-
-        let mut markers = [true, true];
-        let mut traits = Traits::ALL;
-        let mut is_exact = shape.variants.is_none() && self.is_struct(id)?;
-        let (mut found, mut owners) = (Vec::new(), 0);
-        for (variant, own) in variants.iter().zip(&own) {
-            if own.len() != variant.fields.len() {
-                return Err(format!(
-                    "{} has {} fields in its MIR",
-                    whole(&variant.name),
-                    own.len()
-                ));
-            }
-            let mut parts = Vec::new();
-            for (field, &own) in variant.fields.iter().zip(own) {
-                let (ty, docs) = (&field.ty, field.docs.clone());
-                let field = &field.name;
-                let refused = |error: String| format!("{}: {error}", part(&variant.name, field));
-                let surface = Surface::read(ty, None).map_err(refused)?;
-                if surface.has_reference() || matches!(surface, Surface::Callback(_)) {
-                    let place = if shape.variants.is_some() {
-                        "an enum"
-                    } else {
-                        "a struct"
-                    };
-                    return Err(refused(format!("no translation for `{ty}` in {place}")));
-                }
-                self.check(&surface, own).map_err(refused)?;
-                markers[0] &= self.is_marked(&surface, own, true)?;
-                markers[1] &= self.is_marked(&surface, own, false)?;
-                // This also finds what a type in it can't be.
-                traits = traits.and(self.traits_of(&surface, own).map_err(refused)?);
-                is_exact &= self.is_exact(&surface, own).map_err(refused)?;
-                owners += usize::from(self.has_drop(&surface, own)?);
-                parts.push(Part {
-                    name: field.clone(),
-                    docs,
-                    surface,
-                    id: own,
-                });
-            }
-            found.push((variant.name.clone(), variant.form, parts));
-        }
-        for (marker, in_rust, is_proved) in [
-            ("Send", markers[0], shape.is_send),
-            ("Sync", markers[1], shape.is_sync),
-        ] {
-            if in_rust && !is_proved {
-                return Err(format!("Rust would make it `{marker}`, and Rattle doesn't"));
-            }
-        }
-
-        // The crate's own comparison may be another one than Rust would derive.
-        for name in &shape.implements {
-            if !shape.has_own(name) {
-                continue;
-            }
-            match name.as_str() {
-                "PartialEq" => {
-                    traits.partial_eq = false;
-                    traits.eq = false;
-                }
-                "Eq" => traits.eq = false,
-                "Hash" => traits.hash = false,
-                "Clone" => traits.clone = false,
-                "Debug" => traits.debug = false,
-                _ => return Err(format!("no rule for its `{name}`")),
-            }
-        }
-
-        let count = own[0].len();
-        let order = match self.types.program.definitions[path].repr.orders.first() {
-            Some(it) if !it.is_empty() => it.clone(),
-            _ => (0..count).collect(),
-        };
-        // Fields that have only numbers keep their order, and so do two that Rust drops, in the order that it declares them.
-        let is_ordered = order.is_sorted() || (variants[0].form == Form::Named && owners < 2);
-        Ok(Value {
-            variants: found,
-            order: (is_exact && is_ordered).then_some(order),
-            traits,
-        })
-    }
-
-    /// A Rust type with the same variants or fields, and what makes a value of either from one of the other.
     fn value_text(&mut self, name: &str, id: Id, value: &Value) -> Result<String> {
         let path = self.path_of(id)?;
         let interface: &Interface = self.interface;
         let shape = &interface.types[&path];
         let is_enum = shape.variants.is_some();
         // `as` gives these in Rust too, but only for an enum with no fields.
-        let numbers = &self.types.program.definitions[&path].repr.discriminants;
+        let numbers = &self.unit.program.source.definitions[&path]
+            .repr
+            .discriminants;
         let is_fieldless = value.variants.iter().all(|(.., parts)| parts.is_empty());
         let has_numbers = is_enum && numbers.len() == value.variants.len() && is_fieldless;
         let is_struct = self.is_struct(id)?;
@@ -715,7 +492,7 @@ impl Emitter<'_, '_> {
         let generics = lifetimes(&shape.lifetimes);
         let ty = self.ty(id)?;
         let mut derived = Vec::new();
-        let is_copy = self.is_copy(id)?;
+        let is_copy = self.unit.is_copy(id)?;
         for (is_there, name) in [
             (is_copy || value.traits.clone, "Clone"),
             (is_copy, "Copy"),
@@ -737,7 +514,7 @@ impl Emitter<'_, '_> {
         };
         let mut check = String::new();
         if value.order.is_some() {
-            attributes += &match self.types.program.definitions[&path].repr.align {
+            attributes += &match self.unit.program.source.definitions[&path].repr.align {
                 1 => "#[repr(C)]\n".to_string(),
                 align => format!("#[repr(C, align({align}))]\n"),
             };
@@ -785,7 +562,7 @@ impl Emitter<'_, '_> {
     /// What makes MIR's value from a `&` of a type of [`Self::value_text`], which Rust keeps.
     fn shared_text(&mut self, name: &str, id: Id) -> Result<String> {
         let path = self.path_of(id)?;
-        let kind = self.kind(id)?;
+        let kind = self.unit.exports.named_type(id)?.kind.clone();
         let Kind::Value(value) = &*kind else {
             return Err("it is opaque".into());
         };
@@ -821,45 +598,6 @@ impl Emitter<'_, '_> {
         ))
     }
 
-    /// Whether Rust's type is `Send`, or else `Sync`.
-    fn is_marked(&self, surface: &Surface, id: Id, is_send: bool) -> Result<bool> {
-        Ok(match (surface, self.types.get(id)) {
-            (Surface::Named { .. }, Type::Named(path, _)) => {
-                let shape = &self.interface.types[path];
-                if is_send {
-                    shape.is_send
-                } else {
-                    shape.is_sync
-                }
-            }
-            // A `&[T]` is `Send` if a `T` is `Sync`.
-            (
-                Surface::Slice {
-                    is_mut, element, ..
-                },
-                Type::Named(_, arguments),
-            ) => self.is_marked(element, arguments[0], is_send && *is_mut)?,
-            (Surface::Option(inner) | Surface::Vec(inner), Type::Named(_, arguments)) => {
-                self.is_marked(inner, arguments[0], is_send)?
-            }
-            (Surface::Array { element, .. }, &Type::Array(own, _)) => {
-                self.is_marked(element, own, is_send)?
-            }
-            (Surface::Tuple(fields), Type::Named(_, arguments)) => {
-                let mut all = true;
-                for (surface, &own) in fields.iter().zip(arguments) {
-                    all &= self.is_marked(surface, own, is_send)?;
-                }
-                all
-            }
-            (Surface::Result(ok, err), Type::Named(_, arguments)) => {
-                self.is_marked(ok, arguments[0], is_send)?
-                    && self.is_marked(err, arguments[1], is_send)?
-            }
-            _ => true,
-        })
-    }
-
     /// The function that drops a value and all that it holds.
     fn destructor(&mut self, path: &str) -> Result<String> {
         let (parameters, result) = self.signature(path, &[])?;
@@ -871,85 +609,19 @@ impl Emitter<'_, '_> {
         self.function(path, &[])
     }
 
-    /// `TryFrom` or `From`. An interface has no other, as they aren't safe Rust's to call.
-    fn conversion(&mut self, it: &Impl) -> Result<String> {
-        let method = match it.trait_name.as_str() {
+    fn conversion(&mut self, conversion: &Conversion) -> Result<String> {
+        let it = conversion.source;
+        let path = conversion.path;
+        let (from, to) = (&conversion.from, &conversion.to);
+        let trait_name = it.trait_name.as_str();
+        let method = match trait_name {
             "TryFrom" => "try_from",
             "From" => "from",
-            _ => return Err(format!("no rule for its `{}`", it.trait_name)),
+            _ => return Err(format!("no rule for its `{trait_name}`")),
         };
-        let [argument] = &it.arguments[..] else {
-            return Err(format!("its `{}` isn't of one type", it.trait_name));
-        };
-        let whole = format!("{}<{argument}> for {}", it.trait_name, it.ty);
-        let refused = |error: String| format!("its `{whole}`: {error}");
-        if self.is_internal(argument) {
-            return Ok(String::new());
-        }
-        if it.is_bounded {
-            return Err(refused("no translation for its bounds".into()));
-        }
-        let from = Surface::read(argument, None).map_err(refused)?;
-        let to = Surface::read(&it.ty, None).map_err(refused)?;
-        self.conversion_text(it, method, &from, &to)
-            .map_err(refused)
-    }
-
-    /// Whether it is another crate's type that nothing which is exported has. Rust has no such type to convert.
-    fn is_internal(&self, ty: &interface::Type) -> bool {
-        let Some((of, _)) = ty.path().and_then(|it| it.split_once("::")) else {
-            return false;
-        };
-        let start = format!("{of}::");
-        !ty.path()
-            .is_some_and(|it| self.interface.types.contains_key(it))
-            && !self.modules.is_own(of)
-            && !LIBRARY.contains(&of)
-            && self
-                .types
-                .program
-                .functions
-                .keys()
-                .any(|it| it.starts_with(&start))
-    }
-
-    fn conversion_text(
-        &mut self,
-        it: &Impl,
-        method: &str,
-        from: &Surface,
-        to: &Surface,
-    ) -> Result<String> {
-        let trait_name = it.trait_name.as_str();
-        let start = format!("{}::impl-{trait_name}-", it.module);
-        let end = format!("::{method}");
-        let program = self.types.program;
-        let mut found = Vec::new();
-        for (path, function) in &program.functions {
-            if !path.starts_with(&start)
-                || !path.ends_with(&end)
-                || path[start.len()..path.len() - end.len()].contains("::")
-                || function.generics.parameters > 0
-            {
-                continue;
-            }
-            let (parameters, result) = self.signature(path, &[])?;
-            let [parameter] = parameters[..] else {
-                continue;
-            };
-            let (own, error) = match (trait_name, self.types.get(result)) {
-                ("TryFrom", Type::Named(_, arguments)) if arguments.len() == 2 => {
-                    (arguments[0], Some(arguments[1]))
-                }
-                ("From", _) => (result, None),
-                _ => continue,
-            };
-            if self.check(from, parameter).is_ok() && self.check(to, own).is_ok() {
-                found.push((path, parameter, result, error));
-            }
-        }
-        let [(path, parameter, result, error)] = found[..] else {
-            return Err(format!("its MIR has {} functions for it", found.len()));
+        let (parameters, result) = self.signature(path, &[])?;
+        let [parameter] = parameters[..] else {
+            return Err("a conversion takes one argument".into());
         };
         let names = it.arguments.iter().chain([&it.ty]);
         let mut names: BTreeSet<&str> = names.flat_map(interface::Type::lifetimes).collect();
@@ -959,25 +631,17 @@ impl Emitter<'_, '_> {
         let argument = self.incoming(from, parameter, "value")?;
         let name = self.function(path, &[])?;
         let call = format!("mir::{name}({argument})");
-        let mut given_error = None;
-        let (given, error_line) = match error {
+        let (given, error_line) = match &conversion.error {
             None => (to.clone(), String::new()),
             Some(error) => {
-                // The source doesn't say what it is, except in words that may name another type.
-                let error = self
-                    .surface_of(error)
-                    .map_err(|it| format!("its error: {it}"))?;
-                let line = format!("    type Error = {};\n\n", self.modules.rust(&error));
-                given_error = Some(error.clone());
-                (Surface::Result(Box::new(to.clone()), Box::new(error)), line)
+                let line = format!("    type Error = {};\n\n", self.modules.rust(error));
+                (
+                    Surface::Result(Box::new(to.clone()), Box::new(error.clone())),
+                    line,
+                )
             }
         };
         let value = self.outgoing(&given, result, &call)?;
-        self.api.conversions.push(api::Conversion {
-            from: from.clone(),
-            to: to.clone(),
-            error: given_error,
-        });
         Ok(format!(
             "impl{generics} {trait_name}<{}> for {} {{\n{error_line}    #[inline]\n    fn {method}(value: {}) -> {} {{\n        \
              // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.\n        unsafe {{ {value} }}\n    }}\n}}\n\n",
@@ -999,10 +663,6 @@ impl Emitter<'_, '_> {
 
     /// The table that stands for a closure of this type, whatever it is.
     pub fn external(&mut self, callback: &Callback) -> Result<String> {
-        for surface in callback.named() {
-            let id = self.target(surface)?;
-            self.wrap(surface, id);
-        }
         let index = self.modules.external(callback);
         Ok(format!(
             "rt::table_for::<{}, {}>()",
@@ -1029,12 +689,10 @@ impl Emitter<'_, '_> {
             }
             let fields = match self.types.get(tuple).clone() {
                 Type::Unit => Vec::new(),
-                Type::Named(path, arguments) => {
-                    match self.types.variants(&path, &arguments)?.as_slice() {
-                        [fields] => fields.clone(),
-                        _ => continue,
-                    }
-                }
+                Type::Named(..) => match self.types.variants(tuple)? {
+                    [fields] => fields.clone(),
+                    _ => continue,
+                },
                 _ => continue,
             };
             // Another closure's types are no error, but its own that Rust can't have are.
@@ -1043,6 +701,7 @@ impl Emitter<'_, '_> {
             for (surface, id) in own.chain([(&*callback.result, method.result)]) {
                 is_same = is_same
                     && self
+                        .unit
                         .is_same(surface, id)
                         .map_err(|error| format!("a callback's `{}`: {error}", surface.rust()))?;
             }
@@ -1119,7 +778,7 @@ impl Emitter<'_, '_> {
             "core::slice::MutSlice<u8>" => return Ok(slice(true)),
             _ => {}
         }
-        let surface = self.surface_of(id)?;
+        let surface = self.unit.surface_of(id)?;
         // The stand-in has no name for these.
         if surface.has_named() {
             return Err(format!("no safe Rust type for {name}"));
@@ -1159,30 +818,6 @@ fn receiver_text(surface: &Surface) -> Result<String> {
         Some(start) => Ok(format!("{start}self")),
         None => Err(format!("no translation for its receiver `{text}`")),
     }
-}
-
-fn check_contract(signature: &Signature) -> Result<()> {
-    if signature.is_unsafe {
-        return Err("it is `unsafe`".into());
-    }
-    if let Some(it) = signature.generics.first() {
-        return Err(format!(
-            "no translation for its generic parameter or bound `{it}`"
-        ));
-    }
-    for clause in &signature.clauses {
-        match clause.as_str() {
-            // These only promise something.
-            "ensures" | "total_if" | "panics_only_if" => {}
-            "requires" | "requires*" => {
-                return Err(format!(
-                    "it has a `{clause}`, which safe Rust can't prove. Take a type whose invariant says the same"
-                ));
-            }
-            _ => return Err(format!("no translation for its `{clause}`")),
-        }
-    }
-    Ok(())
 }
 
 /// Rattle reserves each word that Rust does, so any plain name will do.

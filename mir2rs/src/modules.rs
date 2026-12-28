@@ -2,37 +2,19 @@
 
 use crate::emit::Emitter;
 use crate::surface::{Callback, Surface};
-use crate::types::Id;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// A crate of the library, and what safe Rust can call of it.
-#[derive(Clone, Debug)]
-pub struct Module {
-    /// None for the library's root, where a crate is alone.
-    pub name: Option<String>,
-    /// The crate, as MIR names it.
-    pub of: String,
-    pub exports: Vec<String>,
-}
-
-/// A public type of a crate, once something has used it.
-pub struct Wrapped {
-    pub name: String,
-    pub id: Id,
-    pub module: usize,
-}
+pub use rattle_lower::library::Module;
+use rattle_lower::library::crate_of;
 
 pub struct Modules<'t> {
     pub all: &'t [Module],
     /// The one that the emitter writes in.
     pub at: usize,
     pub texts: Vec<String>,
-    pub wrapped: Vec<Wrapped>,
-    /// The types that a module has from another one.
-    imports: Vec<(usize, Id)>,
     /// Rust's closures, with the module of each. It has a function that calls the closure, once MIR does.
     pub externals: Vec<(usize, Callback)>,
     pub callers: BTreeMap<usize, String>,
@@ -44,8 +26,6 @@ impl<'t> Modules<'t> {
             all,
             at: 0,
             texts: vec![String::new(); all.len()],
-            wrapped: Vec::new(),
-            imports: Vec::new(),
             externals: Vec::new(),
             callers: BTreeMap::new(),
         }
@@ -54,11 +34,6 @@ impl<'t> Modules<'t> {
     /// Whether a crate is the one that the emitter writes, or another of the library's.
     pub fn is_own(&self, name: &str) -> bool {
         self.all.iter().any(|it| it.of == name)
-    }
-
-    /// The name of the module that the emitter writes in.
-    pub fn name(&self) -> Option<String> {
-        self.all.get(self.at)?.name.clone()
     }
 
     /// The visibility of what only other modules of the library need.
@@ -108,24 +83,11 @@ impl<'t> Modules<'t> {
         callback.rust_with(&|name, path| self.named(name, path))
     }
 
-    /// Notes that this module uses the type at a path. It is in the module of its crate, or else in the first that uses it.
-    pub fn wrap(&mut self, name: &str, id: Id, path: &str) {
-        let known = self.wrapped.iter().find(|it| it.id == id);
-        let module = match known.map(|it| it.module) {
-            Some(it) => it,
-            None => {
-                let module = self.home(path).unwrap_or(self.at);
-                self.wrapped.push(Wrapped {
-                    name: name.to_string(),
-                    id,
-                    module,
-                });
-                module
-            }
-        };
-        if module != self.at && !self.imports.contains(&(self.at, id)) {
-            self.imports.push((self.at, id));
-        }
+    pub fn index(&self, module: &Option<String>) -> Result<usize> {
+        self.all
+            .iter()
+            .position(|it| it.name == *module)
+            .ok_or_else(|| format!("unknown module {module:?}"))
     }
 
     /// The number of a closure's type.
@@ -140,8 +102,7 @@ impl<'t> Modules<'t> {
 
 impl Emitter<'_, '_> {
     /// The library's text, once all of its modules are written.
-    pub fn modules_text(&mut self) -> Result<String> {
-        self.check_imports()?;
+    pub fn modules_text(&mut self) -> String {
         let mut texts = std::mem::take(&mut self.modules.texts);
         for (index, text) in &self.modules.callers {
             texts[self.modules.externals[*index].0] += text;
@@ -159,33 +120,6 @@ impl Emitter<'_, '_> {
                 text.trim_end()
             );
         }
-        Ok(library)
+        library
     }
-
-    /// Checks that no module has a type which nothing but the order of the manifest gives it.
-    fn check_imports(&self) -> Result<()> {
-        let all = &self.modules;
-        for &(at, id) in &all.imports {
-            let path = self.path_of(id)?;
-            if all.home(&path).is_none() {
-                let first = all.wrapped.iter().find(|it| it.id == id);
-                let names = [first.map_or(at, |it| it.module), at];
-                return Err(twice(&path, names.map(|it| all.name_of(it))));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Why two modules can't both have an item of a crate that the library doesn't list.
-pub fn twice(path: &str, modules: [&str; 2]) -> String {
-    let ([one, two], of) = (modules, crate_of(path));
-    format!(
-        "the modules `{one}` and `{two}` would each define {path}. List its crate `{of}` too, whose module then has it"
-    )
-}
-
-/// The crate of an item, as its path starts.
-pub fn crate_of(path: &str) -> &str {
-    path.split("::").next().unwrap_or_default()
 }
