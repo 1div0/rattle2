@@ -1,4 +1,4 @@
-//! Where the parts of a type lie in memory, on x86-64. It is written from `Layout/Rules.antt`, `Layout/Shapes.antt` and
+//! Where the parts of a type lie in memory, with pointers of 4 or 8 bytes. It is written from `Layout/Rules.antt`, `Layout/Shapes.antt` and
 //! `Layout/Scalars.antt` in `logic/semantics/language/src` of Rattle and shares nothing with `rattle_ir::layout`, which `mir2llvm` uses.
 //! So a mistake has to be in both to go unseen. `tests/layouts.rs` compares them on every type of the crates.
 //!
@@ -392,17 +392,26 @@ fn best_plan(cases: &[Case]) -> Plan {
     }
 }
 
-/// The shapes that were asked for so far.
-#[derive(Default)]
-pub struct Layouts(HashMap<Id, Rc<Shape>>);
+/// The shapes that were asked for so far, for one size of a pointer.
+pub struct Layouts {
+    pointer_bytes: u64,
+    shapes: HashMap<Id, Rc<Shape>>,
+}
 
 impl Layouts {
+    pub fn new(pointer_bytes: u64) -> Layouts {
+        Layouts {
+            pointer_bytes,
+            shapes: HashMap::new(),
+        }
+    }
+
     pub fn of(&mut self, types: &mut Types, id: Id) -> Result<Rc<Shape>> {
         self.within(types, id, 0)
     }
 
     fn within(&mut self, types: &mut Types, id: Id, depth: usize) -> Result<Rc<Shape>> {
-        if let Some(it) = self.0.get(&id) {
+        if let Some(it) = self.shapes.get(&id) {
             return Ok(it.clone());
         }
         // Rattle's default limit.
@@ -417,12 +426,13 @@ impl Layouts {
             numbers: Range { start, size: count },
         };
         let none = Niche::default();
+        let word = self.pointer_bytes;
         let shape = match types.get(id).clone() {
             Type::Unit => Shape::plain(0, 1, none),
             Type::Bool => Shape::plain(1, 1, from_zero(1, 2, 254)),
-            Type::Usize | Type::Isize => Shape::plain(8, 8, none),
-            Type::RawPointer => Shape::plain(8, 8, from_zero(8, 0, 0)),
-            Type::NonNull => Shape::plain(8, 8, from_zero(8, 0, 1)),
+            Type::Usize | Type::Isize => Shape::plain(word, word, none),
+            Type::RawPointer => Shape::plain(word, word, from_zero(word, 0, 0)),
+            Type::NonNull => Shape::plain(word, word, from_zero(word, 0, 1)),
             Type::Int(it) => {
                 let size = u64::from(it.bits() / 8);
                 Shape::plain(size, size.min(16), none)
@@ -461,11 +471,12 @@ impl Layouts {
                 return Err(format!("{} isn't a type", types.name(id)));
             }
         };
-        if shape.size > i64::MAX as u64 {
+        // No object has more bytes than an `isize` counts.
+        if shape.size >= 1 << (8 * word - 1) {
             return Err(format!("{} is too large", types.name(id)));
         }
         let shape = Rc::new(shape);
-        self.0.insert(id, shape.clone());
+        self.shapes.insert(id, shape.clone());
         Ok(shape)
     }
 

@@ -8,7 +8,7 @@
 | That IR, before LLVM optimizes it, means what the MIR does, for each function of ten crates | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir) with Z3 and Bitwuzla. That is no proof of Rattle's, and trusts more, [in detail](#each-function-against-its-mir) |
 | `mir2llvm` calls Rust by the shims that Rattle's compiler writes for `extern "Rust"`, and makes a large program as several modules at once | **Tested**, [as below](#a-program-that-calls-rust), on x86-64 and ARM64 Linux and ARM64 macOS |
 | With `--debug`, debuggers and crash reports show the lines of the `.rt` source in it, and the names of parameters | **Tested**, [in detail](#lines-for-a-debugger). No proof covers a line |
-| `mir2llvm` writes the same MIR for wasm32, as [a package for JavaScript](#for-the-web) where whatever overflows at 32 bits traps | **Tested** in Node, Bun and Chromium against Rattle's interpreter. Rattle's proof is about 64 bits, and `mir2llvm-tv` doesn't read wasm32 yet |
+| `mir2llvm` writes the same MIR for wasm32, as [a package for JavaScript](#for-the-web) where whatever overflows at 32 bits traps | **Tested** in Node, Bun and Chromium against Rattle's interpreter. Rattle's proof is about 64 bits, and `mir2llvm-tv` validates no function of a web package yet |
 <!-- /proven -->
 
 [`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++ and Go**, with no Rust in between, and Python is to follow. `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. **Nothing ships it yet**: [what it lacks](#what-it-lacks-for-a-binding) is below.
@@ -76,7 +76,7 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 | Each `nuw`, `nsw`, `nneg`, `exact`, `!range`, `!nonnull`, `llvm.assume`, `unreachable`, alignment and `noalias` holds | **Validated**, from what MIR's `strict` operators and valid values say. A `noalias` parameter of a function with a loop is refused, and `mir2llvm` writes none |
 | Statics have the right bytes, a `dyn` has a case for each type that can be there, and a function that C calls passes on its arguments | **Validated** |
 | It sees a mistake | **Tested** on [21 small modules](../mir2llvm-tv/tests/controls.rs) with one thing wrong each: `<=` for `<`, an element past the end, another field, a swapped lane, `nsw` where it wraps, `exact` where there is a rest, a `!range` without the last tag, `noalias` on equal pointers, a loop that starts or steps wrong, a lost store, a lost `align 1`, a tag that is aligned to less than its size, a `memcpy` between places that may overlap, a table without its padding, a call of another function for a copy, `noalias` on what a `memcmp` reads, C's `memcmp` of what may be no bytes, a `memcpy` of a place to itself, and a rounding that the thread chooses. The solvers have to give numbers for which it goes wrong |
-| Its own terms and layouts are right | **Tested**, on [random terms](../mir2llvm-tv/tests/terms.rs) by both solvers, and on [random types](../mir2llvm-tv/tests/layouts.rs) beside `rattle-ir`'s layouts, which share no code with these |
+| Its own terms and layouts are right | **Tested**, on [random terms](../mir2llvm-tv/tests/terms.rs) by both solvers, and on [random types](../mir2llvm-tv/tests/layouts.rs) at 64 and 32 bits beside `rattle-ir`'s layouts, which share no code with these |
 
 **It validates all 20,395 functions, statics and tables that anything reaches** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and three [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
 
@@ -333,7 +333,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 - **24% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
 - **1.6 to 5.1 times as fast** on the recorded cases of MoQ's five larger cores at `-Oz`, and 2.5 to 8.4 at `-O3`, which is as fast as `mir2rs` through `rustc`.
 - **It takes what `mir2wasmgc` refuses:** `HashMap`, `dyn`, function pointers and all operators on `i128` and `u128` but casts from floats. Nothing has to infer what a pointer leads to, or replace a function of Rattle's library.
-- **One translator to keep, for native code and the web.** `mir2llvm-tv` [can't check it for 32 bits yet](#what-mir2llvm-tv-lacks-for-32-bits).
+- **One translator to keep, for native code and the web.** `mir2llvm-tv` [can't check all of it for 32 bits yet](#what-mir2llvm-tv-lacks-for-32-bits).
 
 **What it costs:** nobody collects a handle that JavaScript forgets. A program has to dispose of each one, or run a request in an [arena](#handles-regions-and-arenas). And tiny modules are larger, by the allocator: `varint` by 571 bytes and `comb` by 996, where `comb` is slower too.
 
@@ -499,12 +499,14 @@ Here the binding is nearly all of the time, and both have much the same one.
 
 ### What `mir2llvm-tv` lacks for 32 bits
 
-[`mir2llvm-tv`](#each-function-against-its-mir) can't check a module for wasm32. It refuses `varint`'s at its data layout, and with that of x86-64 in place at the first `getelementptr` by an `i32`. **So no function of a web package is validated.** At `-O0` the text has the same blocks and loops as for 64 bits, which its lockstep needs, and it knows `llvm.*.with.overflow`. It lacks:
+[`mir2llvm-tv`](#each-function-against-its-mir) reads a module for wasm32, with addresses, layouts and `usize` of 32 bits, and validates a function in which `mir2llvm` tests no operator. [Its tests](../mir2llvm-tv/tests/wasm32.rs) do that on small modules, right and wrong ones. **The gate runs it on no web package, so none of their functions is validated.** It refuses by name:
 
-1. **Addresses of 32 bits.** Its terms for a pointer have 64 in `walk`, `module` and `lockstep`, and `llvm` reads offsets as `i64` alone.
-2. **Layouts of 32 bits.** `layout` and `form` are written from Rattle's rules with words of 8 bytes, apart from `rattle-ir`'s on purpose. `tests/layouts.rs` has to compare both widths then.
-3. **What MIR means at 32 bits**, which no proof says. An `usize` has 32 bits there, and a strict operator is defined where its result fits. Then two things are to show: where all are defined, both sides do the same, and where one isn't, LLVM traps. For a `u32` or a `u64` the 64-bit proof already says that the trap isn't reached.
-4. **A rule for `llvm.trap`** and the one block that all checks of a function share, which MIR has no counterpart of.
+1. **A strict operator that may have no result at 32 bits**, as Rattle's proof is about 64. Two things are to show for it: where it has a result, both sides do the same, and where it has none, LLVM traps. For a `u32` or a `u64` the 64-bit proof already says that the trap isn't reached, but the checker doesn't use that yet.
+2. **A branch to `llvm.trap`**, the one block that all checks of a function share, which MIR has no counterpart of.
+3. **A call by a pointer, or of a function whose types are only the same with 64 bits**, as Rattle takes `usize` for `u64`.
+4. **`report`**, system calls, and an `usize` or `isize` constant past 32 bits.
+
+Where MIR has `unreachable` or a `transmute` between two sizes, LLVM has to trap or abort. It takes for granted that MIR faults at no index, access of memory or value. Rattle proves that for 64 bits alone.
 
 There are no facts to validate, as the text has none. What JavaScript calls, the runtime, LLVM and `wasm-opt` would stay only tested, as [C's crossing](#each-function-against-its-mir) does. [An issue](https://github.com/kixel-ai/rattle2/issues/569) has this list.
 
