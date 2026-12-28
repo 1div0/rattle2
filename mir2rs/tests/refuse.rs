@@ -423,17 +423,20 @@ fn owned(function_lines: &str, type_lines: &str) -> String {
 }
 
 #[test]
-fn a_private_linear_field_is_dropped_by_its_owner() {
-    let interface = owned(
-        "parameter x \"T\" \"c::T\"\nresult \"T\" \"c::T\"",
-        "field \"lease\" \"Lease\" private\ndrop \"c::drop\"",
-    ) + "public_type c::Lease {\nfield \"id\" \"u32\" private\n}\n";
+fn an_opaque_owner_drops_its_linear_fields() {
     let mir = "fn c::f(_0: t0) -> t0 { term t0 = c::T return _0 }
         fn c::drop(_0: non_null) -> unit { return 0:unit }
-        type c::T { term t0 = c::Lease variant(t0) }
+        type c::T { term t0 = c::Lease variant(t0, u32) }
         type c::Lease { variant(u32) }";
-    let api = export(&interface, mir, "").expect("the owner is opaque");
-    assert!(api.contains("impl Drop for T {") && !api.contains("pub struct Lease"));
+    for visibility in ["private", "public"] {
+        let fields = format!(
+            "field \"lease\" \"Lease\" {visibility}\nfield \"id\" \"u32\" private\ndrop \"c::drop\""
+        );
+        let interface = owned("parameter x \"T\" \"c::T\"\nresult \"T\" \"c::T\"", &fields)
+            + "public_type c::Lease {\nfield \"id\" \"u32\" private\n}\n";
+        let api = export(&interface, mir, "").expect("the owner is opaque");
+        assert!(api.contains("impl Drop for T {") && !api.contains("pub struct Lease"));
+    }
 }
 
 #[test]

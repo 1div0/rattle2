@@ -726,8 +726,7 @@ impl<'p> ExportSchema<'p> {
                 continue;
             }
             let it = self.ty(id);
-            // A library keeps private fields inside the opaque owner, whose destructor consumes them.
-            if it.is_linear() && !(library && is_private) {
+            if it.is_linear() {
                 return Err(format!(
                     "no translation for its `{}`: {LINEAR}",
                     it.written.rust()
@@ -747,6 +746,14 @@ impl<'p> ExportSchema<'p> {
                 | Structure::Array(it, _)
                 | Structure::Reference(it) => open.push((it, is_private)),
                 Structure::Struct(fields) => {
+                    // An opaque library type owns all its fields, even those public in Rattle.
+                    // Its caller can only drop or pass on the whole value.
+                    if library
+                        && matches!(it.written, Surface::Named { .. })
+                        && matches!(*self.named_type(it.ty)?.kind, crate::safe::Kind::Opaque(_))
+                    {
+                        continue;
+                    }
                     let source = it.shape.map_or(&[][..], |it| &it.fields);
                     open.extend(fields.iter().enumerate().map(|(at, field)| {
                         let is_hidden = source.get(at).is_some_and(|it| !it.is_public);
