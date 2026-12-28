@@ -5,7 +5,7 @@ use crate::export::{ExportSchema, ExportedFunction};
 use crate::library::{Library, crate_of};
 use crate::mono::LoweredUnit;
 use rattle_ir::arms::Instance;
-use rattle_ir::interface::{self, Form, Impl, Interface, Shape, Variant};
+use rattle_ir::interface::{self, Form, Impl, Interface, NON_ZERO, RANGE, Shape, Variant};
 use rattle_ir::layout::{Abi, Layout};
 use rattle_ir::surface::{STRING, Surface, VEC};
 use rattle_ir::types::{Id, Result, Type, Types};
@@ -110,7 +110,7 @@ pub struct Conversion<'p> {
 pub fn exact(surface: &Surface, named: &mut impl FnMut(&str) -> Result<bool>) -> Result<bool> {
     Ok(match surface {
         Surface::Unit | Surface::Float(_) | Surface::MaybeNan(_) => true,
-        Surface::Scalar(name) => !name.ends_with("128"),
+        Surface::Scalar(name) | Surface::NonZero(name) => !name.ends_with("128"),
         Surface::Array { element, .. } => exact(element, named)?,
         Surface::Named { path, .. } => named(path)?,
         _ => false,
@@ -178,6 +178,7 @@ pub(crate) fn prepare<'p>(
     types: &mut Types<'p>,
     exports: &mut ExportSchema<'p>,
 ) -> Result<Vec<Instance>> {
+    exports.for_rust = true;
     let mut builder = Builder {
         source,
         interface: &source.interface,
@@ -440,7 +441,7 @@ impl<'p> Builder<'_, 'p> {
                 let (ty, docs) = (&field.ty, field.docs.clone());
                 let field = &field.name;
                 let refused = |error: String| format!("{}: {error}", part(&variant.name, field));
-                let surface = Surface::read(ty, None).map_err(refused)?;
+                let surface = Surface::read_for_rust(ty, None).map_err(refused)?;
                 if surface.has_reference() || matches!(surface, Surface::Callback(_)) {
                     let place = if shape.variants.is_some() {
                         "an enum"
@@ -563,8 +564,8 @@ impl<'p> Builder<'_, 'p> {
         if it.is_bounded {
             return Err(refused("no translation for its bounds".into()));
         }
-        let from = Surface::read(argument, None).map_err(refused)?;
-        let to = Surface::read(&it.ty, None).map_err(refused)?;
+        let from = Surface::read_for_rust(argument, None).map_err(refused)?;
+        let to = Surface::read_for_rust(&it.ty, None).map_err(refused)?;
         self.find_conversion(owner, it, method, &from, &to)
             .map(Some)
             .map_err(refused)
@@ -811,6 +812,8 @@ pub trait Inspect {
             | Surface::Scalar(_)
             | Surface::Float(_)
             | Surface::MaybeNan(_)
+            | Surface::NonZero(_)
+            | Surface::Range(_)
             | Surface::String => false,
             Surface::Vec(_)
             | Surface::Array { .. }
@@ -867,6 +870,19 @@ pub trait Inspect {
             }
             (Surface::Float(format), Type::Float(own))
             | (Surface::MaybeNan(format), Type::MaybeNan(own)) => *format == own,
+            // Rust and MIR read each other's, so it has to be as large as its number.
+            (Surface::NonZero(name), Type::Named(path, arguments)) => match arguments[..] {
+                [own, ..] if path == NON_ZERO && *name == self.name(own) => {
+                    let [wrapped, plain] = [self.layouts(id)?, self.layouts(own)?];
+                    let mut both = wrapped.iter().zip(&plain);
+                    both.all(|(it, own)| (it.size, it.align) == (own.size, own.align))
+                }
+                _ => false,
+            },
+            (Surface::Range(inner), Type::Named(path, arguments)) => match arguments[..] {
+                [own] if path == RANGE => self.is_same(inner, own)?,
+                _ => false,
+            },
             (
                 Surface::Slice {
                     is_mut, element, ..
@@ -925,6 +941,11 @@ pub trait Inspect {
             (Surface::Reference { target, .. }, Type::NonNull) => {
                 let own = self.target(target)?;
                 self.check(target, own)?;
+                if let (Surface::Array { element, .. }, &Type::Array(own, _)) =
+                    (&**target, self.get(own))
+                {
+                    self.check_element(element, own)?;
+                }
                 true
             }
             (Surface::Callback(it), Type::Named(path, _)) => {
@@ -937,7 +958,7 @@ pub trait Inspect {
         })
     }
 
-    /// Rust's slice and MIR's have the same elements only if the wrapper is MIR's own type.
+    /// Rust's slice or array behind a reference and MIR's have the same elements only if the wrapper is MIR's own type.
     fn check_element(&mut self, element: &Surface, id: Id) -> Result<()> {
         // `incoming` looks at the alignment of a `u128`.
         if let Surface::Scalar(_) = element {
@@ -945,7 +966,7 @@ pub trait Inspect {
         }
         if !self.is_exact(element, id)? {
             return Err(format!(
-                "a slice of `{}` would need a copy, as Rust lays it out in its own way",
+                "a reference to elements of `{}` would need a copy, as Rust lays it out in its own way",
                 element.rust()
             ));
         }
@@ -957,9 +978,9 @@ pub trait Inspect {
             (element, id) = (inner, *own);
         }
         match element {
-            Surface::Named { name, .. } if !self.is_copy(id)? => {
-                Err(format!("the elements of a slice of `{name}` aren't `Copy`"))
-            }
+            Surface::Named { name, .. } if !self.is_copy(id)? => Err(format!(
+                "the elements of type `{name}` behind a reference aren't `Copy`"
+            )),
             _ => Ok(()),
         }
     }

@@ -509,6 +509,22 @@ pub unsafe fn boundary_weight(c_event: Option<&boundary_Event>, c_status: Option
     given
 }
 
+pub unsafe fn boundary_direct_cases(c_bytes: boundary_Bytes_ref, c_status: Option<&mut i32>) -> u64
+    requires { ⊤ }
+{
+    if c_bytes.lent.is_none() { missing() }
+    let a0 = match c_bytes.lent.begin() {
+        Err(why) => {
+            refused(c_status, why);
+            return 0;
+        }
+        Ok(it) => it,
+    };
+    let given = boundary::direct::direct_cases(a0.get());
+    a0.end();
+    given
+}
+
 pub unsafe fn boundary_hash(c_bytes: boundary_Bytes_ref, c_status: Option<&mut i32>) -> u64
     requires { ⊤ }
 {

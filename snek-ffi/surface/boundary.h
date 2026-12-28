@@ -935,6 +935,8 @@ uint64_t boundary_unused(boundary_Vec_Acked_ref acks, snek_status *status);
 
 uint64_t boundary_weight(boundary_Event *event, snek_status *status);
 
+uint64_t boundary_direct_cases(boundary_Bytes_ref bytes, snek_status *status);
+
 uint64_t boundary_hash(boundary_Bytes_ref bytes, snek_status *status);
 
 BOUNDARY_MUST_USE boundary_Journal *boundary_joined(boundary_Journal *first, boundary_Journal_ref second, snek_status *status);

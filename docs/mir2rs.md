@@ -249,6 +249,8 @@ A `BTreeMap` still has code of its own for each size of key and value. Checking 
 | In Rattle | In Rust |
 |---|---|
 | Integers, floats, `&[u8]`, `&mut [u8]`, `&str`, `[u8; 4]`, tuples, `Option`, `Result` | The same. An array's length has to be a number in the source |
+| `&[T; N]` and `&mut [T; N]` of what a slice can have, `&T` and `&mut T` of a number or a `bool` | [The same](#numbers-and-arrays-by-reference), with no copy |
+| `NonZero<u32>` and that of any other integer, `Range<u32>` and that of any other number | [The same](#numbers-and-arrays-by-reference), as `core::num::NonZero` and `core::ops::Range` |
 | `requires { ... }` | Refused. Take a type that has the condition as an invariant, such as [`Summable`](../rattle/spike/src/main.rt) |
 | A public struct whose fields are all `pub`, with no invariant and no destructor of its own | [A Rust struct](#plain-structs) with the same `pub` fields |
 | Any other public `Copy` struct | A type with private fields, which only proven code can make, such as its `TryFrom`, whose error can be a type of the crate too |
@@ -286,6 +288,21 @@ match boundary::decode(&out)? {
 - **Its value is converted variant by variant**, as Rust lays out an enum in its own way. So there is no slice of an enum.
 - **A `Vec` or a `String` keeps its block.** Rattle's allocator is Rust's here, and both give it the same size and alignment, so either side can grow or free what the other made. Only a `Vec` of what Rust lays out in its own way, such as a `Vec<String>`, has each element converted, when it crosses by value.
 - **A `&` or `&mut` to an enum, a `Vec` or a `String` lasts for one call**, in which MIR has a value of its own in its place. That moves a few words and copies no block. A function that could keep one is refused, and so is a `&` to something that could change behind it.
+
+### Numbers and arrays by reference
+
+```rust
+let mut block = [0i16; 16];
+boundary::mirrored(&mut block, 5);        // MIR changes this block
+let by = NonZero::new(7).ok_or(Error)?;   // Rust checks it once
+boundary::reduced(&30, by);               // which divides with nothing left to check
+```
+
+- **MIR gets the address**, and the wrapper copies nothing and checks no length, as the type has it. So a function can also give a reference to a part of what it got. The build compares the size and the alignment of the type with MIR's.
+- **`&u128` and `&[u128; 4]` don't build for 32-bit ARM**, nor does a slice of them, as Rust aligns a `u128` to 8 bytes there and Rattle to 16.
+- **Refused, by name:** an array behind a reference whose elements would need a copy, such as an enum, a `String` or a struct that isn't `Copy`, a reference to a `NonZero`, a `Range`, a tuple or a `char`, and a `Range` of anything but numbers.
+- **A `NonZero` has the layout of its integer**, so a slice, a `Vec` or a plain struct of them needs no conversion. A `Range` has two numbers that move.
+- **Only Rust gets these.** A caller in C, Python or JavaScript could pass zero, or too few numbers, so `snek ffi` and the web packages refuse each by its name.
 
 ### Plain structs
 

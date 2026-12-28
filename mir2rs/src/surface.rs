@@ -154,6 +154,16 @@ impl Emitter<'_, '_> {
             Surface::Unit | Surface::Scalar(_) | Surface::Float(_) | Surface::MaybeNan(_) => {
                 place.to_string()
             }
+            Surface::NonZero(_) => {
+                let inner = self.non_zero(id)?;
+                let inner = self.construct(inner, 0, &[format!("{place}.get()")])?;
+                self.construct(id, 0, &[inner])?
+            }
+            Surface::Range(_) => {
+                let fields = ["it.start".to_string(), "it.end".to_string()];
+                let value = self.construct(id, 0, &fields)?;
+                format!("{{ let it = &{place}; {value} }}")
+            }
             Surface::Slice {
                 is_mut, element, ..
             } => {
@@ -236,9 +246,22 @@ impl Emitter<'_, '_> {
                 if self.is_lent(target, own)? {
                     return Err(only_a_parameter(surface));
                 }
-                match is_mut {
+                let address = match is_mut {
                     true => format!("core::ptr::from_mut({place}).cast::<u8>()"),
                     false => format!("core::ptr::from_ref({place}).cast_mut().cast::<u8>()"),
+                };
+                // A type of the crate has such a check where it is declared.
+                match target.has_named() {
+                    true => address,
+                    false => {
+                        let layouts = self.layouts(own)?;
+                        format!(
+                            "{{ const _: () = rt::check_layout::<{}>({}, {}); {address} }}",
+                            self.modules.rust(target),
+                            number(layouts.each_ref().map(|it| it.size)),
+                            number(layouts.each_ref().map(|it| it.align))
+                        )
+                    }
                 }
             }
             Surface::Callback(callback) => {
@@ -248,11 +271,23 @@ impl Emitter<'_, '_> {
         })
     }
 
+    /// The type within MIR's `NonZero`, which has just the number.
+    fn non_zero(&mut self, id: Id) -> Result<Id> {
+        let inner = self.only_field(id)?;
+        let number = self.only_field(inner)?;
+        match number == self.argument(id, 0)? {
+            true => Ok(inner),
+            false => Err("its `NonZero` isn't the one that mir2rs knows".into()),
+        }
+    }
+
     /// Whether Rust's type is `Copy`.
     fn is_copied(&mut self, surface: &Surface, id: Id) -> Result<bool> {
         let own = match (surface, self.types.get(id).clone()) {
             (Surface::Named { .. }, _) => return self.unit.is_copy(id),
-            (Surface::Vec(_) | Surface::String | Surface::Callback(_), _) => return Ok(false),
+            (Surface::Vec(_) | Surface::String | Surface::Range(_) | Surface::Callback(_), _) => {
+                return Ok(false);
+            }
             (Surface::Slice { is_mut, .. } | Surface::Reference { is_mut, .. }, _) => {
                 return Ok(!is_mut);
             }
@@ -278,6 +313,8 @@ impl Emitter<'_, '_> {
         self.unit.check(surface, id)?;
         let ty = self.ty(id)?;
         Ok(match surface {
+            // It only reads the two numbers.
+            Surface::Range(_) => self.incoming(surface, id, &format!("(*{place})"))?,
             Surface::Vec(element) => {
                 let own = self.argument(id, 0)?;
                 if !self.unit.is_exact(element, own)? {
@@ -337,6 +374,13 @@ impl Emitter<'_, '_> {
         Ok(match surface {
             Surface::Unit | Surface::Scalar(_) | Surface::Float(_) | Surface::MaybeNan(_) => {
                 value.to_string()
+            }
+            Surface::NonZero(_) => {
+                self.non_zero(id)?;
+                format!("core::num::NonZero::new_unchecked({value}.f0.f0)")
+            }
+            Surface::Range(_) => {
+                format!("{{ let it: {ty} = {value}; it.f0..it.f1 }}")
             }
             Surface::Slice {
                 is_mut, element, ..
@@ -408,11 +452,13 @@ impl Emitter<'_, '_> {
             }
             Surface::Reference { is_mut, target, .. } => {
                 let own = self.unit.target(target)?;
+                if self.is_lent(target, own)? {
+                    return Err(only_a_parameter(surface));
+                }
+                // rustc has the lifetimes of a type of the crate from where the reference goes.
                 let name = match &**target {
-                    Surface::Named { name, .. } if !self.is_lent(target, own)? => {
-                        self.modules.named(name, &self.path_of(own)?)
-                    }
-                    _ => return Err(only_a_parameter(surface)),
+                    Surface::Named { name, .. } => self.modules.named(name, &self.path_of(own)?),
+                    _ => self.modules.rust(target),
                 };
                 match is_mut {
                     true => format!("&mut *{value}.cast::<{name}>()"),
@@ -427,7 +473,9 @@ impl Emitter<'_, '_> {
     pub fn is_lent(&mut self, target: &Surface, own: Id) -> Result<bool> {
         Ok(match target {
             Surface::Named { .. } => self.is_value(own) && !self.unit.is_exact(target, own)?,
-            _ => true,
+            // `check` refuses an array whose elements aren't the same in Rust.
+            Surface::Array { .. } => false,
+            _ => !target.is_number(),
         })
     }
 

@@ -1751,147 +1751,153 @@ path = "boundary_py::functions::f214_weight"
 docs = "weight(event)\n--\n\nDrops the event.\n\nMoves event into the call, with no copy."
 
 [[c.python.functions]]
+name = "direct_cases"
+passes = "fast"
+path = "boundary_py::functions::f215_direct_cases"
+docs = "direct_cases(bytes)\n--\n\nDoes what the bytes say. `tests/direct.rs` does the same from safe Rust, and has to get the same.\n\nPassing its values copies and allocates nothing."
+
+[[c.python.functions]]
 name = "hash"
 passes = "fast"
-path = "boundary_py::functions::f215_hash"
+path = "boundary_py::functions::f216_hash"
 docs = "hash(bytes)\n--\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "joined"
 passes = "fast"
-path = "boundary_py::functions::f216_joined"
+path = "boundary_py::functions::f217_joined"
 docs = "joined(first, second)\n--\n\nEither may be missing.\n\nMoves first into the call, with no copy.\nAllocates a handle for what it gives."
 
 [[c.python.functions]]
 name = "owned_cases"
 passes = "fast"
-path = "boundary_py::functions::f217_owned_cases"
+path = "boundary_py::functions::f218_owned_cases"
 docs = "owned_cases(bytes)\n--\n\nDoes what the bytes say to one of each. `tests/safe.rs` does the same from safe Rust, and has to get the same.\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "bag"
 passes = "alone"
-path = "boundary_py::functions::f218_bag"
+path = "boundary_py::functions::f219_bag"
 docs = "bag()\n--\n\nAllocates a handle for what it gives."
 
 [[c.python.functions]]
 name = "last"
 passes = "fast"
-path = "boundary_py::functions::f219_last"
+path = "boundary_py::functions::f220_last"
 docs = "last(bag)\n--\n\nWhat was put into the bag last.\n\nWhat it lends is not a copy."
 
 [[c.python.functions]]
 name = "latest"
 passes = "fast"
-path = "boundary_py::functions::f220_latest"
+path = "boundary_py::functions::f221_latest"
 docs = "latest(stamps)\n--\n\nThe latest day of the paid ones.\n\nPassing its values copies and allocates nothing.\n\nRaises `FaultException` for an `Err`, whose `Fault` is its `error`."
 
 [[c.python.functions]]
 name = "paid"
 passes = "fast"
-path = "boundary_py::functions::f221_paid"
+path = "boundary_py::functions::f222_paid"
 docs = "paid(stamp, days)\n--\n\nPays for it, and says for which day.\n\n```\nlet stamp = Stamp { is_paid: false, day: 3 };\nassert_eq!(paid(stamp, 4), Stamp { is_paid: true, day: 7 });\n```\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "parcels_cases"
 passes = "fast"
-path = "boundary_py::functions::f222_parcels_cases"
+path = "boundary_py::functions::f223_parcels_cases"
 docs = "parcels_cases(bytes)\n--\n\nDoes what the bytes say. `tests/parcels.rs` does the same from safe Rust, and has to get the same.\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "price"
 passes = "fast"
-path = "boundary_py::functions::f223_price"
+path = "boundary_py::functions::f224_price"
 docs = "price(weight)\n--\n\nThe cents to send something. It needs the weight's invariant.\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "put"
 passes = "fast"
-path = "boundary_py::functions::f224_put"
+path = "boundary_py::functions::f225_put"
 docs = "put(bag, thing)\n--\n\nPuts a copy into the bag, and gives how many things that has.\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "slip"
 passes = "fast"
-path = "boundary_py::functions::f225_slip"
+path = "boundary_py::functions::f226_slip"
 docs = "slip(bytes)\n--\n\nThe first byte is the day, and the others are where it goes. Without those it is blank.\n\nAllocates a handle for what it gives.\nWhat it returns keeps `bytes` borrowed until it is freed, so nothing changes or moves `bytes` before."
 
 [[c.python.functions]]
 name = "slip_number"
 passes = "fast"
-path = "boundary_py::functions::f226_slip_number"
+path = "boundary_py::functions::f227_slip_number"
 docs = "slip_number(slip)\n--\n\nReads what `slip` gives.\n\nMoves slip into the call, with no copy."
 
 [[c.python.functions]]
 name = "weighed"
 passes = "fast"
-path = "boundary_py::functions::f227_weighed"
+path = "boundary_py::functions::f228_weighed"
 docs = "weighed(grams)\n--\n\nWhat a parcel of so many grams weighs, if it isn't too heavy.\n\nPassing its values copies and allocates nothing.\n\nRaises `FaultException` for an `Err`, whose `Fault` is its `error`."
 
 [[c.python.functions]]
 name = "add_sample"
 passes = "fast"
-path = "boundary_py::functions::f228_add_sample"
+path = "boundary_py::functions::f229_add_sample"
 docs = "add_sample(samples, sample)\n--\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "last_shelf"
 passes = "fast"
-path = "boundary_py::functions::f229_last_shelf"
+path = "boundary_py::functions::f230_last_shelf"
 docs = "last_shelf(shelves)\n--\n\nDrops all but the last one.\n\nMoves shelves into the call, with no copy.\nAllocates a handle for what it gives."
 
 [[c.python.functions]]
 name = "repeat"
 passes = "fast"
-path = "boundary_py::functions::f230_repeat"
+path = "boundary_py::functions::f231_repeat"
 docs = "repeat(text)\n--\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "samples_number"
 passes = "fast"
-path = "boundary_py::functions::f231_samples_number"
+path = "boundary_py::functions::f232_samples_number"
 docs = "samples_number(samples)\n--\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "scaled"
 passes = "fast"
-path = "boundary_py::functions::f232_scaled"
+path = "boundary_py::functions::f233_scaled"
 docs = "scaled(it)\n--\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "sentence"
 passes = "fast"
-path = "boundary_py::functions::f233_sentence"
+path = "boundary_py::functions::f234_sentence"
 docs = "sentence(words)\n--\n\nMoves words into the call, with no copy.\nAllocates a handle for what it gives.\nMoves each item of a list to a new block, as Rust and MIR lay them out in their own ways."
 
 [[c.python.functions]]
 name = "shelves"
 passes = "fast"
-path = "boundary_py::functions::f234_shelves"
+path = "boundary_py::functions::f235_shelves"
 docs = "shelves(bytes)\n--\n\nRust frees each of them.\n\nAllocates a handle for what it gives."
 
 [[c.python.functions]]
 name = "turn"
 passes = "fast"
-path = "boundary_py::functions::f235_turn"
+path = "boundary_py::functions::f236_turn"
 docs = "turn(kind)\n--\n\nGoes on to the next variant.\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "values_cases"
 passes = "fast"
-path = "boundary_py::functions::f236_values_cases"
+path = "boundary_py::functions::f237_values_cases"
 docs = "values_cases(bytes)\n--\n\nDoes what the bytes say. `tests/values.rs` does the same from safe Rust, and has to get the same.\n\nPassing its values copies and allocates nothing."
 
 [[c.python.functions]]
 name = "widest"
 passes = "fast"
-path = "boundary_py::functions::f237_widest"
+path = "boundary_py::functions::f238_widest"
 docs = "widest(all)\n--\n\nMoves all into the call, with no copy.\nMoves each item of a list to a new block, as Rust and MIR lay them out in their own ways."
 
 [[c.python.functions]]
 name = "words"
 passes = "fast"
-path = "boundary_py::functions::f238_words"
+path = "boundary_py::functions::f239_words"
 docs = "words(text)\n--\n\nEach needs a `String` of its own, which Rust has in another way.\n\nAllocates a handle for what it gives.\nMoves each item of a list to a new block, as Rust and MIR lay them out in their own ways."
 
 [c.exports]
@@ -1925,30 +1931,31 @@ docs = "words(text)\n--\n\nEach needs a `String` of its own, which Rust has in a
 "boundary_py::functions::f212_turned" = "boundary_py_functions_f212_turned"
 "boundary_py::functions::f213_unused" = "boundary_py_functions_f213_unused"
 "boundary_py::functions::f214_weight" = "boundary_py_functions_f214_weight"
-"boundary_py::functions::f215_hash" = "boundary_py_functions_f215_hash"
-"boundary_py::functions::f216_joined" = "boundary_py_functions_f216_joined"
-"boundary_py::functions::f217_owned_cases" = "boundary_py_functions_f217_owned_cases"
-"boundary_py::functions::f218_bag" = "boundary_py_functions_f218_bag"
-"boundary_py::functions::f219_last" = "boundary_py_functions_f219_last"
-"boundary_py::functions::f220_latest" = "boundary_py_functions_f220_latest"
-"boundary_py::functions::f221_paid" = "boundary_py_functions_f221_paid"
-"boundary_py::functions::f222_parcels_cases" = "boundary_py_functions_f222_parcels_cases"
-"boundary_py::functions::f223_price" = "boundary_py_functions_f223_price"
-"boundary_py::functions::f224_put" = "boundary_py_functions_f224_put"
-"boundary_py::functions::f225_slip" = "boundary_py_functions_f225_slip"
-"boundary_py::functions::f226_slip_number" = "boundary_py_functions_f226_slip_number"
-"boundary_py::functions::f227_weighed" = "boundary_py_functions_f227_weighed"
-"boundary_py::functions::f228_add_sample" = "boundary_py_functions_f228_add_sample"
-"boundary_py::functions::f229_last_shelf" = "boundary_py_functions_f229_last_shelf"
-"boundary_py::functions::f230_repeat" = "boundary_py_functions_f230_repeat"
-"boundary_py::functions::f231_samples_number" = "boundary_py_functions_f231_samples_number"
-"boundary_py::functions::f232_scaled" = "boundary_py_functions_f232_scaled"
-"boundary_py::functions::f233_sentence" = "boundary_py_functions_f233_sentence"
-"boundary_py::functions::f234_shelves" = "boundary_py_functions_f234_shelves"
-"boundary_py::functions::f235_turn" = "boundary_py_functions_f235_turn"
-"boundary_py::functions::f236_values_cases" = "boundary_py_functions_f236_values_cases"
-"boundary_py::functions::f237_widest" = "boundary_py_functions_f237_widest"
-"boundary_py::functions::f238_words" = "boundary_py_functions_f238_words"
+"boundary_py::functions::f215_direct_cases" = "boundary_py_functions_f215_direct_cases"
+"boundary_py::functions::f216_hash" = "boundary_py_functions_f216_hash"
+"boundary_py::functions::f217_joined" = "boundary_py_functions_f217_joined"
+"boundary_py::functions::f218_owned_cases" = "boundary_py_functions_f218_owned_cases"
+"boundary_py::functions::f219_bag" = "boundary_py_functions_f219_bag"
+"boundary_py::functions::f220_last" = "boundary_py_functions_f220_last"
+"boundary_py::functions::f221_latest" = "boundary_py_functions_f221_latest"
+"boundary_py::functions::f222_paid" = "boundary_py_functions_f222_paid"
+"boundary_py::functions::f223_parcels_cases" = "boundary_py_functions_f223_parcels_cases"
+"boundary_py::functions::f224_price" = "boundary_py_functions_f224_price"
+"boundary_py::functions::f225_put" = "boundary_py_functions_f225_put"
+"boundary_py::functions::f226_slip" = "boundary_py_functions_f226_slip"
+"boundary_py::functions::f227_slip_number" = "boundary_py_functions_f227_slip_number"
+"boundary_py::functions::f228_weighed" = "boundary_py_functions_f228_weighed"
+"boundary_py::functions::f229_add_sample" = "boundary_py_functions_f229_add_sample"
+"boundary_py::functions::f230_last_shelf" = "boundary_py_functions_f230_last_shelf"
+"boundary_py::functions::f231_repeat" = "boundary_py_functions_f231_repeat"
+"boundary_py::functions::f232_samples_number" = "boundary_py_functions_f232_samples_number"
+"boundary_py::functions::f233_scaled" = "boundary_py_functions_f233_scaled"
+"boundary_py::functions::f234_sentence" = "boundary_py_functions_f234_sentence"
+"boundary_py::functions::f235_shelves" = "boundary_py_functions_f235_shelves"
+"boundary_py::functions::f236_turn" = "boundary_py_functions_f236_turn"
+"boundary_py::functions::f237_values_cases" = "boundary_py_functions_f237_values_cases"
+"boundary_py::functions::f238_widest" = "boundary_py_functions_f238_widest"
+"boundary_py::functions::f239_words" = "boundary_py_functions_f239_words"
 "boundary_py::module::buffer" = "boundary_py_module_buffer"
 "boundary_py::module::dropped" = "boundary_py_module_dropped"
 "boundary_py::module::execute" = "boundary_py_module_execute"
