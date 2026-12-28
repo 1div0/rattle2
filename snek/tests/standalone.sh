@@ -94,9 +94,9 @@ for line in path.read_text().splitlines():
     lines.append(f"{digest}  {name}")
 path.write_text("\n".join(lines) + "\n")
 PYTHON
-run js slab --out "$work/js"
-[ -s "$work/js/index.wasm" ] || fail "snek js wrote no external package"
-cp "$work/slab.sources.sha256" rattle/slab/mir/sources.sha256
+	run js slab --out "$work/js"
+	[ -s "$work/js/index.wasm" ] || fail "snek js wrote no external package"
+	cp "$work/slab.sources.sha256" rattle/slab/mir/sources.sha256
 )
 
 if ! "$snek" toolchain --can-prove; then
