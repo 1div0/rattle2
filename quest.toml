@@ -136,7 +136,7 @@ after = ["snek", "mir"]
 cache = false
 run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --check'
 
-# What proves our crates, on x86-64 and ARM64 Linux. A step whose inputs passed on this host, in any checkout, doesn't run again.
+# What proves our crates, on x86-64 and ARM64 Linux or macOS. A step whose inputs passed on this host, in any checkout, doesn't run again.
 # Other hosts can only check that these files belong together.
 [tests.prove]
 tier = "gate"
@@ -175,9 +175,10 @@ if rattle/snek.sh toolchain --can-prove; then
   rattle/snek.sh toolchain
   rattle/zlib/check.sh
   # Elsewhere, an edit of one of our tools has `mir2llvm` compile it again, with the LLVM of its shell.
-  if [ "$(uname -m)" = x86_64 ] || [ "$(uname -s)" = Darwin ]; then
+  if [ "$(uname -m)" = x86_64 ]; then
     rattle/snek.sh prove --check
   else
+    # ARM64 Linux and Darwin rebuild stale hosted helpers with the pinned LLVM shell.
     nix develop .#llvm --command rattle/snek.sh prove --check
   fi
   # Compare the native search with the same transcript as moq_relay/tests/handoff.rs.
@@ -193,8 +194,9 @@ if rattle/snek.sh toolchain --can-prove; then
     # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
     rattle/test_runner.sh
   elif [ "$(uname -s)" = Darwin ]; then
-    # The hosted Darwin target deliberately refuses Linux's `pipe2`; the runner equivalence is checked on ARM64 Linux.
-    rattle/snek.sh prove --executable native_klaw_handoff
+    # The hosted Darwin target deliberately refuses Linux's `pipe2`; the runner equivalence is checked on ARM64 Linux. LLVM is
+    # needed only when this executable is stale, so keep the build path deterministic.
+    nix develop .#llvm --command rattle/snek.sh prove --executable native_klaw_handoff
     handoff
   else
     # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.

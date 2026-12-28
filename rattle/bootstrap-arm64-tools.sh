@@ -16,9 +16,51 @@ Linux:aarch64 | Darwin:arm64) ;;
 esac
 bootstrap=$(realpath "$1")
 output=$(realpath -m "$2")
+repo=$(realpath "$(dirname "$0")/..")
+
+set_deterministic_uuid() {
+	local file=$1
+	local seed=$2
+	python3 - "$file" "$seed" <<'PY'
+import hashlib
+import struct
+import sys
+
+path, seed = sys.argv[1:]
+data = bytearray(open(path, "rb").read())
+if data[:4] != b"\xcf\xfa\xed\xfe":
+    raise SystemExit(f"error: {path} is not a little-endian 64-bit Mach-O")
+ncmds = struct.unpack_from("<I", data, 16)[0]
+offset = 32
+uuid = hashlib.sha256(seed.encode()).digest()[:16]
+uuid = bytearray(uuid)
+uuid[6] = (uuid[6] & 0x0f) | 0x40
+uuid[8] = (uuid[8] & 0x3f) | 0x80
+for _ in range(ncmds):
+    if offset + 8 > len(data):
+        raise SystemExit(f"error: {path} has a truncated Mach-O load command")
+    command, size = struct.unpack_from("<II", data, offset)
+    if size < 8 or offset + size > len(data):
+        raise SystemExit(f"error: {path} has an invalid Mach-O load command")
+    if command == 0x1b:
+        if size < 24:
+            raise SystemExit(f"error: {path} has a short LC_UUID command")
+        data[offset + 8:offset + 24] = uuid
+        open(path, "wb").write(data)
+        break
+    offset += size
+else:
+    raise SystemExit(f"error: {path} has no LC_UUID command")
+PY
+}
 
 case "$(uname -s)" in
-Darwin) link_args=() ;;
+Darwin)
+	link_args=()
+	sysroot=$(rustc --print sysroot)
+	cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
+	export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo=/rattle2 --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$sysroot=/rust"
+	;;
 Linux)
 	: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 	link_args=(--musl "$MIR2LLVM_MUSL")
@@ -38,6 +80,19 @@ for tool in join hosted_mir mirtext interpret lines; do
 	llvm-strip --strip-debug "$output/$tool"
 	if [ "$(uname -s)" = Linux ]; then
 		rattle/static.sh "$output/$tool"
+	else
+		set_deterministic_uuid "$output/$tool" "tool:$(sha256sum "$output/$tool.hosted.json" | awk '{print $1}'):$tool"
+		codesign --force --sign - --identifier "rattle-$tool" --timestamp=none "$output/$tool" >/dev/null
+		if LC_ALL=C grep -aqE '/(Users|nix/store)/' "$output/$tool"; then
+			echo "error: the Darwin tool contains a builder path: $tool" >&2
+			exit 1
+		fi
+		if otool -L "$output/$tool" | awk 'NR > 1 && $1 !~ "^/usr/lib/" && $1 !~ "^/System/Library/" { found = 1 } END { exit found }'; then
+			:
+		else
+			echo "error: the Darwin tool links a non-system library: $tool" >&2
+			exit 1
+		fi
 	fi
 	sha256sum "$output/$tool"
 done

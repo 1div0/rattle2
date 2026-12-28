@@ -25,12 +25,12 @@ stdlib = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
 
 # `mir2llvm` compiled this one from the MIR of the same source (docs/proving.md#the-arm64-bundle). Its bundle also has our tools.
 [rattle.hosts.aarch64-linux]
-compiler = "26943cbedefc84d665db0a9440f908d2c5ba12fa1db990ce7d9839179cf78327"
-stdlib = "65942464a24bdfb82a41ad47abd37f12975e04d738e6b1383d905aec8e779a9d"
+compiler = "cb49ba21a1663cc06f830e6bcd34da88b106527f9555a0310c818392c1cd9d8d"
+stdlib = "203a7dd96fbc43f93f0ea0c29740b72766e4213ef37c091b6d94146deeb5cf9b"
 
 [rattle.hosts.aarch64-darwin]
-compiler = "f7acf0052a696dcfcc8e7755cbcff4a3afcb01a8f44cb4c2e2a7a7a96187341c"
-stdlib = "7b5c5440af648db38b748edbdeb99500246f3451dc3f21fa45deac242f1f5755"
+compiler = "d9a9e761d14a7ef83c86454275536edae5ba88408d17b9d6dbbdb5a758321558"
+stdlib = "4b8ee798752a4650b6c7f7a51678e0ba448c5cc2da9340bae9dc23a16fcc2d37"
 
 # What the crates port, or are compared with, by the commit that each was ported from.
 [upstream.moq]

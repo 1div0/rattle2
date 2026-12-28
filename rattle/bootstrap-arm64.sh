@@ -18,16 +18,57 @@ Linux:aarch64 | Darwin:arm64) ;;
 esac
 bootstrap=$(realpath "$1")
 output=$(realpath -m "$2")
+repo=$(realpath "$(dirname "$0")/..")
+
+set_deterministic_uuid() {
+	local file=$1
+	local seed=$2
+	python3 - "$file" "$seed" <<'PY'
+import hashlib
+import struct
+import sys
+
+path, seed = sys.argv[1:]
+data = bytearray(open(path, "rb").read())
+if data[:4] != b"\xcf\xfa\xed\xfe":
+    raise SystemExit(f"error: {path} is not a little-endian 64-bit Mach-O")
+ncmds = struct.unpack_from("<I", data, 16)[0]
+offset = 32
+uuid = hashlib.sha256(seed.encode()).digest()[:16]
+uuid = bytearray(uuid)
+uuid[6] = (uuid[6] & 0x0f) | 0x40
+uuid[8] = (uuid[8] & 0x3f) | 0x80
+for _ in range(ncmds):
+    if offset + 8 > len(data):
+        raise SystemExit(f"error: {path} has a truncated Mach-O load command")
+    command, size = struct.unpack_from("<II", data, offset)
+    if size < 8 or offset + size > len(data):
+        raise SystemExit(f"error: {path} has an invalid Mach-O load command")
+    if command == 0x1b:
+        if size < 24:
+            raise SystemExit(f"error: {path} has a short LC_UUID command")
+        data[offset + 8:offset + 24] = uuid
+        open(path, "wb").write(data)
+        break
+    offset += size
+else:
+    raise SystemExit(f"error: {path} has no LC_UUID command")
+PY
+}
 
 case "$(uname -s)" in
 Darwin)
 	target=$(rustc --print host-tuple)
 	link_args=()
+	sysroot=$(rustc --print sysroot)
+	cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
+	darwin_remap=("--remap-path-prefix=$repo=/rattle2" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$sysroot=/rust")
 	;;
 Linux)
 	target=aarch64-unknown-linux-musl
 	: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 	link_args=(--musl "$MIR2LLVM_MUSL")
+	darwin_remap=()
 	;;
 *)
 	echo "error: unsupported host $(uname -s)" >&2
@@ -44,11 +85,27 @@ if [ "$commit" = 3237c1496bb7566637d2bacf51c67d8c984d4e56 ]; then
 	# AnTT and the compiler sources unchanged.
 	commit=3956803f0f04276b4a9d2f5acd49ad5a40f0605e
 fi
-work=$(mktemp -d "${TMPDIR:-/tmp}/rattle-arm64.XXXXXX")
+case "$(uname -s)" in
+Darwin) work=/private/tmp/rattle-arm64-source ;;
+Linux) work=/tmp/rattle-arm64-source ;;
+esac
+if [ -e "$work" ]; then
+	echo "error: bootstrap work directory already exists: $work" >&2
+	exit 1
+fi
+mkdir "$work"
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/source"
 git -C "$work/source" fetch -q --depth 1 https://github.com/kixel-ai/rattle "$commit"
 git -C "$work/source" checkout -q FETCH_HEAD
+
+if [ "$(uname -s)" = Darwin ]; then
+	# The fork's bootstrap script derives its Rust flags from bazel/rust.bzl. Add fixed path roots after that derivation so a
+	# compiler made in another home or Nix store has the same bytes.
+	darwin_remap=("--remap-path-prefix=$(realpath "$work/source")=/rattle" "${darwin_remap[@]}")
+	printf '\nRUSTFLAGS+=" %s"\n' "${darwin_remap[*]}" >>"$work/source/rattle/bootstrap/steps.sh"
+	export RUSTFLAGS="${RUSTFLAGS:-} ${darwin_remap[*]}"
+fi
 (cd "$work/source/rattle" && TARGET=$target bootstrap/build-static.sh "$bootstrap/antt.shims" "$work/libantt.a") >&2
 
 cargo build --release -p mir2llvm --example hosted
@@ -64,5 +121,18 @@ fi
 llvm-strip --strip-debug "$output"
 if [ "$(uname -s)" = Linux ]; then
 	rattle/static.sh "$output"
+else
+	set_deterministic_uuid "$output" "rattle:$commit:$target"
+	codesign --force --sign - --identifier rattle-darwin --timestamp=none "$output" >/dev/null
+	if LC_ALL=C grep -aqE '/(Users|nix/store)/' "$output"; then
+		echo "error: the Darwin compiler contains a builder path" >&2
+		exit 1
+	fi
+	if otool -L "$output" | awk 'NR > 1 && $1 !~ "^/usr/lib/" && $1 !~ "^/System/Library/" { found = 1 } END { exit found }'; then
+		:
+	else
+		echo "error: the Darwin compiler links a non-system library" >&2
+		exit 1
+	fi
 fi
 sha256sum "$output"

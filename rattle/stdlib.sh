@@ -47,7 +47,13 @@ if [ "$native" = 1 ]; then
 	mkdir -p "$work"/{home,tmp,proofs,call-table}
 	cargo_home=${CARGO_HOME:-$HOME/.cargo}
 	sdk_env=()
-	[ -z "${SDKROOT:-}" ] || sdk_env=("SDKROOT=$SDKROOT")
+	sdk_path=""
+	if [ -n "${SDKROOT:-}" ]; then
+		sdk_path=$SDKROOT
+	elif command -v xcrun >/dev/null 2>&1; then
+		sdk_path=$(xcrun --sdk macosx --show-sdk-path)
+	fi
+	[ -z "$sdk_path" ] || sdk_env=("SDKROOT=$sdk_path" "LIBRARY_PATH=$sdk_path/usr/lib")
 	native_exec() {
 		local folder=$1
 		shift

@@ -5,6 +5,7 @@
 }:
 let
   llvm = pkgs.llvmPackages_23;
+  rust = pkgs.rust-bin.fromRustupToolchainFile ../../rust-toolchain.toml;
   # Without the `cc` that would take the place of the other shell's.
   tools = pkgs.runCommand "llvm-tools" { } ''
     mkdir -p "$out/bin"
@@ -21,6 +22,7 @@ in
     packages = [
       tools
       pkgs.python3
+      rust
     ]
     ++ lib.optionals isLinux [ pkgs.perf ]
     ++ lib.optionals (!isLinux) [
