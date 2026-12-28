@@ -1,10 +1,11 @@
 # Proving a crate
 
-<!-- proven -->
+<!-- proven: collections -->
 | Claim | How we know |
 |---|---|
 | `snek` alone proves a crate in [another repository](#in-another-repository), where none of our scripts are, and an edit of a script that is bundled in it reaches the keys of the proof | **Tested** on x86-64 and ARM64 Linux. The crate there is **proven** by Rattle, about its MIR |
 | [A package for crates.io](#a-proven-crate-on-cratesio) that `snek rs materialize` fills answers as Rattle's interpreter does, and builds without `snek` | **Tested**, [in detail](#a-proven-crate-on-cratesio). No proof covers the Rust in it |
+| [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
 
 [`snek`](../snek) checks and proves crates. Each command has a short answer that starts with what failed, and `--json`:
@@ -145,7 +146,7 @@ List the crates a library uses in `deps`. A crate with `src/main.rt` can also se
 
 **`[c]` is for a program of which `just c` makes [a library that C calls](../rattle/c_abi/README.md#a-library-that-c-calls)**, [such as `c_abi_models`](../rattle/c_abi_models/snek.toml). It has the functions that C can call, what a crate below declares, each with its name in C, the C files that are part of the library, the names that [only its host has](../rattle/cpython_bytes/README.md#cpythons-rules-as-types), and the types that only C knows what is in. A program has only one of `[c]`, `[rs]` and `[foreign]`. Its MIR is kept, uploaded and fetched like that of `[rs]`.
 
-**`[js]` is for a crate that is only a test of [`mir2wasmgc`](mir2wasmgc.md#straight-to-webassembly-gc)**, and [`collections`](../rattle/collections/snek.toml) is the one there is. It has no `[rs]`, `[c]` or `[foreign]` beside it. Its `exports` have a function each, with its name in JavaScript, and `calls` names the function that prints a line for each call in `mir/calls.txt`. The exports of any other crate are those of its `[rs]`.
+**`[js]` is for a crate that is only a test of [`mir2llvm`](mir2llvm.md#for-the-web)**, and [`collections`](../rattle/collections/snek.toml) is the one there is. It has no `[rs]`, `[c]` or `[foreign]` beside it. Its `exports` have a function each, with its name in JavaScript, and `calls` names the function that prints a line for each call in `mir/calls.txt`. The exports of any other crate are those of its `[rs]`.
 
 **`[foreign]` is for a program that calls [foreign code](../rattle/native_ffi/README.md#foreign-calls)**, [such as `native_ffi`](../rattle/native_ffi/snek.toml). It names the script that links that code with what Rattle writes, all files that this comes from, the committed list of axioms, and the stack that the code gets. `just prove` stages the declared inputs in a private temporary directory and runs the linker offline there, then proves the program with the image and fails if the verdict took other axioms than the list has. Both are steps like any other, so they run only after an edit, and one of the code, the script, the list or a declaration makes the proof `stale`. The trusted link scripts also need the host toolchain on `PATH`. `snek_runner` uses a C compiler. `native_ffi` vendors dependencies from the local Cargo cache and builds offline in a private Cargo home. For a program without a `snek.toml`, there are `--foreign`, `--image` and `--axiom`.
 

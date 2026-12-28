@@ -22,8 +22,12 @@ export class Web extends Values {
 		visit(description.bindings, api);
 		assert(this.calls.size === description.functions.length, "missing export");
 		this.build = new Map();
+		let make = 0;
 		this.types.forEach((t, of) => {
-			for (const v of t.enum ?? (t.struct ? [t.struct] : [])) this.build.set(v.make, { of, tag: v.name });
+			for (const v of t.enum ?? (t.struct ? [t.struct] : [])) {
+				v.make ??= make++;
+				this.build.set(v.make, { of, tag: v.name });
+			}
 		});
 		this.next = 16384;
 	}

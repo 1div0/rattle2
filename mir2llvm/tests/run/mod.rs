@@ -1,4 +1,4 @@
-//! Runs what `mir2wasmgc` writes, in each engine.
+//! Runs what the web backend writes, in each engine.
 #![allow(dead_code, reason = "no test uses all of it")]
 
 pub mod engines;
@@ -6,14 +6,14 @@ pub mod oracle;
 
 pub use engines::Engine;
 use engines::at_once;
-use mir2wasmgc::Options;
+use mir2llvm::Options;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// The options used by `snek js`.
 pub const OPTIMIZED: Options = Options {
-    is_optimized: true,
-    has_names: false,
+    target: mir2llvm::Target::Wasm32,
+    ..Options::default()
 };
 
 /// The folder that this file's crate is in.
@@ -34,21 +34,21 @@ pub fn write(folder: &Path, files: &[(String, String)]) {
 pub fn source(name: &str) -> PathBuf {
     let checks = std::fs::read_to_string(here().join("../quest.toml")).expect("a quest.toml");
     let mut parts = checks.split("\n[tests.");
-    let own = parts.find(|it| it.starts_with("mir2wasmgc]"));
+    let own = parts.find(|it| it.starts_with("mir2llvm-web]"));
     let path = format!("\"rattle/{name}/mir/**\"");
     assert!(
         own.is_some_and(|it| it.contains(&path)),
-        "[tests.mir2wasmgc] in quest.toml has no {path}"
+        "[tests.mir2llvm-web] in quest.toml has no {path}"
     );
     here().join("../rattle").join(name)
 }
 
 /// Only local runs can opt out of Bun and Chromium.
 pub fn engines() -> &'static [Engine] {
-    match std::env::var_os("MIR2WASMGC_FAST") {
+    match std::env::var_os("MIR2LLVM_WEB_FAST") {
         None => &Engine::ALL,
         Some(it) if it == "1" => &[Engine::Node],
-        Some(it) => panic!("MIR2WASMGC_FAST can only be `1`, not {it:?}"),
+        Some(it) => panic!("MIR2LLVM_WEB_FAST can only be `1`, not {it:?}"),
     }
 }
 

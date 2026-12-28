@@ -1,17 +1,17 @@
 # Straight to TypeScript
 
-**We had this and deleted it**, for [WebAssembly GC](mir2wasmgc.md#straight-to-webassembly-gc). [`mir2js`](https://github.com/kixel-ai/rattle2/tree/264951c51/mir2js) translated a crate's MIR to strict TypeScript, with no WebAssembly, and all of [MoQ's cores](#moqs-cores-in-typescript). Its output was only tested, against Rattle's interpreter and `mir2rs`, and nothing shipped it.
+**We had this and deleted it**, for [WebAssembly GC](mir2llvm.md#for-the-web). [`mir2js`](https://github.com/kixel-ai/rattle2/tree/264951c51/mir2js) translated a crate's MIR to strict TypeScript, with no WebAssembly, and all of [MoQ's cores](#moqs-cores-in-typescript). Its output was only tested, against Rattle's interpreter and `mir2rs`, and nothing shipped it.
 
 **Why it went:** it was good for small code and bad for MoQ's cores.
 
 - **Small code was small, and fast enough.** `varint` and `comb` took 37% and 18% of the bytes of `mir2rs`'s WebAssembly. Reading a varint was no slower than handwritten JavaScript, though three times slower than WebAssembly.
-- **Large crates were neither.** `moq_wire` and `moq_auth` were twice as large as from `mir2wasmgc` or more, and took 17 times as long or more, [as measured](mir2wasmgc.md#sizes-and-times). `moq_route` was [14.7 MB of TypeScript](https://github.com/kixel-ai/rattle2/issues/390) before a bundler had it.
+- **Large crates were neither.** `moq_wire` and `moq_auth` were twice as large as from the WebAssembly GC backend or more, and took 17 times as long or more, [as measured](mir2llvm.md#for-the-web). `moq_route` was [14.7 MB of TypeScript](https://github.com/kixel-ai/rattle2/issues/390) before a bundler had it.
 - **Loops over samples were far off:** `comb` took 5 times as long as WebAssembly in V8, and [a filterbank of AAC](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/aac_bits_spike/README.md#on-the-web) 240 times.
-- **Its boundary had holes.** An export trusted what it got: [a slice could overlap a `&mut`, and a `&str` could be no UTF-8](https://github.com/kixel-ai/rattle2/issues/370). The proof takes both for granted. The [WasmGC binding](mir2wasmgc.md#straight-to-webassembly-gc) checks both.
+- **Its boundary had holes.** An export trusted what it got: [a slice could overlap a `&mut`, and a `&str` could be no UTF-8](https://github.com/kixel-ai/rattle2/issues/370). The proof takes both for granted. The [WasmGC binding](mir2llvm.md#for-the-web) checks both.
 
 **What it taught us**, for whoever writes a backend for memory with types:
 
-- **MIR's pointers have no type.** [`mir2wasmgc`](mir2wasmgc.md#straight-to-webassembly-gc) kept the type inference and the separate arrays for map keys and values that `mir2js` used.
+- **MIR's pointers have no type.** The WebAssembly GC backend kept the type inference and the separate arrays for map keys and values that `mir2js` used.
 - **64-bit integers were the cost.** JavaScript has no fast one, so each operator looked at both sides, unless the MIR said that the number stays below 2^53. Those ranges made `comb` 3.5 times as fast and reading a varint twice, and left hashing at 280 ns in place of 12.
 - **Functions that give several values** did so in a new array, which is most of what a map's call took.
 - **One runtime for all packages** let a `Vec` go from one into another as it was, and five crates on one page took 6% less by it.

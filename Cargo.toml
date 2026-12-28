@@ -8,7 +8,6 @@ members = [
   "mir2llvm-tv",
   "mir2rs",
   "mir2rs-rt",
-  "mir2wasmgc",
   "model",
   "mux",
   "native",
@@ -60,7 +59,6 @@ rand_pcg = "0.10.3"
 kio = "0.7.3"
 mir2llvm = { path = "mir2llvm" }
 mir2rs = { path = "mir2rs" }
-mir2wasmgc = { path = "mir2wasmgc" }
 rattle-fixtures = { path = "rattle-ir/fixtures" }
 rattle-ir = { path = "rattle-ir" }
 rattle-lower = { path = "rattle-lower" }
@@ -110,7 +108,7 @@ opt-level = 3
 opt-level = 3
 
 # The build of each generated crate translates its MIR, for each target of `snek test`, and `snek test` does it for the keys of its
-# passes. The tests of `mir2wasmgc` translate the largest crates. All that takes ten times as long without optimizations.
+# passes. The web tests translate the largest crates. All that takes ten times as long without optimizations.
 [profile.dev.package.mir2llvm]
 opt-level = 3
 
@@ -120,8 +118,6 @@ opt-level = 3
 [profile.dev.package.mir2rs]
 opt-level = 3
 
-[profile.dev.package.mir2wasmgc]
-opt-level = 3
 
 [profile.dev.package.rattle-ir]
 opt-level = 3

@@ -8,8 +8,8 @@ import { GrantSchema, LinkSchema, RefusalDetailSchema, RefusalSchema } from "../
 import { Prefix, Prefixes } from "../../.tmp/auth/moq/js/net/src/prefix.ts";
 import { Timestamp } from "../../.tmp/auth/moq/js/net/src/time.ts";
 import { decodeDataSegment } from "../../.tmp/auth/moq/js/hang/src/cmaf/decode.ts";
-import { bytesOf, hexOf } from "../../mir2wasmgc/tests/replay.mjs";
-import { Web } from "../../mir2wasmgc/tests/web.mjs";
+import { bytesOf, hexOf } from "../../mir2llvm/tests/replay.mjs";
+import { Web } from "../../mir2llvm/tests/shared.mjs";
 import { canonical, checksForWeb } from "./cores.ts";
 import { jsonCases } from "./json.ts";
 import { msfCases } from "./msf.ts";

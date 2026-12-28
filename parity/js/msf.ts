@@ -1,6 +1,6 @@
 import * as Catalog from "../../.tmp/msf/moq/js/msf/src/catalog.ts";
 import { toHang } from "../../.tmp/msf/moq/js/watch/src/msf.ts";
-import { bytesOf } from "../../mir2wasmgc/tests/replay.mjs";
+import { bytesOf } from "../../mir2llvm/tests/replay.mjs";
 import { canonical } from "./cores.ts";
 
 const utf8 = new TextEncoder();

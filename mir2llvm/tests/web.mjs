@@ -1,10 +1,10 @@
 // Replays Rattle's recordings through a web package of `mir2llvm`, and looks for what its binding leaves behind.
 //
-//     mir2wasmgc/tests/run/run.mjs mir2llvm/tests/web.mjs JSON
+//     mir2llvm/tests/run/run.mjs mir2llvm/tests/web.mjs JSON
 //
-// The harness is `mir2wasmgc`'s, as both bindings have the same calls. JSON says which part to `run`, and what that needs.
-import { Values, replay } from "../../mir2wasmgc/tests/replay.mjs";
-import { Web, main as checks } from "../../mir2wasmgc/tests/web.mjs";
+// The harness is the web backend's, as both bindings have the same calls. JSON says which part to `run`, and what that needs.
+import { Values, replay } from "./replay.mjs";
+import { Web, main as checks } from "./shared.mjs";
 import { binding, borrows, exhausted, kept, lends, started, trapped } from "./web/binding.mjs";
 import { operators } from "./web/operators.mjs";
 import { runtime } from "./web/runtime.mjs";
@@ -101,7 +101,7 @@ async function replays({ folder, crate, cases, hasCalls, makesOpaque }, host) {
 	return { ...seen, uncalled: seen.uncalled.length, left: live() - before };
 }
 
-/** The checks of `mir2wasmgc`'s own harness, for which each variant needs the number that its own description has. */
+/** The checks of the web backend's own harness, for which each variant needs the number that its own description has. */
 function shared(given, host) {
 	const text = async (path) => {
 		const it = await host.text(path);

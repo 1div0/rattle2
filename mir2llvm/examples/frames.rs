@@ -1,4 +1,4 @@
-//! Writes what `mir2wasmgc/bench/web.mjs` times beside `mir2wasmgc`'s: `cargo run -p mir2llvm --example frames -- OUT` in the LLVM
+//! Writes what `mir2llvm/bench/web.mjs` times beside the web backend's: `cargo run -p mir2llvm --example frames -- OUT` in the LLVM
 //! shell. `OUT/llvm` is a web package of the functions of `frames.mir`, of `next_unit` and of `messages::read`, and `OUT/rust` has the
 //! Rust that `mir2rs` makes of the same ones. No proof covers `frames.mir`.
 
@@ -6,7 +6,7 @@ use mir2llvm::web::{Built, Level, Source};
 use rattle_ir::proof;
 use std::path::Path;
 
-const FRAMES: &str = "mir2wasmgc/bench/frames.mir";
+const FRAMES: &str = "mir2llvm/bench/frames.mir";
 
 /// What `frames.mir` has for JavaScript.
 const INTERFACE: &str = r#"

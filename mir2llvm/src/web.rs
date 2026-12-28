@@ -121,7 +121,7 @@ pub struct Member {
     pub at: u64,
 }
 
-/// The kinds that [`snek_ts`] and `mir2wasmgc` have too.
+/// The kinds that [`snek_ts`] and the native bindings have too.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Is {

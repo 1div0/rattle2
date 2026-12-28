@@ -17,10 +17,9 @@ Edit the rows between `<!-- proven -->` marks in the [source pages](../README.md
 | A [stand-in](../stand-ins), a Rust module that runs in place of a crate that Rattle proved, does the same as that crate | **Tested** on the same inputs |
 | rustc, LLVM, rust2, Node and Python | Trusted. A [test](../snek-ffi/python/test.py) calls `hash` from Python |
 | [`boundary`](../rattle/boundary), which only exists to test the translators, never panics and always ends, but for the functions that say otherwise by `#[partial]` or `total_if` | **Proven** by Rattle, about its MIR. What it gives is only tested |
-| [`mir2wasmgc`](mir2wasmgc.md#straight-to-webassembly-gc), behind `snek js`, translates MIR to WebAssembly that has the engine collect its garbage | **Tested**, [in detail](mir2wasmgc.md#straight-to-webassembly-gc), against Rattle's interpreter and `mir2rs` |
-| [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 | `snek` alone proves a crate in [another repository](proving.md#in-another-repository), where none of our scripts are, and an edit of a script that is bundled in it reaches the keys of the proof | **Tested** on x86-64 and ARM64 Linux. The crate there is **proven** by Rattle, about its MIR |
 | [A package for crates.io](proving.md#a-proven-crate-on-cratesio) that `snek rs materialize` fills answers as Rattle's interpreter does, and builds without `snek` | **Tested**, [in detail](proving.md#a-proven-crate-on-cratesio). No proof covers the Rust in it |
+| [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 | [TypeScript and Python](rust2.md#other-languages) get the same as Rust does from the codecs, the frame cache, the auth decisions and the media parsers | **Tested**, [in detail](rust2.md#other-languages) |
 | [`h264_transform`](simd.md#kernels-on-vectors), H.264's 4x4 SATD, transform and quantization with `Simd`, gives what the matrices say, and so does the same without vectors | **Proven** by Rattle, about its MIR, [in detail](simd.md#kernels-on-vectors) |
 | [`wire_simd`](simd.md#kernels-on-vectors), runs of QUIC varints and repeating masks with `Simd`, reads and writes what its scalar versions do | **Proven** by Rattle, about its MIR, [in detail](simd.md#kernels-on-vectors) |

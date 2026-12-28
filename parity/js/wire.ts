@@ -3,19 +3,21 @@
 import { lite, ietf, liteVersions, ietfVersions, Reader, Writer, UnsafeInteger, announce }
 	from "../../.tmp/net/moq/js/net/src/lite/corpus.test.ts";
 import { Manual } from "../../.tmp/net/moq/js/clock/src/test.ts";
-import { bytesOf, hexOf } from "../../mir2wasmgc/tests/replay.mjs";
+import { bytesOf, hexOf } from "../../mir2llvm/tests/replay.mjs";
 import { canonical } from "./cores.ts";
 
 export async function wire(api, lines, measure) {
 	const core = api.moq_wire;
 	function wasm({ method, draft, kind, bytes }) {
-		const decoded = api.split(core[method](draft, kind, api.copy(bytes)));
-		api.end();
-		if (decoded.tag === "None") return null;
-		// Its fields are private, so only the low-level split opens it, in their order.
-		const [consumed, written] = api.split(decoded.fields[0]).fields;
-		const encoded = api.split(written);
-		return { consumed: Number(consumed), reencoded: encoded.tag === "None" ? null : hexOf(api.copyOut(encoded.fields[0])) };
+		return api.arena(() => {
+			const decoded = api.split(core[method](draft, kind, api.copy(bytes)));
+			if (decoded.tag === "None") return null;
+			// Decoded is private, so use its exported accessors instead of opening its fields here.
+			const value = decoded.fields[0];
+			const consumed = core.Decoded.consumed(value);
+			const written = api.split(core.Decoded.written(value));
+			return { consumed: Number(consumed), reencoded: written.tag === "None" ? null : hexOf(api.copyOut(written.fields[0])) };
+		});
 	}
 	async function js({ codec, version, bytes, row }) {
 		const r = new Reader(undefined, bytes, version);
@@ -65,7 +67,7 @@ export async function wire(api, lines, measure) {
 			const codec = (isLite ? lite : ietf)[row.message];
 			const input = { method, draft, kind, bytes, row, codec, version };
 			const ours = wasm(input);
-			if (canonical(ours) !== canonical(row.result)) throw new Error("WasmGC " + line + " got " + canonical(ours));
+			if (canonical(ours) !== canonical(row.result)) throw new Error("web package " + line + " got " + canonical(ours));
 			if (row.comparison === "rust_only") { rustOnly++; continue; }
 			if (!codec || !version) throw new Error("missing codec " + line);
 			kinds.add(method + "." + row.message);

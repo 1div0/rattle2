@@ -1,12 +1,12 @@
-//! Runs the web packages of `mir2llvm` in Node, Bun and headless Chromium, with the harness of `mir2wasmgc`.
+//! Runs the web packages of `mir2llvm` in Node, Bun and headless Chromium, with the harness of the web backend.
 //!
 //! It needs the LLVM shell, so `cargo test` leaves it out: `just llvm-web`, or `just ci`.
 
 #[allow(dead_code, reason = "`check.rs` uses the rest")]
 mod kit;
 
-#[path = "../../mir2wasmgc/tests/run/engines.rs"]
-#[allow(dead_code, reason = "`mir2wasmgc` uses the rest")]
+#[path = "run/engines.rs"]
+#[allow(dead_code, reason = "the web backend uses the rest")]
 mod engines;
 
 use engines::{Engine, at_once};
@@ -26,7 +26,7 @@ fn own() -> PathBuf {
 
 /// The folder that has the harness, as `engines` asks for it.
 fn here() -> PathBuf {
-    own().join("../mir2wasmgc")
+    own()
 }
 
 /// The folder of a crate whose MIR the gate knows that these tests read.
@@ -156,7 +156,7 @@ fn qmux() {
     agrees("qmux", None);
 }
 
-/// It has a `HashMap`, which `mir2wasmgc` refuses.
+/// It has a `HashMap`, which the web backend refuses.
 #[test]
 fn a_hash_map() {
     let own = Crate::read(&source("moq_model")).expect("its MIR");
@@ -168,7 +168,7 @@ fn a_hash_map() {
     agrees("moq_model", None);
 }
 
-/// `zoo` calls through a `Box<dyn Shape>`, which `mir2wasmgc` refuses. The others have callbacks, SIMD and slices of slices.
+/// `zoo` calls through a `Box<dyn Shape>`, which the web backend refuses. The others have callbacks, SIMD and slices of slices.
 #[test]
 fn a_dyn() {
     let all = [
@@ -297,7 +297,7 @@ fn the_runtime() {
 
 // ---- The binding
 
-/// The harness of `mir2wasmgc` calls both bindings the same way, and `consumer.mts` has the types of both.
+/// The harness of the web backend calls both bindings the same way, and `consumer.mts` has the types of both.
 #[test]
 fn the_binding() {
     let ours: [(&str, &[&str]); 5] = [
@@ -318,7 +318,7 @@ fn the_binding() {
     let source = Source::join(sources).expect("one program");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());
-    let own = include_str!("../../mir2wasmgc/tests/consumer.mts");
+    let own = include_str!("consumer.mts");
     fs::write(out.path().join("consumer.mts"), own).expect("a file");
     fs::write(out.path().join("own.mts"), include_str!("web/consumer.mts")).expect("a file");
     engines::succeeds(

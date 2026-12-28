@@ -1,13 +1,13 @@
-# The WebAssembly of `mir2wasmgc`.
+# The WebAssembly of `mir2llvm`.
 
-# Test `mir2wasmgc`, or only its tests with this name. `MIR2WASMGC_FAST=1` leaves Bun and Chromium out.
+# Test `mir2llvm`, or only its tests with this name.
 [group('test')]
 [positional-arguments]
-wasmgc-test *args:
-    quest gate cargo test -p mir2wasmgc "$@"
+web-test *args:
+    quest gate cargo test -p mir2llvm "$@"
 
-# Compare WebAssembly GC with mir2llvm, mir2rs and moq/js. With web, time receive and publish loops through streams and WebCodecs.
+# Compare mir2llvm WebAssembly with mir2rs and moq/js. With web, time receive and publish loops through streams and WebCodecs.
 [group('bench')]
-gc-bench *web:
+web-bench *web:
     rattle/snek.sh upstream parity/wire
-    nix develop .#llvm --command quest gate mir2wasmgc/bench/run.py {{ web }}
+    nix develop .#llvm --command quest gate mir2llvm/bench/run.py {{ web }}

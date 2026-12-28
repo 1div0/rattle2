@@ -7,6 +7,7 @@
   zstd,
   rust-bin,
   binaryen,
+  llvmPackages_23,
   curl,
   git,
   gnutar,
@@ -32,7 +33,6 @@ in
         ../Cargo.lock
         ../mir2llvm
         ../mir2rs
-        ../mir2wasmgc
         # Its hash is in `snek`, once there.
         (lib.fileset.maybeMissing ../mir2rs-rt)
         ../rattle-ir
@@ -92,11 +92,15 @@ in
     # Prefer the user's own tools.
     postInstall = ''
       wrapProgram "$out/bin/snek" \
+      --set MIR2LLVM_CLANG ${llvmPackages_23.clang-unwrapped}/bin/clang \
         --suffix PATH : ${
           lib.makeBinPath [
             curl
             git
             binaryen
+            llvmPackages_23.clang
+            llvmPackages_23.llvm
+            llvmPackages_23.lld
             gnutar
             python3
           ]

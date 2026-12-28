@@ -11,7 +11,7 @@
 | `mir2llvm` writes the same MIR for wasm32, as [a package for JavaScript](#for-the-web) where whatever overflows at 32 bits traps | **Tested** in Node, Bun and Chromium against Rattle's interpreter. Rattle's proof is about 64 bits, and `mir2llvm-tv` doesn't read wasm32 yet |
 <!-- /proven -->
 
-[`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++ and Go**, with no Rust in between, and Python is to follow. `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. **Nothing ships it yet**: [what it lacks](#what-it-lacks-for-a-binding) is below.
+[`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++ and Go**, with no Rust in between, and Python is to follow. `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. [What it lacks](#what-it-lacks-for-a-binding) is below.
 
 **The reasons are build time and correctness, not the speed of the code.**
 
@@ -328,16 +328,14 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 ## For the web
 
-**This is to replace [`mir2wasmgc`](mir2wasmgc.md#straight-to-webassembly-gc) as the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2wasmgc-and-mir2rs):
+**This is the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-webassembly-gc-and-mir2rs):
 
 - **24% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
 - **1.6 to 5.1 times as fast** on the recorded cases of MoQ's five larger cores at `-Oz`, and 2.5 to 8.4 at `-O3`, which is as fast as `mir2rs` through `rustc`.
-- **It takes what `mir2wasmgc` refuses:** `HashMap`, `dyn`, function pointers and all operators on `i128` and `u128` but casts from floats. Nothing has to infer what a pointer leads to, or replace a function of Rattle's library.
+- **It supports constructs the WebAssembly GC backend refused:** `HashMap`, `dyn`, function pointers and all operators on `i128` and `u128` but casts from floats. Nothing has to infer what a pointer leads to, or replace a function of Rattle's library.
 - **One translator to keep, for native code and the web.** `mir2llvm-tv` [can't check it for 32 bits yet](#what-mir2llvm-tv-lacks-for-32-bits).
 
 **What it costs:** nobody collects a handle that JavaScript forgets. A program has to dispose of each one, or run a request in an [arena](#handles-regions-and-arenas). And tiny modules are larger, by the allocator: `varint` by 571 bytes and `comb` by 996, where `comb` is slower too.
-
-Nothing ships it yet. `snek js` still writes WasmGC, and [the cutover](https://github.com/kixel-ai/rattle2/issues/568) has to come first.
 
 | | How we know |
 |---|---|
@@ -346,7 +344,7 @@ Nothing ships it yet. `snek js` still writes WasmGC, and [the cutover](https://g
 | A strict operator, a division, a shift or a cast traps where its result doesn't fit | **Tested** for each of them and each type of number, against `BigInt` in the same engines |
 | It refuses [what it can't do at 32 bits](#what-it-refuses-at-32-bits) | **Tested**, [each by its name](../mir2llvm/tests/web/translate.rs) |
 | The [runtime](../mir2llvm/src/wasm32.c), 328 lines of C for allocation, arenas and 128-bit numbers | **Tested** against a model of it, with random calls |
-| The [binding](../mir2llvm/web.mjs) checks moves, loans, UTF-8 and arenas, and its declarations type-check | **Tested** in the same engines. The [consumer](../mir2wasmgc/tests/consumer.mts) of `mir2wasmgc` runs on it unchanged |
+| The [binding](../snek-ts/src/shared.mjs) checks moves, loans, UTF-8 and arenas, and its declarations type-check | **Tested** in the same engines. The [consumer](../mir2llvm/tests/consumer.mts) runs on it unchanged |
 | `opt`, `llc`, `wasm-ld`, `clang`, `wasm-opt` and the engines | Trusted |
 
 `just llvm-web` runs all of that, and `just ci` does when one of its files changes. To make a package:
@@ -359,7 +357,7 @@ It joins the crates to one module, as `snek js` does. Without `--size` it is at 
 
 ### Handles, regions and arenas
 
-[`snek-ts`](../snek-ts/src/lib.rs) writes the declarations, so the calls are [those of a WasmGC package](mir2wasmgc.md#straight-to-webassembly-gc): `api.moq_auth.Claims.make`, `split`, `validate`. What differs is who frees memory.
+[`snek-ts`](../snek-ts/src/lib.rs) writes the declarations for the web package: `api.moq_auth.Claims.make`, `split`, `validate`. What differs from the former WebAssembly GC backend is who frees memory.
 
 ```js
 import { load } from "./index.mjs";
@@ -383,7 +381,7 @@ const isValid = api.arena(() => {
 - **Bytes come out without a copy:** `view(handle)` is a `Uint8Array` over a `Vec<u8>`, a `String` or a slice, until the next call. `copyOut` and `copyBytes` are the copies, by name.
 - **A trap ends the instance**, as with WasmGC, since memory may be halfway through a change.
 
-An arena isn't faster for small requests: [neither below](#beside-mir2wasmgc-and-mir2rs) gains from one, as `split` and `validate` consume all handles anyway. It is what makes a forgotten handle harmless.
+An arena isn't faster for small requests: [neither below](#beside-webassembly-gc-and-mir2rs) gains from one, as `split` and `validate` consume all handles anyway. It is what makes a forgotten handle harmless.
 
 ### At 32 bits
 
@@ -410,13 +408,13 @@ By the name of the construct, and of the function that has it:
 - **A program may ask for more than there is:** 4 GiB at most, and 2 GiB for a block. The allocator then fails as Rattle lets it, and `web.mjs` throws a `RangeError` before it takes any handle.
 - **A block never goes back to the engine.** Freed ones are used again for the same size, so memory stays at its peak.
 
-### Beside `mir2wasmgc` and `mir2rs`
+### Beside WebAssembly GC and `mir2rs`
 
-`just gc-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
+`just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
 
-**Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. `mir2wasmgc` has only one kind, which `wasm-opt -O3` made:
+**Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. The WebAssembly GC backend has only one kind, which `wasm-opt -O3` made:
 
-| | Exports | `mir2wasmgc` | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
+| | Exports | WebAssembly GC | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
 |---|---:|---:|---:|---:|---:|
 | `moq_auth` | 41 | 55,153 / 65,466 | 37,175 / 49,543 | 48,799 / 61,167 | 24% |
 | `moq_wire` | 10 | 129,748 / 145,483 | 81,690 / 98,261 | 109,967 / 126,538 | 32% |
@@ -426,9 +424,11 @@ By the name of the construct, and of the function that has it:
 | `moq_track` | 73 | 165,355 / 176,014 | 98,072 / 110,776 | 145,309 / 158,013 | 37% |
 | `qmux` | 52 | 149,936 / 160,473 | 82,735 / 95,325 | 115,469 / 128,059 | 41% |
 
+The `moq_wire::messages::read` package is 34 kB gzipped for wasm32 at `-Oz`, below [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB limit for lite-07, so the cutover keeps the generic `read` and `write` exports without adding per-message wrappers.
+
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the 415 bytes of JavaScript that lend a slice. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
-| | `mir2rs` | `mir2wasmgc` | `mir2llvm` |
+| | `mir2rs` | WebAssembly GC | `mir2llvm` |
 |---|---:|---:|---:|
 | `varint` | 13,691 / 13,553 | 1,416 / 1,357 | 1,987 / 2,169 |
 | `comb` | 14,009 / 13,646 | 1,610 / 1,613 | 2,606 / 2,577 |
@@ -444,9 +444,9 @@ By the name of the construct, and of the function that has it:
 
 `mir2rs -Oz` stays smaller on `moq_route` alone, by 11%, and takes 0.7 to 1.5 times as long as ours at `-Oz` on MoQ's cores.
 
-**The recorded cases**, every fifth, in ms, in Node / Bun / Chromium. The last column is the time of `mir2wasmgc` beside ours at `-Oz`, as the geometric mean over the functions:
+**The recorded cases**, every fifth, in ms, in Node / Bun / Chromium. The last column is the time of WebAssembly GC beside ours at `-Oz`, as the geometric mean over the functions:
 
-| | `mir2rs -O3` | `mir2rs -Oz` | `mir2wasmgc -O3` | `mir2llvm -Oz` | `mir2llvm -O3` | WasmGC beside `-Oz` |
+| | `mir2rs -O3` | `mir2rs -Oz` | WebAssembly GC `-O3` | `mir2llvm -Oz` | `mir2llvm -O3` | WasmGC beside `-Oz` |
 |---|---:|---:|---:|---:|---:|---:|
 | `moq_auth` | 1.01 / 0.881 / 0.945 | 2.02 / 1.75 / 1.96 | 2.33 / 3.07 / 1.91 | 1.35 / 1.24 / 1.29 | 0.904 / 0.851 / 0.878 | 2.1 / 2.7 / 1.7 |
 | `moq_wire` | 1.58 / 1.48 / 1.45 | 3.08 / 2.63 / 2.66 | 6.71 / 8.57 / 5.83 | 2.35 / 2.19 / 2.34 | 1.46 / 1.42 / 1.34 | 2.6 / 3.3 / 2.3 |
@@ -466,16 +466,16 @@ By the name of the construct, and of the function that has it:
 
 **Requests through the whole package**, in µs, with everything that JavaScript does for them:
 
-| | `mir2wasmgc` | `mir2llvm -Oz` | in an arena | `mir2llvm -O3` | in an arena |
+| | WebAssembly GC | `mir2llvm -Oz` | in an arena | `mir2llvm -O3` | in an arena |
 |---|---:|---:|---:|---:|---:|
 | Make and check the claims of a token | 17.4 / 31.2 / 22.1 | 17.8 / 14.6 / 17.9 | 18.9 / 18.8 / 18.9 | 15.5 / 17.4 / 16.7 | 16.6 / 14.6 / 17.5 |
 | Read a GROUP, and its fields | 4.92 / 16.1 / 6.55 | 4.84 / 6 / 4.4 | 6.85 / 6.65 / 4.72 | 6.78 / 5.77 / 4.17 | 6.23 / 6.06 / 5.65 |
 
 Here the binding is nearly all of the time, and both have much the same one.
 
-**MoQ's loops through real streams, and WebCodecs in Chromium**, in µs for a frame. [How they work](mir2wasmgc.md#through-streams-and-webcodecs) is the same for all: each has the payload in its module's memory, or for `whole` a copy of it. `mir2rs` runs the same functions here:
+**MoQ's loops through real streams, and WebCodecs in Chromium**, in µs for a frame. [How they work](#for-the-web) is the same for all: each has the payload in its module's memory, or for `whole` a copy of it. `mir2rs` runs the same functions here:
 
-| | `mir2wasmgc` | `mir2llvm -O3` | `mir2rs -O3` |
+| | WebAssembly GC | `mir2llvm -O3` | `mir2rs -O3` |
 |---|---:|---:|---:|
 | Receive audio, 200 B | 1.16 / 0.434 / 1.23 | 1.51 / 0.382 / 1.15 | 1.39 / 0.379 / 1.07 |
 | Receive a P-frame, 8 kB | 4.55 / 3.62 / 11.9 | 4.76 / 3.61 / 11.9 | 4.49 / 3.55 / 11.7 |
