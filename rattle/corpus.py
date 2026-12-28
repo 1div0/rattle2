@@ -62,11 +62,14 @@ def data(text):
 
 def answers():
     """The interpreter's answers, which depend on nothing but these files."""
-    files = [REPO / "rattle" / it for it in ("steps.py", "corpus/answers.py", "corpus/join/src/main.rt")]
+    files = [REPO / "rattle/corpus" / it for it in ("stage.sh", "helpers.py", "answers.py")]
     files += [THIRD_PARTY, *sorted((REPO / "rattle/corpus").glob("**/*.txt")), REPO / "rattle/corpus/patch.py"] if IS_THIRD_PARTY else []
-    files += sorted((REPO / "rattle/mirtext").glob("**/*.rt"))
     key = hashlib.sha256(f"{RANDOM} {PACKAGES}".encode())
     key.update(subprocess.run([REPO / "rattle/snek.sh", "pins"], check=True, stdout=subprocess.PIPE).stdout)
+    # Include paths as well as contents, exactly as the bundle does (including steps.py).
+    for line in subprocess.check_output([REPO / "rattle/helpers.sh"]).splitlines():
+        if line.endswith((b" mirtext", b" join")):
+            key.update(line)
     for file in files:
         key.update(file.read_bytes())
     path = WORK / f"answers-{key.hexdigest()[:16]}.jsonl"
@@ -74,8 +77,7 @@ def answers():
         for old in WORK.glob("answers-*"):
             old.unlink()
         print("running Rattle's interpreter", file=sys.stderr)
-        for step in ("mirtext", "corpus"):
-            subprocess.run([*SANDBOX, "--proofs", "python3", "-I", "/ours/steps.py", step], check=True)
+        subprocess.run([REPO / "rattle/corpus/stage.sh", "random" if RANDOM else "corpus"], check=True)
         new = path.with_suffix(".new")
         with new.open("wb") as output:
             folders = ["--ro-bind", WORK / "src", "/third_party"] if IS_THIRD_PARTY else []
