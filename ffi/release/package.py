@@ -323,7 +323,8 @@ def wheel(
         fail(f"no Python extension was built in {libraries}")
     extension = next((path for path in candidates if "linux-x64/" in str(path)), candidates[0])
     extension_name = "_native.abi3t" if abi.startswith("cp315") else "_native.abi3"
-    entries[f"{package}/{extension_name}{extension.suffix}"] = extension.read_bytes()
+    extension_suffix = ".pyd" if extension.suffix == ".pyd" else ".so"
+    entries[f"{package}/{extension_name}{extension_suffix}"] = extension.read_bytes()
     dist = f"{package}-{args.version}.dist-info"
     entries[f"{dist}/METADATA"] = (
         f"Metadata-Version: 2.4\nName: {args.name}\nVersion: {args.version}\n"

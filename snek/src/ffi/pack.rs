@@ -30,6 +30,13 @@ const LANGUAGES: [Language; 8] = [
 
 pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>) -> Result<()> {
     let repo = Repo::find()?;
+    ensure!(
+        git(&repo.root, ["status", "--porcelain"])?
+            .trim()
+            .is_empty(),
+        "snek ffi pack requires a clean checkout"
+    );
+    let commit = git(&repo.root, ["rev-parse", "HEAD"])?;
     let manifest = repo.manifest()?;
     let folder = resolve(&repo, &manifest, program)?;
     let languages = if requested.is_empty() {
@@ -118,18 +125,11 @@ pub(super) fn run(program: &str, requested: Vec<Language>, out: Option<PathBuf>)
     let libraries = output.join("libraries");
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
-    build_native(&repo, &package_name, &languages, &libraries)?;
+    build_native(&repo, &package_name, &languages, &libraries, commit.trim())?;
     if languages.iter().any(|it| matches!(it, Language::Kotlin)) {
         build_kotlin(&bindings, &libraries.join("kotlin"), &repo.root)?;
     }
 
-    ensure!(
-        git(&repo.root, ["status", "--porcelain"])?
-            .trim()
-            .is_empty(),
-        "snek ffi pack requires a clean checkout"
-    );
-    let commit = git(&repo.root, ["rev-parse", "HEAD"])?;
     let rattle_commit = root_rattle_commit(&repo.root)?;
     let mir = mir_inputs(&repo, &manifest, &library, &languages)?;
     let mut command = Command::new("nix");
@@ -436,7 +436,13 @@ fn language_name(language: Language) -> &'static str {
     }
 }
 
-fn build_native(repo: &Repo, name: &str, languages: &[Language], libraries: &Path) -> Result<()> {
+fn build_native(
+    repo: &Repo,
+    name: &str,
+    languages: &[Language],
+    libraries: &Path,
+    source_commit: &str,
+) -> Result<()> {
     let executable = std::env::current_exe().context("find snek executable")?;
     for language in languages {
         let (suffix, extra, variants): (&str, &[&str], &[&str]) = match language {
@@ -483,10 +489,8 @@ fn build_native(repo: &Repo, name: &str, languages: &[Language], libraries: &Pat
             if suffix == "py" {
                 command.arg(variant);
             }
-            if suffix == "node" {
-                // Node-API addons are host modules. LLVM cannot make a Windows addon from the
-                // portable N-API contract because Windows requires an explicit SDK export list.
-                for target in [
+            let targets: &[&str] = if suffix == "node" {
+                &[
                     "linux-x64",
                     "linux-arm64",
                     "mac-x64",
@@ -495,7 +499,25 @@ fn build_native(repo: &Repo, name: &str, languages: &[Language], libraries: &Pat
                     "ios-simulator-arm64",
                     "android-x64",
                     "android-arm64",
-                ] {
+                ]
+            } else {
+                &[
+                    "linux-x64",
+                    "linux-arm64",
+                    "mac-x64",
+                    "mac-arm64",
+                    "ios-arm64",
+                    "ios-simulator-arm64",
+                    "android-x64",
+                    "android-arm64",
+                    "windows-x64",
+                    "windows-arm64",
+                ]
+            };
+            if suffix == "node" {
+                // Node-API addons are host modules. LLVM cannot make a Windows addon from the
+                // portable N-API contract because Windows requires an explicit SDK export list.
+                for target in targets {
                     command.arg("--target").arg(target);
                 }
             } else {
@@ -512,9 +534,23 @@ fn build_native(repo: &Repo, name: &str, languages: &[Language], libraries: &Pat
                     String::from_utf8_lossy(&result.stderr)
                 ));
             }
+            for target in targets {
+                let target = out.join(target);
+                if target.is_dir() {
+                    write_native_attestation(&target, source_commit, &crate_name)?;
+                }
+            }
         }
     }
     Ok(())
+}
+
+fn write_native_attestation(root: &Path, source_commit: &str, crate_name: &str) -> Result<()> {
+    fs::write(
+        root.join("metadata.json"),
+        format!("{{\"crate\":\"{crate_name}\",\"source_commit\":\"{source_commit}\"}}\n"),
+    )
+    .with_context(|| root.display().to_string())
 }
 
 fn build_web(crates: &[String], out: &Path) -> Result<()> {

@@ -29,9 +29,9 @@ developing. `--out` selects the artifact directory.
 Each artifact contains `snek-ffi.json`. It names the package version, source commit, every MIR
 digest, and the pinned Rattle commit. Archives use a fixed timestamp and sorted entries, so two
 clean checkouts of one commit have identical bytes. The builder refuses a missing committed MIR,
-a stale native attestation, a missing exported symbol, or a timestamped archive. Consumers and
-the generated bindings are **tested**. Rattle's **proof** covers the MIR only, and does not cover
-translation, LLVM output, packaging, or registry behavior.
+a stale native attestation, a missing exported symbol, or a timestamped archive. Archive layouts,
+metadata, and the generated bindings are **tested**. Rattle's **proof** covers the MIR only, and does not cover
+translation, LLVM output, packaging, consumer installation, or registry behavior.
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c

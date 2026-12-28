@@ -8,7 +8,9 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
+import zipfile
 
 
 HERE = Path(__file__).resolve().parent
@@ -66,6 +68,61 @@ class PackageTests(unittest.TestCase):
             PACKAGE.tar_write(first, entries)
             PACKAGE.tar_write(second, entries)
             self.assertEqual(first.read_bytes(), second.read_bytes())
+
+    def test_macos_wheel_uses_importable_extension_suffix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binding = root / "bindings"
+            package = binding / "python" / "demo"
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("from ._native import value\n")
+            target = root / "libraries" / "mac-arm64"
+            target.mkdir(parents=True)
+            (target / "libdemo_py.dylib").write_bytes(b"native")
+            out = root / "out"
+            args = SimpleNamespace(name="demo", version="1.0.0")
+            PACKAGE.wheel(
+                out,
+                args,
+                {"schema": 1, "name": "demo", "version": "1.0.0"},
+                binding,
+                target,
+                "cp311-abi3",
+                "mac-arm64",
+            )
+            archive = next(out.glob("*.whl"))
+            with zipfile.ZipFile(archive) as value:
+                names = value.namelist()
+                self.assertIn("demo/_native.abi3.so", names)
+                self.assertNotIn("demo/_native.abi3.dylib", names)
+
+    def test_npm_archive_has_a_single_package_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binding = root / "bindings" / "node"
+            binding.mkdir(parents=True)
+            (binding / "index.mjs").write_text("export {};\n")
+            (binding / "index.d.ts").write_text("export {};\n")
+            libraries = root / "libraries" / "linux-x64"
+            libraries.mkdir(parents=True)
+            (libraries / "demo.node").write_bytes(b"addon")
+            out = root / "out"
+            args = SimpleNamespace(name="demo", version="1.0.0")
+            PACKAGE.npm(
+                out,
+                args,
+                {"schema": 1, "name": "demo", "version": "1.0.0"},
+                root / "bindings",
+                root / "libraries",
+                False,
+            )
+            archive = next(out.glob("*.tgz"))
+            with tarfile.open(archive, "r:gz") as value:
+                names = [item.name for item in value.getmembers()]
+                self.assertTrue(names)
+                self.assertTrue(all(name.startswith("package/") for name in names))
+                self.assertIn("package/package.json", names)
+                self.assertIn("package/demo.node", names)
 
 
 if __name__ == "__main__":
