@@ -186,10 +186,17 @@ pub(crate) fn check_tools() -> Result<()> {
 
 fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
-    let linker = Target::host()
-        .filter(|target| target.is_apple())
-        .map_or("ld.lld", |_| "ld64.lld");
-    for name in ["clang", "opt", "llvm-link", "llc", "llvm-lto2", linker] {
+    let target = Target::host().context("this host has no supported mir2llvm target")?;
+    let lto = target.is_apple() || target.is_windows();
+    let linker = (!lto).then_some("ld.lld");
+    let mut names = vec!["clang", "opt", "llvm-link", "llc"];
+    if lto {
+        names.push("llvm-lto2");
+    }
+    if let Some(linker) = linker {
+        names.push(linker);
+    }
+    for name in names {
         let mut command = Command::new(name);
         if let Some(path) = path {
             command.env("PATH", path);
@@ -224,7 +231,7 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, `llc`, `llvm-lto2`, and `{linker}`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
+        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, `llc`, and the selected ThinLTO linker; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
         missing.join(", ")
     )
 }
@@ -273,24 +280,6 @@ impl Builder {
         }
     }
 
-    /// Compiles a hosted package and returns its executable. A matching cache entry uses no LLVM.
-    pub(crate) fn build(
-        &self,
-        package: &[u8],
-        entry: &str,
-        level: u32,
-        force: bool,
-        proven: bool,
-    ) -> Result<PathBuf> {
-        let allocator = hosted_allocator_from_env()?;
-        let lto = if level >= 2 && self.target.supports_thinlto() {
-            Lto::Thin
-        } else {
-            Lto::None
-        };
-        self.build_with(package, entry, level, force, proven, lto, allocator)
-    }
-
     /// Compiles a hosted package with explicit codegen and allocator choices.
     /// Custom allocators are deliberately accepted only here, for standalone
     /// executables. `mir2llvm::library` has no corresponding option and keeps
@@ -308,6 +297,7 @@ impl Builder {
         proven: bool,
         lto: Lto,
         allocator: Allocator,
+        count: NonZeroUsize,
     ) -> Result<PathBuf> {
         let allocator_bytes = allocator
             .object_path()
@@ -336,6 +326,7 @@ impl Builder {
             BACKEND_DIGEST.as_bytes(),
             level.to_string().as_bytes(),
             lto_name,
+            count.get().to_string().as_bytes(),
             allocator.name().as_bytes(),
             allocator_bytes.as_slice(),
             &[proven as u8],
@@ -399,13 +390,6 @@ impl Builder {
             },
             ..Options::default()
         };
-        let count = if lto == Lto::Thin && level >= 2 {
-            std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |it| {
-                NonZeroUsize::new(it.get().min(64)).unwrap_or(NonZeroUsize::MIN)
-            })
-        } else {
-            NonZeroUsize::MIN
-        };
         let units =
             hosted::translate_units_with_request(&program, entry, &options, count, &request)
                 .map_err(|it| anyhow::anyhow!(it))?;
@@ -460,21 +444,12 @@ impl Builder {
     }
 }
 
-/// Reads the explicit allocator opt-in for standalone hosted builds. The
-/// normal proof plan leaves the environment cleared, so its default remains
-/// host `malloc`.
-fn hosted_allocator_from_env() -> Result<Allocator> {
-    let Some(value) = env::var_os("MIR2LLVM_HOSTED_ALLOCATOR") else {
-        return Ok(Allocator::System);
-    };
-    let value = value
-        .to_str()
-        .context("MIR2LLVM_HOSTED_ALLOCATOR is not valid UTF-8")?;
+pub(crate) fn parse_allocator_spec(value: &str) -> Result<Allocator> {
     if value == "system" {
         return Ok(Allocator::System);
     }
     let Some((kind, path)) = value.split_once(':') else {
-        bail!("MIR2LLVM_HOSTED_ALLOCATOR needs system, mimalloc:OBJECT or heap:OBJECT");
+        bail!("allocator needs system, mimalloc:OBJECT or heap:OBJECT");
     };
     let path = PathBuf::from(path);
     if path.as_os_str().is_empty() {
@@ -485,6 +460,33 @@ fn hosted_allocator_from_env() -> Result<Allocator> {
         "heap" => Ok(Allocator::Heap(path)),
         _ => bail!("there is no hosted allocator `{kind}`"),
     }
+}
+
+/// The explicit standalone-hosted choices that must be copied into the plan
+/// before step keys are resolved. Internal helper steps never use these.
+pub(crate) fn hosted_plan_config() -> Result<(String, String, usize)> {
+    let allocator = env::var("MIR2LLVM_HOSTED_ALLOCATOR").unwrap_or_else(|_| "system".to_owned());
+    let digest = if allocator == "system" {
+        String::new()
+    } else {
+        let parsed = parse_allocator_spec(&allocator)?;
+        let object = parsed
+            .object_path()
+            .context("custom allocator has no object")?;
+        let bytes = fs::read(object)?;
+        Digest::of_parts([bytes.as_slice()]).to_string()
+    };
+    let cgus = env::var("MIR2LLVM_HOSTED_CGUS")
+        .ok()
+        .map(|value| {
+            value
+                .parse::<NonZeroUsize>()
+                .with_context(|| "MIR2LLVM_HOSTED_CGUS must be a positive integer")
+                .map(NonZeroUsize::get)
+        })
+        .transpose()?
+        .unwrap_or(1);
+    Ok((allocator, digest, cgus))
 }
 
 #[cfg(test)]
@@ -550,7 +552,16 @@ mod test {
         let cache = tempfile::tempdir().unwrap();
         let builder = Builder::new(cache.path().to_owned()).unwrap();
         let executable = builder
-            .build(FIXTURE, "fixture::main", 2, true, false)
+            .build_with(
+                FIXTURE,
+                "fixture::main",
+                2,
+                true,
+                false,
+                Lto::None,
+                Allocator::System,
+                NonZeroUsize::MIN,
+            )
             .unwrap();
         let output = Command::new(executable).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -570,7 +581,16 @@ mod test {
         let cache = tempfile::tempdir().unwrap();
         let builder = Builder::new(cache.path().to_owned()).unwrap();
         let executable = builder
-            .build(&fs::read(package).unwrap(), "hosted::main", 2, true, false)
+            .build_with(
+                &fs::read(package).unwrap(),
+                "hosted::main",
+                2,
+                true,
+                false,
+                Lto::None,
+                Allocator::System,
+                NonZeroUsize::MIN,
+            )
             .unwrap();
         let work = tempfile::tempdir().unwrap();
         let output = Command::new(executable)

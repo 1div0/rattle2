@@ -139,6 +139,11 @@ pub fn objects_with_lto(
             options.target.name()
         ));
     }
+    if lto == Lto::Thin && (level < 2 || units.len() <= 1 || options.is_sanitized) {
+        return Err(
+            "ThinLTO requires an optimized, unsanitized build with more than one unit".into(),
+        );
+    }
     let mut modules = units.to_vec();
     if units.iter().any(|it| it.needs_wide) {
         modules.push(crate::wide(options)?);
@@ -154,13 +159,12 @@ pub fn objects_with_lto(
         let mut parts = crate::units::bitcode(&modules, folder, level, options, jobs, limit)?;
         let runtime_bc = runtime.with_extension("bc");
         run_within(
-            &mut tools::passes(&tools::pipeline(level, options), &runtime, &runtime_bc),
+            &mut tools::thinlto_passes(&tools::pipeline(level, options), &runtime, &runtime_bc),
             limit,
         )?;
         parts.push(runtime_bc);
         let object = folder.join("program.o");
-        whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit)?;
-        return Ok(vec![object]);
+        return whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit);
     }
     if units.len() == 1 && level > 0 && !options.is_sanitized {
         let mut parts = Vec::new();
@@ -173,7 +177,8 @@ pub fn objects_with_lto(
         run_within(&mut tools::llc(&module, level, &object), limit)?;
         return Ok(vec![object]);
     }
-    let mut objects = crate::units::objects(&modules, folder, level, options, jobs, limit)?;
+    let mut objects =
+        crate::units::objects_with_lto(&modules, folder, level, options, jobs, limit, Lto::None)?;
     let object = folder.join("runtime.o");
     run_within(&mut tools::llc(&runtime, level, &object), limit)?;
     objects.push(object);

@@ -69,11 +69,6 @@ fn main() -> Result<(), String> {
         }
     }
     let sanitized = options.is_sanitized;
-    let lto = lto_name.unwrap_or(if level >= 2 { Lto::Thin } else { Lto::None });
-    let allocator = parse_allocator(allocator_name, musl)?;
-    if sanitized && allocator != Allocator::System {
-        return Err("a custom allocator cannot be combined with --asan".into());
-    }
     let [source, entry, count, output, libraries @ ..] = args else {
         return Err("usage: hosted [--asan] [--program] [--musl ROOT] [--allocator system|mimalloc[:OBJECT]|heap[:OBJECT]] [--lto none|thin] [--cpu NAME] [--level 0-3] [--facts all|none] PROGRAM.json CRATE::main UNITS OUTPUT [LIBRARY...]".into());
     };
@@ -82,6 +77,15 @@ fn main() -> Result<(), String> {
         .to_str()
         .and_then(|it| it.parse().ok())
         .ok_or("expected a positive number of units")?;
+    let lto = lto_name.unwrap_or(if level >= 2 && count.get() > 1 && !sanitized {
+        Lto::Thin
+    } else {
+        Lto::None
+    });
+    let allocator = parse_allocator(allocator_name, musl)?;
+    if sanitized && allocator != Allocator::System {
+        return Err("a custom allocator cannot be combined with --asan".into());
+    }
     let jobs = std::thread::available_parallelism().map_err(|it| it.to_string())?;
     let bytes = std::fs::read(source).map_err(|it| format!("{source:?}: {it}"))?;
     let program = if plain {

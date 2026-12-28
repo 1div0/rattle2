@@ -268,27 +268,47 @@ On ARM64 Linux:
 | All three | -0.7%, -0.6% | -0.3%, -0.2% | +0.0%, +0.0% | -9.3%, -1.4% |
 | All, and an untrue `noalias` | – | -0.2%, +0.4% | – | -9.3%, -1.5% |
 
-ThinLTO hosted builds, system allocator, pinned LLVM 23.1.6 and Rust 1.100.1,
-on ARM64 Linux (Neoverse-V3). Each value is the minimum of five runs, except
-the wall-time range, which gives the minimum and maximum. Peak RSS is in KiB.
+ThinLTO hosted builds, pinned LLVM 23.1.6 and Rust 1.100.1, on ARM64 Linux
+(Neoverse-V3). Each value is the minimum of three runs, except the wall-time
+range, which gives the minimum and maximum. Peak RSS is the measured process
+maximum in KiB. System allocator rows are:
 The 1-CGU row uses the existing whole-module path. The 4- and 64-CGU rows use
 `ld.lld --thinlto-jobs=<jobs>` on ARM64 Linux.
 
 | Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `moq_wire` | 1 | 511,324 | 587,840 | 423,026,969 | 145,879,039 | 46,381,652–46,693,880 | 1,044 |
-| `moq_wire` | 4 | 988,028 | 1,437,192 | 437,713,562 | 150,262,437 | 47,355,604–47,525,352 | 1,044 |
-| `moq_wire` | 64 | 1,125,020 | 1,619,272 | 435,161,895 | 149,258,938 | 46,989,468–47,104,392 | 1,044 |
-| `moq_track` | 1 | 191,676 | 223,784 | 162,335,836 | 48,309,599 | 15,141,206–15,190,630 | 1,044 |
-| `moq_track` | 4 | 531,516 | 752,296 | 163,111,416 | 48,972,459 | 15,353,432–15,401,322 | 1,044 |
-| `moq_track` | 64 | 588,572 | 834,144 | 168,470,487 | 51,456,971 | 16,123,025–16,158,639 | 1,044 |
+| `moq_wire` | 1 | 511,324 | 587,840 | 423,026,957 | 145,231,825 | 46,294,597–47,327,480 | 3,948 |
+| `moq_wire` | 4 | 940,540 | 1,392,504 | 444,439,159 | 151,408,252 | 47,801,960–49,943,841 | 4,572 |
+| `moq_wire` | 64 | 1,042,428 | 1,545,128 | 444,218,985 | 152,543,858 | 47,486,914–49,559,868 | 4,448 |
+| `moq_track` | 1 | 191,676 | 223,784 | 162,335,836 | 48,306,888 | 15,246,831–16,564,810 | 1,040 |
+| `moq_track` | 4 | 479,676 | 700,944 | 163,507,142 | 48,741,222 | 15,361,349–15,374,891 | 1,040 |
+| `moq_track` | 64 | 524,092 | 773,560 | 171,624,793 | 51,612,472 | 16,247,356–16,277,619 | 1,040 |
 
-The same harness records allocator rows when passed `--allocator
-mimalloc=OBJECT` or `--allocator heap=OBJECT`. An ARM64 mimalloc object was
-also exercised for `moq_track` at one CGU in the implementation check,
-producing 152,846,807 instructions, 46,424,252 cycles, 14,542,818 ns and a
-524,544-byte binary. A `library/heap` object needs the pinned Rattle heap
-package and is intentionally not substituted with a mimalloc object.
+The same three-run harness with the pinned ARM64 mimalloc object produced the
+following rows. The object increased RSS and binary size while reducing the
+allocation-heavy instruction and cycle counts:
+
+| Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `moq_wire` | 1 | 692,988 | 856,672 | 368,524,339 | 137,973,496 | 45,543,810–47,001,661 | 13,540 |
+| `moq_wire` | 4 | 1,122,172 | 1,661,336 | 389,450,542 | 144,257,034 | 47,218,429–48,045,911 | 14,568 |
+| `moq_wire` | 64 | 1,224,092 | 1,814,000 | 389,230,372 | 145,092,103 | 47,737,485–48,022,584 | 14,612 |
+| `moq_track` | 1 | 373,340 | 492,648 | 149,751,484 | 46,049,477 | 14,477,310–15,875,197 | 7,448 |
+| `moq_track` | 4 | 661,340 | 969,808 | 150,979,475 | 46,429,229 | 14,625,579–14,981,226 | 7,384 |
+| `moq_track` | 64 | 705,756 | 1,042,400 | 159,097,122 | 49,620,209 | 15,601,539–15,923,913 | 7,388 |
+
+`just llvm-bench compile --runs 1 --cgus 1,4,64 moq_track` measured hosted
+system builds at 3,574, 7,964 and 13,213 ms for 1, 4 and 64 CGUs, with
+123,656, 154,324 and 109,616 KiB peak RSS. The corresponding mimalloc builds
+took 3,602, 8,048 and 13,550 ms, with 123,660, 154,324 and 113,292 KiB.
+These are single-run compile smoke measurements, while the runtime table uses
+three runs.
+
+No pinned `library/heap` object was available in this checkout, so heap rows
+and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
+hosted Rattle self-compilation, and wasm binary-size comparison remain
+follow-up measurements. The implementation keeps the safe one-CGU system
+allocator default until those lanes provide comparable data.
 
 - **All facts together gain about 1%** on the large crates, and 1% to 4% of the size. `mir2rs` already tells `rustc` what can't overflow.
 - On `wire_simd` they help ARM64 and hurt x86-64: fewer instructions, but 10% more cycles.

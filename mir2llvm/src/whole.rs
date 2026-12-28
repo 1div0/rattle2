@@ -112,7 +112,7 @@ pub(crate) fn thinlto(
     level: u32,
     output: &Path,
     limit: Duration,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     if parts.is_empty() {
         return Err("ThinLTO needs at least one bitcode module".into());
     }
@@ -125,6 +125,7 @@ pub(crate) fn thinlto(
             .arg("run")
             .arg(format!("-O{level}"))
             .arg(format!("--thinlto-threads={jobs}"));
+        let mut response = String::new();
         for part in parts {
             let symbols = run_within(
                 Command::new("llvm-lto2").arg("dump-symtab").arg(part),
@@ -135,25 +136,79 @@ pub(crate) fn thinlto(
                     continue;
                 };
                 if flags.starts_with(['D', 'H']) {
-                    command
-                        .arg("-r")
-                        .arg(format!("{},{symbol},px", part.display()));
+                    response.push_str("-r\n");
+                    response.push_str(&format!("{},{symbol},px\n", part.display()));
                 }
             }
-            command.arg(part);
+            response.push_str(&format!("{}\n", part.display()));
         }
         let prefix = output.with_extension("lto");
-        let generated = prefix.with_extension("lto.0");
-        let _ = std::fs::remove_file(&generated);
-        run_within(command.arg("-o").arg(&prefix), limit)?;
-        std::fs::rename(&generated, output).map_err(|error| {
-            format!(
-                "{}: llvm-lto2 did not produce {}: {error}",
+        let response_path = output.with_extension("lto.rsp");
+        save(response_path.clone(), &response)?;
+        let prefix_name = prefix
+            .file_name()
+            .ok_or_else(|| format!("{} has no file name", prefix.display()))?
+            .to_owned();
+        if let Some(parent) = prefix.parent() {
+            for entry in
+                std::fs::read_dir(parent).map_err(|it| format!("{}: {it}", parent.display()))?
+            {
+                let path = entry.map_err(|it| it.to_string())?.path();
+                if path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .starts_with(prefix_name.to_string_lossy().as_ref())
+                }) {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        run_within(
+            command
+                .arg(format!("@{}", response_path.display()))
+                .arg("-o")
+                .arg(&prefix),
+            limit,
+        )?;
+        let _ = std::fs::remove_file(&response_path);
+        let mut generated: Vec<_> = std::fs::read_dir(prefix.parent().unwrap_or(Path::new(".")))
+            .map_err(|it| it.to_string())?
+            .filter_map(|entry| entry.ok().map(|it| it.path()))
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .starts_with(prefix_name.to_string_lossy().as_ref())
+                })
+            })
+            .collect();
+        generated.sort();
+        if generated.is_empty() {
+            return Err(format!(
+                "{}: llvm-lto2 did not produce an object with prefix {}",
                 output.display(),
-                generated.display()
-            )
-        })?;
-        Ok(())
+                prefix.display()
+            ));
+        }
+        let mut objects = Vec::with_capacity(generated.len());
+        for (index, path) in generated.into_iter().enumerate() {
+            let destination = if index == 0 {
+                output.to_owned()
+            } else {
+                output.with_file_name(format!(
+                    "{}.{}",
+                    output.file_name().unwrap_or_default().to_string_lossy(),
+                    index
+                ))
+            };
+            std::fs::rename(&path, &destination).map_err(|error| {
+                format!(
+                    "{}: can't move llvm-lto2 output {}: {error}",
+                    output.display(),
+                    path.display()
+                )
+            })?;
+            objects.push(destination);
+        }
+        Ok(objects)
     } else {
         let mut command = Command::new("ld.lld");
         command
@@ -167,7 +222,7 @@ pub(crate) fn thinlto(
             // the ThinLTO backend on the same relocation model as the
             // independent path.
             .arg("-plugin-opt=-relocation-model=pic");
-        run_within(&mut command, limit).map(|_| ())
+        run_within(&mut command, limit).map(|_| vec![output.to_owned()])
     }
 }
 

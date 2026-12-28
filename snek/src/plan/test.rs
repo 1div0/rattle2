@@ -425,6 +425,12 @@ fn an_attested_hosted_helper_package_uses_the_unified_builder() {
             "mirtext::main",
             env!("SNEK_HOSTED_DIGEST"),
             "--unproved",
+            "--lto",
+            "none",
+            "--allocator",
+            "system",
+            "--cgus",
+            "1",
         ])
     );
     assert_eq!(

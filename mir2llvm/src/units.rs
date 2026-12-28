@@ -4,9 +4,11 @@
 //! `hidden`: the linker finds it, and no other library does. The names are the numbers that the program gives its items, so an
 //! image can have only one program of ours.
 //!
-//! LLVM doesn't see into another unit, so each also has a copy of the small functions of others that it calls, and of those that
-//! they call. It may inline a copy, and makes no code of it otherwise. A larger function is never inlined into another unit, so
-//! [`crate::translate`] still gives faster code.
+//! Before ThinLTO, LLVM doesn't see into another unit, so each also has a copy
+//! of the small functions of others that it calls, and of those that they call.
+//! Optimized multi-unit builds now emit summary bitcode and let ThinLTO see all
+//! units. The copies remain as a cheap pre-link inlining hint and for the
+//! independent `Lto::None` path.
 
 use crate::emit::{Definition, Emitter, Symbol, lowered};
 use crate::tools::{self, run_within, save};
@@ -311,11 +313,15 @@ pub fn objects_with_lto(
             options.target.name()
         ));
     }
+    if lto == Lto::Thin && (level < 2 || modules.len() <= 1 || options.is_sanitized) {
+        return Err(
+            "ThinLTO requires an optimized, unsanitized build with more than one unit".into(),
+        );
+    }
     if lto == Lto::Thin && level >= 2 && modules.len() > 1 && !options.is_sanitized {
         let parts = bitcode(modules, folder, level, options, jobs, limit)?;
         let object = folder.join("thinlto.o");
-        whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit)?;
-        return Ok(vec![object]);
+        return whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit);
     }
     let passes = tools::pipeline(level, options);
     let object = |index: usize| -> Result<PathBuf> {
@@ -372,7 +378,7 @@ pub(crate) fn bitcode(
     let object = |index: usize| -> Result<PathBuf> {
         let input = save(folder.join(format!("unit{index}.ll")), &modules[index].text)?;
         let output = input.with_extension("bc");
-        run_within(&mut tools::passes(&passes, &input, &output), limit)?;
+        run_within(&mut tools::thinlto_passes(&passes, &input, &output), limit)?;
         Ok(output)
     };
     let (next, has_failed) = (AtomicUsize::new(0), AtomicBool::new(false));

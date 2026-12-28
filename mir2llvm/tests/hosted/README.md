@@ -36,4 +36,6 @@ These exercise all 24 calls, including 128 filenames read through a 25-byte buff
 The hosted example accepts `--allocator system`, `--allocator mimalloc:OBJECT`
 or `--allocator heap:OBJECT` for standalone executables. The latter two are
 explicit opt-ins and are rejected with `--asan`. Shared FFI libraries continue
-to use host `malloc`.
+to use host `malloc`. Set `MIR2LLVM_TEST_ALLOCATOR` to a pinned allocator
+object when running the hosted C gate to exercise over-aligned, zeroed,
+reallocating and impossible-size allocations through that object.
