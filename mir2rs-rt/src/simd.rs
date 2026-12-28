@@ -5,7 +5,7 @@
 //! copies of each lane or byte here, since LLVM finds the best instructions for these by itself, but only between values
 //! that are in registers.
 //!
-//! There are registers on x86-64, with SSE2 or AVX2, on 64-bit ARM with NEON, and on wasm32 with `simd128`. Each function
+//! There are registers on x86-64, with SSE2 through AVX2, on 64-bit ARM with NEON, and on wasm32 with `simd128`. Each function
 //! takes the [`Set`] to use. A build has the one of the compiler's `target-feature`s, [`BUILD`]. One for any x86-64 also has
 //! [`Avx2`], for which `mir2rs` writes a second copy of some functions, and `choice` says whether the CPU can run that.
 //! `--cfg mir2rs_scalar` leaves only the loops.
@@ -95,6 +95,12 @@ pub trait Set: Copy {
     type Narrow: Register;
     /// The same if there are no wider ones.
     type Wide: Register;
+
+    /// Double the lane width across a whole wide register in one step, where available.
+    #[inline(always)]
+    fn widen(self, _kind: Kind, _a: Self::Narrow) -> Option<Self::Wide> {
+        None
+    }
 }
 
 /// A register of a set, as the bytes that memory would have.
@@ -184,6 +190,20 @@ mod arch {
     impl Set for Avx2 {
         type Narrow = narrow::Avx2;
         type Wide = wide::Avx2;
+
+        #[inline(always)]
+        fn widen(self, kind: Kind, a: Self::Narrow) -> Option<Self::Wide> {
+            // SAFETY: a value of this set promises AVX2.
+            Some(wide::Avx2(unsafe {
+                match kind {
+                    U8 => _mm256_cvtepu8_epi16(a.0),
+                    I8 => _mm256_cvtepi8_epi16(a.0),
+                    U16 => _mm256_cvtepu16_epi32(a.0),
+                    I16 => _mm256_cvtepi16_epi32(a.0),
+                    _ => return None,
+                }
+            }))
+        }
     }
 
     /// The set that the build promises.
@@ -192,12 +212,12 @@ mod arch {
     #[cfg(target_feature = "avx2")]
     pub const BUILD: Avx2 = Avx2(());
 
-    /// One table for both widths, whose instructions have the names that each module below imports. The ones that need
-    /// more than SSE2 wait for AVX2, so there are only two kinds of x86-64 to test.
+    /// One table for both widths. AVX2 includes SSSE3 and SSE4.1. A narrower build can also
+    /// promise either feature at compile time, without another runtime check.
     macro_rules! register {
         ($Register:ident($Bits:ident), $bytes:literal, $has_avx2:literal) => {
             #[derive(Clone, Copy)]
-            pub struct $Register($Bits);
+            pub struct $Register(pub(super) $Bits);
 
             // SAFETY of each block: whoever uses a register has a value of its set, which says that the CPU has it. What
             // needs AVX2 runs only in a register of `Avx2`.
@@ -228,6 +248,7 @@ mod arch {
                 #[inline(always)]
                 fn zip(op: Op, kind: Kind, a: Self, b: Self) -> Option<Self> {
                     let (a, b) = (a.0, b.0);
+                    let sse41 = $has_avx2 || cfg!(target_feature = "sse4.1");
                     // SAFETY: as above.
                     Some(Self(unsafe {
                         match (op, kind) {
@@ -244,7 +265,7 @@ mod arch {
                             (Sub, F32) => of_f32(sub_f32(as_f32(a), as_f32(b))),
                             (Sub, F64) => of_f64(sub_f64(as_f64(a), as_f64(b))),
                             (Mul, I16 | U16) => mul16(a, b),
-                            (Mul, I32 | U32) if $has_avx2 => mul32(a, b),
+                            (Mul, I32 | U32) if sse41 => mul32(a, b),
                             (Mul, F32) => of_f32(mul_f32(as_f32(a), as_f32(b))),
                             (Mul, F64) => of_f64(mul_f64(as_f64(a), as_f64(b))),
                             (Div, F32) => of_f32(div_f32(as_f32(a), as_f32(b))),
@@ -259,23 +280,23 @@ mod arch {
                             (SaturatingSub, U16) => subs_u16(a, b),
                             (Min, U8) => min_u8(a, b),
                             (Min, I16) => min_i16(a, b),
-                            (Min, I8) if $has_avx2 => min_i8(a, b),
-                            (Min, U16) if $has_avx2 => min_u16(a, b),
-                            (Min, I32) if $has_avx2 => min_i32(a, b),
-                            (Min, U32) if $has_avx2 => min_u32(a, b),
+                            (Min, I8) if sse41 => min_i8(a, b),
+                            (Min, U16) if sse41 => min_u16(a, b),
+                            (Min, I32) if sse41 => min_i32(a, b),
+                            (Min, U32) if sse41 => min_u32(a, b),
                             (Max, U8) => max_u8(a, b),
                             (Max, I16) => max_i16(a, b),
-                            (Max, I8) if $has_avx2 => max_i8(a, b),
-                            (Max, U16) if $has_avx2 => max_u16(a, b),
-                            (Max, I32) if $has_avx2 => max_i32(a, b),
-                            (Max, U32) if $has_avx2 => max_u32(a, b),
+                            (Max, I8) if sse41 => max_i8(a, b),
+                            (Max, U16) if sse41 => max_u16(a, b),
+                            (Max, I32) if sse41 => max_i32(a, b),
+                            (Max, U32) if sse41 => max_u32(a, b),
                             (And, _) => and(a, b),
                             (Or, _) => or(a, b),
                             (Xor, _) => xor(a, b),
                             (Eq, I8 | U8) => eq8(a, b),
                             (Eq, I16 | U16) => eq16(a, b),
                             (Eq, I32 | U32) => eq32(a, b),
-                            (Eq, I64 | U64) if $has_avx2 => eq64(a, b),
+                            (Eq, I64 | U64) if sse41 => eq64(a, b),
                             (Gt, I8) => gt8(a, b),
                             (Gt, I16) => gt16(a, b),
                             (Gt, I32) => gt32(a, b),
@@ -406,7 +427,7 @@ mod arch {
                 /// An index above 15 has to have its top bit, and then the instruction gives 0.
                 #[inline(always)]
                 fn look_up(table: Self, indices: Self) -> Option<Self> {
-                    if $bytes != 16 || !$has_avx2 {
+                    if $bytes != 16 || !($has_avx2 || cfg!(target_feature = "ssse3")) {
                         return None;
                     }
                     // SAFETY: as above.
@@ -1397,6 +1418,13 @@ pub fn cast<S: Set, T: Lane, U: Lane, const N: usize>(
     let found = if size_of::<U>() < size_of::<T>() {
         build!(S::Narrow, 'at: |at| narrowed(&a, at / size_of::<U>(), size_of::<U>()))
     } else {
+        if S::Wide::BYTES > S::Narrow::BYTES
+            && size_of::<[U; N]>() >= S::Wide::BYTES
+            && size_of::<U>() == 2 * size_of::<T>()
+            && let Some(it) = build!(S::Wide, 'at: |at| set.widen(T::KIND, load(&a, at / 2)))
+        {
+            return it;
+        }
         let found = build!(S::Narrow, 'at: |at| widened(&a, at / size_of::<U>(), size_of::<U>()));
         // LLVM would store the halves of a wide register one by one.
         if S::Wide::BYTES > S::Narrow::BYTES {
