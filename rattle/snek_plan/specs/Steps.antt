@@ -8,7 +8,7 @@ from Rattle.snek_ledger.types use
     command-AN_EXPORT_OUTPUT as AN_EXPORT_OUTPUT, command-AN_INTERFACE as AN_INTERFACE,
     command-AN_LIBRARY_CRATES as AN_LIBRARY_CRATES, command-AN_LOGIC as AN_LOGIC, command-AN_LOGIC_HASHES as AN_LOGIC_HASHES,
     command-AN_MIR as AN_MIR, command-AN_O3 as AN_O3, command-AN_OUTPUT as AN_OUTPUT, command-AN_SPEC as AN_SPEC,
-    command-AN_TESTS as AN_TESTS, command-AN_THREADS as AN_THREADS, command-AN_WHOLE_PROGRAM as AN_WHOLE_PROGRAM,
+    command-AN_TESTS as AN_TESTS, command-AN_THREADS as AN_THREADS, command-AN_UNTRACKED as AN_UNTRACKED, command-AN_WHOLE_PROGRAM as AN_WHOLE_PROGRAM,
     command-BODIES as BODIES, command-CONTRACTS as CONTRACTS, command-INTERFACE as INTERFACE, command-RATTLE as RATTLE,
     command-THEOREM as THEOREM, command-TYPING as TYPING, command-VERDICT as VERDICT
 use Rattle.snek_ledger.types as ledger
@@ -70,7 +70,7 @@ abbrev pub start : Text → Text → Draft
 start step output = write output (option AN_OUTPUT output (say step (say RATTLE nothing)))
 
 abbrev pub start_proof : Text → Text → Draft
-start_proof step output = option AN_THREADS THREADS (start step output)
+start_proof step output = say AN_UNTRACKED (option AN_THREADS THREADS (start step output))
 
 abbrev pub in_library : Text → Text → Text
 in_library name end = IN_LIBRARY ++ name ++ end ++ []

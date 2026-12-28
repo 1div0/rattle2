@@ -86,6 +86,12 @@ fn main() -> io::Result<()> {
                 "snek/src/sandbox/run.rs",
                 "snek/src/image.rs",
                 "snek/src/cores.rs",
+                "snek/src/unix.rs",
+                // The native runner stages proof steps itself.
+                "rattle/snek_runner/process.c",
+                "rattle/snek_runner/src/foreign.rt",
+                "rattle/snek_runner/src/job.rt",
+                "rattle/snek_runner/src/process.rt",
             ][..],
         ),
         ("SNEK_PRINT_DIGEST", &["snek/src/sandbox/print.rs"][..]),

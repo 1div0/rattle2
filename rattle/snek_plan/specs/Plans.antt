@@ -1,19 +1,19 @@
 -- When a plan is that of a proof.
-from Prim.Native.Nat use ℕ, suc, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌≤◌
 from Rattle.core.specs.Traits.Cmp use Less, text_cmp
-from Rattle.snek_ledger.specs.Commands use Text, is_same, runs
+from Rattle.snek_ledger.specs.Commands use Text, is_same
 from Rattle.snek_ledger.specs.Steps use Has, at
-from Rattle.snek_ledger.types use File, ledger-Source as Source, command-CONTRACTS as CONTRACTS, command-THEOREM as THEOREM, command-TYPING as TYPING, Proven, ledger-Input as Input, ledger-Step as Step, settle-Aim as Aim, settle-Place as Place
+from Rattle.snek_ledger.types use Proven, ledger-Input as Input, ledger-Step as Step, settle-Aim as Aim, settle-Place as Place
 use Rattle.snek_ledger.types as ledger
 from Rattle.snek_plan.specs.Crates use is_one_of, stem
 from Rattle.snek_plan.specs.Steps use bodies, contracts, interface, made_by, theorem, theorem_of_program, typing, verdict
 from Rattle.snek_plan.types use
     Executable, Fast, Mir, covers-Subject as Subject, memo-Known as Known, crates-Crate as Crate, crates-Logic as Logic, draft-Draft as Draft,
-    steps-Making as Making, steps-Planned as Planned, steps-RTI as RTI, steps-RTC as RTC, steps-CORE as CORE, steps-OS as OS, steps-ACCESS as ACCESS,
+    steps-Making as Making, steps-Planned as Planned, steps-CORE as CORE, steps-OS as OS, steps-ACCESS as ACCESS,
     steps-GLOBAL as GLOBAL, steps-ALLOC as ALLOC, steps-HEAP as HEAP, steps-STD as STD
 from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, leb, eqb, true, ◌&&◌, ◌||◌
-from native.List use length, drop
-from std.List use List, [], ◌++◌, ◌∷◌
+from native.List use length
+from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -33,32 +33,6 @@ IsLess a b = text_cmp a b ≡ Less
 abbrev pub AreApart : List Input → Type 0
 AreApart inputs = (k : ℕ) → k < length inputs → IsNew inputs k
 
--- Rattle reopens the sources and interfaces recorded in proof artifacts.
-abbrev pub tracked_file : Text → Source → Bool
-tracked_file _ (File _) = true
-tracked_file path (ledger.Step _) =
-    is_same RTI (drop (length path - length RTI) path) || is_same RTC (drop (length path - length RTC) path)
-
-abbrev pub inherit_files : List Input → List Input → List Input
-inherit_files [] acc = acc
-inherit_files (first ∷ rest) acc = inherit_files rest (cond (tracked_file first.path first.source) (acc ++ [ first ]) acc)
-
-abbrev pub inherit_step : Option Step → List Input → List Input
-inherit_step None acc = acc
-inherit_step (Some step) acc =
-    cond (runs step.command CONTRACTS || runs step.command THEOREM || runs step.command TYPING) (inherit_files step.inputs acc) acc
-
-abbrev pub inherit_from : List Step → Source → List Input → List Input
-inherit_from _ (File _) acc = acc
-inherit_from steps (ledger.Step id) acc = cond (leb (length steps) id) acc (inherit_step (at steps id) acc)
-
-abbrev pub inherited : List Step → List Input → List Input → List Input
-inherited _ [] acc = acc
-inherited steps (first ∷ rest) acc = inherited steps rest (inherit_from steps first.source acc)
-
-abbrev pub expanded : List Step → List Input → List Input
-expanded steps inputs = inputs ++ inherited steps inputs []
-
 -- The claim needs step `id`, which runs, reads and writes just what this one does, and sees nothing of Rattle's checkout.
 pub record Is (steps : List Step) (needs : List ℕ) (id : ℕ) (wanted : Draft) : Type 0 where
   pub step : Step
@@ -67,8 +41,8 @@ pub record Is (steps : List Step) (needs : List ℕ) (id : ℕ) (wanted : Draft)
   pub sealed : step.has_checkout ≡ false
   pub command : step.command ≡ wanted.command
   pub outputs : step.outputs ≡ wanted.outputs
-  pub no_more : AreIn step.inputs (expanded steps wanted.inputs)
-  pub all_inputs : AreIn (expanded steps wanted.inputs) step.inputs
+  pub no_more : AreIn step.inputs wanted.inputs
+  pub no_less : AreIn wanted.inputs step.inputs
   pub apart : AreApart step.inputs
 
 -- ---- One crate

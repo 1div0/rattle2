@@ -1,5 +1,6 @@
 //! The direct staged runner shared with `snek/src/sandbox.rs`.
 use crate::disk::hash;
+use crate::entry::unhex;
 use crate::wire::Reader;
 use sha256::sha256;
 use snek_key::parts::frame;
@@ -13,8 +14,9 @@ pub struct Host {
     pub stdlib_hash: String,
     pub checkout: String,
     pub commit: String,
-    pub code: String,
     pub worker: String,
+    pub image_tools: String,
+    pub source: String,
 }
 
 impl Host {
@@ -24,8 +26,9 @@ impl Host {
             stdlib_hash: from.text()?,
             checkout: from.text()?,
             commit: from.text()?,
-            code: from.text()?,
             worker: from.text()?,
+            image_tools: from.text()?,
+            source: from.text()?,
         };
         if !it.stdlib.ends_with(&format!("/stdlib-{}", it.stdlib_hash)) {
             return Err(format!("{} isn't the library with the hash {}", it.stdlib, it.stdlib_hash));
@@ -42,8 +45,10 @@ pub struct Sealed {
     pub stdlib: String,
     pub checkout: String,
     pub commit: String,
-    pub code: String,
     pub worker: String,
+    pub worker_hash: Digest,
+    pub image_tools: Digest,
+    pub source: Digest,
 }
 
 impl Sealed {
@@ -52,8 +57,12 @@ impl Sealed {
             stdlib: host.stdlib.clone(),
             checkout: host.checkout.clone(),
             commit: host.commit.clone(),
-            code: host.code.clone(),
             worker: host.worker.clone(),
+            worker_hash: hash(&host.worker)?,
+            image_tools: unhex(&host.image_tools)
+                .ok_or_else(|| String::from("image tool version digest is invalid"))?,
+            source: unhex(&host.source)
+                .ok_or_else(|| String::from("sandbox source digest is invalid"))?,
         })
     }
 
@@ -61,7 +70,7 @@ impl Sealed {
         sha256(frame(&[
             LAYOUT.as_bytes().to_vec(),
             self.commit.as_bytes().to_vec(),
-            self.code.as_bytes().to_vec(),
+            self.source.to_vec(),
         ]))
     }
 }

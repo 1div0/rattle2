@@ -609,6 +609,7 @@ impl Draft {
     fn proof(kind: Kind, step: &str, of: &Planned, output: &str) -> Self {
         let mut draft = Draft::new(kind, step, of, output);
         draft.add(words(["--threads", THREADS]));
+        draft.add(words(["--untracked"]));
         draft
     }
 
@@ -720,37 +721,7 @@ impl Plan {
         plan
     }
 
-    fn push(&mut self, mut step: Step) -> StepId {
-        // Rattle rechecks the sources recorded in contracts, theorems and typings. Those
-        // producers already include the sources inherited from their own dependencies.
-        if matches!(
-            step.kind,
-            Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
-        ) {
-            let parents: BTreeSet<_> = step
-                .inputs
-                .values()
-                .filter_map(|from| match from {
-                    From::Step(id) => self
-                        .step(*id)
-                        .filter(|it| {
-                            matches!(it.kind, Kind::Contracts | Kind::Theorem | Kind::Typing)
-                        })
-                        .map(|_| *id),
-                    _ => None,
-                })
-                .collect();
-            for parent in parents.into_iter().filter_map(|id| self.step(id)) {
-                for (path, from) in &parent.inputs {
-                    if matches!(from, From::File(_))
-                        || path.ends_with(".rti")
-                        || path.ends_with(".rtc")
-                    {
-                        step.inputs.insert(path.clone(), *from);
-                    }
-                }
-            }
-        }
+    fn push(&mut self, step: Step) -> StepId {
         if let Some(id) = self.index.get(&step) {
             return *id;
         }
