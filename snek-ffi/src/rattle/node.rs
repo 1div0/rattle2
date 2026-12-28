@@ -48,6 +48,7 @@ struct Glue<'a> {
     frees: String,
     types: String,
     direct_lists: BTreeMap<String, String>,
+    staged: BTreeSet<String>,
     /// What an external has of each value that borrows, beside its items: the types, and their names.
     rests: String,
     rest_names: Vec<String>,
@@ -74,6 +75,7 @@ pub fn files(
         frees: String::new(),
         types: String::new(),
         direct_lists: BTreeMap::new(),
+        staged: BTreeSet::new(),
         rests: String::new(),
         rest_names: Vec::new(),
         functions: BTreeMap::new(),
@@ -146,6 +148,18 @@ fn of_fields(all: &[Field]) -> Vec<Part> {
     all.iter().map(one).collect()
 }
 
+fn tuple_parts(all: &[Type]) -> (String, Vec<Part>) {
+    let parts = all
+        .iter()
+        .map(|it| Part {
+            field: String::new(),
+            of: it.clone(),
+        })
+        .collect();
+    let names: String = (0..all.len()).map(|n| format!("f{n}, ")).collect();
+    (format!("({})", names.trim_end()), parts)
+}
+
 impl Glue<'_> {
     /// The name of a type's functions.
     fn key(&self, ty: &Type) -> Result<&str> {
@@ -168,49 +182,166 @@ impl Glue<'_> {
         self.add("values", &ours(own), own, text)
     }
 
-    /// A direct object handle can be reserved without moving its value. Keep that reservation until every part is checked.
-    fn direct_take(&self, ty: &Type, js: &str, at: &str) -> Result<Option<(String, String)>> {
-        let Type::Object(i) = ty else {
-            return Ok(None);
-        };
-        if self.native.api.objects[*i].lifetimes > 0 {
-            return Err("a kept value cannot be nested in a destructively taken value".into());
+    /// A tuple may own handles but is itself an array in JavaScript. A named struct
+    /// or enum with owning fields is an object, opened by its own constructor.
+    fn stages(&self, ty: &Type) -> bool {
+        match self.native.plainly(ty) {
+            Type::Option(it) => self.stages(&it),
+            Type::Result(ok, err) => self.stages(&ok) || self.stages(&err),
+            Type::Tuple(all) => all.iter().any(|it| self.stages(it)),
+            Type::Record(i) => self.native.api.records[i]
+                .fields
+                .iter()
+                .any(|it| self.stages(&it.ty)),
+            Type::Enum(i) => self.native.api.enums[i]
+                .variants
+                .iter()
+                .flat_map(|it| &it.fields)
+                .any(|it| self.stages(&it.ty)),
+            Type::Object(_) => true,
+            _ => false,
         }
-        let key = self.key(ty)?;
-        let suffix = if self.native.api.objects[*i].sync {
-            ""
-        } else {
-            ".into_inner()"
-        };
-        Ok(Some((
-            format!("taken_{key}(env, {js}, {at})"),
-            suffix.into(),
-        )))
     }
 
-    /// A linear staging buffer for a list whose items are direct object handles.
-    fn direct_list(&mut self, ty: &Type) -> Result<String> {
-        let Type::Object(i) = ty else {
-            return Err("a direct list item is not an object".into());
-        };
-        if self.native.api.objects[*i].lifetimes > 0 {
+    fn staged_type(&self, ty: &Type) -> Result<String> {
+        match self.native.plainly(ty) {
+            Type::Object(i) => Ok(format!("Taken<'s, {}>", self.writer.held(i)?)),
+            ty if self.stages(&ty) => Ok(format!("Taken_{}<'s>", self.key(&ty)?)),
+            ty => self.writer.own(&ty),
+        }
+    }
+
+    fn finish_staged(&self, ty: &Type) -> &'static str {
+        match self.native.plainly(ty) {
+            Type::Object(i) if !self.native.api.objects[i].sync => ".into_value().into_inner()",
+            _ => ".into_value()",
+        }
+    }
+
+    /// Generate only the reservations used as inputs. Each case holds the
+    /// checked plain fields and all the still-reversible reservations inside it.
+    fn parser(&mut self, ty: &Type) -> Result<String> {
+        let ty = self.native.plainly(ty);
+        let key = self.key(&ty)?.to_string();
+        if !self.stages(&ty) {
+            return Ok(format!("take_{key}"));
+        }
+        if self.native.keeps(&ty) {
             return Err("a kept value cannot be nested in a destructively taken value".into());
         }
-        let key = self.key(ty)?.to_string();
+        let parser = format!("taken_{key}");
+        if matches!(ty, Type::Object(_)) || !self.staged.insert(key.clone()) {
+            return Ok(parser);
+        }
+
+        let own = self.writer.own(&ty)?;
+        let one = |word: &str, it: &Type| {
+            (
+                format!("{word}(f0)"),
+                vec![Part {
+                    field: String::new(),
+                    of: it.clone(),
+                }],
+            )
+        };
+        let cases = match &ty {
+            Type::Option(it) => vec![("None".into(), vec![]), one("Some", it)],
+            Type::Result(ok, err) => vec![one("Ok", ok), one("Err", err)],
+            Type::Tuple(all) => vec![tuple_parts(all)],
+            Type::Record(i) => {
+                let parts = of_fields(&self.native.api.records[*i].fields);
+                vec![(whole(&own, &parts), parts)]
+            }
+            Type::Enum(i) => self.variants(&own, &self.native.api.enums[*i].variants),
+            _ => return Err(format!("cannot reserve a {key}")),
+        };
+        let tagged = matches!(ty, Type::Result(..) | Type::Enum(_));
+        let mut variants = String::new();
+        let mut undo = String::new();
+        let mut finish = String::new();
+        let mut parse = String::new();
+        for (tag, (pattern, parts)) in cases.iter().enumerate() {
+            let mut fields = Vec::new();
+            let mut names = Vec::new();
+            let mut moves = String::new();
+            let mut rollback = Vec::new();
+            for (n, part) in parts.iter().enumerate() {
+                fields.push(self.staged_type(&part.of)?);
+                names.push(format!("f{n}"));
+                if self.stages(&part.of) {
+                    rollback.push(format!("f{n}.undo(); "));
+                    let _ = write!(moves, "let f{n} = f{n}{}; ", self.finish_staged(&part.of));
+                }
+            }
+            let case = |args: Vec<String>| match args.is_empty() {
+                true => format!("V{tag}"),
+                false => format!("V{tag}({})", args.join(", ")),
+            };
+            let _ = writeln!(variants, "    {},", case(fields));
+            let value = format!("Taken_{key}::{}", case(names));
+            let rollback: String = rollback.into_iter().rev().collect();
+            let _ = writeln!(undo, "            {value} => {{ {rollback}}}");
+            let _ = writeln!(finish, "            {value} => {{ {moves}{pattern} }}");
+            if let Type::Option(inner) = &ty {
+                if tag == 0 {
+                    let _ = writeln!(parse, "    if is_null(env, js) {{ return Ok({value}); }}");
+                    continue;
+                }
+                if is_boxed(&self.native.plainly(inner)) {
+                    parse += "    check(env, js, 1, at)?;\n    let js = raw::item(env, js, 0)?;\n";
+                }
+                let _ = writeln!(
+                    parse,
+                    "    let f0 = {}(env, js, at)?;\n    Ok({value})",
+                    self.parser(inner)?
+                );
+            } else {
+                let indent = if tagged { "            " } else { "    " };
+                if tagged {
+                    let _ = writeln!(parse, "        {tag} => {{");
+                }
+                if !tagged || !parts.is_empty() {
+                    let first = usize::from(tagged);
+                    let _ = writeln!(
+                        parse,
+                        "{indent}check(env, js, {}, at)?;",
+                        parts.len() + first
+                    );
+                    parse += &self.takes(parts, first, indent, false)?;
+                }
+                let _ = writeln!(parse, "{indent}Ok({value})");
+                if tagged {
+                    parse += "        }\n";
+                }
+            }
+        }
+        if tagged {
+            parse = format!(
+                "    match tag(env, js, at)? {{\n{parse}        _ => Err(unfit(env, at, {key:?})),\n    }}\n"
+            );
+        }
+        let _ = write!(
+            self.types,
+            "pub enum Taken_{key}<'s> {{\n{variants}}}\n\n\
+             impl<'s> Taken_{key}<'s> {{\n    pub fn undo(self) {{\n        match self {{\n{undo}        }}\n    }}\n\n    pub fn into_value(self) -> {own} {{\n        match self {{\n{finish}        }}\n    }}\n}}\n\n\
+             pub fn {parser}<'s>(env: &mut Env<'s>, js: &'s Js, at: &str) -> Result<Taken_{key}<'s>, Raised> {{\n{parse}}}\n\n"
+        );
+        Ok(parser)
+    }
+
+    /// A linear staging buffer for a list whose items may be composite values.
+    fn direct_list(&mut self, ty: &Type) -> Result<String> {
+        let key = self.key(ty)?;
         let name = format!("TakenList_{key}");
         if self.direct_lists.contains_key(&name) {
             return Ok(name);
         }
-        let held = self.writer.held(*i)?;
+        let staged = self.staged_type(ty)?;
         let own = self.writer.own(ty)?;
-        let suffix = if self.native.api.objects[*i].sync {
-            ""
-        } else {
-            ".into_inner()"
-        };
+        let finish = self.finish_staged(ty);
         let text = format!(
-            "struct {name}<'s> {{\n    slots: std::slot::Slots<ffi_runtime::call::Taken<'s, {held}>>,\n    len: usize,\n    capacity: usize,\n    ghost packed: {{ capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) }},\n    ghost narrow: {{ capacity < 2 ^ 32 }},\n}}\n\n\
-             impl<'s> {name}<'s> {{\n    fn new(capacity: usize) -> {name}<'s>\n        requires {{ capacity < 2 ^ 32 }}\n    {{\n        {name} {{ slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }}\n    }}\n\n    fn push(&mut self, value: ffi_runtime::call::Taken<'s, {held}>)\n        requires {{ self.old.len < self.old.capacity }}\n        ensures {{ self.new.len ≡ self.old.len + 1 }}\n    {{\n        self.slots.put(self.len, value);\n        self.len += 1;\n    }}\n\n    fn undo(self) {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            item.undo();\n        }}\n        items.destroy_empty();\n    }}\n\n    fn finish(self) -> Vec<{own}> {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut all = Vec::new();\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            all.push(item.into_value(){suffix});\n        }}\n        all.reverse();\n        items.destroy_empty();\n        all\n    }}\n}}\n\n"
+            "struct {name}<'s> {{\n    slots: std::slot::Slots<{staged}>,\n    len: usize,\n    capacity: usize,\n    ghost packed: {{ capacity ≡ length slots × len ≤ capacity × AreFull (take len slots) }},\n    ghost narrow: {{ capacity < 2 ^ 32 }},\n}}\n\n\
+             impl<'s> {name}<'s> {{\n    fn new(capacity: usize) -> {name}<'s>\n        requires {{ capacity < 2 ^ 32 }}\n    {{\n        {name} {{ slots: std::slot::Slots::with_capacity(capacity), len: 0, capacity }}\n    }}\n\n    fn push(&mut self, value: {staged})\n        requires {{ self.old.len < self.old.capacity }}\n        ensures {{ self.new.len ≡ self.old.len + 1 }}\n    {{\n        self.slots.put(self.len, value);\n        self.len += 1;\n    }}\n\n    fn undo(self) {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            item.undo();\n        }}\n        items.destroy_empty();\n    }}\n\n    fn finish(self) -> Vec<{own}> {{\n        let {name} {{ slots, len, capacity: _ }} = self;\n        let mut all = Vec::new();\n        let mut items = slots.into_vec(len);\n        while let Some(item) = items.pop() {{\n            all.push(item{finish});\n        }}\n        all.reverse();\n        items.destroy_empty();\n        all\n    }}\n}}\n\n"
         );
         self.direct_lists.insert(name.clone(), text);
         Ok(name)
@@ -248,16 +379,29 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
         out
     }
 
-    fn undo(names: &[usize], indent: &str) -> String {
-        names
+    /// Every fallible step after a reservation must first give back all earlier ones.
+    fn checked(name: &str, call: &str, undo: &[String], indent: &str) -> String {
+        if undo.is_empty() {
+            return format!("{indent}let {name} = {call}?;\n");
+        }
+        let rollback: String = undo
             .iter()
             .rev()
-            .map(|n| format!("{indent}f{n}.undo();\n"))
-            .collect()
+            .map(|it| format!("{indent}        {it}\n"))
+            .collect();
+        format!(
+            "{indent}let {name} = match {call} {{\n{indent}    Ok(it) => it,\n{indent}    Err(raised) => {{\n{rollback}{indent}        return Err(raised);\n{indent}    }}\n{indent}}};\n"
+        )
     }
 
-    /// The lines that take each part of an array, from this place on.
-    fn takes(&self, parts: &[Part], first: usize, indent: &str) -> Result<String> {
+    /// A constructor commits its parts here. A nested parser hands them on to the caller.
+    fn takes(
+        &mut self,
+        parts: &[Part],
+        first: usize,
+        indent: &str,
+        commit: bool,
+    ) -> Result<String> {
         let mut out = String::new();
         for (n, _) in parts.iter().enumerate() {
             let _ = writeln!(
@@ -266,35 +410,23 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
                 n + first
             );
         }
-        let mut taken = Vec::new();
-        for (n, it) in parts.iter().enumerate() {
-            let Some((call, _)) = self.direct_take(&it.of, &format!("j{n}"), "at")? else {
-                continue;
-            };
-            let fail = Self::undo(&taken, &format!("{indent}    "));
-            let _ = write!(
-                out,
-                "{indent}let f{n} = match {call} {{\n{indent}    Ok(it) => it,\n{indent}    Err(error) => {{\n{fail}{indent}        return Err(error);\n{indent}    }}\n{indent}}};\n"
-            );
-            taken.push(n);
-        }
-        for (n, it) in parts.iter().enumerate() {
-            if self.direct_take(&it.of, &format!("j{n}"), "at")?.is_some() {
-                continue;
-            }
-            let fail = Self::undo(&taken, &format!("{indent}    "));
-            let key = self.key(&it.of)?;
-            let _ = write!(
-                out,
-                "{indent}let f{n} = match take_{key}(env, j{n}, at) {{\n{indent}    Ok(it) => it,\n{indent}    Err(error) => {{\n{fail}{indent}        return Err(error);\n{indent}    }}\n{indent}}};\n"
-            );
-        }
-        for (n, it) in parts.iter().enumerate() {
-            if let Some((_, suffix)) = self.direct_take(&it.of, &format!("j{n}"), "at")? {
-                let _ = writeln!(out, "{indent}let f{n} = f{n}.into_value(){suffix};");
+        let mut undo = Vec::new();
+        let mut moves = String::new();
+        for (n, part) in parts.iter().enumerate() {
+            let call = format!("{}(env, j{n}, at)", self.parser(&part.of)?);
+            out += &Self::checked(&format!("f{n}"), &call, &undo, indent);
+            if self.stages(&part.of) {
+                undo.push(format!("f{n}.undo();"));
+                if commit {
+                    let _ = writeln!(
+                        moves,
+                        "{indent}let f{n} = f{n}{};",
+                        self.finish_staged(&part.of)
+                    );
+                }
             }
         }
-        Ok(out)
+        Ok(out + &moves)
     }
 
     /// The lines that make an array of a number, if there is one, and of the parts.
@@ -333,12 +465,12 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
         );
     }
 
-    fn product(&self, pattern: &str, parts: &[Part]) -> Result<[String; 2]> {
+    fn product(&mut self, pattern: &str, parts: &[Part]) -> Result<[String; 2]> {
         Ok([
             format!(
                 "    check(env, js, {}, at)?;\n{}    Ok({pattern})\n",
                 parts.len(),
-                self.takes(parts, 0, "    ")?
+                self.takes(parts, 0, "    ", true)?
             ),
             format!(
                 "    let {pattern} = value;\n{}",
@@ -348,7 +480,7 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
     }
 
     /// The same for variants, each with the text of its pattern.
-    fn sum(&self, name: &str, variants: &[(String, Vec<Part>)]) -> Result<[String; 2]> {
+    fn sum(&mut self, name: &str, variants: &[(String, Vec<Part>)]) -> Result<[String; 2]> {
         let (mut take, mut give) = (String::new(), String::new());
         for (tag, (pattern, parts)) in variants.iter().enumerate() {
             if parts.is_empty() {
@@ -361,7 +493,7 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
                 take,
                 "        {tag} => {{\n{indent}check(env, js, {}, at)?;\n{}{indent}Ok({pattern})\n        }}",
                 parts.len() + 1,
-                self.takes(parts, 1, &indent)?
+                self.takes(parts, 1, &indent, true)?
             );
             let _ = writeln!(
                 give,
@@ -454,14 +586,8 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
                 self.structural(&key, &own, plain, bodies);
             }
             Type::Tuple(all) => {
-                let parts: Vec<Part> = (all.iter())
-                    .map(|it| Part {
-                        field: String::new(),
-                        of: it.clone(),
-                    })
-                    .collect();
-                let names: String = (0..all.len()).map(|n| format!("f{n}, ")).collect();
-                let bodies = self.product(&format!("({})", names.trim_end()), &parts)?;
+                let (pattern, parts) = tuple_parts(all);
+                let bodies = self.product(&pattern, &parts)?;
                 self.structural(&key, &own, plain, bodies);
             }
             Type::Record(i) => match &api.records[*i].opaque {
@@ -559,11 +685,12 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
             ],
             Form::List(it) => {
                 let item = self.key(it)?.to_string();
-                let take = match self.direct_take(it, "it", "at")? {
-                    None => format!(
+                let take = match self.stages(it) {
+                    false => format!(
                         "    let count = count(env, js, at)?;\n    let mut all = Vec::new();\n    'items: for n in 0..count {{\n        let it = raw::item(env, js, n)?;\n        all.push(take_{item}(env, it, at)?);\n    }}\n    Ok(all)\n"
                     ),
-                    Some((call, _)) => {
+                    true => {
+                        let call = format!("{}(env, it, at)", self.parser(it)?);
                         let staging = self.direct_list(it)?;
                         format!(
                             "    let count = count(env, js, at)?;\n    let mut taken = {staging}::new(count as usize);\n    'items: while taken.len < taken.capacity {{\n        let n = taken.len;\n        let it = match raw::item(env, js, n as u32) {{\n            Ok(it) => it,\n            Err(error) => {{\n                taken.undo();\n                return Err(error);\n            }}\n        }};\n        let item = match {call} {{\n            Ok(it) => it,\n            Err(error) => {{\n                taken.undo();\n                return Err(error);\n            }}\n        }};\n        taken.push(item);\n    }}\n    Ok(taken.finish())\n"
@@ -885,14 +1012,9 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
                 _ => None,
             })
             .collect();
-        // What the next lines take for good is gone if a later argument is refused, so look at the text and the bytes before too.
-        let takes = |ty: &Type| !matches!(ty, Type::Ref(..) | Type::Object(_)) && !ty.is_plain();
-        if args.iter().any(|(_, ty)| takes(ty)) {
-            for (arg, how) in &slices {
-                let _ = writeln!(lines, "    {how}(env, {}, {})?;", place(*arg).1, at(*arg));
-            }
-        }
-        // What may run code of JavaScript's comes first, while nothing is in use and no bytes are borrowed.
+        // Read JavaScript arrays before borrowing bytes. Their getters may run
+        // JavaScript, including detaching an argument's backing buffer.
+        let mut begun = Vec::new();
         for (pass, (arg, ty)) in passes.iter_mut().zip(&args) {
             let (it, word) = match ty {
                 Type::Ref(_, it) if it.is_plain() => (&**it, "&"),
@@ -901,42 +1023,30 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
                 it => (it, ""),
             };
             let (name, o, _) = place(*arg);
-            let _ = writeln!(
-                lines,
-                "    let {name} = take_{}(env, {o}, {})?;",
-                self.key(it)?,
-                at(*arg)
-            );
-            *pass = Some(Pass::plain(format!("{word}{name}")));
+            let call = format!("{}(env, {o}, {})", self.parser(it)?, at(*arg));
+            lines += &Self::checked(&name, &call, &begun, "    ");
+            let mut own = Pass::plain(format!("{word}{name}"));
+            if self.stages(it) {
+                begun.push(format!("{name}.undo();"));
+                own.ready = Some(format!("let {name} = {name}{};", self.finish_staged(it)));
+            }
+            *pass = Some(own);
         }
         for (pass, (arg, _)) in passes.iter_mut().zip(&args) {
             if let Some((_, how)) = slices.iter().find(|it| it.0 == *arg) {
                 let (name, o, _) = place(*arg);
-                let _ = writeln!(lines, "    let {name} = {how}(env, {o}, {})?;", at(*arg));
+                let call = format!("{how}(env, {o}, {})", at(*arg));
+                lines += &Self::checked(&name, &call, &begun, "    ");
                 *pass = Some(Pass::plain(name));
             }
         }
-        let mut begun: Vec<String> = Vec::new();
         for (pass, (arg, ty)) in passes.iter_mut().zip(&args) {
             if pass.is_some() {
                 continue;
             }
             let (name, o, _) = place(*arg);
             let (begin, own) = self.begin(function, *arg, &name, ty, [&o, &at(*arg)])?;
-            let _ = match begun.is_empty() {
-                true => writeln!(lines, "    let {name} = {begin}?;"),
-                false => {
-                    let undo: String = begun
-                        .iter()
-                        .rev()
-                        .map(|it| format!("            {it}\n"))
-                        .collect();
-                    writeln!(
-                        lines,
-                        "    let {name} = match {begin} {{\n        Ok(it) => it,\n        Err(raised) => {{\n{undo}            return Err(raised);\n        }}\n    }};"
-                    )
-                }
-            };
+            lines += &Self::checked(&name, &begin, &begun, "    ");
             begun.extend(own.undo.clone());
             *pass = Some(own);
         }
