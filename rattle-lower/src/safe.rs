@@ -5,7 +5,7 @@ use crate::export::{ExportSchema, ExportedFunction};
 use crate::library::{Library, crate_of};
 use crate::mono::LoweredUnit;
 use rattle_ir::arms::Instance;
-use rattle_ir::interface::{self, Form, Impl, Interface, Shape, Variant};
+use rattle_ir::interface::{self, Form, Impl, Interface, NON_ZERO, RANGE, Shape, Variant};
 use rattle_ir::layout::{Abi, Layout};
 use rattle_ir::surface::{STRING, Surface, VEC};
 use rattle_ir::types::{Id, Result, Type, Types};
@@ -110,7 +110,7 @@ pub struct Conversion<'p> {
 pub fn exact(surface: &Surface, named: &mut impl FnMut(&str) -> Result<bool>) -> Result<bool> {
     Ok(match surface {
         Surface::Unit | Surface::Float(_) | Surface::MaybeNan(_) => true,
-        Surface::Scalar(name) => !name.ends_with("128"),
+        Surface::Scalar(name) | Surface::NonZero(name) => !name.ends_with("128"),
         Surface::Array { element, .. } => exact(element, named)?,
         Surface::Named { path, .. } => named(path)?,
         _ => false,
@@ -178,6 +178,7 @@ pub(crate) fn prepare<'p>(
     types: &mut Types<'p>,
     exports: &mut ExportSchema<'p>,
 ) -> Result<Vec<Instance>> {
+    exports.for_rust = true;
     let mut builder = Builder {
         source,
         interface: &source.interface,
@@ -293,7 +294,7 @@ impl<'p> Builder<'_, 'p> {
             let mut all = it.arguments.iter().chain([&it.ty]);
             if all.any(|it| it.any(&|ty| ty.path() == Some(&path)))
                 && self.converted.insert(index)
-                && let Some(own) = self.conversion(id, it)?
+                && let Some(own) = self.conversion(id, it, exports)?
             {
                 self.include(&own.from, at)?;
                 self.include(&own.to, at)?;
@@ -440,7 +441,7 @@ impl<'p> Builder<'_, 'p> {
                 let (ty, docs) = (&field.ty, field.docs.clone());
                 let field = &field.name;
                 let refused = |error: String| format!("{}: {error}", part(&variant.name, field));
-                let surface = Surface::read(ty, None).map_err(refused)?;
+                let surface = Surface::read_for_rust(ty, None).map_err(refused)?;
                 if surface.has_reference() || matches!(surface, Surface::Callback(_)) {
                     let place = if shape.variants.is_some() {
                         "an enum"
@@ -546,7 +547,12 @@ impl<'p> Builder<'_, 'p> {
     }
 
     /// `TryFrom` or `From`. An interface has no other, as they aren't safe Rust's to call.
-    fn conversion(&mut self, owner: Id, it: &'p Impl) -> Result<Option<Conversion<'p>>> {
+    fn conversion(
+        &mut self,
+        owner: Id,
+        it: &'p Impl,
+        exports: &mut ExportSchema<'p>,
+    ) -> Result<Option<Conversion<'p>>> {
         let method = match it.trait_name.as_str() {
             "TryFrom" => "try_from",
             "From" => "from",
@@ -563,11 +569,16 @@ impl<'p> Builder<'_, 'p> {
         if it.is_bounded {
             return Err(refused("no translation for its bounds".into()));
         }
-        let from = Surface::read(argument, None).map_err(refused)?;
-        let to = Surface::read(&it.ty, None).map_err(refused)?;
-        self.find_conversion(owner, it, method, &from, &to)
-            .map(Some)
-            .map_err(refused)
+        let from = Surface::read_for_rust(argument, None).map_err(refused)?;
+        let to = Surface::read_for_rust(&it.ty, None).map_err(refused)?;
+        let (own, ids) = self
+            .find_conversion(owner, it, method, &from, &to)
+            .map_err(refused)?;
+        // MIR doesn't say what a reference leads to, and only the schema can once the program is frozen.
+        for (surface, id) in [&own.from, &own.to].into_iter().chain(&own.error).zip(ids) {
+            exports.describe(self.types, surface, id).map_err(refused)?;
+        }
+        Ok(Some(own))
     }
 
     /// Whether it is another crate's type that nothing which is exported has. Rust has no such type to convert.
@@ -595,7 +606,7 @@ impl<'p> Builder<'_, 'p> {
         method: &str,
         from: &Surface,
         to: &Surface,
-    ) -> Result<Conversion<'p>> {
+    ) -> Result<(Conversion<'p>, Vec<Id>)> {
         let trait_name = it.trait_name.as_str();
         let start = format!("{}::impl-{trait_name}-", it.module);
         let end = format!("::{method}");
@@ -621,24 +632,26 @@ impl<'p> Builder<'_, 'p> {
                 _ => continue,
             };
             if self.check(from, parameter).is_ok() && self.check(to, own).is_ok() {
-                found.push((path, parameter, result, error));
+                found.push((path, parameter, own, error));
             }
         }
-        let [(path, _, _, error)] = found[..] else {
+        let [(path, parameter, own, error)] = found[..] else {
             return Err(format!("its MIR has {} functions for it", found.len()));
         };
+        let ids = [parameter, own].into_iter().chain(error).collect();
         let error = error
             .map(|id| self.surface_of(id))
             .transpose()
             .map_err(|it| format!("its error: {it}"))?;
-        Ok(Conversion {
+        let own = Conversion {
             owner,
             source: it,
             path,
             from: from.clone(),
             to: to.clone(),
             error,
-        })
+        };
+        Ok((own, ids))
     }
 
     pub fn path_of(&self, id: Id) -> Result<String> {
@@ -811,6 +824,8 @@ pub trait Inspect {
             | Surface::Scalar(_)
             | Surface::Float(_)
             | Surface::MaybeNan(_)
+            | Surface::NonZero(_)
+            | Surface::Range(_)
             | Surface::String => false,
             Surface::Vec(_)
             | Surface::Array { .. }
@@ -867,6 +882,19 @@ pub trait Inspect {
             }
             (Surface::Float(format), Type::Float(own))
             | (Surface::MaybeNan(format), Type::MaybeNan(own)) => *format == own,
+            // Rust and MIR read each other's, so it has to be as large as its number.
+            (Surface::NonZero(name), Type::Named(path, arguments)) => match arguments[..] {
+                [own, ..] if path == NON_ZERO && *name == self.name(own) => {
+                    let [wrapped, plain] = [self.layouts(id)?, self.layouts(own)?];
+                    let mut both = wrapped.iter().zip(&plain);
+                    both.all(|(it, own)| (it.size, it.align) == (own.size, own.align))
+                }
+                _ => false,
+            },
+            (Surface::Range(inner), Type::Named(path, arguments)) => match arguments[..] {
+                [own] if path == RANGE => self.is_same(inner, own)?,
+                _ => false,
+            },
             (
                 Surface::Slice {
                     is_mut, element, ..
@@ -925,6 +953,11 @@ pub trait Inspect {
             (Surface::Reference { target, .. }, Type::NonNull) => {
                 let own = self.target(target)?;
                 self.check(target, own)?;
+                if let (Surface::Array { element, .. }, &Type::Array(own, _)) =
+                    (&**target, self.get(own))
+                {
+                    self.check_element(element, own)?;
+                }
                 true
             }
             (Surface::Callback(it), Type::Named(path, _)) => {
@@ -937,7 +970,7 @@ pub trait Inspect {
         })
     }
 
-    /// Rust's slice and MIR's have the same elements only if the wrapper is MIR's own type.
+    /// Rust's slice or array behind a reference and MIR's have the same elements only if the wrapper is MIR's own type.
     fn check_element(&mut self, element: &Surface, id: Id) -> Result<()> {
         // `incoming` looks at the alignment of a `u128`.
         if let Surface::Scalar(_) = element {
@@ -945,7 +978,7 @@ pub trait Inspect {
         }
         if !self.is_exact(element, id)? {
             return Err(format!(
-                "a slice of `{}` would need a copy, as Rust lays it out in its own way",
+                "a reference to elements of `{}` would need a copy, as Rust lays it out in its own way",
                 element.rust()
             ));
         }
@@ -957,9 +990,9 @@ pub trait Inspect {
             (element, id) = (inner, *own);
         }
         match element {
-            Surface::Named { name, .. } if !self.is_copy(id)? => {
-                Err(format!("the elements of a slice of `{name}` aren't `Copy`"))
-            }
+            Surface::Named { name, .. } if !self.is_copy(id)? => Err(format!(
+                "the elements of type `{name}` behind a reference aren't `Copy`"
+            )),
             _ => Ok(()),
         }
     }
@@ -1001,6 +1034,11 @@ pub trait Inspect {
                     Box::new(self.surface_of(ok)?),
                     Box::new(self.surface_of(err)?),
                 ),
+                (NON_ZERO, &[number, _]) => Surface::NonZero(self.name(number)),
+                (RANGE, &[number]) => match self.surface_of(number)? {
+                    it if it.is_number() => Surface::Range(Box::new(it)),
+                    _ => return refused(self),
+                },
                 (_, []) if let Some(shape) = self.public(&path) => {
                     if let Some(it) = shape.lifetimes.first() {
                         return Err(format!("no name here for the lifetime `{it}` of {path}"));

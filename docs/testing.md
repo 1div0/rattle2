@@ -13,13 +13,15 @@
 |---|---|---|---|---|
 | In debug, where `rustc` checks for undefined behavior | [All cases](#recorded-cases) | All | All | 26 |
 | In release | All | All | All | 26 |
-| AddressSanitizer, also for leaks | All | All | All | 26 |
+| AddressSanitizer, also for leaks | All* | All* | All* | 26 |
 | Miri, also for leaks | [Some](#which-cases-miri-runs) | Some | Some | |
 | wasm32 | Refused, as it is pinned to x86-64 | All, in wasmtime | All, in wasmtime | 26, only compiled |
 | armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
 | aarch64 Linux, by hand, in debug | | All | | |
 
 `just ci` runs all locally runnable columns but the last. The separate `just miri` uses pinned nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 and ARM64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](../rattle/boundary/mir/rpkg.sha256), and [each crate's build](../generated/build.rs) translates the MIR with that hash, which other hosts [fetch](proving.md#mir-for-hosts-without-rattle).
+
+`*` On ARM64 macOS, `fanout/wakes` and `lock_free/swaps` are loom model subprocesses that AddressSanitizer cannot observe reliably because loom switches stacks. `snek test` names these skips, and all surrounding crate tests still run.
 
 `snek test` runs these targets. **It doesn't try again what passed before on the same host with the same Rust, tests, tools and flags.** So an edit of one crate tests that crate and those that use it, and one of `mir2rs` those whose Rust it changes. An edit of [the code that decides what passes](../snek/src/tester/passes.rs) tests all again.
 
@@ -83,8 +85,11 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 - **AddressSanitizer in [Go](snek-ffi.md#go)**, which has none there. Go's tests run without it. The Go of [a library of several crates](snek-ffi.md#a-library-of-several-crates) isn't tested there.
 - **A run that is killed as it unpacks a proof**: the test locks a FIFO, which macOS can't.
 - **How many threads a futex wakes**: only Linux's own say it. The tests there run on the condition variables that [stand in for them](../mir2rs-rt/src/rt.rs).
+- **Two loom AddressSanitizer model subprocesses**: `fanout/wakes` and `lock_free/swaps` switch stacks, and ARM64 macOS AddressSanitizer reports a stack-buffer-overflow before their expected deadlock checks. `snek test` names these skips. Their surrounding crate tests still run, and the models run on the other targets.
 
 ## Rattle's own tests
+
+`just first-programs` and `just mir2rs-corpus` run on x86-64 and ARM64 Linux. On x86-64, Rattle builds the helpers. On ARM64, [staging](../rattle/corpus/stage.sh) checks the source hashes and ELF architecture of the bundle's `mirtext` and `join` before copying them. Only the random generator needs LLVM. The sandbox prints its MIR from the pinned Rattle checkout, the host builds it with `mir2llvm` in the LLVM dev shell, and the sandbox runs it. These helpers and the harness are **tested only**. Rattle's proofs end at MIR.
 
 `just mir2rs-corpus` runs Rattle's `language`, `library` and `programs` tests through `mir2rs`, and random programs from its generator, 15 for each of 21 topics. `rustc` compiles each with debug assertions. Its status and all it writes have to be what [Rattle's interpreter](../rattle/corpus/answers.py) gives with three seeds. This is **tested**, and proves nothing: the programs are compiled without their proofs.
 
@@ -108,6 +113,8 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 - **Refused for nothing**: a `dyn` whose code is written for each table that could be behind it, also calls what only some of them have. The others are now left out.
 
 ## Programs that others wrote
+
+The third-party benchmark requires x86-64 Linux because Rattle's native backend builds `/verdicts/bench.run` for x86-64.
 
 `just mir2rs-third-party` does the same with Rattle programs that neither we nor Anthropic wrote: [`rattle-http1`](https://github.com/mikekelly/rattle-http1), [`rattle-cat`](https://github.com/mikekelly/rattle-cat) and the ten repositories that it uses, each at [a pinned commit](../rattle/corpus/third_party.tsv). They are MIT. None of their code is here, only some of [what their tests send](../rattle/corpus/requests).
 

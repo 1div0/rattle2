@@ -584,7 +584,7 @@ impl Describer<'_> {
             Structure::MaybeNan(Format::F32) => Is::MaybeSingle,
             Structure::MaybeNan(Format::F64) => Is::MaybeDouble,
             Structure::Hidden => Is::Hidden,
-            Structure::Character | Structure::Array(..) => {
+            Structure::Character | Structure::NonZero { .. } | Structure::Array(..) => {
                 return Err(format!("no web binding for `{}`", own.written.rust()));
             }
             Structure::Text | Structure::String => {

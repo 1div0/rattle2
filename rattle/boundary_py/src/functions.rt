@@ -373,7 +373,18 @@ pub fn f214_weight(python: Python<'_>, _this: &Object, given: &[&Object], names:
     give_u64(python, given)
 }
 
-pub fn f215_hash(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f215_direct_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+    let [o0] = arguments(python, "direct_cases", &["bytes"], given, names)?;
+    let a0 = read_Bytes(python, o0, "direct_cases", "direct_cases() argument 'bytes'")?;
+    let given = cpython::detached(python, move || {
+        let given = boundary::direct::direct_cases(a0.get());
+        a0.end();
+        given
+    });
+    give_u64(python, given)
+}
+
+pub fn f216_hash(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "hash", &["bytes"], given, names)?;
     let a0 = read_Bytes(python, o0, "hash", "hash() argument 'bytes'")?;
     let given = cpython::detached(python, move || {
@@ -384,7 +395,7 @@ pub fn f215_hash(python: Python<'_>, _this: &Object, given: &[&Object], names: O
     give_u64(python, given)
 }
 
-pub fn f216_joined(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f217_joined(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0, o1] = arguments(python, "joined", &["first", "second"], given, names)?;
     let a0 = match if is_none(o0) { Ok(None) } else { match taken_Journal(python, o0, "joined", "joined() argument 'first'") { Ok(it) => Ok(Some(it)), Err(raised) => Err(raised) } } {
         Ok(it) => it,
@@ -408,7 +419,7 @@ pub fn f216_joined(python: Python<'_>, _this: &Object, given: &[&Object], names:
     give_Journal(python, given)
 }
 
-pub fn f217_owned_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f218_owned_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "owned_cases", &["bytes"], given, names)?;
     let a0 = read_Bytes(python, o0, "owned_cases", "owned_cases() argument 'bytes'")?;
     let given = cpython::detached(python, move || {
@@ -419,7 +430,7 @@ pub fn f217_owned_cases(python: Python<'_>, _this: &Object, given: &[&Object], n
     give_u64(python, given)
 }
 
-pub fn f218_bag(python: Python<'_>, _this: &Object) -> Result<Owned, Raised> {
+pub fn f219_bag(python: Python<'_>, _this: &Object) -> Result<Owned, Raised> {
     let given = {
         let given = boundary::parcels::bag();
         given
@@ -427,7 +438,7 @@ pub fn f218_bag(python: Python<'_>, _this: &Object) -> Result<Owned, Raised> {
     give_Bag(python, given)
 }
 
-pub fn f219_last(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f220_last(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "last", &["bag"], given, names)?;
     let a0 = read_Bag(python, o0, "last", "last() argument 'bag'")?;
     let given = {
@@ -450,7 +461,7 @@ pub fn f219_last(python: Python<'_>, _this: &Object, given: &[&Object], names: O
     give_BytesRef(python, given, keeper(python, o0))
 }
 
-pub fn f220_latest(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f221_latest(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "latest", &["stamps"], given, names)?;
     let a0 = read_Vec_Stamp(python, o0, "latest", "latest() argument 'stamps'")?;
     let given = cpython::detached(python, move || {
@@ -464,7 +475,7 @@ pub fn f220_latest(python: Python<'_>, _this: &Object, given: &[&Object], names:
     }
 }
 
-pub fn f221_paid(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f222_paid(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0, o1] = arguments(python, "paid", &["stamp", "days"], given, names)?;
     let a0 = take_Stamp(python, o0, "paid() argument 'stamp'")?;
     let a1 = take_u32(python, o1, "paid() argument 'days'")?;
@@ -475,7 +486,7 @@ pub fn f221_paid(python: Python<'_>, _this: &Object, given: &[&Object], names: O
     give_Stamp(python, given)
 }
 
-pub fn f222_parcels_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f223_parcels_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "parcels_cases", &["bytes"], given, names)?;
     let a0 = read_Bytes(python, o0, "parcels_cases", "parcels_cases() argument 'bytes'")?;
     let given = cpython::detached(python, move || {
@@ -486,7 +497,7 @@ pub fn f222_parcels_cases(python: Python<'_>, _this: &Object, given: &[&Object],
     give_u64(python, given)
 }
 
-pub fn f223_price(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f224_price(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "price", &["weight"], given, names)?;
     let a0 = take_Weight(python, o0, "price() argument 'weight'")?;
     let given = {
@@ -496,7 +507,7 @@ pub fn f223_price(python: Python<'_>, _this: &Object, given: &[&Object], names: 
     give_u16(python, given)
 }
 
-pub fn f224_put(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f225_put(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0, o1] = arguments(python, "put", &["bag", "thing"], given, names)?;
     let a0 = taken_Bag(python, o0, "put", "put() argument 'bag'")?;
     let a1 = match read_Bytes(python, o1, "put", "put() argument 'thing'") {
@@ -516,7 +527,7 @@ pub fn f224_put(python: Python<'_>, _this: &Object, given: &[&Object], names: Op
     give_usize(python, given)
 }
 
-pub fn f225_slip(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f226_slip(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "slip", &["bytes"], given, names)?;
     let a0 = read_Bytes(python, o0, "slip", "slip() argument 'bytes'")?;
     let given = {
@@ -535,7 +546,7 @@ pub fn f225_slip(python: Python<'_>, _this: &Object, given: &[&Object], names: O
     give_Slip(python, given, keeper(python, o0))
 }
 
-pub fn f226_slip_number(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f227_slip_number(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "slip_number", &["slip"], given, names)?;
     let a0 = taken_Slip(python, o0, "slip_number", "slip_number() argument 'slip'")?;
     let (given, owner_a0) = cpython::detached(python, move || {
@@ -550,7 +561,7 @@ pub fn f226_slip_number(python: Python<'_>, _this: &Object, given: &[&Object], n
     give_u64(python, given)
 }
 
-pub fn f227_weighed(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f228_weighed(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "weighed", &["grams"], given, names)?;
     let a0 = take_u16(python, o0, "weighed() argument 'grams'")?;
     let given = {
@@ -563,7 +574,7 @@ pub fn f227_weighed(python: Python<'_>, _this: &Object, given: &[&Object], names
     }
 }
 
-pub fn f228_add_sample(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f229_add_sample(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0, o1] = arguments(python, "add_sample", &["samples", "sample"], given, names)?;
     let a1 = take_Sample(python, o1, "add_sample() argument 'sample'")?;
     let a0 = taken_Vec_Sample(python, o0, "add_sample", "add_sample() argument 'samples'")?;
@@ -576,7 +587,7 @@ pub fn f228_add_sample(python: Python<'_>, _this: &Object, given: &[&Object], na
     give_unit(python, given)
 }
 
-pub fn f229_last_shelf(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f230_last_shelf(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "last_shelf", &["shelves"], given, names)?;
     let a0 = taken_Vec_Shelf(python, o0, "last_shelf", "last_shelf() argument 'shelves'")?;
     let given = cpython::detached(python, move || {
@@ -587,7 +598,7 @@ pub fn f229_last_shelf(python: Python<'_>, _this: &Object, given: &[&Object], na
     match given { None => Ok(known(python, Known::None)), Some(it) => give_Shelf(python, it) }
 }
 
-pub fn f230_repeat(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f231_repeat(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "repeat", &["text"], given, names)?;
     let a0 = taken_String(python, o0, "repeat", "repeat() argument 'text'")?;
     let given = cpython::detached(python, move || {
@@ -599,7 +610,7 @@ pub fn f230_repeat(python: Python<'_>, _this: &Object, given: &[&Object], names:
     give_unit(python, given)
 }
 
-pub fn f231_samples_number(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f232_samples_number(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "samples_number", &["samples"], given, names)?;
     let a0 = read_Vec_Sample(python, o0, "samples_number", "samples_number() argument 'samples'")?;
     let given = cpython::detached(python, move || {
@@ -610,7 +621,7 @@ pub fn f231_samples_number(python: Python<'_>, _this: &Object, given: &[&Object]
     give_u64(python, given)
 }
 
-pub fn f232_scaled(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f233_scaled(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "scaled", &["it"], given, names)?;
     let a0 = take_Scale(python, o0, "scaled() argument 'it'")?;
     let given = {
@@ -620,7 +631,7 @@ pub fn f232_scaled(python: Python<'_>, _this: &Object, given: &[&Object], names:
     give_Scale(python, given)
 }
 
-pub fn f233_sentence(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f234_sentence(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "sentence", &["words"], given, names)?;
     let a0 = taken_Vec_String(python, o0, "sentence", "sentence() argument 'words'")?;
     let given = cpython::detached(python, move || {
@@ -631,7 +642,7 @@ pub fn f233_sentence(python: Python<'_>, _this: &Object, given: &[&Object], name
     give_String(python, given)
 }
 
-pub fn f234_shelves(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f235_shelves(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "shelves", &["bytes"], given, names)?;
     let a0 = read_Bytes(python, o0, "shelves", "shelves() argument 'bytes'")?;
     let given = cpython::detached(python, move || {
@@ -642,7 +653,7 @@ pub fn f234_shelves(python: Python<'_>, _this: &Object, given: &[&Object], names
     give_Vec_Shelf(python, given)
 }
 
-pub fn f235_turn(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f236_turn(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "turn", &["kind"], given, names)?;
     let a0 = taken_Kind(python, o0, "turn", "turn() argument 'kind'")?;
     let given = cpython::detached(python, move || {
@@ -654,7 +665,7 @@ pub fn f235_turn(python: Python<'_>, _this: &Object, given: &[&Object], names: O
     give_unit(python, given)
 }
 
-pub fn f236_values_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f237_values_cases(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "values_cases", &["bytes"], given, names)?;
     let a0 = read_Bytes(python, o0, "values_cases", "values_cases() argument 'bytes'")?;
     let given = cpython::detached(python, move || {
@@ -665,7 +676,7 @@ pub fn f236_values_cases(python: Python<'_>, _this: &Object, given: &[&Object], 
     give_u64(python, given)
 }
 
-pub fn f237_widest(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f238_widest(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "widest", &["all"], given, names)?;
     let a0 = taken_Vec_Wide(python, o0, "widest", "widest() argument 'all'")?;
     let given = cpython::detached(python, move || {
@@ -676,7 +687,7 @@ pub fn f237_widest(python: Python<'_>, _this: &Object, given: &[&Object], names:
     match given { None => Ok(known(python, Known::None)), Some(it) => give_Wide(python, it) }
 }
 
-pub fn f238_words(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
+pub fn f239_words(python: Python<'_>, _this: &Object, given: &[&Object], names: Option<&Object>) -> Result<Owned, Raised> {
     let [o0] = arguments(python, "words", &["text"], given, names)?;
     let a0 = read_String(python, o0, "words", "words() argument 'text'")?;
     let given = cpython::detached(python, move || {
