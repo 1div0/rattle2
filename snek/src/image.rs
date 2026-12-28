@@ -1,6 +1,7 @@
 //! Link only the declared sources and the imported symbols staged with them.
 use crate::sandbox::{Work, finish, process, relative};
 use anyhow::{Context, Result, ensure};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -21,6 +22,13 @@ pub fn place(program: &str, path: &str) -> Result<PathBuf> {
     )
 }
 
+/// Drops the folders of mbx's Cargo shim, so that `cargo` is the toolchain's own. `mbx setup` writes `mbx-target` beside its shim.
+pub fn without_mbx(path: &OsStr) -> Result<OsString> {
+    let folders = std::env::split_paths(path)
+        .filter(|it| !it.ends_with("mbx/bin") && !it.join("mbx-target").is_file());
+    Ok(std::env::join_paths(folders)?)
+}
+
 pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> Result<u8> {
     relative(script)?;
     ensure!(
@@ -31,7 +39,9 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     cmd.args([script, "tmp/image"])
         .env("CARGO_NET_OFFLINE", "true");
     if let Some(path) = std::env::var_os("PATH") {
-        cmd.env("PATH", path);
+        // mbx would start a cache in the work directory, and its detached
+        // collector could still write there while we remove the directory.
+        cmd.env("PATH", without_mbx(&path)?);
     }
     // `Work::command` clears the environment and the staged image scripts
     // replace HOME with their private directory before invoking Cargo. Pass
@@ -69,7 +79,12 @@ pub fn link(work: &Work<'_>, program: &str, script: &str, text: &mut String) -> 
     // Resolve any Cargo workspace before the script switches to its private
     // vendored configuration. This keeps the image scripts offline while
     // letting a cold host registry fetch the locked sources once.
-    if let Some(manifest) = find_manifest(&work.path("tests/image"), &work.path(script))? {
+    let manifest = find_manifest(&work.path("tests/image"), &work.path(script))?.or_else(|| {
+        // The native image script uses this workspace even when the staged
+        // test fixture does not include a Cargo manifest.
+        (program == "native_ffi").then(|| PathBuf::from("tests/image/native/image/Cargo.toml"))
+    });
+    if let Some(manifest) = manifest {
         let manifest = manifest.to_string_lossy().into_owned();
         let mut fetch = work.command("cargo");
         fetch.env_remove("CARGO_NET_OFFLINE").args([

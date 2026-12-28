@@ -28,7 +28,7 @@ mod print;
 pub mod process;
 mod run;
 #[cfg(test)]
-mod test;
+pub(crate) mod test;
 mod tool;
 pub(crate) mod worker;
 
@@ -59,7 +59,7 @@ pub struct Sandbox {
     places: Vec<OsString>,
     cores: Cores,
 }
-struct Sealed {
+pub(crate) struct Sealed {
     stdlib: PathBuf,
     checkout: PathBuf,
     commit: String,

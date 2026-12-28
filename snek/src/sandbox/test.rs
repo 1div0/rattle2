@@ -1,5 +1,22 @@
 use super::*;
 
+/// Stages below `root`, with an empty stdlib and checkout.
+#[cfg(unix)]
+pub(crate) fn sealed(root: &Path) -> Result<Sealed> {
+    let sealed = Sealed {
+        stdlib: root.join("stdlib"),
+        checkout: root.join("checkout"),
+        commit: String::new(),
+        work_root: root.to_owned(),
+        worker: Digest::of(b"test worker"),
+        image_tools: Digest::of(&[]),
+        source: Digest::of(&[]),
+    };
+    fs::create_dir(&sealed.stdlib)?;
+    fs::create_dir(&sealed.checkout)?;
+    Ok(sealed)
+}
+
 #[test]
 fn missing_image_tools_have_a_stable_digest() {
     let folder = tempfile::tempdir().unwrap();
