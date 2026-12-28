@@ -1776,11 +1776,16 @@ fn conversions_from_what_only_they_take() {
         assert!(api.contains(part), "{part}: {api}");
     }
     // MIR alone says what the error is, and its two ends move only if they are numbers.
-    let pairs = mir.replace("Range<t1>", "Range<t4>");
-    let pairs = pairs.replace(
-        "term t1 = u32 term t2",
-        "term t1 = u32 term t4 = [t1; 2] term t2",
-    );
+    let pairs = mir
+        .replace("(_0: non_null) -> t3", "(_0: non_null) -> t4")
+        .replace(
+            "term t2 = core::ops::range::Range<t1>",
+            "term t2 = [t1; 2] term t3 = core::ops::range::Range<t2>",
+        )
+        .replace(
+            "term t3 = core::result::Result<t0, t2> let _1: t3",
+            "term t4 = core::result::Result<t0, t3> let _1: t4",
+        );
     cannot_export(
         &interface,
         &pairs,
