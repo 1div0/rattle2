@@ -59,7 +59,10 @@
             inherit (pkgs) deno;
             hermes = import ./nix/hermes.nix { inherit pkgs; };
           }
-          // import ./nix/rattle-root.nix { inherit pkgs lib isLinux; };
+          # Named here so that Nix reads the file only to build one of them, and no shell depends on it.
+          // lib.optionalAttrs isLinux {
+            inherit (import ./nix/rattle-root.nix { inherit pkgs; }) rattle-root rattle-bootstrap-root;
+          };
         }
         // import ./nix/shells/default.nix {
           inherit

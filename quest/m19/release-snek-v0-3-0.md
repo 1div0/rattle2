@@ -24,5 +24,5 @@ Steps once [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.
 
 ## Related
 
-- [Release `snek-v0.2.0` with bwrap-free ARM64 Linux proving](/quest/m19/release-snek-v0-2-0.md)
+- [snek-v0.2.0 release](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0) - shipped bwrap-free ARM64 Linux proving
 - [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8) - low-priority standalone non-`snek` GitHub Releases on `kixel-ai/rattle`

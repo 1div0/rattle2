@@ -179,7 +179,7 @@ What Rattle proved of a crate leaves the sandbox as one file of JSON, `<hash>.rp
 - `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there.
 - `metadata`, which may be left out: only for diagnostics. It is the one place whose keys a reader doesn't have to know, so nothing that a proof or a safe caller relies on may be there. `mirtext` doesn't write it yet.
 
-The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, which [`mir2wasm`](../rattle/mir2wasm/README.md#straight-to-webassembly) reads and [`shown.mir`](../rattle/spike/mir/shown.mir) has some of. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.
+The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, of which [`shown.mir`](../rattle/spike/mir/shown.mir) has some. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.
 
 ## A proven crate on crates.io
 
@@ -278,3 +278,65 @@ What it bundles is an input of each step that sees it, so another `snek` proves 
 ## The Rattle compiler
 
 Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). Proofs here use the compiler and standard library pinned in `snek.toml`, currently built from `3237c149`. The earlier performance experiment with 13 patches did not speed up proofs and was dropped.
+
+## Releases of Cargo crates
+
+`snek release` plans and bumps the versions of a Cargo workspace. Rattle proves only a crate's MIR. This planner, `cargo-semver-checks` and the packaging are **tested**, by [`snek-release`'s own suite](../snek-release/tests) against an index in a folder.
+
+```sh
+snek release plan                        # each crate's next version, why, and which can release together
+snek release plan --changed origin/main  # only what this branch can move, for a gate on a pull request
+snek release plan --package NAME         # the same for one crate
+snek release plan --candidate REV        # as merging REV would leave it
+snek release bump                        # edit the manifests and Cargo.lock, and package each crate against the others
+snek release publish                     # publish the checked batch, then tag and release it
+snek release publish --dry-run           # show the dependency order without side effects
+```
+
+A change is a `fix`, `additive` or `breaking`, by what `cargo-semver-checks`, rustdoc, the features and a `!` in a commit say. Cargo's rules turn that into a version: on `0.x` a break takes a minor and an addition a patch. `plan` exits with 1 if a crate is over its ceiling, and with 2 if it can't tell. `cargo-semver-checks` has to be on `PATH`, as it is in `nix develop`.
+
+Rattle-backed packages get a fast input-side interface diff before rustdoc. It verifies the
+committed `mir/rpkg.sha256` and `sources.sha256`, compares the package from the last
+`<crate>-v<version>` tag, and scopes gating findings to `[rs].exports`. Changes outside those
+exports remain notes. A missing or older baseline is reported and the Rust-side check continues.
+Use `--all-checks` when a Rattle ceiling failure should still collect the Rust findings.
+
+`bump` and `publish` materialize generated Rust in an isolated release operation and remove files
+they created when the operation ends. `bump` stages packages in dependency order so a batch can
+verify against sibling versions before any upload. `publish` uses `cargo publish --locked`, waits
+for sparse-index visibility, pushes `<crate>-v<version>` tags only after visibility, and creates
+the corresponding GitHub Releases. A prebuilt archive can be supplied with `--archive FILE
+NAME@VERSION`. Re-running the command resumes indexed and tagged steps.
+
+Rattle proves the MIR only. The release suite tests interface-record validation, baseline
+interface gating, semver classification, standalone and nested materialization, packaging,
+Rust-package offline verification, staged Rattle verification setup, and publish dry-run
+planning against local fixtures. The staged Rattle test observes the isolated `CARGO_HOME` that
+the verifier receives. Live registry, OIDC, and GitHub services are not part of the suite. They
+are exercised only by the platform commands after the local checks pass.
+
+All configuration is the `[release]` of the `snek.toml` at the repository's root, which then needs no `repository`. One in a crate's `snek.toml` is refused, and so is `[workspace.metadata.release]` in `Cargo.toml`.
+
+```toml
+[release]
+groups = { moq = ["moq-lite", "moq-net"] }  # crates that share one MAJOR.MINOR
+post-bump = ["just", "generate"]            # runs after `bump` edits the manifests
+check = ["just", "ffi-diff"]                # prints more findings, as JSON
+
+[release.policy]
+default = "additive"  # the ceiling of each crate that no other line names
+moq = "fix"           # of a group, or a crate
+```
+
+`--max LEVEL` only lowers a ceiling. To raise one, edit the file, or pass `--no-check`, which ignores the policy but no `--max`.
+
+`--changed REV` compares the working tree, or the merge of `--candidate`, with the merge base. It plans each crate with a file there, all that depend on one, and all that share a version line with those. A change of the root `Cargo.toml`, `Cargo.lock`, the toolchain or `snek.toml` is one of every crate. No other crate is looked up, downloaded, documented or checked, except that what a planned one depends on counts as it was last published. If a planned one requires a version of it that isn't published yet, that one waits in `blocked`. So an earlier break in a dependency shows only in a plan without the flag.
+
+What was published is kept in `~/.cache/snek/release`, which `snek cache prune` bounds by `--cache-days` and `--cache-gb`.
+
+## The standard library at 32 bits
+
+**The pinned `core` can't be proved for pointers of 32 bits,** so `mir2rs` keeps its overflow checks on wasm32 and armv7. [A concluded spike](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md) patched the compiler and found 31 functions of `core` and 14 of `std` that only hold at 64 bits, none of `alloc`, and that Rattle has no 32-bit host or build target. This was **tested**, and nothing repeats it.
+
+- `snek inspect wide CRATE` lists the functions of a program that are proved only for 64 bits, from its MIR and [what the spike found of the library](../snek/src/wide_catalog.txt). A new Rattle needs that file made again, by the spike's own script.
+- **No error shows a use of `usize::BITS` or `usize::to_le_bytes`,** which `core` fixes at 64 bits and 8 bytes. A program that takes either for the width of its pointers is wrong at 32.

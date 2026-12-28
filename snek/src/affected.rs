@@ -2,6 +2,7 @@
 
 use crate::bundle;
 use crate::external;
+use crate::glue;
 use crate::mir;
 use crate::repo::{self, Repo, Sources};
 use anyhow::{Context, Result};
@@ -65,8 +66,18 @@ pub fn folders(repo: &Repo, manifest: &Manifest, words: &[String]) -> Result<Vec
     let changed: BTreeSet<_> = found.iter().cloned().collect();
     let (mut sources, mut stale) = (repo.sources()?, Vec::new());
     for (name, folder) in manifest.kept() {
-        let chain = manifest.chain(folder).context("it is a crate")?;
+        let mut chain = manifest.chain(folder).context("it is a crate")?;
+        let generated = manifest.generated(folder);
+        if let Some(it) = generated {
+            chain.extend(glue::given(repo, manifest, it)?);
+        }
         if changed.contains(folder) || !chain.iter().any(|it| changed.contains(it)) {
+            continue;
+        }
+        // What `snek ffi` writes depends on the MIR that this very run makes.
+        if generated.is_some() {
+            stale.push(name);
+            found.push(folder.to_owned());
             continue;
         }
         if is_stale(repo, manifest, &mut sources, folder)?
@@ -78,7 +89,7 @@ pub fn folders(repo: &Repo, manifest: &Manifest, words: &[String]) -> Result<Vec
     }
     if !stale.is_empty() {
         eprintln!(
-            "these use them and have the MIR of other sources, so they are proved too: {}",
+            "these use them, and have the MIR of other sources or are written from theirs, so they are proved too: {}",
             stale.join(" ")
         );
     }

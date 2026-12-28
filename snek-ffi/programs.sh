@@ -31,8 +31,8 @@ else
 	compile_cpp() { c++ -std=c++23 "$@"; }
 fi
 
-# libraries GIVEN=GLUE...: makes a library of each crate GLUE in rattle/ and writes the headers of what `snek ffi` calls GIVEN. All
-# programs link them.
+# libraries GIVEN=GLUE...: makes a library of each crate GLUE in rattle/ and writes the headers of what `snek ffi` calls GIVEN, which
+# fails if the MIR that Git has of GLUE is of something else than it writes now. All programs link them.
 libraries=()
 libraries() {
 	local it job failed=0 jobs=()
@@ -47,7 +47,7 @@ libraries() {
 }
 library() {
 	local given=${1%%=*} glue=${1#*=} to=$out/headers/${1#*=}
-	"$snek" ffi "$given" --lang c,cpp --out "$to" >/dev/null
+	"$snek" ffi "$given" --lang c,cpp --check --out "$to" >/dev/null
 	llvm "$glue" lib --sanitize
 	if [ "$(uname)" = Darwin ]; then llvm "$glue" plain; fi
 }

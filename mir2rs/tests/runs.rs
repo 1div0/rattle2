@@ -700,7 +700,7 @@ fn a_clamp_and_its_cast_are_one_step() {
         ["i16", "i16"],
         "[i16::MIN, -256, -1, 0, 1, 127, 128, 254, 255, 256, i16::MAX]",
         &[
-            // As in `rattle/h264_mc_spike/src/rows.rt`, whose cast is a function that calls the one that does it.
+            // As in `blend` of `rattle/wire_simd/src/vectors.rt`, whose cast is a function that calls the one that does it.
             (
                 "_9 = _3 _5 = call s::a(0:i16) _6 = call s::c(_9, _5) _7 = call s::a(255:i16) _8 = call s::d(_6, _7) _10 = call s::f(_8)",
                 clamp,
@@ -813,7 +813,7 @@ fn a_mean_of_bytes_is_one_step() {
         ["u8", "u16"],
         "[0, 1, 2, 127, 128, 254, 255]",
         &[
-            // As in `rattle/h264_mc_spike/src/rows.rt`.
+            // As in `blend` of `rattle/wire_simd/src/vectors.rt`.
             (
                 "_5 = call s::g(_3) _6 = call s::g(_4) _7 = call s::h(_5, _6) _8 = call s::b(1:u16) _9 = call s::h(_7, _8)
                  _13 = _9 _14 = call s::b(1:u16) _15 = call s::i(_13, _14) _10 = call s::j(_15)",
@@ -884,18 +884,220 @@ fn a_mean_of_bytes_is_one_step() {
 }
 
 #[test]
+fn uniform_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn f(_0: t0, _1: u16) -> t0 {
+            hint inline
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+    assert!(
+        text.contains("#[inline(always)]\npub unsafe fn f("),
+        "{text}"
+    );
+    assert!(!text.contains("amounts.iter().all"), "{text}");
+}
+
+#[test]
+fn splat_vector_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn f(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = call splat(_1)
+            _3 = vector each_lane shr.wrapping u16 _0, _2
+            return _3
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+}
+
+#[test]
+fn wrapped_splat_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn shift(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+        fn f(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = call splat(_1)
+            _3 = call shift(_0, _2)
+            return _3
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+    assert!(!text.contains("simd::shift(SET, false"), "{text}");
+}
+
+#[test]
+fn constant_splat_shifts_use_scalar_runtime_path() {
+    let mir = r#"
+        fn splat(_0: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0
+            _1 = vector each_lane _0
+            return _1
+        }
+        fn shift(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+        fn f(_0: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _1: t0 let _2: t0
+            _1 = call splat(3:u16)
+            _2 = call shift(_0, _1)
+            return _2
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(
+        text.contains("simd::shift_scalar(SET, false, _0.0, 3u16"),
+        "{text}"
+    );
+}
+
+#[test]
+fn loop_hoisted_splats_use_scalar_runtime_path() {
+    let mir = r#"
+        fn f(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0 let _4: t0 let _5: bool
+            _2 = vector each_lane _1
+            _5 = 1:bool
+            block {
+                loop {
+                    _3 = _2
+                    _4 = vector each_lane shr.wrapping u16 _0, _3
+                    cond _5 { exit 1 }
+                }
+            }
+            return _4
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift_scalar(SET, false"), "{text}");
+}
+
+#[test]
+fn splat_shift_calls_preserve_operands_and_values() {
+    let mir = r#"
+        fn looped(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16] term t1 = u32 term t2 = bool
+            let _2: t0 let _3: t0 let _4: t1 let _5: t2
+            _2 = vector each_lane _1
+            _4 = 0:u32
+            block {
+                loop {
+                    _3 = vector each_lane shr.wrapping u16 _0, _2
+                    _1 = add.wrapping u16 _1, 1:u16
+                    _4 = add.wrapping u32 _4, 1:u32
+                    _5 = eq u32 _4, 2:u32
+                    cond _5 { exit 1 }
+                }
+            }
+            return _3
+        }
+        fn blocked(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16] term t1 = bool
+            let _2: t0 let _3: t0 let _4: t1
+            _2 = vector each_lane _1
+            _4 = 1:bool
+            block {
+                _1 = 5:u16
+                cond _4 { exit 0 }
+                _2 = vector each_lane _1
+            }
+            _3 = vector each_lane shr.wrapping u16 _0, _2
+            return _3
+        }
+        fn swapped(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _1, _0
+            return _2
+        }
+        fn call_swapped(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = vector each_lane _1
+            _3 = call swapped(_0, _2)
+            return _3
+        }
+        fn ignored(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, 3:u16
+            return _2
+        }
+        fn call_ignored(_0: t0, _1: u16) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0 let _3: t0
+            _2 = vector each_lane _1
+            _3 = call ignored(_0, _2)
+            return _3
+        }
+    "#;
+    let main = r#"
+        let input = mir::V0([8u16; 16]);
+        println!("{} {} {} {}", mir::looped(input, 1).0[0], mir::blocked(input, 1).0[0],
+            mir::call_swapped(input, 1).0[0], mir::call_ignored(input, 1).0[0]);
+    "#;
+    assert_eq!(
+        run(
+            mir,
+            &["looped", "blocked", "call_swapped", "call_ignored"],
+            main
+        ),
+        "4 4 0 1\n"
+    );
+}
+
+#[test]
+fn variable_vector_shifts_keep_variable_runtime_path() {
+    let mir = r#"
+        fn f(_0: t0, _1: t0) -> t0 {
+            term t0 = simd [u16; 16]
+            let _2: t0
+            _2 = vector each_lane shr.wrapping u16 _0, _1
+            return _2
+        }
+    "#;
+    let text = translate(mir, &["f".to_string()]).expect("a translation");
+    assert!(text.contains("simd::shift(SET, false"), "{text}");
+    assert!(!text.contains("simd::shift_scalar"), "{text}");
+}
+
+#[test]
 fn bit_operations() {
     let mir = include_str!("../../mir2llvm/tests/bits.mir");
-    let entries = [
-        "rounds",
-        "schedule",
-        "deposit",
-        "extract_bits",
-        "product",
-        "wide",
-        "left",
-        "right",
-    ];
+    let program = rattle_ir::parse::parse(mir).expect("MIR");
+    let entries: Vec<&str> = program.functions.keys().map(|it| it.as_str()).collect();
     let main = include_str!("../../mir2llvm/tests/kit/bits_main.in");
     let (folder, program) = build(mir, &entries, main);
     succeeds(&mut Command::new(&program), folder.path());
@@ -907,4 +1109,27 @@ fn bit_operations() {
     );
     succeeds(&mut Command::new(program), folder.path());
     check_32_bit_targets(folder.path());
+}
+
+/// Unsafe Rust calls an entry by its own name, so what `mir2rs` numbers gets another.
+#[test]
+fn an_entry_keeps_a_name_that_looks_numbered() {
+    let mir = "
+        fn ptr0(_0: u32) -> u32 { let _1: raw_pointer let _2: u32
+            _1 = function_pointer other::g _2 = call indirect _1(_0) return _2 }
+        fn ptr0_(_0: u32) -> u32 { let _1: u32 _1 = call other::g(_0) return _1 }
+        fn f2_g(_0: u32) -> u32 { return _0 }
+        fn S0_N(_0: u32) -> u32 { let _1: non_null let _2: u32
+            _1 = static_pointer other::N _2 = load *(_1: u32) return _2 }
+        fn other::g(_0: u32) -> u32 { let _1: u32 _1 = add.wrapping u32 _0, 1:u32 return _1 }
+        static other::N: u32 { initial 7:u32 }";
+    let main =
+        "assert_eq!([mir::ptr0(1), mir::ptr0_(2), mir::f2_g(3), mir::S0_N(4)], [2, 3, 3, 7]);";
+    for entries in [
+        ["ptr0", "ptr0_", "f2_g", "S0_N"],
+        ["f2_g", "S0_N", "ptr0_", "ptr0"],
+    ] {
+        let (folder, program) = build(mir, &entries, main);
+        succeeds(&mut Command::new(program), folder.path());
+    }
 }

@@ -46,7 +46,13 @@ fn read(folder: &Path, part: &str, files: &mut BTreeMap<String, Vec<u8>>) {
 
 /// All files of the crate in this folder that Rattle sees, with their texts.
 pub fn files(folder: &str) -> BTreeMap<String, Vec<u8>> {
-    let at = root().join("rattle").join(folder);
+    let mut at = root().join("rattle").join(folder);
+    let own = fs::read_to_string(at.join("snek.toml")).expect("a manifest");
+    let own: manifest::Entry = toml::from_str(&own).expect("a crate's");
+    if own.generated.is_some() {
+        at = root().join(".tmp/ffi-glue").join(folder);
+        assert!(at.is_dir(), "`snek fetch` writes {}", at.display());
+    }
     let mut files = BTreeMap::new();
     for part in ["src", "specs", "lemmas", "proofs"] {
         read(&at, part, &mut files);

@@ -12,7 +12,7 @@ use crate::entering::{aborts_if, clears_none, is_borrow_missing, is_missing};
 use crate::form::{Form, Valid};
 use crate::value::{self, at};
 use rattle_ir::interface::{self, Access, MUT_SLICE, SLICE, Shape, Signature};
-use rattle_ir::layout::Layout;
+use rattle_ir::layout::{Layout, Width};
 use rattle_ir::types::{Id, Result, Type};
 use rattle_lower::binding::{CALLED, numbers};
 use rattle_lower::export::Exposure;
@@ -313,7 +313,7 @@ impl<'t> Emitter<'t> {
         self.scalars_within(ty, 0, &mut scalars)?;
         // A tag in an address is that address.
         let is_known = |it: &(u64, Scalar)| match it.0 {
-            0 | 16 => it.1.bytes() == 8,
+            0 | 16 => it.1.bytes(Width::Bits64) == 8,
             8 | 24 => it.1 == U64,
             _ => false,
         };
@@ -747,7 +747,7 @@ impl<'t> Emitter<'t> {
     }
 
     fn scalars_within(&mut self, ty: Id, offset: u64, into: &mut Vec<(u64, Scalar)>) -> Result<()> {
-        if let Some(it) = Scalar::of(self.types, ty) {
+        if let Some(it) = self.scalar_of(ty) {
             into.push((offset, it));
             return Ok(());
         }

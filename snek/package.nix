@@ -70,6 +70,7 @@ in
 
         ../snek
         ../snek-ffi
+        ../snek-release
         ../snek-ts
         ../snek.toml
       ];

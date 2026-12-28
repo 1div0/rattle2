@@ -249,20 +249,18 @@ fn refuses_shared_mutable_reference() {
 #[test]
 fn aliases() {
     let folder = tempfile::tempdir().unwrap();
-    let mut journal = Source::read(&source("boundary")).unwrap();
-    journal.exports.retain(|path| {
+    let mut boundary = Source::read(&source("boundary")).unwrap();
+    boundary.exports.retain(|path| {
         path.contains("impl-Journal::")
             && matches!(
                 path.rsplit("::").next(),
                 Some("new" | "push" | "append" | "bytes" | "finish")
             )
     });
-    let mut motion = Source::read(&source("h264_mc_spike")).unwrap();
-    motion
-        .exports
-        .retain(|path| path.ends_with("::scalar_chroma"));
-    package(vec![journal, motion], folder.path()).unwrap();
-    let given = json!({"folder":folder.path(), "motion":source("h264_mc_spike")});
+    // No language gets this one, which borrows a slice to change and another to read.
+    boundary.exports.push("boundary::cases::copied".into());
+    package(vec![boundary], folder.path()).unwrap();
+    let given = json!({"folder":folder.path(), "borrows":true});
     for seen in everywhere("web.mjs", &given.to_string()) {
         assert_eq!(seen, true);
     }

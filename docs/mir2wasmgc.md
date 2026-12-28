@@ -7,6 +7,8 @@
 | [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
 
+**`mir2llvm` for wasm32 [is to replace it](mir2llvm.md#for-the-web)**: it is smaller and faster on MoQ's cores, and refuses less. Until [that cutover](https://github.com/kixel-ai/rattle2/issues/568) `snek js` writes WasmGC, and it gets no new features.
+
 [`snek js`](../snek/src/js.rs) compiles one or more proven crates into one package. [`mir2wasmgc`](../mir2wasmgc/src/lib.rs) joins their MIR and interfaces before inferring pointer types. That gives the app a single standard library, one linear memory and one GC heap. A `Vec<String>` returned by one crate can move into another without copying its contents. Separate instances reject each other's handles.
 
 ```sh
@@ -151,12 +153,10 @@ At `gc V1 -O3`, the recorded `moq_wire` exports take 251,013 gzipped bytes and a
 |---|---:|---:|
 | Read | 53,311 | 62,727 |
 | Read and write | 71,464 | 81,055 |
-| Seven kinds, read | 32,085 | 41,501 |
-| Seven kinds, read and write | 43,876 | 53,467 |
 
-The benchmark restricts message dispatch to Setup, Announce, Subscribe, Group, Datagram, Tracks and Goaway. It exercises all seven kinds and checks that Probe traps. Production exports are unchanged. Even the restricted read/write Wasm exceeds 40 kB, so [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](../quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
+With only the seven kinds that a player needs, an experiment since deleted got reading and writing down to 43,876 bytes of Wasm, still more than 40 kB. So [#173](https://github.com/kixel-ai/rattle2/issues/173) stays open for [measurement after subtype-enum lowering](../quest/m14/wasmgc-subtype-enums.md) before deciding whether to split the entry points.
 
-`just gc-bench` compares hybrid WasmGC with `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
+`just gc-bench` compares hybrid WasmGC with [`mir2llvm`](mir2llvm.md#beside-mir2wasmgc-and-mir2rs), `mir2rs` and the handwritten varints of [`moq/js`](https://github.com/moq-dev/moq/tree/main/js/net), and stops if any two answers differ. The tables below preserve the [2026-12-25 measurements](https://github.com/kixel-ai/rattle2/commit/7fa5952876265cce643dd431fda313fd9f997c3e) on a shared ARM server and [the second run for `moq_auth` and `moq_wire`](https://github.com/kixel-ai/rattle2/commit/86f5a355c811945b57133aef05fe9436be759d47). They include the retired `mir2js` and pure WasmGC backends. The gzipped bytes include the JavaScript to load each module, for the exports they share. Those of `mir2rs` have no JavaScript for its objects yet, and those need a `free`.
 
 | | `mir2js` | `mir2rs`, `-Oz` / `-O3` | V0 | V1 | V0, `-Oz` / `-O3` | V1, `-Oz` / `-O3` | pure V1, `-O3` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -258,3 +258,7 @@ Node and Bun have no WebCodecs, so a `slice` stands in for making a chunk, and a
 - **Small messages are where `mir2js` was slow:** 2 to 5 times. Its `messages::read` gave 390 values for one message, in 17 to 33 µs, and `mir2wasmgc`'s 34, in 0.2 to 0.6. A call that gives three numbers was faster in `mir2js`, at 36 to 49 ns in place of 65 to 153.
 - **A scan needs every byte**, so no header helps. `moq_mux_core` finds Annex B units four times as fast in WebAssembly as in TypeScript, 2.5 times in Bun.
 - **What these numbers aren't of:** the streams are the browser's own but local, with chunks of 37 B to 64 kB, so no QUIC and no WebTransport is in them. The chunks are never decoded. Others used the server, and a p99 has their noise. V8 says its heap's size to 0.1 MB, so small figures are rough. The modules are V1 after `wasm-opt -O3`.
+
+## A compiler written in Rattle
+
+[`mir2wasm`](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/mir2wasm/README.md), a concluded spike, compiled MIR to WebAssembly without `rustc` or LLVM. Rattle proved that its modules were valid, and that they computed what the MIR says for functions without floats, trusting its parser and our semantics of WebAssembly. Its code was 1.4 to 2 times slower than LLVM's best, and closures, `u128`, atomics and more were missing. So it shipped nothing, and nothing here proves or tests it now.

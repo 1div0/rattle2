@@ -5,11 +5,11 @@
 
 use crate::form::Form;
 use crate::layout::{Layouts, Shape};
-use crate::llvm::{self, Function, Initial, Instruction, Operand as Llvm, Ty as Type_};
+use crate::llvm::{self, Function, Initial, Instruction, Operand as Llvm, Target, Ty as Type_};
 use crate::lockstep;
 use crate::rope::Rope;
 use crate::source::Address;
-use crate::term::{Float, Node, Space, T, Terms};
+use crate::term::{Node, Space, T, Terms, mask, signed};
 use crate::walk::{
     Here, Notes, Object, Obligation, Owner, Place, Private, Reg, State, Step, Stop, Value, Walk,
     failed,
@@ -18,7 +18,7 @@ use rattle_ir::arms;
 use rattle_ir::syntax::{Constant, Opened, Ty};
 use rattle_ir::types::{Environment, HEAP, Id, Result, Type, Types, lookup, pick};
 use rattle_lower::lines::Lines;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 /// What a function that finds its way by a table is for.
@@ -121,6 +121,9 @@ pub struct Module<'p> {
     pub tables: BTreeMap<u128, Id>,
     opened: Vec<Table<'p>>,
     pub compares_tables: bool,
+    /// The functions whose address something takes, and the types of the arguments and the result of each call by a pointer.
+    pointers: BTreeSet<(String, Vec<Id>)>,
+    pointer_calls: BTreeSet<(Vec<Id>, Id)>,
     /// Where the walk through this item is, and the goals that it left so far.
     pub here: Here<'p>,
     pub obligations: Vec<Obligation>,
@@ -129,12 +132,12 @@ pub struct Module<'p> {
 
 impl<'p> Module<'p> {
     pub fn new(types: Types<'p>, llvm: &'p llvm::Module) -> Module<'p> {
-        let mut terms = Terms::default();
+        let mut terms = Terms::new(llvm.target.pointer_bits());
         let tables_space = terms.space();
         Module {
             terms,
             types,
-            layouts: Layouts::default(),
+            layouts: Layouts::new(llvm.target.pointer_bytes()),
             forms: HashMap::new(),
             llvm,
             numbers: HashMap::new(),
@@ -145,6 +148,8 @@ impl<'p> Module<'p> {
             tables: BTreeMap::new(),
             opened: Vec::new(),
             compares_tables: false,
+            pointers: BTreeSet::new(),
+            pointer_calls: BTreeSet::new(),
             here: Here::default(),
             obligations: Vec::new(),
             tables_space,
@@ -160,7 +165,8 @@ impl<'p> Module<'p> {
         if number == next {
             self.symbols.push(symbol);
         }
-        self.terms.intern(Node::Address(number), 64)
+        let word = self.terms.word();
+        self.terms.intern(Node::Address(number), word)
     }
 
     /// The address of something in MIR, which is that of LLVM's once it is known which that is.
@@ -289,11 +295,6 @@ impl<'p> Module<'p> {
         self.terms.constant(space.0.into(), 32)
     }
 
-    pub fn fits_float(&mut self, op: Float, a: T, width: u32) -> T {
-        let width = self.terms.constant(width.into(), 8);
-        self.terms.float(op, vec![a, width], 1)
-    }
-
     /// What LLVM calls a rounding.
     pub fn rounding(&self, name: &str) -> Option<&'static str> {
         Some(match name {
@@ -320,11 +321,69 @@ impl<'p> Module<'p> {
         self.opened.push(table);
     }
 
+    /// Rattle takes `usize` for `u64`, which they are only with 64 bits.
     fn are_same(&mut self, a: Id, b: Id) -> bool {
-        let is_pointer = |it: Id| matches!(self.types.get(it), Type::RawPointer | Type::NonNull);
         a == b
-            || is_pointer(a) && is_pointer(b)
+            || self.are_same_in_rattle(a, b)
+                && (self.llvm.target.pointer_bits() == 64 || self.is_pointer(a))
+    }
+
+    fn are_same_in_rattle(&mut self, a: Id, b: Id) -> bool {
+        a == b
+            || self.is_pointer(a) && self.is_pointer(b)
             || self.types.in_rattle(a) == self.types.in_rattle(b)
+    }
+
+    fn is_pointer(&self, it: Id) -> bool {
+        matches!(self.types.get(it), Type::RawPointer | Type::NonNull)
+    }
+
+    /// Refuses a call of this function with other types than its own.
+    pub fn takes(&mut self, path: &str, arguments: &[Id], types: &[Id], result: Id) -> Result<()> {
+        let (own, own_result) = self.types_of(path, arguments)?;
+        let mut pairs = own.iter().copied().zip(types.iter().copied());
+        match own.len() == types.len()
+            && self.are_same(own_result, result)
+            && pairs.all(|(a, b)| self.are_same(a, b))
+        {
+            true => Ok(()),
+            false => Err(format!("a call of {path} has other types than it")),
+        }
+    }
+
+    /// Notes that something takes the address of this, if it is a function.
+    pub fn points_to(&mut self, symbol: &Symbol) {
+        if let Symbol::Function(path, arguments) = symbol {
+            self.pointers.insert((path.clone(), arguments.clone()));
+        }
+    }
+
+    /// Notes a call by a pointer.
+    pub fn calls_pointer(&mut self, types: Vec<Id>, result: Id) {
+        self.pointer_calls.insert((types, result));
+    }
+
+    /// Whether each call by a pointer has just the types of what can be there. Rattle's proof has them the same, but takes `usize` for
+    /// `u64`. So with 32 bits, no function here may have the types of a call for Rattle alone.
+    fn all_pointers(&mut self) -> Step<()> {
+        for (path, arguments) in self.pointers.clone() {
+            let (own, own_result) = self.types_of(&path, &arguments)?;
+            for (types, result) in self.pointer_calls.clone() {
+                let pairs = || own.iter().copied().zip(types.iter().copied());
+                if own.len() == types.len()
+                    && self.are_same_in_rattle(own_result, result)
+                    && pairs().all(|(a, b)| self.are_same_in_rattle(a, b))
+                    && !(self.are_same(own_result, result)
+                        && pairs().all(|(a, b)| self.are_same(a, b)))
+                {
+                    return Err(format!(
+                        "a call by a pointer may be of {path}, which has other types with 32 bits"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
     }
 
     // ---- The whole module
@@ -383,6 +442,15 @@ impl<'p> Module<'p> {
             "which tables each `dyn` can have".into(),
             tables,
         );
+        if self.llvm.target.pointer_bits() != 64 {
+            let pointers = self.all_pointers();
+            self.reports(
+                &mut reports,
+                "pointers".into(),
+                "which functions each call by a pointer can have".into(),
+                pointers,
+            );
+        }
         // Whatever was checked calls and names only what was checked too, wherever MIR lets it get to.
         let is_all = reports
             .iter()
@@ -497,14 +565,16 @@ impl<'p> Module<'p> {
             .iter()
             .find(|it| *it.1 == witness)
             .map(|it| *it.0);
+        let target = self.llvm.target;
+        let word = target.pointer_bits();
         let expected = [
             Initial::Number(32, number.ok_or("a table without a number")?),
-            Initial::Number(64, shape.size.into()),
-            Initial::Number(64, shape.align.into()),
+            Initial::Number(word, shape.size.into()),
+            Initial::Number(word, shape.align.into()),
         ];
         match global.initial == expected
             && global.is_padded
-            && global.align % 8 == 0
+            && global.align % target.pointer_bytes() == 0
             && global.is_constant
             && !global.is_thread_local
         {
@@ -548,14 +618,15 @@ impl<'p> Module<'p> {
                         let mut seen = HashSet::new();
                         arms::fits(&mut self.types, &mut seen, &body.body, &environment)
                     }
-                    // A call with other types would be undefined.
+                    // A call with types that Rattle tells apart would be undefined.
                     Way::Dispatch(Purpose::Call(index, more, types, result)) => {
                         let (path, arguments) =
                             self.types.method(witness, &it.trait_name, *index, more)?;
                         let (own, own_result) = self.types_of(&path, &arguments)?;
+                        let mut pairs = own.iter().copied().zip(types.iter().copied());
                         own.len() == types.len()
-                            && self.are_same(own_result, *result)
-                            && own.iter().zip(types).all(|(a, b)| self.are_same(*a, *b))
+                            && self.are_same_in_rattle(own_result, *result)
+                            && pairs.all(|(a, b)| self.are_same_in_rattle(a, b))
                     }
                     Way::Dispatch(_) => true,
                 };
@@ -596,7 +667,7 @@ impl<'p> Module<'p> {
                 Notes::default(),
             )?;
             let mut state = walk.start();
-            let table = walk.m.terms.variable(64);
+            let table = walk.m.terms.any_word();
             let first = code
                 .parameters
                 .first()
@@ -630,7 +701,9 @@ impl<'p> Module<'p> {
                     }
                     Purpose::Pointer(index, more) => {
                         let (path, all) = walk.m.types.method(witness, trait_name, *index, more)?;
-                        let it = walk.symbol(Symbol::Function(path, all));
+                        let symbol = Symbol::Function(path, all);
+                        walk.m.points_to(&symbol);
+                        let it = walk.symbol(symbol);
                         Rope::term(&walk.m.terms, it)
                     }
                     Purpose::Call(index, more, ..) => {
@@ -700,7 +773,7 @@ impl<'p> Module<'p> {
                             "an address in {path} is {offset} bytes further on, and not {own}"
                         ));
                     }
-                    at += 8;
+                    at += self.llvm.target.pointer_bytes() as usize;
                     continue;
                 }
             };
@@ -725,8 +798,8 @@ impl<'p> Module<'p> {
         self.types.add_terms(&item.terms, &mut environment, 0);
         let ty = self.types.resolve(item.ty, &environment)?;
         let shape = self.shape(ty)?;
-        // Each thread's starts as zeros.
-        let is_same = global.is_thread_local
+        // Each thread's starts as zeros. WebAssembly has one thread here, so its own are the module's.
+        let is_same = global.is_thread_local == (self.llvm.target != Target::Wasm32)
             && !global.is_constant
             && global.initial == [Initial::Zeros(shape.size)]
             && global.align % shape.align == 0;
@@ -749,7 +822,10 @@ impl<'p> Module<'p> {
                 let ty = self.types.resolve(*ty, environment)?;
                 let size = self.shape(ty)?.size;
                 match self.scalar(ty) {
-                    Some(_) => image.put(at, &bits.to_le_bytes()[..size as usize])?,
+                    Some(_) => {
+                        let bits = self.narrow(*bits, ty)?;
+                        image.put(at, &bits.to_le_bytes()[..size as usize])?;
+                    }
                     // A `MaybeUninit` that nobody wrote.
                     None if *bits == 0 => {}
                     None => return Err("a number of another type".into()),
@@ -796,11 +872,22 @@ impl<'p> Module<'p> {
             }
             Constant::Function(path, arguments) => {
                 let arguments = pick(environment, arguments)?;
-                image.points(at, Symbol::Function(path.clone(), arguments), 0);
+                let symbol = Symbol::Function(path.clone(), arguments);
+                self.points_to(&symbol);
+                image.points(at, symbol, 0);
             }
             Constant::Table(term) => {
                 let witness = lookup(environment, *term)?;
                 image.points(at, Symbol::Table(witness), 0);
+            }
+            // Rattle counted it by its layouts for 64 bits, and a part of a part may lie elsewhere with others.
+            Constant::Static(path, offset)
+                if *offset != 0 && self.llvm.target.pointer_bits() != 64 =>
+            {
+                return Err(format!(
+                    "an address {offset} bytes into the static {path}, which MIR has only for 64 bits"
+                )
+                .into());
             }
             Constant::Static(path, offset) => {
                 image.points(at, Symbol::Static(path.clone()), *offset as i64);
@@ -869,7 +956,7 @@ impl<'p> Module<'p> {
                     continue;
                 }
                 // C passes the address of any other value.
-                let pointer = walk.m.terms.variable(64);
+                let pointer = walk.m.terms.any_word();
                 walk.registers[next(&Type_::Pointer, None)?] = Some(Reg::Term(pointer));
                 let place = Address {
                     pointer,
@@ -908,12 +995,30 @@ impl<'p> Module<'p> {
         Ok(())
     }
 
+    /// The bits of a constant of a scalar type at its own width. MIR has a `usize` and an `isize` with 64, whatever the target has, and one
+    /// that this target's can't be is refused.
+    pub fn narrow(&self, bits: u128, ty: Id) -> Result<u128> {
+        let wrong = || format!("{bits} isn't a {} here", self.types.name(ty));
+        let scalar = self.scalar(ty).ok_or_else(wrong)?;
+        let width = scalar.width();
+        let written = match self.types.get(ty) {
+            Type::Usize | Type::Isize => 64,
+            _ => width,
+        };
+        let low = bits & mask(width);
+        let back = match scalar.is_signed() {
+            true => signed(low, width) as u128 & mask(written),
+            false => low,
+        };
+        (back == bits).then_some(low).ok_or_else(wrong)
+    }
+
     /// The register for a type that C passes by value, and how its caller extends it.
     ///
     /// Linux on AArch64 leaves the high bits of a narrow argument or result unspecified.
     fn by_value(&self, ty: Id) -> Option<(Type_, Option<&'static str>)> {
         let scalar = self.scalar(ty).filter(|it| it.bytes <= 8)?;
-        let is_narrow = !self.llvm.is_arm && scalar.bytes < 4 && !scalar.is_float();
+        let is_narrow = self.llvm.target != Target::Arm64 && scalar.bytes < 4 && !scalar.is_float();
         let extension = match (is_narrow, scalar.is_signed()) {
             (false, _) => None,
             (true, true) => Some("signext"),
@@ -966,7 +1071,7 @@ impl<'p> Module<'p> {
         for end in &mut ends {
             let state = &mut end.state;
             walk.registers = std::mem::take(&mut end.registers);
-            let zero = walk.m.terms.number(0);
+            let zero = walk.m.terms.zero();
             // The first is the pointer of the two that take one.
             let size = words[usize::from(types.len() > 3)];
             let is_empty = walk.m.terms.equal(size, zero);
@@ -1108,7 +1213,7 @@ impl Walk<'_, '_> {
                     }
                     let mut result = None;
                     if let Some(index) = line.result {
-                        let it = self.m.terms.variable(64);
+                        let it = self.m.terms.any_word();
                         self.registers[index] = Some(Reg::Term(it));
                         result = Some(it);
                     }

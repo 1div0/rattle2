@@ -65,9 +65,6 @@ pub enum Float {
     /// To an integer without the fraction. It is only said of a number that fits.
     ToUnsigned,
     ToSigned,
-    /// Whether that number fits.
-    FitsUnsigned,
-    FitsSigned,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -111,8 +108,9 @@ pub fn signed(value: u128, width: u32) -> i128 {
     ((value << left) as i128) >> left
 }
 
-#[derive(Default)]
 pub struct Terms {
+    /// The bits of an address, and of a `usize`.
+    word: u32,
     nodes: Vec<(Node, u32)>,
     ids: HashMap<(Node, u32), T>,
     variables: u32,
@@ -120,6 +118,21 @@ pub struct Terms {
 }
 
 impl Terms {
+    pub fn new(word: u32) -> Terms {
+        Terms {
+            word,
+            nodes: Vec::new(),
+            ids: HashMap::new(),
+            variables: 0,
+            spaces: 0,
+        }
+    }
+
+    /// The bits of an address, and of a `usize`.
+    pub fn word(&self) -> u32 {
+        self.word
+    }
+
     pub fn node(&self, it: T) -> &Node {
         &self.nodes[it.0 as usize].0
     }
@@ -155,8 +168,26 @@ impl Terms {
         self.constant(value.into(), 1)
     }
 
-    pub fn number(&mut self, value: u64) -> T {
-        self.constant(value.into(), 64)
+    /// A `usize`. One that it can't be is refused, and never cut.
+    pub fn number(&mut self, value: u64) -> Result<T, String> {
+        let value = u128::from(value);
+        match value <= mask(self.word) {
+            true => Ok(self.constant(value, self.word)),
+            false => Err(format!(
+                "{value} doesn't fit in a `usize` of {} bits",
+                self.word
+            )),
+        }
+    }
+
+    /// The null pointer, or a `usize` of 0.
+    pub fn zero(&mut self) -> T {
+        self.constant(0, self.word)
+    }
+
+    /// Any address, or any `usize`.
+    pub fn any_word(&mut self) -> T {
+        self.variable(self.word)
     }
 
     pub fn variable(&mut self, width: u32) -> T {
@@ -245,8 +276,9 @@ impl Terms {
 
     /// An address without the constant that it ends with, and that.
     pub fn split_address(&mut self, address: T) -> (T, i64) {
+        let width = self.width(address);
         let (parts, constant) = self.parts(address);
-        (self.sum(parts, 0, 64), constant as u64 as i64)
+        (self.sum(parts, 0, width), signed(constant, width) as i64)
     }
 
     // ---- Bits
@@ -472,6 +504,19 @@ impl Terms {
         } else {
             (a, b)
         };
+        // A number whose high bits are cut off is the same if those are 0.
+        for (short, whole) in [(a, b), (b, a)] {
+            if let Node::Concat(parts) = self.node(short)
+                && let [low, zeros] = parts[..]
+                && self.known(zeros) == Some(0)
+            {
+                let (at, more) = (self.width(low), self.width(zeros));
+                if self.known(whole).is_none() && self.extract(whole, 0, at) == low {
+                    let above = self.extract(whole, at, more);
+                    return self.equal(above, zeros);
+                }
+            }
+        }
         if let Some(value) = self.known(b) {
             if self.width(a) == 1 {
                 return if value == 1 { a } else { self.not(a) };
@@ -543,6 +588,14 @@ impl Terms {
     }
 
     pub fn at_most(&mut self, is_signed: bool, a: T, b: T) -> T {
+        // The same question has one term.
+        if let Some(last) = self.known(b)
+            && !is_signed
+            && last < mask(self.width(b))
+        {
+            let end = self.constant(last + 1, self.width(b));
+            return self.less(false, a, end);
+        }
         let above = self.less(is_signed, b, a);
         self.not(above)
     }
@@ -819,6 +872,29 @@ impl Terms {
         let above = self.extract(a, width, own - width);
         let zero = self.constant(0, own - width);
         self.equal(above, zero)
+    }
+
+    /// Whether a float without its fraction is a number of this type. A NaN is less than nothing, and at most nothing.
+    ///
+    /// Each end is a power of two or 0, which both formats have just as it is, but for 2^128 as an `f32`. There infinity does as well.
+    pub fn fits_float(&mut self, a: T, is_signed: bool, width: u32) -> T {
+        let own = self.width(a);
+        let bits = |it: f64| match own {
+            32 => u128::from((it as f32).to_bits()),
+            _ => u128::from(it.to_bits()),
+        };
+        let (first, end) = match is_signed {
+            true => (-2f64.powi(width as i32 - 1), 2f64.powi(width as i32 - 1)),
+            false => (0.0, 2f64.powi(width as i32)),
+        };
+        let (first, end) = (
+            self.constant(bits(first), own),
+            self.constant(bits(end), own),
+        );
+        let whole = self.intern(Node::Unknown("to zero", vec![a]), own);
+        let is_least = self.float(Float::LessOrEqual, vec![first, whole], 1);
+        let is_below = self.float(Float::Less, vec![whole, end], 1);
+        self.and(is_least, is_below)
     }
 
     /// The least number stays itself.
