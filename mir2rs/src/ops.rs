@@ -216,6 +216,13 @@ fn number_binary(op: Binary, it: Number, right: Scalar, a: &str, b: &str) -> Res
         match mode {
             Mode::Strict => Ok(format!("rt::Int::{name}({a}, {b})")),
             Mode::Wrapping => Ok(format!("{a}.wrapping_{name}({b})")),
+            // rustc's LLVM aborts without optimizations on `i128::saturating_add` and `saturating_sub` in code that a branch on
+            // `x <= x` leaves out. A sum or difference that doesn't fit is on the side of `a`.
+            Mode::Saturating if it.rust() == "i128" && matches!(name, "add" | "sub") => {
+                Ok(format!(
+                    "{a}.checked_{name}({b}).unwrap_or(if {a} < 0 {{ i128::MIN }} else {{ i128::MAX }})"
+                ))
+            }
             Mode::Saturating => Ok(format!("{a}.saturating_{name}({b})")),
             Mode::AnyNan => no_rule("the operator", op, Scalar::Number(it)),
         }

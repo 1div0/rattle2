@@ -329,7 +329,7 @@ impl Job<'_> {
     }
 
     fn execute(&self, command: &mut Command) -> Result<Ran> {
-        execute(command, self.folder, None)
+        execute(command, self.folder, None, RUNS)
     }
 }
 
@@ -337,7 +337,12 @@ impl Job<'_> {
 pub const TRAP: &str = "trap";
 
 /// Runs a program whose output goes to files, so that what it wrote before it hung or crashed is still there.
-pub fn execute(command: &mut Command, folder: &Path, input: Option<&Path>) -> Result<Ran> {
+pub fn execute(
+    command: &mut Command,
+    folder: &Path,
+    input: Option<&Path>,
+    limit: Duration,
+) -> Result<Ran> {
     let file = |name: &str| {
         let path = folder.join(name);
         let file = File::create(&path).map_err(|it| format!("{path:?}: {it}"))?;
@@ -354,7 +359,7 @@ pub fn execute(command: &mut Command, folder: &Path, input: Option<&Path>) -> Re
     let mut child = command
         .spawn()
         .map_err(|it| format!("can't run {command:?}: {it}"))?;
-    let end = Instant::now() + RUNS;
+    let end = Instant::now() + limit;
     let status = loop {
         if let Some(it) = child.try_wait().map_err(|it| it.to_string())? {
             break Some(it);
@@ -378,7 +383,7 @@ pub fn execute(command: &mut Command, folder: &Path, input: Option<&Path>) -> Re
             let first: Vec<&str> = errors.lines().take(12).collect();
             Some(format!("{it}\n{}", first.join("\n")))
         }
-        None => Some(format!("it still runs after {RUNS:?}")),
+        None => Some(format!("it still runs after {limit:?}")),
     };
     Ok(Ran { answers, stopped })
 }

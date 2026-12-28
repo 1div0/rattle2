@@ -46,6 +46,11 @@ const INTS: [Int; 9] = [
 /// How many of the first functions the others call.
 const HELPERS: usize = 3;
 
+const USES: &str = "\
+use std::simd::{Select, cmp::*, num::*, prelude::*};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+";
+
 /// Each has these at the start.
 const HEAD: &str = "\
 fn word(input: &[u8], start: u64) -> u64 {
@@ -224,7 +229,7 @@ impl Writer<'_> {
             return it;
         }
         let mut text = String::from("{\n");
-        let kind = self.rng.below(16);
+        let kind = self.rng.below(19);
         // Where ways join, the validator has to guess which of LLVM's memory is for which value, and takes one for another.
         self.is_modeled &= self.depth == 0 || !matches!(kind, 6..=11);
         match kind {
@@ -240,6 +245,8 @@ impl Writer<'_> {
             12 => self.closure(&mut text),
             13 => self.float(&mut text),
             14 => self.bytes(&mut text),
+            15 | 16 => self.simd(&mut text),
+            17 => self.atomic(&mut text),
             _ => self.call(&mut text),
         }
         text.push('}');
@@ -734,6 +741,170 @@ impl Writer<'_> {
         say!(text, "{to} = a < b;");
     }
 
+    /// Lanes of whole numbers, whose operators wrap, and of floats that hold whole numbers.
+    fn simd(&mut self, text: &mut String) {
+        let ty = loop {
+            match self.int() {
+                it if it.bits < 128 => break it,
+                _ => {}
+            }
+        };
+        let count = self.rng.pick(&[2, 4, 8, 16]);
+        let name = ty.name;
+        for own in ["a", "b"] {
+            if self.rng.one_in(3) {
+                let it = self.operand(ty);
+                say!(text, "let {own} = Simd::<{name}, {count}>::splat({it});");
+            } else {
+                let all: Vec<String> = (0..count).map(|_| self.operand(ty)).collect();
+                say!(
+                    text,
+                    "let {own} = Simd::<{name}, {count}>::from_array([{}]);",
+                    all.join(", ")
+                );
+            }
+        }
+        say!(text, "let mut c = a;");
+        for _ in 0..self.rng.within(1, 5) {
+            let other = self.rng.pick(&["a", "b"]);
+            match self.rng.below(9) {
+                0 | 1 => {
+                    let op = self.rng.pick(&["+", "-", "*", "&", "|", "^"]);
+                    say!(text, "c = c {op} {other};");
+                }
+                2 => {
+                    let op = self.rng.pick(&["<<", ">>"]);
+                    say!(
+                        text,
+                        "c = c {op} ({other} & Simd::<{name}, {count}>::splat({}));",
+                        ty.bits - 1
+                    );
+                }
+                3 => {
+                    let op = self.rng.pick(&[
+                        "simd_min",
+                        "simd_max",
+                        "saturating_add",
+                        "saturating_sub",
+                        "abs_diff",
+                    ]);
+                    // Of signed lanes, that difference may not fit.
+                    let op = if ty.is_signed && op == "abs_diff" {
+                        "simd_max"
+                    } else {
+                        op
+                    };
+                    say!(text, "c = c.{op}({other});");
+                }
+                4 => {
+                    let op = self.rng.pick(&["eq", "ne", "lt", "le", "gt", "ge"]);
+                    say!(text, "let mask = c.simd_{op}({other});");
+                    say!(text, "c = mask.select(b, c);");
+                    self.keeps(text, "u64", "mask.to_bitmask()");
+                    let to = self.named("bool");
+                    let of = self.rng.pick(&["any", "all"]);
+                    say!(text, "{to} = mask.{of}();");
+                }
+                5 => {
+                    let all: Vec<String> = (0..count)
+                        .map(|_| self.rng.below(2 * count).to_string())
+                        .collect();
+                    say!(text, "c = c.shuffle({other}, [{}]);", all.join(", "));
+                }
+                6 => {
+                    let of = self.rng.pick(&["interleave", "deinterleave"]);
+                    say!(text, "let (one, two) = c.{of}({other});\nc = one ^ two;");
+                }
+                7 if name == "u8" => say!(text, "c = c.swizzle_dyn({other});"),
+                7 => say!(text, "c = c.reverse();"),
+                _ => say!(text, "c = !c;"),
+            }
+        }
+        let of = self
+            .rng
+            .pick(&["sum", "product", "min", "max", "and", "or", "xor"]);
+        self.keeps(text, name, &format!("c.reduce_{of}()"));
+        let at = self.rng.below(count);
+        self.keeps(text, name, &format!("c.to_array()[{at}]"));
+        if self.rng.one_in(3) {
+            let to = self.int();
+            if to.bits < 128 {
+                // Drops the bits that don't fit.
+                say!(text, "let other = c.cast::<{}>();", to.name);
+                self.keeps(text, to.name, "other.reduce_xor()");
+            }
+        }
+        if self.rng.one_in(3) {
+            let (one, two) = (self.variable(U64), self.variable(U64));
+            let (ty, bits) = self.rng.pick(&[("f32", "u32"), ("f64", "u64")]);
+            let op = self.rng.pick(&["+", "-", "*", "/"]);
+            say!(
+                text,
+                "let one = Simd::<{ty}, 4>::splat((({one} & 4095u64) as u32) as {ty});"
+            );
+            say!(
+                text,
+                "let two = Simd::<{ty}, 4>::from_array([1.5{ty}, ((({two} & 1023u64) | 1u64) as u32) as {ty}, 3.0{ty}, 0.25{ty}]);"
+            );
+            let at = self.rng.below(4);
+            self.keeps(
+                text,
+                bits,
+                &format!("(one {op} two).to_array()[{at}].to_bits()"),
+            );
+        }
+    }
+
+    /// One thread's use of them, so any order gives the same.
+    fn atomic(&mut self, text: &mut String) {
+        let (ty, name) = self.rng.pick(&[(U32, "AtomicU32"), (U64, "AtomicU64")]);
+        let from = self.operand(ty);
+        say!(text, "let all = {name}::new({from});");
+        for _ in 0..self.rng.within(1, 5) {
+            let (by, other) = (self.operand(ty), self.operand(ty));
+            let order = self
+                .rng
+                .pick(&["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"]);
+            match self.rng.below(5) {
+                0 | 1 => {
+                    let of = self.rng.pick(&[
+                        "fetch_add",
+                        "fetch_sub",
+                        "fetch_and",
+                        "fetch_or",
+                        "fetch_xor",
+                        "fetch_min",
+                        "fetch_max",
+                        "swap",
+                    ]);
+                    self.keeps(text, ty.name, &format!("all.{of}({by}, Ordering::{order})"));
+                }
+                2 => {
+                    let order = self.rng.pick(&["Relaxed", "Release", "SeqCst"]);
+                    say!(text, "all.store({by}, Ordering::{order});");
+                }
+                _ => {
+                    // Often what it holds.
+                    let expected = match self.rng.one_in(2) {
+                        true => "all.load(Ordering::Relaxed)".to_string(),
+                        false => other,
+                    };
+                    let failure = self.rng.pick(&["Relaxed", "Acquire", "SeqCst"]);
+                    say!(
+                        text,
+                        "match all.compare_exchange({expected}, {by}, Ordering::{order}, Ordering::{failure}) {{ Ok(it) => {{"
+                    );
+                    self.keeps(text, ty.name, "it");
+                    say!(text, "}} Err(it) => {{");
+                    self.keeps(text, ty.name, "!it");
+                    say!(text, "}} }}");
+                }
+            }
+        }
+        let order = self.rng.pick(&["Relaxed", "Acquire", "SeqCst"]);
+        self.keeps(text, ty.name, &format!("all.load(Ordering::{order})"));
+    }
+
     /// What the function got.
     fn bytes(&mut self, text: &mut String) {
         let to = self.variable(U64);
@@ -810,7 +981,7 @@ fn function(case: &Case) -> String {
 /// A program of these functions and what they need.
 pub fn program(cases: &[&Case], items: &Items) -> String {
     let functions: String = cases.iter().map(|it| function(it)).collect();
-    let mut text = format!("{HEAD}{functions}pub fn run(input: &[u8]) -> u64 {{\n");
+    let mut text = format!("{USES}{HEAD}{functions}pub fn run(input: &[u8]) -> u64 {{\n");
     say!(
         text,
         "if input.len() == 0 {{ return 0; }}\nlet own = &input[1..];\nmatch input[0] {{"

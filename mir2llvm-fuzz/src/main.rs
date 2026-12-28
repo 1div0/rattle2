@@ -80,7 +80,12 @@ fn arguments(words: &[String]) -> Result<Arguments> {
             "--tier1" => all.is_rattle = false,
             "--tier2" => all.is_rattle = true,
             "--start" => all.start = number(value()?)?,
-            "--seeds" => all.seeds = Some(number(value()?)?).filter(|it| *it > 0),
+            "--seeds" => {
+                all.seeds = match number(value()?)? {
+                    0 => return Err(format!("{word} takes at least 1")),
+                    it => Some(it),
+                }
+            }
             "--functions" => {
                 let count = usize::try_from(number(value()?)?).unwrap_or(usize::MAX);
                 if !(1..=rt::FUNCTIONS).contains(&count) {
@@ -110,7 +115,7 @@ fn campaign(arguments: &Arguments) -> Result<()> {
     std::fs::create_dir_all(&folder).map_err(|it| format!("{folder:?}: {it}"))?;
     let setup = Setup {
         folder: folder.clone(),
-        // The compiler's proofs of an index are for 64 bits, and it knows no other target.
+        // The harness for wasm32 only passes numbers, and these functions take bytes.
         has_wasm: !arguments.is_rattle,
         tamper: None,
         undecided: Default::default(),

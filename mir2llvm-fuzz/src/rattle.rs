@@ -95,7 +95,7 @@ impl Rattle {
         let cases = mir2llvm::tools::save(folder.join("cases"), &lines).map_err(wrong)?;
         let mut interpret = Command::new(self.tools.join("interpret"));
         interpret.arg(slice).args([ENTRY, "0"]);
-        let ran = execute(&mut interpret, folder, Some(&cases)).map_err(wrong)?;
+        let ran = execute(&mut interpret, folder, Some(&cases), RUNS).map_err(wrong)?;
         match ran.stopped {
             None if ran.answers.len() == all.len() => Ok(ran.answers),
             why => {

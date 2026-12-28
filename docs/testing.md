@@ -93,14 +93,6 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 
 `just mir2rs-corpus` runs Rattle's `language`, `library` and `programs` tests through `mir2rs`, and random programs from its generator, 15 for each of 21 topics. `rustc` compiles each with debug assertions. Its status and all it writes have to be what [Rattle's interpreter](../rattle/corpus/answers.py) gives with three seeds. This is **tested**, and proves nothing: the programs are compiled without their proofs.
 
-## Differential MIR fuzzing
-
-`just fuzz-mir --tier1 --seeds N --minutes M` generates deterministic `.mir` batches and compares checked `mir2llvm` at `-O0` with sanitized execution, optimized `mir2llvm` with `Facts::ALL`, `mir2rs`, and `mir2llvm-tv`. The generator returns initialized scalar values and canonicalized floating-point bits, so the byte comparisons do not depend on padding or NaN payload choices. A failing batch is reduced by the built-in delta shrinker and leaves the minimized MIR beside the failure report.
-
-On Linux, `just fuzz-mir --tier2 --seeds N --minutes M` also generates one deterministic `.rt` crate, builds it with pinned Rattle using `--unproved`, joins its MIR, slices it with `mirtext`, and uses `rattle/interpret` as the oracle. The same slice inputs are checked through `mir2llvm` at `-O0` and `-O3`, `mir2rs`, and `mir2llvm-tv`. The fixed path-scoped CI gates use one small Tier 1 batch and two Tier 2 seeds. Larger runs are useful for finding failures in `mirtext`, LLVM optimization and code generation, and the translation-validity models.
-
-Both fuzzers are **tests only**. Rattle's proof covers its pinned MIR. The generator, `mirtext`, `mir2llvm`, `mir2rs`, `mir2llvm-tv`, LLVM's `opt` and `llc`, the C harness, and the interpreter helper remain outside that proof boundary.
-
 | | Programs | The same | Refused by name | Skipped | Wrong |
 |---|---|---|---|---|---|
 | `language` | 157 | 133 | 24 | | 0 |
@@ -119,6 +111,25 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 - **Wrong answers**: a program's own `#[global_allocator]` was ignored, and Rust's used instead.
 - **Endless work**: a type's name could double with each level, and a function could need a copy for each of endlessly many types. The first now has a bound, and the second is refused.
 - **Refused for nothing**: a `dyn` whose code is written for each table that could be behind it, also calls what only some of them have. The others are now left out.
+
+## Random programs through all that runs MIR
+
+`just fuzz-mir` writes random programs, and compares what each way to run them answers for the same inputs. This is **tested**, and proves nothing: Rattle's proof ends at MIR, and a mistake that no seed reaches stays unseen.
+
+| | What it writes | Where | What has to agree |
+|---|---|---|---|
+| `--tier1` | MIR, as text | Any host | `mir2llvm` at `-O0` with its checks and AddressSanitizer, and at `-O3` with every fact; `mir2rs` in debug and release; both `mir2llvm` builds for wasm32, for what it takes there |
+| `--tier2` | Rattle, compiled with no proof | x86-64 and ARM64 Linux | The same but wasm32, and Rattle's interpreter |
+
+- **The validator** gets the functions too: [`mir2llvm-tv`](mir2llvm.md#each-function-against-its-mir) says whether the IR before `opt` means what the MIR does, for x86-64 Linux and in Tier 1 also for wasm32. A verdict of "wrong" or a refusal fails the run. One that no solver reaches in a second is **open**: the run counts those and goes on.
+- **Not all functions go to it.** It has no invariants for loops and guesses which of LLVM's memory is for which local, so it calls some right code wrong, such as an enum that is written in a branch. The generator marks those, and only runs them.
+- **What Tier 1 writes**: integers of every width, strict and wrapping operators, casts, floats, SIMD, memory, calls, branches and loops. On wasm32, an operator that overflows only at 32 bits has to trap.
+- **What Tier 2 writes**: structs, enums with niches, generics, `dyn`, closures, arrays, slices, `Vec`, integers up to 128 bits, floats, `Simd`, and atomics of one thread. Every operator gets operands that it is defined for, because nothing proves that.
+- **What it never compares**: padding, and the bits of a NaN, which no two of these promise to be the same. A function gives a hash of its own variables.
+- **When they differ**, it takes parts out for as long as it still fails, and writes what is left to `.tmp/fuzz`, with the command that does it again. Fix the bug, and add that program to the tests of the crate that had it.
+- **How long**: `--seeds N` for so many programs, `--minutes M` for so much time, `--start SEED` for the first seed, and `--functions N` for how many functions each has. `just ci` runs one small program of each tier, with a fixed seed.
+
+It found no wrong code from `mir2llvm` or `mir2rs` so far. It found five kinds of right code that `mir2llvm-tv` called wrong or never got done with, all fixed. Those that a small case shows have [tests](../mir2llvm-tv/tests).
 
 ## Programs that others wrote
 
