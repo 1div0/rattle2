@@ -9,7 +9,7 @@ use crate::llvm::{self, Function, Initial, Instruction, Operand as Llvm, Target,
 use crate::lockstep;
 use crate::rope::Rope;
 use crate::source::Address;
-use crate::term::{Float, Node, Space, T, Terms, mask, signed};
+use crate::term::{Node, Space, T, Terms, mask, signed};
 use crate::walk::{
     Here, Notes, Object, Obligation, Owner, Place, Private, Reg, State, Step, Stop, Value, Walk,
     failed,
@@ -18,7 +18,7 @@ use rattle_ir::arms;
 use rattle_ir::syntax::{Constant, Opened, Ty};
 use rattle_ir::types::{Environment, HEAP, Id, Result, Type, Types, lookup, pick};
 use rattle_lower::lines::Lines;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 /// What a function that finds its way by a table is for.
@@ -121,6 +121,9 @@ pub struct Module<'p> {
     pub tables: BTreeMap<u128, Id>,
     opened: Vec<Table<'p>>,
     pub compares_tables: bool,
+    /// The functions whose address something takes, and the types of the arguments and the result of each call by a pointer.
+    pointers: BTreeSet<(String, Vec<Id>)>,
+    pointer_calls: BTreeSet<(Vec<Id>, Id)>,
     /// Where the walk through this item is, and the goals that it left so far.
     pub here: Here<'p>,
     pub obligations: Vec<Obligation>,
@@ -145,6 +148,8 @@ impl<'p> Module<'p> {
             tables: BTreeMap::new(),
             opened: Vec::new(),
             compares_tables: false,
+            pointers: BTreeSet::new(),
+            pointer_calls: BTreeSet::new(),
             here: Here::default(),
             obligations: Vec::new(),
             tables_space,
@@ -290,11 +295,6 @@ impl<'p> Module<'p> {
         self.terms.constant(space.0.into(), 32)
     }
 
-    pub fn fits_float(&mut self, op: Float, a: T, width: u32) -> T {
-        let width = self.terms.constant(width.into(), 8);
-        self.terms.float(op, vec![a, width], 1)
-    }
-
     /// What LLVM calls a rounding.
     pub fn rounding(&self, name: &str) -> Option<&'static str> {
         Some(match name {
@@ -349,6 +349,41 @@ impl<'p> Module<'p> {
             true => Ok(()),
             false => Err(format!("a call of {path} has other types than it")),
         }
+    }
+
+    /// Notes that something takes the address of this, if it is a function.
+    pub fn points_to(&mut self, symbol: &Symbol) {
+        if let Symbol::Function(path, arguments) = symbol {
+            self.pointers.insert((path.clone(), arguments.clone()));
+        }
+    }
+
+    /// Notes a call by a pointer.
+    pub fn calls_pointer(&mut self, types: Vec<Id>, result: Id) {
+        self.pointer_calls.insert((types, result));
+    }
+
+    /// Whether each call by a pointer has just the types of what can be there. Rattle's proof has them the same, but takes `usize` for
+    /// `u64`. So with 32 bits, no function here may have the types of a call for Rattle alone.
+    fn all_pointers(&mut self) -> Step<()> {
+        for (path, arguments) in self.pointers.clone() {
+            let (own, own_result) = self.types_of(&path, &arguments)?;
+            for (types, result) in self.pointer_calls.clone() {
+                let pairs = || own.iter().copied().zip(types.iter().copied());
+                if own.len() == types.len()
+                    && self.are_same_in_rattle(own_result, result)
+                    && pairs().all(|(a, b)| self.are_same_in_rattle(a, b))
+                    && !(self.are_same(own_result, result)
+                        && pairs().all(|(a, b)| self.are_same(a, b)))
+                {
+                    return Err(format!(
+                        "a call by a pointer may be of {path}, which has other types with 32 bits"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
     }
 
     // ---- The whole module
@@ -407,6 +442,15 @@ impl<'p> Module<'p> {
             "which tables each `dyn` can have".into(),
             tables,
         );
+        if self.llvm.target.pointer_bits() != 64 {
+            let pointers = self.all_pointers();
+            self.reports(
+                &mut reports,
+                "pointers".into(),
+                "which functions each call by a pointer can have".into(),
+                pointers,
+            );
+        }
         // Whatever was checked calls and names only what was checked too, wherever MIR lets it get to.
         let is_all = reports
             .iter()
@@ -657,7 +701,9 @@ impl<'p> Module<'p> {
                     }
                     Purpose::Pointer(index, more) => {
                         let (path, all) = walk.m.types.method(witness, trait_name, *index, more)?;
-                        let it = walk.symbol(Symbol::Function(path, all));
+                        let symbol = Symbol::Function(path, all);
+                        walk.m.points_to(&symbol);
+                        let it = walk.symbol(symbol);
                         Rope::term(&walk.m.terms, it)
                     }
                     Purpose::Call(index, more, ..) => {
@@ -826,7 +872,9 @@ impl<'p> Module<'p> {
             }
             Constant::Function(path, arguments) => {
                 let arguments = pick(environment, arguments)?;
-                image.points(at, Symbol::Function(path.clone(), arguments), 0);
+                let symbol = Symbol::Function(path.clone(), arguments);
+                self.points_to(&symbol);
+                image.points(at, symbol, 0);
             }
             Constant::Table(term) => {
                 let witness = lookup(environment, *term)?;
