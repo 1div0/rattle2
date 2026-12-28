@@ -64,7 +64,7 @@ pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
         Ok(())
     } else {
         let error = io::Error::last_os_error();
-        (error.raw_os_error() == Some(libc::ESRCH))
+        (error.raw_os_error() == Some(libc::ESRCH) && signal.as_raw() != 0)
             .then_some(())
             .ok_or(error)
     }
@@ -149,5 +149,6 @@ mod test {
     fn an_exited_tree_is_already_killed() {
         assert!(kill_process_tree(i32::MAX, Signal::KILL).is_ok());
         assert!(kill_process(i32::MAX, Signal::KILL).is_ok());
+        assert!(kill_process(i32::MAX, Signal::ZERO).is_err());
     }
 }

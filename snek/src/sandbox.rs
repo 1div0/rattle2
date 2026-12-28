@@ -38,7 +38,16 @@ const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
 #[used]
 static SOURCE_MARKER: &[u8] =
     concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST")).as_bytes();
-const SOURCE: &str = env!("SNEK_SANDBOX_DIGEST");
+
+fn source() -> Result<Digest> {
+    let source = SOURCE_MARKER
+        .strip_prefix(b"SNEK_SANDBOX_DIGEST=")
+        .context("invalid sandbox source marker")?;
+    std::str::from_utf8(source)
+        .context("sandbox source marker isn't UTF-8")?
+        .parse()
+        .context("invalid sandbox source digest")
+}
 pub struct Done {
     pub status: u8,
     pub outputs: Outputs,
@@ -116,7 +125,7 @@ impl Sandbox {
         } else {
             Digest::of(&[])
         };
-        let source = SOURCE.parse().context("invalid sandbox source digest")?;
+        let source = source()?;
         let sealed = Sealed {
             stdlib: pins.stdlib.clone(),
             checkout: pins.checkout.clone(),

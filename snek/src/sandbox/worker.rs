@@ -65,7 +65,7 @@ pub(crate) fn main() -> Result<u8> {
         work_root,
         worker: hash(&File::open(std::env::current_exe()?)?)?,
         image_tools: Digest::of(&[]),
-        source: SOURCE.parse().context("invalid sandbox source digest")?,
+        source: source()?,
     };
     #[cfg(unix)]
     let cores = if command.first().is_some_and(|op| op == "answers") {

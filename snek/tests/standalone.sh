@@ -214,12 +214,12 @@ fi
 # Check the stale proof without building and caching a runner for a one-off sandbox.
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another sandbox"
 says 'rattle/doubled mir: stale'
-# The worker digest sees this executable change, so the proof is stale too.
+# Only worker steps use this executable. Direct proofs retain their keys.
 planted "$work/print" 'SNEK_PRINT_DIGEST='
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
-says 'rattle/doubled mir: stale'
+says 'rattle/doubled mir: proven'
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
-jq -e '(.ran | index("doubled.print")) != null and .reused == 0' "$work/log" >/dev/null || fail "the changed worker was reused"
+jq -e '(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"] and .reused == 10' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"
