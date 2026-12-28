@@ -316,6 +316,22 @@ allocator and CGU count in each pair:
 | 64 | none | 179,904,672 | 54,289,161 | 17,032,542 | 1,040 | 565,744 |
 | 64 | thin | 171,624,793 | 51,668,201 | 16,248,655 | 1,040 | 773,560 |
 
+The corresponding one-run ARM64 `moq_wire` control gave these rows:
+
+| CGUs | LTO | Instructions | Cycles | ns | Peak RSS KiB | Binary bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | none | 423,026,969 | 146,127,657 | 47,323,411 | 3,956 | 587,840 |
+| 4 | none | 458,251,339 | 154,767,582 | 50,319,997 | 4,648 | 1,174,576 |
+| 4 | thin | 444,439,171 | 151,916,675 | 48,704,652 | 4,580 | 1,392,504 |
+| 64 | none | 459,978,588 | 156,326,135 | 49,798,675 | 4,572 | 1,282,144 |
+| 64 | thin | 444,218,993 | 152,754,915 | 51,540,284 | 4,456 | 1,545,128 |
+
+The same one-run compile control for `moq_wire` measured 5,470 ms and
+162,296 KiB for 4 CGUs without LTO, 7,030 ms and 483,608 KiB with ThinLTO,
+1,840 ms and 388,076 KiB for 64 CGUs without LTO, and 2,020 ms and 784,664
+KiB with ThinLTO. These compile values are wall time and peak RSS for the
+hosted link step.
+
 These are directional smoke measurements rather than a release benchmark.
 The x86-64 run was attempted on the requested Azure and Fedora hosts. Azure
 reported unavailable PMU counters, and Fedora's perf workload was not visible
@@ -328,6 +344,12 @@ and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
 hosted Rattle self-compilation, and wasm binary-size comparison remain
 follow-up measurements. The implementation keeps the safe one-CGU system
 allocator default until those lanes provide comparable data.
+
+The `SMALL = 64` cross-unit copy control is the existing `64 without copies`
+column above. It measures the same ARM64 programs with those available-
+externally copies removed. The resulting 3.79x to 12.68x runtime penalties are
+why ThinLTO retains the copies as a pre-link inlining hint rather than dropping
+them speculatively.
 
 - **All facts together gain about 1%** on the large crates, and 1% to 4% of the size. `mir2rs` already tells `rustc` what can't overflow.
 - On `wire_simd` they help ARM64 and hurt x86-64: fewer instructions, but 10% more cycles.
