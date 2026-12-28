@@ -13,7 +13,7 @@ use crate::map::Map;
 use crate::modules::{Module, Modules};
 use crate::ops::{self, Scalar};
 use crate::surface::Kind;
-use crate::syntax::{Constant, Inline, Term, Ty};
+use crate::syntax::{Binary, Constant, Inline, Mode, Rvalue, Statement, Term, Ty, Vector};
 use crate::types::{Environment, HEAP, Held, Id, Result, Type, Types, pick};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
@@ -260,9 +260,34 @@ impl Emitter<'_, '_> {
     /// The function's own attributes. Rust may ignore each of them, as Rattle may.
     fn attributes(&self, path: &str) -> String {
         let hint = self.types.program.functions[path].hint;
+        let is_shift_wrapper = self.types.program.functions[path]
+            .body
+            .as_ref()
+            .ok()
+            .map(Vec::as_slice)
+            .is_some_and(|body| {
+                matches!(
+                    body,
+                    [
+                        Statement::Vector(
+                            _,
+                            Vector::EachLane(Rvalue::Binary(
+                                Binary::Shl(Mode::Wrapping) | Binary::Shr(Mode::Wrapping),
+                                _,
+                                _,
+                                _,
+                            )),
+                        ),
+                        Statement::Return(_)
+                    ]
+                )
+            });
         let inline = match hint.inline {
             None => "",
             Some(Inline::Always) if self.goal == Goal::Speed => fold::INLINE_ALWAYS,
+            Some(Inline::Hint) if self.goal == Goal::Speed && is_shift_wrapper => {
+                fold::INLINE_ALWAYS
+            }
             Some(Inline::Hint | Inline::Always) => "#[inline]\n",
             Some(Inline::Never) => "#[inline(never)]\n",
         };
