@@ -32,7 +32,7 @@ ENGINES = {
     "Chromium": ["node", TESTS / "browser.mjs"],
 }
 # Binaryen features used for the benchmark module.
-FEATURES = "reference-types bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
+FEATURES = "gc reference-types bulk-memory multivalue nontrapping-float-to-int sign-ext mutable-globals".split()
 
 def example(name):
     return REPO / os.environ.get("CARGO_TARGET_DIR", "target") / "release/examples" / name
