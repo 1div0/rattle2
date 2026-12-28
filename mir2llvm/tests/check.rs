@@ -146,6 +146,12 @@ fn check() -> Result<()> {
             name: "hosted".into(),
             run: Box::new(hosted::check),
         });
+        for level in [0, 1, 3] {
+            jobs.push(Job {
+                name: format!("stops-hosted-O{level}"),
+                run: Box::new(move |folder| hosted::stops(folder, level)),
+            });
+        }
     }
     if has(&parts, "shims") || has(&parts, "gate") {
         jobs.extend(rust_jobs(&rust, &runtimes));
@@ -430,10 +436,6 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         jobs.push(Job {
             name: format!("stops-library-O{level}"),
             run: Box::new(move |folder| linked_stops(folder, level)),
-        });
-        jobs.push(Job {
-            name: format!("stops-hosted-O{level}"),
-            run: Box::new(move |folder| hosted::stops(folder, level)),
         });
     }
     for level in [0, 3] {

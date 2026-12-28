@@ -81,6 +81,11 @@ def logged():
 exec {real} "$@"
 """)
         tool.chmod(0o755)
+    if plain := os.environ.get("MIR2LLVM_CLANG"):
+        tool = TOOLS / "plain-clang"
+        tool.write_text((TOOLS / "clang").read_text().replace(shutil.which("clang"), plain))
+        tool.chmod(0o755)
+        os.environ["MIR2LLVM_CLANG"] = str(tool)
     os.environ["PATH"] = f"{TOOLS}:{os.environ['PATH']}"
 
 
@@ -335,7 +340,8 @@ def run(crates, runs):
         source = ROOT / "mir2llvm/src/runtime.c"
         # Nix's `clang` adds a stack protector, which neither compiler here does.
         flags = ["-O2", "-std=c23", "-fPIC", "-ffunction-sections", "-fno-stack-protector"]
-        output("clang", *flags, "-c", source, "-o", folder / "runtime.o")
+        runtime = ["clang", *flags, "-c", source, "-o", folder / "runtime.o"]
+        output(*runtime)
         builds = {}
         for cpu in ["", "x86-64-v3"] if X64 else [""]:
             builds |= variants(crate, folder, options, cpu, whole)
@@ -350,6 +356,11 @@ def run(crates, runs):
             LOCAL.env = os.environ | {LOG: str(log)}
             made = builds[name]()
             commands[name] = log.read_text().splitlines() if log.exists() else []
+            if name.startswith("Rattle"):
+                # Nothing of ours is on the path inside.
+                commands[name].append(" ".join(map(str, [*inside, *build])))
+            elif "mir2llvm" in name and "whole" not in name:
+                commands[name].append(" ".join(map(str, runtime)))
             return made
 
         with ThreadPoolExecutor(4) as pool:

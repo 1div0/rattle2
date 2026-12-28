@@ -132,7 +132,7 @@ source "$ours/snek/tests/without-nix.sh"
 # Proving takes no LLVM, also where `mir2llvm` compiled our tools.
 unset MIR2LLVM_CLANG
 mkdir "$work/no-llvm"
-for it in clang opt llc; do
+for it in clang opt llvm-link llc; do
 	printf '#!/bin/sh\necho "a proof ran %s" >&2\nexit 1\n' "$it" >"$work/no-llvm/$it"
 done
 chmod +x "$work/no-llvm"/*
