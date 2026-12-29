@@ -1,0 +1,15 @@
+deps = []
+
+[rs]
+targets = ["host"]
+exports = [
+  "mir2llvm_wasm_rt::allocate",
+  "mir2llvm_wasm_rt::pop",
+  "mir2llvm_wasm_rt::release",
+  "mir2llvm_wasm_rt::resize",
+  "mir2llvm_wasm_rt::start",
+  "mir2llvm_wasm_rt::end",
+  "mir2llvm_wasm_rt::compare",
+  "mir2llvm_wasm_rt::interpreter_cases",
+]
+interpreted = ["mir2llvm_wasm_rt::interpreter_cases"]

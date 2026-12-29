@@ -123,7 +123,9 @@ fn a_wide_helper_stays_only_where_it_is_called() {
         .lines()
         .filter(|it| it.starts_with("define ") && !it.starts_with("define internal fastcc "))
         .collect();
-    assert_eq!(shown.len(), 10, "{shown:?}");
+    assert_eq!(shown.len(), 15, "{shown:?}");
+    assert!(text.contains("\"no-builtins\""));
+    assert!(text.contains("define hidden i128 @__muloti4(i128 %a0, i128 %a1, ptr %a2)"));
     for it in shown {
         assert!(it.starts_with("define hidden "), "{it}");
         assert!(it.contains(") #0 "), "{it}");

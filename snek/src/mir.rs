@@ -67,7 +67,7 @@ pub fn committed(folder: &Path) -> Result<Digest> {
     let names: Vec<_> = names.into_iter().collect();
     ensure!(
         text == expected,
-        "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 or ARM64 Linux, `snek prove --write` writes them again, and deletes any that is no longer made",
+        "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek prove --write` writes them again, and deletes any that is no longer made",
         folder.display(),
         names.join(", ")
     );
@@ -342,7 +342,7 @@ impl Releases<'_> {
                         .collect::<Vec<_>>()
                         .join(" ");
                     format!(
-                        "can't get the {} of {names}. On x86-64 or ARM64 Linux, `snek {} {names}` makes that, and `snek upload {names}` uploads it",
+                        "can't get the {} of {names}. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek {} {names}` makes that, and `snek upload {names}` uploads it",
                         mirs.kind.shown(),
                         mirs.kind.maker()
                     )

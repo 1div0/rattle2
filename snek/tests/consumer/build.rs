@@ -5,6 +5,8 @@ use std::{env, fs, io::ErrorKind, path::Path, process::Command};
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(rattle_packaged)");
+    println!("cargo::rustc-check-cfg=cfg(mir2rs_scalar)");
+    println!("cargo::rustc-check-cfg=cfg(mir2rs_test_sets)");
     println!("cargo::rerun-if-changed=snek.toml");
     println!("cargo::rerun-if-changed=mir/rpkg.sha256");
     let here = env::var("CARGO_MANIFEST_DIR").unwrap();

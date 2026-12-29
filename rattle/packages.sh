@@ -3,7 +3,7 @@
 #
 # Writes what an ARM64 bundle is bootstrapped from to this folder: the MIR of the pinned compiler and of our tools, as packages for
 # `mir2llvm`, the source of the compiler's Rust shims, and the hashes of the tools' sources. No proof covers any of it. It takes the
-# pinned bundle of this host, and every host gives the same bytes.
+# pinned bundle of this host. Byte-identical re-export on macOS remains unverified.
 set -euo pipefail
 
 [ $# = 1 ] || {
@@ -12,13 +12,14 @@ set -euo pipefail
 mkdir -p "$1"
 output=$(realpath "$1")
 cd "$(dirname "$0")/.."
+repo=$PWD
 rattle/snek.sh toolchain
 pins=$(rattle/snek.sh pins)
 eval "$pins"
 
 work=$(mktemp -d "$RATTLE_CACHE/work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-mkdir "$work"/{tools,export}
+mkdir "$work"/{tools,export,tmp,home}
 if [ -e "$STDLIB/hosted_mir" ]; then
 	cp "$STDLIB"/{join,hosted_mir} "$work/tools"
 else
@@ -26,7 +27,21 @@ else
 		python3 -I /ours/hosted/make.py
 		python3 -I -c "import sys; sys.path.insert(0, \"/ours\"); import steps; steps.make_on_compiler(\"join\", \"/ours/corpus/join/src/main.rt\")"'
 fi
-rattle/sandbox.sh --offline --empty-home --ro-bind "$STDLIB" /stdlib --ro-bind "$work/tools" /tools --bind "$work/export" /export \
-	--bind "$output" /out python3 -I /ours/hosted/compiler.py
+if [ "$(uname -s):$(uname -m)" = Darwin:arm64 ]; then
+	# macOS has no bwrap. The compiler export still stages every generated file under this run's work directory,
+	# and the pinned Rattle source and tools are read-only inputs.
+	(
+		# Rattle embeds source names in panic messages. Keep them independent of the checkout.
+		cd "$work"
+		ln -s "$repo/rattle" ours
+		RATTLE_STDLIB="$STDLIB" RATTLE_TOOLS="$work/tools" RATTLE_EXPORT="$work/export" RATTLE_OUT="$output" \
+			RATTLE_SOURCE="$RATTLE_CACHE/src" RATTLE_OURS=ours RATTLE_TMP=tmp \
+			HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$work/home/cargo" \
+			python3 -I "$repo/rattle/hosted/compiler.py"
+	)
+else
+	rattle/sandbox.sh --offline --empty-home --ro-bind "$STDLIB" /stdlib --ro-bind "$work/tools" /tools --bind "$work/export" /export \
+		--bind "$output" /out python3 -I /ours/hosted/compiler.py
+fi
 rattle/helpers.sh >"$output/helpers.sha256"
 (cd "$output" && sha256sum ./*)

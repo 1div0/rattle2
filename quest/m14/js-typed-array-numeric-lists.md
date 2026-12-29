@@ -4,7 +4,7 @@
 
 Generalize [`snek-ts`](/snek-ts/src/lib.rs), [`mir2llvm/web.mjs`](/mir2llvm/web.mjs), and `snek-ffi`'s Node JS wrapper ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs)) from `u8`-only `Uint8Array` to matching JS TypedArrays (`Int8Array`, `Uint8Array`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `BigInt64Array`, `BigUint64Array`, `Float32Array`, `Float64Array`) for `copyOut`, `copyIn`, and scoped zero-copy `withView()` (introduced by [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) on all fixed-width numeric `Vec<T>` and `&[T]` lists (excluding `String`/`&str`, `bool`, `u128`/`i128`, and word-sized `usize`/`isize`), keeping plain Rattle `pub struct`s and explicit per-column conversions intact.
 
-Non-goals: introducing a bespoke auto-unpacking columnar-record ABI (which violates the 2026-12-24 explicit-copy decision in [`quest/m13/README.md`](/quest/m13/README.md#plan)), converting `bool`, `u128`/`i128`, or word-sized `usize`/`isize` lists to TypedArrays, rewriting Node's `.rt` N-API glue to call `napi_create_typedarray` before [`/quest/m13/spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md) settles, or extending Rattle's MIR proof beyond MIR.
+Non-goals: introducing a bespoke auto-unpacking columnar-record ABI (which violates the 2026-12-24 explicit-copy decision in [`quest/m13/README.md`](/quest/m13/README.md#plan)), converting `bool`, `u128`/`i128`, or word-sized `usize`/`isize` lists to TypedArrays, rewriting Node's `.rt` N-API glue to call `napi_create_typedarray` before [the direct trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) settles, or extending Rattle's MIR proof beyond MIR.
 
 ## Plan
 
@@ -54,7 +54,7 @@ Implementation steps:
    - Keep `snek js` and Node `Api` types and behavior identical without touching `.rt` N-API glue.
 
 4. **Docs, test harness updates & verification (proven vs tested):**
-   - Update [`docs/mir2llvm.md`](/docs/mir2llvm.md#for-the-web) (where `withView(handle, fn)` starts `Uint8Array`-only after [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) and [`docs/snek-ffi.md`](/docs/snek-ffi.md#node-and-react-native) (Node numeric list representation) to document the generalized TypedArray `copyOut`/`copyIn`/`withView` surface, exclusions (`String`/`&str` for `withView`, plus `bool`, `u128`/`i128`, `usize`/`isize`), and the `Array.from` note when mapping TypedArrays to non-numeric outputs.
+   - Update [`docs/mir2llvm.md`](/docs/mir2llvm.md#for-the-web) (where `withView(handle, fn)` starts `Uint8Array`-only after [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) and [`docs/snek-ffi.md`](/docs/snek-ffi.md#node) (Node numeric list representation) to document the generalized TypedArray `copyOut`/`copyIn`/`withView` surface, exclusions (`String`/`&str` for `withView`, plus `bool`, `u128`/`i128`, `usize`/`isize`), and the `Array.from` note when mapping TypedArrays to non-numeric outputs.
    - Update [`mir2llvm/tests/shared.mjs`](/mir2llvm/tests/shared.mjs#L105): restrict `hexOf` to unsigned `u8` (`bits === 8 && !signed`) and use `Array.from(items, (it, i) => this.show(item, [it], wanted?.[i]))` instead of `items.map(...)` so TypedArray returns do not coerce stringified `u64`/`i64` values during replay.
    - Update [`snek-ts/src/test.rs`](/snek-ts/src/test.rs#L79) (`qualified_names_survive_a_different_export_order` and new tests for all 10 TypedArray types plus `bool`, `u128`/`i128`, `usize`/`isize`, `f32`/`f64`/`MaybeNan`).
    - **Proven:** None — JS/TS runtime and FFI wrapper only; Rattle's proof covers 64-bit MIR and stops at MIR.
@@ -70,9 +70,9 @@ Implementation steps:
 
 ## Closes
 
-- https://github.com/kixel-ai/snek/issues/649
+- [#649](https://github.com/kixel-ai/snek/issues/649)
 
 ## Related
 
 - [Layout-match mir2rs enums and emit TRef<'a> views for Value structs](/quest/m9/mir2rs-borrowed-value-views.md) - complementary zero-copy `&[T]` view ergonomics in Rust
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - settles FFI glue architecture before adding native N-API `napi_create_typedarray` in `.rt` glue
+- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/docs/direct-mir2llvm-ffi-spike.md) - settles FFI glue architecture before adding native N-API `napi_create_typedarray` in `.rt` glue

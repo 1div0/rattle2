@@ -3,7 +3,7 @@
 
 use super::{Description, RUNTIME, Source, translate, typescript};
 use crate::tools::{self, run_within, save};
-use crate::{Options, Target, wide};
+use crate::{Options, Request, Target, wide};
 use rattle_ir::types::Result;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -80,15 +80,12 @@ impl Package {
         };
         let index = serde_json::to_string(&index).map_err(|it| it.to_string())?;
 
-        let mut objects = vec![object(work, "module", &web.module.text, level)?];
-        objects.push(runtime(work, level)?);
-        let mut helpers = None;
-        if web.module.needs_wide {
-            helpers = Some(object(work, "wide", &wide(&options)?.text, level)?);
-        }
+        let module = object(work, "module", &web.module.text, level)?;
         let linked = work.join("linked.wasm");
         run_within(
-            linker(&objects, helpers.as_deref()).arg("-o").arg(&linked),
+            linker(work, level, &[module])?
+                .args(["--strip-all", "-o"])
+                .arg(&linked),
             LIMIT,
         )?;
         let wasm = work.join("index.wasm");
@@ -124,50 +121,88 @@ impl Package {
 /// An object of a module's text.
 fn object(work: &Path, name: &str, text: &str, level: Level) -> Result<PathBuf> {
     let from = save(work.join(name).with_extension("ll"), text)?;
+    compile(&from, level)
+}
+
+fn compile(from: &Path, level: Level) -> Result<PathBuf> {
     let (bitcode, object) = (from.with_extension("bc"), from.with_extension("o"));
     let passes = match level {
         Level::Speed => "default<O3>",
         // LLVM 23 has no `Oz` of its own any more, and takes the `minsize` of each function instead.
         Level::Size => "default<O2>",
     };
-    run_within(&mut tools::passes(passes, &from, &bitcode), LIMIT)?;
+    run_within(&mut tools::passes(passes, from, &bitcode), LIMIT)?;
     let mut llc = Command::new("llc");
     llc.args(["-O3", "-filetype=obj"]).arg(&bitcode);
     run_within(llc.arg("-o").arg(&object), LIMIT)?;
     Ok(object)
 }
 
-/// The object of `wasm32.c`.
-pub fn runtime(work: &Path, level: Level) -> Result<PathBuf> {
+/// Optimize the driver and steps together so the plan need not go through memory.
+fn runtime(work: &Path, level: Level, options: &Options) -> Result<PathBuf> {
+    let package = rattle_ir::pkg::Package::read(include_bytes!("../mir2llvm_wasm_rt.rpkg.json"))?;
+    let exports = [
+        "allocate", "pop", "release", "resize", "start", "end", "compare",
+    ]
+    .map(|name| format!("mir2llvm_wasm_rt::{name}"));
+    let request = Request {
+        exports: &exports,
+        interface: Some(&package.interface),
+        ..Request::default()
+    };
+    let steps = crate::translate(&package.program, &request, options)?;
+    let steps = save(work.join("steps.ll"), &steps.text)?;
     let source = save(work.join("wasm32.c"), RUNTIME)?;
-    let object = source.with_extension("o");
+    let driver = work.join("driver.bc");
     let mut clang = tools::plain_clang(Target::Wasm32);
-    // Or `clang` makes a call of `memcmp` of the loop that is `memcmp`.
-    clang.args(["-std=c23", "-fno-builtin", "-Wall", "-Wextra", "-Werror"]);
+    clang.args([
+        "-std=c23",
+        "-fno-builtin",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-emit-llvm",
+        "-c",
+    ]);
     clang.arg(match level {
         Level::Speed => "-O2",
         Level::Size => "-Oz",
     });
-    run_within(clang.arg("-c").arg(&source).arg("-o").arg(&object), LIMIT)?;
-    Ok(object)
+    run_within(clang.arg(&source).arg("-o").arg(&driver), LIMIT)?;
+    let combined = work.join("runtime.linked");
+    run_within(
+        Command::new("llvm-link")
+            .arg("--internalize")
+            .arg(driver)
+            .arg(steps)
+            .arg("-o")
+            .arg(&combined),
+        LIMIT,
+    )?;
+    compile(&combined, level)
 }
 
-/// `wasm-ld`, which refuses each function that nothing defines. The helpers are only linked if something calls one.
-pub fn linker(objects: &[PathBuf], helpers: Option<&Path>) -> Command {
+/// Link the driver and offer every wide helper. Even a checked u64 product
+/// can need __multi3 after legalization. Unreferenced sections cost nothing.
+pub fn linker(work: &Path, level: Level, objects: &[PathBuf]) -> Result<Command> {
+    let options = Options {
+        target: Target::Wasm32,
+        no_builtins: true,
+        is_small: level == Level::Size,
+        ..Options::default()
+    };
+    let runtime = runtime(work, level, &options)?;
+    let helpers = object(work, "wide", &wide(&options)?.text, level)?;
     let mut linker = Command::new("wasm-ld");
     linker
-        .args([
-            "--no-entry",
-            "--gc-sections",
-            "--stack-first",
-            "--strip-all",
-        ])
+        .args(["--no-entry", "--gc-sections", "--stack-first"])
         .args(["-z", &format!("stack-size={STACK}")])
-        .args(objects);
-    if let Some(it) = helpers {
-        linker.arg("--start-lib").arg(it).arg("--end-lib");
-    }
-    linker
+        .args(objects)
+        .arg(runtime)
+        .arg("--start-lib")
+        .arg(helpers)
+        .arg("--end-lib");
+    Ok(linker)
 }
 
 fn optimizer(from: &Path, features: &str, level: Level, to: &Path) -> Result<Command> {

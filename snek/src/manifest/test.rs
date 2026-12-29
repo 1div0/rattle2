@@ -268,8 +268,6 @@ fn an_unknown_key_is_refused() {
     for more in [
         "target = []\n",
         "[rattle.stdlib]\n",
-        "[rattle.hosts.aarch64-darwin]\ncompiler = \"f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0\"\n\
-         stdlib = \"ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa\"\n",
         "[rattle.hosts.aarch64-linux]\ncompiler = \"f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0\"\n",
         "[upstream.a]\nurl = \"\"\npin = {}\n",
     ] {
@@ -280,6 +278,12 @@ fn an_unknown_key_is_refused() {
         };
         assert!(toml::from_str::<Root>(&text).is_err(), "{more}");
     }
+}
+
+#[test]
+fn apple_arm64_is_a_proving_host() {
+    assert_eq!(Host::of("aarch64", "macos"), Some(Host::Arm64Darwin));
+    assert_eq!(Host::Arm64Darwin.as_str(), "aarch64-darwin");
 }
 
 #[test]

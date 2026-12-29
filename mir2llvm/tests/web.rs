@@ -122,6 +122,14 @@ fn agrees(name: &str, exports: Option<Vec<String>>) {
 }
 
 #[test]
+fn runtime_steps() {
+    agrees(
+        "mir2llvm_wasm_rt",
+        Some(vec!["mir2llvm_wasm_rt::interpreter_cases".into()]),
+    );
+}
+
+#[test]
 fn varint() {
     agrees("varint", None);
 }
@@ -408,14 +416,62 @@ fn a_slice_of_words_has_four_bytes_for_each() {
 
 // ---- The runtime
 
+/// The runtime links without imports, so the function indices in disassembly
+/// start at zero. Check even paths through helpers outlined for size.
+fn check_runtime_calls(module: &Path, helpers: &[&str]) {
+    let dump = engines::succeeds(
+        Command::new("llvm-objdump")
+            .args(["-d", "--no-show-raw-insn"])
+            .arg(module),
+    );
+    let mut functions: Vec<(&str, Vec<usize>)> = Vec::new();
+    for line in dump.lines() {
+        if let Some((_, label)) = line.split_once(" <")
+            && let Some(name) = label.strip_suffix(">:")
+            && name != "CODE"
+        {
+            functions.push((name, vec![]));
+        }
+        let mut words = line.split_whitespace();
+        match words.nth(1) {
+            Some("call" | "return_call") => {
+                let to = words
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .expect("direct function index");
+                functions.last_mut().unwrap().1.push(to);
+            }
+            Some(op) if op.contains("call") => panic!("unexpected call: {line}"),
+            _ => {}
+        }
+    }
+    // There is no reason for a runtime function to recurse, even indirectly.
+    fn visit(i: usize, functions: &[(&str, Vec<usize>)], path: &mut Vec<usize>) {
+        let (name, calls) = &functions[i];
+        assert!(!path.contains(&i), "recursive call to {name} via {path:?}");
+        path.push(i);
+        for &j in calls {
+            let target = functions[j].0;
+            if target.starts_with("__") || matches!(target, "memcmp" | "bcmp") {
+                panic!("unexpected libcall from {name} to {target}");
+            }
+            visit(j, functions, path);
+        }
+        path.pop();
+    }
+    for name in helpers {
+        assert!(functions.iter().any(|(it, _)| it == name), "missing {name}");
+    }
+    for i in 0..functions.len() {
+        visit(i, &functions, &mut Vec::new());
+    }
+}
+
 /// The allocator does what a list of its blocks says, and the functions for 128 bits what `BigInt` does.
 #[test]
 fn the_runtime() {
-    let work = tempfile::tempdir().expect("a folder");
-    let out = work.path().join("runtime.wasm");
-    let object = web::runtime(work.path(), Level::Speed).expect("an object");
-    let mut linker = web::linker(&[object], None);
-    for it in [
+    let helpers = [
         "mir2llvm_reallocate",
         "mir2llvm_allocate_zeroed",
         "mir2llvm_compare_bytes",
@@ -426,13 +482,26 @@ fn the_runtime() {
         "__ashlti3",
         "__lshrti3",
         "__ashrti3",
-    ] {
-        linker.arg(format!("--export={it}"));
-    }
-    engines::succeeds(linker.arg("-o").arg(&out));
-    let given = json!({ "run": "runtime", "module": out });
-    for seen in everywhere(&Engine::ALL, &given) {
-        assert_eq!(seen, json!(true));
+    ];
+    for level in [Level::Speed, Level::Size] {
+        let work = tempfile::tempdir().expect("a folder");
+        let out = work.path().join("runtime.wasm");
+        let mut linker = web::linker(work.path(), level, &[]).expect("the runtime");
+        for it in helpers {
+            linker.arg(format!("--export={it}"));
+        }
+        let linked = work.path().join("linked.wasm");
+        engines::succeeds(linker.arg("-o").arg(&linked));
+        fs::rename(&linked, &out).expect("save the unconstrained runtime");
+        check_runtime_calls(&out, &helpers);
+        // Start with a 1 MiB stack and just under 1 MiB of heap. One
+        // more page will fit a 1 MiB allocation, but not the preferred four.
+        linker.args(["--initial-memory=2097152", "--max-memory=2162688"]);
+        engines::succeeds(&mut linker);
+        let given = json!({ "run": "runtime", "module": out, "limited": linked });
+        for seen in everywhere(&Engine::ALL, &given) {
+            assert_eq!(seen, json!(true));
+        }
     }
 }
 

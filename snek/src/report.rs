@@ -550,7 +550,7 @@ pub fn explain(
                 "its inputs are the same, but no run with them had passed, or the cache no longer has it"
                     .to_owned()
             },
-            Why::Asked => "its inputs are the same, but `--no-cache` asked for it".to_owned(),
+            Why::Asked => "its inputs are the same, but this run explicitly asked for it".to_owned(),
             _ => "a trial always runs".to_owned(),
         };
         let word = if step.has_failed { "failed" } else { "ran" };
