@@ -1,5 +1,6 @@
 //! Offline publication checks with platform commands replaced by deterministic stubs.
 
+use base64::Engine as _;
 use flate2::{Compression, write::GzEncoder};
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
@@ -7,6 +8,8 @@ use std::path::Path;
 use std::process::Command;
 use tar::Builder;
 use tempfile::TempDir;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 fn executable(path: &Path, body: &str) {
     fs::write(path, body).expect("write stub");
@@ -63,6 +66,49 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         .finish()
         .expect("gzip finish");
 
+    let wheel = artifacts.path().join("snek_moq-0.0.0-py3-none-any.whl");
+    let mut writer = ZipWriter::new(File::create(&wheel).expect("wheel"));
+    let options = SimpleFileOptions::default();
+    let body = b"print('snek')\n";
+    writer
+        .start_file("snek_moq/file.py", options)
+        .expect("wheel file");
+    std::io::Write::write_all(&mut writer, body).expect("wheel body");
+    let attestation = serde_json::json!({
+        "name": "snek_moq",
+        "version": "0.0.0",
+        "source_commit": source_commit.clone(),
+        "mir": {},
+        "targets": [
+            "linux-arm64",
+            "linux-x64",
+            "mac-arm64",
+            "mac-x64",
+            "windows-arm64",
+            "windows-x64"
+        ],
+        "files": {"snek_moq/file.py": snek::Digest::of(body).to_string()}
+    })
+    .to_string();
+    let digest =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(snek::Digest::of(body).as_bytes());
+    let attestation_digest = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(snek::Digest::of(attestation.as_bytes()).as_bytes());
+    let record = format!(
+        "snek_moq/file.py,sha256={digest},{}\nsnek_moq-0.0.0.dist-info/snek-ffi.json,sha256={attestation_digest},{}\nsnek_moq-0.0.0.dist-info/RECORD,,\n",
+        body.len(),
+        attestation.len()
+    );
+    writer
+        .start_file("snek_moq-0.0.0.dist-info/snek-ffi.json", options)
+        .expect("wheel attestation");
+    std::io::Write::write_all(&mut writer, attestation.as_bytes()).expect("attestation body");
+    writer
+        .start_file("snek_moq-0.0.0.dist-info/RECORD", options)
+        .expect("wheel record");
+    std::io::Write::write_all(&mut writer, record.as_bytes()).expect("record body");
+    writer.finish().expect("wheel finish");
+
     let rattle_commit = fs::read_to_string(root.join("snek.toml"))
         .expect("snek.toml")
         .lines()
@@ -80,7 +126,7 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         "source_commit": source_commit,
         "rattle_commit": rattle_commit,
         "mir": {},
-        "artifacts": ["snek_moq-web-0.0.0.tgz"]
+        "artifacts": ["snek_moq-web-0.0.0.tgz", "snek_moq-0.0.0-py3-none-any.whl"]
     });
     fs::write(
         artifacts.path().join("metadata.json"),
@@ -100,6 +146,11 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         &stubs.path().join("npm"),
         "#!/bin/sh\ncase \"$1\" in view) printf '[]\\n';; *) exit 0;; esac\n",
     );
+    executable(
+        &stubs.path().join("curl"),
+        "#!/bin/sh\nprintf '404\\n' >&2\nexit 1\n",
+    );
+    executable(&stubs.path().join("uv"), "#!/bin/sh\nexit 0\n");
     let old_path = std::env::var("PATH").expect("PATH");
     let output = Command::new(env!("CARGO_BIN_EXE_snek"))
         .args([
@@ -124,4 +175,27 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("dry run"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args([
+            "ffi",
+            "publish",
+            "ffi",
+            "--version",
+            "0.0.0",
+            "--lang",
+            "python",
+            "--artifacts",
+            artifacts.path().to_str().expect("artifact path"),
+            "--dry-run",
+        ])
+        .current_dir(root)
+        .env("PATH", format!("{}:{old_path}", stubs.path().display()))
+        .output()
+        .expect("run python publish");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

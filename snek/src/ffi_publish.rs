@@ -191,12 +191,19 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
     {
         go_module_path_for_version(go_repo, &metadata.version)?;
     }
-    if languages.contains(&Language::Kotlin) && !request.dry_run {
+    if languages.contains(&Language::Kotlin) {
         ensure!(
             maven_url.is_some(),
             "Kotlin publishing needs release.ffi.{}.maven_url or MAVEN_REPOSITORY_URL",
             metadata.name
         );
+        check_maven_preflight(
+            &metadata,
+            &artifacts[&Language::Kotlin],
+            maven_group.as_deref(),
+            maven_url.as_deref(),
+            request.dry_run,
+        )?;
     }
     let registry_prior = registry_has_prior(
         &repo.root,
@@ -895,15 +902,19 @@ fn maven_has_prior(
         );
         return Ok(false);
     }
-    Ok(String::from_utf8(output.stdout)?
-        .split('<')
-        .filter_map(|part| {
-            part.strip_prefix("version>")
-                .and_then(|it| it.split_once('<'))
-                .map(|(it, _)| it)
-        })
-        .filter_map(|it| Version::parse(it).ok())
-        .any(|it| it < *requested))
+    Ok(maven_metadata_has_prior(
+        &String::from_utf8(output.stdout)?,
+        requested,
+    ))
+}
+
+fn maven_metadata_has_prior(metadata: &str, requested: &Version) -> bool {
+    metadata
+        .split("<version>")
+        .skip(1)
+        .filter_map(|part| part.split_once("</version>").map(|(it, _)| it))
+        .filter_map(|it| Version::parse(it.trim()).ok())
+        .any(|it| it < *requested)
 }
 fn discover_baseline(
     root: &Path,
@@ -1267,7 +1278,7 @@ fn historical_library(
             .context("baseline library.toml crate entry has no crate")?
             .to_owned();
         let values = if let Some(values) = item.get("exports") {
-            values
+            let values = values
                 .as_array()
                 .context("baseline library exports must be an array")?
                 .iter()
@@ -1277,7 +1288,13 @@ fn historical_library(
                         .map(str::to_owned)
                         .context("baseline library export must be a string")
                 })
-                .collect::<Result<Vec<_>>>()?
+                .collect::<Result<Vec<_>>>()?;
+            let crate_folder = historical_crate_folder(archive.path(), &name)?
+                .with_context(|| format!("baseline library has no folder for crate {name}"))?;
+            let manifest: toml::Table = fs::read_to_string(crate_folder.join("snek.toml"))?
+                .parse()
+                .with_context(|| format!("parse historical {name} manifest"))?;
+            expand_exports(&values, &manifest)?
         } else {
             let path = current
                 .crate_folders
@@ -1499,6 +1516,54 @@ fn exports_table(table: &toml::Table) -> Vec<String> {
             .collect();
     }
     exports
+}
+
+fn expand_exports(values: &[String], manifest: &toml::Table) -> Result<Vec<String>> {
+    let rs = manifest
+        .get("rs")
+        .and_then(toml::Value::as_table)
+        .context("historical crate has no [rs] table")?;
+    let all = rs
+        .get("exports")
+        .and_then(toml::Value::as_array)
+        .context("historical crate has no [rs].exports array")?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .context("historical [rs].exports entry must be a string")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let interpreted = rs
+        .get("interpreted")
+        .and_then(toml::Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .context("historical [rs].interpreted entry must be a string")
+                })
+                .collect::<Result<BTreeSet<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let mut result = Vec::new();
+    for value in values {
+        if let Some(prefix) = value.strip_suffix('*') {
+            result.extend(
+                all.iter()
+                    .filter(|export| export.starts_with(prefix) && !interpreted.contains(*export))
+                    .cloned(),
+            );
+        } else {
+            result.push(value.clone());
+        }
+    }
+    Ok(result)
 }
 fn cache_dir() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
@@ -1770,7 +1835,25 @@ fn check_tools(languages: &[Language], dry: bool) -> Result<()> {
         run_required("gh", &["auth".into(), "status".into()], None)
             .context("GitHub credentials are unavailable")?;
     }
+    if languages.contains(&Language::Python) {
+        ensure!(
+            python_credentials_available(),
+            "Python publishing credentials are unavailable"
+        );
+    }
     Ok(())
+}
+
+fn python_credentials_available() -> bool {
+    ["UV_PUBLISH_TOKEN", "TWINE_PASSWORD", "PYPI_TOKEN"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+        || std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some()
+        || std::env::home_dir()
+            .map(|home| {
+                home.join(".pypirc").is_file() || home.join(".config/pypa/.pypirc").is_file()
+            })
+            .unwrap_or(false)
 }
 #[allow(clippy::too_many_arguments)]
 fn dispatch(
@@ -1804,6 +1887,14 @@ fn dispatch(
             Language::Kotlin => maven(repo, metadata, files, maven_group, dry)?,
             Language::C | Language::Cpp => {}
             Language::Swift => {
+                destination_preflight(
+                    repo,
+                    metadata,
+                    files,
+                    swift.context("Swift destination missing")?,
+                    false,
+                    dry,
+                )?;
                 github_release(repo, metadata, files, commit, dry)?;
                 destination(
                     repo,
@@ -1992,76 +2083,172 @@ fn maven(
         }
         planned.push((file, extension, extension == "aar"));
     }
-    if !dry {
-        let url = url.as_deref().context("Maven deployment URL missing")?;
-        let base = format!(
-            "{}/{}/{}/{}",
-            url.trim_end_matches('/'),
-            group.replace('.', "/"),
-            metadata.name,
-            metadata.version
+    if !dry && maven_already_published(&url, group, metadata, &planned)? {
+        println!(
+            "skipping already-published Maven coordinates {group}:{}:{}",
+            metadata.name, metadata.version
         );
-        let mut paths = vec![format!("{base}/{}-{}.pom", metadata.name, metadata.version)];
-        paths.extend(planned.iter().map(|(_, extension, classifier)| {
-            let suffix = if *classifier { "-android" } else { "" };
-            format!(
-                "{base}/{}-{}{}.{}",
-                metadata.name, metadata.version, suffix, extension
-            )
-        }));
-        let present = paths
-            .iter()
-            .map(|path| maven_exists(path))
-            .collect::<Result<Vec<_>>>()?;
-        ensure!(
-            present.iter().any(|present| *present) == present.iter().all(|present| *present),
-            "Maven has a partial {}:{}:{} publication",
-            group,
-            metadata.name,
-            metadata.version
-        );
-        if present.iter().all(|present| *present) {
-            println!(
-                "skipping already-published Maven coordinates {group}:{}:{}",
-                metadata.name, metadata.version
-            );
-            return Ok(());
-        }
-        maven_dns_ownership(group)?;
+        return Ok(());
     }
-    for (file, packaging, classifier) in planned {
-        let packaging = packaging.to_owned();
-        if dry {
-            println!(
-                "maven validate {group}:{}:{}, {packaging}, {}",
-                metadata.name,
-                metadata.version,
-                file.display()
-            );
-        } else {
-            let mut args = vec![
-                "deploy:deploy-file".into(),
-                format!("-Dfile={}", file.display()),
-                format!("-DartifactId={}", metadata.name),
-                format!("-Dversion={}", metadata.version),
-                format!("-DgroupId={group}"),
-                format!("-Dpackaging={packaging}"),
-                format!("-DpomFile={}", pom.display()),
-            ];
-            if classifier {
-                args.push("-Dclassifier=android".into());
-            }
+    let primary_index = planned
+        .iter()
+        .position(|(_, extension, _)| *extension == "jar")
+        .unwrap_or(0);
+    let (primary, primary_extension, primary_classifier) = planned[primary_index];
+    let attachments: Vec<_> = planned
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != primary_index)
+        .map(|(_, item)| *item)
+        .collect();
+    ensure!(
+        attachments
+            .iter()
+            .all(|(_, extension, classifier)| *extension == "aar" && *classifier),
+        "Maven supports at most one packed JAR and one attached Android AAR"
+    );
+    if dry {
+        println!(
+            "maven validate {group}:{}:{}, {}",
+            metadata.name,
+            metadata.version,
+            primary.display()
+        );
+    } else {
+        let mut args = vec![
+            "deploy:deploy-file".into(),
+            format!("-Dfile={}", primary.display()),
+            format!("-DartifactId={}", metadata.name),
+            format!("-Dversion={}", metadata.version),
+            format!("-DgroupId={group}"),
+            format!("-Dpackaging={primary_extension}"),
+            format!("-DpomFile={}", pom.display()),
+        ];
+        if primary_classifier {
+            args.push("-Dclassifier=android".into());
+        }
+        if !attachments.is_empty() {
             args.extend([
                 format!(
-                    "-Durl={}",
-                    url.as_deref().context("Maven deployment URL missing")?
+                    "-Dfiles={}",
+                    attachments
+                        .iter()
+                        .map(|(file, _, _)| file.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
                 ),
-                "-DrepositoryId=central".into(),
+                format!(
+                    "-Dtypes={}",
+                    attachments
+                        .iter()
+                        .map(|(_, extension, _)| *extension)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                format!(
+                    "-Dclassifiers={}",
+                    attachments
+                        .iter()
+                        .map(|(_, _, _)| "android")
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
             ]);
-            run_required("mvn", &args, None)?;
         }
+        args.extend([
+            format!(
+                "-Durl={}",
+                url.as_deref().context("Maven deployment URL missing")?
+            ),
+            "-DrepositoryId=central".into(),
+        ]);
+        run_required("mvn", &args, None)?;
     }
     Ok(())
+}
+
+fn check_maven_preflight(
+    metadata: &Metadata,
+    files: &[PathBuf],
+    configured_group: Option<&str>,
+    configured_url: Option<&str>,
+    dry: bool,
+) -> Result<()> {
+    let group = configured_group.unwrap_or("ai.kixel");
+    validate_maven_group(group)?;
+    let mut planned = Vec::new();
+    for file in files {
+        let extension = file
+            .extension()
+            .and_then(|it| it.to_str())
+            .unwrap_or_default();
+        ensure!(
+            matches!(extension, "jar" | "aar"),
+            "unsupported Maven artifact {}",
+            file.display()
+        );
+        if extension == "aar" {
+            verify_aar_load(file)?;
+        }
+        planned.push((file, extension, extension == "aar"));
+    }
+    ensure!(!planned.is_empty(), "Kotlin publishing has no artifacts");
+    let url = configured_url.context("Maven deployment URL missing")?;
+    validate_maven_url(url)?;
+    if !dry {
+        ensure!(
+            maven_credentials_available(),
+            "Maven credentials for repositoryId=central are unavailable"
+        );
+        let _ = maven_already_published(&Some(url.to_owned()), group, metadata, &planned)?;
+        maven_dns_ownership(group)?;
+    }
+    Ok(())
+}
+
+fn maven_already_published(
+    url: &Option<String>,
+    group: &str,
+    metadata: &Metadata,
+    planned: &[(&PathBuf, &str, bool)],
+) -> Result<bool> {
+    let url = url.as_deref().context("Maven deployment URL missing")?;
+    let base = format!(
+        "{}/{}/{}/{}",
+        url.trim_end_matches('/'),
+        group.replace('.', "/"),
+        metadata.name,
+        metadata.version
+    );
+    let mut paths = vec![format!("{base}/{}-{}.pom", metadata.name, metadata.version)];
+    paths.extend(planned.iter().map(|(_, extension, classifier)| {
+        let suffix = if *classifier { "-android" } else { "" };
+        format!(
+            "{base}/{}-{}{}.{}",
+            metadata.name, metadata.version, suffix, extension
+        )
+    }));
+    let present = paths
+        .iter()
+        .map(|path| maven_exists(path))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        present.iter().any(|present| *present) == present.iter().all(|present| *present),
+        "Maven has a partial {}:{}:{} publication",
+        group,
+        metadata.name,
+        metadata.version
+    );
+    Ok(present.iter().all(|present| *present))
+}
+
+fn maven_credentials_available() -> bool {
+    ["MAVEN_USERNAME", "MAVEN_PASSWORD", "MAVEN_TOKEN"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+        || std::env::home_dir()
+            .map(|home| home.join(".m2/settings.xml").is_file())
+            .unwrap_or(false)
 }
 
 fn packed_pom(jar: &Path) -> Result<Vec<u8>> {
@@ -2176,25 +2363,64 @@ fn github_release(
         .status()?;
     let action = if status.success() { "upload" } else { "create" };
     let mut upload = files.to_vec();
-    let temp = if sums {
+    let temp = if sums || (action == "upload" && files.iter().any(|file| is_swift_archive(file))) {
         let temp = TempDir::new()?;
+        let existing = if action == "upload" {
+            release_asset_names(repo, &tag)?
+        } else {
+            BTreeSet::new()
+        };
+        if action == "upload" {
+            for file in files.iter().filter(|file| is_swift_archive(file)) {
+                let name = file
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .context("Swift archive has no UTF-8 filename")?;
+                if existing.contains(name) {
+                    let old = download_release_asset(repo, &tag, name, temp.path())?;
+                    ensure!(
+                        Sha256::digest(fs::read(old)?) == Sha256::digest(fs::read(file)?),
+                        "GitHub Release asset {name} already exists with a different checksum"
+                    );
+                    upload.retain(|item| item != file);
+                }
+            }
+        }
         let sums_path = temp.path().join("SHA256SUMS");
-        let mut text = String::new();
+        let mut checksums = BTreeMap::new();
+        if sums && action == "upload" && existing.contains("SHA256SUMS") {
+            let old = download_release_asset(repo, &tag, "SHA256SUMS", temp.path())?;
+            for line in fs::read_to_string(old)?.lines() {
+                let mut fields = line.split_whitespace();
+                if let (Some(hash), Some(name)) = (fields.next(), fields.next()) {
+                    checksums.insert(name.to_owned(), hash.to_owned());
+                }
+            }
+        }
         for file in files {
-            text.push_str(&format!(
-                "{}  {}\n",
-                hex(Sha256::digest(&fs::read(file)?)),
+            checksums.insert(
                 file.file_name()
                     .context("artifact has no filename")?
                     .to_string_lossy()
-            ));
+                    .into_owned(),
+                hex(Sha256::digest(&fs::read(file)?)),
+            );
         }
+        let text = checksums
+            .into_iter()
+            .map(|(name, hash)| format!("{hash}  {name}\n"))
+            .collect::<String>();
         fs::write(&sums_path, text)?;
-        upload.push(sums_path);
+        if sums {
+            upload.push(sums_path);
+        }
         Some(temp)
     } else {
         None
     };
+    if upload.is_empty() {
+        return Ok(());
+    }
     let mut args = vec!["release".into(), action.into(), tag];
     if action == "create" {
         args.extend(["--target".into(), commit.into()]);
@@ -2207,6 +2433,93 @@ fn github_release(
     drop(temp);
     result
 }
+
+fn is_swift_archive(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".xcframework.zip"))
+}
+
+fn release_asset_names(repo: &Repo, tag: &str) -> Result<BTreeSet<String>> {
+    let output = Command::new("gh")
+        .args([
+            "release",
+            "view",
+            tag,
+            "--json",
+            "assets",
+            "--jq",
+            ".assets[].name",
+        ])
+        .current_dir(&repo.root)
+        .output()
+        .context("listing GitHub Release assets")?;
+    ensure!(
+        output.status.success(),
+        "listing GitHub Release assets failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8(output.stdout)?
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn download_release_asset(repo: &Repo, tag: &str, name: &str, directory: &Path) -> Result<PathBuf> {
+    run_required(
+        "gh",
+        &[
+            "release".into(),
+            "download".into(),
+            tag.into(),
+            "--pattern".into(),
+            name.into(),
+            "--dir".into(),
+            directory.display().to_string(),
+        ],
+        Some(&repo.root),
+    )?;
+    let path = directory.join(name);
+    ensure!(path.is_file(), "gh did not download release asset {name}");
+    Ok(path)
+}
+
+fn destination_preflight(
+    repo: &Repo,
+    metadata: &Metadata,
+    files: &[PathBuf],
+    remote: &str,
+    go: bool,
+    dry: bool,
+) -> Result<()> {
+    if dry {
+        return Ok(());
+    }
+    let tag = if go {
+        format!("v{}", metadata.version)
+    } else {
+        metadata.version.clone()
+    };
+    let output = Command::new("git")
+        .args(["ls-remote", "--tags", remote, &format!("refs/tags/{tag}")])
+        .current_dir(&repo.root)
+        .output()
+        .with_context(|| format!("checking destination repository {remote}"))?;
+    ensure!(
+        output.status.success(),
+        "checking destination repository {remote} failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    if !String::from_utf8(output.stdout)?.trim().is_empty() && !go {
+        let archive = files.first().context("destination has no artifact")?;
+        let checksum = hex(Sha256::digest(fs::read(archive)?));
+        let temporary = TempDir::new()?;
+        ensure_swift_tag_checksum(remote, &tag, &metadata.name, &checksum, temporary.path())?;
+    }
+    Ok(())
+}
+
 fn destination(
     repo: &Repo,
     metadata: &Metadata,
@@ -2477,9 +2790,11 @@ fn go_module_path_for_version(remote: &str, version: &str) -> Result<String> {
         return Ok(path);
     }
     let suffix = format!("v{}", version.major);
-    if let Some(last) = path.rsplit('/').next().filter(|it| it.starts_with('v')) {
+    if let Some(last) = path.rsplit('/').next()
+        && let Some(major) = last.strip_prefix('v').and_then(|it| it.parse::<u64>().ok())
+    {
         ensure!(
-            last == suffix,
+            major == version.major,
             "Go module path {path} has a major suffix incompatible with {version}"
         );
         Ok(path)
@@ -2829,7 +3144,37 @@ mod test {
             go_module_path_for_version("https://github.com/kixel-ai/demo.git", "2.1.0").unwrap(),
             "github.com/kixel-ai/demo/v2"
         );
+        assert_eq!(
+            go_module_path_for_version("https://github.com/kixel-ai/video-go.git", "2.1.0")
+                .unwrap(),
+            "github.com/kixel-ai/video-go/v2"
+        );
         assert!(go_module_path("./demo").is_err());
+    }
+
+    #[test]
+    fn historical_globs_expand_against_non_interpreted_exports() {
+        let manifest: toml::Table = "[rs]\nexports = [\"demo::one\", \"demo::two\", \"demo::tests\"]\ninterpreted = [\"demo::tests\"]\n"
+            .parse()
+            .unwrap();
+        let values = vec![String::from("demo::*")];
+        assert_eq!(
+            expand_exports(&values, &manifest).unwrap(),
+            ["demo::one", "demo::two"]
+        );
+    }
+
+    #[test]
+    fn maven_metadata_detects_prior_versions() {
+        let version = Version::parse("1.1.0").unwrap();
+        assert!(maven_metadata_has_prior(
+            "<versions><version>1.0.0</version><version>1.1.0</version></versions>",
+            &version
+        ));
+        assert!(!maven_metadata_has_prior(
+            "<versions><version>1.1.0</version></versions>",
+            &version
+        ));
     }
 
     #[test]
