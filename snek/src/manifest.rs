@@ -330,6 +330,17 @@ pub struct Foreign {
     pub stack: u32,
 }
 
+/// Where a generated package has tests.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Targets {
+    /// This program has no Cargo package in the workspace.
+    External,
+    /// The runners of this package.
+    #[serde(untagged)]
+    Workspace(Vec<Runner>),
+}
+
 /// The Rust of a program. The `mir2rs` library reads the exports and the stand-ins too.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -341,6 +352,8 @@ pub struct Rs {
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
+    /// Why the interpreter cannot call the remaining exports directly.
+    pub no_interp_reason: Option<String>,
     /// The function that calls each export and prints a line for each call.
     pub calls: Option<String>,
     /// The functions whose MIR is there only to read.
@@ -356,7 +369,7 @@ pub struct Rs {
     #[serde(default, rename = "avx2_roots")]
     pub avx2_roots: Vec<String>,
     /// Where it is tested, if not in the places that the root's file has.
-    pub targets: Option<Vec<Runner>>,
+    pub targets: Option<Targets>,
     /// Whether this crate's tests also run on 32-bit targets.
     #[serde(default)]
     pub test_32bit: bool,
@@ -418,6 +431,9 @@ pub struct C {
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
+    /// Why the interpreter cannot call the remaining exports directly.
+    #[serde(rename = "no-interp-reason")]
+    pub no_interp_reason: Option<String>,
     /// The function that calls each export and prints a line for each call.
     pub calls: Option<String>,
     /// The functions whose MIR is there only to read.
@@ -573,6 +589,8 @@ pub enum Error {
     BadAvx2(String, String),
     /// This crate's `[c]` stands beside another table that leaves no room for it.
     OtherThanC(String, &'static str),
+    /// A translation has no exports, targets or explanation for missing coverage.
+    Coverage(String, &'static str),
     /// A web test crate needs exports of its own and no other target.
     BadJs(String),
     /// The root's `[external]` has a crate of this name, about which it says this.
@@ -651,6 +669,7 @@ impl fmt::Display for Error {
                     "`{it}` has both [c] and [{other}], and a program is for only one of them"
                 )
             }
+            Error::Coverage(it, why) => write!(f, "`{it}` {why}"),
             Error::BadJs(it) => write!(
                 f,
                 "`{it}` needs exports in [js] and no [rs], [c] or [foreign]"
@@ -917,6 +936,43 @@ impl Manifest {
             {
                 return Err(Error::BadJs(folder.clone()));
             }
+            if let Some(rs) = &entry.rs {
+                if rs.exports.is_empty() {
+                    return Err(Error::Coverage(
+                        folder.clone(),
+                        "needs nonempty [rs] exports",
+                    ));
+                }
+                if matches!(&rs.targets, Some(Targets::External))
+                    && (rs.test_32bit || !rs.wrappers.is_empty())
+                {
+                    return Err(Error::Coverage(
+                        folder.clone(),
+                        "has external targets with test-32bit or wrappers",
+                    ));
+                }
+                if matches!(&rs.targets, Some(Targets::Workspace(it)) if it.is_empty()) {
+                    return Err(Error::Coverage(
+                        folder.clone(),
+                        "needs nonempty [rs] targets",
+                    ));
+                }
+            }
+            if entry.c.as_ref().is_some_and(|c| c.exports.is_empty()) {
+                return Err(Error::Coverage(
+                    folder.clone(),
+                    "needs nonempty [c] exports",
+                ));
+            }
+            if manifest
+                .no_interp_reason(folder)
+                .is_some_and(|why| why.trim().is_empty())
+            {
+                return Err(Error::Coverage(
+                    folder.clone(),
+                    "has a blank no-interp-reason",
+                ));
+            }
             if let Some(it) = &entry.generated {
                 check_path(folder, &it.from)?;
             }
@@ -1163,6 +1219,13 @@ impl Manifest {
         used.unwrap_or(before)
     }
 
+    /// Why the remaining exports have no direct interpreter calls.
+    pub fn no_interp_reason(&self, folder: &str) -> Option<&str> {
+        self.rs(folder)
+            .and_then(|it| it.no_interp_reason.as_deref())
+            .or_else(|| self.c(folder)?.no_interp_reason.as_deref())
+    }
+
     /// What is printed of this folder's program, and run in the interpreter, if we keep any of it.
     pub fn wanted(&self, folder: &str) -> Option<Wanted> {
         if let Some(it) = self.c(folder) {
@@ -1327,13 +1390,14 @@ impl Manifest {
         let mut found = Vec::new();
         for (package, folder) in self.programs() {
             let Some(rs) = self.rs(folder) else { continue };
+            let targets = match &rs.targets {
+                Some(Targets::External) => continue,
+                Some(Targets::Workspace(it)) => it,
+                None => &self.root.targets,
+            };
             let is_tested = match runner {
                 Runner::Avx2 => rs.avx2 != Avx2::Off,
-                _ => rs
-                    .targets
-                    .as_ref()
-                    .unwrap_or(&self.root.targets)
-                    .contains(&runner),
+                _ => targets.contains(&runner),
             };
             found.extend(is_tested.then_some(package));
             let wrappers = rs.wrappers.iter();

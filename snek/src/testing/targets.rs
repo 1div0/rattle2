@@ -242,7 +242,7 @@ impl Target {
         crates: &BTreeSet<String>,
         run: &BTreeSet<String>,
     ) -> Result<BTreeSet<String>, Error> {
-        if run.is_empty() {
+        if !matches!(self.name, "armv7" | "wasm32") {
             return Ok(BTreeSet::new());
         }
         if let Some(it) = run.iter().find(|it| !crates.contains(*it)) {
@@ -255,6 +255,19 @@ impl Target {
 
 /// All targets, as this host builds and runs them.
 pub fn all(host: &Host) -> Vec<Target> {
+    catalogue(&host.triple, host.os)
+}
+
+/// Package metadata names individual targets on any host, never groups.
+pub(super) fn names() -> BTreeSet<&'static str> {
+    catalogue("", "")
+        .into_iter()
+        .map(|it| it.name)
+        .chain([INTERPRETER])
+        .collect()
+}
+
+fn catalogue(triple: &str, os: &str) -> Vec<Target> {
     // Stable Rust has the sanitizers, but not the flags for them. With no optimizations, rustc takes functions such as `ptr::read`
     // from `core`'s own build, which checks nothing.
     let sanitized = |it: Target, name: &str| {
@@ -262,11 +275,11 @@ pub fn all(host: &Host) -> Vec<Target> {
             .set("RUSTC_BOOTSTRAP", "1")
             .set("RUSTFLAGS", &format!("-Zsanitizer={name}"))
             .optimized("2")
-            .built_for(&host.triple);
-        if name == "address" && host.os == "macos" {
+            .built_for(triple);
+        if name == "address" && os == "macos" {
             let linker = format!(
                 "CARGO_TARGET_{}_LINKER",
-                host.triple.to_uppercase().replace('-', "_")
+                triple.to_uppercase().replace('-', "_")
             );
             it.set(&linker, "clang").set("CC", "clang")
         } else {

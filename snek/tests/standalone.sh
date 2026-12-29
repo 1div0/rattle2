@@ -138,6 +138,23 @@ done
 chmod +x "$work/no-llvm"/*
 PATH=$work/no-llvm:$PATH
 run toolchain
+# A new crate may bootstrap local MIR, but ordinary writes and uploads always need cases.
+if "$snek" record spike >"$work/log" 2>&1; then fail "record ran without its chooser"; fi
+says 'record/choose.py'
+mv rattle/spike/mir "$work/spike-mir"
+mkdir rattle/spike/mir
+: >rattle/spike/mir/cases.txt
+if "$snek" prove --write --upload spike >"$work/log" 2>&1; then fail "uploaded without cases"; fi
+says 'has no input of spike::sum'
+if "$snek" prove --write --bootstrap-cases --upload spike >"$work/log" 2>&1; then fail "uploaded during bootstrap"; fi
+says 'cannot be used with'
+run prove --write --bootstrap-cases spike
+test -s rattle/spike/mir/rpkg.sha256 || fail "bootstrap wrote no hash"
+echo 'sum 00' >rattle/spike/mir/cases.txt
+if "$snek" prove --write spike >"$work/log" 2>&1; then fail "wrote without Miri cases"; fi
+says 'has no Miri case of spike::sum'
+rm -r rattle/spike/mir
+mv "$work/spike-mir" rattle/spike/mir
 run prove --check slab_c
 says 'rattle/slab_c: proven'
 # Folders each bring what they use, also what only this `snek` has.
@@ -213,6 +230,11 @@ fn main() -> u8 {
     if double(3) == 6 { 0 } else { 1 }
 }
 RATTLE
+cp rattle/doubled/snek.toml "$work/doubled.toml"
+sed -i '/^calls =/d' rattle/doubled/snek.toml
+if "$snek" prove --write doubled >"$work/log" 2>&1; then fail "wrote without covering double"; fi
+says 'exports doubled::double without calls'
+mv "$work/doubled.toml" rattle/doubled/snek.toml
 run prove --write doubled
 cp .tmp/proofs/doubled.mir "$work/written.mir"
 says 'rattle/doubled: proven'
