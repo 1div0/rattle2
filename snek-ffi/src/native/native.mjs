@@ -74,7 +74,7 @@ export function bindNative(native, { functions, types, bindings }) {
 			if (source.byteLength > this.length - offset) throw new RangeError("too many bytes");
 			this.#own.set(source, offset);
 		}
-		readBytes() { return this.#own.slice(); }
+		readBytes() { return new Uint8Array(this.#own); }
 		fill(run) {
 			if (typeof run !== "function") throw new TypeError("expected fill callback");
 			const result = run(this.#own);

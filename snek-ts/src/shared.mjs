@@ -62,6 +62,7 @@ export function regions(memory, base = 0) {
 				if (!range) throw new TypeError("expired region");
 				if (!Number.isSafeInteger(offset) || offset < 0 || offset > length) throw new RangeError("invalid byte offset");
 				if (!(source instanceof Uint8Array)) source = Uint8Array.from(source, (it) => check({ integer: [8, false] }, it) && it);
+				if (ranges.get(token) !== range) throw new TypeError("expired region");
 				if (source.byteLength > length - offset) throw new RangeError("too many bytes");
 				new Uint8Array(memory.buffer, at + offset, source.byteLength).set(source);
 			},

@@ -11,7 +11,7 @@ fn paths_ignore_generic_arguments_and_tuple_members() {
 }
 
 #[test]
-fn every_list_layout_has_its_own_binding() {
+fn duplicate_qualified_names_fail_closed() {
     let names = ["u8", "Vec<u8>", "Vec<u8>", "Vec<u8>"].map(String::from);
     let list = || Type::List {
         element: 0,
@@ -20,18 +20,9 @@ fn every_list_layout_has_its_own_binding() {
         can_split: true,
     };
     let types = [Type::Integer(8, false), list(), list(), list()];
-    let (out, bindings) = generate(&names, &types, []).unwrap();
-    let tree = serde_json::to_value(bindings).unwrap();
-    assert!(out.contains("copyOut(value: Owned): Field[] | Uint8Array;"));
-    assert_eq!(
-        tree["types"]["Vec_u8"]["make"],
-        serde_json::json!(["copyIn", 1])
+    assert!(
+        matches!(generate(&names, &types, []), Err(error) if error.contains("duplicate TypeScript name Vec_u8"))
     );
-    assert!(tree["types"]["Vec_u8_2"].is_null());
-    assert!(tree["types"]["Vec_u8_3"].is_null());
-    assert_eq!(out.matches("export interface Vec_u8 ").count(), 1);
-    assert!(out.contains("\"make\"(values: Iterable<number>): Vec_u8;"));
-    assert!(out.contains("\"split\"(value: Vec_u8): Uint8Array;"));
 }
 
 #[test]

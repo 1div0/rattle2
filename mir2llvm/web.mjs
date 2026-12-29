@@ -7,7 +7,9 @@ import { bind, check, decode } from "./shared.mjs";
 
 // What `region` addresses, in one block that nothing else uses. `reserve` has no such limit.
 const WINDOW = 1 << 20;
-const REGION_POOL = Symbol("snek.RegionPool");
+const WEB_ABI_VERSION = 1;
+// Keep pool capabilities private to the API instance.
+const regionPools = new WeakMap();
 
 export async function load() {
 	const at = (name) => new URL(name, import.meta.url);
@@ -29,18 +31,17 @@ const isPlain = (t) => t === "unit" || t === "boolean" || isFloat(t) || t.intege
 // What a call takes and gives as it is. A number of 128 bits goes by its address.
 const isDirect = (t) => isPlain(t) && t.integer?.[0] !== 128;
 
-export async function instantiate(wasm, json, options = {}) {
+export async function instantiate(wasm, json) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
 	const module = await WebAssembly.compile(wasm);
-	const [canonical] = WebAssembly.Module.customSections(module, "snek.index");
-	if (!canonical || new TextDecoder().decode(canonical) !== json) throw new Error("index.wasm and index.json metadata mismatch");
-	const { schema, contract, functions, types, layouts, memories, bindings, arena: hasArena, ...marks } = JSON.parse(json);
-	if (schema !== 1) throw new Error("unsupported index.json schema");
-	const [section] = WebAssembly.Module.customSections(module, "snek.contract");
-	if (!section || decode(new Uint8Array(section)) !== contract) throw new Error("index.wasm and index.json ABI contract mismatch");
+	const canonicalSections = WebAssembly.Module.customSections(module, "snek.index");
+	if (canonicalSections.length !== 1 || decode(new Uint8Array(canonicalSections[0])) !== json)
+		throw new Error("index.wasm and index.json metadata mismatch");
+	const { schema, functions, types, layouts, memories, bindings, arena: hasArena, ...marks } = JSON.parse(json);
+	if (schema !== WEB_ABI_VERSION) throw new Error("unsupported index.json schema");
 	const { exports: own } = await WebAssembly.instantiate(module);
 	const [opaque, isPrivate, copyTypes, borrowed, writable] =
-		[options.opaque ?? marks.opaque, marks.private, marks.copy, marks.borrowed, marks.writable].map((it) => new Set(it));
+		[marks.opaque, marks.private, marks.copy, marks.borrowed, marks.writable].map((it) => new Set(it));
 	const exports = new Map(functions.map((it) => [it.export, it]));
 	for (const it of functions) {
 		it.isDirect = it.parameters.every(({ of }) => isDirect(types[of]));
@@ -114,6 +115,23 @@ export async function instantiate(wasm, json, options = {}) {
 	// The loans of a block's bytes, by where they are. Each region of the window is another token, which may have the bytes of others.
 	const unlent = () => ({ readers: new Map(), writers: new Map() });
 	const overlaps = (a, b) => Math.max(a.at, b.at) < Math.min(a.end, b.end);
+	const revoke = (loan) => {
+		if (loan.ended) return;
+		loan.ended = true;
+		loan.holders = 0;
+		loan.remove?.();
+	};
+	const retain = (loan) => {
+		if (loan.ended) throw new TypeError("expired borrow");
+		loan.holders++;
+	};
+	const release = (loan) => {
+		if (loan.ended) return;
+		if (--loan.holders === 0) revoke(loan);
+	};
+	const retainLoans = (loans) => new Set(loans).forEach(retain);
+	const releaseLoans = (loans) => new Set(loans).forEach(release);
+	const revokeLoans = (loans) => new Set(loans).forEach(revoke);
 
 	/** The loans that can't go on while a call has this region, and the map that has each. */
 	function conflicts(item, isChanged) {
@@ -130,7 +148,11 @@ export async function instantiate(wasm, json, options = {}) {
 		const lent = unique ? loans.writers : loans.readers;
 		// A region of the window has at most 2^20 bytes, and an address has 32 bits. One of `reserve` is alone in its block.
 		const key = at * 2 ** 21 + Math.min(length, WINDOW);
-		if (!lent.has(key)) lent.set(key, { ended: false, unique, at, end });
+		if (!lent.has(key)) {
+			const loan = { ended: false, holders: 0, unique, at, end };
+			loan.remove = () => lent.delete(key);
+			lent.set(key, loan);
+		}
 		return lent.get(key);
 	}
 
@@ -141,11 +163,10 @@ export async function instantiate(wasm, json, options = {}) {
 			length,
 			write(source, offset = 0) {
 				if (scoped) throw new TypeError("re-entrant Wasm call");
-				const current = range(token);
-				if ([...current.loans.readers.values(), ...current.loans.writers.values()].some((it) => !it.ended))
-					throw new TypeError("region has active loans");
-				if (!Number.isSafeInteger(offset) || offset < 0 || offset > current.length) throw new RangeError("invalid byte offset");
 				const from = bytesOf(source);
+				const current = range(token);
+				if (conflicts(current, true).some(({ loan }) => !loan.ended)) throw new TypeError("region has active loans");
+				if (!Number.isSafeInteger(offset) || offset < 0 || offset > current.length) throw new RangeError("invalid byte offset");
 				if (from.byteLength > current.length - offset) throw new RangeError("too many bytes");
 				bytes.set(from, current.at + offset);
 			},
@@ -157,7 +178,7 @@ export async function instantiate(wasm, json, options = {}) {
 				if (scoped) throw new TypeError("re-entrant Wasm call");
 				const current = range(token);
 				if (typeof fn !== "function") throw new TypeError("expected fill callback");
-				if ([...current.loans.readers.values(), ...current.loans.writers.values()].some((it) => !it.ended))
+				if (conflicts(current, true).some(({ loan }) => !loan.ended))
 					throw new TypeError("region has active loans");
 				scoped = true;
 				try {
@@ -166,6 +187,10 @@ export async function instantiate(wasm, json, options = {}) {
 					return result;
 				} finally {
 					scoped = false;
+					if (own.memory.buffer instanceof ArrayBuffer) {
+						own.memory.grow(0);
+						refresh();
+					}
 				}
 			},
 		};
@@ -187,7 +212,9 @@ export async function instantiate(wasm, json, options = {}) {
 
 	/** Frees a region, and ends what still borrows from it. */
 	function giveBack(token, item) {
-		for (const lent of [item.loans.readers, item.loans.writers]) for (const loan of lent.values()) loan.ended = true;
+		for (const lent of [item.loans.readers, item.loans.writers]) revokeLoans(lent.values());
+		item.loans.readers.clear();
+		item.loans.writers.clear();
 		ranges.delete(token);
 		free(item.at, item.length, 16);
 	}
@@ -237,6 +264,12 @@ export async function instantiate(wasm, json, options = {}) {
 	// ---- Handles
 
 	const handles = new WeakMap();
+	const arenaHandles = new WeakMap();
+	const removeHandle = (token) => {
+		const item = handles.get(token);
+		if (item?.arena) arenaHandles.get(item.arena)?.delete(token);
+		handles.delete(token);
+	};
 	const prototype = Object.freeze({
 		[Symbol.dispose]() {
 			if (scoped) throw new TypeError("re-entrant Wasm call");
@@ -244,14 +277,14 @@ export async function instantiate(wasm, json, options = {}) {
 			if (!item) return;
 			// Its memory went with its arena, or nobody can say what is in there.
 			if (trapped || !isAlive(item)) {
-				handles.delete(this);
+				removeHandle(this);
 				return;
 			}
 			if (item.arena !== arena) throw new TypeError("a handle from outside of the arena");
 			ends(item);
-			handles.delete(this);
+			removeHandle(this);
 			// What it borrowed may be gone, so its own code can't run any more.
-			if (!item.readOnly && !item.loans.some((it) => it.ended)) drop(item.of, item.at, item.isOwn);
+			if (!item.readOnly && item.loans.length === 0) drop(item.of, item.at, item.isOwn);
 			free(item.at, layouts[item.of].size, layouts[item.of].align);
 		},
 	});
@@ -261,7 +294,14 @@ export async function instantiate(wasm, json, options = {}) {
 		const token = Object.freeze(Object.create(prototype));
 		// One that can only be looked into has parts that are still another's.
 		const borrows = borrowed.has(of) || more?.readOnly;
-		handles.set(token, { of, at, loans: borrows ? loans : [], readOnly: false, isOwn: false, loan: null, arena, ...more });
+		const item = { of, at, loans: borrows ? loans : [], readOnly: false, isOwn: false, loan: null, arena, ...more };
+		handles.set(token, item);
+		retainLoans(item.loans);
+		if (arena) {
+			let live = arenaHandles.get(arena);
+			if (!live) arenaHandles.set(arena, live = new Set());
+			live.add(token);
+		}
 		return token;
 	}
 
@@ -275,12 +315,19 @@ export async function instantiate(wasm, json, options = {}) {
 	}
 
 	function ends(item) {
-		if (item.loan) item.loan.ended = true;
+		releaseLoans(item.loans);
+		if (item.loan) revoke(item.loan);
+	}
+
+	// Overwriting a mutable slice invalidates handles that borrow from that
+	// slice, while the mutable slice itself remains usable.
+	function endBorrowers(item) {
+		if (item.loan) revoke(item.loan);
 	}
 
 	function consume(token, item) {
 		ends(item);
-		handles.delete(token);
+		removeHandle(token);
 	}
 
 	function freeBlock({ of, at }) {
@@ -470,7 +517,7 @@ export async function instantiate(wasm, json, options = {}) {
 			const blocks = allocateAll(needed);
 			for (const [token, { item, access }] of uses) {
 				if (item.loan && (access !== "shared" || item.loan.unique)) item.loan.ended = true;
-				if (access === "move") handles.delete(token);
+				if (access === "move") removeHandle(token);
 				else {
 					if (!item.loan || item.loan.ended) item.loan = { ended: false, unique: access === "unique" };
 					loans.add(item.loan);
@@ -620,11 +667,26 @@ export async function instantiate(wasm, json, options = {}) {
 			made = { loans: [], blocks: allocateAll(needed(count)) };
 			fill = (to) => bytes.set(from, to);
 		} else {
-			const items = Array.from(source);
+			const length = source?.length;
+			if (length !== undefined && (!Number.isSafeInteger(length) || length > 0x7fff_ffff)) throw new RangeError("array too long");
+			let items;
+			if (source != null && typeof source[Symbol.iterator] === "function") {
+				items = [];
+				for (const item of source) {
+					if (items.length === 0x7fff_ffff) throw new RangeError("array too long");
+					items.push(item);
+				}
+			} else {
+				items = [];
+				if (length === undefined) {
+					items = Array.from(source);
+				} else {
+					for (let i = 0; i < length; i++) items.push(source[i]);
+				}
+			}
 			const input = inputs();
 			const moves = items.map((it) => input.move(element, it));
 			count = items.length;
-			if (count > 0x7fff_ffff) throw new RangeError("array too long");
 			made = input.commit(needed(count));
 			fill = (to) => moves.forEach((it, i) => it(to + i * stride));
 		}
@@ -660,7 +722,7 @@ export async function instantiate(wasm, json, options = {}) {
 				bits === 32 ? (signed ? Int32Array : Uint32Array) : bits === 64 ? (signed ? BigInt64Array : BigUint64Array) : undefined;
 		} else if (isFloat(element)) Ctor = element.endsWith("single") ? Float32Array : Float64Array;
 		if (!Ctor) throw new TypeError("no numeric list view");
-		if (layouts[element]?.word || memory.linear !== Ctor.BYTES_PER_ELEMENT) throw new TypeError("no fixed-width numeric list view");
+		if (layouts[memory.of]?.word || memory.linear !== Ctor.BYTES_PER_ELEMENT) throw new TypeError("no fixed-width numeric list view");
 		const { pointer, length } = partsOf(item.of, item.at);
 		if (pointer % Ctor.BYTES_PER_ELEMENT !== 0) throw new RangeError("list is not aligned");
 		const borrowed = new Ctor(own.memory.buffer, pointer, length);
@@ -671,6 +733,13 @@ export async function instantiate(wasm, json, options = {}) {
 			return result;
 		} finally {
 			scoped = false;
+			// Detach the callback's view on engines with non-shared Wasm memory.
+			// Shared memories cannot be detached, so callers must still obey the
+			// scoped callback contract there.
+			if (own.memory.buffer instanceof ArrayBuffer) {
+				own.memory.grow(0);
+				refresh();
+			}
 		}
 	}
 
@@ -713,7 +782,7 @@ export async function instantiate(wasm, json, options = {}) {
 		if (item.readOnly || !writable.has(item.of)) throw new TypeError("not a mutable byte slice");
 		const to = bytesIn(token);
 		if (from.byteLength > to.byteLength) throw new RangeError("too many bytes");
-		ends(item);
+		endBorrowers(item);
 		to.set(from);
 	}
 
@@ -735,6 +804,11 @@ export async function instantiate(wasm, json, options = {}) {
 			if (typeof result?.then === "function") throw new TypeError("an arena ends with the call, and can't wait");
 			return result;
 		} finally {
+			for (const token of arenaHandles.get(arena) ?? []) {
+				const item = handles.get(token);
+				if (item) ends(item);
+			}
+			arenaHandles.delete(arena);
 			for (const token of temporary) if (ranges.get(token).arena === arena) temporary.delete(token);
 			arena = null;
 			if (!trapped) invoke("arena_end");
@@ -752,34 +826,57 @@ export async function instantiate(wasm, json, options = {}) {
 		copyBytes,
 	});
 	const pool = {
+		check() { if (scoped) throw new TypeError("re-entrant Wasm call"); },
 		checkout(base) {
+			this.check();
 			const current = range(base);
+			if (current.arena !== arena) throw new TypeError("a region from outside of the arena");
 			if (!current.poolReservation || current.pool.disposed) throw new TypeError("pool is disposed");
 			const lease = region(current.at, current.length, { loans: current.loans, arena: current.arena, pool: current.pool, isOwn: true });
 			current.pool.leases.add(lease);
 			return lease;
 		},
 		release(lease) {
+			this.check();
 			const current = range(lease);
+			if (current.arena !== arena) throw new TypeError("a region from outside of the arena");
 			if (!current.pool || !current.pool.leases.has(lease)) throw new TypeError("not a pooled region");
 			current.pool.leases.delete(lease);
+			revokeLoans(current.loans.readers.values());
+			revokeLoans(current.loans.writers.values());
+			current.loans.readers.clear();
+			current.loans.writers.clear();
 			ranges.delete(lease);
 		},
 		free(base) {
+			this.check();
 			const current = range(base);
 			if (!current.isOwn || !current.poolReservation) throw new TypeError("not a pool reservation");
-			current.pool.disposed = true;
-			for (const lease of current.pool.leases) ranges.delete(lease);
+			if (current.arena !== arena) throw new TypeError("a region from outside of the arena");
+			for (const lease of current.pool.leases) {
+				const item = ranges.get(lease);
+				if (item) {
+					revokeLoans(item.loans.readers.values());
+					revokeLoans(item.loans.writers.values());
+					item.loans.readers.clear();
+					item.loans.writers.clear();
+				}
+				ranges.delete(lease);
+			}
 			current.pool.leases.clear();
+			current.pool.disposed = true;
 			giveBack(base, current);
 		},
 		mark(base) {
+			this.check();
 			const current = range(base);
 			current.poolReservation = true;
 			current.pool = { leases: new Set(), disposed: false };
 		},
 	};
-	return { ...regions, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyText, copyInto, withView, arena: inArena, [REGION_POOL]: pool, ...tree };
+	const api = { ...regions, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyText, copyInto, withView, arena: inArena, ...tree };
+	regionPools.set(api, pool);
+	return api;
 }
 
 // A fixed number of equal-sized reservations. Release one only after the last consumer is done, including any pending stream write.
@@ -794,7 +891,7 @@ export class RegionPool {
 		if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(length) || length < 1)
 			throw new RangeError("invalid region pool size");
 		if (count * Math.ceil(length / 16) * 16 > 0xffff_fff0) throw new RangeError("region pool past 4 GiB");
-		this.#pool = api[REGION_POOL];
+		this.#pool = regionPools.get(api);
 		if (!this.#pool) throw new TypeError("expected a snek web API");
 		try {
 			for (let i = 0; i < count; i++) {
@@ -829,6 +926,7 @@ export class RegionPool {
 
 	[Symbol.dispose]() {
 		if (this.#disposed) return;
+		this.#pool.check();
 		this.#disposed = true;
 		for (const slot of this.#slots) this.#pool.free(slot);
 		this.#slots.clear();

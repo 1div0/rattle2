@@ -9,7 +9,7 @@ export function request(api: Api, bytes: Uint8Array): string {
 		const text = api.types.String.make(new TextDecoder().decode(input.readBytes()));
 		const shown = api.copyText(text);
 		const bytes = api.types.Vec_u8.make(new TextEncoder().encode(shown));
-		if (api.withView(bytes, (view) => view.length) !== shown.length) throw new Error("view length");
+		if (api.withView(bytes, (view) => view.length) !== new TextEncoder().encode(shown).length) throw new Error("view length");
 		return shown;
 	});
 	api.release(input);

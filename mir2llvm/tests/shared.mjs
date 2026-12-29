@@ -217,14 +217,11 @@ async function contractChecks(first, second, host) {
 		try {
 			await instantiate(wasm, text);
 		} catch (error) {
-			if (error instanceof Error && (error.message.includes("schema") || error.message.includes("metadata mismatch") || error.message.includes("ABI contract mismatch"))) return;
+			if (error instanceof Error && (error.message.includes("schema") || error.message.includes("metadata mismatch"))) return;
 			throw error;
 		}
 		throw new Error("accepted stale ABI metadata");
 	};
-	const changed = JSON.parse(json);
-	changed.contract = (changed.contract[0] === "0" ? "1" : "0") + changed.contract.slice(1);
-	await reject(JSON.stringify(changed));
 	for (const field of ["opaque", "private", "layouts", "bindings"]) {
 		const tampered = JSON.parse(json);
 		if (Array.isArray(tampered[field])) tampered[field] = [...tampered[field], 0];
@@ -235,6 +232,14 @@ async function contractChecks(first, second, host) {
 	schema.schema = 2;
 	await reject(JSON.stringify(schema));
 	await reject(await host.text(second + "/index.json"));
+	let duplicateAccepted = false;
+	try {
+		await instantiate(customSection(wasm, "snek.index", json), json);
+		duplicateAccepted = true;
+	} catch (error) {
+		if (!(error instanceof Error) || !error.message.includes("metadata mismatch")) throw error;
+	}
+	if (duplicateAccepted) throw new Error("accepted duplicate snek.index sections");
 	return true;
 }
 
@@ -369,8 +374,8 @@ function lentWidthChecks(folder, host) {
 		parameters: [{ of: 0, lent: 1, is_changed: false }, { of: 0, lent: 1, is_changed: true }],
 		result: 1,
 	});
-	const description = JSON.stringify({ schema: 1, contract: "0000000000000000", functions, types: [{ slice: { memory: 0 } }, { integer: [32, false] }, "unit"], memories, bindings: {}, opaque: [], copy: [], borrowed: [], writable: [] });
-	const module = customSection(customSection(syntheticLentWasm(), "snek.contract", "0000000000000000"), "snek.index", description);
+	const description = JSON.stringify({ schema: 1, functions, types: [{ slice: { memory: 0 } }, { integer: [32, false] }, "unit"], memories, bindings: {}, opaque: [], copy: [], borrowed: [], writable: [] });
+	const module = customSection(syntheticLentWasm(), "snek.index", description);
 	return instantiateAndCheckWidths(folder, module, description, host);
 }
 

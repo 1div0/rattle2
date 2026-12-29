@@ -401,7 +401,7 @@ function receiving(size, count, { js: own, gc, lender, region, linears }) {
 	const inPlace = (codec, room = () => again) => (keep) =>
 		byLoop.receiveInPlace({ stream: source(chunks), codec, room, take: taker(isAudio, keep) });
 	const inModule = ({ gc, region }) =>
-		inPlace({ frame: (_, at, end) => say(gc.frame(region.at + at, Math.min(HEAD, end - at))) }, () => region.readBytes());
+		inPlace({ frame: (_, at, end) => say(gc.frame(region.at + at, Math.min(HEAD, end - at))) }, () => region.bytes);
 	const all = {
 		none: one(none(heads)),
 		js: one(js(own)),
@@ -434,7 +434,7 @@ function publishing(size, count, { js: own, gc, lender, region, linears }) {
 	const by = ({ gc, lender, region }) => ({
 		whole: (keep) => publishWhole({ stream: drain(keep), chunks, own: gc, lender, name: "put_frame" }),
 		header: one(header(gc, lender).putFrame),
-		linear: one((_, first, second) => Number(gc.put_frame(region.at, HEAD, BigInt(first), BigInt(second), region.at, 0)), () => region.readBytes()),
+		linear: one((_, first, second) => Number(gc.put_frame(region.at, HEAD, BigInt(first), BigInt(second), region.at, 0)), () => region.bytes),
 	});
 	const all = {
 		none: one(none(heads).putFrame),
@@ -477,7 +477,7 @@ function datagramsOut(count, { js: own, gc, lender, region, linears }) {
 	const by = (it) => ({
 		whole: (keep) => publishWhole({ stream: drain(keep), chunks, own: it.gc, lender: it.lender, name: "put_datagram" }),
 		header: one(header(it.gc, it.lender).putDatagram),
-		linear: one(put(it), () => it.region.readBytes()),
+		linear: one(put(it), () => it.region.bytes),
 	});
 	const all = {
 		none: one(none(heads).putDatagram),
@@ -512,7 +512,7 @@ function controlling(size, each, count, { gc, lender, region, linears }) {
 			(value, at, written) => gc.turn(to + written, out.length - written, kind, from + at, value.length - at),
 		),
 		linear: one(
-			(value) => (region.fill((bytes) => bytes.set(value)), (written) => region.readBytes().subarray(half, half + written)),
+			(value) => (region.bytes.set(value), (written) => region.bytes.subarray(half, half + written)),
 			(value, at, written) => gc.turn(region.at + half + written, half - written, kind, region.at + at, value.length - at),
 		),
 	});
@@ -562,7 +562,7 @@ function scanning(size, count, { muxGc, muxLender, muxRegion, linears }) {
 	);
 	const linear = ({ gc, region }) => async (keep) => {
 		for (let it = 0; it < count; it++) {
-			region.fill((bytes) => copyTo(chunk, bytes.subarray(0, size)));
+			copyTo(chunk, region.bytes.subarray(0, size));
 			const all = [];
 			for (let at = 0; ; ) {
 				const unit = span(gc.next_unit(region.at + at, size - at, 1));
@@ -675,13 +675,14 @@ function copies({ region }) {
 	const all = {};
 	for (const size of [16, 64, AUDIO, DATAGRAM, ...Object.values(VIDEO)]) {
 		const data = content(size, 1);
+		const linear = region.bytes.subarray(0, size);
 		const out = new Uint8Array(size);
-		const runs = { "set into linear": () => region.fill((bytes) => bytes.set(data)), "slice in JavaScript": () => data.slice() };
+		const runs = { "set into linear": () => linear.set(data), "slice in JavaScript": () => data.slice() };
 		if (hasCodecs) {
 			const chunk = new EncodedVideoChunk({ type: "key", timestamp: 0, data });
 			const make = (data) => new EncodedVideoChunk({ type: "key", timestamp: 0, data });
 			runs["a chunk of JavaScript's"] = () => make(data);
-			runs["a chunk of linear's"] = () => region.fill((bytes) => make(bytes.subarray(0, size)));
+			runs["a chunk of linear's"] = () => make(linear);
 			runs["a chunk of a slice, transferred"] = () => {
 				const own = data.slice();
 				return new EncodedVideoChunk({ type: "key", timestamp: 0, data: own, transfer: [own.buffer] });

@@ -15,9 +15,9 @@ function refuses(Kind, run, why) {
 }
 
 /** An instance, and how many blocks its allocator has out. `change` gives it other exports than its own. */
-export async function started(folder, json, host, change = (it) => it, options) {
+export async function started(folder, json, host, change = (it) => it, wasm = undefined) {
 	const { instantiate } = await host.load(folder + "/index.mjs");
-	const wasm = await host.bytes(folder + "/index.wasm");
+	wasm ??= await host.bytes(folder + "/index.wasm");
 	const plain = WebAssembly.instantiate;
 	let own;
 	WebAssembly.instantiate = async (...given) => {
@@ -26,7 +26,7 @@ export async function started(folder, json, host, change = (it) => it, options) 
 		return { exports: change(own) };
 	};
 	try {
-		return { api: await instantiate(wasm, json, options), live: () => own.live(), memory: () => own.memory.buffer };
+		return { api: await instantiate(wasm, json), live: () => own.live(), memory: () => own.memory.buffer };
 	} finally {
 		WebAssembly.instantiate = plain;
 	}
@@ -93,7 +93,7 @@ function disposal({ api, live, memory }) {
 	let viewBuffer;
 	assert(showBytes(api, bytes) === "1,2,3", "a view is the module's memory");
 	api.withView(bytes, (view) => { viewBuffer = view.buffer; });
-	assert(viewBuffer === memory(), "a view is the module's memory");
+	assert(viewBuffer !== memory() && viewBuffer.byteLength === 0, "a view is detached after its scope");
 	refuses(TypeError, () => api.withView(bytes, () => api.arena(() => 0)), "re-entrant Wasm call");
 	refuses(TypeError, () => api.withView(bytes, async () => 0), "can't wait");
 	assert(String(Bytes.split(bytes)) === "1,2,3" && live() === start, "a copy is JavaScript's own");
@@ -144,9 +144,10 @@ function regions({ api, live, memory }, RegionPool) {
 	refuses(TypeError, () => pool.release(slots[0]), "not checked out");
 	const replacement = pool.acquire();
 	refuses(TypeError, () => api.release(replacement), "pooled regions");
+	refuses(TypeError, () => replacement.fill(() => pool[Symbol.dispose]()), "re-entrant Wasm call");
 	pool.release(slots[1]);
-	pool.release(replacement);
 	pool[Symbol.dispose]();
+	refuses(TypeError, () => replacement.readBytes(), "region from this instance");
 	assert(live() === before, "a pool's regions are back");
 }
 
@@ -193,7 +194,8 @@ function arenas({ api, live, memory }) {
 
 export async function binding({ folder }, host) {
 	const json = await host.text(folder + "/index.json");
-	const { bindings } = JSON.parse(json);
+	const description = JSON.parse(json);
+	const { bindings } = description;
 	const { RegionPool, load } = await host.load(folder + "/index.mjs");
 	const start = () => started(folder, json, host);
 	disposal(await start());
@@ -208,6 +210,15 @@ export async function binding({ folder }, host) {
 	exercise(api, names);
 	const { request } = await host.load(folder + "/own.mjs");
 	assert(request(api, encode("demo")) === "demo", "a request in an arena");
+	const zst = description.types.findIndex((type) => {
+		const list = type.vec ?? type.string ?? type.slice ?? type.text;
+		return list !== undefined && Number.isInteger(list.memory) && description.memories[list.memory]?.linear === 0;
+	});
+	if (zst >= 0) {
+		const sparse = [];
+		sparse.length = 0x8000_0000;
+		refuses(RangeError, () => api.copyIn(zst, sparse), "array too long");
+	}
 	return true;
 }
 
@@ -287,6 +298,20 @@ export async function lends({ folder }, host) {
 	// Those who only read share.
 	const readers = [same(own), same(own)];
 	assert(count(own) === 4n && readers.every((it) => show(it) === "97,98,99,100"), "readers share a region");
+	const retained = [same(other), same(other)];
+	retained[0][Symbol.dispose]();
+	refuses(TypeError, () => other.write(Uint8Array.of(1)), "active loans");
+	retained[1][Symbol.dispose]();
+	other.write(Uint8Array.from(abcd));
+	const left = api.reserve(4);
+	const right = api.reserve(4);
+	const leftBorrow = same(left);
+	right.write(Uint8Array.of(9, 8, 7, 6));
+	refuses(TypeError, () => left.write(Uint8Array.of(1)), "active loans");
+	leftBorrow[Symbol.dispose]();
+	left.write(Uint8Array.of(1));
+	api.release(left);
+	api.release(right);
 	spoil(own);
 	readers.forEach((it) => ended(it, "a reader after a change"));
 

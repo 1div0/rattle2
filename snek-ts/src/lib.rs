@@ -200,41 +200,6 @@ fn is_branded(ty: &Type<'_>) -> bool {
     )
 }
 
-fn same_variant(a: &Variant<'_>, b: &Variant<'_>) -> bool {
-    a.tag == b.tag && a.fields == b.fields
-}
-
-fn same_type(a: &Type<'_>, b: &Type<'_>) -> bool {
-    match (a, b) {
-        (Type::Unit, Type::Unit)
-        | (Type::Bool, Type::Bool)
-        | (Type::Number, Type::Number)
-        | (Type::Hidden, Type::Hidden)
-        | (Type::Undeclared, Type::Undeclared) => true,
-        (Type::Integer(ab, as_), Type::Integer(bb, bs)) => ab == bb && as_ == bs,
-        (Type::Reference(a), Type::Reference(b)) => a == b,
-        (Type::Struct(a, am), Type::Struct(b, bm)) => am == bm && same_variant(a, b),
-        (Type::Enum(a, am), Type::Enum(b, bm)) => {
-            am == bm && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_variant(a, b))
-        }
-        (
-            Type::List {
-                element: ae,
-                text: at,
-                can_make: acm,
-                can_split: acs,
-            },
-            Type::List {
-                element: be,
-                text: bt,
-                can_make: bcm,
-                can_split: bcs,
-            },
-        ) => ae == be && at == bt && acm == bcm && acs == bcs,
-        _ => false,
-    }
-}
-
 fn root(name: &str) -> Result<String, String> {
     let name = identifier(name);
     if matches!(
@@ -340,7 +305,6 @@ pub fn generate<'a>(
         types,
         names: Vec::new(),
     };
-    let mut name_sources = BTreeMap::new();
     for (i, (ty, full)) in types.iter().zip(names).enumerate() {
         let scalar = match ty {
             Type::Unit => "null",
@@ -364,20 +328,10 @@ pub fn generate<'a>(
         // what other exports a later release adds.
         let name = qualified(full);
         if !used.insert(name.clone()) {
-            let Some((prior, prior_full)) = name_sources.get(&name) else {
-                return Err(format!(
-                    "duplicate TypeScript name {name} for {full} at {i}"
-                ));
-            };
-            if *prior_full == full && same_type(ty, &types[*prior]) {
-                all.names.push(name);
-                continue;
-            }
             return Err(format!(
                 "duplicate TypeScript name {name} for {full} at {i}"
             ));
         }
-        name_sources.insert(name.clone(), (i, full.as_str()));
         all.names.push(name);
     }
     let mut declared: Vec<String> = Vec::new();
