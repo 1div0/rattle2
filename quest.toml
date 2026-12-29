@@ -442,6 +442,7 @@ run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs
 tier = "gate"
 paths = ["migrate/**", "rust-toolchain.toml"]
 run = """
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/migrate"
 cargo clippy --manifest-path migrate/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path migrate/Cargo.toml
 """
