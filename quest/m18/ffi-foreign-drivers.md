@@ -2,7 +2,7 @@
 
 ## Goal
 
-`snek ffi` and `mir2llvm` link a proven Rattle FFI facade crate together with a companion foreign `extern "C"` Rust `staticlib` (for OS, async runtime, and hardware codec drivers such as `moq-tokio`, `moq-video`, and `moq-audio`) into one multi-platform shared/static library for all eight native languages, with audited `imports.axioms` and zero `rustc_private`.
+`snek ffi` and `mir2llvm` link a proven Rattle FFI facade crate together with a companion foreign `extern "C"` Rust `staticlib` (for OS, async runtime, and hardware codec drivers such as `moq-tokio`, `moq-video`, and `moq-audio`) into one multi-platform shared/static library for all seven native languages, with audited `imports.axioms` and zero `rustc_private`.
 
 Non-goals: proving `tokio`, `moq-video`, or `moq-audio` internals in Rattle, or modifying `moq-dev/moq` directly (tracked in [moq-dev/moq#13782](https://github.com/moq-dev/moq/issues/13782)).
 

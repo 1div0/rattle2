@@ -2,7 +2,7 @@
 
 ## Goal
 
-`snek ffi` supports async FFI calls across all eight native languages (C, C++, Python, Kotlin, Swift, Go, Node, React Native) with the exact lifetime and cancellation contracts `moq-ffi` requires: non-null task handles, callback-once delivery carrying `bool cancelled` on a configurable dispatcher, deterministic runtime shutdown, and Python post-`fork` safety.
+`snek ffi` supports async FFI calls across all seven native languages (C, C++, Python, Kotlin, Swift, Go, and Node) with the exact lifetime and cancellation contracts `moq-ffi` requires: non-null task handles, callback-once delivery carrying `bool cancelled` on a configurable dispatcher, deterministic runtime shutdown, and Python post-`fork` safety.
 
 Non-goals: porting `tokio` into Rattle, or modifying `moq-dev/moq` directly (tracked in [moq-dev/moq#13782](https://github.com/moq-dev/moq/issues/13782)).
 
@@ -17,14 +17,14 @@ Decided 2026-12-25: ✅ extend `snek ffi` with async task/cancellation and fork 
   - **C / C++**: every async call returns a non-null task handle, invoking `<Function>Callback(user_data, cancelled, error, value)` on the configured dispatcher (`set_dispatcher`).
   - **Python**: prefer the running asyncio event loop; after `os.fork()` on a started runtime, every new call raises `RuntimeError`, releasing inherited handles is a no-op, and exit hooks skip shutdown so the child exits cleanly.
   - **Go**: racing `Close` returns `ErrClosed` instead of panicking; cancelled calls destroy completed results and errors and return `context.Canceled`.
-  - **Kotlin / Swift / Node / React Native**: map task handles to `suspend` coroutines (keeping JNI handle keep-alive fences on Android API 26+), Swift `async throws` with task cancellation, and JS `Promise` / `AbortSignal`.
+  - **Kotlin / Swift / Node**: map task handles to `suspend` coroutines (keeping JNI handle keep-alive fences on Android API 26+), Swift `async throws` with task cancellation, and JS `Promise` / `AbortSignal`.
 - **Verification:**
-  - Exercise concurrent completion-vs-cancellation races, dispatcher teardown, and Python `fork` tests under ASan and TSan across C, C++, Python, Go, Kotlin, Swift, Node, and React Native.
+  - Exercise concurrent completion-vs-cancellation races, dispatcher teardown, and Python `fork` tests under ASan and TSan across C, C++, Python, Go, Kotlin, Swift, and Node.
   - Verify callback-once delivery, zero leaks on concurrent cancel-vs-complete under ASan/TSan, and post-`fork` `RuntimeError` + clean child exit directly in the language test suites (alongside Rattle's proof of the task state machine).
 
 ## Related
 
-- [Node and React Native](/docs/snek-ffi.md#node-and-react-native) - has the generators to extend with async/Promise
+- [Node](/docs/snek-ffi.md#node) - has the generators to extend with async/Promise
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover waiting on `snek ffi` v2
 - [Link foreign Rust staticlib drivers behind Rattle FFI facades in snek ffi](/quest/m18/ffi-foreign-drivers.md) - companion foreign-driver seam for `moq-ffi`
 

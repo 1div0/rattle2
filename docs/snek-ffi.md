@@ -3,18 +3,18 @@
 <!-- proven: waits lent kept moq_wire_c snek_moq_c sessions_c slab_c kept_c boundary_c lent_c boundary_py moq_wire_py snek_moq_py slab_py waits_py moq_wire_node slab_node kept_node cpython_cases slab_kt moq_auth_kt moq_wire_kt moq_track_kt gates_kt snek_moq_kt -->
 | Claim | How we know |
 |---|---|
-| [`snek ffi`](#other-languages-without-rust2) gives C, C++, [Go](#go), [Python](#python), [Kotlin](#kotlinjvm-and-android), [Node and React Native](#node-and-react-native) the functions of a proven crate, and says which of them [never wait](#leaf-calls) | **Tested** against Rattle's interpreter, [in detail](#other-languages-without-rust2) |
+| [`snek ffi`](#other-languages-without-rust2) gives C, C++, [Go](#go), [Python](#python), [Kotlin](#kotlinjvm-and-android) and [Node](#node) the functions of a proven crate, and says which of them [never wait](#leaf-calls) | **Tested** against Rattle's interpreter, [in detail](#other-languages-without-rust2) |
 | The binding test programs [`waits`](../rattle/waits) and [`lent`](../rattle/lent) never panic except for [`Tally::add` and `sum_after`](../rattle/lent/src/cases.rt) in `lent`, which call a callback that may panic | **Proven** by Rattle, about the MIR |
 | [`kept`](../rattle/kept), the binding test program for a value that borrows another, never panics | **Proven** by Rattle, about the MIR |
 | The C entry points in [`moq_wire_c`](../rattle/moq_wire_c), [`snek_moq_c`](../rattle/snek_moq_c), [`sessions_c`](../rattle/sessions_c), [`slab_c`](../rattle/slab_c), [`kept_c`](../rattle/kept_c) keep the underlying functions’ `requires` and add no panics | **Proven** by Rattle, about the MIR |
 | The C entry points in [`boundary_c`](../rattle/boundary_c), [`lent_c`](../rattle/lent_c) keep the underlying functions’ `requires` and add no panics | **Proven** by Rattle, about the MIR assuming the foreign contracts of [boundary_c](../rattle/boundary_c/imports.axioms), [lent_c](../rattle/lent_c/imports.axioms) |
 | The Python entry points in [`boundary_py`](../rattle/boundary_py), [`moq_wire_py`](../rattle/moq_wire_py), [`snek_moq_py`](../rattle/snek_moq_py), [`slab_py`](../rattle/slab_py), [`waits_py`](../rattle/waits_py) keep the underlying functions’ `requires` and stay in bounds | **Proven** by Rattle, about the MIR assuming the foreign contracts of [boundary_py](../rattle/boundary_py/imports.axioms), [moq_wire_py](../rattle/moq_wire_py/imports.axioms), [snek_moq_py](../rattle/snek_moq_py/imports.axioms), [slab_py](../rattle/slab_py/imports.axioms), [waits_py](../rattle/waits_py/imports.axioms) |
-| The Node-API entry points in [`moq_wire_node`](../rattle/moq_wire_node), [`slab_node`](../rattle/slab_node), [`kept_node`](../rattle/kept_node), which Node, Bun, Deno and React Native call, keep the underlying functions’ `requires`, stay in bounds and never overflow | **Proven** by Rattle, about the MIR assuming the 18 foreign contracts about Node-API of [moq_wire_node](../rattle/moq_wire_node/imports.axioms), [slab_node](../rattle/slab_node/imports.axioms), [kept_node](../rattle/kept_node/imports.axioms) |
+| The Node-API entry points in [`moq_wire_node`](../rattle/moq_wire_node), [`slab_node`](../rattle/slab_node), [`kept_node`](../rattle/kept_node), which Node, Bun and Deno call, keep the underlying functions’ `requires`, stay in bounds and never overflow | **Proven** by Rattle, about the MIR assuming the 18 foreign contracts about Node-API of [moq_wire_node](../rattle/moq_wire_node/imports.axioms), [slab_node](../rattle/slab_node/imports.axioms), [kept_node](../rattle/kept_node/imports.axioms) |
 | The hand-written CPython extension [`cpython_cases`](../rattle/cpython_cases) meets its Rattle contracts | **Proven** by Rattle, about the MIR assuming the foreign contracts of [cpython_cases](../rattle/cpython_cases/imports.axioms) |
 | The Rattle functions behind JNI in [`slab_kt`](../rattle/slab_kt), [`moq_auth_kt`](../rattle/moq_auth_kt), [`moq_wire_kt`](../rattle/moq_wire_kt), [`moq_track_kt`](../rattle/moq_track_kt), [`gates_kt`](../rattle/gates_kt) and [`snek_moq_kt`](../rattle/snek_moq_kt) keep the underlying functions’ `requires` and stay in bounds | **Proven** by Rattle about the MIR, assuming the `jni_raw::address` contract in [slab_kt](../rattle/slab_kt/imports.axioms), [moq_auth_kt](../rattle/moq_auth_kt/imports.axioms), [moq_wire_kt](../rattle/moq_wire_kt/imports.axioms), [moq_track_kt](../rattle/moq_track_kt/imports.axioms), [gates_kt](../rattle/gates_kt/imports.axioms), [snek_moq_kt](../rattle/snek_moq_kt/imports.axioms) |
 <!-- /proven -->
 
-`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [JavaScript](#node-and-react-native) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `snek-moq`'s does for C, C++, Go, Python and Kotlin. Its TypeScript is rust2's, as Node's binding [refuses two of its functions](#node-and-react-native).
+`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [Node](#node) binding of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `snek-moq`'s does for C, C++, Go, Python and Kotlin. Its TypeScript is rust2's, as Node's binding [refuses two of its functions](#node).
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
@@ -100,7 +100,7 @@ slab::Bytes copy = chunk.clone();
 **What it refuses, by name**, and the whole crate with it:
 
 - a type that isn't `Send`
-- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python, Node and React Native call Rattle directly, so they can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
+- an opaque `Copy` struct that needs more than 8 bytes of alignment by value in C, C++, Go or Swift. Remove `Copy` or wrap the value behind a handle. Python and Node call Rattle directly, so they can still use [`waits::Ticket`](../rattle/waits/src/gate.rt)
 - a result that borrows from more than one value, from one that the call takes, or from a plain one
 - a result that borrows what borrows itself or isn't `Sync`, and a `&mut` in a result of anything but bytes
 - a type that keeps a borrow, inside another type, optional, or of what it got as a `&mut`. Its fields may have one slice that it borrows
@@ -179,14 +179,14 @@ Only what a program can do to a lender by hand differs:
 - **A borrower keeps its lender's handle**, and what it lends keeps both. So references may go in any order, and nothing is dropped too early or leaks.
 - **Whoever calls the native functions without the API** has no such reference. If the engine collects the lender then, its borrowers are refused with a `TypeError` that says that the borrow expired, and disposing of the last one frees what the lender left.
 
-The runtime's part is **proven**: [who has the value and its lender](../rattle/ffi_runtime/README.md#who-may-use-a-handle), and that a value which a call uses isn't disposed of. What the engines, `native.mjs` and the compiled addon do is only **tested**, [in detail](#node-and-react-native).
+The runtime's part is **proven**: [who has the value and its lender](../rattle/ffi_runtime/README.md#who-may-use-a-handle), and that a value which a call uses isn't disposed of. What the engines, `native.mjs` and the compiled addon do is only **tested**, [in detail](#node).
 
 ## Packing a release
 
-`snek ffi pack CRATE` writes the packages of the eight native languages from the MIR of one clean checkout, and publishes nothing:
+`snek ffi pack CRATE` writes the packages of the seven native languages from the MIR of one clean checkout, and publishes nothing:
 
 ```bash
-rattle/snek.sh ffi pack slab                                     # all eight, for every target, in .tmp/ffi-pack/slab/VERSION
+rattle/snek.sh ffi pack slab                                     # all seven, for every target, in .tmp/ffi-pack/slab/VERSION
 rattle/snek.sh ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
 rattle/snek.sh ffi pack slab --lang web                          # the npm package of what `snek js` writes
 just ffi-release slab                                            # pack it in two new checkouts, and compare the bytes
@@ -201,7 +201,6 @@ just ffi-release-consume                                         # install those
 | C and C++ | An archive each, with files for CMake and `pkg-config` | All ten of `snek c` |
 | Go | A module that links the static library in it | Linux, macOS and Windows |
 | Node | The npm package `NAME` | Linux, macOS and Android. Windows needs a list of Node-API's exports, which `snek c` doesn't write |
-| React Native | The npm package `NAME-react-native` | iOS, its simulator on ARM64, and Android |
 | The web, by `--lang web` | The npm package `NAME-web`, of what `snek js` writes | Any with WebAssembly |
 
 - **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the commit of Rattle that proved it, the targets, and the hash of each file.
@@ -217,9 +216,8 @@ just ffi-release-consume                                         # install those
 | Claim | How we know |
 |---|---|
 | The crate's MIR and that of its glue have what [their sections](catalog.md) say | **Proven** by Rattle. No proof covers what LLVM makes of it, the bindings in each language, or anything of a package |
-| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host and for React Native. Both checkouts are on one host. That an ARM64 Mac and x86-64 Linux give the same bytes of all of `slab`'s was **tested once**, on 2026-12-27, before the web's came from `mir2llvm` |
+| Two checkouts of one commit, at different paths, give the same bytes | **Tested** by [`reproduce.sh`](../ffi/release/reproduce.sh), for all packages of `slab` and every target, and for those of `moq_wire` for the host. Both checkouts are on one host. That an ARM64 Mac and x86-64 Linux give the same bytes of all of `slab`'s was **tested once**, on 2026-12-27, before the web's came from `mir2llvm` |
 | Each package works with nothing of this checkout | **Tested** by [`consume.sh`](../ffi/release/consume.sh): it installs those of `moq_wire`, and makes the calls that Rattle's interpreter recorded, from C, C++, Go, Python 3.11, 3.15 and 3.15 without a GIL, the sdist, Kotlin on HotSpot, Node, Bun and the web's in Node. Only for the host's own system, and Swift's only on a Mac |
-| React Native's package has each library where its CMake and its XCFramework name it | **Tested** there. `just ci` builds no app of it |
 | CMake picks the library of each system | **Tested** by `consume.sh`, which sets the variables that a toolchain of that system would, and links only the host's. With Xcode, a C program over the packed `slab` **linked once**, on 2026-12-28, for macOS on both processors, iOS and its simulator. The iOS ones did not run |
 | The iOS and Windows libraries, and the AAR, work once installed | Not tested |
 | It refuses a stale library, a missing symbol and a timestamp in an archive, and its metadata has the license and the repository | **Tested** by [`test_package.py`](../ffi/release/test_package.py), and the version of a break by [a test of `snek`](../snek/src/ffi/pack/test.rs). Nothing was uploaded to a registry |
@@ -248,7 +246,7 @@ snek_moq_wire_read(version, kind, chunk, &read, &read_error, &status);          
 ```
 
 - **A name has the library and the module in front**: `snek_moq_slab_Cache` in C, `snek_moq::slab_Cache` in C++ and `snekmoq.SlabCache` in Go. What has no name in Rattle, such as `snek_moq_Bytes`, is the library's, and all crates share it.
-- **JavaScript has each crate below its own name**, `api.moq_wire` and not `api.wire`, in Node's and React Native's package and in the web's.
+- **JavaScript has each crate below its own name**, `api.moq_wire` and not `api.wire`, in Node's package and in the web's.
 - **One program.** `snek ffi` [joins](../rattle-ir/src/join.rs) the crates' interfaces, and refuses two that differ under one path, as if two versions of a crate were proven. The crate that it writes uses all of the listed ones, so Rattle proves them together, and what two of them use is there once.
 - **A type belongs to the crate that declares it.** `moq_session` and `moq_ietf_session` both name streams by `session_edge::Stream`. If a library lists all three, `session_edge` has it, and a stream of one session goes into a function of the other. `session_edge` needs no proof of its own for that.
 - **Refused, by name:**
@@ -410,22 +408,21 @@ For `moq_track`, `engine.readers.nextCopy(reader)` suspends and `stepsCopy(reade
 
 Run `just snek-ffi-kotlin` for HotSpot or `just snek-ffi-kotlin-android` for ART. To reproduce the [ten timings](rust2.md#other-languages), run `just snek-ffi-kotlin-measure hotspot` or `just snek-ffi-kotlin-measure android`.
 
-## Node and React Native
+## Node
 
-`--lang node` writes a Node-API addon as Rattle, which Node, Bun and Deno load, and `--lang react-native` the package of a TurboModule over **the same Rattle**. Both have [the API of `snek js`](mir2llvm.md#for-the-web), so a program goes from WebAssembly to native code by its import.
+`--lang node` writes a Node-API addon as Rattle, which Node, Bun and Deno load. It has [the API of `snek js`](mir2llvm.md#for-the-web), so a program goes from WebAssembly to native code by its import.
 
 ```bash
-rattle/snek.sh ffi slab --lang node,react-native # both packages, and the Rattle addon in rattle/slab_node and rattle/slab_node_raw
-just mir slab_node                                 # prove it. Git has the result, so no later step needs Rattle
+rattle/snek.sh ffi slab --lang node # the package, and the Rattle addon in rattle/slab_node and rattle/slab_node_raw
+just mir slab_node                  # prove it. Git has the result, so no later step needs Rattle
 to=.tmp/ffi/slab
 nix develop .#llvm --command bash -c "
 rattle/snek.sh c slab_node --name slab --node --out $to/node
-rattle/snek.sh c slab_node --name slab --react-native --target android-arm64 --target android-x64 --out $to/react-native/libs
-rattle/snek.sh c slab_node --name slab --react-native --target ios-arm64 --target ios-simulator-arm64 --out $to/react-native/libs/slab.xcframework"
+rattle/snek.sh c slab_node --name slab --node --target linux-x64 --out $to/node/libs"
 ```
 
 ```ts
-import { load } from "slab"; // or once packed "slab-web", of `snek js`, or "slab-react-native"
+import { load } from "slab"; // or once packed "slab-web", of `snek js`
 const api = await load();
 const { Cache } = api.slab;
 using cache = Cache.new(65536, 64, 1n << 20n); // dropped at the end of the block. A `u64` is a `bigint`, and a `u32` a `number`
@@ -443,11 +440,10 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 | The crate's MIR has what [its section](catalog.md) says | **Proven** by Rattle |
 | A function that JavaScript calls uses the crate's only where its `requires` holds, stays in bounds and never overflows | **Proven** by Rattle about the MIR of [each addon](../rattle/slab_node), if [these 18 contracts](../rattle/slab_node/imports.axioms) hold. No contract says what a function gives back |
 | Who may use a value, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle) |
-| An engine keeps those 18 contracts | Assumed, from the documentation of Node-API. [`mir2llvm` writes](../mir2llvm/src/node.rs) their functions over its calls. For React Native, [one C++ file](../snek-ffi/src/native/react/cpp/snek_jsi.hpp), the same for every crate, has those calls over JSI |
-| Each function of `slab` and `moq_wire` does what Rattle's interpreter does: 506 calls, and 1,164 cases of their test functions | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) through the public API in Node 24, Bun, Deno, and Hermes with that C++ file, on Linux and a Mac. AddressSanitizer checks both libraries in Node and Hermes, and in Hermes also finds what is left at the end. It fails if nothing calls a function |
-| The same holds in an app of React Native 0.88.1 | **Tested once**, on 2026-12-26 by `just snek-ffi-app`, with a release build in an Android 36 emulator with pages of 16 KiB (x86-64) and in an iOS 27.2 simulator (ARM64). Nothing ran on a phone, and the gate runs neither |
-| A value that borrows keeps these rules: the lender's disposal before and after its borrower's, a second disposal, a use after one, exceptions, calls within calls, other threads, and collections in any order | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) in Node 24, Bun, Deno, and Hermes, and not in the React Native app: [`kept.mjs`](../snek-ffi/javascript/kept.mjs) over [`kept`](../rattle/kept), with 40,000 random calls. AddressSanitizer checks the library in Node and Hermes, and LeakSanitizer what is left once Hermes ends. The interpreter recorded none of these calls |
-| One program compiles against the packages for Node, React Native and the web, and answers the same | **Tested** there, by `tsc --strict` on [`consumer.ts`](../snek-ffi/javascript/consumer.ts) |
+| An engine keeps those 18 contracts | Assumed, from the documentation of Node-API. [`mir2llvm` writes](../mir2llvm/src/node.rs) their functions over its calls |
+| Each function of `slab` and `moq_wire` does what Rattle's interpreter does: 506 calls, and 1,164 cases of their test functions | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) through the public API in Node 24, Bun and Deno. AddressSanitizer checks both libraries in Node. It fails if nothing calls a function |
+| A value that borrows keeps these rules: the lender's disposal before and after its borrower's, a second disposal, a use after one, exceptions, calls within calls, other threads, and collections in any order | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) in Node 24, Bun and Deno: [`kept.mjs`](../snek-ffi/javascript/kept.mjs) over [`kept`](../rattle/kept), with 40,000 random calls. AddressSanitizer checks the library in Node. The interpreter recorded none of these calls |
+| One program compiles against the packages for Node and the web, and answers the same | **Tested** there, by `tsc --strict` on [`consumer.ts`](../snek-ffi/javascript/consumer.ts) |
 | No number is rounded, and a handle that moved, was freed, or is of another type, library or thread is refused | **Tested** there too, by [`misuse.mjs`](../snek-ffi/javascript/misuse.mjs), with `u64`s up to 2^64 - 1, and forged handles below the API |
 
 - **Numbers:** 64 and 128 bits are `bigint`s, and at most 32 bits `number`s. A result of at most 32 unsigned bits has the type `U53`. No larger one has that type yet, also where a type says that it is at most 2^53 - 1. Any other argument throws, and none is converted.
@@ -456,8 +452,7 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 - **Nobody makes a value that borrows** but a function of the crate, so its type has no `make`, and `duplicate` refuses it. `split` gives the fields of one that shows them, with what it borrows as a borrow of its own, and ends its use of the lender.
 - **WebAssembly byte staging is limited to 4 GiB per instance.** A region past 4 GiB refuses, and after one that ends there no later byte conversion has room to stage.
 - **`[Symbol.dispose]()` drops a value**, also at the end of a `using`, and does nothing the second time. It throws while [something borrows the value](#values-that-borrow-another). Native bindings eventually drop a value that their engine collects. WebAssembly has no finalizer, so web callers must use `using`, call `dispose`, or wrap synchronous work in `arena`. Otherwise linear memory grows until allocation fails.
-- **A handle belongs to one `load`.** A worker loads the library itself. React Native's module refuses every thread but the one that installed it, so it can't be called where React Native runs JavaScript on the UI thread.
-- **React Native** needs its New Architecture, and has libraries for `arm64-v8a`, `x86_64`, and iOS 16 on devices and ARM64 simulators. Set `reactNativeArchitectures=arm64-v8a,x86_64`, as CMake refuses the 32-bit ones. Several such libraries fit in one app.
+- **A handle belongs to one `load`.** A worker loads the library itself. A worker must load its own copy before using it.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `snek-moq` have, a value that borrows another inside an `Option`, a tuple or any other value, one that isn't `Sync` or borrows for two lifetimes, and a call that changes two such values, or changes one and gives a borrow. The package for Node has no `package.json` until [the packager](#packing-a-release) writes one.
 
 **A call costs less natively than through WebAssembly where it has a payload.** `just snek-ffi-javascript-measure` makes the same calls through rust2's Node addon, `snek ffi`'s, and the wasm32 package of `snek js` in one Node 24 process. The WebAssembly package has to copy a payload into its own memory first.
@@ -482,7 +477,6 @@ These are medians of nine rounds of CPU time on a shared and busy ARM64 Linux ho
 | `slab` | 112,584 | 466,016 |
 | `moq_wire` | 1,513,768 | 875,872 |
 
-The static libraries for React Native have the same functions: 1.55 MB for `moq_wire` on ARM64 Android, and 1.64 MB on iOS.
 
 ## Leaf calls
 

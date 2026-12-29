@@ -2,7 +2,7 @@
 
 ## Goal
 
-Extend `snek ffi` beyond sync pure-Rattle libraries so `moq-dev/moq`'s `rs/moq-ffi` can cut directly from UniFFI to `snek ffi` without ever adopting `rust2-ffi`: supporting Rattle FFI facade crates linked with foreign `extern "C"` Rust `staticlib` drivers (`moq-tokio`, `moq-video`, `moq-audio`) plus async task handles, cancellation dispatch, runtime shutdown, and Python post-`fork` safety across all eight native languages.
+Extend `snek ffi` beyond sync pure-Rattle libraries so `moq-dev/moq`'s `rs/moq-ffi` can cut directly from UniFFI to `snek ffi` without ever adopting `rust2-ffi`: supporting Rattle FFI facade crates linked with foreign `extern "C"` Rust `staticlib` drivers (`moq-tokio`, `moq-video`, `moq-audio`) plus async task handles, cancellation dispatch, runtime shutdown, and Python post-`fork` safety across all seven native languages.
 
 ## Plan
 

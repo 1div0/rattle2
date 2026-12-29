@@ -2,13 +2,13 @@
 
 ## Goal
 
-Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the eight native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
+Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the seven native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
 
 Non-goals: writing custom registry HTTP uploaders instead of invoking platform tools, building the packages themselves (owned by [`m13/ffi-release`](/docs/snek-ffi.md#packing-a-release)), or publishing Rust crates (owned by the Rust release command).
 
 ## Plan
 
-- **CLI shape & tag namespace:** `snek ffi publish <CRATE_OR_LIBRARY> --version <VER> --lang <c,cpp,go,swift,python,kotlin,node,react-native,web> [--artifacts <DIR>] [--baseline <REV>] [--max <fix|additive|breaking>] [--first-release] [--dry-run] [--no-check]`.
+- **CLI shape & tag namespace:** `snek ffi publish <CRATE_OR_LIBRARY> --version <VER> --lang <c,cpp,go,swift,python,kotlin,node,web> [--artifacts <DIR>] [--baseline <REV>] [--max <fix|additive|breaking>] [--first-release] [--dry-run] [--no-check]`.
   - Use a dedicated FFI tag prefix **`<name>-ffi-v<version>`** in the source repository (distinct from Rust's `<crate>-v<version>` so independent Rust and FFI version streams never collide or cross-compare).
   - Read the default phase from root `snek.toml` `[release].policy` using the same **tighten-only `--max`** rule as `snek release plan` (the stricter of `[release].policy` and `--max` wins; loosening requires editing `snek.toml` or passing `--no-check`).
 - **Fail-closed baseline discovery:** never treat missing local tags (e.g., a shallow CI checkout) as a first release. Query remote tags (`git ls-remote --tags origin`) for `<name>-ffi-v*` and check target registries/releases for existing versions (excluding the target `--version` itself so an idempotent resume of a partially published version does not treat itself as an earlier release). Refuse loudly if an earlier version exists on `origin` or any requested registry but its baseline commit, `mir/rpkg.sha256`, or `api.json` cannot be loaded. Allow skipping baseline checks ONLY when neither `origin` nor the target registries have any prior version, OR when `--first-release` is passed AND no prior version exists.
@@ -19,7 +19,7 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
   4. Refuse to publish if either side exceeds the active `[release].policy` / `--max` ceiling (or if a breaking change does not advance a semver-incompatible version component), naming every offending item.
 - **Artifact attestation check:** before invoking any uploader, verify the packed artifacts from `snek ffi pack` exist for every requested `--lang` and match the exact target version, source git commit, and committed `mir/rpkg.sha256` digests embedded by [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release), refusing stale or mixed-commit archives loudly.
 - **Platform-CLI dispatch (no custom registry clients):**
-  - **Node, React Native, Web (`snek js`):** `npm publish` (`--provenance` under OIDC; `npm publish --dry-run` for `--dry-run`), checking the registry first to skip already-published versions idempotently.
+  - **Node and Web (`snek js`):** `npm publish` (`--provenance` under OIDC; `npm publish --dry-run` for `--dry-run`), checking the registry first to skip already-published versions idempotently.
   - **Python:** `uv publish` (or `twine upload`, supporting PyPI OIDC Trusted Publishing; `twine check` + dry validation for `--dry-run`).
   - **Kotlin / Java:** invoke the Gradle/Maven publish task (or Maven Central Portal CLI) on the packed JAR/AAR (`--dry-run` verifies POM/metadata locally).
   - **Swift (SwiftPM):** upload the XCFramework archive to the source repo's `<name>-ffi-v<version>` GitHub Release (`gh release`), write the computed checksum + URL into the packed `Package.swift`, commit the packed SwiftPM tree to the configured destination repository (`[release.ffi.<name>].swift_repo` in `snek.toml` or `--swift-repo`), and push the plain semver tag (`<version>`) there that SwiftPM resolves. Refuse loudly if `--lang swift` is requested with no destination repo configured.
@@ -32,8 +32,8 @@ Non-goals: writing custom registry HTTP uploaders instead of invoking platform t
   - Separation of `<name>-ffi-v*` tags from Rust `<crate>-v*` tags, pushing `<name>-ffi-v<version>` even for npm/PyPI-only publishes (`--lang web,python`), and resuming a partially published version without treating itself as an earlier release.
   - Phase-gate refusal on an exported Rattle `Interface` break and an `api.json` C-ABI/shape break in `fix` and `additive` phases, while unexported internal `pub` changes only emit notes.
   - Refusal of stale or mismatched-commit/MIR packed artifacts.
-  - `--dry-run` validation, idempotent skip of already-published versions, and exact CLI / destination-repo commits and tags per language target (`c`, `cpp`, `go`, `swift`, `python`, `kotlin`, `node`, `react-native`, `web`).
-- **Before the first upload of each:** an Android app loads the AAR, and an app on a phone or in a simulator runs the packed React Native package. [No test does either yet](/docs/snek-ffi.md#packing-a-release).
+  - `--dry-run` validation, idempotent skip of already-published versions, and exact CLI / destination-repo commits and tags per language target (`c`, `cpp`, `go`, `swift`, `python`, `kotlin`, `node`, `web`).
+- **Before the first Android upload:** an Android app loads the AAR. [No test does this yet](/docs/snek-ffi.md#packing-a-release).
 - **Docs:** document `snek ffi publish` and `[release.ffi]` in [`docs/snek-ffi.md`](/docs/snek-ffi.md), stating clearly that Rattle's proof covers the MIR and that packaging, semver diffing, and publishing are **tested**.
 
 ## Waiting
