@@ -81,9 +81,13 @@ impl<'p> Walk<'_, 'p> {
         match it {
             Reg::Term(it) => {
                 self.is_set(state, *it)?;
-                if let Some(&is_fine) = self.poison.get(it) {
-                    self.must(state, is_fine, &|| "a lane's index is in the vector".into());
-                }
+                Ok(*it)
+            }
+            Reg::Lane(it, is_fine) => {
+                self.must(state, *is_fine, &|| {
+                    "a lane's index is in the vector".into()
+                });
+                self.is_set(state, *it)?;
                 Ok(*it)
             }
             Reg::Undef | Reg::Poison if self.is_learning => Ok(self.m.terms.bit(false)),
@@ -457,11 +461,9 @@ impl<'p> Walk<'_, 'p> {
                 let Reg::Lanes(all) = self.operand(state, ty, whole)? else {
                     return Err("a lane of no vector".into());
                 };
-                let it = match self.m.terms.known(index) {
-                    Some(index) => all
-                        .get(index as usize)
-                        .cloned()
-                        .ok_or("a vector has fewer lanes")?,
+                let known = self.m.terms.known(index);
+                let it = match known.and_then(|it| all.get(usize::try_from(it).ok()?)) {
+                    Some(it) => it.clone(),
                     None => {
                         // Past the end it is poison, which only an arm of a `select` may be that isn't taken.
                         let mut lanes = Vec::new();
@@ -478,8 +480,7 @@ impl<'p> Walk<'_, 'p> {
                             .terms
                             .look_up(&lanes, index)
                             .ok_or("a vector without lanes")?;
-                        self.poison.insert(it, is_inside);
-                        Reg::Term(it)
+                        Reg::Lane(it, is_inside)
                     }
                 };
                 self.give(line, it)?;
@@ -530,6 +531,7 @@ impl<'p> Walk<'_, 'p> {
                 arguments,
                 result,
                 is_fast: false,
+                ..
             } if name.starts_with("llvm.")
                 || name == "memcmp"
                 || name == "mir2llvm_compare_bytes" =>
@@ -824,22 +826,12 @@ impl<'p> Walk<'_, 'p> {
         if self.m.terms.is_false(condition) {
             return Ok(b);
         }
+        // One that may be poison is only taken where it isn't.
+        let opposite = self.m.terms.not(condition);
+        let a = self.taken(state, condition, a);
+        let b = self.taken(state, opposite, b);
         Ok(match (a, b) {
-            (Reg::Term(a), Reg::Term(b)) => {
-                // One that may be poison is only taken where it isn't.
-                let opposite = self.m.terms.not(condition);
-                for (it, taken) in [(a, condition), (b, opposite)] {
-                    if let Some(is_fine) = self.poison.get(&it).copied() {
-                        let mut within = state.clone();
-                        if self.given(&mut within, taken).is_ok() {
-                            self.must(&within, is_fine, &|| {
-                                "a lane's index is in the vector".into()
-                            });
-                        }
-                    }
-                }
-                Reg::Term(self.m.terms.pick(condition, a, b))
-            }
+            (Reg::Term(a), Reg::Term(b)) => Reg::Term(self.m.terms.pick(condition, a, b)),
             (Reg::Private(a), Reg::Private(b)) => {
                 Reg::Private(Private::Pick(condition, a.into(), b.into()))
             }
@@ -859,6 +851,20 @@ impl<'p> Walk<'_, 'p> {
             }
             _ => return Err("picking between two kinds of values".into()),
         })
+    }
+
+    /// An arm of a `select`, which has to be fine only where the `select` takes it.
+    fn taken(&mut self, state: &State, condition: T, it: Reg) -> Reg {
+        let Reg::Lane(it, is_fine) = it else {
+            return it;
+        };
+        let mut within = state.clone();
+        if self.given(&mut within, condition).is_ok() {
+            self.must(&within, is_fine, &|| {
+                "a lane's index is in the vector".into()
+            });
+        }
+        Reg::Term(it)
     }
 
     // ---- LLVM's own functions
@@ -910,6 +916,20 @@ impl<'p> Walk<'_, 'p> {
             "lifetime" => return Ok(false),
             // It only says that a loop waits.
             "x86" if name == "x86.sse2.pause" => return Ok(true),
+            "aarch64"
+                if full == "llvm.aarch64.isb"
+                    && self.m.llvm.target == crate::llvm::Target::Arm64
+                    && *result == Ty::Void
+                    && matches!(
+                        arguments,
+                        [Argument {
+                            value: (Ty::Int(32), crate::llvm::Operand::Number(15)),
+                            ..
+                        }]
+                    ) =>
+            {
+                return Ok(true);
+            }
             "assume" => {
                 let it = self.number(state, &Ty::Int(1), &arguments[0].value.1)?;
                 self.must(state, it, &|| "`llvm.assume` of what holds".into());

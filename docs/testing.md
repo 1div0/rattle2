@@ -19,7 +19,7 @@
 | armv7, with debug checks | Refused, as above | All, natively on `pi` (`public-aarch32`) | All, natively on `pi` (`public-aarch32`) | |
 | aarch64 Linux, by hand, in debug | | All | | |
 
-`just ci` runs all locally runnable columns but the last. The separate `just miri` uses pinned nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 and ARM64 Linux it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](../rattle/boundary/mir/rpkg.sha256), and [each crate's build](../generated/build.rs) translates the MIR with that hash, which other hosts [fetch](proving.md#mir-for-hosts-without-rattle).
+`just ci` runs all locally runnable columns but the last. The separate `just miri` uses pinned nightly Rust, NEON needs an ARM64 host (`just on azure-arm test --target neon`), and native armv7 runs on `pi` through `.github/workflows/armv7.yml`. [A Mac](#on-a-mac) runs most of it too. On x86-64 Linux, ARM64 Linux and ARM64 macOS it also has Rattle prove what changed. Git has only [the hash of each crate's MIR](../rattle/boundary/mir/rpkg.sha256), and [each crate's build](../generated/build.rs) translates the MIR with that hash, which other hosts [fetch](proving.md#mir-for-hosts-without-rattle).
 
 `*` On ARM64 macOS, `fanout/wakes` and `lock_free/swaps` are loom model subprocesses that AddressSanitizer cannot observe reliably because loom switches stacks. `snek test` names these skips, and all surrounding crate tests still run.
 
@@ -30,6 +30,8 @@
 - **To run less**: on `pi`, `just test slab --target asan,armv7` tests one crate on two targets, and `SNEK_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
 - **While you edit**: `just check-changed`, `just prove-changed`, `just clippy` and `just fmt-check` take only what isn't as on `origin/main`, and not what uses it. `just test-fast`, `just emit`, `just tv`, `just web-test`, `just snek-ffi-c`, `just snek-ffi-libraries` and `just ffi-test` take names. None of them stands in for `just ci`.
 - **`--target interp`** has Rattle's interpreter give again the answers that these tests compare with, as `snek prove --check` does in `just ci`.
+
+The standalone `rattle/interpret` helper accepts a positional seed for compatibility, `--seed N` for explicit replay, and `--unreliable` to inject short IO, `EINTR`, mapping and spawn failures. `rattle/interpret.sh` and `snek prove --write` keep seed `1` with reliable system calls, so recorded `cases.txt` answers remain deterministic. Fault-injection runs are an explicit diagnostic mode outside the deterministic recorded-case suite. Rattle's proof covers the MIR that the interpreter executes.
 
 **`just miri` skips what passed before in the same way**, for each crate by its Rust, its tests and what they read, the crates below it, Miri's version and the flags. The full suite uses x86-64 on every host because Miri lacks NEON's shifts. Two targets have that instead: `neon`, and `debug` on an ARM64 host. A test that would take Miri hours has fewer cases there, as its `cfg!(miri)` or [the marks of its cases](#which-cases-miri-runs) say.
 
@@ -57,7 +59,7 @@ Each program that Rattle's interpreter runs has one file of cases, such as [`moq
 lite_cases 010700 31 oracle miri
 ```
 
-- **`oracle`** says that the answer is the original's, such as moq-net's. `just record moq_wire` writes it, and nothing else may. `just mir` has the interpreter answer the same input, and fails if it says anything else. `just ci` does so too on x86-64 and ARM64 Linux.
+- **`oracle`** says that the answer is the original's, such as moq-net's. `just record moq_wire` writes it, and nothing else may. `just mir` has the interpreter answer the same input, and fails if it says anything else. `just ci` does so too on x86-64 Linux, ARM64 Linux and ARM64 macOS.
 - **Without it**, the answer is the interpreter's own, which `just mir` writes and `just ci` checks. Hosts without Rattle replay both kinds.
 - **A name that no function of the interpreter has**, such as `stream` in [`kodecs_h264`](../rattle/kodecs_h264/mir/cases.txt), is of cases that only the original answered, for [a test by hand](../generated/kodecs_h264/tests/kodecs.rs). What would take the interpreter hours has a name that ends in `_long`.
 
@@ -111,6 +113,29 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 - **Wrong answers**: a program's own `#[global_allocator]` was ignored, and Rust's used instead.
 - **Endless work**: a type's name could double with each level, and a function could need a copy for each of endlessly many types. The first now has a bound, and the second is refused.
 - **Refused for nothing**: a `dyn` whose code is written for each table that could be behind it, also calls what only some of them have. The others are now left out.
+
+## Random programs through all that runs MIR
+
+`just fuzz-mir` writes random programs, and compares what each way to run them answers for the same inputs. This is **tested**, and proves nothing: Rattle's proof ends at MIR, and a mistake that no seed reaches stays unseen.
+
+| | What it writes | Where | What has to agree |
+|---|---|---|---|
+| `--tier1` | MIR, as text | Any host | `mir2llvm` at `-O0` with its checks and AddressSanitizer, and at `-O3` with every fact; `mir2rs` in debug and release; both `mir2llvm` builds for wasm32, for what it takes there |
+| `--tier2` | Rattle, compiled with no proof | x86-64 and ARM64 Linux | The same but wasm32, and Rattle's interpreter |
+
+- **The validator** gets the functions too: [`mir2llvm-tv`](mir2llvm.md#each-function-against-its-mir) says whether the IR before `opt` means what the MIR does, for x86-64 Linux and in Tier 1 also for wasm32. A verdict of "wrong" or a refusal fails the run. One that no solver reaches in a second is **open**: the run counts those and goes on.
+- **Not all functions go to it.** It has no invariants for loops and guesses which of LLVM's memory is for which local, so it calls some right code wrong, such as an enum that is written in a branch. The generator marks those, and only runs them.
+- **`--validated`** has only functions that the validator can take, and fails unless it validates each one, for each target that it runs on. An open verdict fails too, and some multiplications always stay open, so not every seed passes.
+- **What Tier 1 writes**: integers of every width, strict and wrapping operators, casts, floats, SIMD, memory, calls, branches and loops. On wasm32, an operator that overflows only at 32 bits has to trap.
+- **What Tier 2 writes**: structs, enums with niches, generics, `dyn`, closures, arrays, slices, `Vec`, integers up to 128 bits, floats, `Simd`, and atomics of one thread. Every operator gets operands that it is defined for, because nothing proves that.
+- **What it never compares**: padding, and the bits of a NaN, which no two of these promise to be the same. A function gives a hash of its own variables.
+- **When they differ**, it takes parts out for as long as it still fails, and writes what is left to `.tmp/fuzz`, with the command that does it again. Fix the bug, and add that program to the tests of the crate that had it.
+- **How long**: `--seeds N` for so many programs, `--minutes M` for so much time, `--start SEED` for the first seed, and `--functions N` for how many functions each has. `just ci` runs two small programs of each tier, with fixed seeds: one with `--validated`, and one that also has functions which only run.
+
+It found no wrong answer of `mir2llvm` or `mir2rs` so far. What it did find is fixed, each with a test:
+
+- **LLVM 23 aborts without optimizations** on a signed saturating sum of 128 bits in a block that a branch on `x <= x` leaves out. Both `mir2llvm` and a debug build of `mir2rs` hit it, and now write such sums another way.
+- **`mir2llvm-tv` called right code wrong**, or never got done with it: a loop on wasm32 that would trap with its first number, a swizzle by a known index or of one number, and a byte at an index that LLVM and MIR have in two forms.
 
 ## Programs that others wrote
 
