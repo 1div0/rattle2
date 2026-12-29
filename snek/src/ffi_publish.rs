@@ -3422,6 +3422,10 @@ mod test {
         let found = discover_baseline(root.path(), "demo", "1.1.0", None, false)
             .expect("discover annotated baseline");
         assert_eq!(found.as_deref(), Some("demo-ffi-v1.0.1"));
+        git_test(root.path(), &["tag", "-d", "demo-ffi-v1.0.0"]);
+        git_test(root.path(), &["tag", "-d", "demo-ffi-v1.0.1"]);
+        assert!(discover_baseline(root.path(), "demo", "1.1.0", None, false).is_err());
+        assert!(discover_baseline(root.path(), "demo", "1.1.0", None, true).is_err());
     }
 
     #[test]

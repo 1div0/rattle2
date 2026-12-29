@@ -325,4 +325,34 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         1,
         "{log_text}"
     );
+
+    let metadata_path = artifacts.path().join("metadata.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(&metadata_path).expect("metadata"))
+            .expect("metadata json");
+    metadata["source_commit"] = serde_json::Value::String("stale".into());
+    fs::write(
+        &metadata_path,
+        serde_json::to_vec(&metadata).expect("stale metadata"),
+    )
+    .expect("write stale metadata");
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args([
+            "ffi",
+            "publish",
+            "ffi",
+            "--version",
+            "0.0.0",
+            "--lang",
+            "web",
+            "--artifacts",
+            artifacts.path().to_str().expect("artifact path"),
+            "--dry-run",
+        ])
+        .current_dir(root)
+        .env("PATH", format!("{}:{old_path}", stubs.path().display()))
+        .output()
+        .expect("stale publish");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("came from"));
 }
