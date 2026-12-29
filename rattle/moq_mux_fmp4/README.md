@@ -39,11 +39,7 @@ What moq-mux's [`container/fmp4`](https://github.com/moq-dev/moq/tree/ed17f7d78b
 | Which durations it finds, where it cuts, which track is next, and that a track keeps the sample entry that was declared | **Tested** only |
 | It writes the same bytes as moq-mux, and refuses the same | **Tested** by `just parity moq_mux_fmp4`: 24 million random scripts for fragments, a million each for scales and streams of up to three tracks, 200,000 each for init segments and segments taken over, 300,000 broadcasts of up to six renditions whose catalog changes, with the state of each track after each step, 300,000 each for a video's samples and records, its size, and a `Muxer` that waits for a keyframe, the same on [18 streams of real encoders](../../parity/mux/streams), cut and joined where their size changes, 7,400 variants of [38 init segments that other packagers wrote](../../parity/mux/inits), and each fragment in moq-mux's own `.mp4` files, written again in 4,096 ways |
 
-We planted a box that is a byte too short, a scale from the wrong track and a frame that is skipped, each once where a proof covers it and once where none does. The proofs failed, and `just parity` saw the others. It also saw a `pasp` that isn't in lowest terms, and a `trex` of another packager that is ignored.
-
-For a changing catalog, we planted a returning track with another sample entry, a number that is given twice, a replacement of the other kind, one while the old track still reads, a time limit that moves, and a track that is put aside with frames left. The comparison saw all six. The proofs saw the last three and the number, but not the sample entry, nor the replacement, which the port then refuses.
-
-For what frames say, we planted an SPS without its cropping, a size from the first of two SPS, the first of two sets with one number, and a keyframe that loses its sets. The comparison and the recorded inputs saw all four. Only the last one breaks a proof.
+**The Rust is tested** on [its recorded cases](mir/cases.txt): it, Rattle's interpreter and moq-mux give the same answers in debug, release, AddressSanitizer, wasm32 and armv7. Miri takes [some of them](../../docs/testing.md#which-cases-miri-runs).
 
 **What a hostile frame costs**, for one of 1 MiB with the sets in a record, in instructions of x86-64: 0.9 million if it's a picture, 25 million if it's all empty units, and 82 million if it's all tiny parameter sets, which are also sorted. A tiny frame that changes one set makes the whole record anew, which is a million instructions if 1 MiB of sets is held.
 

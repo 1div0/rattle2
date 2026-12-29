@@ -55,24 +55,9 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | C gets the right status and value from moves, closes, borrows, holds, loans, views and 4 threads | **Tested** at `-O0` with AddressSanitizer, and at `-O3` |
 | A call ends, and the place beside a node always comes back | **Not proven**. The second is looked at when it runs, and a node without it is never used again |
 
-**The claims and walks are what sees a mistake that the code and its specification share.** We planted 20 of those by hand, and 29 in one of the two, before a handle was one block. The proofs refused all but two, and 9 of them only by the claims and walks. No proof sees a `free` that leaks, which AddressSanitizer does, or a shared use that ends borrows for no reason, which the C program does. Nothing was planted in what is new since.
-
 - **The epoch has 64 bits and stops at the last one.** What is lent then is over from the start, so none ever stands again by chance.
 - **A value that borrows** is [a `Kept`](src/retained.rt): the use of its lender that goes on, and beside it the rest of the value. Each call makes the value of the two. A call that shares it reads the borrow for its own time, and one that changes it has it alone, and may only leave a part of what it borrowed. `take` begins one more use of the lender, and so is refused once that is gone. `dispose` begins none, so it always frees what the lender left there.
 - **Orders of atomics:** those of the lane and of `Spare` are the only ones that a proof here names. Only the thread with the lock touches all other state, and the lock is Rattle's `KeyedMutex`.
-
-**`loom` tried each of these with two or three threads**, on small models before the Python runtime moved to `ffi_runtime`. The following claims now cover any number of threads.
-
-| Model | In its place |
-|---|---|
-| `biased_readers_and_writer`, `refused_writer_keeps_bias` | [`Exclusive::beside_shared`](src/laws.rt), and [`reads_what_was_lent`](../ffi_cases/src/claims.rt) |
-| `bias_taken_mid_run`, and the bias in the others | Nothing: there is one count under a lock, and no bias |
-| `shared_column_and_close` | `is_closed`: a second close finds the value gone |
-| `stale_use_against_reuse` | `a_free_ends_borrows`, and `outlasts`: an epoch names one lifetime, also after the node lends another value |
-| `bumped_lender` | `a_change_ends_borrows` |
-| `loan_use_against_direct_use`, `loan_use_against_another` | `Exclusive::twice` and `Exclusive::beside_shared`, and [`a_loan`](../ffi_cases/src/walks.rt) for who is refused, and why |
-| `direct_uses_end_a_loan_once` | `a_loan` and `a_view` for a first use that shares the value, `a_change_ends_borrows` for one that has it alone, and the machine's `after_shared`, by which the next one ends none |
-| `one_invalidation_per_published_epoch` | `a_borrow`: a use that shares or gives back ends no borrow |
 
 **What a call from C costs**, by `swole` on a Ryzen 9 9950X, as the median of seven runs in turn. *Before* is with a lane that only reads took, and with a lock for what the block says of its value. The method was timed in a later set of runs, each about 3% slower:
 
@@ -84,28 +69,4 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
 | The same of `ffi_cases`, by hand | 62.4 / 598 | **38.0 / 509** |
 
-Nearly all of the time to make and free one was in its atomic steps, of which 4 are left of 8. These are for one thread, and the first call after a change of the value still takes the lock.
-
-Instructions of the same call from C, as callgrind counted them on x86-64 before there was a lane:
-
-| | Earlier Rust runtime | `ffi_runtime` |
-|---|---|---|
-| Lend the bytes of a handle | **132** | 190 |
-| Hold borrowed bytes, and release them | 130 | **105** |
-| Lend them as a `&mut` | **103** | 148 |
-| Add a byte | **99** | 164 |
-| Make an empty value and free it | **333** | 463 |
-| Make one, add a byte and free it | **579** | 753 |
-| Make a reader and free it | **536** | 673 |
-
-With one block, a handle was made and freed for 128 instructions less than with a `Box` in it, but lending cost 33 more and a reader 138 more.
-
-And the CPU time of one when threads do nothing else to one handle, as the median of three runs on a shared Xeon with 32 cores. These are from before a handle was one block, and its lock is still one:
-
-| Threads | Lend: `snek-std`, `ffi_runtime` | Hold: `snek-std`, `ffi_runtime` |
-|---|---|---|
-| 1 | 34, 43 ns | 17, 31 ns |
-| 8 | **48**, 946 ns | **20**, 587 ns |
-| 32 | **56**, 3,039 ns | **25**, 3,776 ns |
-
-The earlier Rust runtime kept readers apart in a table. A C call that reads a handle’s own value or lends from it now takes the lane instead, which is still one atomic for all threads. Nobody measured that with many.
+Nearly all of the time to make and free one was in its atomic steps (4 left of 8). These are single-threaded; the first call after a mutation still takes the lock, and concurrent reads through the lane share one atomic counter.

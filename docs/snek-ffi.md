@@ -14,7 +14,9 @@
 | The Rattle functions behind JNI in [`slab_kt`](../rattle/slab_kt), [`moq_auth_kt`](../rattle/moq_auth_kt), [`moq_wire_kt`](../rattle/moq_wire_kt), [`moq_track_kt`](../rattle/moq_track_kt), [`gates_kt`](../rattle/gates_kt) and [`snek_moq_kt`](../rattle/snek_moq_kt) keep the underlying functions’ `requires` and stay in bounds | **Proven** by Rattle about the MIR, assuming the `jni_raw::address` contract in [slab_kt](../rattle/slab_kt/imports.axioms), [moq_auth_kt](../rattle/moq_auth_kt/imports.axioms), [moq_wire_kt](../rattle/moq_wire_kt/imports.axioms), [moq_track_kt](../rattle/moq_track_kt/imports.axioms), [gates_kt](../rattle/gates_kt/imports.axioms), [snek_moq_kt](../rattle/snek_moq_kt/imports.axioms) |
 <!-- /proven -->
 
-`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [JavaScript](#node-and-react-native) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `snek-moq`'s does for C, C++, Go, Python and Kotlin. Its TypeScript is rust2's, as Node's binding [refuses two of its functions](#node-and-react-native).
+**Contents:** [Borrowed values](#values-that-borrow-another) · [Packing releases](#packing-a-release) · [Multi-crate libraries](#a-library-of-several-crates) · [Go](#go) · [Swift](../snek-ffi/swift/README.md) · [Python](#python) · [Kotlin/JVM & Android](#kotlinjvm-and-android) · [Node & React Native](#node-and-react-native) · [Leaf calls](#leaf-calls)
+
+`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift/README.md), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [JavaScript](#node-and-react-native) of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `snek-moq`'s does for C, C++, Go, Python and Kotlin (browser TypeScript uses [`snek js`](mir2llvm.md#for-the-web), while `ffi/` still keeps a legacy [rust2](rust2.md#other-languages) TypeScript harness; Node's binding [refuses two of `snek-moq`'s functions](#node-and-react-native)).
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
@@ -118,39 +120,26 @@ rust2 has futures, callback traits and constants too, which we left out, as no p
 
 **A change that breaks callers is refused.** `snek ffi --lock` writes what a crate exports to its `api.json`, as for [`moq_wire`](../rattle/moq_wire/api.json), [`slab`](../rattle/slab/api.json) and [`ffi`'s library](../ffi/api.json). Each later run compares C's declarations with those, the types that are the same in C, such as `Cache` and `Option<Cache>`, and which handles many threads may read at once. `--breaking` lets a change through, and `just ci` fails if the file isn't of the MIR. For `boundary`, whose examples may change, [its C surface](../snek-ffi/surface/boundary.h) is there for a review to read.
 
-**What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value, or lends from it, takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one. A read through a borrow that a call lent, bytes or text as an argument, a `&mut`, and a call that lends from one handle while it uses another still take it twice. That is still more than the Rust that C called before, which kept readers apart without a lock, and nothing for a function of numbers. These are from before there was a lane:
+**What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value, or lends from it, takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one. A read through a borrow that a call lent, bytes or text as an argument, a `&mut`, and a call that lends from one handle while it uses another still take it twice. Functions of plain numbers pay nothing (0.4 ns / 9 instructions).
 
-| From C, in ns and instructions | In Rust | In Rattle |
-|---|---:|---:|
-| Call a function of numbers | 0.4 / 9 | 0.4 / 9 |
-| Read a field of a value | 12 / 85 | 32 / 185 |
-| Borrow the bytes of a value | 12 / 104 | 33 / 205 |
-| Borrow them, and compare them | 22 / 246 | 46 / 198 |
-| Make a handle, and free it | 26 / 304 | 62 / 385 |
+Library sizes and `-O3` build times (Core Ultra 7 270K, fat LTO for the earlier Rust comparison):
 
-| | In Rust | In Rattle |
+| | Earlier Rust | In Rattle |
 |---|---:|---:|
 | `ffi`'s `.so`, in bytes | 1,943,824 | 1,128,096 |
 | The `.so` of `moq_session` and `moq_ietf_session` | 1,760,224 | 1,432,616 |
 | CPU time to build `ffi`'s | 16.2 s | 14.1 s |
 | The same of the sessions' | 23.4 s | 20.8 s |
 
-Medians on one core of a shared Core Ultra 7 270K, with fat LTO for the Rust and `-O3` for both. **Most of the difference is the lock**, about 20 ns for the two atomic exchanges of each time that it's taken and let go. The lane, getters that take the lock once, and holds in C's own room changed that, as `swole` measures calls of `moq_wire_c` and `boundary_c` on a busy Xeon 6973P-C, with the least of eight runs in turn:
+Current C call costs with the read lane, single-lock getters, stack-allocated holds, and node recycling (Ryzen 9 9950X, median of seven runs via `swole`, vs. before the lane):
 
 | From C, in ns and instructions | Before | Now |
 |---|---:|---:|
-| Read a field of a value | 42 / 240 | **15 / 121** |
-| Hold borrowed bytes, and release them | 42 / 323, and one allocation | 44 / 249, and none |
-
-Since then a call also lends from the lane, and the free of one handle readies the node of the next. The same calls on a Ryzen 9 9950X, as [the median of seven runs in turn](../rattle/ffi_runtime/README.md#who-may-use-a-handle), of which those of the method were a later set:
-
-| From C, in ns and instructions | Before | Now |
-|---|---:|---:|
+| Read a field of a value (Xeon 6973P-C, min of 8) | 42 / 240 | **15 / 121** |
+| Hold borrowed bytes, and release them (Xeon 6973P-C, min of 8) | 42 / 323, 1 alloc | **44 / 249, 0 allocs** |
 | Borrow the bytes of a value | 33.4 / 256 | **15.4 / 87** |
 | Call a method that lends its bytes | 38.0 / 253 | **15.8 / 87** |
 | Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
-
-That is about what they cost through Rust in the first table, though that was another machine.
 
 **To prove `moq_wire_c`**, the 1,143 functions that `moq_wire` makes, takes 13.4 s of CPU time for the theorem and 4.0 s for the MIR.
 

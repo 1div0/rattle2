@@ -2,7 +2,7 @@
 
 Experiments that take [Rattle](https://github.com/anthropics/rattle)'s proven MIR to other platforms and languages, through Rust.
 
-Rattle proves a program, but only compiles it for x86-64 Linux. Its MIR is small and structured, so [`mir2rs`](mir2rs) translates it to `unsafe` Rust, which `rustc` takes to any platform, and [`snek ffi`](docs/snek-ffi.md#other-languages-without-rust2) and [rust2](https://github.com/kixel-ai/rust2) to other languages. Around that it writes a safe API, or refuses.
+Rattle proves a program, but only compiles it for x86-64 Linux. Its MIR is small and structured, so [`mir2rs`](docs/mir2rs.md) translates it to `unsafe` Rust with safe wrappers, [`mir2llvm`](docs/mir2llvm.md) compiles it straight to native libraries and WebAssembly (`snek js`), and [`snek ffi`](docs/snek-ffi.md#other-languages-without-rust2) generates bindings for C, C++, Go, Swift, Python, Kotlin, Node, and React Native without `rustc`. Unsupported MIR is refused by name.
 
 [`boundary`'s `hash`](rattle/boundary/src/owned.rt) is Rattle, and so is what CPython calls to get to it, with [no Rust between](docs/snek-ffi.md#python):
 
@@ -11,27 +11,33 @@ import boundary
 boundary.hash(boundary.Bytes.view(b"rattle"))  # 9569401199
 ```
 
-**A real library is proven too.** [`rattle/kongest`](rattle/kongest) is [moq](https://github.com/moq-dev/moq)'s congestion control, BBR3, CUBIC, their pacers and delivery rates, [ported to Rattle](rattle/kongest/README.md#kongest). The [QUIC connection](rattle/kuic_connection/README.md) and [WebRTC rate controller](rattle/webrtc_rate) use it internally. moq's [message codecs](rattle/moq_wire/README.md#wire-codecs) and [media parsers](rattle/moq_mux_core/README.md#media-parsers) are ported too: no bytes from a peer make them panic, read out of bounds or run forever. So are kodecs' [H.264 parser and Opus's range decoder](rattle/kodecs_h264/README.md#h264-and-opus). Its [H.265 parser](https://github.com/moq-dev/kodecs/tree/main/rattle/kodecs_h265) and [`rbsp`](https://github.com/moq-dev/kodecs/tree/main/rattle/rbsp), the bit reader that it shares with ours, started here and now live in kodecs, which this repository [pins](snek.toml), and moq's [authorization decisions](rattle/moq_auth/README.md#authorization): a token never grants more than its key's scope.
+**Proven production libraries** include [`rattle/kongest`](rattle/kongest) ([moq](https://github.com/moq-dev/moq)'s BBR3/CUBIC congestion control, used by the [QUIC connection](rattle/kuic_connection/README.md) and [WebRTC rate controller](rattle/webrtc_rate)), moq's [wire codecs](rattle/moq_wire/README.md#wire-codecs), [media parsers](rattle/moq_mux_core/README.md#media-parsers), and [authorization rules](rattle/moq_auth/README.md#authorization) (a token never grants more than its key's scope), plus kodecs' [H.264 parser and Opus range decoder](rattle/kodecs_h264/README.md#h264-and-opus). Kodecs' [H.265 parser](https://github.com/moq-dev/kodecs/tree/main/rattle/kodecs_h265) and shared [`rbsp`](https://github.com/moq-dev/kodecs/tree/main/rattle/rbsp) bit reader started here and now live in kodecs, [pinned in `snek.toml`](snek.toml).
 
-This is an unofficial experiment, not affiliated with Anthropic. Plans are in [quest/](quest/README.md).
-
-**[What is proven and what is only tested](docs/catalog.md)** lists the claims and their assumptions.
+This is an unofficial experiment, not affiliated with Anthropic. Direction is in [VISION.md](VISION.md), plans in [quest/](quest/README.md), and every proven vs. tested claim in [docs/catalog.md](docs/catalog.md).
 
 ## Quickstart
 
 ```bash
-nix develop --command just ci   # every check, which on x86-64 and ARM64 Linux proves with Rattle what changed
-just toolchain                  # get the pinned Rattle and its proven standard library, then bootstrap the runner
-just check moq_wire             # try the proofs of a crate in seconds, which proves nothing
-just prove moq_wire             # prove a crate and all below it
-just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
-just test slab                  # test the Rust of a crate on each target that this host runs
-just docs                       # write docs/catalog.md and the index below, and check every link
+nix develop --command just ci   # run all gate checks (proves changed crates on x86-64/ARM64 Linux)
+just toolchain                  # fetch pinned Rattle + proven stdlib, bootstrap native runner
+just check moq_wire             # fast trial of proofs in seconds (proves nothing)
+just prove moq_wire             # prove a crate and its dependencies
+just rs spike                   # emit generated Rust to .tmp/generated/spike
+just test slab                  # test generated Rust across runnable targets
+just docs                       # regenerate docs/catalog.md + index below and check links
 ```
 
-x86-64 and ARM64 Linux run Rattle, [the latter compiled by `mir2llvm`](docs/proving.md#the-arm64-bundle). Any other host gets the MIR and tests the rest. [Proving a crate](docs/proving.md) and [the guide](rattle/GUIDE.md) say how to write one, and [Development](docs/development.md#development) has all commands.
+x86-64 and ARM64 Linux run Rattle ([the ARM64 compiler is built by `mir2llvm`](docs/proving.md#the-arm64-bundle)). Other hosts fetch committed MIR and test the generated code. See [Proving a crate](docs/proving.md), [Writing native Rattle](rattle/GUIDE.md), and [Developing snek](docs/development.md#development) for all commands.
 
-Trusted proof steps run the pinned Rattle compiler in fresh relative staging directories with copied read-only inputs, fixed read-only links to the shared toolchain and a cleared environment. This prevents accidental relative reads and store mutation. It is not an OS mount namespace, so deliberate absolute host reads and network access are outside this boundary. Proofs need neither `bwrap` nor Nix `rattle-root`. [Our scripts](rattle/sandbox.sh) keep networkless `bwrap` for untrusted third-party corpora and a separate Nix environment for builds.
+Trusted proof steps run the pinned compiler in fresh relative staging directories with read-only copies of declared inputs, fixed read-only toolchain links, and a cleared environment. This prevents accidental relative reads and store mutation; it is not an OS mount namespace (deliberate absolute host reads and network access are outside this boundary). Untrusted third-party corpora use networkless `bwrap` in [`rattle/sandbox.sh`](rattle/sandbox.sh).
+
+## Where to read
+
+- **Proving & CLI:** [Proving a crate](docs/proving.md) (`snek` commands, caching, `snek.toml`, ARM64 bundle, external crates, `snek release`)
+- **Writing Rattle:** [Writing native Rattle](rattle/GUIDE.md) (primitives, memory, locks, performance patterns, pitfalls)
+- **Backends:** [mir2rs](docs/mir2rs.md) (Rust), [mir2llvm](docs/mir2llvm.md) (native LLVM, `mir2llvm-tv`, debug info, `snek js` wasm32), [SIMD kernels](docs/simd.md)
+- **Foreign bindings:** [Other languages without rust2](docs/snek-ffi.md) (C, C++, Go, Swift, Python, Kotlin, Node, React Native, packaging) and [legacy rust2 baseline](docs/rust2.md)
+- **Verification & commands:** [What is tested](docs/testing.md), [Proven catalog](docs/catalog.md), [Developing snek](docs/development.md)
 
 ## Pages
 
