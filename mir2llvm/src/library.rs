@@ -184,10 +184,10 @@ impl Library<'_> {
             llc.arg("--function-sections");
         }
         run(llc.current_dir(&work))?;
-        let names = |of: &str| -> Result<BTreeSet<String>> {
+        let names = |object: &Path, of: &str| -> Result<BTreeSet<String>> {
             let mut nm = Command::new("llvm-nm");
             nm.args(["--extern-only", "--format=just-symbols", of]);
-            let printed = run(nm.arg(&object))?;
+            let printed = run(nm.arg(object))?;
             // Apple's compilers put a `_` before each.
             let name = |it: &str| match target.is_apple() {
                 true => it.strip_prefix('_').unwrap_or(it).to_string(),
@@ -202,10 +202,23 @@ impl Library<'_> {
             let all = printed.lines().map(str::trim);
             Ok(all.filter(|it| !is_constant(it)).map(name).collect())
         };
-        self.check_names(names("--defined-only")?)?;
-        self.check_calls(options, &names("--undefined-only")?)?;
+        self.check_names(names(&object, "--defined-only")?)?;
+        let mut undefined = names(&object, "--undefined-only")?;
+        // llc introduces this call after globaldce, too late for a definition in runtime.c.
+        let emulated = target.is_android() && undefined.remove("__emutls_get_address");
+        if emulated {
+            let source = save(work.join("android.c"), include_str!("android.c"))?;
+            let support = work.join("android.o");
+            run(&mut tools::compile(&source, target, false, &support))?;
+            undefined.extend(names(&support, "--undefined-only")?);
+        }
+        self.check_calls(options, &undefined)?;
 
-        let shared = self.link(options, folder)?;
+        let shared = self.link(
+            options,
+            folder,
+            emulated || (target.is_windows() && undefined.contains("_tls_index")),
+        )?;
         let symbols = match options.has_debug {
             true => Some(self.split(target, folder, &shared)?),
             false => None,
@@ -259,7 +272,7 @@ impl Library<'_> {
     }
 
     /// Makes the shared library of the object in this folder.
-    fn link(&self, options: &Options, folder: &Path) -> Result<PathBuf> {
+    fn link(&self, options: &Options, folder: &Path, has_tls: bool) -> Result<PathBuf> {
         let (target, name) = (options.target, self.name);
         let work = folder.join("work");
         let mut linker = linker(options);
@@ -305,10 +318,11 @@ impl Library<'_> {
                 let file = format!("{name}.dll");
                 let source = save(work.join("windows.c"), WINDOWS)?;
                 let support = work.join("windows.o");
-                run_within(
-                    &mut tools::compile(&source, target, false, &support),
-                    self.limit,
-                )?;
+                let mut clang = tools::compile(&source, target, false, &support);
+                if has_tls {
+                    clang.arg("-DMIR2LLVM_TLS");
+                }
+                run_within(&mut clang, self.limit)?;
                 linker.args(["/dll", "/noentry", "work/windows.o"]);
                 linker.args(self.exports.iter().map(|it| format!("/export:{it}")));
                 linker.arg(format!("/implib:{}", import(Path::new(&file)).display()));
@@ -324,6 +338,10 @@ impl Library<'_> {
             _ => {
                 let file = format!("lib{name}.so");
                 linker.args(["-shared", "-soname", &file]);
+                if has_tls {
+                    // A thread can outlive dlclose and still call the pthread key destructor.
+                    linker.args(["work/android.o", "-z", "nodelete"]);
+                }
                 if options.has_debug {
                     // By this a crash report says which library it is of. No system finds the tables without their index.
                     linker.args(["--build-id=sha1", "--eh-frame-hdr"]);
@@ -426,7 +444,7 @@ const LINKER_NAMES: [&str; 3] = [
 ];
 
 /// The names of [`WINDOWS`].
-const WINDOWS_NAMES: [&str; 2] = ["__chkstk", "_fltused"];
+const WINDOWS_NAMES: [&str; 3] = ["__chkstk", "_fltused", "_tls_index"];
 
 /// What a program is linked with to call this DLL. The static library has the name without `.dll`.
 fn import(shared: &Path) -> PathBuf {
