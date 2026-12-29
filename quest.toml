@@ -170,6 +170,8 @@ run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --che
 tier = "gate"
 after = ["snek"]
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
@@ -274,6 +276,8 @@ snek/tests/standalone.sh "$PWD/.tmp/targets/setup/debug/snek"
 [tests.clippy]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "**/*.rs",
   "generated/moq_relay/tests/handoff.txt",
   "**/*clippy.toml",
@@ -347,6 +351,8 @@ run = 'just/cargo-lane.sh cargo clippy --workspace --all-targets -- -D warnings'
 [tests.tools]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "*/Cargo.toml",
   "Cargo.*",
   "generated/*/Cargo.toml",
@@ -440,7 +446,12 @@ run = 'just/cargo-lane.sh cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
 tier = "gate"
-paths = ["migrate/**", "rust-toolchain.toml"]
+paths = [
+  "migrate/**",
+  "rust-toolchain.toml",
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
+]
 run = """
 just/cargo-lane.sh bash -euo pipefail -s <<'SH'
 cargo clippy --manifest-path migrate/Cargo.toml --all-targets -- -D warnings
@@ -452,6 +463,8 @@ SH
 [tests.plans]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "*/Cargo.toml",
   "Cargo.*",
   "generated/*/Cargo.toml",
@@ -525,6 +538,8 @@ run = 'just/cargo-lane.sh cargo test -p parity --lib --bins --test ledger --test
 [tests.plans-standing]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "*/Cargo.toml",
   "Cargo.*",
   "generated/*/Cargo.toml",
@@ -606,6 +621,8 @@ run = 'just/cargo-lane.sh cargo test -p parity --test standing'
 [tests.mir2llvm]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
@@ -699,6 +716,8 @@ SH
 [tests.mir2llvm-web]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
@@ -765,6 +784,8 @@ just/cargo-lane.sh nix/with-llvm.sh cargo test -p mir2llvm --test web
 [tests.mir2llvm-tv]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "*/Cargo.toml",
   "Cargo.*",
   "nix/shells/tv.nix",
@@ -813,6 +834,8 @@ SH
 [tests.snek-ffi]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "mir2llvm/**",
   "*/Cargo.toml",
   "Cargo.*",
@@ -1203,6 +1226,8 @@ git grep --untracked -lz '^\[rs\]' -- 'rattle/**/snek.toml' |
 [tests.native]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "*/Cargo.toml",
   "Cargo.*",
   "generated/*/Cargo.toml",
@@ -1756,6 +1781,8 @@ ffi/release/consume.sh
 [tests.ffi]
 tier = "gate"
 paths = [
+  "just/cargo-lane.sh",
+  "just/cargo-lane.py",
   "nix/shells/llvm.nix",
   "*/Cargo.toml",
   "Cargo.*",

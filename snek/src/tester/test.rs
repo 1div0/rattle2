@@ -690,6 +690,22 @@ fn each_answer_is_at_its_place() {
 }
 
 #[test]
+fn a_busy_cargo_target_gets_a_private_directory() {
+    let folder = TempDir::new().unwrap();
+    let scratch = Scratch::new(folder.path(), 1).unwrap();
+    let first = scratch.target("debug").unwrap();
+    let second = scratch.target("debug").unwrap();
+    assert!(first.folder.ends_with(".tmp/targets/crates/debug"));
+    assert!(second.folder.starts_with(&scratch.folder));
+    assert_ne!(first.folder, second.folder);
+    let private = second.folder.clone();
+    drop(second);
+    drop(first);
+    drop(scratch);
+    assert!(!private.exists());
+}
+
+#[test]
 fn a_run_leaves_nothing() {
     let folder = TempDir::new().unwrap();
     let root = folder.path();

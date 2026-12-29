@@ -160,20 +160,11 @@ impl Target {
         )
     }
 
-    /// The bounded Cargo target lane. Targets in a lane use one persistent
-    /// directory in turn. `Scratch` gives concurrent callers a temporary
-    /// directory, so incompatible flags never share a Cargo process.
+    /// The Cargo target directory. The two SIMD fallback checks share one compilation.
     pub fn cargo_dir_name(&self) -> &'static str {
         match self.name {
-            "debug" | "release" | "web" => "lane-0",
-            "scalar" | "avx2" | "no-avx2" | "no-fma" | "neon" | "simd128" | "wasm32" | "armv7"
-            | "armv7-gnu" => "lane-1",
-            "asan" | "tsan" => "lane-2",
-            "miri" | "miri-scalar" | "miri-i686" | "miri-s390x" | "miri-i586" => "lane-3",
-            // Names come only from `all` above. Keep a future internal target
-            // in the bounded pool until it gets an explicit compatibility
-            // review.
-            _ => "lane-0",
+            "no-avx2" | "no-fma" => "no-avx2-fma",
+            name => name,
         }
     }
 

@@ -18,15 +18,20 @@ fi
 repo=$(realpath "$(dirname "$0")/..")
 core=(prove check status explain fetch upload lookup list pins toolchain cache)
 if [ "$#" -gt 0 ] && [[ " ${core[*]} " == *" ${1} "* ]]; then
-	# `ffi` writes the crates that Git doesn't have whole.
+	# ffi writes the crates that Git does not have whole.
 	features=(--features ffi)
 	if [ "$(uname -m)" != x86_64 ]; then
 		features=(--features "ffi,llvm")
 	fi
-	command=(cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features "${features[@]}" -- "$@")
+	command=(cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features "${features[@]}")
 	if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-		exec "${command[@]}"
+		target_dir="${CARGO_TARGET_DIR%/}/snek-core"
+		exec env CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" "${command[@]}" --target-dir "$target_dir" -- "$@"
 	fi
-	exec "$repo/just/cargo-lane.sh" "${command[@]}"
+	exec "$repo/just/cargo-lane.sh" "${command[@]}" -- "$@"
 fi
-exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek -- "$@"
+command=(cargo run -q --manifest-path "$repo/Cargo.toml" -p snek)
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+	exec "${command[@]}" -- "$@"
+fi
+exec "$repo/just/cargo-lane.sh" "${command[@]}" -- "$@"

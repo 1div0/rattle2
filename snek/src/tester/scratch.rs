@@ -7,7 +7,6 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 
 pub struct Scratch {
     pub folder: PathBuf,
@@ -16,7 +15,6 @@ pub struct Scratch {
     _lock: File,
     /// What holds the jobs of all our Cargos.
     _jobs: File,
-    active: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl Scratch {
@@ -54,18 +52,14 @@ impl Scratch {
             root: root.to_owned(),
             _lock: lock,
             _jobs: jobs,
-            active: Mutex::default(),
         })
     }
 
-    /// Opens the persistent Cargo target lane. The lock makes targets that
-    /// share a lane wait for the current Cargo process, while a concurrent
-    /// caller gets an ephemeral directory that disappears with this run.
+    /// Opens the persistent Cargo target lane. A concurrent caller gets a
+    /// private directory so Cargo never mixes incompatible builds.
     pub fn target(&self, name: &str) -> Result<CargoDir> {
-        let parent = self.root.join(".tmp/targets");
+        let parent = self.root.join(".tmp/targets/crates");
         fs::create_dir_all(&parent)?;
-        let folder = parent.join(name);
-        fs::create_dir_all(&folder)?;
         let lock_path = parent.join(format!("{name}.lock"));
         let lock = File::options()
             .create(true)
@@ -73,26 +67,14 @@ impl Scratch {
             .read(true)
             .write(true)
             .open(lock_path)?;
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let same_process = active.contains(name);
-        if same_process {
-            drop(active);
-            lock.lock()?;
-            Ok(CargoDir {
-                folder,
-                _lock: Some(lock),
-            })
-        } else if lock.try_lock().is_ok() {
-            active.insert(name.to_owned());
+        if lock.try_lock().is_ok() {
+            let folder = parent.join(name);
+            fs::create_dir_all(&folder)?;
             Ok(CargoDir {
                 folder,
                 _lock: Some(lock),
             })
         } else {
-            drop(active);
             let folder = tempfile::tempdir_in(&self.folder)?.keep();
             Ok(CargoDir {
                 folder,
