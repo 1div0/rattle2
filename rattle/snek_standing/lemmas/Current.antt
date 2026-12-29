@@ -68,7 +68,7 @@ last_of Library given = inl (given.last.0, given.last.1)
 last_of (Joined joining) given = of_program given.last.0 given.last.1
 last_of (Linked foreign) given = of_program given.last.0 given.last.2
 
--- If `settle` says `conditional` of these crates, then every file of each, under src/, specs/, lemmas/ and proofs/, was read as it is now
+-- If `settle` says `conditional` of these crates, then every file visible to its role, under src/, specs/, lemmas/ and proofs/, was read as it is now, except a ForTests file in production proofs
 -- by a process that finished, whose command is that of a step of the proof.
 pub nothing_is_stale : (h : List Run) (it : Ledger) (aim : Aim) (of : Subject) (asked : Role) (list : Option Text)
     (given : Assumes it.steps aim of asked) → IsConditional h it aim list
