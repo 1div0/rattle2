@@ -1130,6 +1130,7 @@ export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/test.sh
+snek-ffi/async.sh
 '''
 
 # Two libraries of several crates each: `ffi`'s, of which it calls every function from C, C++ and Go, and one whose crates share a type.

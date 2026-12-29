@@ -41,13 +41,16 @@ impl Lock {
     /// The file's text, with a line for each item, so that a review can read a change.
     pub fn text(&self) -> Result<String, String> {
         let api = &self.api;
-        let lists = [
+        let mut lists = vec![
             ("crates", lines(&api.crates)?),
             ("records", lines(&api.records)?),
             ("enums", lines(&api.enums)?),
             ("objects", lines(&api.objects)?),
             ("functions", lines(&api.functions)?),
         ];
+        if !api.async_functions.is_empty() {
+            lists.push(("async_functions", lines(&api.async_functions)?));
+        }
         let lists: Vec<String> = (lists.iter())
             .map(|(name, items)| format!("\"{name}\":[{items}]"))
             .collect();
@@ -115,6 +118,22 @@ fn shapes(api: &Api) -> Result<BTreeMap<String, Value>, String> {
         let shape = json(&(it.receiver, params, &it.ok, &it.err, it.holds, &it.loans))?;
         add(&it.path, shape);
     }
+    for it in &api.async_functions {
+        let function = &it.function;
+        let params: Vec<&Type> = function.params.iter().map(|param| &param.ty).collect();
+        let shape = json(&(
+            function.receiver,
+            params,
+            &function.ok,
+            &function.err,
+            function.holds,
+            &function.loans,
+            &it.callback,
+        ))?;
+        let mut path = function.path.clone();
+        path.push("async".into());
+        add(&path, shape);
+    }
     let types = |fields: &[Field]| fields.iter().map(|it| json(&it.ty)).collect();
     for it in &api.records {
         add(&it.path, types(&it.fields)?);
@@ -162,6 +181,11 @@ fn lines<T: Serialize>(items: &[T]) -> Result<String, String> {
 
 /// The name that a C declaration declares: a function's is before its parameters, and a type's comes last.
 fn declares(declaration: &str) -> &str {
+    if declaration.starts_with("typedef void (*")
+        && let Some((name, _)) = declaration[15..].split_once(')')
+    {
+        return name;
+    }
     // An enum's constants follow its typedef in the same declaration group.
     let declaration = declaration
         .split_once(";\nenum {")

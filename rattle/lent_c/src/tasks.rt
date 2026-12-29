@@ -1,0 +1,125 @@
+// Written by `snek ffi`. Do not edit.
+
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
+
+use lent_raw::calls::*;
+use lent_raw::types::*;
+use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::cross::{Borrow, Loan, Near};
+use ffi_runtime::exclusive::Exclusive;
+use ffi_runtime::gate::unseen;
+use std::mem::MaybeUninit;
+use std::slice::from_ref;
+use std::slot::Slot;
+
+pub unsafe fn lent_routed_async(c_marks: Option<&lent_Vec_Mark>, c_success: bool, function: &'static lent_routed_async_callback, data: Option<&'static lent_routed_async_callback_data>) -> Box<Task>
+    requires { ⊤ }
+    panics_only_if { ⊤ }
+{
+    let Some(dispatcher) = DISPATCH.get() else { missing() };
+    let a0 = match c_marks { None => missing(), Some(it) => match call::take(&it.handle) {
+        Err(_) => missing(),
+        Ok(it) => it,
+    } };
+    let a0 = a0.into_value();
+    let Some((handle, dispatch, completion)) = task::start() else { missing() };
+    let work = Work::Call0(completion, function, data, a0, c_success);
+    lent_dispatcher_call(dispatcher.function, dispatcher.data, Box::new(work));
+    dispatch.returned();
+    Box::new(handle)
+}
+
+pub unsafe fn lent_taken_async(c_marks: Option<&lent_Vec_Mark>, function: &'static lent_taken_async_callback, data: Option<&'static lent_taken_async_callback_data>) -> Box<Task>
+    requires { ⊤ }
+    panics_only_if { ⊤ }
+{
+    let Some(dispatcher) = DISPATCH.get() else { missing() };
+    let a0 = match c_marks { None => missing(), Some(it) => match call::take(&it.handle) {
+        Err(_) => missing(),
+        Ok(it) => it,
+    } };
+    let a0 = a0.into_value();
+    let Some((handle, dispatch, completion)) = task::start() else { missing() };
+    let work = Work::Call1(completion, function, data, a0);
+    lent_dispatcher_call(dispatcher.function, dispatcher.data, Box::new(work));
+    dispatch.returned();
+    Box::new(handle)
+}
+
+use core::sync::SetOnce;
+use ffi_runtime::task::{self, Task};
+use std::boxed::Box;
+
+#[derive(Drop)]
+struct Dispatcher {
+    function: &'static lent_dispatcher,
+    data: Option<&'static lent_dispatcher_data>,
+}
+
+static DISPATCH: SetOnce<Dispatcher> = SetOnce::new();
+
+pub unsafe fn lent_set_dispatcher(function: &'static lent_dispatcher, data: Option<&'static lent_dispatcher_data>)
+    requires { ⊤ }
+    panics_only_if { ⊤ }
+{
+    task::mark_started();
+    if DISPATCH.set(Dispatcher { function, data }).is_err() { missing() }
+}
+
+pub unsafe fn lent_work_run(work: Box<Work>)
+    requires { ⊤ }
+{
+    run(*work);
+}
+
+pub(crate) fn run(work: Work) {
+    match work {
+        Work::Call0(completion, function, data, a0, a1) => {
+            let value = if completion.cancelled() { None } else { Some(lent::cases::routed(a0, a1)) };
+            completion.finish(value, move |cancelled, value| {
+                let send = &|p0: bool, p1: Option<std::vec::Vec<lent::Mark>>, p2: Option<std::vec::Vec<lent::Mark>>| { lent_routed_async_callback_call(function, data, p0, match p1 { None => None, Some(it) => Some(lent_Vec_Mark { handle: call::handle(it) }) }, match p2 { None => None, Some(it) => Some(lent_Vec_Mark { handle: call::handle(it) }) }) };
+                match value {
+                    None => send(cancelled, None, None),
+                    Some(Ok(it)) => send(false, None, Some(it)),
+                    Some(Err(it)) => send(false, Some(it), None),
+                }
+            });
+        }
+        Work::Call1(completion, function, data, a0) => {
+            let value = if completion.cancelled() { None } else { Some(lent::taken(a0)) };
+            completion.finish(value, move |cancelled, value| {
+                let send = &|p0: bool, p1: bool, p2: Option<u32>| { lent_taken_async_callback_call(function, data, p0, p1, lower_lent_option_u32(p2)) };
+                match value {
+                    None => send(cancelled, false, None),
+                    Some(it) => send(false, false, Some(it)),
+                }
+            });
+        }
+    }
+}
+
+pub unsafe fn lent_task_cancel(task: &Task)
+    requires { ⊤ }
+{
+    task.cancel();
+}
+
+pub unsafe fn lent_task_free(task: Option<Box<Task>>)
+    requires { ⊤ }
+{
+    std::mem::drop(task);
+}
+
+pub unsafe fn lent_shutdown()
+    requires { ⊤ }
+{
+    task::shutdown();
+}
+
+pub unsafe fn lent_started() -> bool
+    requires { ⊤ }
+{
+    task::started()
+}
+

@@ -1,0 +1,163 @@
+//! A task owns the right to request cancellation. Exactly one linear completion owns the callback.
+//! The dispatcher and the callback each owe a return, even if the dispatcher runs the work inline.
+
+use std::marker::Unconditional;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Leveled, Mutex};
+
+static STARTED: AtomicBool = AtomicBool::new(false);
+static DRAIN: Mutex<Drain, Leveled> = Mutex::with_level(Drain { active: 0, closed: false });
+static QUIET: Condvar = Condvar::new();
+
+const PENDING: u8 = 0;
+const CANCELLED: u8 = 1;
+const COMPLETED: u8 = 2;
+
+#[derive(Drop)]
+struct Drain {
+    active: usize,
+    closed: bool,
+}
+
+impl Drain {
+    #[total]
+    fn enter(&mut self) -> bool
+        ensures admitted { result ≡ true → (self.old.closed ≡ false) × (self.new.active ≡ self.old.active + 2) }
+        ensures refused { result ≡ false → self.new ≡ self.old }
+        ensures same { self.new.closed ≡ self.old.closed }
+    {
+        if self.closed || self.active > usize::MAX - 2 {
+            return false;
+        }
+        self.active += 2;
+        true
+    }
+
+    #[total]
+    fn leave(&mut self) -> bool
+        ensures count { self.new.active ≡ self.old.active - 1 }
+        ensures same { self.new.closed ≡ self.old.closed }
+        ensures quiet { result ≡ true → (self.new.closed ≡ true) × (self.new.active ≡ 0) }
+    {
+        if self.active != 0 {
+            self.active -= 1;
+        }
+        self.closed && self.active == 0
+    }
+
+    #[total]
+    fn close(&mut self) -> bool
+        ensures closed { self.new ≡ record self.old { closed = true } }
+        ensures drained { result ≡ true → self.new.active ≡ 0 }
+        ensures waiting { result ≡ false → 0 < self.new.active }
+    {
+        self.closed = true;
+        self.active == 0
+    }
+}
+
+/// Dropping the caller's handle detaches it. The work keeps its own reference.
+#[derive(Drop)]
+pub struct Task(Arc<AtomicU8>);
+
+/// Owed until the dispatcher returns.
+pub struct Dispatch(());
+
+/// Owed until the callback returns.
+pub struct Completion(Arc<AtomicU8>);
+
+/// A post-fork check must never touch an inherited lock.
+#[total]
+pub fn started() -> bool {
+    STARTED.load(Ordering::Acquire)
+}
+
+/// Mark the first use before touching the runtime, including dispatcher installation.
+#[total]
+pub fn mark_started() {
+    STARTED.store(true, Ordering::Release);
+}
+
+#[partial]
+pub fn start() -> Option<(Task, Dispatch, Completion)> {
+    mark_started();
+    let mut state = DRAIN.lock();
+    let admitted = state.enter();
+    state.unlock();
+    if !admitted {
+        return None;
+    }
+    let flag = Arc::new(AtomicU8::new(PENDING));
+    Some((Task(flag.clone()), Dispatch(()), Completion(flag)))
+}
+
+impl Task {
+    #[total]
+    pub fn cancel(&self) {
+        let _ = self.0.compare_exchange(PENDING, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+impl Completion {
+    /// A call cancelled before work began can skip the operation.
+    #[total]
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire) == CANCELLED
+    }
+
+    /// Read cancellation after the operation. A completed value or error that lost the race
+    /// drops here, before the callback can release its user data.
+    #[partial]
+    pub fn finish<T: Drop, F: FnOnce(bool, Option<T>) + Unconditional>(self, value: Option<T>, callback: F)
+        ensures delivered {
+            F-FnOnce.post callback (false, value) tt ⊎
+            (((it : T) → value ≡ Some it → T-Drop.dropped it) × F-FnOnce.post callback (true, None) tt)
+        }
+    {
+        let Completion(flag) = self;
+        let won = flag.compare_exchange(PENDING, COMPLETED, Ordering::AcqRel, Ordering::Acquire).is_ok();
+        if won {
+            callback(false, value);
+        } else {
+            if let Some(it) = value {
+                std::mem::drop(it);
+            }
+            callback(true, None);
+        }
+        leave();
+    }
+}
+
+impl Dispatch {
+    #[partial]
+    pub fn returned(self) {
+        let Dispatch(()) = self;
+        leave();
+    }
+}
+
+#[partial]
+fn leave() {
+    let mut state = DRAIN.lock();
+    let quiet = state.leave();
+    state.unlock();
+    if quiet {
+        QUIET.notify_all();
+    }
+}
+
+/// Stop admission and drain both sides. Listen while locked so the last return cannot be missed.
+#[partial]
+pub fn shutdown() {
+    mark_started();
+    'drain: loop {
+        let mut state = DRAIN.lock();
+        if state.close() {
+            state.unlock();
+            return;
+        }
+        let listener = QUIET.listen();
+        state.unlock();
+        listener.wait();
+    }
+}

@@ -30,6 +30,32 @@ pub unsafe fn lent_marked(c_marks: lent_Vec_Mark_ref, c_status: Option<&mut i32>
     given
 }
 
+pub unsafe fn lent_routed(c_marks: Option<&lent_Vec_Mark>, c_success: bool, c_out: &mut Slot<Option<lent_Vec_Mark>>, c_err: &mut Slot<Option<lent_Vec_Mark>>, c_status: Option<&mut i32>) -> bool
+    requires { c_err.old ≡ None }
+    requires { c_out.old ≡ None }
+    panics_only_if { (c_status ≡ None) ⊎ (c_marks ≡ None) }
+{
+    let a0 = match c_marks { None => missing(), Some(it) => match call::take(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return false;
+        }
+        Ok(it) => it,
+    } };
+    let a0 = a0.into_value();
+    let given = lent::cases::routed(a0, c_success);
+    match given {
+        Ok(r0) => {
+            c_out.put(Some(lent_Vec_Mark { handle: call::handle(r0) }));
+            true
+        }
+        Err(it) => {
+            c_err.put(Some(lent_Vec_Mark { handle: call::handle(it) }));
+            false
+        }
+    }
+}
+
 pub unsafe fn lent_sum_after(c_page: &mut lent_Page_ref, c_then: Option<&'static lent_sum_after_then>, c_then_data: Option<&'static lent_sum_after_then_data>, c_status: Option<&mut i32>) -> u64
     requires { ⊤ }
     panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_page.old.lent)) ⊎ ⊤ }

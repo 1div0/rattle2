@@ -1,7 +1,7 @@
 //! The C header of an [`Abi`].
 
 use crate::abi::{Abi, Own, Sig, Ty};
-use crate::ir::{Field, Form, Function, Int, Object, Type};
+use crate::ir::{AsyncFunction, Field, Form, Function, Int, Object, Type};
 use crate::name::{escape, join, member, parameter};
 use std::collections::BTreeSet;
 
@@ -199,6 +199,30 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
  * The comment of each function says what passing its values copies and allocates. What the crate's own code does comes on top. */
 "
         ));
+
+        if !api.async_functions.is_empty() {
+            self.line(format!(r#"typedef struct {library}_task {library}_task;
+typedef struct {library}_work {library}_work;
+typedef void (*{library}_dispatcher)(void *user_data, {library}_work *work);
+
+/** Install once before starting tasks. A second ends the process. The dispatcher owns each work item and must
+ * run it once, inline or on another thread. Keep its user_data alive until shutdown returns.
+ * Neither dispatcher nor callbacks may unwind or call shutdown. */
+void {library}_set_dispatcher({library}_dispatcher dispatcher, void *user_data);
+void {library}_work_run({library}_work *work);
+
+/** Request cancellation. If completion already won this does nothing. */
+void {library}_task_cancel(const {library}_task *task);
+/** Detach without cancelling. Free once, after the last use of the task pointer. NULL is allowed. */
+void {library}_task_free({library}_task *task);
+
+/** Stop starting tasks before shutdown. Keep pumping queued work on another thread
+ * until shutdown returns. It waits for all dispatch calls and callbacks, including inline ones. */
+void {library}_shutdown(void);
+/** Lock-free, sticky once the async runtime is used. Safe to query after fork. */
+bool {library}_started(void);
+"#));
+        }
         for (i, object) in api.objects.iter().enumerate() {
             let name = abi.object(i);
             self.line(format!("typedef struct {name} {name};"));
@@ -266,6 +290,44 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
             self.functions(&it.methods, Some(&Type::Enum(i)));
         }
         self.functions(&api.functions, None);
+        for function in &api.async_functions {
+            self.async_function(function);
+        }
+    }
+
+    fn async_function(&mut self, async_function: &AsyncFunction) {
+        let abi = self.abi;
+        let sig = abi.async_sig(async_function);
+        let callback = join(&sig.name, "callback");
+        let slots = sig
+            .callback
+            .iter()
+            .map(|(name, ty)| declare(ty, name, abi))
+            .collect::<Vec<_>>();
+        self.line(format!(
+            "typedef void (*{callback})(void *user_data, {});",
+            slots.join(", ")
+        ));
+        let mut params = sig
+            .params
+            .iter()
+            .map(|(name, ty)| declare(ty, name, abi))
+            .collect::<Vec<_>>();
+        params.extend([format!("{callback} callback"), "void *user_data".into()]);
+        self.out += &comment(
+            &format!(
+                "Dispatch `{}` with owned arguments. Returns a non-null task. The callback runs exactly once, owns any handles it receives and releases user_data. Cancellation delivers neither error nor value. A unit slot is true when present. A callback may run before this returns. It ends the process if an argument already moved or is on loan, no dispatcher is set, or shutdown began.",
+                async_function.function.path.join("::")
+            ),
+            "",
+        );
+        self.line(format!(
+            "{}_MUST_USE {} *{}({});\n",
+            abi.prefix.to_uppercase(),
+            abi.rt("task"),
+            sig.name,
+            params.join(", ")
+        ));
     }
 
     /// The struct of a plain value, after the structs that its fields hold.

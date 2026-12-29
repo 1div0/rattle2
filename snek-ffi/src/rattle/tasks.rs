@@ -1,0 +1,191 @@
+//! A library has one dispatcher and one linear work type, with an arm per exported call.
+//! Only owned values go into the box. Neither the dispatcher nor a worker needs the caller's stack.
+
+use super::*;
+use crate::ir::AsyncFunction;
+
+impl Writer<'_> {
+    pub(super) fn tasks(&mut self) -> Result<()> {
+        let lib = &self.abi.prefix;
+        let dispatcher = self.abi.rt("dispatcher");
+        let args =
+            format!("&{dispatcher}, data: Option<&{dispatcher}_data>, work: std::boxed::Box<Work>");
+        self.callbacks.insert(
+            dispatcher.clone(),
+            Callback {
+                signature: format!("(function: {args})"),
+                // The model runs every work item inline. C can instead move it to a queue.
+                model: format!(
+                    "(_function: {args}) {{\n    let _ = data;\n    crate::tasks::run(*work);\n}}\n"
+                ),
+            },
+        );
+        self.work = "pub enum Work {\n".into();
+        let mut arms = String::new();
+        for (index, adapter) in self.abi.api.async_functions.iter().enumerate() {
+            self.task(index, adapter, &mut arms)?;
+        }
+        self.work += "}\n\n";
+        self.line("tasks", format!(r#"use core::sync::SetOnce;
+use ffi_runtime::task::{{self, Task}};
+use std::boxed::Box;
+
+#[derive(Drop)]
+struct Dispatcher {{
+    function: &'static {dispatcher},
+    data: Option<&'static {dispatcher}_data>,
+}}
+
+static DISPATCH: SetOnce<Dispatcher> = SetOnce::new();
+
+pub unsafe fn {lib}_set_dispatcher(function: &'static {dispatcher}, data: Option<&'static {dispatcher}_data>)
+    requires {{ ⊤ }}
+    panics_only_if {{ ⊤ }}
+{{
+    task::mark_started();
+    if DISPATCH.set(Dispatcher {{ function, data }}).is_err() {{ missing() }}
+}}
+
+pub unsafe fn {lib}_work_run(work: Box<Work>)
+    requires {{ ⊤ }}
+{{
+    run(*work);
+}}
+
+pub(crate) fn run(work: Work) {{
+    match work {{
+{arms}    }}
+}}
+
+pub unsafe fn {lib}_task_cancel(task: &Task)
+    requires {{ ⊤ }}
+{{
+    task.cancel();
+}}
+
+pub unsafe fn {lib}_task_free(task: Option<Box<Task>>)
+    requires {{ ⊤ }}
+{{
+    std::mem::drop(task);
+}}
+
+pub unsafe fn {lib}_shutdown()
+    requires {{ ⊤ }}
+{{
+    task::shutdown();
+}}
+
+pub unsafe fn {lib}_started() -> bool
+    requires {{ ⊤ }}
+{{
+    task::started()
+}}
+"#));
+        for suffix in [
+            "set_dispatcher",
+            "work_run",
+            "task_cancel",
+            "task_free",
+            "shutdown",
+            "started",
+        ] {
+            let name = self.abi.rt(suffix);
+            self.exports.insert(format!("tasks::{name}"), name);
+        }
+        Ok(())
+    }
+
+    fn task(&mut self, index: usize, adapter: &AsyncFunction, arms: &mut String) -> Result<()> {
+        let f = &adapter.function;
+        let sig = self.abi.async_sig(adapter);
+        let name = &sig.name;
+        let callback = join(name, "callback");
+        let deliver = self.closure(&callback, &adapter.callback)?;
+        let mut params = Vec::new();
+        let mut fields = vec![
+            "ffi_runtime::task::Completion".into(),
+            format!("&'static {callback}"),
+            format!("Option<&'static {callback}_data>"),
+        ];
+        let mut checks = String::new();
+        let mut ready = String::new();
+        let mut args = Vec::new();
+        let mut values = Vec::new();
+        for (n, (param, (word, ty))) in f.params.iter().zip(&sig.params).enumerate() {
+            fields.push(self.own(&param.ty)?);
+            params.push(format!("{}: {}", raw(word), self.parameter(ty)?));
+            let pass = self.argument(
+                f,
+                Arg::Param(n),
+                &param.ty,
+                "Err(_) => missing(),",
+                &mut checks,
+                &mut Vec::new(),
+            )?;
+            if let Some(line) = pass.ready {
+                let _ = writeln!(ready, "    {line}");
+            }
+            args.push(format!("a{n}"));
+            values.push(pass.value);
+        }
+        let _ = writeln!(self.work, "    Call{index}({}),", fields.join(", "));
+        params.push(format!("function: &'static {callback}"));
+        params.push(format!("data: Option<&'static {callback}_data>"));
+        let dispatcher = self.abi.rt("dispatcher");
+        let packed = values.iter().map(|v| format!(", {v}")).collect::<String>();
+        self.line(
+            "tasks",
+            format!(
+                r#"pub unsafe fn {name}({}) -> Box<Task>
+    requires {{ ⊤ }}
+    panics_only_if {{ ⊤ }}
+{{
+    let Some(dispatcher) = DISPATCH.get() else {{ missing() }};
+{checks}{ready}    let Some((handle, dispatch, completion)) = task::start() else {{ missing() }};
+    let work = Work::Call{index}(completion, function, data{packed});
+    {dispatcher}_call(dispatcher.function, dispatcher.data, Box::new(work));
+    dispatch.returned();
+    Box::new(handle)
+}}
+"#,
+                params.join(", ")
+            ),
+        );
+        self.exports.insert(format!("tasks::{name}"), name.clone());
+
+        let call = self.value(f, None, &args)?;
+        let present = |ty: &Type| {
+            if *ty == Type::Unit {
+                "true"
+            } else {
+                "Some(it)"
+            }
+        };
+        let empty = |ty: &Type| if *ty == Type::Unit { "false" } else { "None" };
+        let err = f.err.as_ref().unwrap_or(&Type::Unit);
+        let yes = format!("send(false, {}, {})", empty(err), present(&f.ok));
+        let no = format!("send(false, {}, {})", present(err), empty(&f.ok));
+        let absent = format!("send(cancelled, {}, {})", empty(err), empty(&f.ok));
+        let result = match &f.err {
+            Some(_) => {
+                format!("Some(Ok(it)) => {yes},\n                    Some(Err(it)) => {no},")
+            }
+            None => format!("Some(it) => {yes},"),
+        };
+        let pattern = args.iter().map(|a| format!(", {a}")).collect::<String>();
+        let _ = writeln!(
+            arms,
+            r#"        Work::Call{index}(completion, function, data{pattern}) => {{
+            let value = if completion.cancelled() {{ None }} else {{ Some({call}) }};
+            completion.finish(value, move |cancelled, value| {{
+                let send = {deliver};
+                match value {{
+                    None => {absent},
+                    {result}
+                }}
+            }});
+        }}"#
+        );
+        Ok(())
+    }
+}

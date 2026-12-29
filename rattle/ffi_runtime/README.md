@@ -4,11 +4,15 @@
 | Claim | How we know |
 |---|---|
 | [`ffi_runtime`](#who-may-use-a-handle), rules for values that C has a handle of, gives each value one exclusive user or any number that share it, and refuses a borrow whose value changed, moved or was freed. C, C++, Go and Swift use it | **Proven** by Rattle, about its MIR, for any number of threads, [in detail](#who-may-use-a-handle) |
+| [`task`](src/task.rt), a cancellation-versus-completion state machine, calls its callback exactly once, drops a result that loses cancellation, drains active dispatches and callbacks at shutdown, and exposes a sticky post-fork start bit | **Proven** by Rattle, about the 64-bit MIR of `ffi_runtime` |
 | `ffi_cases`, a small library over it, does what its contracts say | **Proven** by Rattle, about its MIR |
 | A C program gets the right answers of it, and each value is dropped once | **Tested**, [in detail](#who-may-use-a-handle) |
+| The generated C and C++ async declarations, their mir2llvm lowering, and dispatcher, cancellation, teardown and sanitizer behavior | **Tested only** by the binding and sanitizer suites. They are outside Rattle's proof |
 <!-- /proven -->
 
 [`ffi_runtime`](.) is the runtime of what [`snek ffi`](../../docs/snek-ffi.md#other-languages-without-rust2) writes: who may use a value that C or Python has a handle of, how long a borrow of it stands, and when it is dropped. [`ffi_cases`](../ffi_cases) is a small library over it by hand, which [a C program](../ffi_cases/test.c) uses, with the claims about it. Python's functions are over the same runtime.
+
+The task module is the language-independent part of the async contract. `start` admits one dispatch and one completion, `Task::cancel` races with `Completion::finish`, and only the compare-exchange winner delivers the callback. A cancellation winner gets `cancelled = true` and no result. A completion winner gets `cancelled = false` and its result. `shutdown` closes admission and waits for both obligations to return. `started` is an atomic sticky bit that can be read after `fork` without touching the inherited mutex. The C and C++ headers describe the dispatcher and callback ABI that a generated `.rt` glue crate or a direct `mir2llvm` trampoline supplies.
 
 ```toml
 # rattle/ffi_cases/snek.toml

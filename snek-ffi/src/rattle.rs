@@ -20,6 +20,7 @@ pub mod names;
 pub mod node;
 pub mod python;
 mod retained;
+mod tasks;
 #[cfg(test)]
 mod test;
 mod types;
@@ -49,6 +50,9 @@ pub fn files(
 ) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names, may_panic);
     writer.library(contract);
+    if !abi.api.async_functions.is_empty() {
+        writer.tasks()?;
+    }
     operations(writer, false)
 }
 
@@ -136,6 +140,8 @@ struct Writer<'a> {
     crates: RefCell<BTreeSet<String>>,
     /// The declaration of what calls each callback, with the types of its function and data, and its model.
     callbacks: BTreeMap<String, Callback>,
+    /// Linear work items passed to the dispatcher, declared beside its signature.
+    work: String,
     /// The C types, and what makes a value of each and back.
     types: String,
     modules: BTreeMap<String, String>,
@@ -226,6 +232,7 @@ impl<'a> Writer<'a> {
             names,
             crates: RefCell::default(),
             callbacks: BTreeMap::new(),
+            work: String::new(),
             types: String::new(),
             modules: BTreeMap::new(),
             exports: BTreeMap::new(),
@@ -296,6 +303,7 @@ impl Writer<'_> {
         let types_in = if has_raw { &raw } else { &name };
         if has_raw {
             let mut calls = format!("{HEAD}\nuse crate::types::*;\n\n");
+            calls += &self.work;
             let mut declared = String::new();
             let mut models = format!(
                 "{HEAD}\n{}{}use ffi_runtime::call;\n\n",
@@ -346,7 +354,15 @@ impl Writer<'_> {
             deps_of(&deps)
         );
         if !jni {
-            manifest += "handles = [\"ffi_runtime::call::Hold\", \"ffi_runtime::node::Node\"]\n";
+            let mut handles = vec![
+                "ffi_runtime::call::Hold".into(),
+                "ffi_runtime::node::Node".into(),
+            ];
+            if !self.work.is_empty() {
+                handles.push("ffi_runtime::task::Task".into());
+                handles.push(format!("{raw}::calls::Work"));
+            }
+            manifest += &list("handles", handles.into_iter());
         }
         if jni {
             manifest += "jni = true\n";

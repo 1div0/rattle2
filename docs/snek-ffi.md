@@ -119,6 +119,23 @@ Three crates never crossed, as each exports one of those shapes: `comb`, `kodecs
 
 rust2 has futures, callback traits and constants too, which we left out, as no proven crate exports any.
 
+**A call can also run elsewhere, and be cancelled**, in C and C++. `async-functions` below `[ffi]` in a crate's `snek.toml` names free functions, and each gets an `_async` form beside its own:
+
+```c
+static void routed(void *user_data, bool cancelled, lent_Vec_Mark *error, lent_Vec_Mark *value); // owns both, and at most one is there
+
+lent_set_dispatcher(dispatch, queue); // once. It gets each lent_work, which any thread runs once with lent_work_run
+lent_task *task = lent_routed_async(marks, true, routed, user_data);
+lent_task_cancel(task); // asks. If the result was there first, the callback gets it
+lent_task_free(task);   // doesn't cancel. The callback still runs
+lent_shutdown();        // waits for all dispatched work, so something else has to run it
+```
+
+- **The callback runs exactly once**, on the thread that runs the work, and maybe before the call returns. A cancelled call drops its result or its error first, and gives neither.
+- **`_shutdown` ends admission for good** and returns once each dispatch and callback did, so call it before the host's runtime goes away, and never from a callback. `_started` reads one atomic and no lock, so a child may call it after `fork`.
+- **It refuses, by name:** a method, an argument or a result that borrows, a result that is neither plain nor one handle, a function that isn't `#[total]`, and a library that may panic.
+- **What is proven** is [the task's state machine](../rattle/ffi_runtime/src/task.rt), about its MIR for 64 bits. The headers, what LLVM makes of the library, and the races of cancelling and shutting down are **tested** by [`snek-ffi/async.sh`](../snek-ffi/async.sh) with AddressSanitizer and ThreadSanitizer. The second only sees the C and C++ around the library.
+
 **A change that breaks callers is refused.** `snek ffi --lock` writes what a crate exports to its `api.json`, as for [`moq_wire`](../rattle/moq_wire/api.json), [`slab`](../rattle/slab/api.json) and [`ffi`'s library](../ffi/api.json). Each later run compares C's declarations with those, the types that are the same in C, such as `Cache` and `Option<Cache>`, and which handles many threads may read at once. `--breaking` lets a change through, and `just ci` fails if the file isn't of the MIR. For `boundary`, whose examples may change, [its C surface](../snek-ffi/surface/boundary.h) is there for a review to read.
 
 **What it costs:** a handle for each value with memory, and one lock that a use of it takes twice, to begin and to end. A call that only reads a handle's own value, or lends from it, takes [the lane past the lock](../rattle/ffi_runtime/README.md#who-may-use-a-handle) instead, unless something else had the value alone since the last one. A read through a borrow that a call lent, bytes or text as an argument, a `&mut`, and a call that lends from one handle while it uses another still take it twice. Functions of plain numbers pay nothing (0.4 ns / 9 instructions).

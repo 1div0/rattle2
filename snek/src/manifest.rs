@@ -519,6 +519,9 @@ pub struct Ffi {
     /// Whether some export may panic. If not, the proof of the C functions shows that none does.
     #[serde(default)]
     pub may_panic: bool,
+    /// Exported functions whose C and C++ bindings return a cancellable task.
+    #[serde(default)]
+    pub async_functions: Vec<String>,
 }
 
 /// A program kept only for WebAssembly GC tests.

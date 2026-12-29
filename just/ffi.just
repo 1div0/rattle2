@@ -5,6 +5,11 @@
 snek-ffi-c *names:
     quest gate snek-ffi/test.sh {{ names }}
 
+# Exercise the generated C and C++ async race and teardown contract under ASan and TSan.
+[group('ffi')]
+snek-ffi-async:
+    quest gate snek-ffi/async.sh
+
 # Call the libraries of several crates, or only run these: moq, sessions.
 [group('ffi')]
 snek-ffi-libraries *names:

@@ -73,3 +73,14 @@ fn parameters_like_what_a_body_uses() {
         "uint64_t c_out0_, uint64_t c_status_, uint64_t c_raw_, uint64_t class_, uint64_t raw,",
     );
 }
+
+/// An opted-in async export has a C++ task owner, dispatcher helpers and the callback ABI.
+#[test]
+fn async_exports_compile_as_raii_tasks() {
+    let text = text("async", |api| {
+        assert_eq!(api.async_functions.len(), 2);
+    });
+    has(&text, "class task {");
+    has(&text, "inline void set_dispatcher(");
+    has(&text, "[[nodiscard]] inline task");
+}

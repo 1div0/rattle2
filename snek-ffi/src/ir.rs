@@ -16,8 +16,18 @@ pub struct Api {
     pub enums: Vec<Enum>,
     pub objects: Vec<Object>,
     pub functions: Vec<Function>,
+    /// Additional async adapters of selected exports, each retaining its source path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub async_functions: Vec<AsyncFunction>,
     /// The crates that items belong to, each after every crate it depends on.
     pub crates: Vec<String>,
+}
+
+/// The original export and the callback that receives cancellation, error, and value, in that order.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct AsyncFunction {
+    pub function: Function,
+    pub callback: Closure,
 }
 
 impl Api {
@@ -62,6 +72,9 @@ impl Api {
             }
         }
         quiet(&mut api.functions);
+        for it in &mut api.async_functions {
+            it.function.docs.clear();
+        }
         api
     }
 

@@ -54,6 +54,9 @@ struct Ffi {
     parts: BTreeMap<String, String>,
     #[serde(default)]
     may_panic: bool,
+    /// Exported calls that use the task and dispatcher ABI.
+    #[serde(default, rename = "async-functions")]
+    async_functions: Vec<String>,
 }
 
 /// The API of the library in this folder: a proven crate of `rattle/`, or several that a `library.toml` lists. A crate of examples has
@@ -114,11 +117,14 @@ pub fn from_source(
         let unit = source.lower(&[])?;
         let (mut api, mut sources) = collect(&source.name, &unit, caller)?;
         api.crates.clone_from(&source.crates);
+        let all = manifest(folder)?;
+        if caller == Caller::C {
+            crate::collect::asynchronous(&mut api, &sources, &all.async_functions)?;
+        }
         let (parts, poll, may_panic) = if folder.join(rattle_lower::library::MANIFEST).exists() {
             let (parts, may_panic) = library_ffi(&source, &api, &sources)?;
-            (parts, manifest(folder)?.poll, may_panic)
+            (parts, all.poll, may_panic)
         } else {
-            let all = manifest(folder)?;
             for path in all.parts.keys() {
                 if !sources.types.values().any(|it| it == path) {
                     return Err(format!("`parts` has {path}, which no export has"));
@@ -126,6 +132,9 @@ pub fn from_source(
             }
             (all.parts, all.poll, all.may_panic)
         };
+        if may_panic && !api.async_functions.is_empty() {
+            return Err("async functions require a library that never panics".into());
+        }
         sources.parts = parts;
         sources.poll = poll;
         api.of_rattle(matches!(caller, Caller::C | Caller::JavaScript));

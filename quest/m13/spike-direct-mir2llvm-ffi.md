@@ -46,7 +46,6 @@ Spike plan (time-boxed, bounded to `slab`):
 - [C and web wrapper validation](/docs/mir2llvm.md#each-function-against-its-mir)
 - [Move mir2llvm::web onto ExportSchema and replace hardcoded JS crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - shares `ExportSchema` / `LoweredUnit` across FFI and web backends
 - [Link foreign Rust staticlib drivers behind Rattle FFI facades in snek ffi](/quest/m18/ffi-foreign-drivers.md) - major `m18` consumer that benefits if generated glue crates are eliminated
-- [Add proven async task runtime and C/C++ async handles in snek ffi](/quest/m18/ffi-async-runtime-and-c-cpp.md) - `m18` async runtime contract whose downstream per-language async codegen quests (`ffi-async-python-and-fork.md`, `ffi-async-go-and-swift.md`, `ffi-async-kotlin-and-node.md`) wait on this spike's glue decision
 
 ## Hosts
 
