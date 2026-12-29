@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::num::NonZero;
+use std::ops::Range;
 
 // ---- What Rust lays out just as Rattle does
 
@@ -56,6 +57,26 @@ pub enum Name {
     Parts { all: Vec<String>, last: Option<u8> },
 }
 
+/// It has no block, and isn't `Copy`.
+#[derive(Drop, Clone, Debug)]
+pub enum Size {
+    Unknown,
+    Bytes(u64),
+}
+
+/// Its view can't be `Copy` either.
+#[derive(Drop, Clone, Debug)]
+pub enum Event {
+    Note(String),
+    Frame { size: Size, span: Range<u32> },
+}
+
+/// Rattle gives it no tag.
+#[derive(Drop, Clone, Debug)]
+pub enum Only {
+    Pair(String, u8),
+}
+
 #[derive(Drop, Clone, Debug)]
 pub struct Item {
     /// It may have none.
@@ -76,6 +97,8 @@ pub struct Entry {
     pub pair: (u16, Option<String>),
     pub slots: [Option<u16>; 3],
     pub outcome: Result<String, Reading>,
+    pub event: Event,
+    pub only: Only,
 }
 
 /// It changes through a `&`.
@@ -208,10 +231,22 @@ impl Entry {
         for it in self.slots.iter() {
             number = next(number, it.map_or(13, |it| it as u64));
         }
-        next(number, match &self.outcome {
+        number = next(number, match &self.outcome {
             Ok(it) => hash(it.as_bytes()),
             Err(it) => reading_number(it),
-        })
+        });
+        number = next(number, match &self.event {
+            Event::Note(it) => hash(it.as_bytes()),
+            Event::Frame { size, span } => {
+                let size = match size {
+                    Size::Unknown => 14,
+                    Size::Bytes(it) => *it,
+                };
+                next(next(size, span.start as u64), span.end as u64)
+            }
+        });
+        let Only::Pair(name, count) = &self.only;
+        next(next(number, hash(name.as_bytes())), *count as u64)
     }
 
     /// The first item with this number.
@@ -325,6 +360,12 @@ fn entry(byte: u8) -> Entry {
         pair: (byte as u16 * 257, if byte % 11 == 0 { None } else { Some(text(byte)) }),
         slots: [None, Some(byte as u16), if byte > 9 { Some(7) } else { None }],
         outcome: if byte % 4 < 2 { Ok(text(byte)) } else { Err(reading(byte)) },
+        event: match byte % 3 {
+            0 => Event::Note(text(byte)),
+            1 => Event::Frame { size: Size::Unknown, span: 3..byte as u32 },
+            _ => Event::Frame { size: Size::Bytes(byte as u64 * 4294967297), span: byte as u32..4294967295 },
+        },
+        only: Only::Pair(text(byte), byte),
     }
 }
 

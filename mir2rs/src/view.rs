@@ -344,8 +344,39 @@ impl Emitter<'_, '_> {
         Ok((format!("rt::Items<{VIEW}, {ty}>"), items))
     }
 
-    /// Which variant is at the local `at`.
+    /// Whether what [`Self::seen`] gives is `Copy`. It gives a `Range` and an enum without a block by value.
+    fn is_seen_copy(&mut self, surface: &Surface, id: Id) -> Result<bool> {
+        if self.unit.is_exact(surface, id)? {
+            return Ok(true);
+        }
+        let parts = match surface {
+            Surface::Range(_) => return Ok(false),
+            Surface::Named { .. } => match self.value(surface, id)? {
+                Some(_) if !self.views.contains(&id) => return self.unit.is_copy(id),
+                Some(it) if self.is_enum(&it) => {
+                    let parts = it.variants.into_iter().flat_map(|(.., parts)| parts);
+                    parts.map(|it| (it.surface, it.id)).collect()
+                }
+                _ => return Ok(true),
+            },
+            Surface::Tuple(_) | Surface::Option(_) | Surface::Result(..) => {
+                self.parts(surface, id)?
+            }
+            _ => return Ok(true),
+        };
+        for (surface, id) in parts {
+            if !self.is_seen_copy(&surface, id)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Which variant is at the local `at`. MIR's type for an enum of one is a struct without a tag.
     fn variant_at(&mut self, id: Id) -> Result<String> {
+        if self.is_struct(id)? {
+            return Ok("0".into());
+        }
         let ty = self.ty(id)?;
         Ok(format!("<{ty} as rt::Enum>::variant(at.cast(), true)"))
     }
@@ -440,6 +471,7 @@ impl Emitter<'_, '_> {
         let inside = self.modules.inside();
 
         if self.is_enum(value) {
+            let mut is_copy = true;
             let (mut declared, mut arms, mut owned) = (String::new(), String::new(), String::new());
             for (index, (variant, form, parts)) in value.variants.iter().enumerate() {
                 let (mut types, mut values, mut copies) = (Vec::new(), Vec::new(), Vec::new());
@@ -449,6 +481,7 @@ impl Emitter<'_, '_> {
                     let (ty, value) = seen.map_err(refused)?;
                     types.push(ty);
                     values.push(value);
+                    is_copy &= self.is_seen_copy(&part.surface, part.id)?;
                     let copy = self.owned(&part.surface, part.id, &format!("f{at}"));
                     copies.push(copy.map_err(refused)?);
                 }
@@ -467,8 +500,13 @@ impl Emitter<'_, '_> {
                     own(name, copies)
                 );
             }
+            let derived = if is_copy {
+                "#[derive(Clone, Copy)]\n"
+            } else {
+                ""
+            };
             let mut text = format!(
-                "{docs_of_type}/// A borrowed `{path}`, which MIR keeps.\n#[derive(Clone, Copy)]\npub enum {view}{generics} {{\n{declared}}}\n\n\
+                "{docs_of_type}/// A borrowed `{path}`, which MIR keeps.\n{derived}pub enum {view}{generics} {{\n{declared}}}\n\n\
                  /// # Safety\n/// One of MIR's has to be at the address for the whole lifetime.\n#[inline]\n\
                  {inside}unsafe fn {}{generics}(at: *const mir::{ty}) -> {view}{generics} {{\n    match {} {{\n{arms}        \
                  _ => rt::unreachable(),\n    }}\n}}\n\n",

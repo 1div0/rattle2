@@ -3,8 +3,8 @@
 
 use std::num::NonZero;
 use views::{
-    Cut, CutRef, Cutter, Entry, EntryRef, Fixed, Item, ItemRef, Level, Name, NameRef, Reading,
-    Shape, Store, Tile, Weight,
+    Cut, CutRef, Cutter, Entry, EntryRef, EventRef, Fixed, Item, ItemRef, Level, Name, NameRef,
+    OnlyRef, Reading, Shape, Size, Store, Tile, Weight,
 };
 
 const CASES: &str = include_str!("../../../rattle/views/mir/cases.txt");
@@ -96,6 +96,21 @@ fn entry_number(entry: EntryRef) -> u64 {
             Err(it) => reading_number(it),
         },
     );
+    number = next(
+        number,
+        match entry.event() {
+            EventRef::Note(it) => hash(it.as_bytes()),
+            EventRef::Frame { size, span } => {
+                let size = match size {
+                    Size::Unknown => 14,
+                    Size::Bytes(it) => it,
+                };
+                next(next(size, span.start.into()), span.end.into())
+            }
+        },
+    );
+    let OnlyRef::Pair(name, count) = entry.only();
+    number = next(next(number, hash(name.as_bytes())), count.into());
     assert_eq!(entry.number(), number, "MIR reads another entry");
     number
 }
