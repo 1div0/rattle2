@@ -1659,6 +1659,7 @@ fn typed_instruction(
                     Ok(Argument {
                         value: typed_value(argument, registers)?,
                         align: 1,
+                        attributes: Vec::new(),
                     })
                 })
                 .collect::<Result<_>>()?;
@@ -1666,6 +1667,7 @@ fn typed_instruction(
                 result,
                 Instruction::Call {
                     is_fast: *is_fast,
+                    result_attributes: Vec::new(),
                     result: return_type,
                     callee,
                     arguments,
@@ -1720,6 +1722,7 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
                     .iter()
                     .find(|attribute| matches!(attribute.as_str(), "zeroext" | "signext"))
                     .cloned(),
+                attributes: Vec::new(),
             })
         })
         .collect::<Result<_>>()?;
@@ -1828,6 +1831,7 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
     let result = Function {
         name: function.name.clone(),
         path: None,
+        export_name: None,
         is_internal: function.linkage == mir2llvm_ir::Linkage::Internal,
         is_fast: function.is_fast,
         parameters,
@@ -1837,6 +1841,7 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
             .iter()
             .find(|attribute| matches!(attribute.as_str(), "zeroext" | "signext"))
             .cloned(),
+        attributes: Vec::new(),
         registers: registers.len(),
         blocks,
         labels: labels.clone(),
