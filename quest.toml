@@ -164,7 +164,7 @@ paths = [
 cache = false
 run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --check'
 
-# What proves our crates, on x86-64 and ARM64 Linux. A step whose inputs passed on this host, in any checkout, doesn't run again.
+# What proves our crates, on x86-64 Linux, ARM64 Linux and ARM64 macOS. A step whose inputs passed on this host, in any checkout, doesn't run again.
 # Other hosts can only check that these files belong together.
 [tests.prove]
 tier = "gate"
@@ -221,6 +221,10 @@ if rattle/snek.sh toolchain --can-prove; then
     grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
     # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
     rattle/test_runner.sh
+  elif [ "$(uname -s)" = Darwin ]; then
+    # The hosted Darwin target deliberately refuses Linux's `pipe2`; the runner equivalence is checked on ARM64 Linux.
+    nix/with-llvm.sh rattle/snek.sh prove --executable native_klaw_handoff
+    handoff
   else
     # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.
     nix/with-llvm.sh rattle/snek.sh prove --executable native_klaw_handoff snek_runner
