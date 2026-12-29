@@ -103,6 +103,7 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
     let text = std::fs::read_to_string(file).map_err(|it| format!("{file:?}: {it}"))?;
     let all: toml::Table = text.parse().map_err(|it| format!("{file:?}: {it}"))?;
     let mut entries = Vec::new();
+    let repository_defaults = targets == TARGETS;
     for (path, own) in all {
         let toml::Value::Table(mut own) = own else {
             return Err(format!("{path} is no table"));
@@ -140,7 +141,7 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
                 }
             }
         } else {
-            if selected(Target::LinuxArm64) {
+            if selected(Target::LinuxArm64) && !repository_defaults {
                 entries.push(Entry::read(&path, Target::LinuxArm64, &arm)?);
             }
             if selected(Target::Wasm32) {
