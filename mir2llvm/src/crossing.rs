@@ -37,6 +37,10 @@ struct Crossing {
     output: bool,
     /// The concrete type whose storage an output reference points at.
     storage: Option<Id>,
+    /// Whether the source reference leads to an opaque type. Opaque targets
+    /// are only an address at this boundary, so their erased `NonNull` MIR
+    /// type must not trigger a load of pointed-to bytes.
+    opaque: bool,
 }
 
 struct Written {
@@ -83,8 +87,8 @@ impl<'t> Emitter<'t> {
         if written.len() != parameters.len() {
             return Err("its interface has other parameters".into());
         }
-        let (mut lent, mut targets, mut nullable, mut output) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut lent, mut targets, mut nullable, mut output, mut opaque) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (&ty, it) in parameters.iter().zip(&written) {
             let slice = option_of(it).unwrap_or(it);
             if let interface::Type::Named {
@@ -102,6 +106,7 @@ impl<'t> Emitter<'t> {
             nullable.push(option_of(it).is_some());
             let reference = option_of(it).unwrap_or(it);
             output.push(is_output(reference));
+            opaque.push(self.is_opaque_reference(reference));
             if lent.last() == Some(&None) {
                 self.check_address(ty, it, false)?;
             }
@@ -119,13 +124,14 @@ impl<'t> Emitter<'t> {
                 }
             })
             .collect::<Result<Vec<_>>>()?;
-        for (((((&ty, lent), target), nullable), output), storage) in parameters
+        for ((((((&ty, lent), target), nullable), output), storage), opaque) in parameters
             .iter()
             .zip(lent)
             .zip(targets)
             .zip(nullable)
             .zip(output)
             .zip(storage)
+            .zip(opaque)
         {
             crossings.push(match lent {
                 Some(Lent::Borrow) => Crossing {
@@ -137,6 +143,7 @@ impl<'t> Emitter<'t> {
                     nullable: false,
                     output: false,
                     storage: None,
+                    opaque: false,
                 },
                 _ => Crossing {
                     lent,
@@ -144,6 +151,7 @@ impl<'t> Emitter<'t> {
                     nullable,
                     output,
                     storage,
+                    opaque,
                     ..self.crossing(ty)?
                 },
             });
@@ -189,6 +197,7 @@ impl<'t> Emitter<'t> {
                 nullable: false,
                 output: false,
                 storage: None,
+                opaque: false,
             });
         }
         let Some(element) = self.slice_of(ty) else {
@@ -201,6 +210,7 @@ impl<'t> Emitter<'t> {
                 nullable: false,
                 output: false,
                 storage: None,
+                opaque: false,
             });
         };
         let one = |scalar: Scalar| Value {
@@ -218,6 +228,7 @@ impl<'t> Emitter<'t> {
             nullable: false,
             output: false,
             storage: None,
+            opaque: false,
         })
     }
 
@@ -341,6 +352,13 @@ impl<'t> Emitter<'t> {
             return Err("nested references are unsupported at a C boundary".into());
         }
         self.interface_id(target)
+    }
+
+    fn is_opaque_reference(&self, written: &interface::Type) -> bool {
+        let interface::Type::Reference { target, .. } = written else {
+            return false;
+        };
+        plain(target).is_some_and(|path| self.unit.exports.exposure(path) == Exposure::Opaque)
     }
 
     /// Whether a reference nested below a boundary value cannot be represented
@@ -1091,13 +1109,17 @@ impl<'t> Emitter<'t> {
             // enum tags to their narrower MIR representations. Those conversions
             // can otherwise erase the invalid bits before the check runs.
             if it.lent.is_none() && it.slice.is_none() && !it.output {
-                let opaque_target = it.target.is_some_and(|target| self.is_opaque(target));
-                if !opaque_target
-                    && it.target.is_none()
-                    && !it.output
+                let opaque_target =
+                    it.opaque || it.target.is_some_and(|target| self.is_opaque(target));
+                if it.target.is_none()
                     && let Some((Way::Address(_), registers)) = c_values.first()
                 {
-                    self.check_entering_address(&mut code, it.ty, &registers[0], false)?;
+                    self.check_entering_address(
+                        &mut code,
+                        it.ty,
+                        &registers[0],
+                        it.opaque && it.nullable,
+                    )?;
                 }
                 let raw = match c_values.first() {
                     Some((Way::Address(_), registers)) => Some(registers[0].clone()),
@@ -1188,7 +1210,7 @@ impl<'t> Emitter<'t> {
                         ));
                         pointers.push((target, pointer, it.nullable));
                     }
-                    None if self.needs_entry_check(it.ty)? => {
+                    None if !it.opaque && self.needs_entry_check(it.ty)? => {
                         let at = located(&mut code, &form, &registers);
                         entering.push((it.ty, at));
                     }

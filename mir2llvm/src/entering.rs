@@ -4,7 +4,7 @@
 //! For an enum this looks at what C passes and at what a `&` or a `&mut` of it leads to. It doesn't look into a slice, or into what is
 //! only room. For null it looks at a slice and at a borrow, which are parameters by themselves.
 
-use crate::code::Code;
+use crate::code::{Code, POINTER};
 use crate::emit::Emitter;
 use crate::value;
 use rattle_ir::types::{Id, Result, Type};
@@ -63,11 +63,46 @@ impl Emitter<'_> {
     /// include callback function pointers, whose ABI alignment can be four
     /// bytes even on a target where data pointers are eight-byte aligned.
     pub(crate) fn entering_alignment(&mut self, ty: Id) -> u64 {
-        if matches!(self.types.get(ty), Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque)
+        if matches!(self.types.get(ty), Type::NonNull)
+            || matches!(self.types.get(ty), Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque)
+            || self.is_erased_pointer(ty)
         {
             1
         } else {
             self.layout(ty).map_or(8, |layout| layout.align)
+        }
+    }
+
+    /// A transparent wrapper may have the C representation of an opaque
+    /// pointer even though its MIR type is named. Such a value has one pointer
+    /// leaf and reaches an erased `NonNull` or opaque target below it. The
+    /// boundary can check only the pointer's nullability in that case.
+    fn is_erased_pointer(&mut self, ty: Id) -> bool {
+        let Ok(form) = self.form(ty) else {
+            return false;
+        };
+        if !matches!(form.leaves.as_deref(), Some([leaf]) if leaf.offset == 0 && leaf.scalar == POINTER)
+        {
+            return false;
+        }
+        self.contains_erased_pointer(ty)
+    }
+
+    fn contains_erased_pointer(&mut self, ty: Id) -> bool {
+        match self.types.get(ty).clone() {
+            Type::NonNull => true,
+            Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Opaque => true,
+            Type::Array(inner, _) | Type::MaybeUninit(inner) => self.contains_erased_pointer(inner),
+            Type::Named(_, arguments) if !arguments.is_empty() => arguments
+                .into_iter()
+                .any(|inner| self.contains_erased_pointer(inner)),
+            _ => self.types.variants(ty).ok().is_some_and(|variants| {
+                variants.concat().into_iter().any(|field| {
+                    self.layout(field).ok().is_some_and(|layout| {
+                        layout.size > 0 && self.contains_erased_pointer(field)
+                    })
+                })
+            }),
         }
     }
 
