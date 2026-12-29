@@ -30,6 +30,7 @@ use std::thread;
 use std::time::Instant;
 use tempfile::{NamedTempFile, TempPath};
 
+pub(crate) mod graph;
 mod setup;
 mod status;
 #[cfg(test)]

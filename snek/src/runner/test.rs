@@ -265,3 +265,117 @@ fn confirmation_checks_the_saved_states_and_the_pin() {
     *runner.host.0.last_mut().unwrap() ^= 1;
     assert!(runner.confirm(&world.host.toolchain).is_err());
 }
+
+#[test]
+#[ignore = "compiled graph runner"]
+fn graph_runs_and_reuses_the_proof() {
+    let world = World::new(TWO);
+    let crates = world.crates(2);
+    let run = |action, only: Option<&[String]>| {
+        let request = graph::request(&world.host, &crates, action, only);
+        graph::run(&world.host, &crates, action, request).expect("graph response")
+    };
+    let (proof, records) = run(Action::Prove, None);
+    assert!(
+        matches!(
+            proof.as_slice(),
+            [Verdict::Proven(None), Verdict::Proven(Some(_))]
+        ),
+        "{proof:?}"
+    );
+    let first = records[1].as_ref().unwrap();
+    assert_eq!(first.len(), 9);
+    assert_eq!(first[8].name, "top.mir");
+    let (again, reused) = run(Action::Prove, None);
+    assert_eq!(again, proof);
+    let second = reused[1].as_ref().unwrap();
+    assert_eq!(first.len(), second.len());
+    for (a, b) in first.iter().zip(second) {
+        let mut a = a.clone();
+        a.why = Why::Reused;
+        assert_eq!(&a, b);
+    }
+    assert_eq!(run(Action::Status, None).0, proof);
+    let (trial, records) = run(Action::Check, Some(&["main".to_owned()]));
+    assert_eq!(trial, [Verdict::Trial]);
+    let steps = records[0].as_ref().unwrap();
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps.last().unwrap().name, "top.trial");
+    assert_eq!(steps.last().unwrap().why, Why::Trial);
+    // The original path must see the same MIR and keys, including the library/program split.
+    let (plan, asks) = world.plan(&crates, &PROVE);
+    let session = Session::new(&plan, world.host.toolchain.clone(), Policy::OnlyLook, 1);
+    let (_, _, verdicts) = world
+        .host
+        .drive(session, Action::Status, &asks, &BTreeMap::new(), |_| {
+            Ok(None)
+        })
+        .unwrap();
+    assert_eq!(verdicts.unwrap().0, proof);
+}
+
+fn refused(world: &World, crates: &[Crate], message: Message) {
+    let mut child = world.host.runner.as_ref().unwrap().take().unwrap();
+    super::write(child.child.stdin.as_mut().unwrap(), &message).unwrap();
+    // Rejection must precede even TOOLCHAIN, the first reply before any cache or step event.
+    let mut out = Vec::new();
+    child
+        .child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_end(&mut out)
+        .unwrap();
+    assert!(
+        out.is_empty(),
+        "unexpected reply to {} crates",
+        crates.len()
+    );
+    assert_eq!(child.child.wait().unwrap().code(), Some(2));
+    child.group.reaped();
+}
+
+#[test]
+#[ignore = "compiled graph runner"]
+fn graph_rejects_changes_before_scheduling() {
+    let world = World::new(TWO);
+    let crates = world.crates(2);
+    let message = |crates: &[Crate]| graph::request(&world.host, crates, Action::Prove, None);
+    for i in 0..2 {
+        let mut bad = crates.clone();
+        bad[i].files.remove("src/spare.txt").unwrap();
+        refused(&world, &bad, message(&bad));
+        let mut bad = crates.clone();
+        bad[i]
+            .files
+            .insert("src/spare.txt".into(), Digest::of(b"wrong"));
+        refused(&world, &bad, message(&bad));
+    }
+    let mut bad = crates.clone();
+    bad[0].of_program.insert("src/spare.txt".to_owned());
+    refused(&world, &bad, message(&bad));
+    let trial = graph::request(&world.host, &crates, Action::Prove, Some(&[]));
+    refused(&world, &crates, trial);
+    for text in ["--trial", "rattle/snek_runner/image.sh"] {
+        let mut injected = message(&crates);
+        injected.text(text);
+        refused(&world, &crates, injected);
+    }
+    let before = message(&crates);
+    write_source(&world);
+    refused(&world, &crates, before);
+    let mut hidden = world.crates(1);
+    assert!(hidden[0].is_foreign);
+    hidden[0].is_foreign = false;
+    refused(&world, &hidden, message(&hidden));
+    fs::remove_file(world.disk.path().join("low/src/main.rt")).unwrap();
+    let library = world.crates(1);
+    let (actual, _) = graph::run(&world.host, &library, Action::Prove, message(&library)).unwrap();
+    assert_eq!(actual, [Verdict::Conditional(vec!["low".into()], None)]);
+    fn write_source(world: &World) {
+        write(
+            world.disk.path(),
+            "unsafe extern \"C\" { pub safe fn far() -> u8; }\npub fn two() -> u8 { 4 }\n",
+        );
+    }
+}

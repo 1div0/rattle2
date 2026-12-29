@@ -8,6 +8,14 @@ pub(crate) fn run(chosen: Chosen, target: Option<Target>) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let host = Host::with(Repo::find()?, Policy::OnlyLook)?;
+    if std::env::var_os("SNEK_GRAPH_SCALE").is_some() {
+        ensure!(
+            chosen.crates.is_empty() && chosen.json && target == Some(Target::Mir),
+            "scale only"
+        );
+        println!("{}", json(&runner::graph::scale(&host)?)?.trim_end());
+        return Ok(ExitCode::SUCCESS);
+    }
     let (lines, folders) = host.standings(&chosen.crates, target)?;
     let text = if chosen.json {
         json(&lines)?
