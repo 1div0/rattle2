@@ -275,7 +275,10 @@ fn graph_runs_and_reuses_the_proof() {
         let request = graph::request(&world.host, &crates, action, only);
         graph::run(&world.host, &crates, action, request).expect("graph response")
     };
-    let (proof, records) = run(Action::Prove, None);
+    let mut fresh = graph::request(&world.host, &crates, Action::Prove, None);
+    // The policy byte follows the graph and action words.
+    fresh.0[4 + "graph".len() + 4 + "prove".len()] = 1;
+    let (proof, records) = graph::run(&world.host, &crates, Action::Prove, fresh).unwrap();
     assert!(
         matches!(
             proof.as_slice(),
@@ -285,6 +288,7 @@ fn graph_runs_and_reuses_the_proof() {
     );
     let first = records[1].as_ref().unwrap();
     assert_eq!(first.len(), 9);
+    assert!(first.iter().all(|step| step.why == Why::New));
     assert_eq!(first[8].name, "top.mir");
     let (again, reused) = run(Action::Prove, None);
     assert_eq!(again, proof);
@@ -301,7 +305,8 @@ fn graph_runs_and_reuses_the_proof() {
     let steps = records[0].as_ref().unwrap();
     assert_eq!(steps.len(), 3);
     assert_eq!(steps.last().unwrap().name, "top.trial");
-    assert_eq!(steps.last().unwrap().why, Why::Trial);
+    // With no previous explain record even a trial is new.
+    assert_eq!(steps.last().unwrap().why, Why::New);
     // The original path must see the same MIR and keys, including the library/program split.
     let (plan, asks) = world.plan(&crates, &PROVE);
     let session = Session::new(&plan, world.host.toolchain.clone(), Policy::OnlyLook, 1);
@@ -362,8 +367,13 @@ fn graph_rejects_changes_before_scheduling() {
         refused(&world, &crates, injected);
     }
     let before = message(&crates);
-    write_source(&world);
+    fs::remove_file(world.disk.path().join("low/src/spare.txt")).unwrap();
     refused(&world, &crates, before);
+    write(world.disk.path(), TWO);
+    let before = message(&crates);
+    fs::write(world.disk.path().join("low/src/inner.rt"), "pub fn two() -> u8 { 4 }\n").unwrap();
+    refused(&world, &crates, before);
+    write_source(&world);
     let mut hidden = world.crates(1);
     assert!(hidden[0].is_foreign);
     hidden[0].is_foreign = false;
