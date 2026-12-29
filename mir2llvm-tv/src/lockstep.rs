@@ -168,7 +168,6 @@ impl<'m, 'p> Walk<'m, 'p> {
             scopes: Vec::new(),
             exclusive: Vec::new(),
             accesses: Vec::new(),
-            poison: HashMap::new(),
             filling: None,
             lanes: None,
         })
@@ -512,7 +511,12 @@ impl<'m, 'p> Walk<'m, 'p> {
                 });
             }
             self.interval += 1;
-            self.given(state, condition)?;
+            match self.given(state, condition) {
+                // A loop's memory still has what it had on the way in, with which a round may be sure to trap. The rest has to be seen
+                // too, or the second pass meets writes that this one didn't note.
+                Err(Stop::Dead) if self.is_learning => {}
+                it => it?,
+            }
             self.goes_to(state, on)?;
         }
         self.must(state, holds, &|| {
@@ -1409,6 +1413,7 @@ impl<'m, 'p> Walk<'m, 'p> {
             result: ty,
             callee: own,
             arguments,
+            ..
         } = &line.does
         else {
             return self.differs(line, "a call");

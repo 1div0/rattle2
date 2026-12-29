@@ -8,14 +8,14 @@ Close verified memory-safety and LLVM-poison UB holes at the C and JNI entry bou
 2. **Validate `bool`, `NonNull`/reference nullability, and slice-element bit validity in `entering.rs`:** extend [`mir2llvm/src/entering.rs`](/mir2llvm/src/entering.rs) so C/JNI values entering proven Rattle code under `Facts::ALL` cannot introduce invalid `bool` (`>= 2`), null non-optional references/`NonNull`/`Box`/`Lent::Pointer`, or slices `&[T]` whose element type `T` has invalid bit-patterns (`bool`, `NonNull`, enums).
 3. **Tighten `[c.values]` and `snek c` CLI checks:** require `Copy`, `!Drop`, no `UnsafeCell`, and bit-validity (or full `entering.rs` validation) in `crossing.rs::check_numbers` (`[c.values]`), and fail closed in [`snek/src/c.rs`](/snek/src/c.rs) on multi-program `--python` symbol overwrites or silently ignored `c.sources`/`c.jni` options.
 
-Non-goals: adding runtime alignment checks for every non-null C pointer on hot paths without measuring cost (note [`mir2llvm-tv-crossing-and-web-shims.md`](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) currently documents non-null pointer alignment as the C caller's contract — check alignment on slices/references where cheap or document explicitly and keep `mir2llvm-tv` synchronized!), changing `ffi_runtime` handle representations (owned by [`ffi-opaque-borrows-and-view-aliasing.md`](/quest/m13/ffi-opaque-borrows-and-view-aliasing.md)), or rewriting `mir2llvm`'s `Options`/`Target` API (owned by [`typed-mir2llvm-options-and-abi-guards.md`](/quest/m21/typed-mir2llvm-options-and-abi-guards.md)).
+Non-goals: adding runtime alignment checks for every non-null C pointer on hot paths without measuring cost (note [the boundary validator](/docs/mir2llvm.md) currently documents non-null pointer alignment as the C caller's contract — check alignment on slices/references where cheap or document explicitly and keep `mir2llvm-tv` synchronized!), changing `ffi_runtime` handle representations (owned by [`ffi-opaque-borrows-and-view-aliasing.md`](/quest/m13/ffi-opaque-borrows-and-view-aliasing.md)), or rewriting `mir2llvm`'s `Options`/`Target` API (owned by [`typed-mir2llvm-options-and-abi-guards.md`](/quest/m21/typed-mir2llvm-options-and-abi-guards.md)).
 
 ## Plan
 
 Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Route `jni_export` through the exact same entry-validation IR builder as `c_export` (checking non-null/alignment on `%out` and buffer-addressed arguments, rejecting `Target::Wasm32`, and explicitly refusing `Type::Float(_)`/`Type::MaybeNan(_)` since Kotlin has no float JNI encoding today) rather than maintaining a parallel, weaker JNI parameter decoder in `crossing/jni.rs` (rejected: keeping JNI validation separate from C crossing validation; bitcasting `jlong` directly to float, which would misread buffer addresses as float bits).
 - ✅ Validate `bool < 2` and non-null non-optional references/`NonNull`/`Lent::Pointer` unconditionally in `entering.rs`, AND refuse `&[T]` in `check_c` when `T` has invalid bit-patterns (`bool`, `NonNull`, enums) unless an explicit entry scan loop validates every element — eliminating silent LLVM poison under `Facts::ALL` (rejected: disabling `!range`/`!nonnull` under `Facts::ALL` globally, which penalizes internal proven Rattle loops; leaving C `bool = 2` as prose-only UB).
-- ✅ Check alignment `(ptr & (align - 1)) == 0` on entering non-null references and non-empty slices (`align > 1`) in `entering.rs` too (a single bit-test branch per crossing call, updating [`mir2llvm-tv-crossing-and-web-shims.md`](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) in lockstep if already landed) so misaligned C pointers fail closed instead of causing UB (rejected: leaving non-null C pointer alignment unchecked).
+- ✅ Check alignment `(ptr & (align - 1)) == 0` on entering non-null references and non-empty slices (`align > 1`) in `entering.rs` too (a single bit-test branch per crossing call, updating [the boundary validator](/docs/mir2llvm.md) in lockstep if already landed) so misaligned C pointers fail closed instead of causing UB (rejected: leaving non-null C pointer alignment unchecked).
 
 Implementation steps:
 
@@ -42,11 +42,11 @@ Implementation steps:
 
 4. **Verification (proven vs validated vs tested):**
    - **Proven:** Rattle's 64-bit MIR proofs are unchanged.
-   - **Validated / Tested only:** Add negative C and JNI boundary tests (running under ASan and, where covered by [`mir2llvm-tv-crossing-and-web-shims.md`](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md), `mir2llvm-tv`) confirming aborts/refusals for: (a) C struct with `bool = 2`, (b) null or misaligned `&T` / `&[u64]` / `%out`, (c) JNI empty slice `(0, 0)` (no UB) vs `(0, 5)` (abort), (d) JNI `jlong(2)` for `bool` (abort) and `Float`/`MaybeNan` refused cleanly at emit time, (e) non-`Copy` or `Drop` type rejected in `[c.values]`, and (f) conflicting `snek c --python` CLI combinations rejected. Run `just ci`.
+   - **Validated / Tested only:** Add negative C and JNI boundary tests (running under ASan and, where covered by [the boundary validator](/docs/mir2llvm.md), `mir2llvm-tv`) confirming aborts/refusals for: (a) C struct with `bool = 2`, (b) null or misaligned `&T` / `&[u64]` / `%out`, (c) JNI empty slice `(0, 0)` (no UB) vs `(0, 5)` (abort), (d) JNI `jlong(2)` for `bool` (abort) and `Float`/`MaybeNan` refused cleanly at emit time, (e) non-`Copy` or `Drop` type rejected in `[c.values]`, and (f) conflicting `snek c --python` CLI combinations rejected. Run `just ci`.
 
 ## Related
 
-- [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) - coordinates `mir2llvm-tv` checking of `crossing.rs` entry guards
+- The boundary validator in [`mir2llvm-tv/src/module/boundary.rs`](/mir2llvm-tv/src/module/boundary.rs) covers `crossing.rs` entry guards
 - [Typed mir2llvm options, ModuleMeta verification, and 128-bit/hosted ABI guards](/quest/m21/typed-mir2llvm-options-and-abi-guards.md) - sibling `mir2llvm` soundness hardening
 
 ## Hosts

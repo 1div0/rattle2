@@ -306,6 +306,12 @@ fn check_export(exports: &ExportSchema, id: ExportId) -> Result<()> {
 
 /// Translates the exports of a program, and all that they call, for JavaScript.
 pub fn translate(source: &Source, options: &Options) -> Result<Web> {
+    emit(source, options, &[])
+}
+
+/// Include ordinary export shells in the same unit for translation validation.
+/// Only the requested JavaScript exports contribute to the description.
+pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web> {
     if options.target != Target::Wasm32 {
         let name = options.target.name();
         return Err(format!(
@@ -341,7 +347,11 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
         .types()
         .filter_map(|(_, it)| it.shape?.drop.as_ref())
         .collect();
-    let entries: Vec<_> = drops.iter().map(|it| ((*it).clone(), vec![])).collect();
+    let entries: Vec<_> = drops
+        .into_iter()
+        .chain(plain)
+        .map(|it| (it.clone(), vec![]))
+        .collect();
     let lowered = mono::lower(
         types,
         exports,
@@ -370,6 +380,12 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
     }
     for (number, path) in describer.drops.iter().enumerate() {
         shells += &drop_shell(&mut emitter, number, path)?;
+    }
+    if !plain.is_empty() {
+        shells += &emitter.exports(&Request {
+            exports: plain,
+            ..request
+        })?;
     }
     let mut description = describer.description;
 

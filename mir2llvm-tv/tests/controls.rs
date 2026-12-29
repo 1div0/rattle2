@@ -712,3 +712,91 @@ fn a_table_without_its_padding() {
     let found = found.expect("its loads need 8");
     assert!(found.name.starts_with("table."), "{found:?}");
 }
+
+/// `mir2llvm-fuzz` found it: 255 is past all lanes, so MIR gives a 0, and LLVM's lane is only an arm of a `select` that isn't taken.
+#[test]
+fn a_swizzle_with_a_known_index_past_the_end() {
+    let lanes = ["255:u8"; 16].join(", ");
+    let mir = format!(
+        "fn t::f(_0: non_null) -> u8 {{
+           term t0 = [u8; 16] term t1 = simd [u8; 16]
+           let _1: t0 let _2: t1 let _3: t1 let _4: u8
+           _1 = load *(_0: t0)
+           _2 = vector from_array _1
+           _1 = construct t0.0({lanes})
+           _3 = vector from_array _1
+           _3 = vector swizzle _2, _3
+           _1 = vector to_array _3
+           _4 = extract _1.0.3
+           return _4
+         }}"
+    );
+    validates(&mir);
+    catches(
+        &mir,
+        "%v43 = select i1 %v41, i8 %v42, i8 0",
+        "%v43 = select i1 %v41, i8 %v42, i8 1",
+        "the result",
+    );
+}
+
+/// `mir2llvm-fuzz` found it: with one number in all lanes, the lane at any index is that number, which is still fine where nothing
+/// looked it up.
+#[test]
+fn a_swizzle_of_one_number() {
+    let lanes = ["_1"; 16].join(", ");
+    let mir = format!(
+        "fn t::f(_0: non_null, _1: u8) -> u8 {{
+           term t0 = [u8; 16] term t1 = simd [u8; 16]
+           let _2: t0 let _3: t1 let _4: t1 let _5: u8
+           _2 = load *(_0: t0)
+           _4 = vector from_array _2
+           _2 = construct t0.0({lanes})
+           _3 = vector from_array _2
+           _4 = vector swizzle _3, _4
+           _2 = vector to_array _4
+           _5 = extract _2.0.3
+           _5 = bit_xor u8 _5, _1
+           store *(_0: u8) = _1
+           return _5
+         }}"
+    );
+    validates(&mir);
+}
+
+/// `mir2llvm-fuzz` found it: LLVM has the number of the variant from its tag, so the index is another term than MIR's. Only a solver
+/// sees that both lead to the same byte, which is set, and it has to know which tags there are.
+#[test]
+fn a_byte_at_an_index_that_has_two_forms() {
+    let mir = "type t::S { variant() variant(i32) discriminants [-85, -79] tag i64 align 8 }
+        fn t::f(_0: bool, _1: u8, _2: u32, _3: i32) -> u8 {
+           term t0 = t::S term t1 = [u8; 64] term t2 = maybe_uninit t1
+           let _4: t0 let _5: t0 let _6: t0 let _7: non_null let _8: u32 let _9: usize let _10: usize let _11: non_null let _12: non_null let _13: unit let _14: u8
+           _5 = construct t0.0() _4 = _5
+           cond _0 { _6 = construct t0.0() _4 = _6 }
+           with_storage _7: t0 {
+             store *(_7: t0) = _4
+             _8 = variant_at *(_7: t0)
+           }
+           _8 = bit_xor u32 _8, _2
+           _8 = bit_and u32 _8, 63:u32
+           _9 = cast u32 -> usize _8
+           _8 = bit_and u32 _2, 31:u32
+           _10 = cast u32 -> usize _8
+           with_storage _11: t2 {
+             _13 = bulk fill_bytes(_11, _1, 64:usize)
+             _12 = address_of *(_11: t1)[_10]
+             store *(_12: i32).unaligned = _3
+             _14 = load *(_11: t1)[_9]
+           }
+           _14 = bit_xor u8 _14, _1
+           return _14
+         }";
+    validates(mir);
+    catches(
+        mir,
+        "= icmp eq i64 %v8, 18446744073709551537",
+        "= icmp eq i64 %v8, 18446744073709551531",
+        "the result",
+    );
+}
