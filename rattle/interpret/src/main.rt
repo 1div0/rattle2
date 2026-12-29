@@ -72,10 +72,13 @@ fn execute(words: &[String]) -> Result<String, String> {
     let Ok((limits, unit)) = encoding::from_bytes::<(CompilationConfig, Unit)>(&bytes) else {
         return Err(format!("{path} isn't what `mirtext slice` writes"));
     };
-    let prints = unit
-        .functions()
-        .find(|it| it.name().as_str() == name)
-        .is_some_and(|it| it.item().parameters.len() == 0);
+    let mut prints = false;
+    for it in unit.functions() {
+        if it.name().as_str() == name {
+            prints = it.item().parameters.len() == 0;
+            break;
+        }
+    }
     if positional.len() == 2 && (!seeded || prints) {
         return run::printed(&unit, limits, name, &options);
     }
