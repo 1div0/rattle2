@@ -771,6 +771,29 @@ impl Walk<'_, '_> {
                 self.m.terms.pick(is_nan, nan, a)
             }
             (Kind::Float(_), Unary::Sqrt) => self.m.terms.float(Float::Sqrt, vec![a], width),
+            (Kind::Float(format), Unary::ToWhole(Rounding::TiesAway))
+                if self.m.llvm.target == crate::llvm::Target::Wasm32 =>
+            {
+                // wasm32 has truncation but no round-away instruction. Check the
+                // decomposition into float operations, under the usual assumption
+                // about their results. The fractional part is exact. For infinity
+                // and NaN the ordered comparison is false, and -0 keeps its sign.
+                let (half, one) = match format {
+                    Format::F32 => (u128::from(0.5f32.to_bits()), u128::from(1f32.to_bits())),
+                    Format::F64 => (u128::from(0.5f64.to_bits()), u128::from(1f64.to_bits())),
+                };
+                let terms = &mut self.m.terms;
+                let whole = terms.intern(Node::Unknown("to zero", vec![a]), width);
+                let fraction = terms.float(Float::Sub, vec![a, whole], width);
+                let magnitude = terms.constant(mask(width - 1), width);
+                let fraction = terms.and(fraction, magnitude);
+                let half = terms.constant(half, width);
+                let away = terms.float(Float::LessOrEqual, vec![half, fraction], 1);
+                let one = terms.constant(one, width);
+                let unit = terms.copy_sign(one, a);
+                let next = terms.float(Float::Add, vec![whole, unit], width);
+                terms.pick(away, next, whole)
+            }
             (Kind::Float(_), Unary::ToWhole(way)) => {
                 let what = match way {
                     Rounding::TowardZero => "to zero",
