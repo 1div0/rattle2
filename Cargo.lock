@@ -733,6 +733,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mir2llvm-fuzz"
+version = "0.0.0"
+dependencies = [
+ "mir2llvm",
+ "mir2llvm-tv",
+ "mir2rs",
+ "rattle-ir",
+]
+
+[[package]]
 name = "mir2llvm-ir"
 version = "0.0.0"
 

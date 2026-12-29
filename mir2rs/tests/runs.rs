@@ -780,6 +780,35 @@ fn saturating_a_scalar_in_each_lane() {
     );
 }
 
+/// rustc's LLVM aborts on Rust's own in a debug build, where the branch is always taken.
+#[test]
+fn saturating_128_bits_in_code_that_never_runs() {
+    let mir = "
+        fn sum(_0: i128, _1: i128) -> i128 { let _2: i128 _2 = add.saturating i128 _0, _1 return _2 }
+        fn difference(_0: i128, _1: i128) -> i128 { let _2: i128 _2 = sub.saturating i128 _0, _1 return _2 }
+        fn skips(_0: i128, _1: i128, _2: u16) -> i128 {
+            let _3: i128 let _4: bool
+            _3 = _0
+            block {
+                _4 = le u16 _2, _2
+                cond _4 { exit 0 }
+                _3 = sub.saturating i128 _3, _1
+                _3 = add.saturating i128 _3, _1
+            }
+            return _3
+        }";
+    run(
+        mir,
+        &["sum", "difference", "skips"],
+        "let all = [i128::MIN, i128::MIN + 1, -1, 0, 1, i128::MAX - 1, i128::MAX];
+        for a in all { for b in all {
+            assert_eq!(mir::sum(a, b), a.saturating_add(b));
+            assert_eq!(mir::difference(a, b), a.saturating_sub(b));
+            assert_eq!(mir::skips(a, b, 7), a);
+        } }",
+    );
+}
+
 /// Runs bodies that make `_10`, eight lanes of `u8`, from the vectors `_3` and `_4`, whose lanes have every pair of these
 /// values. Beside each body is what a lane is, in Rust, and whether it is to use this function of `simd.rs`.
 #[track_caller]

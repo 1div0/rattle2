@@ -38,6 +38,12 @@ tv-unit *args:
     cargo test -p mir2llvm-tv --no-run
     nix develop .#tv --command quest gate cargo test -p mir2llvm-tv "$@"
 
+# Compare all that runs MIR on random programs. `--tier1` writes MIR, on any host. `--tier2` writes Rattle on Linux, where its compiler and interpreter run too. `--seeds N` or `--minutes M` makes it longer, and `--start SEED` runs one again.
+[group('test')]
+[positional-arguments]
+fuzz-mir *args:
+    mir2llvm-fuzz/run.sh "$@"
+
 # Make a shared and a static library that C calls of these crates, which have a `[c]` in their snek.toml, from their MIR and with no Rust. It goes to .tmp/c, and `just fetch` gets the MIR. `--target windows-x64` makes it for another system than this host's, and `--target all` for each.
 [group('ffi')]
 c +arguments:

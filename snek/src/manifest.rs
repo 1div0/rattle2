@@ -165,6 +165,9 @@ pub struct Rattle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[non_exhaustive]
 pub enum Host {
+    /// ARM64 macOS, whose compiler `mir2llvm` makes.
+    #[serde(rename = "aarch64-darwin")]
+    Arm64Darwin,
     /// ARM64 Linux, whose compiler `mir2llvm` makes.
     #[serde(rename = "aarch64-linux")]
     Arm64Linux,
@@ -177,6 +180,7 @@ impl Host {
     /// The name that `snek.toml` has for it.
     pub fn as_str(self) -> &'static str {
         match self {
+            Host::Arm64Darwin => "aarch64-darwin",
             Host::Arm64Linux => "aarch64-linux",
             Host::X64Linux => "x86_64-linux",
         }
@@ -185,6 +189,7 @@ impl Host {
     /// The one with this architecture and system, by Rust's names for them.
     pub fn of(arch: &str, os: &str) -> Option<Self> {
         match (arch, os) {
+            ("aarch64", "macos") => Some(Host::Arm64Darwin),
             ("aarch64", "linux") => Some(Host::Arm64Linux),
             ("x86_64", "linux") => Some(Host::X64Linux),
             _ => None,
