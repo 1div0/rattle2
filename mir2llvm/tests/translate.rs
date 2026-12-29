@@ -1473,11 +1473,11 @@ fn a_binding_names_what_there_is() {
     }
 }
 
-/// Join the target with standalone runtime MIR fixtures and synthesize the four C wrappers.
+/// Join `slab` with fixtures that were extracted from the proven `slab_c` package and renamed.
 ///
-/// The fixtures are split by package. No generated binding crate is read here. Wrapper MIR is
-/// written by the synthesizer fixture and joined after the proven target and runtime programs.
-fn synthesized_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<String>) {
+/// Nothing synthesizes these wrapper bodies. This only shows that they translate outside the
+/// generated crate. See `docs/direct-mir2llvm-ffi-spike.md` for where each fixture is from.
+fn split_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<String>) {
     let root = folder("slab")
         .parent()
         .and_then(std::path::Path::parent)
@@ -1486,10 +1486,10 @@ fn synthesized_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<Str
     let mut target = proof::package(&folder("slab")).expect("the target package is fetched");
     let read_program = |name: &str| {
         let text = std::fs::read_to_string(root.join("mir2llvm/tests/programs").join(name))
-            .expect("the standalone package fixture");
+            .expect("the fixture");
         assert!(
             !text.contains("slab_c::"),
-            "the standalone fixture has no generated binding"
+            "the fixture has no path of the generated binding"
         );
         let mut items = Vec::new();
         let mut item = String::new();
@@ -1511,8 +1511,8 @@ fn synthesized_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<Str
         let mut program = rattle_ir::syntax::Program::default();
         for item in items {
             program
-                .join(parse(&item).expect("the standalone fixture item parses"))
-                .expect("standalone fixture items agree");
+                .join(parse(&item).expect("the fixture item parses"))
+                .expect("the fixture items agree");
         }
         program
     };
@@ -1528,7 +1528,7 @@ fn synthesized_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<Str
     target
         .program
         .join(wrappers)
-        .expect("the target joins synthesized wrappers");
+        .expect("the target joins the copied wrappers");
     let exports = vec![
         "direct::slab_Cache_new".to_string(),
         "direct::slab_Cache_allocated".to_string(),
@@ -1538,8 +1538,7 @@ fn synthesized_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<Str
     (target.program, target.interface, exports)
 }
 
-/// Keep a generated-package reachability control for the timing comparison. The separate-package
-/// synthesizer test does not load this package.
+/// The same four wrappers from the generated package, which the timing comparison needs.
 #[test]
 fn ffi_runtime_monomorphizations_translate_together() {
     let folder = folder("slab_c");
@@ -1575,15 +1574,15 @@ fn ffi_runtime_monomorphizations_translate_together() {
 }
 
 #[test]
-fn direct_slab_synthesizer_joins_only_target_and_runtime() {
-    let (program, interface, exports) = synthesized_slab_package();
+fn slab_c_wrappers_translate_from_split_fixtures() {
+    let (program, interface, exports) = split_slab_package();
     let request = Request {
         exports: &exports,
         interface: Some(&interface),
         ..Request::default()
     };
     let module = mir2llvm::translate(&program, &request, &Options::default())
-        .expect("the synthesized wrappers lower over the joined runtime");
+        .expect("the copied wrappers lower over the joined runtime");
     for path in exports {
         assert!(
             module
