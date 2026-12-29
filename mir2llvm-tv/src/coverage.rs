@@ -11,7 +11,12 @@ use std::time::Instant;
 
 type Result<T> = std::result::Result<T, String>;
 
-pub const TARGETS: [Target; 2] = [Target::LinuxX64, Target::Wasm32];
+pub const TARGETS: [Target; 4] = [
+    Target::LinuxX64,
+    Target::LinuxArm64,
+    Target::WindowsX64,
+    Target::Wasm32,
+];
 pub const SECONDS: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
