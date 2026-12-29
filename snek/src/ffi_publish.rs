@@ -1094,7 +1094,9 @@ fn check_baseline(
     let old_lock = match old_lock {
         Ok(lock) => Some(lock),
         Err(error) if lock.is_file() || c_required => {
-            bail!("baseline {reference} api.json cannot be loaded: {error}")
+            bail!(
+                "baseline {reference} api.json cannot be loaded: {error}. Use --baseline at a commit that contains api.json"
+            )
         }
         Err(_) => None,
     };
@@ -1121,7 +1123,8 @@ fn check_baseline(
     }
     ensure!(
         !c_required || lock.is_file(),
-        "C-family publishing requires the current api.json lock (or --baseline at a commit that contains it)"
+        "C-family publishing requires the current api.json lock. Run `snek ffi {} --lang c --lock`",
+        folder.display()
     );
     if let Some(old) = &old_lock {
         let old = Lock::read(old).map_err(anyhow::Error::msg)?;
