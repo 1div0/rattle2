@@ -73,9 +73,38 @@ impl Emitter<'_> {
 
     /// Whether a value entering from C or JNI needs a run-time validity check.
     pub(crate) fn needs_entry_check(&mut self, ty: Id) -> Result<bool> {
+        self.needs_check(ty, true)
+    }
+
+    /// Whether an imported function result needs the entry bit-pattern check.
+    /// Imported results use the ABI representation supplied by that function,
+    /// so [c.values] whole types keep their prior behavior.
+    pub(crate) fn needs_written_check(&mut self, ty: Id) -> Result<bool> {
+        // Imported slice results use a two-word `(address, length)` ABI even
+        // when their MIR type is `Option<&[T]>`. That ABI is already decoded
+        // by the importer, so the enum checker must not read the address
+        // as an option discriminant.
+        if matches!(
+            self.types.get(ty),
+            Type::Named(path, arguments)
+                if path == "core::option::Option"
+                    && arguments.len() == 1
+                    && matches!(
+                        self.types.get(arguments[0]),
+                        Type::Named(path, _)
+                            if ["core::slice::RefSlice", "core::slice::MutSlice"]
+                                .contains(&path.as_str())
+                    )
+        ) {
+            return Ok(false);
+        }
+        self.needs_check(ty, false)
+    }
+
+    fn needs_check(&mut self, ty: Id, c_values: bool) -> Result<bool> {
         match self.types.get(ty).clone() {
             Type::Bool | Type::NonNull => Ok(true),
-            Type::Array(it, _) => self.needs_entry_check(it),
+            Type::Array(it, _) => self.needs_check(it, c_values),
             Type::Named(path, _) if path == "alloc::boxed::Box" => Ok(true),
             Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Pointer => {
                 Ok(true)
@@ -86,7 +115,7 @@ impl Emitter<'_> {
                 if ["core::option::Option", "core::result::Result"].contains(&path.as_str()) =>
             {
                 match arguments.first() {
-                    Some(&it) => self.needs_entry_check(it),
+                    Some(&it) => self.needs_check(it, c_values),
                     None => Ok(false),
                 }
             }
@@ -96,11 +125,12 @@ impl Emitter<'_> {
             // cannot describe here.
             Type::Named(path, _)
                 if self.is_whole(ty)
-                    && !self
-                        .unit
-                        .exports
-                        .binding
-                        .is_some_and(|binding| binding.values.contains_key(&path)) =>
+                    && (!c_values
+                        || !self
+                            .unit
+                            .exports
+                            .binding
+                            .is_some_and(|binding| binding.values.contains_key(&path))) =>
             {
                 Ok(false)
             }
@@ -112,7 +142,7 @@ impl Emitter<'_> {
                     .variants(ty)?
                     .concat()
                     .into_iter()
-                    .map(|it| self.needs_entry_check(it))
+                    .map(|it| self.needs_check(it, c_values))
                     .try_fold(false, |found, next| Ok(found || next?))
             }
             _ => Ok(false),

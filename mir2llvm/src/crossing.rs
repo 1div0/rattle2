@@ -1295,7 +1295,7 @@ impl<'t> Emitter<'t> {
                     code.line(format_args!("ret void"));
                 } else {
                     let typed = ours(&mut code, &form, way, &values);
-                    if self.needs_entry_check(result)? {
+                    if self.needs_written_check(result)? {
                         let bare =
                             |it: &String| it.rsplit(' ').next().unwrap_or_default().to_string();
                         let registers: Vec<String> = typed.iter().map(bare).collect();
