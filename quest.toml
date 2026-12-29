@@ -815,7 +815,6 @@ paths = [
   "ffi/api.json",
   "ffi/library.toml",
   "generated/*/Cargo.toml",
-  "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/api.json",
@@ -836,44 +835,50 @@ paths = [
   "stand-ins/**",
 ]
 after = ["mir"]
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi'
+
+# Check the crates the scripts actually bind and compile, including glue and library-only dependencies.
+# A script adding a crate must also put its inputs in the gate key.
+[setup.ffi-paths]
+after = ["mir"]
 run = '''
-# Use snek's own dependency walk, including the library-only crates of multi-crate bindings.
-python3 - <<'PYTHON'
-import subprocess, tomllib
-from functools import cache
+checked=.tmp/targets/setup/ffi/debug/checked
+file=$(mktemp "$checked.XXXXXX")
+trap 'rm -f "$file"' EXIT
+cat >"$file" <<'PYTHON'
+#!/usr/bin/env python3
+import os, subprocess, sys, tomllib
 from pathlib import Path
 
-@cache
-def dependencies(crate):
-    return subprocess.check_output([".tmp/targets/setup/ffi/debug/snek", "list", crate], text=True).splitlines()
+snek = Path(__file__).with_name("snek")
+args = sys.argv[1:]
+if args[0] in ("ffi", "c", "js"):
+    test = os.environ["SNEK_FFI_TEST"]
+    paths = tomllib.loads(Path("quest.toml").read_text())["tests"][test]["paths"]
+    given = args[2] if args[:2] == ["ffi", "pack"] else args[1]
+    library = Path(given, "library.toml")
+    crates = [given]
+    if library.exists():
+        crates = [it["crate"] for it in tomllib.loads(library.read_text())["crates"]]
 
-tests = tomllib.loads(Path("quest.toml").read_text())["tests"]
-suites = {
-    "snek-ffi-c": "boundary kept lent moq_wire slab",
-    "snek-ffi-libraries": "ffi snek-ffi/replay/sessions",
-    "snek-ffi-python": "boundary moq_wire slab waits ffi",
-    "snek-ffi-kotlin": "slab moq_auth moq_wire moq_track snek-ffi/kotlin/gates ffi",
-    "snek-ffi-javascript": "kept moq_wire slab",
-    "ffi-release-reproduce": "slab",
-    "ffi-release-consume": "moq_wire",
-    "ffi": "ffi",
-}
-for name, libraries in suites.items():
-    paths = tests[name]["paths"]
-    for library in libraries.split():
-        manifest = Path(library, "library.toml")
-        crates = [library]
-        if manifest.exists():
-            crates = [it["crate"] for it in tomllib.loads(manifest.read_text())["crates"]]
-        for crate in crates:
-            for folder in dependencies(crate):
-                if folder.startswith("external/"):
-                    continue
-                source = f"rattle/{folder}/src/**"
-                if source not in paths and f"rattle/{folder}/**" not in paths:
-                    raise SystemExit(f"[tests.{name}] lacks {source} for {library}")
+    def covered(directory):
+        trees = (path.removesuffix("/**") for path in paths if path.endswith("/**"))
+        if not any(directory.full_match(tree) or directory.parent.full_match(tree) for tree in trees):
+            raise SystemExit(f"[tests.{test}] lacks {directory}/** for {given}")
+
+    for crate in crates:
+        mir = Path("rattle", crate, "mir")
+        if mir.exists():
+            covered(mir)
+        folders = subprocess.check_output([snek, "list", crate], text=True)
+        for folder in folders.splitlines():
+            if folder.startswith("external/"):
+                continue
+            covered(Path("rattle", folder, "src"))
+os.execv(snek, [str(snek), *args])
 PYTHON
-CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi
+chmod +x "$file"
+mv "$file" "$checked"
 '''
 
 # Every C function of four crates, called from C, C++ and Go, with AddressSanitizer. LLVM makes the libraries of proven MIR.
@@ -908,10 +913,12 @@ paths = [
   "rattle/slab/api.json",
   "rattle/boundary/mir/**",
   "rattle/boundary_c/**",
+  "rattle/boundary_raw/**",
   "rattle/kept/mir/**",
   "rattle/kept_c/**",
   "rattle/lent/mir/**",
   "rattle/lent_c/**",
+  "rattle/lent_raw/**",
   "rattle/moq_wire/mir/**",
   "rattle/moq_wire_c/**",
   "rattle/slab/mir/**",
@@ -960,9 +967,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=snek-ffi-c
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/test.sh
@@ -1101,9 +1109,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=snek-ffi-libraries
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/libraries.sh
@@ -1380,9 +1389,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=snek-ffi-python
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 snek-ffi/python/test.sh
 '''
@@ -1482,9 +1492,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=snek-ffi-kotlin
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 nix develop .#kotlin --command snek-ffi/kotlin/test.sh
 '''
@@ -1567,9 +1578,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=snek-ffi-javascript
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 snek-ffi/javascript/test.sh
 '''
 
@@ -1646,9 +1658,10 @@ paths = [
   "snek/**",
   "stand-ins/**",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=ffi-release-reproduce
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 ffi/release/reproduce.sh slab --lang python,swift,kotlin,c,cpp,go,node,web
 '''
 
@@ -1724,9 +1737,10 @@ paths = [
   "snek/**",
   "stand-ins/**",
 ]
-after = ["mir"]
+after = ["ffi-paths"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_TEST=ffi-release-consume
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 ffi/release/consume.sh
 '''
@@ -1825,8 +1839,8 @@ paths = [
   "rattle/steps.py",
   "rattle/record/**",
 ]
-after = ["snek", "mir"]
-run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" CARGO_TARGET_DIR="$PWD/.tmp/targets/ffi" ffi/test.sh'
+after = ["snek", "ffi-paths"]
+run = 'SNEK_FFI_TEST=ffi SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked" CARGO_TARGET_DIR="$PWD/.tmp/targets/ffi" ffi/test.sh'
 
 # Reads every quest and root file it links.
 [tests.quest-check]
