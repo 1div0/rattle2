@@ -89,7 +89,7 @@ pub fn sum(bytes: &amp;[u8]) -&gt; u64
 			<div>
 				<h2>LLVM, for now.</h2>
 				<p>Anthropic wrote their own <span class="whole">x86-64</span> backend and proved it correct, because of course they did. It’s the right long-term bet: it already <a href="https://github.com/kixel-ai/snek/blob/main/docs/mir2llvm.md#what-it-builds">beats LLVM</a> on most of what we’ve timed.</p>
-				<p>But we need every other platform now, and without a hard fork. So snek translates the proven MIR to LLVM instead. That runs about as fast as the same code in Rust, and tides us over until Anthropic officially supports the rest.</p>
+				<p>But we need every other platform now, and without a hard fork. So snek translates the proven MIR to LLVM instead. That runs about as fast as going through Rust, and tides us over until Anthropic officially supports the rest.</p>
 				<p class="wink"><svg class="mark" viewBox="0 0 166 130" role="img" aria-label="The snek winks." fill="none" stroke="currentColor"><path class="tongue" d="M138 12h14l10-6.6m-10 6.6l10 6.6" stroke="var(--tongue)" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M16 76C20 102 40 118 68 118C96 118 116 107 116 88C116 68 96 63 76 59C54 55 40 49 40 34C40 19 57 12 80 12C98 12 114 12 130 12" stroke-width="23"/><path transform="translate(16 76)rotate(-98.7)" stroke-width="7" stroke-linecap="round" d="M6.7 -6v12M16.9 -4.2v8.5M27.1 -2v4"/><circle cx="130" cy="12" r="11.5" stroke="none" fill="currentColor"/><path d="M123 12q5.5-6 11 0" stroke="var(--eye)" stroke-width="3.4" stroke-linecap="round"/></svg><span>No pressure.</span></p>
 			</div>
 			<div>
@@ -115,7 +115,7 @@ pub fn sum(bytes: &amp;[u8]) -&gt; u64
 			<div>
 				<h2>Compile Rattle to other languages.</h2>
 				<p>Look, I know you can vibe-code bindings for every language these days. But it’s a waste of tokens, and nobody proves that they’re right.</p>
-				<p><code>snek ffi</code> writes them in Rattle too, proven to call your code only as its contract allows. <code>snek ffi pack</code> then makes the wheels, XCFrameworks, AARs, npm packages and Go modules.</p>
+				<p><code>snek ffi</code> writes them for you. The layer in between is Rattle too, proven to call your code only as its contract allows. <code>snek ffi pack</code> makes the wheels, XCFrameworks, AARs, npm packages and Go modules.</p>
 				<p>The API is built for speed and correctness. Bytes are borrowed, and only copied by a call that says so. It’s less ergonomic for humans, but LLMs don’t care.</p>
 				<a class="more" href="https://github.com/kixel-ai/snek/blob/main/docs/snek-ffi.md">How the bindings work</a>
 			</div>
@@ -196,7 +196,7 @@ auto chunk = cache.as_ref().chunk(group, 0).value();</code></pre>
 			</fieldset>
 			<div class="gil">
 				<h3>Python doesn’t even let go of the GIL.</h3>
-				<p>Not for a small function that’s proven to return and never takes a lock. That makes it <a href="https://github.com/kixel-ai/snek/blob/main/docs/snek-ffi.md#leaf-calls">1.2 to 1.5x as fast</a> to call.</p>
+				<p>Not for a small function that’s proven to return, once snek has checked that it never takes a lock. That makes it <a href="https://github.com/kixel-ai/snek/blob/main/docs/snek-ffi.md#leaf-calls">1.2 to 1.5x as fast</a> to call.</p>
 			</div>
 			</div>
 		</div>
@@ -219,7 +219,7 @@ const chunk = Cache.chunk(cache, group, 0);</code></pre>
 			<div id="rust">
 				<h2>In a Rust crate.</h2>
 				<p>Rust skips LLVM’s IR. Instead, <code>snek rs</code> writes gnarly <code>unsafe</code> Rust from the MIR that Rattle proved safe, and wraps it in safe functions for any crate to call.</p>
-				<pre tabindex="0" aria-label="A part of the Rust that snek writes for sum"><code>// sum() from above, or what’s left of it
+				<pre tabindex="0" aria-label="A part of the Rust that snek writes for sum"><code>// the inside of sum(), from above
 _10 = _0.f0;
 _12 = rt::Int::sub(_12, _8);
 _12 = rt::Int::sub(_12, 1usize);
