@@ -1198,13 +1198,13 @@ fn check_baseline(
             .flat_map(|module| module.exports.clone())
             .collect();
         let refused_path = if library {
-            relative(&repo.root, &folder)?
+            relative(&repo.root, folder)?
         } else {
             old_relative_path.to_owned()
         };
         let old_refused = ffi_refused_at(&repo.root, reference, &refused_path, languages)?;
         let new_refused = if library {
-            ffi_refused_now(&folder, languages)?
+            ffi_refused_now(folder, languages)?
         } else {
             ffi_refused_now(path, languages)?
         };
