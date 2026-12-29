@@ -43,7 +43,6 @@ Implementation steps:
 ## Related
 
 - [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; the parked quest retains only unavailable cross-host measurements
-- [Add two-tier differential MIR fuzzer across interpreter, mir2llvm -O0/-O3, mir2rs, and mir2llvm-tv](/quest/m12/mir2llvm-differential-fuzzer.md) - complementary post-`opt` and `mirtext` differential check
 
 ## Hosts
 

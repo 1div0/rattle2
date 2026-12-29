@@ -5,6 +5,7 @@ members = [
   "json",
   "kuic_buffer",
   "mir2llvm",
+  "mir2llvm-fuzz",
   "mir2llvm-tv",
   "mir2rs",
   "mir2rs-rt",
