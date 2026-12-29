@@ -400,6 +400,20 @@ impl<'p> Module<'p> {
         self.finish(reports, done)
     }
 
+    /// Checks one already-named internal function without requiring an export
+    /// wrapper. This is used by the typed syntax handoff tests, whose tiny
+    /// modules intentionally contain only the function under comparison.
+    #[cfg(test)]
+    pub(crate) fn check_named(&mut self, path: &str, name: &str) -> Vec<Report> {
+        let mut reports = Vec::new();
+        let mut done = HashSet::new();
+        let symbol = Symbol::Function(path.to_owned(), Vec::new());
+        let outcome = self.item(&symbol, name);
+        self.reports(&mut reports, name.to_owned(), path.to_owned(), outcome);
+        done.insert(name.to_owned());
+        self.finish(reports, done)
+    }
+
     fn plain_exports(
         &mut self,
         exports: &[String],

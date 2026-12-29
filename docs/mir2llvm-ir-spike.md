@@ -50,11 +50,12 @@ The typed 'add' module was formatted to canonical '.ll', accepted by
 'opt -passes=verify', and converted to bitcode. Production tests compare the
 direct adapter representation with the independent text parser representation
 for 'spike::impl-Rect::width' and the real
-'moq_coding::hop::impl-Hop::id' fixture, including the nonzero-offset load
-fixture. Each real parity test runs the independent checker and solver on both
-modules and compares the verdicts. Replacing the spike return type is rejected
-by the direct adapter. Changing its return operand remains well-typed syntax,
-then the checker refutes it as a negative control.
+'moq_coding::hop::impl-Hop::id' fixture. A separate synthetic typed fixture
+covers a nonzero-offset load. Each parity test runs the independent checker and
+solver on both modules and compares the verdicts. Replacing the spike return
+type is rejected by the direct adapter. Changing its return operand remains
+well-typed syntax, then the checker refutes it on that function as a negative
+control.
 
 The focused checks were:
 
