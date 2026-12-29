@@ -412,8 +412,16 @@ impl<'p> Walk<'_, 'p> {
                 (Node::Address(a), Node::Address(b)) => self.m.guess(a, b)?,
                 (Node::Load(_, a, _), Node::Load(_, b, _)) => left.push((a, b)),
                 (Node::Sum(a, _), Node::Sum(b, _)) => {
-                    let own: Vec<T> = a.iter().map(|it| it.0).collect();
-                    let other: Vec<T> = b.iter().map(|it| it.0).collect();
+                    // Terms are ordered by when we saw them. An index assigned on two
+                    // branches can come after a static in MIR and before it in LLVM.
+                    // Pair the bases first. The last pass still checks the entire sum.
+                    let bases_first = |parts: Vec<(T, u128)>| {
+                        let mut terms: Vec<T> = parts.into_iter().map(|it| it.0).collect();
+                        terms.sort_by_key(|&it| !matches!(self.m.terms.node(it), Node::Address(_)));
+                        terms
+                    };
+                    let own = bases_first(a);
+                    let other = bases_first(b);
                     let own_rest = own.iter().filter(|it| !other.contains(it));
                     let other_rest = other.iter().filter(|it| !own.contains(it));
                     left.extend(own_rest.copied().zip(other_rest.copied()));

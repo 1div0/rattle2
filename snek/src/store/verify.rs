@@ -1,6 +1,6 @@
 //! Reads all that the cache has, whatever it was noted as.
 
-use super::{Entry, Store, UNPACKED, collect::files, hash};
+use super::{Entry, Store, UNPACKED, collect::files, hash, there};
 use crate::chains::in_threads;
 use anyhow::Result;
 use serde::Serialize;
@@ -99,13 +99,5 @@ impl Store {
     fn shown(&self, path: &std::path::Path, error: &anyhow::Error) -> String {
         let path = path.strip_prefix(&self.root).unwrap_or(path);
         format!("{}: {error:#}", path.display())
-    }
-}
-
-/// None if a collection deleted it meanwhile.
-fn there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
-    match read {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        read => read.map(Some),
     }
 }

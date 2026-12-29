@@ -257,7 +257,7 @@ impl Setup {
         let seconds = if self.is_strict { PATIENT } else { SECONDS };
         let module = mir2llvm::translate(program, &request, &options).map_err(wrong)?;
         let reports = subject::walk(program, &module.text, exports).map_err(wrong)?;
-        let (all, _) = verdict::settle(&[reports], seconds).map_err(wrong)?;
+        let (all, _) = verdict::settle(&[reports], seconds, None).map_err(wrong)?;
         let mut found = Vec::new();
         for it in all.iter().flatten() {
             // Nothing that is validated reaches it, such as a branch that a generic argument rules out.

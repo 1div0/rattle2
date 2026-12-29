@@ -7,6 +7,7 @@ use crate::term::{Arithmetic, Count, Float, Node, Op, T, Terms, mask};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write as _};
+use std::num::NonZeroUsize;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -782,15 +783,38 @@ const BATCH: (usize, usize) = (200, 16);
 /// How many pairs of solvers run at once.
 const PAIRS: usize = 4;
 
-/// Answers all of them, each within this time.
-pub fn solve(questions: &[Question], seconds: u64) -> Result<Vec<Answer>, String> {
+fn pairs(jobs: Option<NonZeroUsize>) -> usize {
+    let value = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|it| it.parse::<usize>().ok())
+            .filter(|it| *it > 0)
+    };
+    if let Some(jobs) = jobs.map(usize::from).or_else(|| value("SNEK_JOBS")) {
+        return jobs.div_ceil(2);
+    }
+    ["QUEST_WORKERS", "CARGO_BUILD_JOBS"]
+        .into_iter()
+        .filter_map(value)
+        .map(|it| (it / 2).max(1))
+        .fold(PAIRS, usize::min)
+}
+
+/// Answers all of them, each within this time. An explicit job count takes
+/// precedence over the environment, with one solver pair per two jobs.
+pub fn solve(
+    questions: &[Question],
+    seconds: u64,
+    jobs: Option<NonZeroUsize>,
+) -> Result<Vec<Answer>, String> {
+    let pairs = pairs(jobs);
     let batches: Vec<&[Question]> = questions
-        .chunks(questions.len().div_ceil(PAIRS).clamp(BATCH.1, BATCH.0))
+        .chunks(questions.len().div_ceil(pairs).clamp(BATCH.1, BATCH.0))
         .collect();
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..PAIRS.min(batches.len()) {
+        for _ in 0..pairs.min(batches.len()) {
             scope.spawn(|| {
                 while let Some(batch) = batches.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let index = batches.iter().position(|it| std::ptr::eq(*it, *batch));

@@ -61,6 +61,17 @@ pub use libcall::wide;
 pub use rattle_lower::binding::{AXIOMS, Binding};
 pub use target::Target;
 
+/// How optimized code-generation units are combined.
+///
+/// ThinLTO is only used for optimized multi-unit builds. `None` keeps the
+/// independent object path, which is useful for `-O0` and for diagnostics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lto {
+    #[default]
+    None,
+    Thin,
+}
+
 /// The C that a translation is linked with: allocation, `abort`, the futex and standard output. It includes only headers that come
 /// with the compiler, so `clang` compiles it for each target.
 pub const RUNTIME: &str = include_str!("runtime.c");
@@ -105,6 +116,9 @@ pub struct Options {
     pub has_debug: bool,
     /// Has LLVM make each function small before it makes it fast.
     pub is_small: bool,
+    /// For runtime helpers, prevent LLVM from folding a body to a call to itself.
+    /// Keep explicit inline requests even when optimizing these helpers for size.
+    pub no_builtins: bool,
     /// Lists in [`Module::scalarized`] each vector operation that goes lane by lane. The code is the same.
     pub has_simd_report: bool,
 }

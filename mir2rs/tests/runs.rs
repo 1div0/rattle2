@@ -1281,3 +1281,77 @@ fn an_entry_keeps_a_name_that_looks_numbered() {
         succeeds(&mut Command::new(program), folder.path());
     }
 }
+
+#[test]
+fn narrow_unreachable_aborts_even_without_debug_checks() {
+    let (folder, _) = build(
+        "fn edge() -> unit { unreachable }",
+        &["edge"],
+        "mir::edge();",
+    );
+    succeeds(
+        Command::new("rustc").args([
+            "--edition=2024",
+            "--target=wasm32-wasip1",
+            "-Cdebug-assertions=no",
+            "main.rs",
+        ]),
+        folder.path(),
+    );
+    let output = Command::new("wasmtime")
+        .arg("main.wasm")
+        .current_dir(folder.path())
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && errors.contains("proved unreachable only for 64-bit"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn switch_keys_must_fit_the_targets_word() {
+    let mir = |ty, key| {
+        format!(
+            "fn pick(_0: {ty}) -> u8 {{ switch _0 {{ 0, {key} => {{ return 1:u8 }} otherwise => {{ return 2:u8 }} }} }}"
+        )
+    };
+    for (ty, key, value) in [
+        ("usize", 4294967296u64, "4294967296"),
+        ("isize", 2147483648, "2147483648"),
+        ("isize", (-2147483649i64) as u64, "-2147483649"),
+    ] {
+        let call = format!("assert_eq!(mir::pick({value}), 1);");
+        let (folder, program) = build(&mir(ty, key), &["pick"], &call);
+        succeeds(&mut Command::new(program), folder.path());
+        // Only the arm is out of range, even when nothing calls the function.
+        std::fs::write(
+            folder.path().join("main.rs"),
+            "mod mir; mod rt; mod simd; fn main() {}",
+        )
+        .unwrap();
+        let output = Command::new("rustc")
+            .args([
+                "--edition=2024",
+                "--target=wasm32-wasip1",
+                "--emit=metadata",
+                "main.rs",
+            ])
+            .current_dir(folder.path())
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && errors.contains("a number is too large for a 32-bit target"),
+            "{ty} {key}: {errors}"
+        );
+    }
+    let (folder, _) = build(
+        &mir("isize", i32::MIN as u64),
+        &["pick"],
+        "assert_eq!(mir::pick(-2147483648), 1); assert_eq!(mir::pick(-1), 2);",
+    );
+    check_32_bit_targets(folder.path());
+}

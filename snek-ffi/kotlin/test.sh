@@ -15,25 +15,54 @@ elif [ "$(uname)" = Darwin ]; then
 fi
 names=("$@")
 if [ "${#names[@]}" = 0 ]; then names=(slab moq_auth moq_wire moq_track gates snek_moq); fi
-sources=()
-tests=()
-for name in "${names[@]}"; do
+
+build() {
+	local name=$1 given made=$out/$1
+	mkdir "$made"
 	case $name in
 	gates) given=snek-ffi/kotlin/gates ;;
 	snek_moq) given=ffi ;;
 	*) given=rattle/$name ;;
 	esac
-	made=$out/$name
 	"$SNEK_BIN" ffi "${given#rattle/}" --lang kotlin --check --out "$made" >/dev/null
-	nix develop .#llvm --command "$SNEK_BIN" c "${name}_kt" "${target[@]}" --out "$made/lib" --level 1 >"$made/build.log" 2>&1 || {
-		cat "$made/build.log" >&2
-		exit 1
-	}
+	nix/with-llvm.sh "$SNEK_BIN" c "${name}_kt" "${target[@]}" --out "$made/lib" --level 1
 	if [ "${#target[@]}" != 0 ]; then
 		cp "$made/lib/android-x64/lib${name}_kt.$extension" "$out/"
 	else
 		cp "$made/lib/lib${name}_kt.$extension" "$out/"
 	fi
+	if [ "$name" != gates ]; then
+		# Give each replay its own package so ART can run all of them from one dex.
+		{
+			echo "package replay.$name"
+			"$SNEK_FFI_REPLAY" kotlin "$given"
+		} >"$made/Check.kt"
+	fi
+}
+
+together() {
+	local command=$1 name i failed=0 jobs=()
+	shift
+	for name in "$@"; do
+		"$command" "$name" >"$out/${#jobs[@]}.log" 2>&1 &
+		jobs+=($!)
+	done
+	for i in "${!jobs[@]}"; do
+		name=${*:i+1:1}
+		wait "${jobs[$i]}" || {
+			echo "$command $name failed" >&2
+			failed=1
+		}
+		cat "$out/$i.log"
+	done
+	return "$failed"
+}
+
+together build "${names[@]}"
+sources=()
+tests=()
+for name in "${names[@]}"; do
+	made=$out/$name
 	sources+=("$made"/kotlin/*.kt)
 	case $name in
 	gates)
@@ -45,12 +74,6 @@ for name in "${names[@]}"; do
 			sources+=(snek-ffi/kotlin/ReadersTest.kt)
 			tests+=(org.kixel.rattle.moq_track.ReadersTestKt)
 		fi
-		"$SNEK_FFI_REPLAY" kotlin "$given" >"$made/Replay.kt"
-		# Give each replay its own package so ART can run all of them from one dex.
-		{
-			echo "package replay.$name"
-			cat "$made/Replay.kt"
-		} >"$made/Check.kt"
 		sources+=("$made/Check.kt")
 		tests+=("replay.$name.CheckKt")
 		;;
@@ -66,7 +89,8 @@ fi
 if [ "${#target[@]}" != 0 ]; then
 	nix develop .#android --command snek-ffi/kotlin/android.sh "$out" "${tests[@]}"
 else
-	for test in "${tests[@]}"; do
-		java -Xcheck:jni -Djava.library.path="$out" -cp "$out/tests.jar:$KOTLIN_STDLIB:$COROUTINES" "$test"
-	done
+	check() {
+		java -Xcheck:jni -Djava.library.path="$out" -cp "$out/tests.jar:$KOTLIN_STDLIB:$COROUTINES" "$1"
+	}
+	together check "${tests[@]}"
 fi

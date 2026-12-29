@@ -116,7 +116,7 @@ impl Job<'_> {
         save(self.folder.join(name), text)
     }
 
-    /// The objects of the module, and of the helpers if it needs them.
+    /// The objects of the module, and of the helpers if it needs them. For wasm32, `web::linker` adds those.
     fn objects(&self, backend: Backend, level: u32, options: &Options) -> Result<Vec<PathBuf>> {
         let request = Request {
             exports: self.exports,
@@ -127,7 +127,7 @@ impl Job<'_> {
             module.text = tamper(backend, module.text);
         }
         let mut objects = vec![self.object("module", &module.text, level, options)?];
-        if module.needs_wide {
+        if module.needs_wide && options.target != Target::Wasm32 {
             let wide = mir2llvm::wide(options)?;
             objects.push(self.object("wide", &wide.text, level, options)?);
         }
@@ -296,11 +296,9 @@ impl Job<'_> {
             ..Options::default()
         };
         let level = if backend == Backend::WasmPlain { 0 } else { 3 };
-        let mut objects = self.objects(backend, level, &options)?;
-        let helpers = (objects.len() > 1).then(|| objects.remove(1));
-        objects.push(web::runtime(self.folder, web::Level::Speed)?);
+        let objects = self.objects(backend, level, &options)?;
         let module = self.folder.join("module.wasm");
-        let mut linker = web::linker(&objects, helpers.as_deref());
+        let mut linker = web::linker(self.folder, web::Level::Speed, &objects)?;
         linker.args(
             self.exports
                 .iter()

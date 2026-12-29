@@ -391,6 +391,21 @@ pub fn funnel(is_left: bool, it: Number, high: &str, low: &str, by: (Number, &st
     )
 }
 
+/// Literals and switch keys both encode a signed word as its 64-bit bits.
+pub fn word_check(it: Number, bits: u128) -> Result<Option<String>> {
+    let bits = u64::try_from(bits).map_err(|_| format!("{bits} doesn't fit in `{}`", it.rust()))?;
+    Ok(if it.is_signed {
+        let value = bits as i64;
+        i32::try_from(value)
+            .is_err()
+            .then(|| format!("rt::signed_word({value}i64)"))
+    } else {
+        u32::try_from(bits)
+            .is_err()
+            .then(|| format!("rt::word({bits}u64)"))
+    })
+}
+
 /// An integer's literal, from its bits. A number too large for a 32-bit `usize` stops the build there.
 pub fn literal(it: Number, bits: u128) -> Result<String> {
     let width = it.int.map_or(64, Int::bits);
@@ -404,20 +419,10 @@ pub fn literal(it: Number, bits: u128) -> Result<String> {
     } else {
         bits as i128
     };
-    if it.is_word() && i128::from(value as i32) != value && (it.is_signed || bits >> 32 != 0) {
-        let (function, wide) = if it.is_signed {
-            ("signed_word", "i64")
-        } else {
-            ("word", "u64")
-        };
-        return Ok(format!(
-            "{{ const WORD: {ty} = rt::{function}({}{wide}); WORD }}",
-            if is_negative {
-                value.to_string()
-            } else {
-                bits.to_string()
-            }
-        ));
+    if it.is_word()
+        && let Some(check) = word_check(it, bits)?
+    {
+        return Ok(format!("{{ const WORD: {ty} = {check}; WORD }}"));
     }
     Ok(if is_negative {
         format!("({value}{ty})")

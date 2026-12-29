@@ -4,7 +4,8 @@
 //! at their call sites and are deliberately kept out of the proof claims.
 
 use anyhow::{Context, Result, bail, ensure};
-use mir2llvm::{Options, Target, hosted, tools};
+use mir2llvm::hosted::Allocator;
+use mir2llvm::{Lto, Options, Target, hosted, tools};
 use rattle_ir::interface::{Interface, Parameter, Signature, Type, declared};
 use rattle_ir::pkg;
 use rattle_ir::syntax::{Callee, Operand, Program, Statement};
@@ -25,7 +26,7 @@ pub(crate) const BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 const LIMIT: Duration = Duration::MAX;
 
 /// Joined bodies contain a forwarding function and an unresolved item ID
-/// for each C import. Give only the pinned runner's two calls the names
+/// for each C import. Give only the pinned runner's calls the names
 /// expected by the foreign import lowering. Their types come from the MIR.
 fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<()> {
     let name = declared(path);
@@ -66,90 +67,117 @@ fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<(
 /// Adds the C ABI declarations that `mirtext` intentionally leaves out of a package's
 /// `extern "Rattle"` imports. `mir2llvm` still needs their source signatures to lower
 /// calls, while `Request::foreign` supplies the symbols that the linker resolves.
-fn add_snek_runner_imports(program: &mut Program, interface: &mut Interface) -> Result<()> {
-    // The pinned compiler's unresolved C item IDs from the runner's joined bodies.
-    name_runner_import(program, "snek_runner::foreign::spawn", "#15d65fc119ea594f")?;
-    name_runner_import(program, "snek_runner::foreign::wait", "#b7e8b68afa995919")?;
-    let check_signature = |path: &str, parameters: &[&str], result: &str| -> Result<()> {
-        let mut types = Types::new(program);
-        let (found_parameters, found_result) = types
-            .signature(path, &[])
-            .map_err(|error| anyhow::anyhow!("can't read the {path} MIR signature: {error}"))?;
-        ensure!(
-            found_parameters.len() == parameters.len(),
-            "the {path} MIR signature has {} parameters, but the hosted C ABI has {}",
-            found_parameters.len(),
-            parameters.len()
-        );
-        for (at, (found, expected)) in found_parameters.iter().zip(parameters).enumerate() {
-            ensure!(
-                types.name(*found) == *expected,
-                "the {path} MIR parameter {at} has type {}, but the hosted C ABI has {expected}",
-                types.name(*found)
-            );
-        }
-        ensure!(
-            types.name(found_result) == result,
-            "the {path} MIR result has type {}, but the hosted C ABI has {result}",
-            types.name(found_result)
-        );
-        Ok(())
-    };
-    check_signature(
-        &declared("snek_runner::foreign::spawn"),
-        &["core::slice::RefSlice<u8>", "i32", "i32", "i32"],
-        "i32",
-    )?;
-    check_signature(&declared("snek_runner::foreign::wait"), &["i32"], "i32")?;
-    let words = Type::Named {
-        arguments: vec![Type::Scalar("u8".to_owned())],
-        lifetimes: vec!["'_0".to_owned()],
-        path: "core::slice::RefSlice".to_owned(),
-    };
-    let signature = |parameters: Vec<Parameter>| Signature {
-        clauses: Vec::new(),
-        docs: Vec::new(),
-        generics: Vec::new(),
-        is_total: false,
-        is_unsafe: false,
-        lifetimes: vec!["'_0".to_owned()],
-        owner: None,
-        parameters,
-        receiver: None,
-        result: Type::Scalar("i32".to_owned()),
-        source: Vec::new(),
-    };
+fn add_snek_runner_imports(
+    program: &mut Program,
+    interface: &mut Interface,
+) -> Result<Vec<(&'static str, &'static str)>> {
+    // process.c takes byte slices (pointer and length), then i32s, and returns i32.
+    // Check the pinned compiler's item IDs and MIR types before binding each symbol.
+    let descriptors: &[&str] = &["output", "errors", "cores"];
+    let words: &[&str] = &["words"];
     let imports = [
         (
             "snek_runner::foreign::spawn",
-            signature(vec![
-                Parameter {
-                    name: "words".to_owned(),
-                    ty: words,
-                },
-                Parameter {
-                    name: "output".to_owned(),
-                    ty: Type::Scalar("i32".to_owned()),
-                },
-                Parameter {
-                    name: "errors".to_owned(),
-                    ty: Type::Scalar("i32".to_owned()),
-                },
-                Parameter {
-                    name: "cores".to_owned(),
-                    ty: Type::Scalar("i32".to_owned()),
-                },
-            ]),
+            "#15d65fc119ea594f",
+            "snek_runner_spawn",
+            words,
+            descriptors,
         ),
         (
             "snek_runner::foreign::wait",
-            signature(vec![Parameter {
-                name: "process".to_owned(),
-                ty: Type::Scalar("i32".to_owned()),
-            }]),
+            "#b7e8b68afa995919",
+            "snek_runner_wait",
+            &[],
+            &["process"],
+        ),
+        (
+            "snek_runner::foreign::spawn_at",
+            "#2010d9442e58e40d",
+            "snek_runner_spawn_at",
+            &["words", "cwd"],
+            descriptors,
+        ),
+        (
+            "snek_runner::foreign::wait_at",
+            "#751afd0782b2bf9f",
+            "snek_runner_wait_at",
+            &[],
+            &["process"],
+        ),
+        (
+            "snek_runner::foreign::link",
+            "#b4800ec154c93d90",
+            "snek_runner_link",
+            &["from", "to"],
+            &[],
+        ),
+        (
+            "snek_runner::foreign::thaw",
+            "#d550ec30fcf660",
+            "snek_runner_thaw",
+            &["cwd"],
+            &[],
         ),
     ];
-    for (path, expected) in imports {
+    let mut foreign = Vec::new();
+    for (path, item, symbol, slices, ints) in imports {
+        name_runner_import(program, path, item)?;
+        let import = declared(path);
+        let mut types = Types::new(program);
+        let (found, result) = types
+            .signature(&import, &[])
+            .map_err(|error| anyhow::anyhow!("can't read the {import} MIR signature: {error}"))?;
+        let names = slices.iter().chain(ints);
+        ensure!(
+            found.len() == names.clone().count(),
+            "wrong parameter count in {import} for the hosted snek_runner ABI"
+        );
+        ensure!(
+            types.name(result) == "i32",
+            "the {import} MIR result has type {}, but the hosted C ABI has i32",
+            types.name(result)
+        );
+
+        let mut parameters = Vec::new();
+        let mut lifetimes = Vec::new();
+        for (at, (&name, ty)) in names.zip(found).enumerate() {
+            let (expected, parameter) = if at < slices.len() {
+                let lifetime = format!("'_{at}");
+                lifetimes.push(lifetime.clone());
+                (
+                    "core::slice::RefSlice<u8>",
+                    Type::Named {
+                        arguments: vec![Type::Scalar("u8".to_owned())],
+                        lifetimes: vec![lifetime],
+                        path: rattle_ir::interface::SLICE.to_owned(),
+                    },
+                )
+            } else {
+                ("i32", Type::Scalar("i32".to_owned()))
+            };
+            ensure!(
+                types.name(ty) == expected,
+                "the {import} MIR parameter {at} has type {}, but the hosted C ABI has {expected}",
+                types.name(ty)
+            );
+            parameters.push(Parameter {
+                name: name.to_owned(),
+                ty: parameter,
+            });
+        }
+        let expected = Signature {
+            clauses: Vec::new(),
+            docs: Vec::new(),
+            generics: Vec::new(),
+            is_total: false,
+            is_unsafe: false,
+            lifetimes,
+            owner: None,
+            parameters,
+            receiver: None,
+            result: Type::Scalar("i32".to_owned()),
+            source: Vec::new(),
+        };
         if let Some(found) = interface.imports.get(path) {
             ensure!(
                 found == &expected,
@@ -158,8 +186,9 @@ fn add_snek_runner_imports(program: &mut Program, interface: &mut Interface) -> 
         } else {
             interface.imports.insert(path.to_owned(), expected);
         }
+        foreign.push((path, symbol));
     }
-    Ok(())
+    Ok(foreign)
 }
 
 /// The target for which this process can execute a hosted Rattle program.
@@ -178,26 +207,34 @@ pub(crate) const fn use_hosted() -> bool {
     !crate::is_native()
 }
 
-/// Checks the tools only on the path that is about to compile native code.
-pub(crate) fn check_tools() -> Result<()> {
-    check_tools_with_path(None)
-}
-
-fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
+/// Check only the tools used by this hosted build, after a cache miss.
+fn check_tools(target: Target, lto: Lto, path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
-    for name in ["clang", "opt", "llvm-link", "llc"] {
+    let linker = match lto {
+        Lto::None => None,
+        Lto::Thin if target.is_apple() || target.is_windows() => Some("llvm-lto2"),
+        Lto::Thin => Some("ld.lld"),
+    };
+    let tools = ["clang", "opt", "llvm-link", "llc"];
+    for name in tools.into_iter().chain(linker) {
         let mut command = Command::new(name);
         if let Some(path) = path {
             command.env("PATH", path);
         }
+        if name == "llvm-lto2" {
+            command.arg("run");
+        }
         match command.arg("--version").output() {
             Ok(output) if output.status.success() => {
                 let text = String::from_utf8_lossy(&output.stdout);
-                let version = text
-                    .lines()
-                    .find_map(|line| line.split("version ").nth(1))
-                    .and_then(|it| it.split('.').next())
-                    .and_then(|it| it.parse::<u32>().ok());
+                let version = text.lines().find_map(|line| {
+                    line.split_whitespace().find_map(|word| {
+                        word.trim_start_matches(['v', 'V'])
+                            .split('.')
+                            .next()
+                            .and_then(|it| it.parse::<u32>().ok())
+                    })
+                });
                 if version != Some(LLVM_MAJOR) {
                     missing.push(format!(
                         "{name} (LLVM {}, found {})",
@@ -217,7 +254,7 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, and `llc`; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
+        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} tools. Missing or incompatible tools: {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
         missing.join(", ")
     )
 }
@@ -266,19 +303,42 @@ impl Builder {
         }
     }
 
-    /// Compiles a hosted package and returns its executable. A matching cache entry uses no LLVM.
-    pub(crate) fn build(
+    /// Compiles a hosted package with explicit codegen and allocator choices.
+    /// Custom allocators are deliberately accepted only here, for standalone
+    /// executables. `mir2llvm::library` has no corresponding option and keeps
+    /// host `malloc` for its shared FFI ABI.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the cache key covers each standalone build choice"
+    )]
+    pub(crate) fn build_with(
         &self,
         package: &[u8],
         entry: &str,
         level: u32,
         force: bool,
         proven: bool,
+        lto: Lto,
+        allocator: Allocator,
+        count: NonZeroUsize,
     ) -> Result<PathBuf> {
+        let allocator_bytes = allocator
+            .object_path()
+            .map(fs::read)
+            .transpose()
+            .with_context(|| format!("can't read the {} allocator object", allocator.name()))?
+            .unwrap_or_default();
+        if allocator != Allocator::System && allocator_bytes.is_empty() {
+            bail!("the {} allocator object is empty", allocator.name());
+        }
         let process_source: &[u8] = if entry.starts_with("snek_runner::") {
             include_bytes!("../../rattle/snek_runner/process.c").as_slice()
         } else {
             &[]
+        };
+        let lto_name: &[u8] = match lto {
+            Lto::None => b"lto-none",
+            Lto::Thin => b"lto-thin",
         };
         let key = Digest::of_parts([
             b"snek hosted mir2llvm v2",
@@ -288,6 +348,10 @@ impl Builder {
             LLVM_MAJOR.to_string().as_bytes(),
             BACKEND_DIGEST.as_bytes(),
             level.to_string().as_bytes(),
+            lto_name,
+            count.get().to_string().as_bytes(),
+            allocator.name().as_bytes(),
+            allocator_bytes.as_slice(),
             &[proven as u8],
             mir2llvm::RUNTIME.as_bytes(),
             hosted::RUNTIME.as_bytes(),
@@ -298,7 +362,7 @@ impl Builder {
         if !force && executable.is_file() {
             return Ok(executable);
         }
-        check_tools()?;
+        check_tools(self.target, lto, None)?;
         fs::create_dir_all(&self.cache)?;
         let temporary = tempfile::Builder::new()
             .prefix(".hosted-")
@@ -319,25 +383,19 @@ impl Builder {
                 None,
             ),
         };
-        if entry.starts_with("snek_runner::") {
+        let foreign = if entry.starts_with("snek_runner::") {
             add_snek_runner_imports(
                 &mut program,
                 interface
                     .as_mut()
                     .context("snek_runner hosted package has no interface")?,
-            )?;
-        }
-        let foreign = if entry.starts_with("snek_runner::") {
-            &[
-                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
-                ("snek_runner::foreign::wait", "snek_runner_wait"),
-            ][..]
+            )?
         } else {
-            &[][..]
+            Vec::new()
         };
         let request = mir2llvm::Request {
             interface: interface.as_ref(),
-            foreign,
+            foreign: &foreign,
             ..mir2llvm::Request::default()
         };
         let options = Options {
@@ -349,16 +407,10 @@ impl Builder {
             },
             ..Options::default()
         };
-        let units = hosted::translate_units_with_request(
-            &program,
-            entry,
-            &options,
-            NonZeroUsize::MIN,
-            &request,
-        )
-        .map_err(|it| anyhow::anyhow!(it))?;
-        let count = NonZeroUsize::MIN;
-        let objects = hosted::objects(&units, work, level, &options, count, LIMIT)
+        let units =
+            hosted::translate_units_with_request(&program, entry, &options, count, &request)
+                .map_err(|it| anyhow::anyhow!(it))?;
+        let objects = hosted::objects_with_lto(&units, work, level, &options, count, LIMIT, lto)
             .map_err(|it| anyhow::anyhow!(it))?;
         let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
             let source_path = tools::save(work.join(format!("{name}.c")), source)
@@ -390,6 +442,9 @@ impl Builder {
         if let Some(process_o) = &process_o {
             link.arg(process_o);
         }
+        if let Some(allocator) = allocator.object_path() {
+            link.arg(allocator);
+        }
         link.arg("-o").arg(work.join("program"));
         tools::run_within(&mut link, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
         fs::create_dir_all(&folder)?;
@@ -406,202 +461,50 @@ impl Builder {
     }
 }
 
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    const FIXTURE: &[u8] = br#"{"hosted_version":1,"program":[{"function":{"body":[{"return":["u8","0"]}],"entry":null,"generics":{"parameters":0,"terms":[]},"hint":[],"name":"fixture::main","parameters":[],"result":"u8","variables":[]}}],"shims":[]}"#;
-
-    #[test]
-    fn a_proven_build_needs_the_mir_of_its_proof() {
-        let check = |joined: Option<&str>, verdict: Option<&str>, is_proven| {
-            let [joined, verdict] = [joined, verdict].map(|it| it.map(str::as_bytes));
-            check_proven("a::main", joined, verdict, is_proven).map_err(|it| it.to_string())
-        };
-        check(Some("same"), Some("same"), true).unwrap();
-        check(None, None, false).unwrap();
-        for is_proven in [true, false] {
-            let error = check(Some("other"), Some("same"), is_proven).unwrap_err();
-            assert!(error.contains("isn't the one that was proven"), "{error}");
-        }
-        for (joined, verdict) in [(None, None), (Some("same"), None), (None, Some("same"))] {
-            let error = check(joined, verdict, true).unwrap_err();
-            assert!(error.contains("lacks the MIR"), "{error}");
-        }
+pub(crate) fn parse_allocator_spec(value: &str) -> Result<Allocator> {
+    if value == "system" {
+        return Ok(Allocator::System);
     }
-
-    #[test]
-    fn hosted_selection_keeps_x86_native_default() {
-        assert_eq!(
-            use_hosted(),
-            !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        );
+    let Some((kind, path)) = value.split_once(':') else {
+        bail!("allocator needs system, mimalloc:OBJECT or heap:OBJECT");
+    };
+    let path = PathBuf::from(path);
+    if path.as_os_str().is_empty() {
+        bail!("MIR2LLVM_HOSTED_ALLOCATOR has an empty object path");
     }
-
-    #[test]
-    fn missing_tools_name_the_required_version() {
-        let _ = LLVM_MAJOR;
-        assert!(
-            check_tools().is_ok() || check_tools().unwrap_err().to_string().contains("LLVM 23")
-        );
-    }
-
-    #[test]
-    fn an_empty_path_names_each_missing_tool() {
-        let path = tempfile::tempdir().unwrap();
-        let error = check_tools_with_path(Some(path.path()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("clang"), "{error}");
-        assert!(error.contains("opt (LLVM"), "{error}");
-        assert!(error.contains("llvm-link (LLVM"), "{error}");
-        assert!(error.contains("llc (LLVM"), "{error}");
-        assert!(error.contains("LLVM 23"), "{error}");
-    }
-
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
-    #[test]
-    fn builder_compiles_and_runs_a_hosted_fixture() {
-        if let Err(error) = check_tools() {
-            eprintln!("skipping hosted compilation fixture without LLVM: {error}");
-            return;
-        }
-        let cache = tempfile::tempdir().unwrap();
-        let builder = Builder::new(cache.path().to_owned()).unwrap();
-        let executable = builder
-            .build(FIXTURE, "fixture::main", 2, true, false)
-            .unwrap();
-        let output = Command::new(executable).output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
-
-    /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
-    /// The package is generated on x86-64 because its generator runs our tools as Rattle compiles them, which is only for x86-64,
-    /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
-    #[test]
-    fn builder_matches_the_hosted_reference_fixture() {
-        let Some(package) = env::var_os("SNEK_HOSTED_FIXTURE") else {
-            return;
-        };
-        let expected = env::var_os("SNEK_HOSTED_EXPECTED").expect("hosted fixture expected path");
-        check_tools().expect("the hosted fixture test requires LLVM 23");
-        let cache = tempfile::tempdir().unwrap();
-        let builder = Builder::new(cache.path().to_owned()).unwrap();
-        let executable = builder
-            .build(&fs::read(package).unwrap(), "hosted::main", 2, true, false)
-            .unwrap();
-        let work = tempfile::tempdir().unwrap();
-        let output = Command::new(executable)
-            .current_dir(work.path())
-            .env("HOSTED", "a=b")
-            .arg("two words")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let expected = format!("{}drop 1\n", fs::read_to_string(expected).unwrap());
-        assert_eq!(str::from_utf8(&output.stdout).unwrap(), expected);
-    }
-
-    #[test]
-    fn hosted_fixture_is_a_valid_package() {
-        let program = pkg::hosted(FIXTURE).unwrap();
-        assert!(program.functions.contains_key("fixture::main"));
-    }
-
-    #[test]
-    fn snek_runner_imports_supply_mir2llvm_signatures() {
-        let mut interface = Interface::default();
-        let mut program = rattle_ir::parse::parse(
-            r##"type core::slice::RefSlice<t0> { variant(non_null, usize) }
-            fn snek_runner::main() -> u8 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _0: t1
-                let _1: i32
-                let _2: i32
-                _1 = call "snek_runner::foreign::spawn"(_0, 1:i32, 2:i32, 3:i32)
-                _2 = call "snek_runner::foreign::wait"(_1)
-                return 0:u8
-            }
-            fn "snek_runner::foreign::spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _4: i32
-                _4 = call "#15d65fc119ea594f"(_0, _1, _2, _3)
-                return _4
-            }
-            fn "snek_runner::foreign::wait"(_0: i32) -> i32 {
-                let _1: i32
-                _1 = call "#b7e8b68afa995919"(_0)
-                return _1
-            }
-            "##,
-        )
-        .unwrap();
-        let mut wrong = program.clone();
-        let wrapper = wrong
-            .functions
-            .get_mut("snek_runner::foreign::spawn")
-            .unwrap();
-        let Statement::Call(_, _, args) = &mut wrapper.body.as_mut().unwrap()[0] else {
-            unreachable!()
-        };
-        args.swap(1, 2);
-        assert!(
-            add_snek_runner_imports(&mut wrong, &mut interface)
-                .unwrap_err()
-                .to_string()
-                .contains("unsupported foreign call")
-        );
-        add_snek_runner_imports(&mut program, &mut interface).unwrap();
-        let request = mir2llvm::Request {
-            interface: Some(&interface),
-            foreign: &[
-                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
-                ("snek_runner::foreign::wait", "snek_runner_wait"),
-            ],
-            ..mir2llvm::Request::default()
-        };
-        let options = Options {
-            target: Target::LinuxArm64,
-            ..Options::default()
-        };
-        hosted::translate_units_with_request(
-            &program,
-            "snek_runner::main",
-            &options,
-            NonZeroUsize::MIN,
-            &request,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn snek_runner_imports_refuse_a_changed_mir_signature() {
-        let mut interface = Interface::default();
-        let mut program = rattle_ir::parse::parse(
-            r#"type core::slice::RefSlice<t0> { variant(non_null, usize) }
-            fn "snek_runner::foreign::extern-spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                return 0:i32
-            }
-            fn "snek_runner::foreign::extern-wait"(_0: i32) -> i64 { return 0:i64 }
-            "#,
-        )
-        .unwrap();
-        let error = add_snek_runner_imports(&mut program, &mut interface).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("snek_runner::foreign::extern-wait")
-        );
-        program
-            .functions
-            .get_mut("snek_runner::foreign::extern-wait")
-            .unwrap()
-            .result = rattle_ir::syntax::Ty::Int(rattle_ir::syntax::Int::I32);
-        add_snek_runner_imports(&mut program, &mut interface).unwrap();
+    match kind {
+        "mimalloc" => Ok(Allocator::Mimalloc(path)),
+        "heap" => Ok(Allocator::Heap(path)),
+        _ => bail!("there is no hosted allocator `{kind}`"),
     }
 }
+
+/// The explicit standalone-hosted choices that must be copied into the plan
+/// before step keys are resolved. Internal helper steps never use these.
+pub(crate) fn hosted_plan_config() -> Result<(String, String, usize)> {
+    let allocator = env::var("MIR2LLVM_HOSTED_ALLOCATOR").unwrap_or_else(|_| "system".to_owned());
+    let digest = if allocator == "system" {
+        String::new()
+    } else {
+        let parsed = parse_allocator_spec(&allocator)?;
+        let object = parsed
+            .object_path()
+            .context("custom allocator has no object")?;
+        let bytes = fs::read(object)?;
+        Digest::of_parts([bytes.as_slice()]).to_string()
+    };
+    let cgus = env::var("MIR2LLVM_HOSTED_CGUS")
+        .ok()
+        .map(|value| {
+            value
+                .parse::<NonZeroUsize>()
+                .with_context(|| "MIR2LLVM_HOSTED_CGUS must be a positive integer")
+                .map(NonZeroUsize::get)
+        })
+        .transpose()?
+        .unwrap_or(1);
+    Ok((allocator, digest, cgus))
+}
+
+#[cfg(test)]
+mod test;

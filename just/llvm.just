@@ -18,11 +18,18 @@ llvm-web *args:
 hosted *args:
     quest gate rattle/hosted.sh {{ args }}
 
-# Check that what `mir2llvm` writes means what its MIR does, for all crates of mir2llvm-tv/coverage.toml or these, as with `just tv rattle/varint`.
+# Check that what `mir2llvm` writes means what its MIR does, for all crates of mir2llvm-tv/coverage.toml or these, as with `just tv rattle/varint`. `--fast` and `--heavy` select the CI sets.
 [group('test')]
 tv *crates:
     cargo build -p mir2llvm-tv
     nix develop .#tv --command quest gate "${CARGO_TARGET_DIR:-target}/debug/mir2llvm-tv" {{ crates }}
+
+# Run the optional snek CLI against [rs] packages, as in `just snek-tv spike --target linux-arm64`.
+[group('test')]
+[positional-arguments]
+snek-tv *args:
+    cargo build -p snek --features tv
+    nix develop .#tv --command quest gate "${CARGO_TARGET_DIR:-target}/debug/snek" tv "$@"
 
 # Test `mir2llvm-tv` itself, or only its tests with this name.
 [group('test')]

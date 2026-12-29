@@ -7,7 +7,7 @@
 {"call":"reverse","args":["010203"],"result":null,"after":["030201"]}
 ```
 
-[`calls.rt`](../rattle/record/src/calls.rt) says how each value is written. The tests of the Rust [compile the same script](../generated/boundary/tests/calls.rs) and compare line by line, so a failure names the call. `calls` in a crate's `snek.toml` turns this on, for twelve crates so far, and then `just mir` and `just ci` refuse an export that neither a line nor an `interpreted` script calls. Most have only a call or a few, for which they answer the same: the whole scripts below cover far more inputs.
+[`calls.rt`](../rattle/record/src/calls.rt) says how each value is written. The tests of the Rust [compile the same script](../generated/boundary/tests/calls.rs) and compare line by line, so a failure names the call. `calls` in a crate's `snek.toml` turns this on, for 16 crates so far, and then `just mir` and `just ci` refuse an export that neither a line nor an `interpreted` script calls. Most have only a call or a few, for which they answer the same: the whole scripts below cover far more inputs.
 
 | | `sum`, `tally` | `boundary`, with and without owned types | Wire codecs | Rattle's first programs |
 |---|---|---|---|---|
@@ -30,6 +30,8 @@
 - **To run less**: on `pi`, `just test slab --target asan,armv7` tests one crate on two targets, and `SNEK_NO_CACHE=1` takes no earlier pass. `rattle/snek.sh test --target asan -- test -p slab` runs Cargo with your own arguments as that target does.
 - **While you edit**: `just check-changed`, `just prove-changed`, `just clippy` and `just fmt-check` take only what isn't as on `origin/main`, and not what uses it. `just test-fast`, `just emit`, `just tv`, `just web-test`, `just snek-ffi-c`, `just snek-ffi-libraries` and `just ffi-test` take names. None of them stands in for `just ci`.
 - **`--target interp`** has Rattle's interpreter give again the answers that these tests compare with, as `snek prove --check` does in `just ci`.
+
+The standalone `rattle/interpret` helper accepts a positional seed for compatibility, `--seed N` for explicit replay, and `--unreliable` to inject short IO, `EINTR`, mapping and spawn failures. `rattle/interpret.sh` and `snek prove --write` keep seed `1` with reliable system calls, so recorded `cases.txt` answers remain deterministic. Fault-injection runs are an explicit diagnostic mode outside the deterministic recorded-case suite. Rattle's proof covers the MIR that the interpreter executes.
 
 **`just miri` skips what passed before in the same way**, for each crate by its Rust, its tests and what they read, the crates below it, Miri's version and the flags. The full suite uses x86-64 on every host because Miri lacks NEON's shifts. Two targets have that instead: `neon`, and `debug` on an ARM64 host. A test that would take Miri hours has fewer cases there, as its `cfg!(miri)` or [the marks of its cases](#which-cases-miri-runs) say.
 

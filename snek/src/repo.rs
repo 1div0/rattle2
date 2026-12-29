@@ -314,7 +314,7 @@ impl Repo {
     }
 
     /// The root's `snek.toml`. One without a `[rattle]` gets the pinned Rattle of `snek`, which our programs in it compile with.
-    fn settings(&self) -> Result<Root> {
+    pub fn settings(&self) -> Result<Root> {
         let file = self.root.join("snek.toml");
         let mut own: toml::Table = read_toml(&file)?;
         if !own.contains_key("rattle") {

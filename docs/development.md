@@ -1,92 +1,168 @@
 # Developing snek
 
-## Was it painful?
+## Toolchain and staging
 
-Less than we expected. Proving `sum` and compiling our Rattle tools both worked on the first try, and MIR maps to Rust almost line by line. What it cost:
-
-- **The toolchain.** Anthropic publishes no compiler, and building it took 2 hours and 10 minutes on 24 cores. [Others got the same file](https://github.com/anthropics/rattle/issues/13), byte for byte. Each user then has to prove the standard library too. We did both once, and `just toolchain` downloads the result. For ARM64 Linux, [`mir2llvm` compiled it](proving.md#the-arm64-bundle).
-- **The sandbox.** `snek` runs the pinned trusted compiler directly in a fresh Rust-staged directory with read-only inputs and a cleared environment. This catches accidental relative dependencies and prevents store mutation. It is not an OS mount namespace. `rattle/sandbox.sh` keeps `bwrap` for untrusted corpora and FHS builds.
-- **Generics.** Even `bytes.len()` is a call to a generic function, so the translator has to make an instance for each type, and work out which `impl` it uses.
-- **The boundary.** Most of what a proof takes for granted isn't in the MIR, so `mirtext` takes it from what the compiler resolved, and only what that leaves out, such as a parameter's name, from the source.
+- **Pinned compiler and stdlib:** Rattle is [pinned](../snek.toml) to one commit. `just toolchain` downloads the prebuilt compiler and proven standard library bundle into `~/.cache/snek/rattle` (building from source took 2h 10m on 24 cores; [others reproduced it byte for byte](https://github.com/anthropics/rattle/issues/13)). On ARM64 Linux, [`mir2llvm` builds the compiler](proving.md#the-arm64-bundle).
+- **Staging:** For trusted proof steps, [`snek`](../snek/src/sandbox.rs) runs the pinned compiler in a fresh relative staging directory with read-only declared inputs and a cleared environment. This catches missing relative dependencies and prevents store mutation; it is not an OS mount namespace (deliberate absolute host reads and network access stay outside this boundary). [`rattle/sandbox.sh`](../rattle/sandbox.sh) keeps networkless `bwrap` for untrusted third-party corpora and a separate Nix root for compiler/stdlib builds.
+- **Lowering:** `mirtext` extracts MIR plus compiler-resolved signatures into a `.rpkg.zst` package, [`rattle-lower`](../rattle-lower) monomorphizes generics and tables once, and `mir2rs`, `mir2llvm`, and `snek ffi` emit target code from that lowered IR.
 
 ## Development
 
+Run `just` with no arguments to list all recipes with full descriptions (defined in [`just/`](../just)).
+
+### Core and proving
+
 ```bash
-nix develop --command just ci   # every check, which on x86-64 and ARM64 Linux proves with Rattle what changed
-just toolchain                  # get the pinned Rattle and its proven standard library, then bootstrap the runner
-just wait                       # prove rattle/wait, and run it
-just hls                        # prove rattle/hls, and run it
-just ffi-measure                # measure what TypeScript and Python cost: the .wasm's size, calls, copies and times
-just ffi-bench                  # time the same calls from Rust
-just snek-ffi-kotlin            # test direct JNI on HotSpot
-just snek-ffi-kotlin-android    # run the same tests on the API 36 emulator with KVM
-just snek-ffi-kotlin-measure    # time the rust2 workloads and Kotlin on HotSpot, or pass android for ART
-just snek-ffi-python            # test the Python that `snek ffi` writes, or name some crates and tests
-just snek-ffi-python-measure    # time the same calls through that and through rust2's Python, and count copies
-just snek-ffi-javascript        # test what `snek ffi` writes for Node, Bun, Deno and React Native, or name one part: replay, misuse, consumer
-just snek-ffi-javascript-measure # time the same calls through that, rust2's binding and WebAssembly, count copies, and size the addons
-just snek-ffi-app make          # build an app of React Native's with the same tests. `android` runs them in an emulator, and `ios` in a simulator on a Mac
-just ffi-js                     # compare the same calls with moq's own TypeScript, and list how that differs (needs the network)
-just fanout                     # prove rattle/fanout, and run it
-just native-ffi                 # prove rattle/native_ffi, given its axioms, and run it
-just native-ffi-bench bench     # time calls between Rattle and foreign code beside Rust alone, or count instructions (sim)
-just lockdown                   # prove rattle/lockdown, and let Linux refuse what its probe tries after it
-just native-moq                 # prove rattle/native_ffi, and have moq's own client talk to its image
-just native-relay               # prove rattle/native_relay, compile it at -O3, and test it over loopback
-just native-relay-bench         # compare its instructions and time for each frame with the same cores through mir2rs and rustc
-just cancellation-sim           # prove rattle/cancellation, compare its two receivers, and count the instructions of each
-just relay-test                 # test groups of many frames in moq's relay with either design in it
-just relay-process              # count a real moq-relay's instructions for each frame with each, over QUIC, 20 minutes
-just snek-bench                 # time what snek's kernel in Rattle decides of 500 crates
-just thread-costs               # count what it costs to wake, to reply, to share and to keep something for each thread
-just worker-measure heap 2048   # print what an engine per worker and moq's shared track hold, or how old messages get (latency 50 1 2048)
-just stand-ins                  # regenerate and test the kio and rand_pcg stand-ins
-just flate-native               # count the DEFLATE codec's instructions and cycles through mir2rs and as Rattle compiles it at -O3
-just drift                      # list what changed in moq and kodecs since we ported it, or since we ported some crates
-just mir                        # prove what we ship as Rust again, keep its MIR, and rewrite the MIR's hashes and the answers (or name a crate, to do that for it and for each program on it whose MIR is older: just mir kio. `--upload` uploads it too)
-just upload                     # upload the MIR that this host proved, for hosts without Rattle
-just fetch                      # get the MIR that this host lacks
-just parity moq_wire            # compare a port with what it was ported from, on random inputs, or all of them without a name
-just record moq_wire            # pick a crate's cases again, and record what the original answers to them, for `just mir` and `just ci` to compare with
-just size                       # compare how many bytes the translated crates and those they port add to a wasm32 program
-just msf-js                     # list where moq's own Rust and TypeScript differ on random MSF catalogs (needs the network)
-just track-js                   # give moq's own TypeScript the scripts of a track, beside moq-net (needs the network)
-just json-js                    # list where moq's own Rust and TypeScript send other frames of the same values (needs the network)
-just kodecs-syntax-streams      # compare the H.264 parser with kodecs' own on ITU-T's conformance streams
-just opus-range release         # test the range decoder inside kodecs-opus (debug, release or asan), or count its instructions (sim)
-just route-algebra              # translate the rule and cases of kixel-net's Agda proof again, which `just prove` checks
-just mux-tests                  # run moq-mux's own jitter tests with the port beside the real buffer
-just webrtc-lockstep            # run moq-webrtc's own tests with the port beside it, handshakes included
-just hls-export-tests           # run moq-hls's own tests and random broadcasts with the port beside each rendition
-just comb release               # test the comb filter inside kodecs-opus (debug, release or asan), or time it (sim or bench)
-just rs spike                   # write the Rust that a crate's build makes to .tmp/generated/spike, to read it
-just js moq_auth moq_route      # compile one web package in .tmp/js
-just web-bench                  # compare mir2llvm and mir2rs for wasm32 with moq/js (web: MoQ's loops through streams and WebCodecs)
-just llvm                       # compare the objects of mir2llvm with Rattle's interpreter
-just llvm-web                   # run mir2llvm's web packages for wasm32 in Node, Bun and Chromium against Rattle's interpreter
-nix develop .#tv --command cargo run -p mir2llvm-tv # check each function that mir2llvm writes against its MIR, with Z3 and Bitwuzla
-just c c_abi_models             # make a shared and a static library that C calls, of proven MIR and with no Rust. `--target all` makes it for each platform, and `--debug` writes what debuggers need
-just lines c_abi_models         # write where each statement of its MIR is in the source, for `--debug`. Only on Linux
-just platforms                  # run C programs with it on each platform that this host has
-just android                    # run them on Android in the SDK's emulator, a download of some GB
-just c cpython_models           # do that for a library that CPython loads
-just llvm-bench run             # compare its code with mir2rs's and Rattle's, or with `compile`, its builds
-just first-programs             # translate Rattle's first programs, and compare what they print
-just mir2rs-corpus              # run Rattle's own tests and random programs through mir2rs, and compare them with its interpreter
-just mir2rs-third-party         # do the same with programs that others wrote, from GitHub
-just third-party-prove          # prove those programs, with no axiom
-just third-party-tests          # run their own tests on the proven executables
-just crypto-check               # compare their cryptography with Wycheproof, rind, aws-lc and rustls
-just crypto-bench               # time it against rind and aws-lc
-just test                       # test the Rust of all crates on each target that this host runs
-just test slab --target asan    # do that for one crate on one target
-just miri                       # look for undefined behavior and leaks with Miri, in each crate that didn't pass before
-just miri -E 'package(slab)'    # do that for one crate or for tests by name, whatever passed before
-just test-prove                 # test `snek` on true and false contracts, and with a damaged cache
-just test-external              # test it on a crate that uses those of other repositories
-just stdlib                     # prove the standard library from source instead, which takes minutes
-just bootstrap                  # build the compiler from source instead, which takes hours
-just on azure-x64 bootstrap     # run one on a copy on another host, where its results stay
+nix develop --command just ci   # run all gate checks in quest.toml (proves changed crates on x86-64/ARM64 Linux)
+just fix                        # format all files checked by `just ci`
+just fmt-check                  # check formatting without modifying files
+just docs                       # regenerate docs/catalog.md and root README index, check all links
+just site                       # serve the website in site/public, which has no build step
+just deploy-site                # check its links, and publish it to snek.kixel.me (needs CLOUDFLARE_API_TOKEN). Nothing else does, so run it once a change to site/ is merged
+just toolchain                  # download pinned Rattle + stdlib and bootstrap the native runner on x86-64 Linux
+just check moq_wire             # fast trial of proofs in seconds (`--only fn1,fn2` for specific functions; proves nothing)
+just check-changed              # trial crates changed relative to origin/main
+just lookup length append       # find lemmas, specs, and contracts in pinned Rattle libraries
+just prove moq_wire             # prove a crate and its dependencies (writes .tmp/proofs/NAME.mir for programs)
+just prove-changed              # prove crates changed relative to origin/main
+just status                     # report crate standings after toolchain setup without running proofs
+just explain moq_wire           # explain why each step of a crate ran or was reused
+just prune --dry-run            # inspect or prune old entries in ~/.cache/snek
+just migrate FROM TO            # mechanically migrate Rust crate FROM to native Rattle TO (`--rust` for Rust dialect)
+just mir [CRATE]                # prove translated programs, update mir/ hashes and answers (`--upload` also uploads)
+just lines c_abi_models         # generate source line maps for `just c --debug` (x86-64/ARM64 Linux)
+just upload [CRATE]             # upload proved MIR and line maps to mir_url (`SNEK_R2_*`)
+just fetch [CRATE]              # download missing MIR for hosts without Rattle (proves nothing)
+just on azure-x64 bootstrap     # run any recipe on a synced copy on another host
 ```
 
-Rattle is [pinned](../snek.toml) to one commit. For trusted proof steps, [`snek`](../snek/src/sandbox.rs) uses a fresh relative staging directory, read-only declared inputs and a cleared environment. It does not provide an OS mount namespace, so deliberate absolute host reads remain outside this boundary. [Our scripts](../rattle/sandbox.sh) use networkless `bwrap` for untrusted corpora. The compiler and standard library builds use a separate Nix root and can download dependencies. The shared pinned files stay in `~/.cache/snek/rattle`.
+### Translation validation
+
+Build the optional CLI in this checkout. The default Cargo, release and Nix packages omit `tv`. The solvers are separate executables. Install Z3 and Bitwuzla on `PATH`, or use the `tv` shell from this checkout.
+
+```bash
+nix develop --command cargo build -p snek --features tv
+nix develop .#tv --command target/debug/snek tv spike --target linux-x64,wasm32 --report report.tsv
+just snek-tv spike --target linux-arm64
+just tv --fast
+just tv --heavy
+```
+
+In a downstream checkout, run that binary from within the repository that owns `snek.toml`. Use `snek fetch CRATE` to populate the package cache, then `snek tv CRATE`. This checks the recorded package hashes and validates the pre-optimization LLVM for the `[rs]` exports. `--coverage FILE` enforces [exact per-target exceptions](mir2llvm.md#each-function-against-its-mir). `--dump-smt DIR` saves unsolved and refuted questions in a new or empty directory.
+
+Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 53,446 functions on Linux x64 and 52,450 on wasm32 across 16 crates and four MIR fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
+
+### Rust and LLVM backends
+
+```bash
+just rs spike                   # write generated Rust for a crate to .tmp/generated/spike
+just emit [CRATE...]            # verify mir2rs emits all [rs] crates (or named ones) to .tmp/generated
+just js moq_auth moq_route      # compile proven crates into one wasm32 web package in .tmp/js
+just c c_abi_models             # build C shared + static libraries via mir2llvm (`--target all`, `--debug`)
+just llvm [PART] [CRATE]        # compare mir2llvm objects against Rattle's interpreter (`just llvm gate` matches CI)
+just llvm-web [FILTER]          # test mir2llvm wasm32 packages in Node, Bun, and headless Chromium (`just web-test` alias)
+just hosted [--check]           # regenerate or check mir2llvm/tests/shims from rattle/hosted/example (x86-64 Linux)
+just tv [rattle/CRATE...]       # SMT-validate mir2llvm IR against MIR with Z3 and Bitwuzla (mir2llvm-tv/coverage.toml)
+just tv-unit [FILTER]           # run mir2llvm-tv's own unit and control tests
+just platforms [TARGET...]      # build and run C platform test suites (`ios-arm64@device`, `windows-x64@HOST:/dir`)
+just android                    # run Android 16 KiB-page tests in the Android SDK emulator (downloads SDK)
+```
+
+### Tests and sanitizers
+
+```bash
+just test [CRATE...]            # test generated Rust on all runnable host targets (`--target asan,wasm32,armv7,...`)
+just test-fast [CRATE...]       # test generated Rust in debug on this host only
+just miri [-E 'package(slab)']  # run Miri on uncached crates or filtered tests
+just clippy [PACKAGE...]        # run Clippy with warnings denied on changed or named packages
+just test-prove                 # test snek against true/false contracts and damaged caches
+just test-runner                # test the native Rattle runner plus test-prove and test-external
+just test-standalone [SNEK]     # test snek in an isolated repository with none of our scripts
+just test-external              # test snek on crates using [external] pinned repositories
+just test-migrate               # test `just migrate` and rattle/thiserror
+just first-programs             # translate Rattle's 26 first programs and compare output
+just mir2rs-corpus              # run Rattle's language/library/program tests and random programs through mir2rs
+just mir2rs-third-party         # run third-party GitHub Rattle programs through mir2rs (inside bwrap)
+just third-party-prove          # prove those third-party programs with no axioms
+just third-party-tests          # run the third-party programs' own test suites on proven binaries
+```
+
+### Foreign bindings (`snek ffi` and `snek-moq`)
+
+```bash
+just snek-ffi-c [NAME...]       # test C, C++, Go, and Swift bindings (`boundary`, `moq_wire`, `slab`, `go`, `swift`, ...)
+just snek-ffi-libraries [NAME]  # test multi-crate libraries (`moq`, `sessions`)
+just snek-ffi-python [NAME...]  # test generated CPython abi3/abi3t extensions
+just snek-ffi-kotlin [NAME...]  # test direct JNI bindings on HotSpot
+just snek-ffi-kotlin-android    # run JNI tests on Android API 36 emulator with KVM
+just snek-ffi-javascript [PART] # test Node, Bun, and Deno bindings (`replay`, `misuse`, `kept`, `consumer`)
+just ffi-release [CRATE]        # run `snek ffi pack` in two fresh checkouts and verify byte reproducibility
+just ffi-release-consume [LANG] # install packed moq_wire packages outside this checkout and replay recorded calls
+just ffi-test [typescript|python] # compare snek-moq TypeScript (rust2) and Python (`snek ffi`) with Rust
+just ffi-js                     # compare auth, mux, wire, route, and track against moq/js (needs network)
+just native-ffi                 # prove rattle/native_ffi under committed axioms and run it
+just native-moq                 # prove rattle/native_ffi and test interoperability with moq's stock client
+```
+
+### Parity and drift
+
+```bash
+just parity [CRATE...]          # compare ports against upstream originals on random inputs
+just record [CRATE...]          # re-select coverage-minimal cases in mir/cases.txt with oracle answers (x86-64 Linux)
+just drift [CRATE...]           # check whether ported files changed or moved in upstream moq/kodecs main
+just stand-ins                  # regenerate and differentially test kio and rand_pcg stand-ins
+just kuic-packets [ARGS]        # run kuic_conn packet scripts in unproved binary and Rattle's interpreter
+just crypto-check               # compare proven third-party crypto with Wycheproof, rind, aws-lc, and rustls
+just relay-test                 # test multi-frame groups in moq-relay with worker/fanout designs
+just comb MODE                  # test (`debug`, `release`, `asan`) or time (`sim`, `bench`) comb inside kodecs-opus
+just opus-range MODE            # test (`debug`, `release`, `asan`) or count (`sim`) opus_range inside kodecs-opus
+just web-cores                  # run full differential web corpus across Node, Bun, and Chromium
+just track-js [COUNT]           # compare track scripts against moq's TypeScript (needs network)
+just msf-js [COUNT]             # compare Rust and TypeScript MSF catalog parsing (needs network)
+just json-js [COUNT]            # compare Rust and TypeScript JSON track framing (needs network)
+just mux-tests                  # run moq-mux jitter tests in lockstep with rattle/moq_jitter
+just hls-export-tests [N]       # run moq-hls export tests and random broadcasts in lockstep with rattle/hls_export
+just webrtc-lockstep            # run moq-webrtc WHIP/WHEP tests in lockstep with rattle/moq_webrtc
+just kodecs-syntax-streams      # compare rattle/kodecs_h264 against kodecs-h264 on ITU-T H.264.1 streams
+```
+
+### Benchmarks
+
+```bash
+just bench [CRATE] [--base REV] [--compare-rs] [--wall] [--notes] [--no-fallback]  # measure Rattle native x86-64 binaries
+just rs-bench [CRATE] [--base REV] [--wall]              # compare generated Rust via LLVM against upstreams or base
+just rs-inspect CRATE [--bench NAME] [--base REV]        # attribute generated Rust instructions back to .rt lines
+just llvm-bench run|compile     # compare mir2llvm runtime or compile time against mir2rs and Rattle
+just web-bench [web]            # compare mir2llvm wasm32 against mir2rs and moq/js (`web` for streams/WebCodecs)
+just size                       # compare wasm32 size contribution of ports vs. upstreams
+just ffi-measure                # measure snek-moq wasm size, copies, and call times across TS/Python
+just ffi-bench                  # time snek-moq calls from Rust
+just snek-ffi-python-measure    # compare `snek ffi` vs. rust2 Python call times and copies
+just snek-ffi-kotlin-measure [hotspot|android]           # time direct JNI workloads on HotSpot or ART
+just snek-ffi-javascript-measure # compare `snek ffi` Node addon, rust2, and wasm32 times, copies, and sizes
+just crypto-bench               # benchmark proven third-party crypto against rind and aws-lc
+just flate-native [TRACK...]    # compare DEFLATE instructions/cycles across zlib-rs, mir2rs, and native Rattle
+just native-ffi-bench sim|bench # compare native Rattle <-> foreign call overhead vs. Rust
+just native-relay-bench         # compare native_relay vs. mir2rs/rustc shard per frame
+just relay-process              # measure real moq-relay instructions per frame over QUIC (~20 min)
+just snek-bench                 # benchmark Rattle runner schedule/ledger/plan on 500 synthetic crates
+just thread-costs               # measure wake, reply, sharing, and thread-local costs
+just worker-measure heap 2048   # measure worker heap or latency (`latency 50 1 2048`) vs. moq-net and ring
+```
+
+### Toolchain bootstrap and experiments
+
+```bash
+just bootstrap                  # rebuild pinned Rattle compiler from source (hours, 32 GiB RAM)
+just stdlib                     # rebuild x86-64 stdlib bundle from source (~5 min)
+just packages                   # export compiler + helper MIR on x86-64 Linux for ARM64 bootstrap
+just stdlib-arm64               # compile ARM64 Rattle binary via mir2llvm and prove ARM64 stdlib bundle
+just paths                      # prove rattle/paths contracts and agreement theorems
+just wait                       # prove rattle/wait and run its two-thread program
+just hls                        # prove rattle/hls leveled locks and run its two-thread program
+just fanout                     # prove rattle/fanout and run its tests and two-thread program
+just lockdown                   # prove rattle/lockdown and verify Linux denies probed syscalls
+just native-relay               # prove rattle/native_relay, compile at -O3, and test over loopback
+just cancellation-sim           # prove rattle/cancellation and compare step vs. async receivers
+just route-algebra              # re-translate kixel-net's Agda routing rule for `just prove`
+```

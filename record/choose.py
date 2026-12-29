@@ -34,7 +34,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 HOST = "x86_64-unknown-linux-gnu"
-BUILDS = {"vectors": "", "scalar": "--cfg mir2rs_scalar"}
+BUILDS = {"vectors": "--cfg mir2rs_test_sets", "scalar": "--cfg mir2rs_scalar"}
 # This may share the host with others.
 LANES = int(os.environ.get("LANES", max(1, (os.cpu_count() or 2) // 2)))
 # A function has this many cases if its candidates differ enough.
