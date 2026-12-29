@@ -335,17 +335,52 @@ KiB with ThinLTO. These compile values are wall time and peak RSS for the
 hosted link step.
 
 These are directional smoke measurements rather than a release benchmark.
-The x86-64 run was attempted on the requested Azure and Fedora hosts. Azure
-reported unavailable PMU counters, and Fedora's perf workload was not visible
-inside the benchmark sandbox, so no x86-64 numbers are claimed here. No
-`library/heap` object or hosted self-compilation and wasm binary-size run was
-available in this checkout. The one-CGU system allocator remains the default.
+Rattle proves the pinned MIR. `mir2llvm-tv` validates the covered translation
+before LLVM optimization. Linking, allocator behavior, ThinLTO behavior and
+all measurements here are tested only.
 
-No pinned `library/heap` object was available in this checkout, so heap rows
-and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
-hosted Rattle self-compilation, and wasm binary-size comparison remain
-follow-up measurements. The implementation keeps the safe one-CGU system
-allocator default until those lanes provide comparable data.
+The pinned x86-64 command was run on Azure with LLVM 23.1.6, Rust 1.100.1 and
+the Intel Xeon 6973P-C:
+
+```
+just llvm-bench run --runs 3 --cgus 1,4,64 \
+  --allocator mimalloc=/nix/store/f714g1pds3ag93fxhz2sjrk339ckvpkn-mimalloc-3.5.3/lib/mimalloc.o \
+  moq_wire moq_track
+```
+
+The release build and gate started, but `perf` reported
+`<not supported>` for both `instructions` and `cycles` before the first row.
+No x86-64 numeric row is claimed because the harness requires those counters
+to subtract startup and check parity. The wall time, peak RSS and binary size
+are consequently unreported for this run as well, rather than being mixed
+with rows from a different harness.
+
+The pinned standard-library bundle has `library/heap` contracts and bodies,
+but no linkable allocator object. No `library/heap` rows are claimed, and
+mimalloc is not used as a substitute for that allocator. The hosted
+self-compilation fixture also remains unavailable on this checkout. Its
+generator now writes `hosted_example.hosted.json`, while the runner expects
+the older `.tmp/hosted.json` package format and rejects the copied file for a
+missing `schema_version`. No self-compilation timing is claimed.
+
+The wasm lane is available and passed. `just llvm-web` ran all 26 tests, and
+`just web-bench` reproduced these pinned x86-64 gzip sizes, in bytes. The
+first value in each pair is the Wasm package and the second includes the
+runtime and JavaScript glue:
+
+| Package | `-Oz` | `-O3` |
+|---|---:|---:|
+| `moq_auth` | 37,163 / 50,471 | 48,797 / 62,105 |
+| `moq_wire` | 84,889 / 102,967 | 113,770 / 131,848 |
+| `moq_wire`, read only | 33,963 / 48,744 | 44,876 / 59,657 |
+| `moq_wire`, read and write | 44,214 / 59,143 | 61,146 / 76,075 |
+| `moq_wire`, per-message | 26,309 / 39,729 | 33,382 / 46,802 |
+| `moq_route` | 268,105 / 282,363 | 568,274 / 582,532 |
+| `moq_track` | 98,895 / 112,527 | 146,919 / 160,551 |
+| `qmux` | 82,746 / 96,264 | 115,482 / 129,000 |
+
+The one-CGU system allocator remains the default until the unavailable PMU,
+heap-object and hosted self-compilation lanes provide comparable data.
 
 The direct ThinLTO copy control supports keeping the `available_externally`
 cross-unit copies (`SMALL = 64`). With `SMALL = 0`, 64-CGU `moq_track` on the
