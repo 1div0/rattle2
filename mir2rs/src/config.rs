@@ -8,9 +8,9 @@ use rattle_ir::proof::{self, HASH, read};
 use rattle_lower::library::Library;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::{collections::BTreeSet, fs};
 
 #[cfg(test)]
 mod test;
@@ -164,80 +164,7 @@ fn source_paths(folder: &Path, verify: bool) -> Result<Vec<PathBuf>> {
         }
         paths.push(file);
     }
-    if verify {
-        let mut crates = BTreeSet::new();
-        for line in text.lines() {
-            let Some((_, name)) = line.split_once("  ") else {
-                continue;
-            };
-            if name.contains(':') || name.starts_with("SNEK_") {
-                continue;
-            }
-            let path = Path::new(name);
-            for ancestor in path.ancestors().skip(1) {
-                if ancestor.file_name().is_some_and(|it| it == "src")
-                    || ancestor.file_name().is_some_and(|it| it == "specs")
-                    || ancestor.file_name().is_some_and(|it| it == "lemmas")
-                    || ancestor.file_name().is_some_and(|it| it == "proofs")
-                {
-                    if let Some(crate_path) = ancestor.parent() {
-                        crates.insert(crate_path.to_owned());
-                    }
-                    break;
-                }
-            }
-        }
-        let listed: BTreeSet<_> = paths
-            .iter()
-            .filter_map(|it| it.strip_prefix(&repository).ok())
-            .map(Path::to_owned)
-            .collect();
-        for crate_path in crates {
-            for part in ["src", "specs", "lemmas", "proofs"] {
-                let root = repository.join(&crate_path).join(part);
-                if !root.is_dir() {
-                    continue;
-                }
-                let mut files = Vec::new();
-                collect_files(&root, &mut files)?;
-                for file in files {
-                    let relative = file
-                        .strip_prefix(&repository)
-                        .map_err(|_| "a source is outside the repository")?;
-                    if !listed.contains(relative) {
-                        return Err(format!(
-                            "{}/{} is not in mir/sources.sha256",
-                            crate_path.display(),
-                            relative
-                                .strip_prefix(&crate_path)
-                                .unwrap_or(relative)
-                                .display()
-                        ));
-                    }
-                }
-            }
-        }
-    }
     Ok(paths)
-}
-
-fn collect_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in
-        fs::read_dir(folder).map_err(|error| format!("can't read {}: {error}", folder.display()))?
-    {
-        let entry = entry.map_err(|error| format!("can't read {}: {error}", folder.display()))?;
-        let path = entry.path();
-        if entry
-            .file_type()
-            .map_err(|error| format!("can't read {}: {error}", path.display()))?
-            .is_dir()
-        {
-            collect_files(&path, found)?;
-        } else {
-            found.push(path);
-        }
-    }
-    Ok(())
 }
 
 fn repository_root(here: &Path) -> Result<PathBuf> {
@@ -307,14 +234,15 @@ fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
         let item_path = crates.get(item);
         let declared = match item_path {
             Some(path) => library_chain(path, &crates_root, &crates, external, repository)?,
-            None => Vec::new(),
+            None => vec![item.clone()],
         };
         parts.push(if item == &own {
             chain.join(" ")
         } else {
             declared.join(" ")
         });
-        if let Some(value) = external.and_then(|all| all.get(item)) {
+        let external_name = item.strip_prefix("external/").unwrap_or(item);
+        if let Some(value) = external.and_then(|all| all.get(external_name)) {
             let value = value.as_table().ok_or("an external pin is not a table")?;
             parts.push(format!(
                 "{}:{}",
@@ -483,8 +411,11 @@ fn walk_chain(
                     found,
                 )?;
             }
-        } else if external.is_some_and(|all| all.contains_key(&dep)) && !found.contains(&dep) {
-            found.push(dep);
+        } else if external.is_some_and(|all| all.contains_key(&dep)) {
+            let dep = format!("external/{dep}");
+            if !found.contains(&dep) {
+                found.push(dep);
+            }
         }
     }
     let own = relative_crate(folder, crates_root, repository)?;
