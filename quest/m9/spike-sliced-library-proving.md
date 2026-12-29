@@ -4,7 +4,7 @@
 
 Run a time-boxed spike measuring Rattle's `--sliced` flag (already used for the 7 stdlib crates in [`rattle/steps.py`](/rattle/steps.py#L155-L156), where library `typing` writes only `"passed\n"` and program `verdict`s link and type-check only reached items) across eligible `snek` library crates, quantifying `.typing` cache disk reduction, `typing` + `verdict` CPU/wall time, and peak RSS, and either enable automatic slicing for eligible libraries if Go criteria pass or record a measured No-Go decision.
 
-Non-goals: rewriting the Rust↔`snek_runner` planner architecture (see the [single-planner decision](/quest/m12/README.md)), adding `ForTests.antt` cache-key filtering before any crate in `snek` uses `ForTests.antt`, slicing crates that define `extern "Rattle"` items (which Rattle refuses in `compiler/cli/rattle/src/sources.rt`), or changing any crate's MIR semantics.
+Non-goals: rewriting the Rust↔`snek_runner` planner architecture (see the [single-planner decision](/quest/m12/README.md)), isolating `ForTests.antt` from production proofs and `mir/sources.sha256` (now tracked separately in [`/quest/m9/isolate-for-tests-proofs.md`](/quest/m9/isolate-for-tests-proofs.md)), slicing crates that define `extern "Rattle"` items (which Rattle refuses in `compiler/cli/rattle/src/sources.rt`), or changing any crate's MIR semantics.
 
 ## Plan
 
