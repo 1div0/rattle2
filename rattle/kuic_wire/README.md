@@ -8,7 +8,7 @@
 | They do the same as moq's own `kuic` | **Tested**, [in detail](#quic-wire) |
 <!-- /proven -->
 
-Five crates on top of it read and write all that `kuic` puts in a datagram, but for the encryption, at [`08e77e1`](https://github.com/moq-dev/moq/tree/08e77e1a5f8dee13f6a28269257566b5fcecfb88/rs/kuic): [`kuic_fields`](../kuic_fields), [`kuic_ack`](../kuic_ack), [`kuic_frame`](../kuic_frame), [`kuic_packet`](../kuic_packet) and [`kuic_params`](../kuic_params). They port `frame.rs`, `packet.rs`, `transport_parameters.rs` and `transport_error.rs`. [`kuic_wire`](.) is the program that runs them, since Rattle only gives a program a verdict.
+Five crates on top of [`kuic_base`](../kuic_base/README.md#quic-base) read and write all that `kuic` puts in a datagram, but for the encryption, at [`08e77e1`](https://github.com/moq-dev/moq/tree/08e77e1a5f8dee13f6a28269257566b5fcecfb88/rs/kuic): [`kuic_fields`](../kuic_fields), [`kuic_ack`](../kuic_ack), [`kuic_frame`](../kuic_frame), [`kuic_packet`](../kuic_packet) and [`kuic_params`](../kuic_params). They port `frame.rs`, `packet.rs`, `transport_parameters.rs` and `transport_error.rs`. [`kuic_wire`](.) is the program that runs them, since Rattle only gives a program a verdict.
 
 | | |
 |---|---|
@@ -20,7 +20,7 @@ Five crates on top of it read and write all that `kuic` puts in a datagram, but 
 | A header's parts are within its packet, and a header is [the bytes that its spec has](../kuic_packet/specs). A packet number that is close enough to the expected one is found again | **Proven** |
 | A header, and any other frame that has a writer, reads back as it was written. PING, HANDSHAKE_DONE, IMMEDIATE_ACK, PATH_CHALLENGE, PATH_RESPONSE, MAX_STREAMS and the three that say a limit blocks data or streams have none, as `kuic` writes them in its connection. Which error a peer's mistake gives, and how it is shown | **Tested** |
 | What a key does. [`HeaderKey` and `PacketKey`](../kuic_packet/src/crypto.rt) say what we ask of one, such as that it keeps a packet's length | Trusted. The tests' keys only mix bytes |
-| No key encrypts two packets with one nonce | **Proven**, [as below](../kuic_seal/README.md#the-key-that-seals), but for what a key does |
+| No key encrypts two packets with one nonce | **Proven**, in [`kuic_seal`](../kuic_seal/README.md#the-key-that-seals), but for what a key does |
 | The Rust that we translate it to answers as Rattle's interpreter and as `kuic`'s own files | **Tested** on [its recorded inputs](mir/cases.txt) in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7), on [some of them](../../docs/testing.md#which-cases-miri-runs) in Miri, and by `just parity kuic_wire` on 2 million random inputs of each kind |
 
 **It differs from `kuic` in shape, not in its answers:**
