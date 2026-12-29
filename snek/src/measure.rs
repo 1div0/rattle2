@@ -473,7 +473,7 @@ fn measure(
         });
     }
     // While one program is timed, no other of ours takes the processor.
-    let jobs = if valgrind.is_some() { drive::JOBS } else { 1 };
+    let jobs = if valgrind.is_some() { host.budget() } else { 1 };
     let made = go(host, &plan, jobs, &BTreeMap::new())?;
     let read = |steps: &Vec<StepId>| {
         let mut all = Vec::new();

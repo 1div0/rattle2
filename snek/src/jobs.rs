@@ -9,7 +9,9 @@ static CLI: OnceLock<Option<NonZeroUsize>> = OnceLock::new();
 /// Records the explicit command-line value before a subcommand opens its host.
 pub fn configure(value: Option<NonZeroUsize>) -> Result<()> {
     CLI.set(value)
-        .map_err(|_| anyhow::anyhow!("concurrency settings were configured twice"))
+        .map_err(|_| anyhow::anyhow!("concurrency settings were configured twice"))?;
+    let _ = ambient("QUEST_WORKERS")?;
+    Ok(())
 }
 
 fn explicit() -> Result<Option<NonZeroUsize>> {
@@ -40,6 +42,9 @@ fn ambient(name: &str) -> Result<Option<usize>> {
     let value = value
         .into_string()
         .map_err(|_| anyhow::anyhow!("{name} is not valid UTF-8"))?;
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
     Ok(Some(parse(&value)?.get()))
 }
 

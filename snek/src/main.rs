@@ -143,9 +143,6 @@ struct Keep {
     /// Bound concurrent proof and translation work. The environment form is SNEK_JOBS.
     #[arg(long, global = true, value_name = "N", env = "SNEK_JOBS")]
     jobs: Option<NonZero<usize>>,
-    /// Validate the host share before any work starts. The value itself remains ambient.
-    #[arg(long, global = true, value_name = "N", env = "QUEST_WORKERS")]
-    quest_workers: Option<NonZero<usize>>,
     /// Delete what no run used for this many days from the cache
     #[arg(
         long,
@@ -1850,9 +1847,6 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     jobs::configure(cli.keep.jobs)?;
-    // Clap validates QUEST_WORKERS through Keep. Read it so the field is intentionally part of
-    // the command's parsed configuration even though the shared helper reads the ambient value.
-    let _ = cli.keep.quest_workers;
     let limits = cli.keep.limits();
     match cli.command {
         Task::Check { chosen, only, raw } => cmd::check::run(chosen, only, raw, limits),

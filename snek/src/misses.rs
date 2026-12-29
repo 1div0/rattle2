@@ -1,7 +1,7 @@
 //! What to say when `--only` names no function: those that someone may have meant.
 
 use crate::report::Outcome;
-use crate::{Chain, Host};
+use crate::{Chain, Host, drive};
 use anyhow::{Context, Result};
 use snek::names::{self, Near};
 use snek::plan::{Kind, Mode, Plan};
@@ -100,7 +100,13 @@ fn functions(host: &Host, chain: &Chain) -> Result<BTreeSet<String>> {
         .iter()
         .map(|it| (it.name().to_owned(), it.folder.clone()))
         .collect();
-    let mut session = Session::new(&plan, host.toolchain.clone(), Policy::Reuse, host.budget());
+    let mut session = Session::weighted(
+        &plan,
+        host.toolchain.clone(),
+        Policy::Reuse,
+        host.budget(),
+        drive::weight,
+    );
     host.drive_here(&mut session, &folders)?;
     let mut steps = plan.steps().filter(|it| it.1.kind == Kind::Bodies);
     let (id, _) = steps.next().context("no step for its bodies")?;

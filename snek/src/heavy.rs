@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct HeavySlots {
@@ -100,13 +101,12 @@ impl HeavySlots {
                     file: None,
                 });
             }
-            drop(
-                self.inner
-                    .wake
-                    .1
-                    .wait(wake)
-                    .unwrap_or_else(|it| it.into_inner()),
-            );
+            let _ = self
+                .inner
+                .wake
+                .1
+                .wait_timeout(wake, Duration::from_millis(200))
+                .unwrap_or_else(|it| it.into_inner());
         }
     }
 
@@ -202,9 +202,18 @@ mod test {
         let other = pool(cache.path());
         let escaped = other.acquire().unwrap();
         assert!(escaped.file.is_none());
-        drop(escaped);
+        let (started, ready) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn({
+            let other = other.clone();
+            move || {
+                started.send(()).unwrap();
+                other.acquire()
+            }
+        });
+        ready.recv().unwrap();
         drop(held);
-        assert!(other.acquire().unwrap().file.is_some());
+        assert!(waiting.join().unwrap().unwrap().file.is_some());
+        drop(escaped);
     }
 
     #[test]
