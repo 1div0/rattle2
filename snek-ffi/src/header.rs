@@ -3,6 +3,7 @@
 use crate::abi::{Abi, Own, Sig, Ty};
 use crate::ir::{Field, Form, Function, Int, Object, Type};
 use crate::name::{escape, join, member, parameter};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -29,7 +30,7 @@ pub fn header(abi: &Abi) -> Header {
     writer.write();
     let body = writer.out;
     // A library made with another snek/std.h is another one too.
-    let contract = fnv(&(STD.to_string() + &body));
+    let contract = contract_hash(abi);
     let library = &abi.prefix;
     let upper = library.to_uppercase();
     let crates = abi.api.crates.join(", ");
@@ -72,6 +73,21 @@ extern "C" {{
 /** Check that {library}_contract returns this before any other call: the library then is of this header. */
 #define {upper}_CONTRACT ((uint64_t)0x{contract:016x}ULL)
 uint64_t {library}_contract(void);
+/* Every generated header references this versioned witness. A header/library mismatch
+ * is a hard link-time error, even when no function is called. */
+void {library}_abi_{contract:016x}(void);
+#if defined(_MSC_VER)
+#pragma comment(linker, "/include:{library}_abi_{contract:016x}")
+#else
+#if defined(__APPLE__)
+__attribute__((used))
+#elif defined(__ELF__) && __has_attribute(retain)
+__attribute__((used, retain))
+#else
+#error "No linker retention rule for the snek ABI witness"
+#endif
+static void (*const {library}_abi_witness)(void) = &{library}_abi_{contract:016x};
+#endif
 
 {body}
 #ifdef __cplusplus
@@ -94,8 +110,11 @@ pub fn outline(abi: &Abi) -> String {
         defined: BTreeSet::new(),
     };
     writer.write();
+    declarations(&writer.out)
+}
+
+fn declarations(mut rest: &str) -> String {
     let mut text = String::new();
-    let mut rest = writer.out.as_str();
     while let Some((before, after)) = rest.split_once("/*") {
         text += before;
         rest = after.split_once("*/").map_or("", |it| it.1);
@@ -135,11 +154,13 @@ pub fn alone(it: &Object) -> &'static str {
     }
 }
 
-/// FNV-1a, which is the same on every host.
-fn fnv(text: &str) -> u64 {
-    (text.bytes()).fold(0xcbf2_9ce4_8422_2325, |hash, it| {
-        (hash ^ u64::from(it)).wrapping_mul(0x100_0000_01b3)
-    })
+/// The lock covers the doc-free API, opaque layouts, tags and rule version. The outline adds the C declarations.
+pub(crate) fn contract_hash(abi: &Abi) -> u64 {
+    let lock = crate::lock::Lock::new(abi.api, &abi.prefix);
+    let input =
+        serde_json::to_vec(&(lock, outline(abi), declarations(STD))).expect("serializable ABI");
+    let digest = Sha256::digest(input);
+    u64::from_be_bytes(digest[..8].try_into().expect("eight digest bytes"))
 }
 
 struct Writer<'a> {
@@ -159,13 +180,10 @@ impl Writer<'_> {
         let abi = self.abi;
         let api = abi.api;
         let library = &abi.prefix;
+        let upper = library.to_uppercase();
         self.line(format!(
             "/** What a status says broke. */
 const char *{library}_status_message(snek_status status);
-
-/** The C function whose call or returned value held the borrow that this thread's last failed status met: NULL if none is
- * known, or for a status but SNEK_STATUS_EXCLUSIVE and SNEK_STATUS_BORROWED. */
-const char *{library}_status_holder(void);
 
 /** Hold what lent a borrow of text or of a list of numbers, whose node and epoch these are, to read it in place, whatever other
  * threads do: until {library}_release, a call that would end the borrow fails. With is_mut, of a T_mut, the holder may write, and is the
@@ -174,7 +192,7 @@ const char *{library}_status_holder(void);
 typedef struct {library}_hold_room {{
 	uint64_t room[{HOLD_WORDS}];
 }} {library}_hold_room;
-void {library}_hold(const void *node, uint64_t epoch, bool is_mut, snek_status *status, {library}_hold_room *held);
+{upper}_MUST_USE snek_status {library}_hold(const void *node, uint64_t epoch, bool is_mut, {library}_hold_room *held);
 void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_hold_room *held);
 
 /* A `T *` is a handle: the caller owns it, and frees it once with T_free, whatever became of its value. A function that takes a
@@ -422,6 +440,9 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
         let abi = self.abi;
         let sig = abi.sig(function, owner);
         let mut docs = function.docs.clone();
+        if abi.api.may_panic.contains(&function.path) {
+            docs += "\n\nmay-panic: the defining crate allows this call to panic.";
+        }
         for it in &function.params {
             if let Type::Closure(closure) = it.ty.base() {
                 let (name, data) = (parameter(&it.name), Abi::data(it));
@@ -440,8 +461,9 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
         docs += "\n\n";
         docs += &abi.api.notes(function, &parameter).join("\n");
         self.out += &comment(&docs, "");
-        let is_kept =
-            matches!(sig.ret, Ty::Handle { .. }) || sig.ret == Ty::Bool && function.err.is_some();
+        let is_kept = sig.has_status()
+            || matches!(sig.ret, Ty::Handle { .. })
+            || sig.ret == Ty::Bool && function.err.is_some();
         self.line(prototype(&sig, is_kept.then_some(&*abi.prefix), abi) + "\n");
     }
 }

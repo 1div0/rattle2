@@ -35,7 +35,7 @@ pub enum Ty {
     Ref(usize),
     /// A checked `&mut [u8]` of this object, which is the library's `Bytes`.
     Mut(usize),
-    /// `snek_status`: why a call failed a check of a handle, which it writes through its last parameter.
+    /// `snek_status`: why a call failed a check of a handle, returned directly.
     Status,
     /// A pointer that the callee writes a result through.
     Out(Box<Ty>),
@@ -60,14 +60,31 @@ pub struct Sig {
 }
 
 impl Sig {
-    /// Whether it takes a `status` last, as it does if it takes a handle or a borrow, whose check may fail.
     pub fn has_status(&self) -> bool {
-        (self.params.last()).is_some_and(|it| it.1 == status_out())
+        self.ret == Ty::Status
     }
-}
 
-pub fn status_out() -> Ty {
-    Ty::Out(Box::new(Ty::Status))
+    /// A single value or discriminant returned directly or through the final output.
+    pub fn value(&self) -> &Ty {
+        if !self.has_status() {
+            return &self.ret;
+        }
+        match self.params.last() {
+            Some((name, Ty::Out(ty))) if name == "out" || name == "matched" => ty,
+            _ => &Ty::Void,
+        }
+    }
+
+    fn checked(mut self, checked: bool, discriminant: bool) -> Self {
+        if checked {
+            let value = std::mem::replace(&mut self.ret, Ty::Status);
+            if value != Ty::Void {
+                let name = if discriminant { "matched" } else { "out" };
+                self.params.push((name.into(), Ty::Out(Box::new(value))));
+            }
+        }
+        self
+    }
 }
 
 /// A function that each object has for its handle, or for a borrow of what it has. None is of the crate's.
@@ -268,14 +285,12 @@ impl<'a> Abi<'a> {
                 false => Ty::Void,
             }
         };
-        if is_checked {
-            params.push(("status".to_string(), status_out()));
-        }
         Sig {
             name: self.name(&function.path),
             params,
             ret,
         }
+        .checked(is_checked, function.err.is_some() || function.is_group())
     }
 
     /// The name of the parameter that part `n` of a result goes through.
@@ -303,19 +318,22 @@ impl<'a> Abi<'a> {
             Own::Free,
             sig("free", vec![("self", handle(false))], Ty::Void),
         )];
-        let mut own = vec![("self", handle(true))];
-        if object.form.is_sliced() {
-            own.push(("status", status_out()));
-        }
-        all.push((Own::AsRef, sig("as_ref", own, Ty::Ref(i))));
+        all.push((
+            Own::AsRef,
+            sig("as_ref", vec![("self", handle(true))], Ty::Ref(i))
+                .checked(object.form.is_sliced(), false),
+        ));
         if let Some(item) = object.form.block() {
             let ptr = ("ptr", Ty::In(Box::new(self.ty(item))));
             let params = vec![ptr, len.clone()];
             all.push((Own::View, sig("view", params, Ty::Ref(i))));
         }
         if object.form.is_bytes() {
-            let params = vec![("self", handle(false)), ("status", status_out())];
-            all.push((Own::AsMut, sig("as_mut", params, Ty::Mut(i))));
+            let params = vec![("self", handle(false))];
+            all.push((
+                Own::AsMut,
+                sig("as_mut", params, Ty::Mut(i)).checked(true, false),
+            ));
             let params = vec![("ptr", Ty::InOut(Box::new(Ty::Int(Int::U8)))), len.clone()];
             all.push((Own::ViewMut, sig("view_mut", params, Ty::Mut(i))));
         }
@@ -437,7 +455,7 @@ impl<'a> Abi<'a> {
 const RUNTIME: [&str; 7] = [
     "contract",
     "status_message",
-    "status_holder",
+    "abi_witness",
     "must_use",
     "hold",
     "hold_room",

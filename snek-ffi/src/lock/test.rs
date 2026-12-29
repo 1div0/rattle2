@@ -128,7 +128,7 @@ fn other_rules() {
     let breaks = old.breaks(&Lock::new(&api(), "c")).unwrap();
     assert_eq!(
         breaks,
-        ["the C ABI of everything: its rules were 0 and are 3"]
+        ["the C ABI of everything: its rules were 0 and are 4"]
     );
 }
 

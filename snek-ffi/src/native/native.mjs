@@ -128,6 +128,9 @@ export function bindNative(native, { functions, types, bindings }) {
 				if (check(types[of].is, value)) return value;
 				const item = get(value);
 				if (item.of !== of) throw new TypeError("wrong handle type");
+			// Copy records are passed by value. Treat a move-shaped binding as a
+			// shared use so `f(x, x)` does not consume the caller's copy.
+			if (types[of].is_copy && access === "move") access = "shared";
 				const prior = uses.get(value);
 				if (prior && (access !== "shared" || prior !== "shared")) throw new TypeError("overlapping object borrows");
 				uses.set(value, access);
@@ -158,6 +161,7 @@ export function bindNative(native, { functions, types, bindings }) {
 	// The caller's own bytes as a region, without a copy.
 	function view(bytes) {
 		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
+		if (!(bytes.buffer instanceof ArrayBuffer)) throw new TypeError("expected an ArrayBuffer-backed Uint8Array");
 		return new View(bytes);
 	}
 

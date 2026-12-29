@@ -348,9 +348,8 @@ public struct {name}: ~Copyable, Sendable {{
             };
             *out += &format!(
                 "    {attr}public func asRef() throws -> {name}Ref {{
-        var status: Int32 = 0
-        let value = {c}_as_ref(owner.ptr, &status)
-        try check(status)
+        var value = {c}_ref()
+        try check({c}_as_ref(owner.ptr, &value))
         return {name}Ref(value, owner)
     }}
 "
@@ -363,9 +362,8 @@ public struct {name}: ~Copyable, Sendable {{
         if form.is_bytes() {
             *out += &format!(
                 "    public func asMut() throws -> {name}Mut {{
-        var status: Int32 = 0
-        let value = {c}_as_mut(owner.ptr, &status)
-        try check(status)
+        var value = {c}_mut()
+        try check({c}_as_mut(owner.ptr, &value))
         return {name}Mut(raw: value, owner: owner)
     }}
 "
@@ -518,11 +516,16 @@ public struct {name}: ~Copyable, Sendable {{
             }
             let v = format!("v{n}");
             let c = abi.ty(t);
-            if !direct {
+            if !direct || status {
                 let init = match &c {
                     Ty::Handle { .. } => "OpaquePointer? = nil".into(),
                     Ty::Enum(name) => format!("{name} = 0"),
                     Ty::Struct(name) => format!("{name} = .init()"),
+                    Ty::Ref(i) => format!("{}_ref = .init()", abi.object(*i)),
+                    Ty::Mut(i) => format!("{}_mut = .init()", abi.object(*i)),
+                    Ty::F32 => "Float = 0".into(),
+                    Ty::F64 => "Double = 0".into(),
+                    Ty::U128 => "snek_u128 = .init()".into(),
                     Ty::Int(Int::Usize) => "Int = 0".into(),
                     Ty::Bool => "Bool = false".into(),
                     Ty::Int(_) => format!("{} = 0", self.ty(t)?),
@@ -591,15 +594,17 @@ public struct {name}: ~Copyable, Sendable {{
                 _ => self.lift(t, &v)?,
             });
         }
-        if status {
-            body += "    var status: Int32 = 0\n";
-            args.push("&status".into());
+        if status && !direct && *sig.value() == Ty::Bool {
+            body += "    var ok = false\n";
+            args.push("&ok".into());
         }
         let mut call = format!("{}({})", sig.name, args.join(", "));
         for v in views.into_iter().rev() {
             call = format!("try {v}.withRaw {{ {v}Raw in {call} }}");
         }
-        let assign = if sig.ret == Ty::Void {
+        let assign = if status {
+            "let status = "
+        } else if sig.ret == Ty::Void {
             ""
         } else if direct {
             "let v0 = "

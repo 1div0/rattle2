@@ -81,7 +81,7 @@ static inline bool go_is_right(void) {{ return {library}_contract() == {upper}_C
 typedef struct {{ snek_status status; const void *at; }} go_held;
 static inline go_held go_hold(uintptr_t at, uintptr_t node, uint64_t epoch, bool is_mut, {library}_hold_room *held) {{
 	go_held r = {{0}};
-	{library}_hold((const void *)node, epoch, is_mut, &r.status, held);
+	r.status = {library}_hold((const void *)node, epoch, is_mut, held);
 	if (!r.status) r.at = (const void *)at;
 	return r;
 }}
@@ -1002,7 +1002,7 @@ impl Writer<'_> {
             };
             let (field, declared, made) = self.slot(ty, &name);
             fields += &field;
-            if is_alone {
+            if is_alone && !has_status {
                 body.before += &format!("\t{declared} = ");
             } else {
                 body.before += &format!("\t{declared} = {{0}};\n");
@@ -1021,13 +1021,14 @@ impl Writer<'_> {
             }
         }
         fields += &body.fields;
-        if has_status {
-            body.args.push("&r.status".into());
+        if has_status && !is_alone && *sig.value() == Ty::Bool {
+            body.args.push("&r.ok".into());
         }
         let call = format!("{}({});", sig.name, body.args.join(", "));
         let shim = format!("go_{}", sig.name);
         let has_result = !fields.is_empty();
         let call = match sig.ret {
+            Ty::Status => format!("\tr.status = {call}\n\tif (r.status) return r;\n"),
             Ty::Void => format!("\t{call}\n"),
             _ if is_alone => format!("{call}\n"),
             _ => format!("\tr.ok = {call}\n"),

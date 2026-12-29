@@ -28,18 +28,6 @@ pub fn code(status: Status) -> i32 {
     }
 }
 
-/// Says why a call did nothing. A caller that gives no room for that can't go on.
-#[cold]
-#[partial]
-pub fn refused(status: Option<&mut i32>, why: Status)
-    panics_only_if { status ≡ None }
-{
-    match status {
-        None => abort(),
-        Some(status) => *status = code(why),
-    }
-}
-
 /// C gave null for what a call needs.
 #[cold]
 #[partial]
@@ -389,10 +377,10 @@ enum Held {
 /// epoch.
 #[inline]
 #[partial]
-pub fn hold(node: Option<&'static Node>, epoch: u64, seen: Seen, is_mut: bool, status: Option<&mut i32>, out: &mut MaybeUninit<Hold>)
+pub fn hold(node: Option<&'static Node>, epoch: u64, seen: Seen, is_mut: bool, out: Option<&mut MaybeUninit<Hold>>) -> i32
     requires { (it : _) → node ≡ Some it → specs.nodes.IsLend it.now epoch seen }
-    panics_only_if { status ≡ None }
 {
+    let Some(out) = out else { return 8 };
     let held = match node {
         None => Ok(Held::Empty),
         Some(node) => keep(Lend { node, epoch, seen }, is_mut),
@@ -400,10 +388,11 @@ pub fn hold(node: Option<&'static Node>, epoch: u64, seen: Seen, is_mut: bool, s
     match held {
         Ok(held) => {
             out.write(Hold { held: full(held) });
+            0
         }
         Err(why) => {
             out.write(Hold { held: full(Held::Empty) });
-            refused(status, why);
+            code(why)
         }
     }
 }
@@ -444,16 +433,12 @@ pub fn release(held: &mut Hold) {
 #[total]
 pub fn message(status: i32) -> &'static [u8] {
     match status {
+        0 => b"success\0",
+        8 => b"a required output pointer was null\0",
         1 => b"a handle's value was moved out\0",
         2 => b"a handle is borrowed exclusively\0",
         3 => b"a handle is already borrowed\0",
         6 => b"a borrow is invalid, as what lent it was borrowed exclusively, moved out, or freed since: get it again\0",
         _ => b"an unknown status\0",
     }
-}
-
-/// Which handle a status is about, as C's text. None is known.
-#[total]
-pub fn holder() -> *const u8 {
-    std::ptr::null()
 }

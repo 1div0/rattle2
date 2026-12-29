@@ -53,9 +53,24 @@ pub fn files(
 }
 
 /// The same typed operations over ffi_runtime, with only JNI entry points in the resulting library.
-pub fn jni(abi: &Abi, sources: &Sources, names: &Names, may_panic: bool) -> Result<Files> {
+pub fn jni(
+    abi: &Abi,
+    sources: &Sources,
+    names: &Names,
+    may_panic: bool,
+    contract: u64,
+) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names, may_panic);
     writer.jni_access();
+    writer.line(
+        "jni",
+        format!(
+            "pub unsafe fn contract() -> u64\n    requires {{ ⊤ }}\n{{\n    0x{contract:016x}\n}}\n"
+        ),
+    );
+    writer
+        .exports
+        .insert("jni::contract".into(), "contract".into());
     operations(writer, true)
 }
 
@@ -100,7 +115,7 @@ ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 /// What each module of functions uses.
 const USES: &str = "\
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -434,26 +449,56 @@ impl Writer<'_> {
     /// A function that C has by this name.
     fn export(&mut self, module: &str, sig: &Sig, clauses: &str, body: &str) -> Result<()> {
         let mut params = Vec::new();
-        let mut clauses = match self.never_panics {
+        let allows_panic = self
+            .abi
+            .api
+            .may_panic
+            .iter()
+            .any(|path| self.abi.name(path) == sig.name);
+        let mut clauses = match !allows_panic {
             true => clauses.to_string(),
             false => String::new(),
         };
+        let mut before = String::new();
         for (name, ty) in &sig.params {
             let ty_text = match ty {
                 Ty::Fn(..) => format!("Option<&'static {}_{name}>", sig.name),
                 Ty::Data => format!("Option<&'static {}_{name}>", sig.name),
                 _ => self.parameter(ty)?,
             };
-            params.push(format!("{}: {ty_text}", raw(name)));
-            // C has room there, and nothing in it that would be lost.
-            if matches!(ty, Ty::Out(it) if **it != Ty::Status) {
-                clauses = format!("    requires {{ {}.old ≡ None }}\n{clauses}", raw(name));
+            let parameter = raw(name);
+            if matches!(ty, Ty::Out(_)) && sig.has_status() {
+                params.push(format!("{parameter}: Option<{ty_text}>"));
+                clauses = format!(
+                    "    requires {{ (it : _) → {parameter} ≡ Some it → it.old ≡ None }}\n{clauses}"
+                );
+                let _ = writeln!(
+                    before,
+                    "    let Some({parameter}) = {parameter} else {{ return 8 }};"
+                );
+            } else {
+                params.push(format!("{parameter}: {ty_text}"));
+                if matches!(ty, Ty::Out(_)) {
+                    clauses = format!("    requires {{ {parameter}.old ≡ None }}\n{clauses}",);
+                }
             }
         }
+        let body = if sig.has_status() {
+            let evaluate = match sig.value() {
+                Ty::Void => format!("    let () = {{\n{body}    }};\n"),
+                _ => {
+                    let output = raw(&sig.params.last().expect("checked output").0);
+                    format!("    let result = {{\n{body}    }};\n    {output}.put(result);\n")
+                }
+            };
+            format!("{before}{evaluate}    0\n")
+        } else {
+            body.to_string()
+        };
         if !clauses.contains("requires") {
             clauses = format!("    requires {{ ⊤ }}\n{clauses}");
         }
-        for ty in sig.params.iter().map(|it| &it.1).chain([&sig.ret]) {
+        for ty in sig.params.iter().map(|it| &it.1).chain([sig.value()]) {
             if let Ty::Ref(i) = ty
                 && self.abi.api.objects[*i].form != Form::String
             {
@@ -462,8 +507,11 @@ impl Writer<'_> {
         }
         let ret = match &sig.ret {
             Ty::Void => String::new(),
-            it => format!(" -> {}", self.result(it, sig.has_status())?),
+            it => format!(" -> {}", self.result(it)?),
         };
+        if !self.never_panics && !allows_panic && !clauses.contains("panics_only_if") {
+            clauses += "    panics_only_if { ⊥ }\n";
+        }
         let name = &sig.name;
         self.line(
             module,
@@ -584,10 +632,6 @@ pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
     /// What every library has.
     fn library(&mut self, contract: u64) {
         let lib = self.abi.prefix.clone();
-        let hold_panics = match self.never_panics {
-            true => "    panics_only_if { status ≡ None }\n",
-            false => "",
-        };
         let text = format!(
             r#"use ffi_runtime::call::Hold;
 use ffi_runtime::node::Node;
@@ -604,16 +648,14 @@ pub unsafe fn {lib}_contract() -> u64
     0x{contract:016x}
 }}
 
+pub unsafe fn {lib}_abi_{contract:016x}()
+    requires {{ ⊤ }}
+{{}}
+
 pub unsafe fn {lib}_status_message(status: i32) -> *const u8
     requires {{ ⊤ }}
 {{
     call::message(status).as_ptr()
-}}
-
-pub unsafe fn {lib}_status_holder() -> *const u8
-    requires {{ ⊤ }}
-{{
-    call::holder()
 }}
 
 /// C has the node and the epoch of a borrow that this library lent, or of its own bytes, which have no node.
@@ -622,12 +664,11 @@ pub unsafe fn {lib}_hold(
     epoch: u64,
     seen: Seen,
     is_mut: bool,
-    status: Option<&mut i32>,
-    out: &mut MaybeUninit<Hold>,
-)
+    out: Option<&mut MaybeUninit<Hold>>,
+) -> i32
     requires {{ (it : _) → node ≡ Some it → IsLend it.now epoch seen }}
-{hold_panics}{{
-    call::hold(node, epoch, seen, is_mut, status, out)
+{{
+    call::hold(node, epoch, seen, is_mut, out)
 }}
 
 /// The rest says again what was held, which the room knows.
@@ -639,16 +680,12 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
 "#
         );
         self.line("library", text);
-        for it in [
-            "contract",
-            "status_message",
-            "status_holder",
-            "hold",
-            "release",
-        ] {
+        for it in ["contract", "status_message", "hold", "release"] {
             let name = format!("{lib}_{it}");
             self.exports.insert(format!("library::{name}"), name);
         }
+        let witness = format!("{lib}_abi_{contract:016x}");
+        self.exports.insert(format!("library::{witness}"), witness);
     }
 
     // ---- Objects
@@ -695,7 +732,7 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
         }
         let module = self.module(Some(&Type::Object(i)));
         for (own, sig) in self.abi.own(i) {
-            let clauses = "    panics_only_if { (c_self ≡ None) ⊎ (c_status ≡ None) }\n";
+            let clauses = "    panics_only_if { c_self ≡ None }\n";
             let body = match own {
                 Own::Free => {
                     let end = self.freed(i);
@@ -719,16 +756,12 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
                         }
                         _ => ("lend_whole(&c_self.handle, |it| it.as_slice())", "lent"),
                     };
-                    let none = match object.form {
-                        Form::String => "Text::none()",
-                        _ => "Borrow::none()",
-                    };
                     if !object.sync {
                         return Err(format!("{name} is a list of what isn't `Sync`"));
                     }
                     format!(
                         "    let Some(c_self) = c_self else {{ missing() }};\n    let lent = match call::{lend} {{\n        \
-                         Err(why) => {{\n            refused(c_status, why);\n            return {borrow} {{ lent: {none} }};\n        }}\n        \
+                         Err(why) => {{\n            return call::code(why);\n        }}\n        \
                          Ok(it) => it,\n    }};\n    {borrow} {{ {wrap} }}\n"
                     )
                 }
@@ -736,7 +769,7 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
                     let place = join(&name, "mut");
                     format!(
                         "    let Some(c_self) = c_self else {{ missing() }};\n    let own = match call::take(&c_self.handle) {{\n        \
-                         Err(why) => {{\n            refused(c_status, why);\n            return {place} {{ lent: Loan::none() }};\n        }}\n        \
+                         Err(why) => {{\n            return call::code(why);\n        }}\n        \
                          Ok(it) => it,\n    }};\n    {place} {{ lent: call::lend_mut(own.own(), |it| it.as_mut_slice()) }}\n"
                     )
                 }

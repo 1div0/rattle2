@@ -48,6 +48,21 @@ impl<'t> Emitter<'t> {
         }
         let name = self.function(id);
         let mut code = self.code(symbol, symbol, None);
+        if symbol.ends_with("_Native_contract") {
+            if !parameters.is_empty()
+                || !source.parameters.is_empty()
+                || source.receiver.is_some()
+                || !matches!(self.types.get(result), Type::Int(i) if i.bits() == 64)
+            {
+                return Err("JNI contract requires a nullary 64-bit integer function".into());
+            }
+            let value = code.value(format_args!("call fastcc i64 {name}()"));
+            code.line(format_args!("ret i64 {value}"));
+            return Ok(self.defined(
+                &format!("\ndefine i64 @{symbol}(ptr %env, ptr %class) #0"),
+                code,
+            ));
+        }
         if symbol.ends_with("_address") {
             if parameters.len() != 2
                 || parameters

@@ -39,6 +39,7 @@ fn header(abi: &Abi) -> String {
     } = Writer::write(abi);
     let library = &abi.prefix;
     let upper = library.to_uppercase();
+    let contract = crate::header::contract_hash(abi);
     let crates = abi.api.crates.join(", ");
     format!(
         r#"/* Written by `snek ffi`: C++ over the C ABI of {crates}. Do not edit. It needs C++23, and exceptions.
@@ -60,6 +61,15 @@ fn header(abi: &Abi) -> String {
 
 #include "{library}.h"
 #include "snek/std.hpp"
+#include <cstdlib>
+
+static_assert({upper}_CONTRACT == 0x{contract:016x}ULL, "C and C++ header ABI mismatch");
+namespace snek::detail {{
+inline const bool {library}_abi_checked = [] {{
+    if (::{library}_contract() != {upper}_CONTRACT) ::std::abort();
+    return true;
+}}();
+}}
 
 {declared}
 {defined}
@@ -393,11 +403,10 @@ impl<'a> Writer<'a> {
         let c = format!("::{}", abi.object(i));
         let item = abi.api.objects[i].form.block();
         let item = item.map_or(String::new(), |it| self.cpp.gives(it));
-        let status = if has_status { ", &c_status" } else { "" };
         let lend = |part: &str, give: &str| {
             let check = match has_status {
                 true => format!(
-                    "\n\t\t::snek_status c_status = 0;\n\t\tauto c_ok = {c}_{part}(this->c_raw(){status});\n\t\t{}\n\t\treturn {class}_{give}(c_ok);\n\t",
+                    "\n\t\t{c}_{give} c_ok{{}};\n\t\tauto c_status = {c}_{part}(this->c_raw(), &c_ok);\n\t\t{}\n\t\treturn {class}_{give}(c_ok);\n\t",
                     checked(abi, &format!("{class}::{part}"))
                 ),
                 false => format!(" return {class}_{give}({c}_{part}(this->c_raw())); "),
@@ -520,12 +529,13 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        if sig.has_status() {
-            body = format!("\t::snek_status c_status = 0;\n{body}");
-            args.push("&c_status".into());
+        if sig.has_status() && *sig.value() != Ty::Void {
+            body += &format!("\t{}{{}};\n", self.local(sig.value(), "c_ok"));
+            args.push("&c_ok".into());
         }
         let call = format!("::{}({})", sig.name, args.join(", "));
         body += &match sig.ret {
+            Ty::Status => format!("\tauto c_status = {call};\n"),
             Ty::Void => format!("\t{call};\n"),
             _ => format!("\tauto c_ok = {call};\n"),
         };
@@ -577,9 +587,11 @@ impl<'a> Writer<'a> {
             Access::Hash => ("it", "std::hash"),
             _ => return,
         };
-        let body = match abi.sig(function, owner).has_status() {
+        let sig = abi.sig(function, owner);
+        let local = self.local(sig.value(), "c_ok");
+        let body = match sig.has_status() {
             true => format!(
-                "::snek_status c_status = 0;\n\tauto c_ok = {c}({args}, &c_status);\n\t{}\n\treturn c_ok;",
+                "{local}{{}};\n\tauto c_status = {c}({args}, &c_ok);\n\t{}\n\treturn c_ok;",
                 checked(abi, &format!("{}: {name}", &ty[2..]))
             ),
             false => format!("return {c}({args});"),
@@ -607,7 +619,5 @@ impl<'a> Writer<'a> {
 /// Throws if a check of the call failed.
 fn checked(abi: &Abi, call: &str) -> String {
     let lib = &abi.prefix;
-    format!(
-        "::snek::detail::check(c_status, \"{call}\", ::{lib}_status_message, ::{lib}_status_holder);"
-    )
+    format!("::snek::detail::check(c_status, \"{call}\", ::{lib}_status_message);")
 }

@@ -614,11 +614,14 @@ impl<'t> Emitter<'t> {
             access: Access::Unique,
             target,
             ..
-        } = written
+        } = option_of(written).unwrap_or(written)
             && let Some((path, is_maybe)) = room_for(target)
-            && self.is_pointer_path(path)
+            && (self.is_pointer_path(path) || self.is_borrow_path(path))
         {
             let ty = self.types.find(&Type::Named(path.into(), Vec::new()))?;
+            if self.is_borrow_path(path) && !is_maybe {
+                return self.check_borrow(ty, path);
+            }
             self.check_pointer(ty, path)?;
             return match !is_maybe || self.is_address(ty)? {
                 true => Ok(()),

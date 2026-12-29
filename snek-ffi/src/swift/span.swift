@@ -33,10 +33,8 @@ public struct NAMERef: ~Escapable {
     public func withSpan<R>(_ body: (Span<ITEM>) throws -> R) throws -> R {
         guard let owner else { return try body(local) }
         defer { withExtendedLifetime(owner) {} }
-        var status: Int32 = 0
         var held = PREFIX_hold_room()
-        PREFIX_hold(raw.node, raw.epoch, false, &status, &held)
-        try check(status)
+        try check(PREFIX_hold(raw.node, raw.epoch, false, &held))
         defer { PREFIX_release(raw.node, raw.epoch, false, &held) }
         let buffer = UnsafeBufferPointer<ITEM>(start: POINTER, count: raw.len)
         return try body(buffer.span)

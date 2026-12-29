@@ -5,10 +5,8 @@ public struct NAMEMut {
 
     public func withMutableSpan<R>(_ body: (inout MutableSpan<UInt8>) throws -> R) throws -> R {
         defer { withExtendedLifetime(owner) {} }
-        var status: Int32 = 0
         var held = PREFIX_hold_room()
-        PREFIX_hold(raw.node, raw.epoch, true, &status, &held)
-        try check(status)
+        try check(PREFIX_hold(raw.node, raw.epoch, true, &held))
         defer { PREFIX_release(raw.node, raw.epoch, true, &held) }
         let buffer = UnsafeMutableBufferPointer(start: raw.ptr, count: raw.len)
         var span = buffer.mutableSpan
