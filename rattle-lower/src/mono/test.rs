@@ -409,7 +409,7 @@ fn finalize_refuses_each_deferred_error() {
         (
             body(
                 "let _0: raw_pointer _0 = static_pointer c::NONE",
-                "static c::NONE: t0 { term t0 = [raw_pointer; 0] initial repeat t0 0 function c::gone }",
+                "static c::NONE: t0 { term t0 = [raw_pointer; 0] initial repeat t0 0 (function c::gone) }",
             ),
             "c::gone",
         ),

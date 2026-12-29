@@ -498,18 +498,29 @@ fn a_blob_has_the_name_that_git_gives_it() {
     assert_eq!(blob_of(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
 }
 
+/// Nobody can rename the key in a commit from before it had this name.
 #[test]
-fn a_commit_with_the_old_name_of_the_crates_folder_is_refused() {
+fn a_commit_can_have_the_old_name_of_the_crates_folder() {
     let world = World::new();
-    let codecs = world.commit(
-        "codecs",
-        &[
-            ("snek.toml", "crates_dir = \"crates\""),
-            ("crates/rbsp/snek.toml", ""),
-            ("crates/rbsp/src/lib.rt", "// rbsp"),
-        ],
+    let at = |root: &str| {
+        let codecs = world.commit(
+            "codecs",
+            &[
+                ("snek.toml", root),
+                ("crates/rbsp/snek.toml", "deps = [\"bits\"]"),
+                ("crates/rbsp/src/lib.rt", "// rbsp"),
+                ("crates/bits/snek.toml", ""),
+                ("crates/bits/src/lib.rt", "// bits"),
+            ],
+        );
+        let pin = external("rbsp", CODECS, &codecs);
+        world.ours(&pin.replace("rattle/rbsp", "crates/rbsp"))
+    };
+    let (manifest, _) = world.resolve(&at("crates_dir = \"crates\"")).unwrap();
+    assert!(manifest.declared("external/bits").is_some());
+    let error = world.refused(&at("crates_dir = \"crates\"\ncrates-dir = \"crates\""));
+    assert!(
+        error.contains("both `crates-dir` and `crates_dir`"),
+        "{error}"
     );
-    let pin = external("rbsp", CODECS, &codecs).replace("rattle/rbsp", "crates/rbsp");
-    let error = world.refused(&world.ours(&pin));
-    assert!(error.contains("`crates-dir`"), "{error}");
 }

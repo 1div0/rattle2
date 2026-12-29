@@ -962,7 +962,7 @@ fn a_skipped_folder_must_be_there() {
     for skipped in ["gone", "../rattle", "", "a/./b"] {
         let root = format!("repository = \"o/r\"\nskipped = [\"{skipped}\"]");
         let (_folder, repo) = another(&root, &[("rattle/p/snek.toml", "")]);
-        let error = repo.manifest().err().expect(skipped).to_string();
+        let error = repo.manifest().expect_err(skipped).to_string();
         assert!(error.contains("skipped directory"), "{error}");
     }
 }
