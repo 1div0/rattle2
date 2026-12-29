@@ -199,7 +199,9 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         );
         check_maven_preflight(
             &metadata,
-            &artifacts[&Language::Kotlin],
+            artifacts
+                .get(&Language::Kotlin)
+                .context("Kotlin artifacts are missing")?,
             maven_group.as_deref(),
             maven_url.as_deref(),
             request.dry_run,
@@ -2094,7 +2096,10 @@ fn maven(
         .iter()
         .position(|(_, extension, _)| *extension == "jar")
         .unwrap_or(0);
-    let (primary, primary_extension, primary_classifier) = planned[primary_index];
+    let (primary, primary_extension, primary_classifier) = planned
+        .get(primary_index)
+        .copied()
+        .context("Maven publishing has no primary artifact")?;
     let attachments: Vec<_> = planned
         .iter()
         .enumerate()
