@@ -6,7 +6,7 @@ mod abi;
 use self::abi::{Arg, Contract, Mode, Part, Pass};
 use super::{Module, Report, Symbol};
 use crate::llvm::{self, Cast, Compare, Function, Instruction as I, Integer, Operand as O, Ty};
-use crate::term::{T, Terms};
+use crate::term::{Op, T, Terms};
 use crate::walk::{Obligation, Step, Stop, failed};
 use rattle_ir::{
     interface,
@@ -201,11 +201,20 @@ impl Value {
         }
     }
     fn term(&self, terms: &mut Terms) -> Step<T> {
-        let bytes = self.bytes()?;
-        if bytes.is_empty() || bytes.len() > 16 {
-            return Err("boundary comparison wider than 128 bits".into());
+        match self {
+            Self::Address(_, _, optional) => {
+                let one = terms.constant(1, terms.word());
+                let zero = terms.zero();
+                Ok(optional.map_or(one, |test| terms.pick(test, zero, one)))
+            }
+            Self::Bits(bytes) => {
+                if bytes.is_empty() || bytes.len() > 16 {
+                    return Err("boundary comparison wider than 128 bits".into());
+                }
+                Ok(terms.concat(bytes))
+            }
+            Self::Tuple(_) => failed("expected scalar or address in boundary comparison"),
         }
-        Ok(terms.concat(bytes))
     }
 }
 
@@ -304,6 +313,26 @@ impl State {
     fn typed(&self, m: &mut Module, (ty, op): &llvm::Typed) -> Step<Value> {
         self.operand(m, ty, op)
     }
+
+    fn term(&self, m: &mut Module, ty: &Ty, value: &Value) -> Step<T> {
+        if *ty == Ty::Pointer
+            && let Value::Address(root, at, optional) = value
+        {
+            let object = self.memory.get(*root).ok_or("unknown boundary address")?;
+            let align = object.align.max(1);
+            let base = (*root as u64 + 1)
+                .checked_mul(align)
+                .and_then(|it| it.checked_add(*at as u64))
+                .ok_or("boundary address overflow")?;
+            let raw = m.terms.constant(u128::from(base), m.terms.word());
+            return Ok(optional.map_or(raw, |test| {
+                let zero = m.terms.zero();
+                m.terms.pick(test, zero, raw)
+            }));
+        }
+        value.term(&mut m.terms)
+    }
+
     fn put(&mut self, register: Option<usize>, value: Value) -> Step<()> {
         let reg = register.ok_or("missing boundary SSA result")?;
         if self.registers.insert(reg, value).is_some() {
@@ -396,27 +425,93 @@ impl State {
                 }
                 Ok(())
             }
-            I::Binary(Integer::And, flags, Ty::Int(1), a, b)
-                if *flags == llvm::Flags::default() =>
-            {
-                let a = self.operand(m, &Ty::Int(1), a)?.term(&mut m.terms)?;
-                let b = self.operand(m, &Ty::Int(1), b)?.term(&mut m.terms)?;
-                self.put(result, Value::Bits(vec![m.terms.and(a, b)]))
+            I::Binary(
+                op @ (Integer::Add
+                | Integer::Sub
+                | Integer::Mul
+                | Integer::And
+                | Integer::Or
+                | Integer::Xor),
+                flags,
+                ty,
+                a,
+                b,
+            ) if *flags == llvm::Flags::default() && matches!(ty, Ty::Int(_)) => {
+                let left = self.operand(m, ty, a)?;
+                let right = self.operand(m, ty, b)?;
+                let left = left.term(&mut m.terms)?;
+                let right = right.term(&mut m.terms)?;
+                let arithmetic = match op {
+                    Integer::Add => Some(None),
+                    Integer::Sub => Some(Some(false)),
+                    Integer::Mul => Some(Some(true)),
+                    _ => None,
+                };
+                let value = if let Some(arithmetic) = arithmetic {
+                    match arithmetic {
+                        None => m.terms.add(left, right),
+                        Some(false) => m.terms.sub(left, right),
+                        Some(true) => m.terms.binary(Op::Mul, left, right),
+                    }
+                } else {
+                    let op = match op {
+                        Integer::And => Op::And,
+                        Integer::Or => Op::Or,
+                        Integer::Xor => Op::Xor,
+                        _ => unreachable!(),
+                    };
+                    m.terms.binary(op, left, right)
+                };
+                self.put(result, Value::Bits(bits(&mut m.terms, value)))
             }
-            I::Compare(op @ (Compare::Eq | Compare::Ne), ty, a, b) => {
-                let a = self.operand(m, ty, a)?.term(&mut m.terms)?;
-                let b = self.operand(m, ty, b)?.term(&mut m.terms)?;
-                let mut test = m.terms.equal(a, b);
-                if *op == Compare::Ne {
-                    test = m.terms.not(test);
+            I::Compare(op, ty, a, b) => {
+                let a = self.operand(m, ty, a)?;
+                let b = self.operand(m, ty, b)?;
+                let a = a.term(&mut m.terms)?;
+                let b = b.term(&mut m.terms)?;
+                if m.terms.width(a) != m.terms.width(b) {
+                    return failed(format!(
+                        "boundary comparison width mismatch for {}: {} and {}",
+                        line.text,
+                        m.terms.width(a),
+                        m.terms.width(b)
+                    ));
                 }
+                let test = match op {
+                    Compare::Eq => m.terms.equal(a, b),
+                    Compare::Ne => {
+                        let equal = m.terms.equal(a, b);
+                        m.terms.not(equal)
+                    }
+                    Compare::Ult => m.terms.less(false, a, b),
+                    Compare::Ule => {
+                        let greater = m.terms.less(false, b, a);
+                        m.terms.not(greater)
+                    }
+                    Compare::Ugt => m.terms.less(false, b, a),
+                    Compare::Uge => {
+                        let less = m.terms.less(false, a, b);
+                        m.terms.not(less)
+                    }
+                    Compare::Slt => m.terms.less(true, a, b),
+                    Compare::Sle => {
+                        let greater = m.terms.less(true, b, a);
+                        m.terms.not(greater)
+                    }
+                    Compare::Sgt => m.terms.less(true, b, a),
+                    Compare::Sge => {
+                        let less = m.terms.less(true, a, b);
+                        m.terms.not(less)
+                    }
+                };
                 self.put(result, Value::Bits(vec![test]))
             }
             I::Select((Ty::Int(1), test), (yes_ty, yes), (no_ty, no)) => {
                 if yes_ty != no_ty {
                     return failed("select has different boundary types");
                 }
-                let test = self.operand(m, &Ty::Int(1), test)?.term(&mut m.terms)?;
+                let test_value = self.operand(m, &Ty::Int(1), test)?;
+                let test = test_value.term(&mut m.terms)?;
                 let yes = self.operand(m, yes_ty, yes)?;
                 let no = self.operand(m, no_ty, no)?;
                 let value = match (yes, no) {
@@ -437,7 +532,7 @@ impl State {
             }
             I::Cast(cast, flags, (from_ty, from), to_ty) if *flags == llvm::Flags::default() => {
                 let value = self.operand(m, from_ty, from)?;
-                let term = value.term(&mut m.terms)?;
+                let term = self.term(m, from_ty, &value)?;
                 let width = to_ty.lane_bits(m.llvm.target)?;
                 let converted = match cast {
                     Cast::Trunc if width == 1 && m.terms.width(term) == 8 => {
@@ -446,9 +541,8 @@ impl State {
                     Cast::ZExt if width == 8 && m.terms.width(term) == 1 => {
                         m.terms.zero_extend(term, width)
                     }
-                    Cast::IntToPtr if *to_ty == Ty::Pointer => {
-                        return failed("fabricated boundary pointer");
-                    }
+                    Cast::IntToPtr if *to_ty == Ty::Pointer => term,
+                    Cast::PtrToInt if *from_ty == Ty::Pointer => term,
                     _ => return failed("unsupported boundary cast"),
                 };
                 self.put(result, Value::Bits(bits(&mut m.terms, converted)))
@@ -552,6 +646,14 @@ impl Module<'_> {
     fn valid_tags(&mut self, id: Id, bytes: &[T]) -> Step<T> {
         let (binding, _) = self.binding.ok_or("missing C binding")?;
         let mut valid = self.terms.bit(true);
+        if matches!(self.types.get(id), Type::Bool) {
+            let byte = *bytes.first().ok_or("missing bool boundary byte")?;
+            if self.terms.width(byte) == 1 {
+                return Ok(valid);
+            }
+            let two = self.terms.constant(2, 8);
+            return Ok(self.terms.less(false, byte, two));
+        }
         let (path, args) = match self.types.get(id).clone() {
             Type::Array(element, n) => {
                 let size = self.shape(element)?.size;
@@ -612,23 +714,22 @@ impl Module<'_> {
         for part in arg.outer.parts.iter().flatten() {
             size = size.max(part.at + llvm::stored_bytes(&part.ty, self.llvm.target)?);
         }
-        let mut bytes: Vec<_> = (0..size).map(|_| self.terms.variable(8)).collect();
-        for p in arg.inner.parts.iter().flatten() {
-            if p.ty == Ty::Int(1) {
-                bytes[p.at as usize] = self.terms.variable(1);
-            }
-        }
-        Ok(bytes)
+        Ok((0..size).map(|_| self.terms.variable(8)).collect())
     }
 
-    fn registers_for(&self, pass: &Pass, bytes: &[T]) -> Step<Vec<Value>> {
+    fn registers_for(&mut self, pass: &Pass, bytes: &[T]) -> Step<Vec<Value>> {
         pass.parts
             .as_ref()
             .ok_or("an indirect register value")?
             .iter()
             .map(|part| {
                 let len = llvm::stored_bytes(&part.ty, self.llvm.target)?;
-                Ok(Value::Bits(read(bytes, part.at, len)?.to_vec()))
+                let bytes = read(bytes, part.at, len)?;
+                if part.ty == Ty::Int(1) && bytes.len() == 1 && self.terms.width(bytes[0]) == 8 {
+                    Ok(Value::Bits(vec![self.terms.extract(bytes[0], 0, 1)]))
+                } else {
+                    Ok(Value::Bits(bytes.to_vec()))
+                }
             })
             .collect()
     }
@@ -772,6 +873,16 @@ impl Module<'_> {
         let mut calls = 0;
         while let Some((block, mut state)) = open.pop() {
             if !state.visited.insert(block) {
+                // Slice element guards use one fixed-width scan loop. The first
+                // round checked its load and both ways out. Replaying the same
+                // block would only duplicate that symbolic check, so continue
+                // with the already-open exit path while rejecting other loops.
+                let lines = code.blocks.get(block).ok_or("missing wrapper entry")?;
+                let scans = lines.iter().any(|line| matches!(line.does, I::Load { .. }))
+                    && lines.iter().any(|line| matches!(line.does, I::Branch(..)));
+                if scans {
+                    continue;
+                }
                 return failed("a boundary wrapper loops");
             }
             seen.insert(block);
@@ -887,16 +998,16 @@ impl Module<'_> {
                 }
                 I::Jump(next) => open.push((label(next)?, state)),
                 I::Branch(test, yes, no) => {
-                    let test = state
-                        .operand(self, &Ty::Int(1), test)?
-                        .term(&mut self.terms)?;
+                    let test_value = state.operand(self, &Ty::Int(1), test)?;
+                    let test = test_value.term(&mut self.terms)?;
                     let mut other = state.clone();
                     state.path.push(test);
                     other.path.push(self.terms.not(test));
                     open.extend([(label(yes)?, state), (label(no)?, other)]);
                 }
                 I::Switch(value, default, cases) => {
-                    let tag = state.typed(self, value)?.term(&mut self.terms)?;
+                    let tag_value = state.typed(self, value)?;
+                    let tag = tag_value.term(&mut self.terms)?;
                     let mut other = state.clone();
                     for (number, to) in cases {
                         let mut arm = state.clone();

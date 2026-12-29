@@ -19,6 +19,49 @@ fn cpython_raw::model::python() -> t0 {
     return _0
 }
 
+fn cpython_raw::model::free(_0: t0) -> unit {
+    term t0 = cpython_raw::Owned
+    term t1 = cpython_raw::Object
+    term t2 = alloc::alloc::Global
+    term t3 = impl "alloc::alloc::impl-Allocator-for-Global"
+    term t4 = alloc::boxed::Box<t1, t2, t3>
+    term t5 = impl "cpython_raw::Object::impl-Drop"
+    term t6 = impl "core::ops::impl-Drop-for-T"<t2>
+    term t7 = impl "alloc::boxed::impl-Drop-for-Box-T-A"<t1, t2, t5, t3, t6>
+    let _1: non_null
+    let _2: non_null
+    let _3: non_null
+    let _4: usize
+    let _5: u32
+    let _6: unit
+    let _7: raw_pointer
+    let _8: non_null
+    let _9: non_null
+    with_storage _1: t0 {
+        store *(_1: t0) = _0
+        _2 = address_of *(_1: t0).0.0
+        _6 = call "alloc::boxed::impl-Drop-for-Box-T-A::drop"<t1, t2, t5, t3, t6>(_2)
+        return 0:unit
+    }
+}
+
+fn cpython_raw::model::clear(_0: t0) -> unit {
+    term t0 = cpython_raw::Raised
+    let _1: unit
+    let _2: t0
+    let _3: non_null
+    let _4: non_null
+    let _5: usize
+    let _6: u32
+    let _7: unit
+    let _8: raw_pointer
+    let _9: non_null
+    let _10: non_null
+    _1 = call "cpython_raw::model::extern-only_in_models"()
+    _2 = _0
+    return 0:unit
+}
+
 type cpython_raw::Python {
     term t0 = non_null
     term t1 = core::marker::PhantomData<t0>
@@ -27,5 +70,50 @@ type cpython_raw::Python {
 
 type core::marker::PhantomData<t0> {
     variant()
+}
+
+type cpython_raw::Owned {
+    term t0 = cpython_raw::Object
+    term t1 = alloc::alloc::Global
+    term t2 = impl "alloc::alloc::impl-Allocator-for-Global"
+    term t3 = alloc::boxed::Box<t0, t1, t2>
+    variant(t3)
+}
+
+type cpython_raw::Object {
+    term t0 = u8
+    term t1 = alloc::alloc::Global
+    term t2 = impl "alloc::alloc::impl-Allocator-for-Global"
+    term t3 = alloc::vec::Vec<t0, t1, t2>
+    term t4 = core::option::Option<t3>
+    variant(t4)
+}
+
+type alloc::alloc::Global {
+    variant()
+}
+
+type alloc::boxed::Box<t0, t1, t2> {
+    term t3 = non_null
+    variant(non_null, t1)
+}
+
+type cpython_raw::Raised {
+    variant(unit)
+}
+
+type alloc::vec::Vec<t0, t1, t2> {
+    term t3 = alloc::vec::Header<t0>
+    variant(t3, t1)
+}
+
+type core::option::Option<t0> {
+    variant()
+    variant(t0)
+}
+
+type alloc::vec::Header<t0> {
+    term t1 = non_null
+    variant(non_null, usize, usize)
 }
 

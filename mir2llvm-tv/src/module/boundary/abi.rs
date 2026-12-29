@@ -251,7 +251,7 @@ impl Module<'_> {
         }
         let size = outer.size;
         let mut fields = Vec::new();
-        let parts = if size == 0 {
+        let mut parts = if size == 0 {
             Some(vec![])
         } else if matches!(mode, Mode::Slice(_)) {
             Some(vec![Part::new(0, Ty::Pointer), Part::new(8, Ty::Int(64))])
@@ -287,6 +287,15 @@ impl Module<'_> {
         } else {
             return Err(format!("no C convention for {}", self.types.name(id)).into());
         };
+        // Raw C bools occupy a byte. The fastcc MIR side keeps its one-bit
+        // register, so the boundary contract must describe the widened outer
+        // part independently of the inner pass.
+        if self.types.get(base) == &Type::Bool
+            && let Some([part]) = parts.as_mut().map(Vec::as_mut_slice)
+            && part.ty == Ty::Int(1)
+        {
+            part.ty = Ty::Int(8);
+        }
         outer.parts = parts;
         if outer.parts.is_none() {
             if result {

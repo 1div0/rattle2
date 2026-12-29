@@ -1310,6 +1310,14 @@ impl<'t> Emitter<'t> {
                     [] => Vec::new(),
                     _ => theirs(&mut code, &form, way, &registers),
                 };
+                let values = if self.is_raw_bool(result, way) {
+                    values
+                        .into_iter()
+                        .map(|value| code.value(format_args!("zext i1 {value} to i8")))
+                        .collect()
+                } else {
+                    values
+                };
                 let typed = parts.iter().zip(values);
                 let typed: Vec<_> = typed
                     .map(|(it, value)| format!("{} {value}", it.ty))
@@ -1319,7 +1327,7 @@ impl<'t> Emitter<'t> {
         }
         let head = format!(
             "\n; {path}\ndefine {} @{symbol}({}) #0",
-            result_text(way),
+            self.boundary_result_text(result, way),
             own.join(", ")
         );
         Ok(self.defined(&head, code))
@@ -1345,6 +1353,19 @@ impl<'t> Emitter<'t> {
             return vec![format!("i8 {}", part.attribute).trim_end().to_string()];
         }
         types(way)
+    }
+
+    fn boundary_result_text(&mut self, ty: Id, way: &Way) -> String {
+        if self.is_raw_bool(ty, way) {
+            let Way::Parts(parts) = way else {
+                unreachable!();
+            };
+            let [part] = parts.as_slice() else {
+                unreachable!();
+            };
+            return format!("{} i8", part.attribute).trim_start().to_string();
+        }
+        result_text(way)
     }
 
     fn imported_result_text(&mut self, symbol: &str, ty: Id, way: &Way) -> String {
@@ -1473,6 +1494,10 @@ impl<'t> Emitter<'t> {
                 };
                 let value = code.value(format_args!("{call}"));
                 let values = value::split(&mut code, &ty, parts.len(), value);
+                if !symbol.starts_with("mir2llvm_") && self.is_raw_bool(result, way) {
+                    let invalid = code.value(format_args!("icmp ugt i8 {}, 1", values[0]));
+                    aborts_if(&mut code, &invalid);
+                }
                 if let Some(element) = self.maybe_slice(result) {
                     let raw = room(&mut code, &form.layout, end(parts), 8);
                     put(&mut code, parts, &values, &raw);
@@ -1524,6 +1549,16 @@ impl<'t> Emitter<'t> {
             }
             _ => {
                 code.line(format_args!("{call}"));
+                if let Way::Address(_) = way
+                    && let Some(element) = self.maybe_slice(result)
+                {
+                    let address = code.value(format_args!("load ptr, ptr {returned}, align 8"));
+                    let len_at = value::at(&mut code, &returned, 8);
+                    let len = code.value(format_args!("load i64, ptr {len_at}, align 8"));
+                    let missing = is_missing(&mut code, &address, &len);
+                    aborts_if(&mut code, &missing);
+                    self.check_entering_slice(&mut code, element, &address, &len)?;
+                }
                 if matches!(way, Way::Address(_)) && self.needs_written_check(result)? {
                     written.push(Written {
                         ty: result,
