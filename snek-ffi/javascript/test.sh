@@ -70,7 +70,7 @@ package() {
 library() {
 	local made=$out/library/$1/$2
 	shift 2
-	nix develop .#llvm --command rattle/snek.sh c "$it" "$@" --out "$made"
+	nix/with-llvm.sh rattle/snek.sh c "$it" "$@" --out "$made"
 }
 native() {
 	local it=$1_node
@@ -82,7 +82,7 @@ native() {
 }
 engines() {
 	nix build --no-link --print-out-paths "$PWD#hermes" "$PWD#deno" >"$out/engines"
-	nix develop .#llvm --command clang -print-resource-dir >"$out/resources"
+	snek-ffi/asan.sh >"$out/resources"
 }
 cases() {
 	local it

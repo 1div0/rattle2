@@ -185,7 +185,7 @@ enum Task {
     },
     /// Prove crates, and all below them
     ///
-    /// Without a CRATE, proves all. A program's MIR goes to .tmp/proofs/NAME.mir.
+    /// Without a CRATE, proves all. A program's MIR goes to .tmp/proofs/NAME.mir unless --check is given without --out.
     Prove {
         #[command(flatten)]
         chosen: Chosen,
@@ -421,8 +421,8 @@ struct Kept {
 /// All that a command needs of this checkout and host.
 struct Host {
     repo: Repo,
-    /// Where programs and MIR go.
-    out: PathBuf,
+    /// An explicit --out also requests MIR copies during a check.
+    out: Option<PathBuf>,
     manifest: Manifest,
     externals: Externals,
     mirs: Mirs,
@@ -544,7 +544,7 @@ impl Host {
             lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
             logic: repo::logic(&pins)?,
             tools: repo::tools(&pins, &store)?,
-            out: repo.root.join(".tmp/proofs"),
+            out: None,
             repo,
             store,
             seen,
@@ -1048,7 +1048,11 @@ impl Host {
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
-        let older = take_outputs(&plan, &self.out)?;
+        let out = self
+            .out
+            .clone()
+            .unwrap_or_else(|| self.repo.root.join(".tmp/proofs"));
+        let older = take_outputs(&plan, &out)?;
 
         let toolchain = self.toolchain.clone();
         let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
@@ -1223,6 +1227,10 @@ impl Host {
         // Two crates of one name go to one place, which the last gets.
         let mut exports = BTreeMap::new();
         for export in plan.exports() {
+            // keep_answers reads the store directly. Still invalidate stale exports in take_outputs above.
+            if answers == Answers::Check && self.out.is_none() && export.name.ends_with(".mir") {
+                continue;
+            }
             if let Some(digest) = session
                 .outputs(export.step)
                 .and_then(|it| it.get(&export.path))
@@ -1232,7 +1240,7 @@ impl Host {
         }
         let exports: Vec<_> = exports.into_iter().collect();
         let copied = parallel(&exports, |(name, digest)| {
-            self.copy_out(&older, *digest, &self.out.join(name), !name.contains('.'))
+            self.copy_out(&older, *digest, &out.join(name), !name.contains('.'))
         });
         copied.into_iter().collect::<Result<()>>()?;
         if answers == Answers::Skip {

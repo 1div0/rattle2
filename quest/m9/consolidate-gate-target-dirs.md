@@ -24,7 +24,7 @@ Decided 2026-12-28 (maintainer, `/quest-import` [#647](https://github.com/kixel-
      - **Default design — a bounded 3–4 lane `flock` target pool** (e.g., `.tmp/targets/lane-0..lane-3` acquired by a small `flock` wrapper script, keeping `.tmp/targets/setup` dedicated to `[setup.snek]`/`[setup.mir]` executables so running tests never contend with or overwrite setup binaries), OR
      - **2–3 grouped persistent buckets** (e.g., `setup` for `snek`/FFI binaries, `cargo` for `tools`/`plans`/`plans-standing`/`snek-ffi`/`native`/`ffi`, and `llvm`/`clippy` where warranted) if Step 1/Step 4 measurements demonstrate equivalent concurrent `just ci` p95 wall time without `.cargo-lock` convoys.
    - Verify whether mixing `cargo clippy` (`[tests.clippy]`, [`quest.toml:294`](/quest.toml#L294)) into a `cargo test` lane triggers dependency rebuild churn; if so, keep `clippy` in its own dedicated bucket.
-   - Ensure ARM64 `[tests.prove]` ([`quest.toml:203`](/quest.toml#L203)), `[tests.standalone]` ([`quest.toml:220-221`](/quest.toml#L220-L221)), and [`rattle/test_runner.sh:45-49`](/rattle/test_runner.sh#L45-L49) reuse `.tmp/targets/setup` (or a lane dir) instead of creating a default `target/` directory (if not already landed by [`worktree-disk-and-redundant-nix-cleanup.md`](/quest/m9/worktree-disk-and-redundant-nix-cleanup.md)), and keep [`rattle/snek.sh:21`](/rattle/snek.sh#L21) (`.tmp/targets/snek-core`) from proliferating an extra untracked target dir when `CARGO_TARGET_DIR` is unset.
+   - Ensure ARM64 `[tests.prove]` ([`quest.toml:203`](/quest.toml#L203)), `[tests.standalone]` ([`quest.toml:220-221`](/quest.toml#L220-L221)), and [`rattle/test_runner.sh:45-49`](/rattle/test_runner.sh#L45-L49) reuse `.tmp/targets/setup` (or a lane dir) instead of creating a default `target/` directory (if not already landed by `worktree-disk-and-redundant-nix-cleanup.md`), and keep [`rattle/snek.sh:21`](/rattle/snek.sh#L21) (`.tmp/targets/snek-core`) from proliferating an extra untracked target dir when `CARGO_TARGET_DIR` is unset.
    - Keep every [`quest.toml`](/quest.toml) `run` command checkout-independent so `quest test --explain-key` cache keys stay identical across worktree paths (preserving `ce9909909`'s key-stability invariant).
 
 3. **Audit and prune redundant `.tmp/targets/crates/*` isolation in `snek test`:**
@@ -47,7 +47,6 @@ Decided 2026-12-28 (maintainer, `/quest-import` [#647](https://github.com/kixel-
 
 ## Related
 
-- [Cut per-worktree .tmp bloat and redundant nix develop .#llvm spawns](/quest/m9/worktree-disk-and-redundant-nix-cleanup.md) - sibling disk cleanup covering ephemeral `.tmp/` artifacts and default `target/` leaks
 - [Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts](/quest/m9/narrow-gate-blast-radius-and-ffi-parallelism.md) - reuses `.tmp/targets/setup` (not a new `setup-ffi` dir) for feature-scoped `[setup.snek-ffi]`
 - [Add SNEK_JOBS / QUEST_WORKERS caps, flock heavy-step pool, and hard-link staging](/quest/m9/snek-concurrency-governor-and-hardlink-staging.md) - companion multi-agent concurrency governor in `snek` and `quest.toml`
 - [Remove React Native target from snek ffi, snek c, and docs](/quest/m13/remove-react-native.md) - concurrent PR editing `quest.toml`

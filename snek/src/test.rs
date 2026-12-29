@@ -171,7 +171,7 @@ stack = 4096
         lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
         logic: Logic::default(),
         tools: Tools::default(),
-        out: repo.root.join(".tmp/proofs"),
+        out: None,
         seen: repo.seen(),
         repo,
         store,
