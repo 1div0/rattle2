@@ -486,10 +486,22 @@ This is **tested**, and not proven. [Its tests](../rattle-lower/src/mono/effects
 
 ## Publishing a packed FFI release
 
-`snek ffi publish` validates a directory made by `snek ffi pack`, checks its source commit, version, committed MIR digests, Rattle pin and per-archive `snek-ffi.json` attestations, then invokes the native ecosystem CLIs. Select targets with `--lang c,cpp,go,swift,python,kotlin,node,web` and use `--artifacts DIR` to resume from a particular pack. `--dry-run` runs validation and the platform dry-run commands without uploading or pushing the source baseline tag.
+`snek ffi publish` validates a directory made by `snek ffi pack`, checks its source commit, version, committed MIR digests, Rattle pin, complete target coverage and per-archive `snek-ffi.json` attestations, then invokes the native ecosystem CLIs. Select targets with `--lang c,cpp,go,swift,python,kotlin,node,web` and use `--artifacts DIR` to resume from a particular pack. `--dry-run` runs validation and the platform dry-run commands without uploading or pushing the source baseline tag.
 
 The command discovers the previous `<library>-ffi-v<version>` tag from `origin` and refuses a missing local baseline. `--first-release` is accepted only when no earlier FFI tag exists. `--max` tightens `[release].policy`, while `--no-check` skips that policy ceiling. FFI changes are checked against both the Rattle `Interface` reachable from the configured exports and `api.json` when it exists. A breaking change requires an incompatible package version.
 
 Node and Web use `npm publish`, Python uses `uv publish` or `twine`, Kotlin uses Maven's deploy task, C and C++ use `gh release`, and Go and Swift commit and tag their configured destination repositories. Swift and Go require `--swift-repo` or `--go-repo` when no `[release.ffi.NAME]` destination is configured. Publishing always creates `<library>-ffi-v<version>` at the attested source commit, including npm- and PyPI-only releases.
 
-Rattle's proof covers the MIR only. Interface diffing, lock comparison, artifact attestation, registry checks and publishing are tested.
+Publish targets may be configured in the root `snek.toml`.
+
+```toml
+[release.ffi.NAME]
+swift_repo = "git@github.com:OWNER/NAME-swift.git"
+go_repo = "https://github.com/OWNER/NAME-go.git"
+maven_group = "ai.kixel"
+maven_url = "https://MAVEN_HOST/repository/releases"
+```
+
+`--swift-repo`, `--go-repo` and `--maven-group` override the matching per-library key. Maven can also take its upload URL from `MAVEN_REPOSITORY_URL`. Maven publication reuses the packed POM, attaches an Android AAR with the `android` classifier, checks the Maven DNS ownership record and performs a static AAR load preflight before upload.
+
+Rattle's proof covers the MIR only. Interface diffing, lock comparison, artifact attestation, registry checks and publishing command paths are tested with offline fixtures and stub CLIs. Real registry uploads remain platform operations.

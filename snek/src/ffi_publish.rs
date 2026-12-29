@@ -24,6 +24,7 @@ use semver::Version;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+use snek_ffi::Caller;
 use snek_ffi::lock::Lock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -97,7 +98,16 @@ struct Attestation {
     mir: Value,
     name: String,
     version: String,
+    #[serde(default)]
+    targets: Option<BTreeSet<String>>,
     files: BTreeMap<String, String>,
+}
+
+#[derive(Debug)]
+struct HistoricalLibrary {
+    crates: Vec<String>,
+    exports: BTreeMap<String, Vec<String>>,
+    paths: BTreeMap<String, String>,
 }
 
 pub(crate) fn run(request: Request<'_>) -> Result<()> {
@@ -168,13 +178,36 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         request.swift_repo.as_deref(),
         request.go_repo.as_deref(),
     )?;
+    let maven_url = configured_maven_url(&repo.root, &metadata.name)?;
+    let maven_group = request
+        .maven_group
+        .clone()
+        .or(configured_maven_group(&repo.root, &metadata.name)?);
+    if let Some(group) = &maven_group {
+        validate_maven_group(group)?;
+    }
+    if let Some(go_repo) = go_repo.as_deref()
+        && languages.contains(&Language::Go)
+    {
+        go_module_path_for_version(go_repo, &metadata.version)?;
+    }
+    if languages.contains(&Language::Kotlin) && !request.dry_run {
+        ensure!(
+            maven_url.is_some(),
+            "Kotlin publishing needs release.ffi.{}.maven_url or MAVEN_REPOSITORY_URL",
+            metadata.name
+        );
+    }
     let registry_prior = registry_has_prior(
+        &repo.root,
         &metadata.name,
         &metadata.version,
         &languages,
         request.dry_run,
         swift_repo.as_deref(),
         go_repo.as_deref(),
+        maven_url.as_deref(),
+        maven_group.as_deref(),
     )?;
     let base = discover_baseline(
         &repo.root,
@@ -188,18 +221,7 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         "a requested registry already has an earlier version, but no local source baseline is available"
     );
     let level = match base.as_deref() {
-        Some(reference) => check_baseline(
-            &repo,
-            &folder,
-            library,
-            reference,
-            languages.iter().any(|it| {
-                matches!(
-                    it,
-                    Language::C | Language::Cpp | Language::Go | Language::Swift
-                )
-            }),
-        )?,
+        Some(reference) => check_baseline(&repo, &folder, library, reference, &languages)?,
         None => Level::None,
     };
     if let Some(ceiling) = active_ceiling(
@@ -227,11 +249,8 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         );
     }
     check_tools(&languages, request.dry_run)?;
-    let release_needs_tag = languages
-        .iter()
-        .any(|it| matches!(it, Language::C | Language::Cpp | Language::Swift));
-    if !request.dry_run && release_needs_tag {
-        source_tag(&repo.root, &metadata.name, &metadata.version, &commit)?;
+    if !request.dry_run {
+        source_tag_check(&repo.root, &metadata.name, &metadata.version, &commit)?;
     }
     dispatch(
         &repo,
@@ -311,6 +330,7 @@ fn verify_artifacts(
     let mut result = BTreeMap::new();
     for &language in languages {
         let mut files = Vec::new();
+        let mut targets = BTreeSet::new();
         for name in &metadata.artifacts {
             if matches_artifact(language, name) {
                 let path = root.join(name);
@@ -319,13 +339,13 @@ fn verify_artifacts(
                     "metadata names missing artifact {}",
                     path.display()
                 );
-                verify_artifact(
+                targets.extend(verify_artifact(
                     &path,
                     &metadata.name,
                     &metadata.version,
                     &metadata.source_commit,
                     &metadata.mir,
-                )?;
+                )?);
                 files.push(path);
             }
         }
@@ -334,6 +354,16 @@ fn verify_artifacts(
             "packed artifacts contain no {} package",
             language_name(language)
         );
+        let expected = expected_targets(language);
+        if !expected.is_empty() {
+            ensure!(
+                targets == expected,
+                "packed {} artifacts cover {:?}, expected {:?}. Repack without --target",
+                language_name(language),
+                targets,
+                expected
+            );
+        }
         result.insert(language, files);
     }
     Ok(result)
@@ -362,13 +392,22 @@ fn verify_artifact(
     version: &str,
     commit: &str,
     mir: &BTreeMap<String, String>,
-) -> Result<()> {
+) -> Result<BTreeSet<String>> {
     let mut attestations = Vec::new();
+    let mut attestation_bytes = BTreeMap::new();
     let mut files = BTreeMap::new();
     if path.to_string_lossy().ends_with(".tar.gz") || path.to_string_lossy().ends_with(".tgz") {
         let mut archive = tar::Archive::new(GzDecoder::new(File::open(path)?));
         for entry in archive.entries()? {
             let mut entry = entry?;
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_pax_global_extensions()
+                || entry_type.is_pax_local_extensions()
+                || entry_type.is_symlink()
+                || entry_type.is_hard_link()
+            {
+                continue;
+            }
             let file = entry.path()?.to_string_lossy().into_owned();
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes)?;
@@ -377,8 +416,13 @@ fn verify_artifact(
                 .file_name()
                 .is_some_and(|it| it == "snek-ffi.json")
             {
+                ensure!(
+                    attestation_bytes.insert(file, bytes.clone()).is_none(),
+                    "{} contains duplicate attestation",
+                    path.display()
+                );
                 attestations.push(serde_json::from_slice::<Attestation>(&bytes)?);
-            } else if entry.header().entry_type().is_file() {
+            } else if entry_type.is_file() {
                 files.insert(file.to_string(), bytes);
             } else {
                 bail!("{} contains unsupported tar entry {file}", path.display());
@@ -396,6 +440,11 @@ fn verify_artifact(
                 .file_name()
                 .is_some_and(|it| it == "snek-ffi.json")
             {
+                ensure!(
+                    attestation_bytes.insert(file, bytes.clone()).is_none(),
+                    "{} contains duplicate attestation",
+                    path.display()
+                );
                 attestations.push(serde_json::from_slice::<Attestation>(&bytes)?);
             } else if !entry.is_dir() {
                 ensure!(
@@ -412,6 +461,7 @@ fn verify_artifact(
         "{} has no snek-ffi.json attestation",
         path.display()
     );
+    let mut targets = BTreeSet::new();
     for attestation in attestations {
         ensure!(
             attestation.name == name,
@@ -432,6 +482,14 @@ fn verify_artifact(
             attestation.source_commit,
             commit
         );
+        ensure!(
+            attestation.glue.is_none() || attestation.targets.is_some(),
+            "{} has no native target coverage in its attestation",
+            path.display()
+        );
+        if let Some(attestation_targets) = &attestation.targets {
+            targets.extend(attestation_targets.iter().cloned());
+        }
         for (file, expected) in &attestation.files {
             let bytes = files
                 .get(file)
@@ -456,7 +514,7 @@ fn verify_artifact(
                 "{} has un-attested archive files",
                 path.display()
             );
-            verify_record(&files, &attestation.files, path)?;
+            verify_record(&files, &attestation.files, &attestation_bytes, path)?;
         }
         match (attestation.glue, attestation.mir) {
             (Some(glue), Value::String(hash)) => ensure!(
@@ -481,7 +539,61 @@ fn verify_artifact(
             ),
         }
     }
-    Ok(())
+    Ok(targets)
+}
+
+fn expected_targets(language: Language) -> BTreeSet<String> {
+    let targets = match language {
+        Language::C | Language::Cpp => &[
+            "android-arm64",
+            "android-x64",
+            "ios-arm64",
+            "ios-simulator-arm64",
+            "linux-arm64",
+            "linux-x64",
+            "mac-arm64",
+            "mac-x64",
+            "windows-arm64",
+            "windows-x64",
+        ][..],
+        Language::Go => &[
+            "linux-x64",
+            "linux-arm64",
+            "mac-x64",
+            "mac-arm64",
+            "windows-x64",
+            "windows-arm64",
+        ][..],
+        Language::Swift => &["ios-arm64", "ios-simulator-arm64", "mac-arm64", "mac-x64"][..],
+        Language::Python => &[
+            "linux-x64",
+            "linux-arm64",
+            "mac-x64",
+            "mac-arm64",
+            "windows-x64",
+            "windows-arm64",
+        ][..],
+        Language::Kotlin => &[
+            "linux-x64",
+            "linux-arm64",
+            "mac-x64",
+            "mac-arm64",
+            "windows-x64",
+            "windows-arm64",
+            "android-x64",
+            "android-arm64",
+        ][..],
+        Language::Node => &[
+            "linux-x64",
+            "linux-arm64",
+            "mac-x64",
+            "mac-arm64",
+            "android-x64",
+            "android-arm64",
+        ][..],
+        Language::Web => &[][..],
+    };
+    targets.iter().map(|it| (*it).to_owned()).collect()
 }
 
 fn validate_archive_path(file: &str, archive: &Path) -> Result<()> {
@@ -507,6 +619,7 @@ fn validate_archive_path(file: &str, archive: &Path) -> Result<()> {
 fn verify_record(
     files: &BTreeMap<String, Vec<u8>>,
     attested: &BTreeMap<String, String>,
+    attestations: &BTreeMap<String, Vec<u8>>,
     archive: &Path,
 ) -> Result<()> {
     let record_name = files
@@ -515,6 +628,7 @@ fn verify_record(
         .context("wheel has no RECORD")?;
     let text = std::str::from_utf8(&files[record_name])?;
     let mut found = BTreeSet::new();
+    let mut found_attestations = BTreeSet::new();
     for line in text.lines() {
         let (file, rest) = line
             .split_once(',')
@@ -525,6 +639,25 @@ fn verify_record(
                 "{} has a hashed RECORD entry",
                 archive.display()
             );
+            continue;
+        }
+        if let Some(bytes) = attestations.get(file) {
+            let (hash, size) = rest
+                .split_once(',')
+                .with_context(|| format!("{} has malformed RECORD entry", archive.display()))?;
+            let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(snek::Digest::of(bytes).as_bytes());
+            ensure!(
+                format!("sha256={digest}") == hash,
+                "{} RECORD hashes {file} incorrectly",
+                archive.display()
+            );
+            ensure!(
+                size.parse::<usize>()? == bytes.len(),
+                "{} RECORD sizes {file} incorrectly",
+                archive.display()
+            );
+            found_attestations.insert(file.to_owned());
             continue;
         }
         let (hash, size) = rest
@@ -561,15 +694,24 @@ fn verify_record(
         "{} RECORD omits attested files",
         archive.display()
     );
+    ensure!(
+        found_attestations.len() == attestations.len(),
+        "{} RECORD omits attestation files",
+        archive.display()
+    );
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 fn registry_has_prior(
+    root: &Path,
     name: &str,
     version: &str,
     languages: &[Language],
     _dry: bool,
     swift_repo: Option<&str>,
     go_repo: Option<&str>,
+    maven_url: Option<&str>,
+    maven_group: Option<&str>,
 ) -> Result<bool> {
     let requested = Version::parse(version).context("--version is not valid semver")?;
     let mut packages = Vec::new();
@@ -665,12 +807,10 @@ fn registry_has_prior(
                 let Some((_, reference)) = line.split_once('\t') else {
                     continue;
                 };
-                let Some(tag) = reference
-                    .strip_prefix("refs/tags/")
-                    .and_then(|it| it.strip_suffix("^{}"))
-                else {
+                let Some(tag) = reference.strip_prefix("refs/tags/") else {
                     continue;
                 };
+                let tag = tag.strip_suffix("^{}").unwrap_or(tag);
                 let tag = tag.strip_prefix(prefix).unwrap_or(tag);
                 if Version::parse(tag)
                     .ok()
@@ -681,7 +821,89 @@ fn registry_has_prior(
             }
         }
     }
+    if languages
+        .iter()
+        .any(|it| matches!(it, Language::C | Language::Cpp | Language::Swift))
+    {
+        let output = Command::new("git")
+            .args(["ls-remote", "--tags", "origin"])
+            .current_dir(root)
+            .output()
+            .context("checking GitHub release tags")?;
+        ensure!(
+            output.status.success(),
+            "checking GitHub release tags failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        let prefix = format!("{name}-ffi-v");
+        for line in String::from_utf8(output.stdout)?.lines() {
+            let Some((_, reference)) = line.split_once('\t') else {
+                continue;
+            };
+            let tag = reference
+                .strip_prefix("refs/tags/")
+                .unwrap_or_default()
+                .strip_suffix("^{}")
+                .unwrap_or_else(|| reference.strip_prefix("refs/tags/").unwrap_or_default());
+            if let Some(tag) = tag.strip_prefix(&prefix)
+                && Version::parse(tag).ok().is_some_and(|it| it < requested)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    if languages.contains(&Language::Kotlin)
+        && let Some(url) = maven_url
+        && maven_has_prior(url, name, &requested, maven_group)?
+    {
+        return Ok(true);
+    }
     Ok(false)
+}
+
+fn maven_has_prior(
+    url: &str,
+    name: &str,
+    requested: &Version,
+    group: Option<&str>,
+) -> Result<bool> {
+    validate_maven_url(url)?;
+    let metadata_url = format!(
+        "{}/{}/{}/maven-metadata.xml",
+        url.trim_end_matches('/'),
+        group.unwrap_or("ai.kixel").replace('.', "/"),
+        name
+    );
+    let output = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            &metadata_url,
+        ])
+        .output()
+        .with_context(|| format!("checking Maven metadata at {metadata_url}"))?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        ensure!(
+            error.contains("404"),
+            "Maven registry check failed: {}",
+            error.trim()
+        );
+        return Ok(false);
+    }
+    Ok(String::from_utf8(output.stdout)?
+        .split('<')
+        .filter_map(|part| {
+            part.strip_prefix("version>")
+                .and_then(|it| it.split_once('<'))
+                .map(|(it, _)| it)
+        })
+        .filter_map(|it| Version::parse(it).ok())
+        .any(|it| it < *requested))
 }
 fn discover_baseline(
     root: &Path,
@@ -758,17 +980,22 @@ fn active_ceiling(
     max: Option<Ceiling>,
     no_check: bool,
 ) -> Result<Option<Ceiling>> {
+    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
+    let release = table
+        .get("release")
+        .map(|value| value.as_table().context("[release] must be a table"))
+        .transpose()?;
+    let policy = release
+        .and_then(|it| it.get("policy"))
+        .map(|value| value.as_table().context("[release.policy] must be a table"))
+        .transpose()?;
+    let groups = release
+        .and_then(|it| it.get("groups"))
+        .map(|value| value.as_table().context("[release.groups] must be a table"))
+        .transpose()?;
     if no_check {
         return Ok(max);
     }
-    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
-    let release = table.get("release").and_then(toml::Value::as_table);
-    let policy = release
-        .and_then(|it| it.get("policy"))
-        .and_then(toml::Value::as_table);
-    let groups = release
-        .and_then(|it| it.get("groups"))
-        .and_then(toml::Value::as_table);
     let group = groups.and_then(|groups| {
         groups.iter().find_map(|(group, values)| {
             let values = values.as_array()?;
@@ -783,10 +1010,14 @@ fn active_ceiling(
         .into_iter()
         .flatten()
         .find_map(|key| {
-            policy
-                .and_then(|policy| policy.get(key))
-                .and_then(toml::Value::as_str)
+            let value = policy.and_then(|policy| policy.get(key))?;
+            Some(
+                value
+                    .as_str()
+                    .with_context(|| format!("[release.policy.{key}] must be a string")),
+            )
         })
+        .transpose()?
         .map(parse_ceiling)
         .transpose()?;
     Ok(match (configured, max) {
@@ -807,7 +1038,7 @@ fn check_baseline(
     folder: &Path,
     library: bool,
     reference: &str,
-    c_required: bool,
+    languages: &[Language],
 ) -> Result<Level> {
     let mut level = Level::None;
     let lock = folder.join(snek_ffi::lock::FILE);
@@ -819,6 +1050,12 @@ fn check_baseline(
         ],
     );
     let old_has_lock = old_lock.is_ok();
+    let c_required = languages.iter().any(|it| {
+        matches!(
+            it,
+            Language::C | Language::Cpp | Language::Go | Language::Swift
+        )
+    });
     let generated = (c_required || lock.is_file())
         .then(|| {
             snek_ffi::read(folder, snek_ffi::Caller::C)
@@ -881,8 +1118,7 @@ fn check_baseline(
     let old_archive = if library {
         let archive = archive_at(&repo.root, reference)?;
         let path = archive.path().join(relative(&repo.root, folder)?);
-        let old_library =
-            rattle_lower::library::Library::read(&path).map_err(anyhow::Error::msg)?;
+        let old_library = historical_library(&archive, &path, &current_source, &repo.root)?;
         Some((archive, old_library))
     } else {
         None
@@ -905,12 +1141,21 @@ fn check_baseline(
         }
     }
     for name in names {
+        if old_library.is_some_and(|old| !old.crates.contains(&name)) {
+            println!("{name}: crate was added since the baseline, so no MIR baseline exists");
+            level = level.max(Level::Additive);
+            continue;
+        }
         let path = current_source
             .crate_folders
             .get(&name)
             .with_context(|| format!("no current folder for MIR crate {name}"))?;
         let relative_path = relative(&repo.root, path)?;
-        let old = match baseline::load(reference, Path::new(&relative_path), &cache, url)? {
+        let old_relative_path = old_library
+            .and_then(|old| old.paths.get(&name))
+            .map(String::as_str)
+            .unwrap_or(&relative_path);
+        let old = match baseline::load(reference, Path::new(old_relative_path), &cache, url)? {
             Baseline::Loaded(package) => package,
             Baseline::OlderSchema { version } => {
                 println!("{name}: baseline MIR schema {version} is older");
@@ -920,12 +1165,7 @@ fn check_baseline(
         };
         let now = load_current(path, &cache, url)?;
         let old_exports = if let Some(old_library) = &old_library {
-            old_library
-                .modules
-                .iter()
-                .filter(|module| module.of == name || module.name.as_deref() == Some(name.as_str()))
-                .flat_map(|module| module.exports.clone())
-                .collect()
+            old_library.exports.get(&name).cloned().unwrap_or_default()
         } else {
             exports_at(&repo.root, reference, path)?
         };
@@ -935,8 +1175,16 @@ fn check_baseline(
             .filter(|module| module.of == name || module.name.as_deref() == Some(name.as_str()))
             .flat_map(|module| module.exports.clone())
             .collect();
-        let report =
-            snek_semver::diff_with_export_lists(&old, &now, &old_exports, &now_exports, &[], &[]);
+        let old_refused = ffi_refused_at(&repo.root, reference, old_relative_path, languages)?;
+        let new_refused = ffi_refused_now(path, languages)?;
+        let report = snek_semver::diff_with_export_lists(
+            &old,
+            &now,
+            &old_exports,
+            &now_exports,
+            &old_refused,
+            &new_refused,
+        );
         if !report.breaks.is_empty() {
             level = Level::Breaking;
         } else if level < Level::Additive && !report.additions.is_empty() {
@@ -993,6 +1241,175 @@ fn baseline_version(
     )
 }
 
+fn historical_library(
+    archive: &TempDir,
+    folder: &Path,
+    current: &rattle_lower::library::Library,
+    root: &Path,
+) -> Result<HistoricalLibrary> {
+    let text = fs::read_to_string(folder.join("library.toml"))
+        .context("baseline library has no library.toml")?;
+    let table: toml::Table = text.parse().context("parse baseline library.toml")?;
+    let listed = table
+        .get("crates")
+        .and_then(toml::Value::as_array)
+        .context("baseline library.toml has no crates array")?;
+    let mut crates = Vec::new();
+    let mut exports = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    for item in listed {
+        let item = item
+            .as_table()
+            .context("baseline library.toml crate entry must be a table")?;
+        let name = item
+            .get("crate")
+            .and_then(toml::Value::as_str)
+            .context("baseline library.toml crate entry has no crate")?
+            .to_owned();
+        let values = if let Some(values) = item.get("exports") {
+            values
+                .as_array()
+                .context("baseline library exports must be an array")?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .context("baseline library export must be a string")
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            let path = current
+                .crate_folders
+                .get(&name)
+                .map(|path| relative(root, path))
+                .transpose()?
+                .map(|path| archive.path().join(path).join("snek.toml"));
+            let path = path.context(format!("no historical path for crate {name}"))?;
+            let source: toml::Table = fs::read_to_string(&path)
+                .with_context(|| format!("read historical {name} manifest"))?
+                .parse()
+                .with_context(|| format!("parse historical {name} manifest"))?;
+            exports_table(&source)
+        };
+        let crate_name = name.clone();
+        crates.push(crate_name.clone());
+        exports.insert(name, values);
+        if let Some(path) = historical_crate_folder(archive.path(), &crate_name)? {
+            let path = path
+                .strip_prefix(archive.path())
+                .context("historical crate path escaped archive")?
+                .to_string_lossy()
+                .replace('\\', "/");
+            paths.insert(crate_name, path);
+        }
+    }
+    Ok(HistoricalLibrary {
+        crates,
+        exports,
+        paths,
+    })
+}
+
+fn historical_crate_folder(root: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let mut pending = vec![root.to_owned()];
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if entry.file_name() != "snek.toml" {
+                continue;
+            }
+            let table: toml::Table = match fs::read_to_string(&path)
+                .and_then(|text| text.parse::<toml::Table>().map_err(std::io::Error::other))
+            {
+                Ok(table) => table,
+                Err(_) => continue,
+            };
+            let package = table
+                .get("rs")
+                .and_then(toml::Value::as_table)
+                .and_then(|value| value.get("package"))
+                .and_then(toml::Value::as_str);
+            if package == Some(name) || path.parent().is_some_and(|parent| parent.ends_with(name)) {
+                return Ok(path.parent().map(Path::to_owned));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn callers(languages: &[Language]) -> Vec<Caller> {
+    let mut result = Vec::new();
+    for caller in languages.iter().map(|language| match language {
+        Language::C | Language::Cpp | Language::Go | Language::Swift => Caller::C,
+        Language::Python => Caller::Python,
+        Language::Kotlin => Caller::Kotlin,
+        Language::Node | Language::Web => Caller::JavaScript,
+    }) {
+        if !result.contains(&caller) {
+            result.push(caller);
+        }
+    }
+    result
+}
+
+fn ffi_refused_now(folder: &Path, languages: &[Language]) -> Result<Vec<String>> {
+    let mut refused = BTreeSet::new();
+    for caller in callers(languages) {
+        refused.extend(snek_ffi::refused(folder, caller).map_err(anyhow::Error::msg)?);
+    }
+    Ok(refused.into_iter().collect())
+}
+
+fn ffi_refused_at(
+    root: &Path,
+    reference: &str,
+    relative_path: &str,
+    languages: &[Language],
+) -> Result<Vec<String>> {
+    let text = match git(
+        root,
+        &["show", &format!("{reference}:{relative_path}/snek.toml")],
+    ) {
+        Ok(text) => text,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let table: toml::Table = text.parse().context("parse baseline snek.toml")?;
+    let ffi = table
+        .get("ffi")
+        .map(|value| value.as_table().context("baseline [ffi] must be a table"))
+        .transpose()?
+        .cloned()
+        .unwrap_or_default();
+    let list = |key: &str| -> Result<Vec<String>> {
+        ffi.get(key)
+            .map(|value| {
+                value
+                    .as_array()
+                    .context("baseline FFI refusal list must be an array")?
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .map(str::to_owned)
+                            .context("baseline FFI refusal must be a string")
+                    })
+                    .collect()
+            })
+            .unwrap_or_else(|| Ok(Vec::new()))
+    };
+    let mut refused = BTreeSet::from_iter(list("refused")?);
+    if callers(languages).contains(&Caller::Python) {
+        refused.extend(list("refused-by-python")?);
+    }
+    Ok(refused.into_iter().collect())
+}
+
 fn exports_at(root: &Path, reference: &str, path: &Path) -> Result<Vec<String>> {
     let file = if path.join("library.toml").is_file() {
         "library.toml"
@@ -1026,14 +1443,22 @@ fn archive_at(root: &Path, reference: &str) -> Result<TempDir> {
     let mut archive = tar::Archive::new(&output.stdout[..]);
     for entry in archive.entries()? {
         let mut entry = entry?;
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_pax_global_extensions()
+            || entry_type.is_pax_local_extensions()
+            || entry_type.is_symlink()
+            || entry_type.is_hard_link()
+        {
+            continue;
+        }
         let path = entry.path()?.to_string_lossy().into_owned();
         validate_archive_path(&path, Path::new("git baseline"))?;
         ensure!(
-            entry.header().entry_type().is_file() || entry.header().entry_type().is_dir(),
+            entry_type.is_file() || entry_type.is_dir(),
             "git archive contains unsupported entry {path}"
         );
         let destination = temp.path().join(&path);
-        if entry.header().entry_type().is_dir() {
+        if entry_type.is_dir() {
             fs::create_dir_all(destination)?;
         } else {
             if let Some(parent) = destination.parent() {
@@ -1078,7 +1503,7 @@ fn exports_table(table: &toml::Table) -> Vec<String> {
 fn cache_dir() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .or_else(std::env::home_dir)
+        .or_else(|| std::env::home_dir().map(|path| path.join(".cache")))
         .context("no cache directory")?;
     let path = root.join("snek");
     fs::create_dir_all(&path)?;
@@ -1146,34 +1571,161 @@ fn check_destinations(
     go: Option<&str>,
 ) -> Result<(Option<String>, Option<String>)> {
     let table: toml::Table = fs::read_to_string(repo.root.join("snek.toml"))?.parse()?;
-    let config = table
+    let release = table
         .get("release")
-        .and_then(toml::Value::as_table)
-        .and_then(|it| it.get("ffi"))
-        .and_then(toml::Value::as_table)
-        .and_then(|it| it.get(name))
-        .and_then(toml::Value::as_table);
-    let configured = |key| {
+        .map(|value| value.as_table().context("[release] must be a table"))
+        .transpose()?;
+    let ffi = release
+        .and_then(|value| value.get("ffi"))
+        .map(|value| value.as_table().context("[release.ffi] must be a table"))
+        .transpose()?;
+    let config = ffi
+        .and_then(|value| value.get(name))
+        .map(|value| {
+            value
+                .as_table()
+                .context("[release.ffi.NAME] must be a table")
+        })
+        .transpose()?;
+    let configured = |key| -> Result<Option<String>> {
         config
             .and_then(|it| it.get(key))
-            .and_then(toml::Value::as_str)
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .with_context(|| format!("[release.ffi.{name}.{key}] must be a string"))
+            })
+            .transpose()
     };
-    let swift = swift
-        .map(str::to_owned)
-        .or_else(|| configured("swift_repo").map(str::to_owned));
-    let go = go
-        .map(str::to_owned)
-        .or_else(|| configured("go_repo").map(str::to_owned));
+    let swift = swift.map(str::to_owned).or(configured("swift_repo")?);
+    let go = go.map(str::to_owned).or(configured("go_repo")?);
     if languages.contains(&Language::Swift) {
         ensure!(
             swift.is_some(),
             "Swift publishing needs a destination repository"
         );
+        let manifest = repo.manifest()?;
+        let repository = manifest
+            .root()
+            .repository
+            .as_deref()
+            .context("Swift publishing needs repository in snek.toml")?;
+        ensure!(
+            repository.split('/').count() == 2
+                && repository
+                    .split('/')
+                    .all(|part| !part.is_empty() && !part.chars().any(char::is_whitespace)),
+            "repository in snek.toml must be OWNER/NAME for Swift publishing"
+        );
     }
     if languages.contains(&Language::Go) {
         ensure!(go.is_some(), "Go publishing needs a destination repository");
     }
+    if let Some(remote) = &swift {
+        ensure_remote_url(remote, "Swift")?;
+    }
+    if let Some(remote) = &go {
+        ensure_remote_url(remote, "Go")?;
+        go_module_path(remote)?;
+    }
     Ok((swift, go))
+}
+
+fn ensure_remote_url(remote: &str, language: &str) -> Result<()> {
+    ensure!(
+        !remote.trim().is_empty(),
+        "{language} destination repository is empty"
+    );
+    ensure!(
+        remote.starts_with("https://")
+            || remote.starts_with("ssh://")
+            || remote.starts_with("git+")
+            || remote.starts_with("git@")
+            || remote.starts_with("file://")
+            || Path::new(remote).is_absolute(),
+        "{language} destination repository must be an HTTPS or SSH Git URL"
+    );
+    Ok(())
+}
+
+fn configured_maven_url(root: &Path, name: &str) -> Result<Option<String>> {
+    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
+    let release = table
+        .get("release")
+        .map(|value| value.as_table().context("[release] must be a table"))
+        .transpose()?;
+    let ffi = release
+        .and_then(|value| value.get("ffi"))
+        .map(|value| value.as_table().context("[release.ffi] must be a table"))
+        .transpose()?;
+    let config = ffi
+        .and_then(|value| value.get(name))
+        .map(|value| {
+            value
+                .as_table()
+                .context("[release.ffi.NAME] must be a table")
+        })
+        .transpose()?;
+    let configured = config
+        .and_then(|value| value.get("maven_url"))
+        .map(|value| value.as_str().context("maven_url must be a string"))
+        .transpose()?;
+    let url = configured
+        .map(str::to_owned)
+        .or_else(|| std::env::var("MAVEN_REPOSITORY_URL").ok());
+    if let Some(url) = &url {
+        validate_maven_url(url)?;
+    }
+    Ok(url)
+}
+
+fn configured_maven_group(root: &Path, name: &str) -> Result<Option<String>> {
+    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
+    let value = table
+        .get("release")
+        .and_then(toml::Value::as_table)
+        .and_then(|value| value.get("ffi"))
+        .map(|value| value.as_table().context("[release.ffi] must be a table"))
+        .transpose()?
+        .and_then(|value| value.get(name))
+        .map(|value| {
+            value
+                .as_table()
+                .context("[release.ffi.NAME] must be a table")
+        })
+        .transpose()?
+        .and_then(|value| value.get("maven_group"))
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .context("maven_group must be a string")
+        })
+        .transpose()?;
+    Ok(value)
+}
+
+fn validate_maven_url(url: &str) -> Result<()> {
+    ensure!(
+        url.starts_with("https://") && !url.chars().any(char::is_whitespace),
+        "Maven repository URL must be an HTTPS URL"
+    );
+    Ok(())
+}
+
+fn validate_maven_group(group: &str) -> Result<()> {
+    ensure!(
+        !group.is_empty()
+            && group.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            }),
+        "invalid Maven group {group:?}"
+    );
+    Ok(())
 }
 fn check_tools(languages: &[Language], dry: bool) -> Result<()> {
     if dry {
@@ -1207,6 +1759,7 @@ fn check_tools(languages: &[Language], dry: bool) -> Result<()> {
     if languages
         .iter()
         .any(|it| matches!(it, Language::Node | Language::Web))
+        && std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_none()
     {
         run_required("npm", &["whoami".into()], None).context("npm credentials are unavailable")?;
     }
@@ -1231,6 +1784,14 @@ fn dispatch(
     commit: &str,
     dry: bool,
 ) -> Result<()> {
+    let c_files: Vec<PathBuf> = languages
+        .iter()
+        .filter(|it| matches!(it, Language::C | Language::Cpp))
+        .flat_map(|it| artifacts[it].iter().cloned())
+        .collect();
+    if !c_files.is_empty() {
+        github_release(repo, metadata, &c_files, commit, dry)?;
+    }
     for &language in languages {
         let files = &artifacts[&language];
         match language {
@@ -1241,7 +1802,7 @@ fn dispatch(
             }
             Language::Python => python(files, dry)?,
             Language::Kotlin => maven(repo, metadata, files, maven_group, dry)?,
-            Language::C | Language::Cpp => github_release(repo, metadata, files, commit, dry)?,
+            Language::C | Language::Cpp => {}
             Language::Swift => {
                 github_release(repo, metadata, files, commit, dry)?;
                 destination(
@@ -1284,8 +1845,10 @@ fn npm(file: &Path, dry: bool) -> Result<()> {
         .is_some_and(|version| !version.pre.is_empty())
     {
         args.extend(["--tag".into(), "next".into()]);
-    } else if std::env::var_os("NPM_CONFIG_PROVENANCE").is_some_and(|value| value == "true")
-        || std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some()
+    }
+    if !dry
+        && (std::env::var_os("NPM_CONFIG_PROVENANCE").is_some_and(|value| value == "true")
+            || std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some())
     {
         args.push("--provenance".into());
     }
@@ -1380,6 +1943,7 @@ fn maven(
                 .and_then(toml::Value::as_str)
         })
         .unwrap_or("ai.kixel");
+    validate_maven_group(group)?;
     let release = table
         .get("release")
         .and_then(toml::Value::as_table)
@@ -1392,6 +1956,9 @@ fn maven(
         .and_then(toml::Value::as_str)
         .map(str::to_owned)
         .or_else(|| std::env::var("MAVEN_REPOSITORY_URL").ok());
+    if let Some(url) = &url {
+        validate_maven_url(url)?;
+    }
     if !dry {
         ensure!(
             url.is_some(),
@@ -1400,6 +1967,16 @@ fn maven(
         );
     }
     let temporary = TempDir::new()?;
+    let jar = files
+        .iter()
+        .find(|file| file.extension().is_some_and(|it| it == "jar"));
+    let pom = temporary.path().join("pom.xml");
+    if let Some(jar) = jar {
+        fs::write(&pom, packed_pom(jar)?)?;
+    } else {
+        fs::write(&pom, minimal_pom(group, &metadata.name, &metadata.version))?;
+    }
+    let mut planned = Vec::new();
     for file in files {
         let extension = file
             .extension()
@@ -1410,13 +1987,50 @@ fn maven(
             "unsupported Maven artifact {}",
             file.display()
         );
-        let packaging = extension;
-        let pom = temporary.path().join(format!("{packaging}.pom"));
-        let pom_text = format!(
-            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>{group}</groupId><artifactId>{}</artifactId><version>{}</version><packaging>{packaging}</packaging></project>\n",
-            metadata.name, metadata.version
+        if extension == "aar" {
+            verify_aar_load(file)?;
+        }
+        planned.push((file, extension, extension == "aar"));
+    }
+    if !dry {
+        let url = url.as_deref().context("Maven deployment URL missing")?;
+        let base = format!(
+            "{}/{}/{}/{}",
+            url.trim_end_matches('/'),
+            group.replace('.', "/"),
+            metadata.name,
+            metadata.version
         );
-        fs::write(&pom, pom_text)?;
+        let mut paths = vec![format!("{base}/{}-{}.pom", metadata.name, metadata.version)];
+        paths.extend(planned.iter().map(|(_, extension, classifier)| {
+            let suffix = if *classifier { "-android" } else { "" };
+            format!(
+                "{base}/{}-{}{}.{}",
+                metadata.name, metadata.version, suffix, extension
+            )
+        }));
+        let present = paths
+            .iter()
+            .map(|path| maven_exists(path))
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            present.iter().any(|present| *present) == present.iter().all(|present| *present),
+            "Maven has a partial {}:{}:{} publication",
+            group,
+            metadata.name,
+            metadata.version
+        );
+        if present.iter().all(|present| *present) {
+            println!(
+                "skipping already-published Maven coordinates {group}:{}:{}",
+                metadata.name, metadata.version
+            );
+            return Ok(());
+        }
+        maven_dns_ownership(group)?;
+    }
+    for (file, packaging, classifier) in planned {
+        let packaging = packaging.to_owned();
         if dry {
             println!(
                 "maven validate {group}:{}:{}, {packaging}, {}",
@@ -1425,26 +2039,115 @@ fn maven(
                 file.display()
             );
         } else {
-            run_required(
-                "mvn",
-                &[
-                    "deploy:deploy-file".into(),
-                    format!("-Dfile={}", file.display()),
-                    format!("-DartifactId={}", metadata.name),
-                    format!("-Dversion={}", metadata.version),
-                    format!("-DgroupId={group}"),
-                    format!("-Dpackaging={packaging}"),
-                    format!("-DpomFile={}", pom.display()),
-                    format!(
-                        "-Durl={}",
-                        url.as_deref().context("Maven deployment URL missing")?
-                    ),
-                    "-DrepositoryId=central".into(),
-                ],
-                None,
-            )?;
+            let mut args = vec![
+                "deploy:deploy-file".into(),
+                format!("-Dfile={}", file.display()),
+                format!("-DartifactId={}", metadata.name),
+                format!("-Dversion={}", metadata.version),
+                format!("-DgroupId={group}"),
+                format!("-Dpackaging={packaging}"),
+                format!("-DpomFile={}", pom.display()),
+            ];
+            if classifier {
+                args.push("-Dclassifier=android".into());
+            }
+            args.extend([
+                format!(
+                    "-Durl={}",
+                    url.as_deref().context("Maven deployment URL missing")?
+                ),
+                "-DrepositoryId=central".into(),
+            ]);
+            run_required("mvn", &args, None)?;
         }
     }
+    Ok(())
+}
+
+fn packed_pom(jar: &Path) -> Result<Vec<u8>> {
+    let mut archive = ZipArchive::new(File::open(jar)?)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.name()?.into_owned();
+        if name.starts_with("META-INF/maven/") && name.ends_with("/pom.xml") {
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            return Ok(bytes);
+        }
+    }
+    bail!("{} has no packed Maven POM", jar.display())
+}
+
+fn minimal_pom(group: &str, name: &str, version: &str) -> String {
+    format!(
+        "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>{group}</groupId><artifactId>{name}</artifactId><version>{version}</version></project>\n"
+    )
+}
+
+fn verify_aar_load(path: &Path) -> Result<()> {
+    let mut archive = ZipArchive::new(File::open(path)?)?;
+    let mut manifest = false;
+    let mut classes = false;
+    let mut native = false;
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index)?;
+        let name = entry.name()?;
+        manifest |= name == "AndroidManifest.xml";
+        classes |= name == "classes.jar";
+        native |= name.starts_with("jni/") && name.ends_with(".so");
+    }
+    ensure!(manifest, "{} has no AndroidManifest.xml", path.display());
+    ensure!(classes, "{} has no classes.jar", path.display());
+    ensure!(native, "{} has no JNI library", path.display());
+    Ok(())
+}
+
+fn maven_exists(url: &str) -> Result<bool> {
+    let output = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--range",
+            "0-0",
+            "--output",
+            "/dev/null",
+            "--write-out",
+            "%{http_code}",
+            url,
+        ])
+        .output()
+        .with_context(|| format!("checking Maven artifact {url}"))?;
+    ensure!(
+        output.status.success(),
+        "Maven artifact check failed for {url}"
+    );
+    let status = String::from_utf8(output.stdout)?;
+    if status.starts_with('2') || status.starts_with('3') {
+        Ok(true)
+    } else if status == "404" {
+        Ok(false)
+    } else {
+        bail!("Maven artifact check for {url} returned HTTP {status}")
+    }
+}
+
+fn maven_dns_ownership(group: &str) -> Result<()> {
+    let domain = group.split('.').rev().collect::<Vec<_>>().join(".");
+    ensure!(
+        command_exists("dig"),
+        "Maven publishing requires dig to verify DNS ownership"
+    );
+    let output = Command::new("dig")
+        .args(["+short", "TXT", &domain])
+        .output()
+        .context("checking Maven Central DNS ownership")?;
+    ensure!(
+        output.status.success() && !output.stdout.is_empty(),
+        "no Maven Central DNS TXT ownership record for {domain}"
+    );
     Ok(())
 }
 fn github_release(
@@ -1494,7 +2197,7 @@ fn github_release(
     };
     let mut args = vec!["release".into(), action.into(), tag];
     if action == "create" {
-        args.extend(["--verify-tag".into(), "--target".into(), commit.into()]);
+        args.extend(["--target".into(), commit.into()]);
     }
     args.extend(upload.iter().map(|it| it.display().to_string()));
     if action == "upload" {
@@ -1518,6 +2221,7 @@ fn destination(
         println!("git push {remote}");
         return Ok(());
     }
+    let archive = files.first().context("destination has no artifact")?;
     let tag = if go {
         format!("v{}", metadata.version)
     } else {
@@ -1535,6 +2239,10 @@ fn destination(
         String::from_utf8_lossy(&existing.stderr).trim()
     );
     if !String::from_utf8(existing.stdout)?.trim().is_empty() {
+        if !go {
+            let checksum = hex(Sha256::digest(&fs::read(archive)?));
+            ensure_swift_tag_checksum(remote, &tag, &metadata.name, &checksum, temp.path())?;
+        }
         println!("skipping already-published destination tag {tag} at {remote}");
         return Ok(());
     }
@@ -1544,13 +2252,15 @@ fn destination(
         &["clone".into(), remote.into(), clone.display().to_string()],
         None,
     )?;
-    let archive = files.first().context("destination has no artifact")?;
     if go {
         let unpack = temp.path().join("unpack");
         fs::create_dir_all(&unpack)?;
         unpack_tar_safe(archive, &unpack)?;
         copy_tree(&unpack, &clone)?;
-        let module = format!("module {}\n", go_module_path(remote)?);
+        let module = format!(
+            "module {}\n",
+            go_module_path_for_version(remote, &metadata.version)?
+        );
         let go_mod = clone.join("go.mod");
         if go_mod.is_file() {
             let text = fs::read_to_string(&go_mod)?;
@@ -1618,7 +2328,8 @@ fn destination(
             "-C".into(),
             clone.display().to_string(),
             "add".into(),
-            ".".into(),
+            "--force".into(),
+            "--all".into(),
         ],
         None,
     )?;
@@ -1654,12 +2365,56 @@ fn destination(
             clone.display().to_string(),
             "push".into(),
             "--atomic".into(),
+            "origin".into(),
             format!("HEAD:refs/heads/{branch}"),
             format!("HEAD:refs/tags/{tag}"),
-            "origin".into(),
         ],
         None,
     )
+}
+
+fn ensure_swift_tag_checksum(
+    remote: &str,
+    tag: &str,
+    name: &str,
+    checksum: &str,
+    temporary: &Path,
+) -> Result<()> {
+    let clone = temporary.join("swift-existing");
+    run_required(
+        "git",
+        &[
+            "clone".into(),
+            "--quiet".into(),
+            remote.into(),
+            clone.display().to_string(),
+        ],
+        None,
+    )?;
+    let package = Command::new("git")
+        .args([
+            "-C",
+            clone.to_str().context("Swift checkout path is not UTF-8")?,
+            "show",
+            &format!("{tag}:Package.swift"),
+        ])
+        .output()
+        .context("read existing Swift Package.swift")?;
+    ensure!(
+        package.status.success(),
+        "Swift destination tag {tag} has no Package.swift"
+    );
+    let text = String::from_utf8(package.stdout)?;
+    let marker = format!(".binaryTarget(name: \"C_{name}\"");
+    let line = text
+        .lines()
+        .find(|line| line.contains(&marker))
+        .context("Swift destination tag has no binary target")?;
+    ensure!(
+        line.contains(&format!("checksum: \"{checksum}\"")),
+        "Swift destination tag {tag} contains a different XCFramework checksum"
+    );
+    Ok(())
 }
 
 fn go_module_path(remote: &str) -> Result<String> {
@@ -1670,30 +2425,86 @@ fn go_module_path(remote: &str) -> Result<String> {
         path = rest.to_owned();
     } else if let Some(rest) = path.strip_prefix("git@") {
         path = rest.replace(':', "/");
+    } else if let Some(rest) = path.strip_prefix("ssh://") {
+        let (authority, rest) = rest
+            .split_once('/')
+            .context("Go SSH destination has no repository path")?;
+        let authority = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        path = format!("{authority}/{rest}");
+    } else if let Some(rest) = path.strip_prefix("git+ssh://") {
+        let (authority, rest) = rest
+            .split_once('/')
+            .context("Go SSH destination has no repository path")?;
+        let authority = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        path = format!("{authority}/{rest}");
     }
     if let Some(rest) = path.strip_suffix(".git") {
         path = rest.to_owned();
     }
+    let parts: Vec<_> = path.split('/').collect();
     ensure!(
-        path.split('/').count() >= 3 && !path.chars().any(char::is_whitespace),
+        parts.len() >= 3
+            && parts.first().is_some_and(|part| part.contains('.'))
+            && parts.iter().all(|part| {
+                !part.is_empty()
+                    && part != &"."
+                    && part != &".."
+                    && part
+                        .chars()
+                        .all(|it| it.is_ascii_alphanumeric() || matches!(it, '.' | '-' | '_'))
+            }),
         "Go destination {remote} is not a repository import path"
     );
     Ok(path)
+}
+
+fn go_module_path_for_version(remote: &str, version: &str) -> Result<String> {
+    let path = go_module_path(remote)?;
+    let version = Version::parse(version).context("Go package version is not valid semver")?;
+    if version.major < 2 {
+        ensure!(
+            !path.rsplit('/').next().is_some_and(|part| {
+                part.strip_prefix('v')
+                    .and_then(|it| it.parse::<u64>().ok())
+                    .is_some_and(|major| major >= 2)
+            }),
+            "Go module path {path} has a major suffix incompatible with {version}"
+        );
+        return Ok(path);
+    }
+    let suffix = format!("v{}", version.major);
+    if let Some(last) = path.rsplit('/').next().filter(|it| it.starts_with('v')) {
+        ensure!(
+            last == suffix,
+            "Go module path {path} has a major suffix incompatible with {version}"
+        );
+        Ok(path)
+    } else {
+        Ok(format!("{path}/{suffix}"))
+    }
 }
 
 fn unpack_tar_safe(archive: &Path, destination: &Path) -> Result<()> {
     let mut archive_reader = tar::Archive::new(GzDecoder::new(File::open(archive)?));
     for entry in archive_reader.entries()? {
         let mut entry = entry?;
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_pax_global_extensions() || entry_type.is_pax_local_extensions() {
+            continue;
+        }
         let path = entry.path()?.to_string_lossy().into_owned();
         validate_archive_path(&path, archive)?;
         ensure!(
-            entry.header().entry_type().is_file() || entry.header().entry_type().is_dir(),
+            entry_type.is_file() || entry_type.is_dir(),
             "{} contains unsupported archive entry {path}",
             archive.display()
         );
         let target = destination.join(&path);
-        if entry.header().entry_type().is_dir() {
+        if entry_type.is_dir() {
             fs::create_dir_all(target)?;
         } else {
             if let Some(parent) = target.parent() {
@@ -1744,6 +2555,23 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 fn source_tag(root: &Path, name: &str, version: &str, commit: &str) -> Result<()> {
+    let missing = source_tag_check(root, name, version, commit)?;
+    if !missing {
+        return Ok(());
+    }
+    let tag = format!("{name}-ffi-v{version}");
+    run_required(
+        "git",
+        &[
+            "push".into(),
+            "origin".into(),
+            format!("{commit}:refs/tags/{tag}"),
+        ],
+        Some(root),
+    )
+}
+
+fn source_tag_check(root: &Path, name: &str, version: &str, commit: &str) -> Result<bool> {
     let tag = format!("{name}-ffi-v{version}");
     if let Ok(existing) = git(
         root,
@@ -1784,17 +2612,9 @@ fn source_tag(root: &Path, name: &str, version: &str, commit: &str) -> Result<()
             existing == commit,
             "remote tag {tag} already points to {existing}, expected {commit}"
         );
-        return Ok(());
+        return Ok(false);
     }
-    run_required(
-        "git",
-        &[
-            "push".into(),
-            "origin".into(),
-            format!("{commit}:refs/tags/{tag}"),
-        ],
-        Some(root),
-    )
+    Ok(true)
 }
 fn incompatible(old: &Version, new: &Version) -> bool {
     let series = |v: &Version| match (v.major, v.minor) {
@@ -1957,24 +2777,29 @@ mod test {
         writer.write_all(body).expect("wheel body");
         let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(snek::Digest::of(body).as_bytes());
-        let record = format!(
-            "demo/file.py,sha256={digest},{}\ndemo-1.0.0.dist-info/RECORD,,\n",
-            body.len()
-        );
-        writer
-            .start_file("demo-1.0.0.dist-info/RECORD", options)
-            .expect("record");
-        writer.write_all(record.as_bytes()).expect("record body");
         let attestation = serde_json::json!({
             "name": "demo", "version": "1.0.0", "source_commit": "commit",
-            "crate": "demo", "mir": "mir", "files": {"demo/file.py": snek::Digest::of(body).to_string()}
-        });
+            "crate": "demo", "mir": "mir", "targets": ["linux-x64"],
+            "files": {"demo/file.py": snek::Digest::of(body).to_string()}
+        })
+        .to_string();
+        let attestation_digest = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(snek::Digest::of(attestation.as_bytes()).as_bytes());
+        let record = format!(
+            "demo/file.py,sha256={digest},{}\ndemo-1.0.0.dist-info/snek-ffi.json,sha256={attestation_digest},{}\ndemo-1.0.0.dist-info/RECORD,,\n",
+            body.len(),
+            attestation.len()
+        );
         writer
             .start_file("demo-1.0.0.dist-info/snek-ffi.json", options)
             .expect("attestation");
         writer
-            .write_all(attestation.to_string().as_bytes())
+            .write_all(attestation.as_bytes())
             .expect("attestation body");
+        writer
+            .start_file("demo-1.0.0.dist-info/RECORD", options)
+            .expect("record");
+        writer.write_all(record.as_bytes()).expect("record body");
         writer.finish().expect("finish wheel");
         verify_artifact(
             &path,
@@ -1996,6 +2821,23 @@ mod test {
             go_module_path("git@github.com:kixel-ai/demo.git").unwrap(),
             "github.com/kixel-ai/demo"
         );
+        assert_eq!(
+            go_module_path("ssh://git@github.com/kixel-ai/demo.git").unwrap(),
+            "github.com/kixel-ai/demo"
+        );
+        assert_eq!(
+            go_module_path_for_version("https://github.com/kixel-ai/demo.git", "2.1.0").unwrap(),
+            "github.com/kixel-ai/demo/v2"
+        );
         assert!(go_module_path("./demo").is_err());
+    }
+
+    #[test]
+    fn full_target_sets_reject_partial_packs() {
+        let mut c = expected_targets(Language::C);
+        assert_eq!(c.len(), 10);
+        c.remove("linux-x64");
+        assert_ne!(c, expected_targets(Language::C));
+        assert!(expected_targets(Language::Web).is_empty());
     }
 }

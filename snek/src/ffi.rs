@@ -79,7 +79,7 @@ pub struct Task {
     /// NAME-ffi-vVERSION tag
     #[arg(long, value_name = "COMMIT")]
     baseline: Option<String>,
-    /// For `pack`: override release.ffi.NAME.maven_group (defaults to ai.kixel)
+    /// Override release.ffi.NAME.maven_group (defaults to ai.kixel) for `pack` or `publish`.
     #[arg(long)]
     maven_group: Option<String>,
     /// Source package version for `publish`.
