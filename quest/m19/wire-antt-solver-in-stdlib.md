@@ -42,5 +42,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 ## Hosts
 
 - linux
+- macos - builds/uploads the `aarch64-darwin` `stdlib` bundle
 - x86_64 - builds/uploads x86-64 `stdlib` bundle and runs `just ci`
 - aarch64 - builds/uploads ARM64 `stdlib` bundle and runs `just ci`

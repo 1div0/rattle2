@@ -77,5 +77,6 @@ Implementation steps (all stdlib sites verified on `main`):
 ## Hosts
 
 - linux
+- macos - rebuilds/uploads `aarch64-darwin` `stdlib.tar.zst`
 - x86_64 - rebuilds/uploads `x86_64-linux` `stdlib.tar.zst`, proves `snek_plan`/`snek_builds`/`snek_runner`, and runs `just ci`
 - aarch64 - rebuilds/uploads `aarch64-linux` `stdlib.tar.zst` and runs `just ci`
