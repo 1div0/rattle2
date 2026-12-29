@@ -24,6 +24,10 @@ Decided 2026-12-26 (maintainer, /quest-run): ✅ split the missing native QUIC p
 
 Parked: parked/m16/native-quic-relay @ c59ce96b3ce60f5f635f40bfd8fe12b70a335352 (https://github.com/kixel-ai/rattle2/pull/429)
 
+## Required
+
+- [Retire moq_auth shadow port after moq graduation](/quest/m14/retire-moq-auth.md) - graduate Slice #2 before resuming native-relay assembly (2026-12-27 and 2026-12-28 maintainer priority gate)
+
 ## Related
 
 - [What to do about memory](/rattle/GUIDE.md) - says who bounds what a peer grows, and how to rule out an abort
