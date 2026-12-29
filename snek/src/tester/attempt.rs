@@ -71,10 +71,13 @@ impl Tester<'_> {
             Tool::Cargo => {
                 let mut environment = target.environment.clone();
                 if let Some(flags) = environment.get_mut("RUSTFLAGS")
-                    && let Some(inherited) = self.processes.environment.get("RUSTFLAGS")
+                    && let Some(inherited) = self
+                        .processes
+                        .environment
+                        .get(std::ffi::OsStr::new("RUSTFLAGS"))
                 {
-                    let mut combined = inherited.clone();
-                    combined.push(" ");
+                    let mut combined = inherited.to_string_lossy().into_owned();
+                    combined.push(' ');
                     combined.push_str(flags);
                     *flags = combined;
                 }
