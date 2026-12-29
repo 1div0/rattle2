@@ -23,19 +23,20 @@ struct local {
   void *value;
   struct local *next;
 };
+struct locals {
+  unsigned rounds;
+  struct local *head;
+};
 
 static int once, key;
 
 static void destroy(void *head) {
-  struct local *it = head;
-  if (it && it->of == NULL) {
-    while (it) { struct local *next = it->next; free(it->value); free(it); it = next; }
-    return;
-  }
-  // Keep the key populated through Bionic's first destructor round. A host
-  // destructor can call back into the library during that round. These locals
-  // are non-dropping, so the next round reclaims both old and new locals.
-  if (it) { it->of = NULL; pthread_setspecific(key, it); }
+  struct locals *all = head;
+  if (!all) return;
+  if (all->rounds++ == 0) { pthread_setspecific(key, all); return; }
+  struct local *it = all->head;
+  while (it) { struct local *next = it->next; free(it->value); free(it); it = next; }
+  free(all);
 }
 
 static void init(void) {
@@ -44,8 +45,15 @@ static void init(void) {
 
 __attribute__((visibility("hidden"))) void *__emutls_get_address(const struct descriptor *of) {
   if (pthread_once(&once, init) != 0) abort();
-  struct local *head = pthread_getspecific(key);
-  for (struct local *it = head; it; it = it->next)
+  struct locals *all = pthread_getspecific(key);
+  if (!all) {
+    all = malloc(sizeof *all);
+    if (!all) abort();
+    all->rounds = 0;
+    all->head = NULL;
+    if (pthread_setspecific(key, all) != 0) abort();
+  }
+  for (struct local *it = all->head; it; it = it->next)
     if (it->of == of) return it->value;
 
   struct local *it = malloc(sizeof *it);
@@ -54,7 +62,7 @@ __attribute__((visibility("hidden"))) void *__emutls_get_address(const struct de
   if (of->initial) memcpy(it->value, of->initial, of->size);
   else memset(it->value, 0, of->size);
   it->of = of;
-  it->next = head;
-  if (pthread_setspecific(key, it) != 0) abort();
+  it->next = all->head;
+  all->head = it;
   return it->value;
 }
