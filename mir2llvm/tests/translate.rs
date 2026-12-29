@@ -962,13 +962,32 @@ fn no_elements_are_at_null() {
     }
 }
 
+/// PyType_Spec uses a signed int. Every eight-byte aligned start must have room to round up.
+#[test]
+fn python_instance_size() {
+    use mir2llvm::python::instance_size;
+    for align in [1u64, 2, 4, 8, 16, 32, 64] {
+        let size = 128;
+        let room = instance_size(size, align).unwrap() as u64;
+        for offset in (0..align).step_by(8) {
+            assert!(offset.next_multiple_of(align) + size <= offset + room);
+        }
+        let largest = i32::MAX as u64 - 16 - (room - size);
+        assert!(instance_size(largest, align).is_ok());
+        assert!(instance_size(largest + 1, align).is_err());
+    }
+    for (size, align) in [(1, 0), (1, 3), (u64::MAX, 16)] {
+        assert!(instance_size(size, align).is_err());
+    }
+}
+
 /// CPython would only miss a wrong name as it loads the library.
 #[test]
 fn an_import_that_no_host_has_is_refused() {
     let folder = folder("cpython_models");
     let mut foreign = kit::foreign(&folder).expect("its `[c]`");
     let tables = foreign.python.take().expect("its `[c.python]`");
-    let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
+    let package = proof::package(&folder).expect("`just fetch` gets it");
     for (symbol, is_there) in [("PyErr_Clear", true), ("PyErr_Claer", false)] {
         let path = "cpython_raw::PyErr_Clear".to_string();
         foreign.binding.imports.insert(path, symbol.into());
@@ -976,17 +995,17 @@ fn an_import_that_no_host_has_is_refused() {
         let request = Request {
             exports: &exports,
             binding: Some(&foreign.binding),
-            interface: Some(&interface),
+            interface: Some(&package.interface),
             ..Request::default()
         };
         let mut module =
-            mir2llvm::translate(&program, &request, &Options::default()).expect("a module");
+            mir2llvm::translate(&package.program, &request, &Options::default()).expect("a module");
         let binding = &foreign.binding;
         let added = tables.add(
             &mut module,
             Options::default().target,
             binding,
-            &interface,
+            &package,
             &foreign.host,
             Abi::Abi3,
         );

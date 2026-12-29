@@ -14,7 +14,7 @@ Make mismatched FFI headers, wrappers, and compiled native libraries fail closed
    - **Kotlin (`kotlin.rs` / `readers.kt`):** mark `ReaderPump`-owned `POLL`/`POP`/`HOLD`/`CLOSE` methods `internal` when `ffi.poll` is set so callers cannot bypass `ReaderPump` and steal wake tokens.
    - **`may-panic` auditability:** record `may-panic` (scoped per function where possible, not silently stripping `#![never_panics]` crate-wide with no record) in `api.json`, generated header comments, and `snek-ffi.json`.
 
-Non-goals: redesigning `T_ref`/`T_mut`/`hold` handles or `Loan::View` aliasing (owned by [`ffi-opaque-borrows-and-view-aliasing.md`](/quest/m13/ffi-opaque-borrows-and-view-aliasing.md)), fixing Python `Value` alignment/`Exporter` (owned by [`harden-python-ffi-alignment-and-buffers.md`](/quest/m13/harden-python-ffi-alignment-and-buffers.md)), or touching React Native (removed by [PR #642](https://github.com/kixel-ai/snek/pull/642)).
+Non-goals: redesigning `T_ref`/`T_mut`/`hold` handles or `Loan::View` aliasing (owned by [`ffi-opaque-borrows-and-view-aliasing.md`](/quest/m13/ffi-opaque-borrows-and-view-aliasing.md)), fixing Python `Value` alignment/`Exporter` (owned by [PR #677](https://github.com/kixel-ai/snek/pull/677)), or touching React Native (removed by [PR #642](https://github.com/kixel-ai/snek/pull/642)).
 
 ## Plan
 
