@@ -16,8 +16,11 @@ mod test;
 /// Each file, by its path in the repository of `snek`, in order.
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
+/// Our own folder with the program that runs the interpreter.
+pub const INTERPRETING: &str = "interpret";
+
 /// Our own files and folders that print a program, and run the interpreter.
-pub const PRINTING: [&str; 2] = ["mirtext", "interpret"];
+pub const PRINTING: [&str; 2] = ["mirtext", INTERPRETING];
 
 /// The folder that has them in the repository of `snek`. A program's `sources.sha256` names them so in every repository.
 const HOME: &str = "rattle";
