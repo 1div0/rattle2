@@ -69,10 +69,11 @@ export function bindNative(native, { contract, functions, types, bindings }) {
 			// Reserve a composite before freeing any member. If a later member refuses,
 			// the caller cannot retain a half-moved live composite. Opaque handles
 			// retain the old failure-atomic native check.
-			const composite = !types[item.of].handle;
+			const { of, raw } = item;
+			const composite = !types[of].handle;
 			if (composite) Handle.end(this);
 			// It throws while something borrows the value, which stays as it was then.
-			free(item.of, item.raw);
+			free(of, raw);
 			if (!composite) Handle.end(this);
 		}
 	}

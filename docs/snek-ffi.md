@@ -239,7 +239,8 @@ exports = ["slab::cache::*"]  # all of `[rs] exports` but the `interpreted` ones
 ```c
 status = snek_moq_mux_to_length_prefixed(unit, &payload, &nal_error); // output slots precede the direct status return
 status = snek_moq_wire_Datagram_from_fields(3, none, 4, payload, &datagram); // moves mux's bytes into wire's message
-status = snek_moq_slab_Cache_push(cache, group, snek_moq_Bytes_as_ref(bytes, &chunk)); // slab copies what wire wrote, once
+status = snek_moq_Bytes_as_ref(bytes, &chunk);
+status = snek_moq_slab_Cache_push(cache, group, chunk); // slab copies what wire wrote, once
 status = snek_moq_slab_Cache_chunk(snek_moq_slab_Cache_as_ref(cache), group, 0, &chunk);
 status = snek_moq_wire_read(version, kind, chunk, &read, &read_error); // wire reads it where slab has it
 ```

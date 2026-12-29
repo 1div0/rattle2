@@ -181,6 +181,44 @@ exports = ["boundary::cases::mask"]
 }
 
 #[test]
+fn only_exports_of_a_crate_that_may_panic_are_recorded() {
+    let fixture = Fixture::new();
+    fixture.crate_from("kept", "kept", "");
+    fixture.crate_from("slab", "slab", "");
+    let kept = fixture.root.path().join("rattle/kept/snek.toml");
+    let text = fs::read_to_string(&kept).expect("kept manifest");
+    assert_eq!(text.matches("\n[ffi]\n").count(), 1);
+    let text = text.replace("\n[ffi]\n", "\n[ffi]\nmay-panic = true\n");
+    fs::write(kept, text).expect("kept metadata");
+    let folder = fixture.library(
+        r#"
+name = "panic"
+[[crates]]
+crate = "slab"
+exports = ["slab::cache::impl-Cache::new", "slab::cache::impl-Cache::used"]
+[[crates]]
+crate = "kept"
+exports = ["kept::cases::impl-Page::push"]
+"#,
+    );
+    let library = read(&folder, Caller::C).expect("a library");
+    let listed: Vec<_> = library
+        .api
+        .may_panic
+        .iter()
+        .map(|it| it.join("::"))
+        .collect();
+    assert_eq!(listed, ["panic::kept::Page::push"]);
+    let abi = snek_ffi::abi::Abi::new(&library.api, &library.name).expect("its ABI");
+    let text = snek_ffi::header::header(&abi).text;
+    assert_eq!(text.matches("may-panic:").count(), 1, "{text}");
+    let after = text.split_once("may-panic:").expect("the note").1;
+    let (_, after) = after.split_once("*/").expect("the end of the comment");
+    let declared = after.split_once(';').expect("a declaration").0;
+    assert!(declared.contains("panic_kept_Page_push("), "{declared}");
+}
+
+#[test]
 fn single_crate_unknown_parts_still_refuses() {
     let fixture = Fixture::new();
     fixture.crate_from("kept", "kept", "");
