@@ -17,8 +17,8 @@ Non-goals: running full Rattle proof suites on low-RAM GitHub-hosted runners (wh
     - Verify `gh attestation verify` against the downloaded archive.
   - **Linux (`ubuntu-24.04` for `x86_64-linux` and `ubuntu-24.04-arm` for `aarch64-linux`):**
     - Test `curl -fsSL https://snek.kixel.me/install.sh | sh -s -- --version <ver> --dir <tmp>`
-    - Test signed APT install inside a clean `ubuntu:24.04` (and `debian:12`) container using the exact commands documented for users (`curl -fsSL https://snek.kixel.me/apt/snek-keyring.gpg ... && apt-get update && apt-get install -y snek`)
-    - Test signed RPM install inside a clean `fedora:latest` (and `almalinux:9`) container (`curl -fsSL https://snek.kixel.me/rpm/snek.repo -o /etc/yum.repos.d/snek.repo && dnf install -y snek`)
+    - Test signed APT install inside clean `debian:12` and `ubuntu:22.04` / `ubuntu:24.04` containers using the exact commands documented for users (`curl -fsSL https://snek.kixel.me/apt/snek-keyring.gpg ... && apt-get update && apt-get install -y snek`)
+    - Test signed RPM install inside clean `almalinux:9` and `fedora:latest` containers (`curl -fsSL https://snek.kixel.me/rpm/snek.repo -o /etc/yum.repos.d/snek.repo && dnf install -y snek`)
     - Test `mise use -g github:kixel-ai/snek@<tag>`
     - Verify `gh attestation verify` against `.tar.gz`, `.deb`, and `.rpm` release assets.
   - **Windows (`windows-2022`, `x86_64-windows`):**
@@ -28,7 +28,8 @@ Non-goals: running full Rattle proof suites on low-RAM GitHub-hosted runners (wh
   - **Common binary smoke check on every installed binary:**
     - `snek --version` matches `<ver>`.
     - `snek toolchain --can-prove` exits `0` on `x86_64-linux`, `aarch64-linux`, `aarch64-darwin` and `1` on `x86_64-windows`.
-    - `snek init demo` creates a valid project; `snek status` and `snek fetch` (on a small fixture) behave as expected; on at least one Linux/macOS runner, verify `snek toolchain --llvm` fetches the pinned tools bundle from `https://snek.kixel.me/mir` and runs `snek js` without Nix.
+    - `snek init demo` (outside any Git repo) creates a valid project; `snek status` and `snek fetch` (on a small fixture) behave as expected.
+    - Verify the auto-managed LLVM 23 + Binaryen 133 bundle (`snek toolchain --llvm` + `snek js` without Nix) on the oldest promised Linux containers (`debian:12` / `ubuntu:22.04` and `almalinux:9`) as well as `macos-15` (with `SDKROOT` unset) and `windows-2022`, catching glibc/libstdc++/SDK floor regressions directly in CI.
 - **Verification (tested only):**
   - Validate workflow YAML (`actionlint` / `just ci`) and dispatch `install-check.yml` against `snek-v0.4.0` during [`release-snek-v0-4-0.md`](/quest/m22/release-snek-v0-4-0.md).
 

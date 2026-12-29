@@ -15,9 +15,10 @@ Non-goals: modifying or retiring `https://mir.moq.dev` (which stays live for `mo
   - Record each platform's SHA-256 under `[tools.hosts.<platform>]` in root [`snek.toml`](/snek.toml) and update `mir_url = "https://snek.kixel.me/mir"` in root `snek.toml`, [`snek/tests/standalone.sh`](/snek/tests/standalone.sh), and [`docs/proving.md`](/docs/proving.md) (because `snek init` and standalone `snek toolchain` read embedded `snek.toml`, they switch automatically).
   - Note: confirm `snek`'s `mir-write` GitHub environment / local maintainer R2 write credentials point at `snek-mir` for future `just mir --upload`.
 - **End-to-end off-Nix verification (tested only; Rattle proofs stop at 64-bit MIR):**
-  - On `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` with a stripped `PATH` (no Nix, no system LLVM/Binaryen):
+  - On `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` with a stripped `PATH` (no Nix, no system LLVM/Binaryen, and `SDKROOT` unset on macOS):
     - Run `snek toolchain --all` into a fresh `XDG_CACHE_HOME` and verify both `stdlib-*.tar.zst` and `tools-*.tar.zst` download from `https://snek.kixel.me/mir` and pass SHA-256 checks.
-    - Run `snek init demo`, `snek prove --write demo`, `snek js demo`, `snek ffi demo --lang c` + `snek c demo_c`, and (on ARM64) `snek prove --executable demo` using only the auto-managed cache.
+    - Run `snek init demo` (outside any Git repo), `snek prove --write demo`, `snek js demo`, `snek ffi demo --lang c` + `snek c demo_c`, and (on ARM64 Linux and Apple Silicon macOS with `SDKROOT` unset) `snek prove --executable demo` using only the auto-managed cache.
+    - Verify downstream `mir_url` isolation: inside a throwaway repo setting `mir_url = "https://mir.moq.dev"` with no `[tools]` (and no `[rattle]`), confirm inherited `tools-*.tar.zst` and `stdlib-*.tar.zst` fetch from `https://snek.kixel.me/mir` while crate `.rpkg.zst` packages still fetch from `https://mir.moq.dev`.
   - Run full `just ci` confirming no regressions in `snek` or `mir/sources.sha256` (`mir_url` is not part of `sources.sha256`).
 
 ## Required
