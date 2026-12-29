@@ -123,10 +123,13 @@ pub(crate) fn runtime_bitcode(
             .map_err(|error| error.to_string())?
             .as_nanos()
     );
-    let temporary_source = source.with_extension(format!("c.tmp-{token}"));
-    let temporary_text = text_output.with_extension(format!("ll.tmp-{token}"));
-    let temporary_bitcode = bitcode_output.with_extension(format!("bc.tmp-{token}"));
-    let temporary_stamp = stamp.with_extension(format!("stamp.tmp-{token}"));
+    // Keep the real suffix on staged inputs. Clang uses it to select the
+    // language, and a name such as `runtime.c.tmp-123` is treated as a linker
+    // input under `-Werror`.
+    let temporary_source = temporary_path(source, &token);
+    let temporary_text = temporary_path(text_output, &token);
+    let temporary_bitcode = temporary_path(bitcode_output, &token);
+    let temporary_stamp = temporary_path(&stamp, &token);
     let result = (|| {
         tools::run_within(
             &mut runtime(&temporary_source, options, image, &temporary_text)?,
@@ -163,6 +166,21 @@ pub(crate) fn runtime_bitcode(
         let _ = std::fs::remove_file(path);
     }
     result
+}
+
+fn temporary_path(path: &Path, token: &str) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|it| it.to_str()) else {
+        return path.with_file_name(format!(".tmp-{token}"));
+    };
+    match (
+        path.file_stem().and_then(|it| it.to_str()),
+        path.extension().and_then(|it| it.to_str()),
+    ) {
+        (Some(stem), Some(extension)) => {
+            path.with_file_name(format!("{stem}.tmp-{token}.{extension}"))
+        }
+        _ => path.with_file_name(format!("{name}.tmp-{token}")),
+    }
 }
 
 /// Has the runtime be for the same processor as a module of ours that names none. `clang` takes a newer one for most targets, and LLVM

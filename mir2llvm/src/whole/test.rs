@@ -20,3 +20,15 @@ fn a_runtime_whose_allocator_llvm_knows_is_refused() {
         assert!(error.contains("the runtime has"), "{error}");
     }
 }
+
+#[test]
+fn staged_runtime_files_keep_their_language_suffix() {
+    assert_eq!(
+        temporary_path(Path::new("runtime.c"), "123"),
+        Path::new("runtime.tmp-123.c")
+    );
+    assert_eq!(
+        temporary_path(Path::new("runtime.bc.stamp"), "123"),
+        Path::new("runtime.bc.tmp-123.stamp")
+    );
+}
