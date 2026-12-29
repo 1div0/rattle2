@@ -165,8 +165,7 @@ impl<'p> Module<'p> {
         let declaration = self
             .llvm
             .declarations
-            .iter()
-            .find(|d| d.name == external)
+            .get(external)
             .ok_or("missing C declaration")?;
         contract.signature(
             true,
