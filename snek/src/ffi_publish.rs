@@ -3784,7 +3784,7 @@ mod test {
         );
         assert!(swift.contains("releases/download/demo-ffi-v1.0.0/demo-1.0.0.xcframework.zip"));
         assert!(swift.contains(&hex(Sha256::digest(
-            fs::read(&files.path().join("demo-1.0.0.xcframework.zip")).expect("swift bytes")
+            fs::read(files.path().join("demo-1.0.0.xcframework.zip")).expect("swift bytes")
         ))));
     }
 
