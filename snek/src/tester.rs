@@ -137,13 +137,21 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     }
     let packages = deciding::packages(&checkout, &words.crates)?;
     if !words.allow_stale_mir {
-        let names: Vec<_> = packages
-            .iter()
-            .filter(|name| manifest.folder(name).is_ok())
-            .cloned()
-            .collect();
-        if !names.is_empty() {
-            crate::ensure_named_fresh(&freshness_repo, &manifest, &names)?;
+        let freshness: Vec<_> = if words.crates.is_empty() {
+            names
+                .iter()
+                .filter(|name| manifest.folder(name).is_ok())
+                .cloned()
+                .collect()
+        } else {
+            packages
+                .iter()
+                .filter(|name| manifest.folder(name).is_ok())
+                .cloned()
+                .collect()
+        };
+        if !freshness.is_empty() {
+            crate::ensure_named_fresh(&freshness_repo, &manifest, &freshness)?;
         }
     }
     let mut jobs = Vec::new();

@@ -61,8 +61,12 @@ pub fn build() -> ExitCode {
         }
         println!("cargo::rerun-if-changed={}", folder.join("mir").display());
         for part in ["src", "specs", "lemmas", "proofs"] {
-            println!("cargo::rerun-if-changed={}", folder.join(part).display());
+            let path = folder.join(part);
+            if path.is_dir() {
+                println!("cargo::rerun-if-changed={}", path.display());
+            }
         }
+        println!("cargo::rerun-if-env-changed=SNEK_ALLOW_STALE_MIR");
         let verify_sources = std::env::var_os("SNEK_ALLOW_STALE_MIR").is_none();
         for input in source_paths(&folder, verify_sources)? {
             println!("cargo::rerun-if-changed={}", input.display());
@@ -203,9 +207,12 @@ fn verify_settings(folder: &Path, repository: &Path, sources: &str) -> Result<()
 fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
     let root_text = read(&repository.join("snek.toml"))?;
     let root: toml::Table = toml::from_str(&root_text).map_err(|error| error.to_string())?;
+    let bundled: toml::Table =
+        toml::from_str(include_str!("../../snek.toml")).map_err(|error| error.to_string())?;
     let rattle = root
         .get("rattle")
         .and_then(toml::Value::as_table)
+        .or_else(|| bundled.get("rattle").and_then(toml::Value::as_table))
         .ok_or("snek.toml has no [rattle]")?;
     let mut parts = Vec::new();
     parts.push(string(rattle, "commit")?);

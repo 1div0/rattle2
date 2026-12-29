@@ -74,14 +74,19 @@ fn watch_sources(here: &Path) {
             println!("cargo::rerun-if-changed={}", here.join(part).display());
         }
     }
-    let mut root = here;
-    while let Some(parent) = root.parent() {
-        if parent.join("snek.toml").is_file() {
-            root = parent;
-        } else {
-            break;
-        }
-    }
+    let root = here
+        .ancestors()
+        .find(|candidate| {
+            let path = candidate.join("snek.toml");
+            fs::read_to_string(path).is_ok_and(|text| {
+                text.lines().any(|line| {
+                    let line = line.trim();
+                    line.starts_with("repository") || line.starts_with("crates_dir")
+                })
+            })
+        })
+        .unwrap_or(here);
+    println!("cargo::rerun-if-changed={}", root.join("snek.toml").display());
     let Ok(text) = fs::read_to_string(here.join("mir/sources.sha256")) else {
         return;
     };
@@ -115,7 +120,7 @@ fn package_name(here: &Path) -> String {
             return package.to_owned();
         }
     }
-    here.file_name().unwrap().to_string_lossy().into_owned()
+    env::var("CARGO_PKG_NAME").unwrap_or_else(|_| here.file_name().unwrap().to_string_lossy().into_owned())
 }
 
 fn require_snek(here: &Path, name: &str) {
@@ -205,6 +210,9 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
         }
         lines.push((expected.to_owned(), path.to_owned()));
     }
+    if lines.is_empty() {
+        return Err("mir/sources.sha256 has no source files from this package".into());
+    }
     let mut candidates = std::collections::BTreeSet::new();
     for (_, path) in &lines {
         for part in ["/src/", "/specs/", "/lemmas/", "/proofs/"] {
@@ -230,7 +238,9 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
         .collect::<Result<_, _>>()?;
     let local = local
         .into_iter()
-        .filter(|path| path != "src/lib.rs")
+        .filter(|path| {
+            path != "src/lib.rs" && (path.ends_with(".rt") || path.ends_with(".antt"))
+        })
         .collect::<std::collections::BTreeSet<_>>();
     let mut matched = false;
     for prefix in candidates {

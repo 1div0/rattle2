@@ -83,8 +83,10 @@ pub fn materialize(folder: &Path, files: &Files) -> Result<PathBuf> {
             out.join(name).display()
         );
     }
-    let temp = tempfile::tempdir_in(source.parent().context("source has no parent")?)?;
-    let staged = temp.path().join(GENERATED);
+    let source_files = source.join("src");
+    fs::create_dir_all(&source_files)?;
+    let temp = tempfile::tempdir_in(&source_files)?;
+    let staged = temp.path().join("generated");
     fs::create_dir_all(&staged)?;
     for (name, text) in files {
         let path = staged.join(name);

@@ -324,7 +324,12 @@ fn a_build_takes_only_rust_that_is_not_stale() {
     let root = format!(
         "// Generated.\n// snek-rpkg-sha256: {mir}\n// snek-translator-sha256: {translator}\nmod mir;\n"
     );
-    let sources = format!("{}  SNEK_PLAN\n", "d".repeat(64));
+    let source = "// source\n";
+    let sources = format!(
+        "{}  package/src/lib.rt\n{}  SNEK_PLAN\n",
+        snek::Digest::of(source.as_bytes()),
+        "d".repeat(64)
+    );
     let hashes = format!(
         "{}  cases.txt\n{mir}  rpkg.json\n{}  sources.sha256\n",
         "c".repeat(64),
@@ -336,6 +341,7 @@ fn a_build_takes_only_rust_that_is_not_stale() {
         snek::Digest::of(b"deps = []\n")
     );
     let whole = || {
+        write("src/lib.rt", source);
         write("src/generated/lib.rs", &root);
         write("src/generated/snek.toml", "deps = []\n");
         write("src/generated/manifest.sha256", &generated_manifest);
@@ -416,6 +422,13 @@ fn a_build_takes_only_rust_that_is_not_stale() {
     whole();
     fs::remove_file(package.join("src/generated/snek.toml")).unwrap();
     run(None, Some("can't read src/generated/snek.toml"));
+
+    whole();
+    write("src/lib.rt", "// changed\n");
+    run(
+        None,
+        Some("package/src/lib.rt changed since its MIR was proved"),
+    );
 
     // Whoever builds a published crate may have a `snek` for something else.
     whole();

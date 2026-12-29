@@ -32,11 +32,24 @@ pub fn is_stale(
         .split_inclusive('\n')
         .partition(|it| external::is_outside(it));
     let chain = manifest.declared(folder).context("it is a crate")?;
-    let wanted: BTreeSet<_> = chain
-        .iter()
-        .filter_map(|it| manifest.outside(it))
-        .map(|it| format!("{}:{}/snek.toml", it.from.rev, it.from.path))
-        .collect();
+    let wanted: BTreeSet<_> = if manifest.is_resolved() {
+        chain
+            .iter()
+            .filter_map(|it| manifest.outside(it))
+            .flat_map(|it| it.files.keys())
+            .filter(|path| path.ends_with("snek.toml"))
+            .cloned()
+            .collect()
+    } else {
+        chain
+            .iter()
+            .filter_map(|it| {
+                let name = it.strip_prefix("external/").unwrap_or(it);
+                manifest.root().external.get(name)
+            })
+            .flat_map(|pin| [format!("{}:{}/snek.toml", pin.rev, pin.path)])
+            .collect()
+    };
     // A non-resolved manifest cannot know the hashes of an external checkout,
     // but it can and must know exactly which pinned dependency manifests were
     // part of the proof. Matching one suffix used to let an added or removed
@@ -47,19 +60,23 @@ pub fn is_stale(
         .filter(|path| path.ends_with("/snek.toml"))
         .map(ToOwned::to_owned)
         .collect();
-    let roots: BTreeSet<_> = wanted
+    let wanted_paths: BTreeSet<_> = wanted
         .iter()
-        .filter_map(|path| path.split_once(':').map(|(_, path)| path))
+        .filter_map(|it| it.split_once(':').map(|(_, path)| path))
         .collect();
-    let has_roots: BTreeSet<_> = has
+    let has_direct: BTreeSet<_> = has
         .iter()
         .filter(|path| {
             path.split_once(':')
-                .is_some_and(|(_, path)| roots.contains(path))
+                .is_some_and(|(_, path)| wanted_paths.contains(path))
         })
         .cloned()
         .collect();
-    let is_whole = wanted == has_roots;
+    let is_whole = if manifest.is_resolved() {
+        wanted == has
+    } else {
+        wanted == has_direct
+    };
     // Nor does it know which of the crates that `snek` can bring they use, so it takes one that is there whole and as it is now.
     for it in bundle::CRATES {
         if !outside.is_empty() && !chain.iter().any(|own| own == it) {

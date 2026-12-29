@@ -222,6 +222,7 @@ cargo publish --allow-dirty   # or `release-plz release`, with `publish_allow_di
 ```
 
 - **Delete `src/generated` after a local try.** While it is there, a build takes it. A Git checkout must set `SNEK_ALLOW_MATERIALIZED=1` explicitly, and it fails once `mir/rpkg.sha256`, `mir/sources.sha256`, `snek.toml`, any generated-file checksum or the translator of the `snek` on `PATH` is another one.
+- `--allow-stale-mir` is a local debugging opt-out for `snek rs emit`, `snek c`, `snek js`, `snek ffi` and `snek test`. The last command passes its opt-out to the generated crate build as an internal `SNEK_ALLOW_STALE_MIR` environment value.
 - **A published package never asks the `snek` on `PATH`**, as whoever builds it can't write its Rust again. Its `build.rs` knows it by the `Cargo.toml.orig` that Cargo adds, so `cargo publish` doesn't check the translator either: `verify-package` does.
 - **The materialized-package test runs Clippy with warnings denied and checks the generated crate with `--cfg mir2rs_scalar` outside the workspace.** This catches generated-code lint, configuration and scalar-build regressions.
 - **`verify-package` refuses** Rust that isn't of the committed MIR, a package that lacks the Rust or what was proven (`.rt`, `specs/`, `proofs/`, `mir/rpkg.sha256`, `mir/sources.sha256`), any other file of `mir/`, a changed generated-file checksum, and more than the 10 MiB that crates.io takes. `--offline` binds only Cargo: nothing stops a build script from using the network.
@@ -281,7 +282,7 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 - **`snek ffi CRATE --lang kotlin`** writes the JNI crate to `rattle/CRATE_kt` and the wrappers to `.tmp/ffi/CRATE/kotlin`. Run `snek prove --write CRATE_kt` and `snek c CRATE_kt` to build the [direct JNI library](snek-ffi.md#kotlinjvm-and-android).
 - **`mir/cases.txt`** has the inputs that the interpreter runs, with a line `FUNCTION INPUT` for each. `snek record` picks them only in this repository, so write them by hand: `snek prove --write` adds the answers. At least one line of each function has to end in ` miri`, [for Miri to run](testing.md#which-cases-miri-runs), or `snek prove --check` refuses it.
 - **Git should ignore `.tmp/`**, where `snek` writes.
-- **`rattle/** -text` in `.gitattributes`** keeps Git for Windows from changing line endings, as `snek` hashes the files as they are. Without it, `fetch` there takes all MIR for that of other sources.
+- **`rattle/** -text` in `.gitattributes`** keeps Git from changing line endings, as `snek` hashes the files as they are. `snek prove --write` requires this attribute on every host. Without it, `fetch` there takes all MIR for that of other sources.
 
 | Where | How to get it | What it does |
 | --- | --- | --- |

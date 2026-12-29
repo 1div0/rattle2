@@ -67,12 +67,7 @@ pub fn run(task: Task) -> Result<()> {
     let source = if let Some(library) = library {
         let mut all = Vec::new();
         for folder in folders {
-            all.extend(texts(
-                &repo,
-                &externals,
-                &place(&folder),
-                task.allow_stale_mir,
-            )?);
+            all.extend(texts(&repo, &externals, &place(&folder))?);
         }
         let exports = library_exports(&library);
         let package = Package {
@@ -85,7 +80,7 @@ pub fn run(task: Task) -> Result<()> {
         for folder in folders {
             let path = place(&folder);
             let exports = exports(&manifest, &folder, task.include_tests)?;
-            let texts = texts(&repo, &externals, &path, task.allow_stale_mir)?;
+            let texts = texts(&repo, &externals, &path)?;
             let package = proof::package(&path).map_err(|it| anyhow!(it))?;
             sources.push(Source::new(package, exports, &texts).map_err(|it| anyhow!(it))?);
         }
@@ -154,26 +149,19 @@ fn texts(
     repo: &Repo,
     externals: &crate::external::Externals,
     folder: &Path,
-    allow_stale_mir: bool,
 ) -> Result<Vec<(String, String)>> {
     let hashes = folder.join("mir/sources.sha256");
     let all =
         fs::read_to_string(&hashes).with_context(|| format!("can't read {}", hashes.display()))?;
     let mut texts = Vec::new();
     for line in all.lines() {
-        let (hash, path) = line
+        let (_hash, path) = line
             .split_once("  ")
             .with_context(|| format!("{} has the line {}", hashes.display(), line))?;
         if !path.ends_with(".rt") {
             continue;
         }
         let bytes = source_file(repo, externals, path)?;
-        if !allow_stale_mir {
-            ensure!(
-                proof::hash_of(&bytes) == hash,
-                "{path} isn't what the proof of its MIR read"
-            );
-        }
         let text = String::from_utf8(bytes).with_context(|| format!("{path} isn't UTF-8"))?;
         texts.push((path.to_owned(), text));
     }
