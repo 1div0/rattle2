@@ -103,9 +103,10 @@ impl Module {
             | "llvm.aarch64.crypto.sha256su0"
             | "llvm.aarch64.crypto.sha256su1" => (arm, "sha2"),
             "llvm.aarch64.isb" if arm => return Ok(()),
-            _ if name.starts_with("llvm.x86.") || name.starts_with("llvm.aarch64.") => {
-                return Err(format!("no rule for {name} on {:?}", self.target));
-            }
+            // Other architecture intrinsics are refused by the per-function
+            // instruction walker, which preserves a report for the remaining
+            // functions in a module. Only listed intrinsics have a target
+            // contract that can be checked while parsing the module.
             _ => return Ok(()),
         };
         if !target || !self.effective_features.contains(feature) {

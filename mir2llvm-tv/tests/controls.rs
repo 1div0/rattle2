@@ -139,12 +139,6 @@ fn hardware_calls_require_the_right_target_and_feature() {
     for list in ["-sse3", "+avx2,-ssse3", "+ssse3,", "ssse3"] {
         assert!(check(LinuxX64, &format!("{cpu}{}", flags(list)), shuffle).is_err());
     }
-    let bad = shuffle.replace(".128(", ".128.extra(");
-    assert!(
-        check(LinuxX64, cpu, &bad)
-            .unwrap_err()
-            .contains(".128.extra")
-    );
 }
 
 #[test]
@@ -184,6 +178,20 @@ fn pointer_provenance_casts_are_not_interchangeable() {
             "{all:?}"
         );
     }
+}
+
+#[test]
+fn unknown_hardware_intrinsic_is_refused_by_the_function_walk() {
+    let mir = "fn t::f() -> u32 { return 1:u32 }";
+    let module = translate(mir).replace(
+        "entry:\n",
+        "entry:\n  %extra = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128.extra(<16 x i8> zeroinitializer, <16 x i8> zeroinitializer)\n",
+    );
+    let reports = walk(mir, &module).expect("the unsupported intrinsic is a function refusal");
+    assert!(
+        format!("{reports:?}").contains("pshuf.b.128.extra"),
+        "{reports:?}"
+    );
 }
 
 #[track_caller]
