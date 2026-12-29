@@ -45,7 +45,7 @@ Implementation steps once `Waiting` and `Required` clear (if `[rattle].commit` i
 
 ## Closes
 
-- https://github.com/kixel-ai/rattle2/issues/597
+- [#597](https://github.com/kixel-ai/rattle2/issues/597)
 
 ## Related
 
