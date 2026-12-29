@@ -5,7 +5,6 @@ fn bundled(folder: &Path, compiler: &str) -> (PathBuf, Pins) {
     let made = folder.join("made/stdlib");
     fs::create_dir_all(&made).unwrap();
     fs::write(made.join("rattle"), compiler).unwrap();
-    fs::write(made.join(STDLIB_MANIFEST), inventory(&made).unwrap()).unwrap();
     let tar = folder.join("stdlib.tar");
     let mut archive = tar::Builder::new(File::create(&tar).unwrap());
     archive.append_dir_all("stdlib", &made).unwrap();
@@ -17,6 +16,7 @@ fn bundled(folder: &Path, compiler: &str) -> (PathBuf, Pins) {
         commit: "0".repeat(40),
         compiler: Digest::of(compiler.as_bytes()),
         stdlib_hash: Digest::of(&packed).to_string(),
+        manifest: Some(contents(&made, None).unwrap()),
         mir_url: None,
         stdlib: folder.join("cache/stdlib-0"),
         checkout: folder.join("cache/src"),
@@ -59,10 +59,9 @@ fn what_another_run_put_in_place_stays() {
 #[test]
 fn a_bundle_that_is_here_needs_the_pinned_compiler() {
     let folder = tempfile::tempdir().unwrap();
-    let (bundle, mut pins) = bundled(folder.path(), "compiler");
+    let (_, mut pins) = bundled(folder.path(), "compiler");
     fs::create_dir_all(&pins.checkout).unwrap();
     fs::rename(folder.path().join("made/stdlib"), &pins.stdlib).unwrap();
-    fs::copy(bundle, pins.stdlib.with_extension("tar.zst")).unwrap();
     let store = Store::open(folder.path(), std::time::SystemTime::now()).unwrap();
     fetch(&pins, &store).unwrap();
     assert!(
@@ -77,53 +76,72 @@ fn a_bundle_that_is_here_needs_the_pinned_compiler() {
 }
 
 #[test]
-fn a_changed_library_is_damage() {
+fn a_changed_library_is_refused() {
     let folder = tempfile::tempdir().unwrap();
-    let made = folder.path().join("made/stdlib");
-    fs::create_dir_all(made.join("checked_logic")).unwrap();
-    fs::create_dir_all(made.join("crates")).unwrap();
-    fs::write(made.join("checked_logic/A.antt"), "a").unwrap();
-    fs::write(made.join("crates/core.theorem"), "t").unwrap();
-    let (bundle, pins) = bundled(folder.path(), "compiler");
-    let root = folder.path().join("rattle");
-    let stdlib = root.join(format!("commit/stdlib-{}", pins.stdlib_hash));
-    fs::create_dir_all(stdlib.parent().unwrap()).unwrap();
-    fs::rename(&made, &stdlib).unwrap();
-    fs::copy(&bundle, stdlib.with_extension("tar.zst")).unwrap();
-    let damage = || {
-        let mut damaged = Vec::new();
-        verify_cached(&root, &mut damaged).unwrap();
-        damaged
+    let root = folder.path().join("made/stdlib");
+    fs::create_dir_all(root.join("checked_logic")).unwrap();
+    fs::create_dir_all(root.join("crates")).unwrap();
+    fs::write(root.join("checked_logic/A.antt"), "a").unwrap();
+    fs::write(root.join("crates/core.theorem"), "t").unwrap();
+    let (_, mut pins) = bundled(folder.path(), "compiler");
+    let seen = Seen::new(folder.path().join("seen"));
+    // A look has to find the same, also after it has seen the files.
+    let is_whole = || {
+        let whole = verify_files(&pins, &root, None).is_ok();
+        assert_eq!(verify_files(&pins, &root, Some(&seen)).is_ok(), whole);
+        whole
     };
-    assert!(damage().is_empty(), "{:?}", damage());
+    assert!(is_whole() && is_whole());
 
     for name in ["checked_logic/A.antt", "crates/core.theorem"] {
-        let path = stdlib.join(name);
+        let path = root.join(name);
         let was = fs::read(&path).unwrap();
         fs::write(&path, "x").unwrap();
-        assert_eq!(damage().len(), 1, "{name}");
-        // A manifest that agrees with the change isn't the one that the archive has.
-        let manifest = fs::read(stdlib.join(STDLIB_MANIFEST)).unwrap();
-        fs::write(stdlib.join(STDLIB_MANIFEST), inventory(&stdlib).unwrap()).unwrap();
-        assert_eq!(damage().len(), 1, "{name}");
-        fs::write(stdlib.join(STDLIB_MANIFEST), manifest).unwrap();
+        assert!(!is_whole(), "{name}");
         fs::remove_file(&path).unwrap();
-        assert_eq!(damage().len(), 1, "{name} is gone");
+        assert!(!is_whole(), "{name} is gone");
         // Even one to the right bytes, as whoever owns those can change them later.
         #[cfg(unix)]
         {
             let elsewhere = folder.path().join("elsewhere");
             fs::write(&elsewhere, &was).unwrap();
             std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-            assert_eq!(damage().len(), 1, "{name} is a link");
+            assert!(!is_whole(), "{name} is a link");
             fs::remove_file(&path).unwrap();
         }
         fs::write(&path, was).unwrap();
-        assert!(damage().is_empty());
+        assert!(is_whole());
     }
-    // Nothing reads what an unpacking left when it ended early.
-    fs::create_dir(stdlib.with_extension("tmp")).unwrap();
-    assert!(damage().is_empty());
-    fs::write(stdlib.join("crates/more.theorem"), "").unwrap();
-    assert_eq!(damage().len(), 1);
+    fs::write(root.join("crates/more.theorem"), "").unwrap();
+    assert!(!is_whole(), "one more file");
+    fs::remove_file(root.join("crates/more.theorem")).unwrap();
+
+    pins.manifest = None;
+    let refused = format!("{:#}", verify_files(&pins, &root, None).unwrap_err());
+    assert!(refused.contains("no `manifest` beside"), "{refused}");
+}
+
+/// The hash as its definition has it, which is what the Rattle in `library.rt` computes too.
+#[test]
+fn a_file_is_hashed_in_pieces() {
+    let folder = tempfile::tempdir().unwrap();
+    let piece = usize::try_from(PIECE).unwrap();
+    let parts = |sizes: &[usize]| -> Vec<u8> {
+        let each = sizes.iter().map(|it| Digest::of(&vec![7; *it]));
+        each.flat_map(|it| it.as_bytes().to_vec()).collect()
+    };
+    let path = folder.path().join("a");
+    for (size, sizes) in [
+        (0, &[0][..]),
+        (3, &[3]),
+        (piece, &[piece]),
+        (piece + 1, &[piece, 1]),
+        (2 * piece, &[piece, piece]),
+    ] {
+        fs::write(&path, vec![7; size]).unwrap();
+        let own = Digest::of(&parts(sizes));
+        assert_eq!(file(&path, None).unwrap(), own, "{size}");
+        let whole = Digest::of_parts([b"a".as_slice(), own.as_bytes()]);
+        assert_eq!(contents(folder.path(), None).unwrap(), whole, "{size}");
+    }
 }

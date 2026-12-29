@@ -1,16 +1,20 @@
 //! Fetches and verifies the pinned source and standard library bundle.
 
+use crate::chains::in_threads;
 use crate::http;
 use crate::repo::{Pins, output};
+use crate::seen::{Reading, Seen, Stamp};
 use crate::store::{Store, hash};
 use anyhow::{Context, Result, ensure};
 use snek::Digest;
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 #[cfg(test)]
 mod test;
@@ -18,7 +22,8 @@ mod test;
 /// Our fork, which has the source of every commit that we pin.
 const SOURCE: &str = "https://github.com/kixel-ai/rattle";
 
-pub(crate) const STDLIB_MANIFEST: &str = "stdlib.manifest.sha256";
+/// The bytes of a file that one thread hashes, as `rattle/snek_runner/src/library.rt` has it too.
+const PIECE: u64 = 16 << 20;
 
 /// Shares the run's pin list without sharing a namespace with any step key.
 pub fn commit_key(commit: &str) -> Digest {
@@ -34,9 +39,6 @@ pub fn is_here(pins: &Pins) -> bool {
 /// Each has to have its pinned hash. What is in place never changes, and others may use it.
 pub fn fetch(pins: &Pins, store: &Store) -> Result<()> {
     store.toolchain(&pins.commit)?;
-    if pins.stdlib.exists() {
-        migrate(&pins.stdlib, &pins.stdlib_hash)?;
-    }
     if is_here(pins) {
         return check(pins, &pins.stdlib);
     }
@@ -49,13 +51,7 @@ pub fn fetch(pins: &Pins, store: &Store) -> Result<()> {
         let bundle = download(pins, work.path())?;
         unpack(&bundle, pins, work.path())?;
         let staged = work.path().join("stdlib");
-        if legacy(&pins.stdlib_hash).is_none() {
-            fs::rename(&bundle, pins.stdlib.with_extension("tar.zst"))?;
-        }
-        ensure!(
-            hash(&File::open(staged.join("rattle"))?)? == pins.compiler,
-            "bundle compiler is not the pinned one"
-        );
+        check(pins, &staged)?;
         settle(&staged, &pins.stdlib)?;
     }
     check(pins, &pins.stdlib)?;
@@ -82,184 +78,109 @@ fn check(pins: &Pins, folder: &Path) -> Result<()> {
         folder.display(),
         pins.compiler
     );
-    verify_manifest(&pins.stdlib, &pins.stdlib_hash)?;
+    verify_files(pins, folder, None)
+}
+
+/// That this is the unpacked bundle, each file of it. With what this host has seen, one whose stamp is the same counts as read.
+pub(crate) fn verify_files(pins: &Pins, folder: &Path, seen: Option<&Seen>) -> Result<()> {
+    let found = contents(folder, seen)?;
+    let pinned = pinned(pins).with_context(|| format!("{} has {found}", folder.display()))?;
+    ensure!(
+        found == pinned,
+        "{} differs from the pinned library: its files have the hash {found}, and not {pinned}. Delete it, and run `snek toolchain`",
+        folder.display()
+    );
     Ok(())
 }
 
-/// The three archives published before the manifest was included. These are the
-/// hashes of their sorted inventories, computed from the SHA-256 checked archives.
-fn legacy(archive: &str) -> Option<&'static str> {
-    Some(match archive {
-        "8cc90c5a440c35a05e797c2b179a55565a4cb7a6ce29f0799b7306fa1e7051b2" => {
-            "42bcc846e383bd53fb3044d8dd1d3c0771d5a697c48af9ae88522125ba341741"
-        }
-        "ebbd50148c80014beba8531d73aa436541fb93249cdf5f8f6e5149ebf9a2b2f2" => {
-            "7a1945c4978d58893a04d890bf9a66fef34a2592303cd1c5acbc1769e082cce3"
-        }
-        "280cfdab2b27bf14b18e5c429b6473d71fc71d0e789c6e1d128377eee98bb16f" => {
-            "f1ec6360e2cc7fb1fa153b2e6031151fab40aceffd933feb4db019295f18e15b"
-        }
-        _ => return None,
+pub(crate) fn pinned(pins: &Pins) -> Result<Digest> {
+    pins.manifest.with_context(|| {
+        format!(
+            "snek.toml has no `manifest` beside the `stdlib` {} in `[rattle.hosts]`, which is the hash of its files",
+            pins.stdlib_hash
+        )
     })
 }
 
-fn inventory(root: &Path) -> Result<String> {
-    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, Digest>) -> Result<()> {
-        ensure!(
-            dir.symlink_metadata()?.is_dir(),
-            "{} isn't a directory",
-            dir.display()
-        );
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                walk(root, &path, files)?;
-            } else {
-                ensure!(
-                    entry.file_type()?.is_file(),
-                    "{} isn't a regular file",
-                    path.display()
-                );
-                let name = path
-                    .strip_prefix(root)?
-                    .to_str()
-                    .context("non-UTF8 stdlib path")?;
-                ensure!(
-                    !name.contains(['\\', '\n', '\r']),
-                    "invalid stdlib path {name:?}"
-                );
-                if name != STDLIB_MANIFEST {
-                    files.insert(name.to_owned(), hash(&File::open(&path)?)?);
-                }
-            }
+/// The hash of the path and the bytes of each file below this folder, in the order of their paths. It refuses a link, as what that
+/// names can change. The native runner computes the same.
+fn contents(root: &Path, seen: Option<&Seen>) -> Result<Digest> {
+    let mut paths = BTreeSet::new();
+    walk(root, "", &mut paths)?;
+    let next = Mutex::new(paths.iter());
+    let found = Mutex::new(BTreeMap::new());
+    in_threads(usize::MAX, || {
+        loop {
+            let next = next.lock().unwrap_or_else(PoisonError::into_inner).next();
+            let Some(path) = next else { return Ok(()) };
+            let digest = file(&root.join(path), seen)?;
+            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            found.insert(path.as_str(), digest);
         }
-        Ok(())
-    }
-    let mut files = BTreeMap::new();
-    walk(root, root, &mut files)?;
-    ensure!(files.contains_key("rattle"), "missing stdlib compiler");
-    let mut text = String::new();
-    for (name, digest) in files {
-        writeln!(text, "{digest}  {name}")?;
-    }
-    Ok(text)
-}
-
-// For other pins retain the compressed archive and authenticate the embedded
-// inventory against it. Never trust a second checksum from the writable cache.
-pub(crate) fn manifest_pin(root: &Path, archive: &str) -> Result<Digest> {
-    if let Some(pin) = legacy(archive) {
-        return Ok(pin.parse()?);
-    }
-    let bundle = root.with_extension("tar.zst");
-    let file = File::open(&bundle).with_context(|| {
-        format!(
-            "can't check {} without its archive {}. Delete the folder and run `snek toolchain` to get both",
-            root.display(),
-            bundle.display()
-        )
     })?;
+    let found = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let parts = found
+        .iter()
+        .flat_map(|(path, digest)| [path.as_bytes(), digest.as_bytes()]);
+    Ok(Digest::of_parts(parts))
+}
+
+fn walk(root: &Path, inside: &str, to: &mut BTreeSet<String>) -> Result<()> {
+    let folder = root.join(inside);
     ensure!(
-        hash(&file)?.to_string() == archive,
-        "{} isn't the pinned archive",
-        bundle.display()
+        folder.symlink_metadata()?.is_dir(),
+        "{} isn't a folder",
+        folder.display()
     );
-    let mut tar = tar::Archive::new(zstd::Decoder::new(File::open(bundle)?)?);
-    for entry in tar.entries()? {
-        let mut entry = entry?;
-        if entry.path()?.as_ref() == Path::new("stdlib/stdlib.manifest.sha256") {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().context("a name in it isn't UTF-8")?;
+        let path = if inside.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{inside}/{name}")
+        };
+        if entry.file_type()?.is_dir() {
+            walk(root, &path, to)?;
+        } else {
             ensure!(
-                entry.header().entry_type().is_file(),
-                "invalid stdlib manifest"
+                entry.file_type()?.is_file(),
+                "{} isn't a regular file",
+                entry.path().display()
             );
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut entry, &mut bytes)?;
-            return Ok(Digest::of(&bytes));
+            to.insert(path);
         }
-    }
-    anyhow::bail!("pinned bundle lacks {STDLIB_MANIFEST}")
-}
-
-pub(crate) fn verify_manifest(root: &Path, archive: &str) -> Result<()> {
-    let pin = manifest_pin(root, archive)?;
-    let path = root.join(STDLIB_MANIFEST);
-    let actual = inventory(root)?;
-    ensure!(
-        Digest::of(actual.as_bytes()) == pin,
-        "{} differs from the pinned stdlib",
-        root.display()
-    );
-    ensure!(
-        fs::read(&path)? == actual.as_bytes(),
-        "{} differs from the pinned manifest",
-        path.display()
-    );
-    Ok(())
-}
-
-/// Only the old, pinned archives may acquire a manifest. Check the whole tree
-/// before installing it, including when upgrading an existing read-only cache.
-fn migrate(root: &Path, archive: &str) -> Result<()> {
-    let Some(pin) = legacy(archive) else {
-        return Ok(());
-    };
-    let path = root.join(STDLIB_MANIFEST);
-    if path.try_exists()? {
-        return Ok(());
-    }
-    let actual = inventory(root)?;
-    ensure!(
-        Digest::of(actual.as_bytes()).to_string() == pin,
-        "{} differs from the pinned stdlib",
-        root.display()
-    );
-    let parent = root.parent().context("missing cache root")?;
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::Write::write_all(&mut staged, actual.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        staged
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o444))?;
-        fs::set_permissions(root, fs::Permissions::from_mode(0o755))?;
-    }
-    let installed = staged.persist_noclobber(&path);
-    freeze_root(root)?;
-    if let Err(error) = installed
-        && error.error.kind() != std::io::ErrorKind::AlreadyExists
-    {
-        return Err(error.into());
     }
     Ok(())
 }
 
-pub(crate) fn verify_cached(root: &Path, damaged: &mut Vec<String>) -> Result<()> {
-    if !root.try_exists()? {
-        return Ok(());
+/// The hash of the hashes of a file's pieces, each of which has `PIECE` bytes but the last.
+fn file(path: &Path, seen: Option<&Seen>) -> Result<Digest> {
+    // Not the name that `looked` has for it, as that is of the plain hash.
+    let name = Digest::of_parts([b"pieces".as_slice(), path.as_os_str().as_encoded_bytes()]);
+    if let Some(it) = seen.and_then(|it| it.get(name, Stamp::of(&fs::metadata(path).ok()?))) {
+        return Ok(it);
     }
-    for commit in fs::read_dir(root)? {
-        let commit = commit?;
-        if !commit.file_type()?.is_dir() {
-            continue;
+    let file = File::open(path)?;
+    let reading = Reading::start(&file, SystemTime::now())?;
+    let mut pieces = Vec::new();
+    loop {
+        let mut piece = Vec::new();
+        (&file).take(PIECE).read_to_end(&mut piece)?;
+        if piece.is_empty() && !pieces.is_empty() {
+            break;
         }
-        for entry in fs::read_dir(commit.path())? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(pin) = name.to_str().and_then(|it| it.strip_prefix("stdlib-")) else {
-                continue;
-            };
-            // The archive beside a library, or what an unpacking left when it ended early, which nothing reads.
-            if pin.parse::<Digest>().is_err() {
-                continue;
-            }
-            if let Err(error) = verify_manifest(&entry.path(), pin) {
-                damaged.push(format!("{}: {error:#}", entry.path().display()));
-            }
+        pieces.extend_from_slice(Digest::of(&piece).as_bytes());
+        if (piece.len() as u64) < PIECE {
+            break;
         }
     }
-    Ok(())
+    let digest = Digest::of(&pieces);
+    if let Some(seen) = seen {
+        seen.note(name, reading.end(&file)?, digest);
+    }
+    Ok(digest)
 }
 
 /// Puts a finished folder in its place, or finds that another run did.
@@ -330,14 +251,6 @@ fn verify(bundle: &Path, pins: &Pins) -> Result<()> {
 fn unpack(bundle: &Path, pins: &Pins, work: &Path) -> Result<()> {
     verify(bundle, pins)?;
     tar::Archive::new(zstd::Decoder::new(File::open(bundle)?)?).unpack(work)?;
-    let staged = work.join("stdlib");
-    if legacy(&pins.stdlib_hash).is_some() {
-        migrate(&staged, &pins.stdlib_hash)?;
-    }
-    ensure!(
-        fs::read(staged.join(STDLIB_MANIFEST))? == inventory(&staged)?.as_bytes(),
-        "invalid {STDLIB_MANIFEST}"
-    );
     Ok(())
 }
 

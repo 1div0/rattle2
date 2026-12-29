@@ -472,7 +472,7 @@ with open(sys.argv[1], "r+b") as f:
     f.write(bytes([byte ^ 1]))' "$private_lib/rattle" "$at"
 		if XDG_CACHE_HOME=$work/changed "$snek" prove --check >"$work/log" 2>&1; then fail "a pass with a changed compiler"; fi
 		silent "$checked"
-		says 'stdlib file rattle differs'
+		says 'differs from the pinned library'
 	done
 	cp "$STDLIB/rattle" "$private_lib/rattle"
 	XDG_CACHE_HOME=$work/changed again
@@ -483,10 +483,10 @@ with open(sys.argv[1], "r+b") as f:
 		for command in 'prove --check' 'prove test_double' status; do
 			# shellcheck disable=SC2086 # Each is a few words.
 			if XDG_CACHE_HOME=$work/changed "$snek" $command >"$work/log" 2>&1; then fail "$command with a changed $file"; fi
-			says "stdlib file $file differs"
+			says 'differs from the pinned library'
 		done
 		if XDG_CACHE_HOME=$work/changed "$snek" cache verify >"$work/log" 2>&1; then fail "a changed $file was verified"; fi
-		says 'differs from the pinned stdlib'
+		says 'differs from the pinned library'
 		cp "$STDLIB/$file" "$private_lib/$file"
 	done
 fi

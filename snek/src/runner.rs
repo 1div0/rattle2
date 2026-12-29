@@ -352,10 +352,7 @@ impl Program {
         for it in [image_tools, source] {
             host.text(it.as_encoded_bytes());
         }
-        host.digest(crate::toolchain::manifest_pin(
-            &pins.stdlib,
-            &pins.stdlib_hash,
-        )?);
+        host.digest(crate::toolchain::pinned(pins)?);
         host.flag(only_look);
         host.number(hints.len() / 32);
         host.0.extend_from_slice(&hints);

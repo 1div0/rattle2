@@ -205,6 +205,9 @@ pub struct Binaries {
     pub compiler: Digest,
     /// The hash of the bundle with that compiler, the logic and the proven standard library.
     pub stdlib: Digest,
+    /// The hash of the path and the bytes of each file in that bundle, as `snek toolchain` says it. Without it nothing proves there. A
+    /// commit from before this key has none.
+    pub manifest: Option<Digest>,
 }
 
 /// A repository that crates are ported from.

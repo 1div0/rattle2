@@ -46,6 +46,8 @@ pub struct Pins {
     pub commit: String,
     pub compiler: Digest,
     pub stdlib_hash: String,
+    /// What the unpacked bundle has to be, by `toolchain::contents`.
+    pub manifest: Option<Digest>,
     pub mir_url: Option<String>,
     pub stdlib: PathBuf,
     pub checkout: PathBuf,
@@ -295,6 +297,7 @@ impl Repo {
             commit: rattle.commit.clone(),
             compiler: own.compiler,
             stdlib_hash: own.stdlib.to_string(),
+            manifest: own.manifest,
             mir_url: root.mir_url.clone(),
             stdlib: stdlib_folder,
             checkout: cache.join("src"),
@@ -640,6 +643,23 @@ fn adapt(root: &mut toml::Table, now: toml::Table) -> Result<()> {
         ]);
         let hosts = toml::Table::from_iter([(Host::X64Linux.as_str().to_owned(), own.into())]);
         rattle.insert("hosts".to_owned(), hosts.into());
+    }
+    // One from before a bundle's files had a pin has that of now, if it is the same bundle.
+    let hosts = |it: &toml::Table| it.get("rattle")?.get("hosts")?.as_table().cloned();
+    if let Some(theirs) = root
+        .get_mut("rattle")
+        .and_then(|it| it.get_mut("hosts"))
+        .and_then(toml::Value::as_table_mut)
+    {
+        for (_, own) in hosts(&now).unwrap_or_default() {
+            for it in theirs.iter_mut().filter_map(|it| it.1.as_table_mut()) {
+                if it.get("stdlib") == own.get("stdlib")
+                    && let Some(manifest) = own.get("manifest")
+                {
+                    it.entry("manifest").or_insert_with(|| manifest.clone());
+                }
+            }
+        }
     }
     Ok(())
 }

@@ -122,17 +122,16 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
         info = tarfile.TarInfo("stdlib/rattle")
         info.size = 4
         archive.addfile(info, io.BytesIO(b"tool"))
-        manifest = f"{sha(b'tool')}  rattle\n".encode()
-        info = tarfile.TarInfo("stdlib/stdlib.manifest.sha256")
-        info.size = len(manifest)
-        archive.addfile(info, io.BytesIO(manifest))
     bundle = packed(tar.getvalue())
+    # The hash of each path and of the hash of the hashes of that file's pieces, each after its length.
+    pieces = bytes.fromhex(sha(bytes.fromhex(sha(b"tool"))))
+    manifest = sha(b"".join(len(it).to_bytes(8, "little") + it for it in [b"rattle", pieces]))
     commit = "0" * 40
     config.write_text(base + f'[rattle]\ncommit = "{commit}"\nhosts = {{}}\n')
     run("toolchain", "--unsafe-rust-runner", error="which has none")
     # A host that can prove takes its own compiler and stdlib bundle.
     config.write_text(base + f'[rattle]\ncommit = "{commit}"\n' + "".join(
-        f'[rattle.hosts.{host}]\ncompiler = "{sha(b"tool")}"\nstdlib = "{sha(bundle)}"\n'
+        f'[rattle.hosts.{host}]\ncompiler = "{sha(b"tool")}"\nstdlib = "{sha(bundle)}"\nmanifest = "{manifest}"\n'
         for host in ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]))
     (root / "snek/rattle" / commit / "src").mkdir(parents=True)
     stdlib = f"/public/stdlib-{sha(bundle)}.tar.zst"
@@ -143,6 +142,11 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
     config.write_text(pins.replace(sha(b"tool"), sha(b"other")))
     run("toolchain", "--unsafe-rust-runner", error="not the pinned")
     assert not (root / "snek/rattle" / commit / ("stdlib-" + sha(bundle))).exists()
+    # A bundle that nobody pinned the files of is refused, with what to pin.
+    config.write_text(pins.replace(f'manifest = "{manifest}"\n', ""))
+    run("toolchain", "--unsafe-rust-runner", error=manifest)
+    config.write_text(pins.replace(manifest, "0" * 64))
+    run("toolchain", "--unsafe-rust-runner", error="differs from the pinned library")
     config.write_text(pins)
     run("toolchain", "--unsafe-rust-runner")
     # Missing mir_url is refused instead of falling back to GitHub Releases.

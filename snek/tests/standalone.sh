@@ -290,9 +290,8 @@ if [ "$(uname -m)" = x86_64 ]; then
 	if "$work/step" status doubled --target mir >"$work/log" 2>&1; then fail "a runner for another sandbox"; fi
 	says 'snek toolchain'
 fi
-# Use the matching runner for each altered sandbox, with the original receipts.
-"$work/step" toolchain >"$work/log" 2>&1 || fail "setup with another sandbox"
-"$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another sandbox"
+# That needs no runner of its own, which would be proven again for each new sandbox.
+"$work/step" status --unsafe-rust-runner doubled --target mir >"$work/log" 2>&1 || fail "a status with another sandbox"
 says 'rattle/doubled mir: stale'
 # Only worker steps use this executable. Direct proofs retain their keys.
 planted "$work/print" 'SNEK_PRINT_DIGEST='

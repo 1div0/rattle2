@@ -568,6 +568,11 @@ impl Host {
         let root = selection.root(&caches.join("snek"), is_native(), publish)?;
         let store = Store::open(&root, SystemTime::now())?;
         store.toolchain(&pins.commit)?;
+        // A run with a cache of its own still uses the toolchain in this one, which a cleanup would else take from it.
+        let shared = caches.join("snek");
+        if root != shared {
+            Store::open(&shared, SystemTime::now())?.toolchain(&pins.commit)?;
+        }
         ensure!(
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
@@ -601,10 +606,14 @@ impl Host {
             selection,
             publish,
         )?;
-        if runner.is_none() {
-            toolchain::verify_manifest(&pins.stdlib, &pins.stdlib_hash)?;
-        }
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
+        match (&runner, policy) {
+            // Nothing runs, so a file with the same stamp does, as for the compiler.
+            (_, Policy::OnlyLook) => toolchain::verify_files(&pins, &pins.stdlib, Some(&seen))?,
+            // It hashes all of them itself.
+            (Some(_), _) => {}
+            (None, _) => toolchain::verify_files(&pins, &pins.stdlib, None)?,
+        }
         let compiler = match (&runner, policy) {
             // It hashes that itself, and refuses to do anything if this isn't what it gets. `drive_here` does without it.
             (_, Policy::OnlyLook) => repo::looked(&compiler, &seen)?,

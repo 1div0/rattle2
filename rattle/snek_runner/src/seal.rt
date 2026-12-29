@@ -1,5 +1,5 @@
 //! The direct staged runner shared with `snek/src/sandbox.rs`.
-use crate::disk::{bytes, hash, inventory};
+use crate::disk::hash;
 use crate::entry::unhex;
 use crate::wire::Reader;
 use sha256::sha256;
@@ -12,6 +12,7 @@ const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
 pub struct Host {
     pub stdlib: String,
     pub stdlib_hash: String,
+    /// The hash of all of its files, as `library` computes it.
     pub manifest: Digest,
     pub checkout: String,
     pub commit: String,
@@ -42,36 +43,6 @@ impl Host {
     }
 }
 
-/// The archive pin authenticates the inventory separately from the mutable
-/// filesystem. Match the entire sorted tree before reading either logic.
-fn verify(host: &Host) -> Result<(), String> {
-    let root = &host.stdlib;
-    let files = inventory(root)?;
-    let manifest = "stdlib.manifest.sha256";
-    let path = format!("{root}/{manifest}");
-    let contents = bytes(&path)?;
-    if sha256(contents.clone()) != host.manifest {
-        return Err(format!("{path} differs from the pinned manifest"));
-    }
-    let text = String::from_utf8(contents).map_err(|_| format!("{path} isn't UTF-8"))?;
-    let mut lines = text.lines();
-    for file in &files {
-        if file.as_str() == manifest {
-            continue;
-        }
-        let Some((digest, rest)) = lines.next().and_then(|it| it.split_once(' ')) else {
-            return Err(format!("{path} lacks {file}"));
-        };
-        if rest.strip_prefix(" ") != Some(file.as_str()) || unhex(digest) != Some(hash(&format!("{root}/{file}"))?) {
-            return Err(format!("stdlib file {file} differs from {path}"));
-        }
-    }
-    if lines.next().is_some() {
-        return Err(format!("a file of {path} is missing"));
-    }
-    Ok(())
-}
-
 /// What decides how a step runs, besides the step.
 pub struct Sealed {
     pub stdlib: String,
@@ -85,7 +56,6 @@ pub struct Sealed {
 
 impl Sealed {
     pub fn new(host: &Host) -> Result<Sealed, String> {
-        verify(host)?;
         Ok(Sealed {
             stdlib: host.stdlib.clone(),
             checkout: host.checkout.clone(),
