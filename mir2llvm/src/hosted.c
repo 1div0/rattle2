@@ -417,7 +417,7 @@ long mir2llvm_sys_statx(unsigned dir, const char *path, unsigned flags, unsigned
 _Static_assert(sizeof(struct msghdr) == 56, "Linux msghdr ABI");
 _Static_assert(sizeof(struct cmsghdr) == 16, "Linux cmsghdr ABI");
 _Static_assert(offsetof(struct msghdr, msg_control) == 32, "Linux msghdr control offset");
-_Static_assert(offsetof(struct cmsghdr, __cmsg_data) == 16, "Linux cmsghdr data offset");
+_Static_assert(CMSG_LEN(0) == 16, "Linux cmsghdr data offset");
 
 // Rattle expects the kernel result, including negative errno on failure.
 static long result(long value) { return value == -1 ? -errno : value; }
