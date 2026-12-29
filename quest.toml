@@ -737,6 +737,7 @@ paths = [
   "rattle/moq_wire/snek.toml",
   "rattle/moq_wire/src/calls.rt",
   "rattle/slab/mir/**",
+  "rattle/slab/snek.toml",
   "rattle/slab_node/mir/**",
   "rattle/slab_node/snek.toml",
   "rattle/spike/lines.sha256",
