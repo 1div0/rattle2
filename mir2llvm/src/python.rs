@@ -1109,7 +1109,9 @@ define RESULT @mir2llvm_py_text(OUTptr %it) {
   %len = alloca i64, align 8
   store i64 0, ptr %len, align 8
   %start = call ptr @PyUnicode_AsUTF8AndSize(ptr %it, ptr %len)
-  %n = load i64, ptr %len, align 8
+  %raw.n = load i64, ptr %len, align 8
+  %missing = icmp eq ptr %start, null
+  %n = select i1 %missing, i64 0, i64 %raw.n
   END
 }
 ";

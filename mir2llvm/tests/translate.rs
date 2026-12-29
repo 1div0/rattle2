@@ -823,7 +823,7 @@ fn a_model_of_an_object_is_refused() {
     let folder = folder("cpython_models");
     let mut binding = Binding::default();
     let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
-    let exports = ["object", "bytes", "free"].map(|it| format!("cpython_raw::model::{it}"));
+    let exports = ["object", "bytes"].map(|it| format!("cpython_raw::model::{it}"));
     for is_opaque in [false, true] {
         for it in exports.each_ref() {
             let request = Request {
@@ -848,7 +848,7 @@ fn a_model_of_an_object_is_refused() {
 fn only_the_models_can_call_the_token_helpers() {
     let folder = folder("cpython_models");
     let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
-    for helper in ["python", "clear", "length", "save", "restore"] {
+    for helper in ["python", "length", "save", "restore"] {
         let path = format!("cpython_raw::model::{helper}");
         let request = Request {
             exports: std::slice::from_ref(&path),

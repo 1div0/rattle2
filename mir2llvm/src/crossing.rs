@@ -1251,16 +1251,13 @@ impl<'t> Emitter<'t> {
                     self.check_entering_address(&mut code, target, &registers[0], it.nullable)?;
                     continue;
                 }
-                match it.target {
-                    Some(target) => {
-                        let at = located(&mut code, &form, &registers);
-                        let pointer = code.value(format_args!(
-                            "load ptr, ptr {at}, align {}",
-                            self.layout(it.ty)?.align.min(8)
-                        ));
-                        pointers.push((target, pointer, it.nullable));
-                    }
-                    None => {}
+                if let Some(target) = it.target {
+                    let at = located(&mut code, &form, &registers);
+                    let pointer = code.value(format_args!(
+                        "load ptr, ptr {at}, align {}",
+                        self.layout(it.ty)?.align.min(8)
+                    ));
+                    pointers.push((target, pointer, it.nullable));
                 }
             }
         }
