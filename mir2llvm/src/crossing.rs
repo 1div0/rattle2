@@ -1318,9 +1318,13 @@ impl<'t> Emitter<'t> {
                 } else {
                     values
                 };
+                let raw_bool = self.is_raw_bool(result, way);
                 let typed = parts.iter().zip(values);
                 let typed: Vec<_> = typed
-                    .map(|(it, value)| format!("{} {value}", it.ty))
+                    .map(|(it, value)| {
+                        let ty = if raw_bool { "i8" } else { it.ty.as_str() };
+                        format!("{ty} {value}")
+                    })
                     .collect();
                 value::returns(&mut code, &typed);
             }

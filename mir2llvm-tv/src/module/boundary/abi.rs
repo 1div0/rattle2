@@ -68,7 +68,7 @@ pub(super) enum Mode {
     Borrow,
     LentBorrow,
     LentPointer(bool),
-    Reference(Id),
+    Reference(Id, bool),
 }
 
 pub(super) struct Arg {
@@ -217,20 +217,63 @@ impl Module<'_> {
             } if path == interface::OPTION => (true, arguments.first().ok_or("empty Option")?),
             _ => (false, written),
         };
-        if !result
-            && let Written::Reference { target, access, .. } = written
-            && let Written::Named {
-                path, arguments, ..
-            } = target.as_ref()
-            && arguments.is_empty()
-        {
-            if binding.borrows.contains(path) && !maybe {
-                mode = Mode::LentBorrow;
-            } else if binding.pointers.contains(path) && *access == interface::Access::Shared {
-                mode = Mode::LentPointer(maybe);
-            } else if !maybe && self.types.program.definitions.contains_key(path) {
-                mode = Mode::Reference(self.types.intern(Type::Named(path.clone(), vec![])));
-            }
+        if !result && let Written::Reference { target, access, .. } = written {
+            use rattle_ir::syntax::Int;
+            mode = match &**target {
+                Written::Named { path, .. } if binding.borrows.contains(path) && !maybe => {
+                    Mode::LentBorrow
+                }
+                Written::Named { path, .. }
+                    if binding.pointers.contains(path) && *access == interface::Access::Shared =>
+                {
+                    Mode::LentPointer(maybe)
+                }
+                ty => {
+                    let target = match ty {
+                        Written::Named {
+                            path, arguments, ..
+                        } if arguments.is_empty()
+                            && self.types.program.definitions.contains_key(path) =>
+                        {
+                            Type::Named(path.clone(), vec![])
+                        }
+                        Written::MaybeUninit(inner) => {
+                            let Written::Named {
+                                path, arguments, ..
+                            } = &**inner
+                            else {
+                                return Err(format!("unsupported C output target {ty}").into());
+                            };
+                            if !arguments.is_empty()
+                                || !self.types.program.definitions.contains_key(path)
+                            {
+                                return Err(format!("unsupported C output target {ty}").into());
+                            }
+                            Type::MaybeUninit(self.types.intern(Type::Named(path.clone(), vec![])))
+                        }
+                        Written::Scalar(name) if name == "bool" => Type::Bool,
+                        Written::Scalar(name) if name == "usize" => Type::Usize,
+                        Written::Scalar(name) if name == "isize" => Type::Isize,
+                        Written::Scalar(name) => Type::Int(
+                            [
+                                Int::U8,
+                                Int::U16,
+                                Int::U32,
+                                Int::U64,
+                                Int::I8,
+                                Int::I16,
+                                Int::I32,
+                                Int::I64,
+                            ]
+                            .into_iter()
+                            .find(|it| it.rust() == name)
+                            .ok_or("unsupported C scalar reference")?,
+                        ),
+                        _ => return Err(format!("unsupported C reference target {ty}").into()),
+                    };
+                    Mode::Reference(self.types.intern(target), maybe)
+                }
+            };
         }
         if matches!(self.types.get(id),Type::Named(path,_) if binding.borrows.contains(path))
             || matches!(self.types.get(base),Type::Named(path,_) if binding.borrows.contains(path))

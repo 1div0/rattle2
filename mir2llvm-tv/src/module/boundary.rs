@@ -425,42 +425,18 @@ impl State {
                 }
                 Ok(())
             }
-            I::Binary(
-                op @ (Integer::Add
-                | Integer::Sub
-                | Integer::Mul
-                | Integer::And
-                | Integer::Or
-                | Integer::Xor),
-                flags,
-                ty,
-                a,
-                b,
-            ) if *flags == llvm::Flags::default() && matches!(ty, Ty::Int(_)) => {
+            I::Binary(op @ (Integer::And | Integer::Or | Integer::Xor), flags, ty, a, b)
+                if *flags == llvm::Flags::default() && matches!(ty, Ty::Int(_)) =>
+            {
                 let left = self.operand(m, ty, a)?;
                 let right = self.operand(m, ty, b)?;
                 let left = left.term(&mut m.terms)?;
                 let right = right.term(&mut m.terms)?;
-                let arithmetic = match op {
-                    Integer::Add => Some(None),
-                    Integer::Sub => Some(Some(false)),
-                    Integer::Mul => Some(Some(true)),
-                    _ => None,
-                };
-                let value = if let Some(arithmetic) = arithmetic {
-                    match arithmetic {
-                        None => m.terms.add(left, right),
-                        Some(false) => m.terms.sub(left, right),
-                        Some(true) => m.terms.binary(Op::Mul, left, right),
-                    }
-                } else {
-                    let op = match op {
-                        Integer::And => Op::And,
-                        Integer::Or => Op::Or,
-                        Integer::Xor => Op::Xor,
-                        _ => unreachable!(),
-                    };
-                    m.terms.binary(op, left, right)
+                let value = match op {
+                    Integer::And => m.terms.and(left, right),
+                    Integer::Or => m.terms.or(left, right),
+                    Integer::Xor => m.terms.binary(Op::Xor, left, right),
+                    _ => return failed("unsupported boundary arithmetic"),
                 };
                 self.put(result, Value::Bits(bits(&mut m.terms, value)))
             }
@@ -483,26 +459,8 @@ impl State {
                         let equal = m.terms.equal(a, b);
                         m.terms.not(equal)
                     }
-                    Compare::Ult => m.terms.less(false, a, b),
-                    Compare::Ule => {
-                        let greater = m.terms.less(false, b, a);
-                        m.terms.not(greater)
-                    }
                     Compare::Ugt => m.terms.less(false, b, a),
-                    Compare::Uge => {
-                        let less = m.terms.less(false, a, b);
-                        m.terms.not(less)
-                    }
-                    Compare::Slt => m.terms.less(true, a, b),
-                    Compare::Sle => {
-                        let greater = m.terms.less(true, b, a);
-                        m.terms.not(greater)
-                    }
-                    Compare::Sgt => m.terms.less(true, b, a),
-                    Compare::Sge => {
-                        let less = m.terms.less(true, a, b);
-                        m.terms.not(less)
-                    }
+                    _ => return failed("unsupported boundary comparison"),
                 };
                 self.put(result, Value::Bits(vec![test]))
             }
@@ -541,8 +499,7 @@ impl State {
                     Cast::ZExt if width == 8 && m.terms.width(term) == 1 => {
                         m.terms.zero_extend(term, width)
                     }
-                    Cast::IntToPtr if *to_ty == Ty::Pointer => term,
-                    Cast::PtrToInt if *from_ty == Ty::Pointer => term,
+                    Cast::PtrToInt if *from_ty == Ty::Pointer && width == m.terms.word() => term,
                     _ => return failed("unsupported boundary cast"),
                 };
                 self.put(result, Value::Bits(bits(&mut m.terms, converted)))
@@ -641,6 +598,17 @@ impl Module<'_> {
         Ok(self.terms.equal(value, zero))
     }
 
+    fn valid_address(&mut self, bytes: &[T], align: u64, maybe: bool) -> Step<T> {
+        let address = self.terms.concat(read(bytes, 0, 8)?);
+        let aligned = self.terms.is_aligned(address, align);
+        if maybe {
+            return Ok(aligned);
+        }
+        let null = self.zero_at(bytes, 0)?;
+        let present = self.terms.not(null);
+        Ok(self.terms.and(present, aligned))
+    }
+
     /// This is the domain of incoming C bytes. Only the fields of the
     /// selected variant constrain an enum. Options of addresses use a niche.
     fn valid_tags(&mut self, id: Id, bytes: &[T]) -> Step<T> {
@@ -655,6 +623,10 @@ impl Module<'_> {
             return Ok(self.terms.less(false, byte, two));
         }
         let (path, args) = match self.types.get(id).clone() {
+            Type::NonNull => return self.valid_address(bytes, 1, false),
+            Type::Named(path, _) if binding.pointers.contains(&path) => {
+                return self.valid_address(bytes, 1, false);
+            }
             Type::Array(element, n) => {
                 let size = self.shape(element)?.size;
                 if size > 0 {
@@ -669,8 +641,6 @@ impl Module<'_> {
             _ => return Ok(valid),
         };
         if binding.borrows.contains(&path)
-            || binding.pointers.contains(&path)
-            || binding.values.contains_key(&path)
             || binding.handles.contains(&path)
             || binding.opaque.contains(&path)
             || matches!(
@@ -709,12 +679,21 @@ impl Module<'_> {
         Ok(any)
     }
 
-    fn fresh_bytes(&mut self, arg: &Arg) -> Step<Vec<T>> {
+    fn fresh_bytes(&mut self, arg: &Arg, from_mir: bool) -> Step<Vec<T>> {
         let mut size = arg.outer.size.max(arg.inner.size);
         for part in arg.outer.parts.iter().flatten() {
             size = size.max(part.at + llvm::stored_bytes(&part.ty, self.llvm.target)?);
         }
-        Ok((0..size).map(|_| self.terms.variable(8)).collect())
+        let mut bytes: Vec<_> = (0..size).map(|_| self.terms.variable(8)).collect();
+        if from_mir {
+            for part in arg.inner.parts.iter().flatten() {
+                if part.ty == Ty::Int(1) {
+                    let value = self.terms.variable(1);
+                    bytes[part.at as usize] = self.terms.zero_extend(value, 8);
+                }
+            }
+        }
+        Ok(bytes)
     }
 
     fn registers_for(&mut self, pass: &Pass, bytes: &[T]) -> Step<Vec<Value>> {
@@ -738,7 +717,16 @@ impl Module<'_> {
         if self.terms.is_true(goal) {
             return;
         }
-        let question = crate::smt::question(&self.terms, &state.path, goal);
+        // Keep every branch condition, even for a constant goal. A guard
+        // on an already valid address may make the abort path unreachable.
+        let implication = state.path.iter().fold(goal, |answer, &fact| {
+            let absent = self.terms.not(fact);
+            self.terms.or(absent, answer)
+        });
+        if self.terms.is_true(implication) {
+            return;
+        }
+        let question = crate::smt::question(&self.terms, &[], implication);
         let names = question
             .unknowns
             .iter()
@@ -785,7 +773,7 @@ impl Module<'_> {
             state.put(params.next().map(|p| p.register), out)?;
         }
         for arg in &contract.params {
-            let mut bytes = self.fresh_bytes(arg)?;
+            let mut bytes = self.fresh_bytes(arg, !export)?;
             let pass = arg.pass(export);
             let incoming = if pass.parts.is_some() {
                 self.registers_for(pass, &bytes)?
@@ -811,11 +799,13 @@ impl Module<'_> {
                         let null = self.zero_at(&bytes, 0)?;
                         let empty = self.zero_at(&bytes, 8)?;
                         let address = self.terms.concat(&bytes[..8]);
-                        let aligned = self.terms.number(align)?;
-                        let expected = self.terms.pick(null, aligned, address);
+                        let aligned = self.terms.is_aligned(address, align);
+                        let replacement = self.terms.number(align)?;
+                        let expected = self.terms.pick(null, replacement, address);
                         bytes[..8].copy_from_slice(&bits(&mut self.terms, expected));
                         let present = self.terms.not(null);
-                        self.terms.or(present, empty)
+                        let usable = self.terms.and(present, aligned);
+                        self.terms.or(usable, empty)
                     }
                     Mode::Borrow | Mode::LentBorrow => {
                         let null = self.zero_at(&bytes, 0)?;
@@ -826,8 +816,8 @@ impl Module<'_> {
                         self.terms.or(present, empty)
                     }
                     Mode::Value => self.valid_tags(arg.id, &bytes)?,
-                    Mode::LentPointer(_) => self.terms.bit(true),
-                    Mode::Reference(id) => {
+                    Mode::LentPointer(maybe) => self.valid_address(&bytes, 1, maybe)?,
+                    Mode::Reference(id, maybe) => {
                         let shape = self.shape(id)?;
                         let contents: Vec<_> =
                             (0..shape.size).map(|_| self.terms.variable(8)).collect();
@@ -837,15 +827,24 @@ impl Module<'_> {
                             shape.align,
                             contents.into_iter().map(Some).collect(),
                         );
+                        let address = self.valid_address(&bytes, shape.align, maybe)?;
+                        let null = self.zero_at(&bytes, 0)?;
+                        let contents = self.terms.or(null, valid);
                         state.referents.insert(bytes.clone(), ptr);
-                        valid
+                        self.terms.and(address, contents)
                     }
                 };
                 valid = self.terms.and(valid, one);
             }
+            if !export && let Mode::Reference(id, maybe) = arg.mode {
+                // A reference passed by MIR was valid before the import. C
+                // may overwrite its contents but cannot change its address.
+                let align = self.shape(id)?.align;
+                state.path.push(self.valid_address(&bytes, align, maybe)?);
+            }
             input.push(bytes);
         }
-        let returned = self.fresh_bytes(result)?;
+        let returned = self.fresh_bytes(result, export)?;
         let mut expected = returned.clone();
         if export && result.mode == Mode::Borrow {
             let address = self.zero_at(&expected, 0)?;
@@ -873,16 +872,6 @@ impl Module<'_> {
         let mut calls = 0;
         while let Some((block, mut state)) = open.pop() {
             if !state.visited.insert(block) {
-                // Slice element guards use one fixed-width scan loop. The first
-                // round checked its load and both ways out. Replaying the same
-                // block would only duplicate that symbolic check, so continue
-                // with the already-open exit path while rejecting other loops.
-                let lines = code.blocks.get(block).ok_or("missing wrapper entry")?;
-                let scans = lines.iter().any(|line| matches!(line.does, I::Load { .. }))
-                    && lines.iter().any(|line| matches!(line.does, I::Branch(..)));
-                if scans {
-                    continue;
-                }
                 return failed("a boundary wrapper loops");
             }
             seen.insert(block);
