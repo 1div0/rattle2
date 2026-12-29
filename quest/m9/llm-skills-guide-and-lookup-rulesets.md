@@ -30,7 +30,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 
 ## Related
 
-- [Wire antt/lib/solver and formatter binaries into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - updates `antt/SKILL.md` once `solver` is mounted
+- [Wire antt/lib/solver into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - updates `antt/SKILL.md` once `solver` is mounted
 - [`kixel-ai/rattle#89`](https://github.com/kixel-ai/rattle/issues/89) - upstream issue to mount `//antt:solver` in `//bazel:logic`
 - [`kixel-ai/rattle#90`](https://github.com/kixel-ai/rattle/issues/90) - upstream issue to expose AnTT `report`/`info` for Rattle crate `proofs/`
 

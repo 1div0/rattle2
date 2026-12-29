@@ -71,7 +71,7 @@ Implementation steps (all stdlib sites verified on `main`):
 
 ## Related
 
-- [Wire antt/lib/solver and formatter binaries into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - also rebuilds per-arch `stdlib` tarballs
+- [Wire antt/lib/solver into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - also rebuilds per-arch `stdlib` tarballs
 - [Decouple non-semantic host pins and interpreter inputs from mir/sources.sha256](/quest/m9/decouple-sources-sha256-churn.md) - attests host-independent stdlib build inputs in `sources.sha256` so adding `arena` without a commit bump still invalidates stale MIR
 
 ## Hosts

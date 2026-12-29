@@ -39,6 +39,7 @@ Implementation steps:
 ## Related
 
 - [Add Linux io_uring shims to mir2llvm hosted runtime](/quest/m21/hosted-linux-io-uring.md) - downstream consumer running hosted `io_uring` binaries on `x86_64-linux`
+- [Complete SHA-256 backend acceleration after fork pin](/quest/m19/adopt-wave1-fork-stdlib.md) - sibling quest evaluating a hardware-enabled `mir2llvm` runner option on `x86_64`
 - [mir2llvm: hosted Linux runtime support for io_uring, SCM_RIGHTS, and std::process::Command](https://github.com/kixel-ai/rattle2/issues/597) - parent tracking issue
 
 ## Hosts
