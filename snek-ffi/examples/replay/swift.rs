@@ -190,13 +190,8 @@ impl Language for Swift<'_> {
     fn some(&self, _: &Type, got: &str) -> String {
         format!("{got}!")
     }
-    fn lend(&self, i: usize, h: &str) -> String {
-        let make = format!("{h}.asRef()");
-        if self.names.0.api.objects[i].form.is_sliced() {
-            format!("(try! {make})")
-        } else {
-            make
-        }
+    fn lend(&self, _: usize, h: &str) -> String {
+        format!("(try! {h}.asRef())")
     }
     fn lend_mut(&self, _: usize, h: &str) -> String {
         format!("(try! {h}.asMut())")

@@ -330,7 +330,6 @@ impl Kotlin<'_> {
         for (op, sig) in self.0.own(i) {
             match op {
                 Own::View | Own::ViewMut => continue,
-                Own::AsRef if !form.is_sliced() => continue,
                 _ => native(declarations, &sig.name, sig.params.len(), false),
             }
         }
@@ -338,17 +337,10 @@ impl Kotlin<'_> {
             out,
             "\nclass {name} private constructor(word: Long): Handle.Owner(Lifetime(word, Native::{raw}_free)) {{\n    companion object {{ @JvmSynthetic internal fun take(word: Long) = {name}(word.also {{ check(it != 0L) }}) }}"
         );
-        if form.is_sliced() {
             let _ = writeln!(
                 out,
                 "    fun asRef() = call {{ b.putInt(32, 0); Native.{raw}_as_ref(base, owner(40, this@{name}), base + 32); checkStatus(32); {name}Ref.wrap(read(0, this@{name})) }}"
             );
-        } else {
-            let _ = writeln!(
-                out,
-                "    fun asRef() = call {{ {name}Ref.wrap(Loan(this@{name}, pin(this@{name}), 0, 0, 0)) }}"
-            );
-        }
         if form.is_bytes() {
             let _ = writeln!(
                 out,

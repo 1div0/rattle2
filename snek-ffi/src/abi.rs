@@ -436,9 +436,9 @@ const RUNTIME: [&str; 7] = [
     "status_message",
     "status_holder",
     "must_use",
-    "hold",
-    "hold_room",
-    "release",
+    "hold_release",
+    "hold_ptr",
+    "hold_len",
 ];
 
 /// Refuses two names of one scope that are the same in C.

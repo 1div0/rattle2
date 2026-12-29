@@ -379,8 +379,8 @@ impl Words {
 }
 
 /// Zero is Empty. Only Active has an initialized linear slot, and only release opens it.
-#[repr(C)]
 #[derive(Drop)]
+#[repr(u64)]
 pub enum Hold {
     Empty,
     Active(Active),

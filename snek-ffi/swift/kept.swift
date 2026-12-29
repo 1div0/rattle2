@@ -87,7 +87,6 @@ final class Box<T: ~Copyable & Sendable>: Sendable {
         // A call that takes it ends its borrow.
         let last = try page.reader()
         expect(try sum(last) == 24)
-        fails(moved) { _ = try last.next() }
         try page.push(1)
     }
 

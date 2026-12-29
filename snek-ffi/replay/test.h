@@ -32,19 +32,31 @@ static snek_status status;
 #define RUNTIME(lib, contract) \
 	do { \
 		CHECK(lib##_contract() == contract && strlen(lib##_status_message(SNEK_STATUS_MOVED)) > 0 && !lib##_status_holder()); \
-		/* Nothing ends what no value lent. */ \
-		lib##_hold_room held; \
-		memset(&held, 0xff, sizeof held); \
-		lib##_hold(NULL, 0, false, &status, &held); \
-		lib##_release(NULL, 0, false, &held); \
-		CHECK(status == 0); \
+		/* A zero token is safe to release and reports that it holds nothing. */ \
+		lib##_hold held = {0}; \
+		CHECK(lib##_hold_release(&held) == SNEK_STATUS_OUTLIVED); \
 	} while (0)
 
 // A test need not use each of these.
 #define HELPER __attribute__((unused)) static
 
 // Whether a borrow leads to these bytes.
-#define SAME(borrow, bytes, count) ((borrow).ptr && (borrow).len == (count) && memcmp((borrow).ptr, bytes, count) == 0)
+#ifdef __cplusplus
+template<class Borrow>
+static bool same_borrow(Borrow borrow, const void *bytes, size_t count) {
+	auto held = borrow.hold();
+	auto span = held.span();
+	return span.size() == count && (count == 0 || (span.data() != nullptr && memcmp(span.data(), bytes, count) == 0));
+}
+#define SAME(borrow, bytes, count) same_borrow((borrow), (bytes), (count))
+#else
+#define SAME(lib, hold, borrow, bytes, count) \
+	({ __auto_type _borrow = (borrow); lib##_hold _held = {0}; \
+	   snek_status _status = hold(_borrow, &_held); \
+	   const void *_ptr = lib##_hold_ptr(&_held); size_t _len = lib##_hold_len(&_held); \
+	   bool _same = _status == 0 && _len == (count) && ((count) == 0 || (_ptr != NULL && memcmp(_ptr, (bytes), (count)) == 0)); \
+	   lib##_hold_release(&_held); _same; })
+#endif
 
 HELPER bool same_wide(snek_u128 one, snek_u128 other) {
 	return one.lo == other.lo && one.hi == other.hi;

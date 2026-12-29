@@ -100,7 +100,7 @@ ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 /// What each module of functions uses.
 const USES: &str = "\
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Hold, Text, missing, refused};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::{Status, unseen};
@@ -584,18 +584,11 @@ pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
     /// What every library has.
     fn library(&mut self, contract: u64) {
         let lib = self.abi.prefix.clone();
-        let hold_panics = match self.never_panics {
-            true => "    panics_only_if { status ≡ None }\n",
-            false => "",
-        };
         let text = format!(
-            r#"use ffi_runtime::call::Hold;
-use ffi_runtime::node::Node;
-use history::Seen;
-use std::mem::{{align_of, size_of}};
+            r#"use std::mem::{{align_of, size_of}};
 use std::process::abort;
 
-/// C's `{lib}_hold_room` is as large and as aligned as what this writes there.
+/// C's typed hold token is exactly as large and aligned as the runtime token.
 const _: () = if size_of::<Hold>() != {HOLD_WORDS} * 8 || align_of::<Hold>() != 8 {{ abort() }};
 
 pub unsafe fn {lib}_contract() -> u64
@@ -616,32 +609,22 @@ pub unsafe fn {lib}_status_holder() -> *const u8
     call::holder()
 }}
 
-/// C has the node and the epoch of a borrow that this library lent, or of its own bytes, which have no node.
-pub unsafe fn {lib}_hold(
-    node: Option<&'static Node>,
-    epoch: u64,
-    seen: Seen,
-    is_mut: bool,
-    status: Option<&mut i32>,
-    out: &mut MaybeUninit<Hold>,
-)
-    requires {{ (it : _) → node ≡ Some it → IsLend it.now epoch seen }}
-{hold_panics}{{
-    call::hold(node, epoch, seen, is_mut, status, out)
-}}
-
-/// The rest says again what was held, which the room knows.
-pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: bool, held: &mut Hold)
-    requires {{ ⊤ }}
-{{
-    call::release(held);
-}}
-
 pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
     requires {{ ⊤ }}
 {{
-    call::release(held);
-    0
+    held.release()
+}}
+
+pub unsafe fn {lib}_hold_ptr(held: &Hold) -> *const u8
+    requires {{ ⊤ }}
+{{
+    held.ptr()
+}}
+
+pub unsafe fn {lib}_hold_len(held: &Hold) -> usize
+    requires {{ ⊤ }}
+{{
+    held.len()
 }}
 "#
         );
@@ -650,9 +633,9 @@ pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
             "contract",
             "status_message",
             "status_holder",
-            "hold",
-            "release",
             "hold_release",
+            "hold_ptr",
+            "hold_len",
         ] {
             let name = format!("{lib}_{it}");
             self.exports.insert(format!("library::{name}"), name);
@@ -772,6 +755,27 @@ pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
             };
             self.export(&module, &sig, clauses, &body)?;
         }
+        let hold_ref = match &object.form {
+            Form::String => Some("text"),
+            Form::List(_) => Some("borrow"),
+            _ => None,
+        };
+        if let Some(method) = hold_ref {
+            let symbol = format!("{name}_ref_hold");
+            let body = format!(
+                "pub unsafe fn {symbol}(source: {borrow}, out: &mut Hold) -> i32\n    requires {{ ⊤ }}\n{{\n    out.{method}(source.lent)\n}}\n",
+                symbol = symbol,
+                borrow = borrow,
+                method = method,
+            );
+            self.line(&module, body);
+            self.exports.insert(format!("{module}::{symbol}"), symbol);
+        }
+        if object.form.is_bytes() {
+            let symbol = format!("{name}_mut_hold");
+            self.line(&module, format!("pub unsafe fn {symbol}(source: {name}_mut, out: &mut Hold) -> i32\n    requires {{ ⊤ }}\n{{\n    out.loan(source.lent)\n}}\n"));
+            self.exports.insert(format!("{module}::{symbol}"), symbol);
+        }
         Ok(())
     }
 
@@ -779,7 +783,7 @@ pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
     fn freed(&self, i: usize) -> &'static str {
         match self.abi.api.objects[i].sync {
             true => "ffi_free::free(handle);",
-            false => "ffi_free::free_with(handle, |inner| ffi_free::free_alone(inner));",
+            false => "ffi_free::free_with(handle, |inner| panics_only_if { ⊥ } { ffi_free::free_alone(inner) });",
         }
     }
 }

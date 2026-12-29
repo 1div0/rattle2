@@ -13,7 +13,7 @@
 
 use crate::abi::{Abi, Own, Ty};
 use crate::header::{alone, comment, declare};
-use crate::ir::{Access, Arg, Closure, Function, Mutability, Receiver, Type};
+use crate::ir::{Access, Arg, Closure, Form, Function, Mutability, Receiver, Type};
 use crate::name::{escape, join, parameter};
 use crate::package::{Files, Library};
 
@@ -23,6 +23,18 @@ mod test;
 /// The headers of a library that C++ needs beside [`crate::files`].
 pub fn files(library: &Library) -> Result<Files, String> {
     let abi = Abi::new(&library.api, &library.name)?;
+    for (_, function) in abi.api.all() {
+        for param in &function.params {
+            let Type::Closure(closure) = param.ty.base() else { continue };
+            let fallback = closure.err.as_ref().unwrap_or(&closure.ok);
+            if let Type::Object(i) = fallback
+                && !abi.api.objects[*i].form.is_bytes()
+                && abi.api.objects[*i].form != Form::String
+            {
+                return Err(format!("{}: no valid C++ callback failure result for {}", function.path.join("::"), abi.object(*i)));
+            }
+        }
+    }
     Ok(vec![
         (format!("include/{}.hpp", abi.prefix), header(&abi)),
         ("include/snek/std.hpp".into(), runtime()),
@@ -50,10 +62,9 @@ fn header(abi: &Abi) -> String {
  * leaves x empty. Each call checks what it gets, and one that Rust's borrow checker would refuse throws a `snek::error` and takes
  * nothing. Structs and enums whose names start with `{library}_` are plain values, and C's own.
  *
- * Only text and lists of numbers can be read in place, through ptr and len of their `T_ref`, which nothing checks: only until what
- * lent it changes. Nothing here converts or copies unless you call it: `T::view` borrows memory of C++'s, and `clone` copies.
+ * Only text and lists of numbers can be read in place, through a scoped hold or with_bytes. Nothing here converts or copies unless you call it: `T::view` borrows memory of C++'s, and `clone` copies.
  *
- * A function calls a `snek::callback` during the call only, and if that throws, the program ends. */
+ * A function calls a `snek::callback` during the call only, and reports an exception as a snek::error after native cleanup. */
 
 #ifndef {upper}_HPP
 #define {upper}_HPP
@@ -197,6 +208,7 @@ impl Cpp<'_> {
     fn takes(&self, ty: &Type, is_kept: bool) -> String {
         match (ty, ty.base()) {
             (_, Type::Closure(it)) => format!("const {} &", self.callback(it)),
+            _ if matches!(self.0.ty(ty), Ty::Mut(_)) => format!("const {} &", self.gives(ty)),
             _ if ty.some().is_object() => format!("{} &&", self.gives(ty)),
             (Type::Ref(Mutability::Mut, _), it) if it.is_plain() => {
                 format!("{} &", self.gives(it))
@@ -216,7 +228,7 @@ impl Cpp<'_> {
         let is_optional = ty.some() != ty && !ty.is_plain();
         vec![match (ty.base(), self.0.ty(ty)) {
             (Type::Closure(it), _) => {
-                let data = format!("const_cast<void *>(static_cast<const void *>(&{name}))");
+                let data = format!("&c_invoke_{name}");
                 return vec![self.trampoline(it), data];
             }
             (it, _) if it.is_plain() && matches!(ty, Type::Ref(Mutability::Mut, _)) => {
@@ -239,12 +251,13 @@ impl Cpp<'_> {
         let it = self.gives(ty.some());
         match self.0.ty(ty) {
             Ty::Handle { .. } if is_optional => {
-                format!("{name} ? ::std::optional({it}({name})) : ::std::nullopt")
+                format!("{name} ? ::std::optional(::snek::detail::factory::adopt<{it}>({name})) : ::std::nullopt")
             }
-            Ty::Ref(_) | Ty::Mut(_) if is_optional => {
-                format!("{name}.ptr ? ::std::optional({it}({name})) : ::std::nullopt")
+            raw @ (Ty::Ref(_) | Ty::Mut(_)) if is_optional => {
+                format!("{}_is_some({name}) ? ::std::optional({it}({name})) : ::std::nullopt", self.c(&raw))
             }
-            Ty::Handle { .. } | Ty::Ref(_) | Ty::Mut(_) => format!("{it}({name})"),
+            Ty::Handle { .. } => format!("::snek::detail::factory::adopt<{it}>({name})"),
+            Ty::Ref(_) | Ty::Mut(_) => format!("{it}({name})"),
             _ => name.to_string(),
         }
     }
@@ -261,15 +274,13 @@ impl Cpp<'_> {
         let args: Vec<String> = (closure.params.iter().enumerate())
             .map(|(n, it)| self.lifts(it, &format!("c_{n}")))
             .collect();
-        let call = format!(
-            "(*static_cast<const {} *>(c_data))({})",
-            self.callback(closure),
-            args.join(", ")
-        );
-        // Rust owns the handle that it gets.
+        let call = format!("c_state.invoke({})", args.join(", "));
         let gives = |ty: &Type, it: &str| match ty.some() {
-            Type::Object(_) if ty.some() == ty => format!("{it}.c_release()"),
-            Type::Object(_) => format!("{it} ? {it}->c_release() : nullptr"),
+            Type::Object(i) => {
+                let c = self.0.object(*i);
+                let transfer = |e: &str| format!("::snek::detail::transfer({e}, ::{c}_callback_check)");
+                if ty.some() == ty { transfer(it) } else { format!("{it} ? {} : nullptr", transfer(&format!("*{it}"))) }
+            }
             _ => it.to_string(),
         };
         let body = match &closure.err {
@@ -292,9 +303,28 @@ impl Cpp<'_> {
                 )
             }
         };
+        // An infallible native callback must still produce a valid value so the
+        // native stack can unwind normally. The wrapper discards its result.
+        let empty = |ty: &Type| match ty {
+            Type::Object(i) if self.0.api.objects[*i].form.is_bytes() => format!("::{}_zeroed(0)", self.0.object(*i)),
+            Type::Object(i) => {
+                let c = self.0.object(*i);
+                format!("[] {{ ::{c}_ref text{{}}; ::snek_status status = 0; [[maybe_unused]] bool valid = ::{c}_view(\"\", 0, &text); return ::{c}_clone(text, &status); }}()")
+            }
+            _ => "{}".into(),
+        };
+        let fallback = match &closure.err {
+            Some(Type::Unit) => "return false;".into(),
+            Some(err) => {
+                let n = closure.params.len() + usize::from(closure.ok != Type::Unit);
+                format!("*c_{n} = {}; return false;", empty(err))
+            }
+            None if closure.ok == Type::Unit => "return;".into(),
+            None => format!("return {};", empty(&closure.ok)),
+        };
         format!(
-            "[](void *c_data{}) noexcept -> {ret} {{\n\t\t{body}\n\t}}",
-            params.concat()
+            "[](void *c_data{}) noexcept -> {ret} {{\n\t\tauto &c_state = *static_cast<::snek::detail::invocation<{}> *>(c_data);\n\t\ttry {{ {body} }} catch (...) {{ c_state.failed(); {fallback} }}\n\t}}",
+            params.concat(), self.callback(closure)
         )
     }
 }
@@ -314,6 +344,19 @@ impl<'a> Writer<'a> {
             declared: format!("namespace {} {{\n\n", abi.prefix),
             defined: String::new(),
         };
+        let mut checked = std::collections::BTreeSet::new();
+        for (_, f) in api.all() {
+            for param in &f.params {
+                if let Type::Closure(closure) = param.ty.base() {
+                    for ty in [&closure.ok].into_iter().chain(&closure.err) {
+                        if let Type::Object(i) = ty.some() && checked.insert(*i) {
+                            let c = abi.object(*i);
+                            it.declared = format!("extern \"C\" ::snek_status {c}_callback_check(const {c} *);\n{}", it.declared);
+                        }
+                    }
+                }
+            }
+        }
         let bare: Vec<String> = (0..api.objects.len())
             .map(|i| it.cpp.bare(&abi.object(i)))
             .collect();
@@ -349,6 +392,18 @@ impl<'a> Writer<'a> {
             "\n{}struct {class}_ref : {c}_ref {{\n\texplicit {class}_ref(const {c}_ref &raw) noexcept : {c}_ref(raw) {{}}\n",
             comment(&format!("A borrow of a `{class}`."), "")
         );
+        if object.form.is_sliced() {
+            self.declared += &format!("\t::std::size_t size() const noexcept {{ return {c}_ref_len(*this); }}\n");
+        }
+        let lib = &abi.prefix;
+        let hold = |suffix: &str, item: &str| format!(
+            "\tusing guard = ::snek::hold_guard<{item}, ::{lib}_hold, ::{lib}_hold_release, ::{lib}_hold_ptr, ::{lib}_hold_len>;\n\tguard hold() const {{ return guard(static_cast<const {c}_{suffix} &>(*this), {c}_{suffix}_hold); }}\n\ttemplate<class F> decltype(auto) with_bytes(F &&body) const {{ auto held = hold(); return ::std::invoke(::std::forward<F>(body), held.span()); }}\n"
+        );
+        if object.form == Form::String {
+            self.declared += &hold("ref", "const char");
+        } else if let Some(item) = object.form.block() {
+            self.declared += &hold("ref", &format!("const {}", self.cpp.gives(item)));
+        }
         let mut others = Vec::new();
         for it in &object.methods {
             match self.cpp.place(it, Some(&owner)) {
@@ -360,11 +415,12 @@ impl<'a> Writer<'a> {
         self.declared += "};\n\n";
         if object.form.is_bytes() {
             self.declared += &format!(
-                "{}struct {class}_mut : {c}_mut {{\n\texplicit {class}_mut(const {c}_mut &raw) noexcept : {c}_mut(raw) {{}}\n}};\n\n",
+                "{}struct {class}_mut : {c}_mut {{\n\texplicit {class}_mut(const {c}_mut &raw) noexcept : {c}_mut(raw) {{}}\n\t{class}_mut(const {class}_mut &) = delete;\n\t{class}_mut &operator=(const {class}_mut &) = delete;\n\t{class}_mut({class}_mut &&other) noexcept : {c}_mut(::std::exchange(static_cast<{c}_mut &>(other), {{}})) {{}}\n\t{class}_mut &operator=({class}_mut &&other) noexcept {{ static_cast<{c}_mut &>(*this) = ::std::exchange(static_cast<{c}_mut &>(other), {{}}); return *this; }}\n\t::std::size_t size() const noexcept {{ return {c}_mut_len(*this); }}\n{guard}}};\n\n",
                 comment(
                     "`&mut [u8]`: a borrow whose bytes the caller may change, until it uses what lent it.",
                     ""
-                )
+                ),
+                guard = hold("mut", "uint8_t")
             );
         }
         let docs = format!(
@@ -374,8 +430,8 @@ impl<'a> Writer<'a> {
             alone(object)
         );
         self.declared += &format!(
-            "{}class {class} : public ::snek::handle<{c}, {c}_free> {{\npublic:\n\texplicit {class}({c} *c_raw) noexcept : \
-             ::snek::handle<{c}, {c}_free>(c_raw) {{}}\n",
+            "{}class {class} : public ::snek::handle<{class}, {c}, {c}_free> {{\n\tfriend struct ::snek::detail::factory;\n\texplicit {class}({c} *c_raw) noexcept : \
+             ::snek::handle<{class}, {c}, {c}_free>(c_raw) {{}}\npublic:\n",
             comment(&docs, "")
         );
         for (own, sig) in abi.own(i) {
@@ -403,8 +459,8 @@ impl<'a> Writer<'a> {
                 false => format!(" return {class}_{give}({c}_{part}(this->c_raw())); "),
             };
             format!(
-                "{class}_{give} {part}() {}{{{check}}}",
-                if give == "ref" { "const " } else { "" }
+                "{class}_{give} {part}() {qualifier}& SNEK_LIFETIMEBOUND {{{check}}}\n\t{class}_{give} {part}() {qualifier}&& = delete;",
+                qualifier = if give == "ref" { "const " } else { "" }
             )
         };
         let (docs, text) = match own {
@@ -417,13 +473,13 @@ impl<'a> Writer<'a> {
             Own::View => (
                 "A borrow of the caller's own, which nothing checks: it has to stay as it is for as long as anything borrows from it.",
                 format!(
-                    "static {class}_ref view(::std::span<const {item}> own) noexcept {{ return {class}_ref({c}_view(own.data(), own.size())); }}"
+                    "static {class}_ref view(::std::span<const {item}> own) noexcept {{ return {class}_ref({c}_view(own.data(), own.size())); }}\n\ttemplate<class R> requires (!::std::ranges::borrowed_range<R>) static {class}_ref view(R &&) = delete;"
                 ),
             ),
             Own::ViewMut => (
                 "As `view`, for a function to change. Nothing else may use the bytes meanwhile.",
                 format!(
-                    "static {class}_mut view_mut(::std::span<{item}> own) noexcept {{ return {class}_mut({c}_view_mut(own.data(), own.size())); }}"
+                    "static {class}_mut view_mut(::std::span<{item}> own) noexcept {{ return {class}_mut({c}_view_mut(own.data(), own.size())); }}\n\ttemplate<class R> requires (!::std::ranges::borrowed_range<R>) static {class}_mut view_mut(R &&) = delete;"
                 ),
             ),
             Own::ViewText => (
@@ -431,7 +487,7 @@ impl<'a> Writer<'a> {
                  from it.",
                 format!(
                     "static ::std::optional<{class}_ref> view(::std::string_view own) noexcept {{\n\t\t{c}_ref c_out;\n\t\treturn {c}_view(own.data(), \
-                     own.size(), &c_out) ? ::std::optional({class}_ref(c_out)) : ::std::nullopt;\n\t}}"
+                     own.size(), &c_out) ? ::std::optional({class}_ref(c_out)) : ::std::nullopt;\n\t}}\n\ttemplate<class R> requires (!::std::ranges::borrowed_range<R>) static ::std::optional<{class}_ref> view(R &&) = delete;"
                 ),
             ),
         };
@@ -502,6 +558,14 @@ impl<'a> Writer<'a> {
         let sig = abi.sig(function, owner);
         let is_alone = oks.len() == 1 && err.is_none() && !function.is_group();
         let mut body = String::new();
+        let mut callbacks = Vec::new();
+        for param in &function.params {
+            if let Type::Closure(closure) = param.ty.base() {
+                let id = Cpp::apart(parameter(&param.name));
+                body += &format!("\t::snek::detail::invocation<{}> c_invoke_{id}{{{id}}};\n", cpp.callback(closure));
+                callbacks.push(id);
+            }
+        }
         let (mut lifted, mut failure) = (Vec::new(), "::std::monostate{}".to_string());
         if !is_alone {
             let names = (0..oks.len()).map(|n| format!("c_out{n}"));
@@ -531,6 +595,19 @@ impl<'a> Writer<'a> {
         };
         if sig.has_status() {
             body += &format!("\t{}\n", checked(abi, &format!("{scope}{name}")));
+        }
+        for id in callbacks {
+            body += &format!("\tif (c_invoke_{id}.status) {{\n");
+            for (n, ty) in oks.iter().enumerate() {
+                if let Type::Object(i) = ty.some() {
+                    let slot = if is_alone { "c_ok".into() } else { format!("c_out{n}") };
+                    body += &format!("\t\t::{}_free({slot});\n", abi.object(*i));
+                }
+            }
+            if let Some(Type::Object(i)) = err.map(Type::some) {
+                body += &format!("\t\t::{}_free(c_err);\n", abi.object(*i));
+            }
+            body += &format!("\t\tthrow ::snek::error(c_invoke_{id}.status, \"{scope}{name}: callback failed\");\n\t}}\n");
         }
         if function.is_group() {
             body += "\tif (!c_ok) return ::std::nullopt;\n";

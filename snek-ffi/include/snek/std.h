@@ -20,6 +20,18 @@ extern "C" {
 #define SNEK_ALIGNOF(T) _Alignof(T)
 #endif
 
+#ifdef __cplusplus
+#define SNEK_ALIGNAS(T) alignas(T)
+#else
+#define SNEK_ALIGNAS(T) _Alignas(T)
+#endif
+
+/** A non-null, maximally aligned address for an empty caller-owned view. It is never dereferenced. */
+static inline const void *snek_empty_ptr(void) {
+    SNEK_ALIGNAS(max_align_t) static const unsigned char empty = 0;
+    return &empty;
+}
+
 /** A u128, or an i128's bits: lo holds its low 64 bits and hi its high 64. */
 typedef struct snek_u128 {
 	uint64_t lo;
@@ -37,6 +49,7 @@ enum {
 	SNEK_STATUS_EXCLUSIVE = 2,
 	SNEK_STATUS_BORROWED = 3,
 	SNEK_STATUS_OUTLIVED = 6,
+	SNEK_STATUS_CALLBACK = 8, /* A C++ callback threw after the call began. */
 };
 
 #ifdef __cplusplus

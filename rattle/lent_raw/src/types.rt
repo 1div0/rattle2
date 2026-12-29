@@ -84,11 +84,11 @@ pub struct lent_Page_ref {
 }
 
 pub struct lent_Tally {
-    pub handle: Handle<Exclusive<lent::Tally>>,
+    pub handle: Handle<Handle<Exclusive<lent::Tally>>>,
 }
 
 pub struct lent_Tally_ref {
-    pub lent: Near<Exclusive<lent::Tally>>,
+    pub lent: Near<Handle<Exclusive<lent::Tally>>>,
 }
 
 pub struct lent_Bytes {

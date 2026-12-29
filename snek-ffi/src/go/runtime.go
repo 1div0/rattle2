@@ -153,9 +153,10 @@ func (h *handle_) raw_() uintptr {
 // ref_ is a borrow of what only the library reads. Its lender is what has to stay for that to check it, or nil if that is no handle.
 type ref_ struct {
 	_             [0]func()
-	at, len, node uintptr
-	epoch         uint64
+	at, len       uintptr
+	a, b, c, d    uint64
 	lender        *handle_
+	kind          uintptr
 }
 
 func (r ref_) enter_() error {
@@ -174,9 +175,10 @@ type span_[T any] struct {
 	_         [0]func()
 	own       *T
 	at        uintptr
-	len, node uintptr
-	epoch     uint64
+	len       uintptr
+	a, b, c, d uint64
 	lender    *handle_
+	kind      uintptr
 }
 
 func (r span_[T]) enter_() error {
@@ -200,11 +202,11 @@ func (r span_[T]) in_place_(is_mut bool, use func([]T)) error {
 	at := r.own
 	if at == nil {
 		var held held_
-		place, err := hold_(r.at, r.node, r.epoch, is_mut, &held)
+		place, err := hold_kind_(r.kind, r.a, r.b, r.c, r.d, is_mut, &held)
 		if err != nil {
 			return err
 		}
-		defer release_(r.node, r.epoch, is_mut, &held)
+		defer release_(&held)
 		at = (*T)(place)
 	}
 	use(unsafe.Slice(at, r.len))
@@ -214,26 +216,28 @@ func (r span_[T]) in_place_(is_mut bool, use func([]T)) error {
 // shared_ is a `&[T]`.
 type shared_[T any] struct{ span_[T] }
 
-// Read calls `read` with the items where they are. It must not change them, nor keep them once it returned. Copies
-// and allocates nothing.
-func (r shared_[T]) Read(read func([]T)) error {
-	return r.in_place_(false, read)
-}
-
 // Copy makes a slice of Go's own, which allocates it and copies all items.
 func (r shared_[T]) Copy() (out []T, err error) {
 	err = r.in_place_(false, func(it []T) { out = append(make([]T, 0, len(it)), it...) })
 	return out, err
 }
 
+// CopyInto copies the borrowed items into dst and returns the number copied.
+func (r shared_[T]) CopyInto(dst []T) (n int, err error) {
+	err = r.in_place_(false, func(it []T) { n = copy(dst, it) })
+	return n, err
+}
+
+// At copies one item out of the borrowed slice.
+func (r shared_[T]) At(i int) (value T, err error) {
+	err = r.in_place_(false, func(it []T) {
+		if i >= 0 && i < len(it) { value = it[i] } else { err = ErrOutlived }
+	})
+	return value, err
+}
+
 // text_ is a `&str`.
 type text_ struct{ span_[byte] }
-
-// Read calls `read` with the text where it is, which must not keep it once it returned. Copies and allocates
-// nothing.
-func (r text_) Read(read func(string)) error {
-	return r.in_place_(false, func(it []byte) { read(unsafe.String(unsafe.SliceData(it), len(it))) })
-}
 
 // Copy makes a string of Go's own, which allocates it and copies all of the text.
 func (r text_) Copy() (out string, err error) {
@@ -244,25 +248,41 @@ func (r text_) Copy() (out string, err error) {
 // changing_ is a `&mut [u8]`.
 type changing_ struct{ span_[byte] }
 
-// Write calls `write` with the bytes where they are, to read and change, which must not keep them once it returned. Nothing else
-// uses them meanwhile. Copies and allocates nothing.
-func (r changing_) Write(write func([]byte)) error {
-	return r.in_place_(true, write)
+// Copy makes a byte snapshot while the mutable loan is checked exclusively.
+func (r changing_) Copy() (out []byte, err error) {
+	err = r.in_place_(true, func(it []byte) { out = append(make([]byte, 0, len(it)), it...) })
+	return out, err
+}
+
+// CopyInto copies a mutable loan into dst and returns the number copied.
+func (r changing_) CopyInto(dst []byte) (n int, err error) {
+	err = r.in_place_(true, func(it []byte) { n = copy(dst, it) })
+	return n, err
+}
+
+// At copies one byte out of the mutable loan.
+func (r changing_) At(i int) (value byte, err error) {
+	err = r.in_place_(true, func(it []byte) {
+		if i >= 0 && i < len(it) { value = it[i] } else { err = ErrOutlived }
+	})
+	return value, err
 }
 
 // empty_ is where nothing at all points, as a null pointer is none.
 var empty_ uint64
 
-func view_[T any](own []T) span_[T] {
+func view_[T any](own []T, kind uintptr) span_[T] {
 	if len(own) == 0 {
-		return span_[T]{own: (*T)(unsafe.Pointer(&empty_)), node: own_}
+		return span_[T]{own: (*T)(unsafe.Pointer(&empty_)), at: uintptr(unsafe.Pointer(&empty_)),
+			a: uint64(uintptr(unsafe.Pointer(&empty_))), kind: kind}
 	}
-	return span_[T]{own: unsafe.SliceData(own), len: uintptr(len(own)), node: own_}
+	return span_[T]{own: unsafe.SliceData(own), at: uintptr(unsafe.Pointer(unsafe.SliceData(own))), len: uintptr(len(own)),
+		a: uint64(uintptr(unsafe.Pointer(unsafe.SliceData(own)))), b: uint64(len(own)), kind: kind}
 }
 
-func view_text_(own string) (text_, bool) {
+func view_text_(own string, kind uintptr) (text_, bool) {
 	if !utf8.ValidString(own) {
 		return text_{}, false
 	}
-	return text_{view_(unsafe.Slice(unsafe.StringData(own), len(own)))}, true
+	return text_{view_(unsafe.Slice(unsafe.StringData(own), len(own)), kind)}, true
 }

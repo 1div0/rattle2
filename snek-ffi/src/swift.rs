@@ -2,7 +2,7 @@
 //! each borrow, and only a hold lets Swift open one as a Span. Only tested.
 
 use crate::abi::{Abi, Ty};
-use crate::ir::{Access, Arg, Field, Form, Function, Int, Type};
+use crate::ir::{Access, Arg, Field, Form, Function, Int, Receiver, Type};
 use crate::name::{escape, member};
 use std::collections::BTreeSet;
 
@@ -333,14 +333,15 @@ impl Names<'_> {
             true => (", keeps: Handle?", ", keeps: keeps"),
             false => ("", ""),
         };
+        let send = if self.0.api.objects[i].sync { ", Sendable" } else { "" };
         *out += &format!(
             "
-public struct {name}: ~Copyable, Sendable {{
+public struct {name}: ~Copyable{send} {{
     fileprivate let owner: Handle
     fileprivate init(_ ptr: OpaquePointer{keeps}) {{ owner = Handle(ptr, {c}_free{keep}) }}
 "
         );
-        if form.is_sliced() {
+        {
             let attr = if self.span(i) {
                 "@_lifetime(immortal) "
             } else {
@@ -354,10 +355,6 @@ public struct {name}: ~Copyable, Sendable {{
         return {name}Ref(value, owner)
     }}
 "
-            );
-        } else {
-            *out += &format!(
-                "    public func asRef() -> {name}Ref {{ {name}Ref({c}_as_ref(owner.ptr), owner) }}\n"
             );
         }
         if form.is_bytes() {
@@ -381,26 +378,19 @@ public struct {name}: ~Copyable, Sendable {{
                 Some(t) => self.ty(t).map_err(|e| format!("{name}: {e}"))?,
                 None => "UInt8".into(),
             };
-            let (view, ptr) = if text {
-                (
-                    format!(
-                        "return try buffer.withMemoryRebound(to: CChar.self) {{
+            let view = if text {
+                format!(
+                    "return try buffer.withMemoryRebound(to: CChar.self) {{
                 var ref = {c}_ref()
                 guard {c}_view($0.baseAddress, $0.count, &ref) else {{ throw BindingError.invalidUTF8 }}
                 return try body(ref)
             }}"
-                    ),
-                    "UnsafeRawPointer(raw.ptr!).assumingMemoryBound(to: UInt8.self)",
                 )
             } else {
-                (
-                    format!("return try body({c}_view(buffer.baseAddress, buffer.count))"),
-                    "raw.ptr",
-                )
+                format!("return try body({c}_view(buffer.baseAddress, buffer.count))")
             };
             *out += &include_str!("swift/span.swift")
                 .replace("VIEW", &view)
-                .replace("POINTER", ptr)
                 .replace("ITEM", &item)
                 .replace("CTYPE", &c)
                 .replace("NAME", &name)
@@ -413,12 +403,12 @@ public struct {name}: ~Copyable, Sendable {{
             }
         } else {
             let count = if form.is_sliced() {
-                "    public var count: Int { raw.len }\n"
+                format!("    public var count: Int {{ {c}_ref_len(raw) }}\n")
             } else {
-                ""
+                String::new()
             };
             *out += &format!(
-                "public struct {name}Ref: @unchecked Sendable {{
+                "public struct {name}Ref {{
     fileprivate let raw: {c}_ref
     fileprivate let owner: Handle
     fileprivate init(_ raw: {c}_ref, _ owner: Handle) {{ self.raw = raw; self.owner = owner }}
@@ -445,12 +435,19 @@ public struct {name}: ~Copyable, Sendable {{
         all.extend(
             (f.params.iter().enumerate()).map(|(n, p)| (local(&p.name), Arg::Param(n), &p.ty)),
         );
+        // A single unconditional move has one owner to return on refusal.
+        // Conditional extraction and multi-owner moves must remain retryable as a group.
+        let mut moves = all.iter().filter(|(_, _, t)| t.is_object());
+        let moved = match (moves.next(), moves.next()) {
+            (Some((v, _, t)), None) if !matches!(f.access, Access::Take(Some(_))) => Some((v, self.ty(t)?)),
+            _ => None,
+        };
         for ((v, at, t), (_, c)) in all.iter().zip(&sig.params) {
             let ty = self.argument(f, *at, t)?;
             if v != "self" {
-                // Only the C call can commit a move. A refused call leaves
-                // every handle available to retry, including the receiver.
-                let mode = if matches!(c, Ty::Handle { .. }) {
+                let mode = if moved.as_ref().is_some_and(|(name, _)| *name == v) {
+                    "consuming "
+                } else if matches!(c, Ty::Handle { .. } | Ty::Mut(_)) {
                     "borrowing "
                 } else {
                     ""
@@ -474,8 +471,9 @@ public struct {name}: ~Copyable, Sendable {{
                     format!("{h}?.ptr")
                 }
                 Ty::Handle { .. } => {
-                    keep += &format!("    defer {{ withExtendedLifetime({v}.owner) {{}} }}\n");
-                    format!("{v}.owner.ptr")
+                    let h = format!("owner{}", args.len());
+                    keep += &format!("    let {h} = {v}.owner\n    defer {{ withExtendedLifetime({h}) {{}} }}\n");
+                    format!("{h}.ptr")
                 }
                 Ty::Ref(i) if self.span(*i) => {
                     if t.some() != *t {
@@ -491,7 +489,11 @@ public struct {name}: ~Copyable, Sendable {{
                     keep += &format!("    defer {{ withExtendedLifetime({v}.owner) {{}} }}\n");
                     format!("{v}.raw")
                 }
-                Ty::Mut(_) => return Err("mutable slice parameter".into()),
+                Ty::Mut(_) => {
+                    if t.some() != *t { return Err("optional mutable slice parameter".into()); }
+                    keep += &format!("    defer {{ withExtendedLifetime({v}.owner) {{}} }}\n");
+                    format!("{v}.raw")
+                }
                 _ => self.lower(t, v),
             };
             args.push(arg);
@@ -583,7 +585,7 @@ public struct {name}: ~Copyable, Sendable {{
                         format!("{name}Ref({v}, {lender})")
                     };
                     if optional {
-                        format!("{v}.ptr == nil ? nil : {made}")
+                        format!("{}_{}_is_some({v}) ? {made} : nil", abi.object(i), if matches!(c, Ty::Mut(_)) { "mut" } else { "ref" })
                     } else {
                         made
                     }
@@ -608,7 +610,11 @@ public struct {name}: ~Copyable, Sendable {{
         };
         body += &format!("    {assign}{call}\n");
         if status {
-            body += "    try check(status)\n";
+            if let Some((v, ty)) = &moved {
+                body += &format!("    if status != 0 {{ throw MoveFailure<{ty}>(status, consume {v}) }}\n");
+            } else {
+                body += "    try check(status)\n";
+            }
         }
         if f.err.is_some() {
             let err = values.pop().ok_or("missing error")?;
@@ -633,6 +639,8 @@ public struct {name}: ~Copyable, Sendable {{
             *out += &format!("\nextension {ty} {{\n");
             if f.receiver.is_none() {
                 mode = "static ";
+            } else if f.receiver == Some(Receiver::Owned) && moved.as_ref().is_some_and(|(v, _)| *v == "self") {
+                mode = "consuming ";
             }
         }
         let name = f.name();

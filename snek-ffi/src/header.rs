@@ -18,7 +18,7 @@ pub struct Header {
 pub const STD: &str = include_str!("../include/snek/std.h");
 
 /// How many words of 8 bytes C has as room for a hold. The crate with the C functions doesn't build if the runtime needs another number.
-pub const HOLD_WORDS: usize = 4;
+pub const HOLD_WORDS: usize = 7;
 
 pub fn header(abi: &Abi) -> Header {
     let mut writer = Writer {
@@ -167,15 +167,13 @@ const char *{library}_status_message(snek_status status);
  * known, or for a status but SNEK_STATUS_EXCLUSIVE and SNEK_STATUS_BORROWED. */
 const char *{library}_status_holder(void);
 
-/** Hold what lent a borrow of text or of a list of numbers, whose node and epoch these are, to read it in place, whatever other
- * threads do: until {library}_release, a call that would end the borrow fails. With is_mut, of a T_mut, the holder may write, and is the
- * only one. It allocates nothing: what it needs goes to held, room of the caller's, which it writes whatever was there. Copy that
- * nowhere, and release it once: a hold that failed left nothing there to release, but releasing it anyway does nothing. */
-typedef struct {library}_hold_room {{
+/** A zero-initialized hold token. Only the typed *_hold functions may fill it. */
+typedef struct {library}_hold {{
 	uint64_t room[{HOLD_WORDS}];
-}} {library}_hold_room;
-void {library}_hold(const void *node, uint64_t epoch, bool is_mut, snek_status *status, {library}_hold_room *held);
-void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_hold_room *held);
+}} {library}_hold;
+snek_status {library}_hold_release({library}_hold *held);
+const void *{library}_hold_ptr(const {library}_hold *held);
+size_t {library}_hold_len(const {library}_hold *held);
 
 /* A `T *` is a handle: the caller owns it, and frees it once with T_free, whatever became of its value. A function that takes a
  * `T *` where Rattle takes a `T` moves the value out, and leaves the handle empty. Every later use of it fails with
@@ -188,11 +186,8 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
  *
  * A `T_ref` is a borrow, `&T`: a value with nothing to free, of which a copy is the same borrow. T_as_ref makes one of a handle,
  * and functions lend them. Each use checks it, and fails with SNEK_STATUS_OUTLIVED once what lent it was changed, moved out or
- * freed. Only text and lists of numbers can be read in place, through ptr and len, which nothing checks: only until then, or
- * while {library}_hold holds it. Of any other, len is how many items it has, and only the functions here follow ptr. Take node and epoch
- * as they are: a null node says that nothing checks ptr. Where a function takes or gives an `Option`, none is a null handle, or a
- * borrow with a null ptr, a null node and a len of 0: a T_ref that is all zeros. A null ptr and node with any other len end the program,
- * and so does none anywhere else, or a number that no variant of an enum has.
+ * freed. Borrow fields are private opaque tokens. Use the generated accessors for a view's address and length, and use a typed
+ * hold function when a borrowed view must stay open across calls. A zero token is none only where the API says `Option`.
  *
  * Every other struct is a plain value, which is copied as C copies it.
  *
@@ -208,16 +203,22 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
                 (_, Some(item)) => declare(&abi.ty(item), "", abi),
                 _ => "void".into(),
             };
-            let borrow = |name: String, _ptr: String| {
+            let borrow = |name: String, ptr: String| {
                 format!(
-                    "typedef struct {name} {{\n\t/* Private token. Construct it with the generated view function. */\n\tuint64_t _snek_opaque[4];\n}} {name};\n"
+                    "typedef struct {name} {{\n\t/* Private token. Construct it with the generated view function. */\n\tuint64_t _snek_opaque[4];\n}} {name};\n\nstatic inline bool {name}_is_some({name} it) {{\n\treturn it._snek_opaque[0] || it._snek_opaque[1] || it._snek_opaque[2] || it._snek_opaque[3];\n}}\nstatic inline size_t {name}_len({name} it) {{ return (size_t)it._snek_opaque[1]; }}\nstatic inline {ptr} *{name}_ptr({name} it) {{ return ({ptr} *)(uintptr_t)it._snek_opaque[0]; }}\n"
                 )
             };
             self.out += &comment(alone(object), "");
-            self.line(borrow(join(&name, "ref"), format!("const {item}")));
+            let ref_name = join(&name, "ref");
+            self.line(borrow(ref_name.clone(), format!("const {item}")));
+            if form.is_sliced() {
+                self.line(format!("snek_status {name}_ref_hold({ref_name} value, {library}_hold *out);"));
+            }
             if form.is_bytes() {
                 self.line("/** `&mut [u8]`: a borrow whose bytes the caller may change, until it uses what lent it. */");
-                self.line(borrow(join(&name, "mut"), item));
+                let mut_name = join(&name, "mut");
+                self.line(borrow(mut_name.clone(), item));
+                self.line(format!("snek_status {name}_mut_hold({mut_name} value, {library}_hold *out);"));
             }
         }
 
@@ -369,7 +370,7 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
             Own::AsRef => (
                 "A borrow of the handle's value, which is checked as the handle is, and lives as the handle does. Copies and allocates nothing."
                     .to_string(),
-                Some("{ self, 0, NULL, 0 }".to_string()),
+                None,
             ),
             Own::AsMut => (
                 "A borrow of all of it, whose bytes the caller may change until it uses the handle again. Copies and allocates nothing."
@@ -449,7 +450,7 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
 /// The borrow of C's own `ptr` and `len`, to which `pointee` is what `ptr` points at. An empty one gets an address that isn't null and is
 /// aligned, as Rattle's slices need. Any other null stays null, so that a call that needs it aborts.
 fn view(name: &str, _pointee: &str, _item: &str) -> String {
-    format!("((({name}){{ {{(uint64_t)(uintptr_t)(ptr), (uint64_t)(len), 0, 0}} }}))")
+    format!("(({name}){{ {{(uint64_t)(uintptr_t)(len ? (const void *)(ptr) : snek_empty_ptr()), (uint64_t)(len), 0, 0}} }})")
 }
 
 /// The declaration of a function, whose result a caller must use if it gives the library's name.

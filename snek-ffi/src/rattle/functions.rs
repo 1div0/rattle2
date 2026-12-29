@@ -137,6 +137,20 @@ pub(super) fn lend_for(
 impl Writer<'_> {
     /// The closure of ours that calls a function of C's, whose declaration has this name.
     pub(super) fn closure(&mut self, name: &str, closure: &Closure) -> Result<String> {
+        // C++ transfers only handles whose previous borrows have been invalidated.
+        // The exclusive round trip ends old epochs before the raw callback takes ownership.
+        for ty in [&closure.ok].into_iter().chain(&closure.err) {
+            if let Type::Object(i) = ty.some() {
+                let object = self.abi.object(*i);
+                let symbol = format!("{object}_callback_check");
+                let key = format!("functions::{symbol}");
+                if self.exports.insert(key, symbol.clone()).is_none() {
+                    self.line("functions", format!(
+                        "pub unsafe fn {symbol}(source: Option<&{object}>) -> i32\n    requires {{ ⊤ }}\n{{\n    let Some(source) = source else {{ return 1 }};\n    match call::take(&source.handle) {{\n        Err(why) => call::code(why),\n        Ok(it) => {{ call::put_back(it.own()); 0 }}\n    }}\n}}\n"
+                    ));
+                }
+            }
+        }
         let mut signature = format!("(function: &{name}, data: Option<&{name}_data>");
         let mut model =
             "(_function: &".to_string() + &format!("{name}, _data: Option<&{name}_data>");

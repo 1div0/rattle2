@@ -27,7 +27,7 @@ static moq_wire_Message *comes_back(moq_wire_Kind kind, moq_wire_Message *messag
 	CHECK(moq_wire_read(version, kind, lent, &read, &read_error, &status) && status == 0);
 	size_t consumed;
 	moq_wire_Read_into_fields(read, &message, &consumed, &status);
-	CHECK(status == 0 && consumed == lent.len);
+	CHECK(status == 0 && consumed == moq_wire_Bytes_ref_len(lent));
 	CHECK(moq_wire_Message_eq(moq_wire_Message_as_ref(message), moq_wire_Message_as_ref(same), &status) && status == 0);
 	moq_wire_Read_free(read);
 	moq_wire_Bytes_free(bytes);
@@ -48,7 +48,7 @@ int main(void) {
 	it = comes_back(MOQ_WIRE_KIND_DATAGRAM, moq_wire_Message_new_datagram(datagram, &status));
 	CHECK(status == 0);
 	moq_wire_Datagram_ref lent = moq_wire_Message_get_datagram(moq_wire_Message_as_ref(it), &status);
-	CHECK(SAME(moq_wire_Datagram_get_payload(lent, &status), "payload", 7));
+	CHECK(SAME(moq_wire, moq_wire_Bytes_ref_hold, moq_wire_Datagram_get_payload(lent, &status), "payload", 7));
 	moq_wire_Bytes_free(bytes);
 	moq_wire_Datagram_free(datagram);
 	moq_wire_Message_free(it);
