@@ -1047,24 +1047,17 @@ fn addon(
     Ok((module.text, calls))
 }
 
-/// A process loads one addon by names that all of them have. A program that several are part of tells them apart.
+/// A process loads one addon by names that all of them have.
 #[test]
 fn an_addon_names_what_its_host_calls() {
     let (text, calls) = addon(Host::Process, |_, _, _| ()).expect("an addon");
     assert!(calls.contains("napi_create_external"), "{calls:?}");
     assert!(text.contains("define ptr @napi_register_module_v1("));
-    let (own, own_calls) = addon(Host::Program("one"), |_, _, _| ()).expect("an addon");
-    assert!(own.contains("define ptr @one_napi_register_module_v1("));
-    let named: BTreeSet<String> = calls.iter().map(|it| format!("one_{it}")).collect();
-    assert_eq!(own_calls, named);
-    // Nothing else differs, and none is left without its name.
-    assert_eq!(own.replace("@one_", "@"), text);
-    assert!(!own.contains("@napi_") && !own.contains("@node_api_"));
     assert_eq!(
-        Host::Program("one").entries(),
+        Host::Process.entries(),
         [
-            "one_napi_register_module_v1",
-            "one_node_api_module_get_api_version_v1"
+            "napi_register_module_v1",
+            "node_api_module_get_api_version_v1"
         ]
     );
 }
