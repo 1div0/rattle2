@@ -6,7 +6,7 @@ Make `snek` the painless toolchain (non-Bazel driver, pre-checked stdlib bundle,
 
 **We want to be Rattle-native eventually. Any Rust tools, `mir2rs` and `snek` included, are for bootstrapping.** If Rattle is too slow to use in CI, we fix it, rather than hiding behind committed MIR indefinitely.
 
-Non-goals: readable generated Rust, a source-text `rt2rs` translator, adding new surface language features to Rattle (outside additive stdlib APIs and exposing already-implemented MIR ops in `kixel-ai/rattle`), a verified ARM64 processor model/backend inside Rattle, or a big-bang rewrite.
+Non-goals: readable generated Rust, a source-text `rt2rs` translator, a verified ARM64 processor model/backend inside Rattle, or a big-bang rewrite. (Reversing the earlier non-goal against Rattle surface-language improvements per [VISION.md](/VISION.md): we own `kixel-ai/rattle` and fix language, stdlib, prover, or AnTT ceilings whenever they pay off.)
 
 ## Plan
 

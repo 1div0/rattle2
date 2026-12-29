@@ -16,7 +16,7 @@ Steps once native-Rattle `rs/qmux` lands on `moq-dev/moq` `main`:
 
 ## Waiting
 
-- moq-dev/moq: native-Rattle `rs/qmux` graduation (replacement Rust-only issue not filed yet — to be filed in `moq-dev/moq` once `#13783` lands, replacing closed-`NOT_PLANNED` [moq-dev/moq#14294](https://github.com/moq-dev/moq/issues/14294)) lands on `moq-dev/moq` `main`. Check `moq-dev/moq` `main` for native-Rattle `rs/qmux` and migrated `parity/qmux` + `parity/kuic` vectors.
+- moq-dev/moq: native-Rattle `rs/qmux` graduation ([moq-dev/moq#14984](https://github.com/moq-dev/moq/issues/14984), replacing closed-`NOT_PLANNED` [moq-dev/moq#14294](https://github.com/moq-dev/moq/issues/14294)) lands on `moq-dev/moq` `main`. Check `gh issue view 14984 --repo moq-dev/moq --json state` and `moq-dev/moq` `main` for native-Rattle `rs/qmux` and migrated `parity/qmux` + `parity/kuic` vectors.
 
 ## Required
 
