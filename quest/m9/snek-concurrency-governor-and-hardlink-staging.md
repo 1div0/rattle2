@@ -62,5 +62,4 @@ Decided 2026-12-28 (maintainer, `/quest-import` [#644](https://github.com/kixel-
 
 ## Related
 
-- [Eliminate snek cache lock storms, checked-cache thrashing, and 18k-file rescans](/quest/m9/snek-cache-concurrency-and-pruning.md) - companion multi-agent cache concurrency quest
 - [Measure and consolidate quest.toml and snek test Cargo target directories](/quest/m9/consolidate-gate-target-dirs.md) - companion multi-agent disk and Cargo target-dir quest
