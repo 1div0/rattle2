@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use mir2llvm::hosted::Allocator;
-use mir2llvm::{Lto, Options, Target, hosted, tools};
+use mir2llvm::{Binding, Lto, Options, Target, hosted, tools};
 use rattle_ir::interface::{Interface, Parameter, Signature, Type, declared};
 use rattle_ir::pkg;
 use rattle_ir::syntax::{Callee, Operand, Program, Statement};
@@ -39,7 +39,7 @@ fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<(
         .with_context(|| format!("missing runner import {path}"))?;
     let Ok(
         [
-            Statement::Call(dst, Callee::Function(callee, generics), args),
+            Statement::Call(dst, Callee::Function(callee, generics, _), args),
             Statement::Return(Operand::Copy(result)),
         ],
     ) = wrapper.body.as_deref_mut()
@@ -393,9 +393,16 @@ impl Builder {
         } else {
             Vec::new()
         };
+        let binding = (!foreign.is_empty()).then(|| Binding {
+            imports: foreign
+                .iter()
+                .map(|(path, symbol)| ((*path).into(), (*symbol).into()))
+                .collect(),
+            ..Binding::default()
+        });
         let request = mir2llvm::Request {
             interface: interface.as_ref(),
-            foreign: &foreign,
+            binding: binding.as_ref(),
             ..mir2llvm::Request::default()
         };
         let options = Options {

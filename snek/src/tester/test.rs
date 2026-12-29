@@ -414,7 +414,7 @@ fn the_text_of_what_decides_is_in_each_key() {
         }
     }
     let mut all = vec![
-        "digest.rs".to_owned(),
+        "../../snek-manifest/src/digest.rs".to_owned(),
         "testing.rs".to_owned(),
         "tester.rs".to_owned(),
         "unix.rs".to_owned(),

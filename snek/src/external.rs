@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sha1::{Digest as _, Sha1};
 use snek::Digest;
+use snek::manifest::CheckExternal as _;
 use snek::manifest::{self, External, Manifest, Outside, name_of, outside_folder};
 use snek::plan::Crate;
 use std::collections::BTreeMap;
@@ -29,8 +30,11 @@ struct Root {
     #[serde(default)]
     external: BTreeMap<String, External>,
     /// The folder with its crates.
-    #[serde(default = "manifest::crates_dir")]
+    #[serde(default = "manifest::crates_dir", rename = "crates-dir")]
     crates_dir: String,
+    /// What that was called. Reading on without it would look in the wrong folder.
+    #[serde(rename = "crates_dir")]
+    renamed: Option<serde::de::IgnoredAny>,
 }
 
 /// The same of a crate's.
@@ -327,6 +331,11 @@ fn brought(
 fn outside(tree: &Tree, from: &External) -> Result<(Outside, Vec<(String, External)>)> {
     let own = format!("{}/snek.toml", from.path);
     let (entry, root): (Entry, Root) = (tree.toml(&own)?, tree.toml("snek.toml")?);
+    ensure!(
+        root.renamed.is_none(),
+        "{}:snek.toml has `crates_dir`, which is now `crates-dir`. Pin a commit that says so",
+        from.rev
+    );
     let (mut deps, mut names) = (Vec::new(), Vec::new());
     for dep in &entry.deps {
         names.push(name_of(dep).to_owned());

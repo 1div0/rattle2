@@ -347,6 +347,12 @@ fn a_commit_from_before_the_key_skips_what_is_skipped_now() {
     let tree = Tree::of(&repo, Tree::commit(&repo, "HEAD").unwrap()).unwrap();
     let there = tree.repo().unwrap().manifest().unwrap();
     assert!(there.crates().eq(repo.manifest().unwrap().crates()));
+    // The commit has none of what a later one skips.
+    fs::create_dir_all(repo.root.join("rattle/later")).unwrap();
+    let skips = format!("skipped = [\"later\", \"old\"]\n{ROOT}");
+    fs::write(repo.root.join("snek.toml"), skips).unwrap();
+    let tree = Tree::of(&repo, Tree::commit(&repo, "HEAD").unwrap()).unwrap();
+    assert!(tree.repo().unwrap().manifest().is_ok());
 }
 
 /// So `--base` still compares with the commits from when only x86-64 Linux proved.
@@ -355,6 +361,8 @@ fn an_older_commit_has_the_pins_of_x86_64_linux() {
     let old = r#"
 targets = ["host"]
 repository = "o/r"
+mir_url = "https://store.test"
+crates_dir = "cores"
 upstream = {}
 [rattle]
 commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
@@ -367,6 +375,8 @@ sha256 = "ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa"
     let mut root = toml::from_str(old).unwrap();
     adapt(&mut root, now.clone()).unwrap();
     let there: Root = toml::from_str(&root.to_string()).unwrap();
+    assert_eq!(there.mir_url.as_deref(), Some("https://store.test"));
+    assert_eq!(there.crates_dir, "cores");
     let shell =
         |root: &Root| Repo::pins_for(root, Path::new("/c"), "x86_64", "linux").map(|it| it.shell);
     let ours = toml::from_str(ROOT).unwrap();
@@ -674,7 +684,7 @@ fn the_crates_can_be_in_another_folder() {
         ("proofs/rt/p/src/main.rt", "fn main() {}"),
         ("rattle/print.sh", "of something else"),
     ];
-    let root = "repository = \"o/r\"\ncrates_dir = \"proofs/rt\"";
+    let root = "repository = \"o/r\"\ncrates-dir = \"proofs/rt\"";
     let (_folder, repo) = another(root, &files);
     let manifest = repo.manifest().unwrap();
     assert_eq!(manifest.path("p"), "proofs/rt/p");
@@ -690,7 +700,7 @@ fn the_crates_can_be_in_another_folder() {
     let other = Digest::of(b"of something else").to_string();
     assert!(!sources.contains(&other));
     for bad in ["..", "/a", "a//b", "a b", ""] {
-        let text = format!("repository = \"o/r\"\ncrates_dir = \"{bad}\"");
+        let text = format!("repository = \"o/r\"\ncrates-dir = \"{bad}\"");
         fs::write(repo.root.join("snek.toml"), text).unwrap();
         let refused = Repo::at(repo.root.clone()).unwrap().manifest();
         assert!(refused.is_err(), "{bad}");
@@ -945,4 +955,14 @@ fn a_repository_may_only_have_releases() {
     fs::create_dir(repo.folder("p").join(".git")).unwrap();
     let inner = Repo::above(&repo.folder("p").join("src")).unwrap();
     assert_eq!(inner.root, repo.folder("p"));
+}
+
+#[test]
+fn a_skipped_folder_must_be_there() {
+    for skipped in ["gone", "../rattle", "", "a/./b"] {
+        let root = format!("repository = \"o/r\"\nskipped = [\"{skipped}\"]");
+        let (_folder, repo) = another(&root, &[("rattle/p/snek.toml", "")]);
+        let error = repo.manifest().err().expect(skipped).to_string();
+        assert!(error.contains("skipped directory"), "{error}");
+    }
 }

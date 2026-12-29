@@ -281,7 +281,7 @@ pub(super) fn harness<'a>(crates: &[(&str, &'a snek::manifest::Bench)]) -> Resul
 }
 
 /// Gets the MIR that a commit's builds read, which has the hashes that it says.
-/// When an older commit predates `mir_url` in `snek.toml`, falls back to the current checkout's `mir_url`.
+/// When an older commit predates `mir-url` in `snek.toml`, falls back to the current checkout's `mir-url`.
 pub(super) fn fetch_mir(repo: &Repo, fallback_mir_url: Option<&str>) -> Result<()> {
     let manifest = repo.manifest()?;
     let folders = crate::programs(&manifest, &[])?;

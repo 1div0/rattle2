@@ -153,9 +153,13 @@ impl Repo {
         for folder in start.ancestors() {
             let file = folder.join("snek.toml");
             if file.is_file() {
-                let table = read_toml::<toml::Table>(&file)?;
-                let is_named = table.contains_key("repository");
-                if is_named || table.contains_key("release") {
+                let Some(table) = snek_manifest::repository(&fs::read_to_string(&file)?)
+                    .with_context(|| file.display().to_string())?
+                else {
+                    continue;
+                };
+                let is_named = table.repository.is_some();
+                if is_named || table.release.is_some() {
                     if let Some(below) = only_releases {
                         bail!(
                             "{} has a [release], which only the repository's root {} may have",
@@ -186,14 +190,14 @@ impl Repo {
     /// The one with this root.
     pub fn at(root: PathBuf) -> Result<Self> {
         let file = root.join("snek.toml");
-        let named = match file.exists() {
-            true => read_toml::<toml::Table>(&file)?.remove("crates_dir"),
-            false => None,
+        let crates_dir = if file.exists() {
+            read_toml::<snek_manifest::Root>(&file)?.crates_dir
+        } else {
+            manifest::crates_dir()
         };
-        let crates_dir = named.map_or(Ok(manifest::crates_dir()), toml::Value::try_into);
         Ok(Repo {
             root,
-            crates_dir: crates_dir.context("the `crates_dir` in snek.toml is no text")?,
+            crates_dir,
             written: Mutex::default(),
         })
     }
@@ -308,6 +312,17 @@ impl Repo {
     pub fn manifest(&self) -> Result<Manifest> {
         let mut entries = Vec::new();
         let root = self.settings()?;
+        for skipped in &root.skipped {
+            ensure!(
+                skipped.split('/').all(|it| !it.is_empty()
+                    && it != "."
+                    && it != ".."
+                    && !it.contains(['\\', ':']))
+                    && self.root.join(&root.crates_dir).join(skipped).is_dir(),
+                "skipped directory {skipped:?} must exist under {}",
+                root.crates_dir
+            );
+        }
         find(self, &root.skipped, "", &mut entries)?;
         bundle::complete(&root, &mut entries)?;
         Ok(Manifest::new(root, entries)?)
@@ -322,8 +337,8 @@ impl Repo {
             let rattle = ours.remove("rattle").context("ours has one")?;
             own.insert("rattle".to_owned(), rattle);
         }
-        if let Some(url) = own.get("mir_url").and_then(toml::Value::as_str) {
-            crate::http::base(url).context("invalid mir_url in snek.toml")?;
+        if let Some(url) = own.get("mir-url").and_then(toml::Value::as_str) {
+            crate::http::base(url).context("invalid mir-url in snek.toml")?;
         }
         let read = own.try_into();
         read.map_err(|it: toml::de::Error| anyhow!("{}: {it}", file.display()))
@@ -609,7 +624,17 @@ impl Tree {
         );
         let file = folder.path().join("snek.toml");
         let mut root: toml::Table = read_toml(&file)?;
+        let has_skipped = root.contains_key("skipped");
         adapt(&mut root, read_toml(&repo.root.join("snek.toml"))?)?;
+        let crates = root.get("crates-dir").and_then(toml::Value::as_str);
+        let crates = folder
+            .path()
+            .join(crates.unwrap_or(&manifest::crates_dir()));
+        if !has_skipped
+            && let Some(skipped) = root.get_mut("skipped").and_then(toml::Value::as_array_mut)
+        {
+            skipped.retain(|it| it.as_str().is_some_and(|it| crates.join(it).is_dir()));
+        }
         fs::write(&file, root.to_string())?;
         Ok(Tree { commit, folder })
     }
@@ -622,6 +647,12 @@ impl Tree {
 
 /// Gives the root `snek.toml` of an older commit the keys of now, as nobody can add them there.
 fn adapt(root: &mut toml::Table, now: toml::Table) -> Result<()> {
+    for (old, new) in [("crates_dir", "crates-dir"), ("mir_url", "mir-url")] {
+        if let Some(value) = root.remove(old) {
+            ensure!(!root.contains_key(new), "it has both {old} and {new}");
+            root.insert(new.to_owned(), value);
+        }
+    }
     // One from before that key has the folders of now, and nothing said that they are skipped.
     if let Some(skipped) = now.get("skipped") {
         root.entry("skipped").or_insert_with(|| skipped.clone());

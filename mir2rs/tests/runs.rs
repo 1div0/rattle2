@@ -5,7 +5,7 @@ use std::process::Command;
 
 /// The Rust of these functions of this MIR.
 fn translate(mir: &str, entries: &[String]) -> Result<String, String> {
-    mir2rs::translate(&rattle_ir::parse::parse(mir)?, entries)
+    mir2rs::translate_for_testing(&rattle_ir::parse::parse(mir)?, entries)
 }
 
 /// Builds this MIR's functions and `main` with rustc's checks for undefined behavior, and gives what it prints.
@@ -486,8 +486,8 @@ fn only_build_removes_stale_files() {
 fn a_small_crate_always_inlines_nothing() {
     let folder = Path::new("../rattle/slab");
     let of = |goal| {
-        let mir = mir2rs::package(folder).expect("its MIR");
-        let files = mir2rs::generate(folder, mir, goal, None).expect("a translation");
+        let mir = mir2rs::load(folder).expect("its MIR");
+        let files = mir2rs::generate(mir, goal, None).expect("a translation");
         let [(_, mir)] = files
             .iter()
             .filter(|it| it.0 == "mir.rs")

@@ -768,7 +768,8 @@ fn library(
     let options = &variant.options;
     let (mut module, package, foreign) = bound(own, options, changes)?;
     let tables = foreign.python.as_ref().map(|tables| {
-        tables.add(
+        mir2llvm::python::add(
+            tables,
             &mut module,
             options.target,
             &foreign.binding,
@@ -934,9 +935,17 @@ fn tables(root: &Path, options: &Options, abi: Abi) -> Result<(String, Module, E
     let own = root.join("rattle/boundary_py");
     let (mut module, package, foreign) = bound(&own, options, |_| ())?;
     let before = module.text.clone();
-    let tables = foreign.python.ok_or("no tables")?;
+    let tables = foreign.python.as_ref().ok_or("no tables")?;
     let (target, binding) = (options.target, &foreign.binding);
-    let entry = tables.add(&mut module, target, binding, &package, &foreign.host, abi)?;
+    let entry = mir2llvm::python::add(
+        tables,
+        &mut module,
+        target,
+        binding,
+        &package,
+        &foreign.host,
+        abi,
+    )?;
     Ok((before, module, entry))
 }
 
@@ -1072,8 +1081,8 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
 fn node_abi(root: &Path, folder: &Path, target: Target) -> Result<String> {
     std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
     let own = root.join("rattle/slab_node");
-    let mut foreign = kit::foreign(&own)?;
-    let addon = foreign.node.take().ok_or("slab_node has no [c.node]")?;
+    let foreign = kit::foreign(&own)?;
+    let addon = foreign.node.as_ref().ok_or("slab_node has no [c.node]")?;
     let Package { program, interface } = proof::package(&own)?;
     let options = Options {
         target,
@@ -1087,7 +1096,8 @@ fn node_abi(root: &Path, folder: &Path, target: Target) -> Result<String> {
     };
     let mut module = mir2llvm::translate(&program, &request, &options)?;
     let before = module.text.clone();
-    addon.add(
+    mir2llvm::node::add(
+        addon,
         &mut module,
         target,
         &foreign.binding,

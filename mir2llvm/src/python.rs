@@ -13,7 +13,6 @@ use crate::{Binding, Module, Target};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
 use rattle_ir::pkg::Package;
 use rattle_ir::types::{Type as MirType, Types};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -53,91 +52,7 @@ impl Abi {
     }
 }
 
-/// An extension module.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Extension {
-    /// Without its package.
-    pub name: String,
-    #[serde(default)]
-    pub docs: String,
-    /// What CPython runs as it loads the module: a function of it that gives 0, or -1 with an exception.
-    pub execute: Option<String>,
-    /// What drops the value of an instance, in the memory that this then frees.
-    pub end: Option<String>,
-    /// What gives a buffer of an instance of a class with `has_buffer`.
-    pub buffer: Option<String>,
-    /// Returns one successful buffer export.
-    pub release: Option<String>,
-    /// The functions of the module.
-    #[serde(default)]
-    pub functions: Vec<Method>,
-    /// The classes, each made by its place here.
-    #[serde(default)]
-    pub classes: Vec<Class>,
-    /// The functions that classes of Python's own get, each made by its place here.
-    #[serde(default)]
-    pub attached: Vec<Method>,
-    /// The exceptions, each made by its place here.
-    #[serde(default)]
-    pub exceptions: Vec<Exception>,
-}
-
-/// How CPython passes the arguments of a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Passes {
-    /// `self`, or the module, alone.
-    Alone,
-    /// One, and no `self`.
-    One,
-    /// `self`, or the module, an array of all others, and the names of the last ones.
-    Fast,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Method {
-    pub name: String,
-    /// With the signature, as CPython reads it from the first line.
-    #[serde(default)]
-    pub docs: String,
-    /// The MIR path of the function.
-    pub path: String,
-    pub passes: Passes,
-    #[serde(default)]
-    pub is_static: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Class {
-    /// With its package.
-    pub name: String,
-    #[serde(default)]
-    pub docs: String,
-    /// Whether another is below it.
-    #[serde(default)]
-    pub is_base: bool,
-    #[serde(default)]
-    pub has_buffer: bool,
-    #[serde(default)]
-    pub methods: Vec<Method>,
-    /// The MIR paths of `repr()`, `==`, `hash()` and `len()`.
-    pub repr: Option<String>,
-    pub compare: Option<String>,
-    pub hash: Option<String>,
-    pub len: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Exception {
-    /// With its package.
-    pub name: String,
-    #[serde(default)]
-    pub docs: String,
-}
+pub use snek_manifest::{Class, Exception, Extension, Method, Passes};
 
 /// A type in the signature of a function that CPython calls.
 #[derive(Clone, Copy)]
@@ -432,10 +347,23 @@ pub struct Entry {
     pub dll: Option<&'static str>,
 }
 
-impl Extension {
+trait ExtensionMethods {
+    fn add(
+        &self,
+        module: &mut Module,
+        target: Target,
+        binding: &Binding,
+        package: &Package,
+        host: &BTreeSet<String>,
+        abi: Abi,
+    ) -> Result<Entry>;
+    fn classes(&self, own: &mut Writer) -> Result<()>;
+}
+
+impl ExtensionMethods for Extension {
     /// Adds the tables to a module that was translated for this target, and all that it imports as `mir2llvm_py_NAME`. `host` names
     /// what else it imports.
-    pub fn add(
+    fn add(
         &self,
         module: &mut Module,
         target: Target,
@@ -714,6 +642,18 @@ define ptr @{export}() {{ ret ptr @py.slots }}"
         own.out += &end;
         Ok(())
     }
+}
+
+pub fn add(
+    extension: &Extension,
+    module: &mut Module,
+    target: Target,
+    binding: &Binding,
+    package: &Package,
+    host: &BTreeSet<String>,
+    abi: Abi,
+) -> Result<Entry> {
+    ExtensionMethods::add(extension, module, target, binding, package, host, abi)
 }
 
 /// Space after the header, including the largest possible bump from an eight-byte boundary.

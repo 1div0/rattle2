@@ -1001,7 +1001,8 @@ fn an_import_that_no_host_has_is_refused() {
         let mut module =
             mir2llvm::translate(&package.program, &request, &Options::default()).expect("a module");
         let binding = &foreign.binding;
-        let added = tables.add(
+        let added = mir2llvm::python::add(
+            &tables,
             &mut module,
             Options::default().target,
             binding,
@@ -1037,7 +1038,8 @@ fn addon(
     };
     let mut module = mir2llvm::translate(&program, &request, &Options::default())?;
     change(&mut addon, &mut foreign.binding, &mut interface);
-    let calls = addon.add(
+    let calls = mir2llvm::node::add(
+        &addon,
         &mut module,
         Options::default().target,
         &foreign.binding,
@@ -1957,7 +1959,7 @@ fn malformed_bit_operations_are_refused_by_both_translators() {
             exports,
             ..Request::default()
         };
-        let rust = mir2rs::translate(&program, exports).expect_err("Rust");
+        let rust = mir2rs::translate_for_testing(&program, exports).expect_err("Rust");
         let llvm = mir2llvm::translate(&program, &request, &Options::default()).expect_err("LLVM");
         assert!(rust.contains(name), "{rust}");
         assert!(llvm.contains(name), "{llvm}");

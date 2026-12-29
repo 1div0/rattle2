@@ -12,8 +12,7 @@ use crate::code::{Kind, POINTER, U64};
 use crate::crossing::result_text;
 use crate::{Binding, Module, Target};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
@@ -47,16 +46,7 @@ impl Host {
     }
 }
 
-/// An addon.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Addon {
-    /// What takes a `Box` of the value that an external had, once JavaScript has lost it.
-    pub end: Option<String>,
-    /// The MIR path of each function, by its name in JavaScript.
-    #[serde(default)]
-    pub functions: BTreeMap<String, String>,
-}
+pub use snek_manifest::Addon;
 
 /// More would need room that isn't on the stack.
 const MOST: usize = 64;
@@ -196,10 +186,21 @@ impl Writer<'_> {
     }
 }
 
-impl Addon {
+trait AddonMethods {
+    fn add(
+        &self,
+        module: &mut Module,
+        target: Target,
+        binding: &Binding,
+        interface: &Interface,
+        host: Host,
+    ) -> Result<BTreeSet<String>>;
+}
+
+impl AddonMethods for Addon {
     /// Adds the functions to a translated module, and all that it imports as `mir2llvm_node_NAME`. It gives what the addon calls of its
     /// host.
-    pub fn add(
+    fn add(
         &self,
         module: &mut Module,
         target: Target,
@@ -282,6 +283,17 @@ impl Addon {
         }
         Ok(join(&mut module.text, own.out, target, host))
     }
+}
+
+pub fn add(
+    addon: &Addon,
+    module: &mut Module,
+    target: Target,
+    binding: &Binding,
+    interface: &Interface,
+    host: Host,
+) -> Result<BTreeSet<String>> {
+    AddonMethods::add(addon, module, target, binding, interface, host)
 }
 
 /// The Node-API helpers have C signatures, so their definitions must follow the same target ABI as the calls generated from MIR.

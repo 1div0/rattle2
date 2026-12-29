@@ -133,7 +133,7 @@ fn chain(world: &World) -> (String, String) {
         "base",
         &[
             // One that says where its crates are, and more that this `snek` doesn't know.
-            ("snek.toml", "crates_dir = \"crates\"\nnew = 1"),
+            ("snek.toml", "crates-dir = \"crates\"\nnew = 1"),
             ("crates/base/snek.toml", "deps = [\"low\"]\n[new]"),
             ("crates/base/src/lib.rt", "// base"),
             ("crates/low/snek.toml", ""),
@@ -496,4 +496,20 @@ fn what_a_killed_fetch_left_is_replaced() {
 #[test]
 fn a_blob_has_the_name_that_git_gives_it() {
     assert_eq!(blob_of(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+}
+
+#[test]
+fn a_commit_with_the_old_name_of_the_crates_folder_is_refused() {
+    let world = World::new();
+    let codecs = world.commit(
+        "codecs",
+        &[
+            ("snek.toml", "crates_dir = \"crates\""),
+            ("crates/rbsp/snek.toml", ""),
+            ("crates/rbsp/src/lib.rt", "// rbsp"),
+        ],
+    );
+    let pin = external("rbsp", CODECS, &codecs).replace("rattle/rbsp", "crates/rbsp");
+    let error = world.refused(&world.ours(&pin));
+    assert!(error.contains("`crates-dir`"), "{error}");
 }
