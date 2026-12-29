@@ -14,7 +14,6 @@ use snek::manifest::{Manifest, Runner};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 pub mod bench;
 pub(crate) use crate::rs_cache as cache;
@@ -199,8 +198,7 @@ pub fn cached_files(folder: &Path, program: &str, is_for_size: bool) -> Result<c
 }
 
 pub fn tidy(limits: Limits) -> Result<()> {
-    cache::Cache::new(&crate::cache()?).collect(limits, SystemTime::now(), false)?;
-    Ok(())
+    cache::Cache::new(&crate::cache()?).tidy(limits)
 }
 
 fn folder(repo: &Repo, manifest: &Manifest, program: &str) -> Result<PathBuf> {
@@ -266,7 +264,7 @@ fn rust(
     );
     cache.put(key, &files)?;
     if let Some(limits) = limits {
-        cache.collect(limits, SystemTime::now(), false)?;
+        cache.tidy(limits)?;
     }
     Ok(Made {
         files,

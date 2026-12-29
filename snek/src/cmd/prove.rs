@@ -61,7 +61,7 @@ pub(crate) fn run(
     if let Some(tree) = &tree
         && !no_cache
         && !recheck
-        && let Some(said) = tree.said(&checked, SystemTime::now())
+        && let Some(said) = tree.said(&checked, &host.store, SystemTime::now())
         && host.has_kept()
     {
         if let Some(runner) = &host.runner {
@@ -110,14 +110,15 @@ pub(crate) fn run(
     if let Ok((outcome, _)) = &mut ran {
         outcome.notes.extend(left_out);
     }
-    let ran = ran?;
+    let mut ran = ran?;
+    let dependencies = std::mem::take(&mut ran.0.dependencies);
     let said = ran.0.text(&ran.1);
     let done = finish(ran, chosen.json, raw)?;
     if let Some(tree) = tree
         && done == ExitCode::SUCCESS
         && Tree::of(&host).ok().as_ref() == Some(&tree)
     {
-        tree.passed(&checked, &said)?;
+        tree.passed(&checked, said, dependencies)?;
     }
     if upload && done == ExitCode::SUCCESS {
         let programs: Vec<_> = chains.into_iter().filter_map(|it| it.program).collect();

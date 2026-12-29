@@ -33,7 +33,3 @@ Non-goals: building an OS-level cgroup/scheduler daemon outside `snek`, changing
 4. **Verification (proven vs tested):**
    - **Proven:** `rattle/snek_runner` safety proof under its updated foreign `link(2)` axiom (re-proved with pinned Rattle via `just prove snek_runner` / `just mir`).
    - **Tested only:** Unit tests for `SNEK_JOBS` parsing/validation and propagation across `snek` + `mir2llvm`, hard-link staging + `EXDEV` fallback + read-only preservation in `snek/src/sandbox/test.rs`, `process_test.c` coverage for `link(2)` and `snek_runner_thaw` leaving hard-linked file modes untouched, `just test-runner`, and `just ci`.
-
-## Related
-
-- [Eliminate snek cache lock storms, checked-cache thrashing, and 18k-file rescans](/quest/m9/snek-cache-concurrency-and-pruning.md) - companion multi-agent cache concurrency quest
