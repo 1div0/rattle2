@@ -9,7 +9,7 @@ Stop `~/.cache/snek` from serializing concurrent agents behind exclusive GC lock
 3. Replace `Tree::of`'s unconditional global `verify_steps()` scan with per-marker dependency lists so `checked/` hits validate only their own receipts/objects (preserving soundness on deletion or corruption) and unrelated evictions do not wipe other worktrees' `checked/` markers.
 4. Prune stale `rattle/<old-commit>` toolchains and unlocked `rattle/remote/*` staging trees in `snek cache prune`.
 
-Non-goals: weakening proof verification or trusting `checked/` markers across deleted/corrupted receipts or objects, changing `snek_runner`'s trust boundary or step cache keys, or changing lockless `work.*` directory reclamation (tracked separately in [`reclaim-lockless-work-dirs.md`](/quest/m9/reclaim-lockless-work-dirs.md)).
+Non-goals: weakening proof verification or trusting `checked/` markers across deleted/corrupted receipts or objects, changing `snek_runner`'s trust boundary or step cache keys, or changing lockless `work.*` directory reclamation (already landed in PR #636).
 
 ## Plan
 
@@ -39,5 +39,4 @@ Non-goals: weakening proof verification or trusting `checked/` markers across de
 
 ## Related
 
-- [Reclaim lockless work directories in snek](/quest/m9/reclaim-lockless-work-dirs.md) - sibling `~/.cache/snek/work` cleanup touching `snek/src/sandbox.rs`
 - [Add configurable SNEK_JOBS concurrency cap and hard-link proof staging](/quest/m9/snek-concurrency-governor-and-hardlink-staging.md) - companion multi-agent concurrency improvements in `snek`

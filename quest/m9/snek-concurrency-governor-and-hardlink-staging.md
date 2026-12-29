@@ -7,7 +7,7 @@ Eliminate both multi-agent CPU/RAM oversubscription (where `emit`, `snek test`, 
 1. Add a shared `--jobs` / `SNEK_JOBS` concurrency setting (defaulting to current safe limits when unset, and respecting inherited `CARGO_BUILD_JOBS` where appropriate) across `snek prove`, `snek test`, `snek ffi pack`, `mir2llvm`, `mir2llvm-web`, `mir2llvm-tv`, and [`quest.toml`](/quest.toml) `[tests.emit]`.
 2. Replace read+write byte copies of immutable inputs (`0o444`/`0o555`) in [`snek/src/sandbox.rs`](/snek/src/sandbox.rs) and [`rattle/snek_runner/src/job.rt`](/rattle/snek_runner/src/job.rt) with hard links (falling back to copy only on cross-device `EXDEV`), eliminating multi-megabyte RAM/disk copies on every proof step.
 
-Non-goals: building an OS-level cgroup/scheduler daemon outside `snek`, changing Rattle's proof semantics or `snek_schedule`'s proven weighted scheduling algorithm, or altering `snek/src/sandbox.rs` lockless `work.*` directory reclamation (tracked in [`reclaim-lockless-work-dirs.md`](/quest/m9/reclaim-lockless-work-dirs.md)).
+Non-goals: building an OS-level cgroup/scheduler daemon outside `snek`, changing Rattle's proof semantics or `snek_schedule`'s proven weighted scheduling algorithm, or altering `snek/src/sandbox.rs` lockless `work.*` directory reclamation (already landed in PR #636).
 
 ## Plan
 
@@ -24,9 +24,9 @@ Non-goals: building an OS-level cgroup/scheduler daemon outside `snek`, changing
    - [`mir2llvm-tv/src/smt.rs:696`](/mir2llvm-tv/src/smt.rs#L696): allow `SNEK_JOBS` to scale solver `PAIRS` (defaulting to `4`, i.e., `pairs = (jobs / 2).max(1)` when `SNEK_JOBS` is set).
 
 3. **Hard-link immutable inputs during proof staging:**
-   - In [`snek/src/sandbox.rs:348-357`](/snek/src/sandbox.rs#L348-L357), replace `copy(&mut File::open(from)?, &mut file)?; mode(&to, 0o444)?;` with `fs::hard_link(&from, &to)` when `from` is already read-only (`0o444`/`0o555` in `store.scratch`), falling back to copy+`0o444` only on `ErrorKind::CrossesDevices` (or if `from` is writable). Ensure `thaw()` ([`sandbox.rs:274-286`](/snek/src/sandbox.rs#L274-L286)) continues `chmod`ing only directories (`0o700`), never files, so hard-linked cache objects remain immutable `0o444`/`0o555`.
+   - In [`snek/src/sandbox.rs:413-416`](/snek/src/sandbox.rs#L413-L416), replace `copy(&mut File::open(from)?, &mut file)?; mode(&to, 0o444)?;` with `fs::hard_link(&from, &to)` when `from` is already read-only (`0o444`/`0o555` in `store.scratch`), falling back to copy+`0o444` only on `ErrorKind::CrossesDevices` (or if `from` is writable). Ensure `thaw()` ([`sandbox.rs:281-293`](/snek/src/sandbox.rs#L281-L293)) continues `chmod`ing only directories (`0o700`), never files, so hard-linked cache objects remain immutable `0o444`/`0o555`.
    - In [`rattle/snek_runner/src/job.rt:104-123`](/rattle/snek_runner/src/job.rt#L104-L123) (`Job::direct`), replace `fs::read(shared.place(digest))` + `File::create` + `write_all` with a hard-link call via [`rattle/snek_runner/src/foreign.rt`](/rattle/snek_runner/src/foreign.rt) / [`process.c`](/rattle/snek_runner/process.c) (using POSIX `link(2)` with `EXDEV` copy fallback, and documenting + testing the new foreign contract alongside existing `process_test.c` axioms).
-   - Coordinate [`snek/src/sandbox.rs`](/snek/src/sandbox.rs) edits with [`reclaim-lockless-work-dirs.md`](/quest/m9/reclaim-lockless-work-dirs.md) (PR `#636`). Note that editing `snek/src/sandbox.rs` and `rattle/snek_runner` updates `SNEK_SANDBOX_DIGEST` ([`snek/build.rs:78-88`](/snek/build.rs#L78-L88)) and requires re-proving `snek_runner` via `just mir snek_runner` / `just ci`.
+   - Note that editing `snek/src/sandbox.rs` and `rattle/snek_runner` updates `SNEK_SANDBOX_DIGEST` ([`snek/build.rs:78-88`](/snek/build.rs#L78-L88)) and requires re-proving `snek_runner` via `just mir snek_runner` / `just ci`.
 
 4. **Verification (proven vs tested):**
    - **Proven:** `rattle/snek_runner` safety proof under its updated foreign `link(2)` axiom (re-proved with pinned Rattle via `just prove snek_runner` / `just mir`).
@@ -34,5 +34,4 @@ Non-goals: building an OS-level cgroup/scheduler daemon outside `snek`, changing
 
 ## Related
 
-- [Reclaim lockless work directories in snek](/quest/m9/reclaim-lockless-work-dirs.md) - concurrent PR `#636` editing `snek/src/sandbox.rs`
 - [Eliminate snek cache lock storms, 20 GB thrashing, and 18k-file rescans](/quest/m9/snek-cache-concurrency-and-pruning.md) - companion multi-agent cache concurrency quest
