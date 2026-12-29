@@ -7,7 +7,7 @@ use std::{fs, io};
 /// The crates that write the Rust, and the runtime that they put beside it. The last may not be there.
 const TRANSLATOR_CRATES: [&str; 4] = ["mir2rs", "rattle-ir", "rattle-lower", "mir2rs-rt"];
 #[allow(dead_code)]
-const HOSTED_CRATES: [&str; 3] = ["mir2llvm", "rattle-ir", "rattle-lower"];
+const HOSTED_CRATES: [&str; 4] = ["mir2llvm", "mir2llvm-ir", "rattle-ir", "rattle-lower"];
 
 /// The hash of the manifest and the sources of each, and every file and folder that this read.
 pub fn digest(root: &Path) -> io::Result<(String, Vec<PathBuf>)> {

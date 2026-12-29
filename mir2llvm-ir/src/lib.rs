@@ -83,7 +83,7 @@ impl fmt::Display for Type {
 pub enum Value {
     Register { name: String, ty: Type },
     Global { name: String, ty: Type },
-    Integer { ty: Type, value: i128 },
+    Integer { ty: Type, value: u128 },
     Boolean(bool),
     Null(Type),
     Undef(Type),
@@ -105,16 +105,15 @@ impl Value {
         }
     }
 
-    pub fn integer(ty: Type, value: i128) -> Result<Self> {
+    pub fn integer(ty: Type, value: u128) -> Result<Self> {
         let Type::Integer(bits) = ty else {
             return Err("integer constants need an integer type".into());
         };
-        if bits < 128 {
-            let min = -(1_i128 << (bits - 1));
-            let max = (1_i128 << (bits - 1)) - 1;
-            if !(min..=max).contains(&value) {
-                return Err(format!("{value} does not fit in i{bits}"));
-            }
+        if bits == 0 {
+            return Err("integer constants need at least one bit".into());
+        }
+        if bits < 128 && value >> bits != 0 {
+            return Err(format!("{value} does not fit in i{bits}"));
         }
         Ok(Self::Integer {
             ty: Type::Integer(bits),
@@ -248,6 +247,7 @@ pub enum Instruction {
         return_type: Type,
         callee: Value,
         arguments: Vec<Value>,
+        is_fast: bool,
     },
     Return(Option<Value>),
     Branch {
@@ -309,11 +309,17 @@ impl Instruction {
                 return_type,
                 callee,
                 arguments,
+                is_fast,
             } => {
                 if let Some(result) = result {
                     write!(f, "%{result} = ")?;
                 }
-                write!(f, "call {return_type} ")?;
+                if *is_fast {
+                    f.write_str("call fastcc ")?;
+                } else {
+                    f.write_str("call ")?;
+                }
+                write!(f, "{return_type} ")?;
                 callee.print(f)?;
                 f.write_str("(")?;
                 for (index, argument) in arguments.iter().enumerate() {
@@ -381,8 +387,10 @@ pub struct Parameter {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub linkage: Linkage,
+    pub is_fast: bool,
     pub name: String,
     pub return_type: Type,
+    pub return_attributes: Vec<String>,
     pub parameters: Vec<Parameter>,
     pub attributes: Vec<String>,
     pub blocks: Vec<BasicBlock>,
@@ -392,8 +400,10 @@ impl Function {
     pub fn new(name: impl Into<String>, return_type: Type) -> Self {
         Self {
             linkage: Linkage::default(),
+            is_fast: false,
             name: name.into(),
             return_type,
+            return_attributes: Vec::new(),
             parameters: Vec::new(),
             attributes: Vec::new(),
             blocks: Vec::new(),
@@ -421,6 +431,7 @@ pub struct ModuleFlag {
 pub struct Attribute {
     pub name: String,
     pub value: Option<String>,
+    raw: bool,
 }
 
 impl Attribute {
@@ -428,6 +439,7 @@ impl Attribute {
         Self {
             name: name.into(),
             value: None,
+            raw: false,
         }
     }
 
@@ -435,6 +447,7 @@ impl Attribute {
         Self {
             name: name.into(),
             value: Some(value.into()),
+            raw: false,
         }
     }
 }
@@ -487,13 +500,38 @@ impl AttributeSet {
                 } else {
                     None
                 };
-                attributes.push(Attribute { name, value });
+                attributes.push(Attribute {
+                    name,
+                    value,
+                    raw: false,
+                });
             } else {
                 let start = at;
-                while at < body.len() && body.as_bytes()[at] != b' ' {
+                let mut depth = 0_u32;
+                let mut quoted = false;
+                while at < body.len() {
+                    match body.as_bytes()[at] {
+                        b'"' if at == 0 || body.as_bytes()[at - 1] != b'\\' => {
+                            quoted = !quoted;
+                        }
+                        b'(' if !quoted => depth += 1,
+                        b')' if !quoted => depth = depth.saturating_sub(1),
+                        b' ' if !quoted && depth == 0 => break,
+                        _ => {}
+                    }
                     at += 1;
                 }
-                attributes.push(Attribute::bare(&body[start..at]));
+                if depth != 0 || quoted {
+                    return Err(format!(
+                        "an attribute `{}` has an unclosed argument list or quote",
+                        &body[start..at]
+                    ));
+                }
+                attributes.push(Attribute {
+                    name: body[start..at].into(),
+                    value: None,
+                    raw: true,
+                });
             }
         }
         Ok((id, Self { attributes }))
@@ -517,7 +555,9 @@ impl AttributeSet {
         let mut output = String::from("{");
         for attribute in &self.attributes {
             output.push(' ');
-            if needs_quotes(&attribute.name) {
+            if attribute.raw {
+                output.push_str(&attribute.name);
+            } else if needs_quotes(&attribute.name) {
                 output.push_str(&quote(&attribute.name));
             } else {
                 output.push_str(&attribute.name);
@@ -635,18 +675,27 @@ impl Module {
         for function in &self.functions {
             let _ = write!(
                 output,
-                "define {}{} @{}(",
-                function.linkage, function.return_type, function.name
+                "define {}{}{}{} @{}(",
+                function.linkage,
+                if function.is_fast { "fastcc " } else { "" },
+                function
+                    .return_attributes
+                    .iter()
+                    .map(|attribute| format!("{attribute} "))
+                    .collect::<String>(),
+                function.return_type,
+                function.name
             );
             for (index, parameter) in function.parameters.iter().enumerate() {
                 if index != 0 {
                     output.push_str(", ");
                 }
+                write!(output, "{}", parameter.ty).expect("String formatting cannot fail");
                 for attribute in &parameter.attributes {
-                    output.push_str(attribute);
                     output.push(' ');
+                    output.push_str(attribute);
                 }
-                let _ = write!(output, "{} %{}", parameter.ty, parameter.name);
+                let _ = write!(output, " %{}", parameter.name);
             }
             output.push(')');
             for attribute in &function.attributes {
@@ -706,11 +755,11 @@ mod tests {
     #[test]
     fn attributes_round_trip_and_strip_only_processor_keys() {
         let (_, attributes) = AttributeSet::parse_line(
-            "attributes #0 = { nounwind \"no-builtin-malloc\" \"target-cpu\"=\"generic\" \"target-features\"=\"+sse2\" }",
+            "attributes #0 = { nounwind memory(argmem: read) \"no-builtin-malloc\" \"target-cpu\"=\"generic\" \"target-features\"=\"+sse2\" }",
         ).expect("attributes parse");
         assert_eq!(
             attributes.without_processor().render_line(0),
-            "attributes #0 = { nounwind \"no-builtin-malloc\" }"
+            "attributes #0 = { nounwind memory(argmem: read) \"no-builtin-malloc\" }"
         );
     }
 
@@ -754,6 +803,30 @@ mod tests {
         assert_eq!(
             module.to_ll(),
             "target datalayout = \"e-p:64:64\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\ndefine i32 @add(i32 %a, i32 %b) {\nentry:\n  %sum = add i32 %a, %b\n  ret i32 %sum\n}\n"
+        );
+    }
+
+    #[test]
+    fn parameter_and_return_attributes_are_in_llvm_order() {
+        let mut module = Module::new("e-p:64:64", "x86_64-unknown-linux-gnu");
+        let mut function = Function::new("abi", Type::Integer(8));
+        function.return_attributes.push("zeroext".into());
+        function.parameters.push(Parameter {
+            ty: Type::Pointer,
+            name: "p".into(),
+            attributes: vec!["noalias".into()],
+        });
+        let mut block = BasicBlock::new("entry");
+        block.push(Instruction::Return(Some(Value::Integer {
+            ty: Type::Integer(8),
+            value: 1,
+        })));
+        function.blocks.push(block);
+        module.functions.push(function);
+        assert!(
+            module
+                .to_ll()
+                .contains("define zeroext i8 @abi(ptr noalias %p)")
         );
     }
 }

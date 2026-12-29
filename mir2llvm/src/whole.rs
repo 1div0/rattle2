@@ -35,19 +35,13 @@ pub(crate) fn runtime(
     ))
 }
 
-/// Builds the runtime's bitcode beside its checked textual form. The stamp is
-/// content-addressed by source, target and all options that affect clang, so a
-/// stale bitcode file is never selected silently. The textual form remains in
-/// the build directory for `check_opaque` and diagnostics.
-pub(crate) fn runtime_bitcode(
-    source: &Path,
+/// Returns the content key for a runtime artifact. It includes the compiler
+/// identity so an LLVM upgrade cannot reuse an older bitcode module.
+pub(crate) fn runtime_key(
     options: &Options,
     image: Image,
-    text_output: &Path,
-    bitcode_output: &Path,
     limit: Duration,
-) -> Result<(), String> {
-    let stamp = bitcode_output.with_extension("bc.stamp");
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     hash.update(RUNTIME.as_bytes());
     hash.update(options.target.triple().as_bytes());
@@ -57,25 +51,101 @@ pub(crate) fn runtime_bitcode(
         u8::from(options.is_sanitized),
         u8::from(image == Image::Executable),
     ]);
-    let fingerprint = hash
+    hash.update(tools::clang_identity(options.target, limit)?.as_bytes());
+    Ok(hash
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    let cached = std::fs::read_to_string(&stamp).ok().as_deref() == Some(fingerprint.as_str())
-        && text_output.is_file()
-        && bitcode_output.is_file();
-    if cached {
-        // Re-check the textual witness on every hit. This keeps `check_opaque`
-        // in force even if a build directory was edited between invocations.
-        settle(text_output)?;
-        return Ok(());
+        .collect())
+}
+
+fn file_hash(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut hash = Sha256::new();
+    hash.update(bytes);
+    Ok(hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// Builds the runtime's bitcode beside its checked textual form. The stamp
+/// binds the key and both output hashes, and each output is published by a
+/// same-directory rename after both checks succeed.
+pub(crate) fn runtime_bitcode(
+    source: &Path,
+    options: &Options,
+    image: Image,
+    text_output: &Path,
+    bitcode_output: &Path,
+    limit: Duration,
+) -> Result<(), String> {
+    let parent = bitcode_output
+        .parent()
+        .ok_or_else(|| format!("{} has no parent", bitcode_output.display()))?;
+    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    if let Some(parent) = source.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
     }
-    tools::run_within(&mut runtime(source, options, image, text_output)?, limit)?;
-    settle(text_output)?;
-    tools::run_within(&mut tools::bitcode(text_output, bitcode_output), limit)?;
-    std::fs::write(&stamp, fingerprint).map_err(|error| format!("{}: {error}", stamp.display()))?;
-    Ok(())
+    let stamp = bitcode_output.with_extension("bc.stamp");
+    let key = runtime_key(options, image, limit)?;
+    if let (Ok(stamp_text), true, true) = (
+        std::fs::read_to_string(&stamp),
+        text_output.is_file(),
+        bitcode_output.is_file(),
+    ) {
+        settle(text_output)?;
+        let expected = format!(
+            "{key}\n{}\n{}\n",
+            file_hash(text_output)?,
+            file_hash(bitcode_output)?
+        );
+        if stamp_text == expected {
+            return Ok(());
+        }
+    }
+    let token = format!(
+        "{}.{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos()
+    );
+    let temporary_text = text_output.with_extension(format!("ll.tmp-{token}"));
+    let temporary_bitcode = bitcode_output.with_extension(format!("bc.tmp-{token}"));
+    let temporary_stamp = stamp.with_extension(format!("stamp.tmp-{token}"));
+    let result = (|| {
+        tools::run_within(
+            &mut runtime(source, options, image, &temporary_text)?,
+            limit,
+        )?;
+        settle(&temporary_text)?;
+        tools::run_within(
+            &mut tools::bitcode(&temporary_text, &temporary_bitcode),
+            limit,
+        )?;
+        let expected = format!(
+            "{key}\n{}\n{}\n",
+            file_hash(&temporary_text)?,
+            file_hash(&temporary_bitcode)?
+        );
+        std::fs::rename(&temporary_text, text_output)
+            .map_err(|error| format!("{}: {error}", text_output.display()))?;
+        std::fs::rename(&temporary_bitcode, bitcode_output)
+            .map_err(|error| format!("{}: {error}", bitcode_output.display()))?;
+        std::fs::write(&temporary_stamp, expected)
+            .map_err(|error| format!("{}: {error}", temporary_stamp.display()))?;
+        std::fs::rename(&temporary_stamp, &stamp)
+            .map_err(|error| format!("{}: {error}", stamp.display()))?;
+        Ok(())
+    })();
+    for path in [&temporary_text, &temporary_bitcode, &temporary_stamp] {
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 /// Has the runtime be for the same processor as a module of ours that names none. `clang` takes a newer one for most targets, and LLVM

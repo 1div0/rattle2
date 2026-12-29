@@ -1,5 +1,6 @@
-//! Reads LLVM's IR, as far as `mir2llvm` writes it. It shares nothing with that, and refuses by name whatever it doesn't know: an
-//! instruction, a flag, an attribute, metadata or a declaration.
+//! Reads LLVM's IR, as far as `mir2llvm` writes it. The independent text parser
+//! shares nothing with `mir2llvm`; the optional typed handoff shares only the
+//! syntax types and still refuses by name whatever it cannot model.
 
 use std::collections::HashMap;
 
@@ -1234,10 +1235,30 @@ pub fn from_ir(input: &mir2llvm_ir::Module) -> Result<Module> {
         "wasm32-unknown-unknown" => Target::Wasm32,
         other => return Err(format!("no mir2llvm-tv target for `{other}`")),
     };
+    let expected_datalayout = target.header()[0]
+        .strip_prefix("target datalayout = \"")
+        .and_then(|header| header.strip_suffix('"'))
+        .ok_or("the target header has no datalayout")?;
+    if input.datalayout != expected_datalayout {
+        return Err(format!(
+            "typed IR datalayout is unsupported for {target:?}: `{}`",
+            input.datalayout
+        ));
+    }
+    if !input.declarations.is_empty() {
+        return Err("typed IR declarations are not supported by the direct adapter".into());
+    }
+    if !input.module_flags.is_empty() {
+        return Err("typed IR module flags are not supported by the direct adapter".into());
+    }
     let mut has_bmi2 = false;
+    let mut seen_attribute_set = false;
     for (id, attributes) in &input.attributes {
         if *id != 0 {
             return Err(format!("typed IR uses unsupported attribute set #{id}"));
+        }
+        if std::mem::replace(&mut seen_attribute_set, true) {
+            return Err("typed IR defines attribute set #0 more than once".into());
         }
         for attribute in &attributes.attributes {
             if attribute.name == "target-features" {
@@ -1246,6 +1267,16 @@ pub fn from_ir(input: &mir2llvm_ir::Module) -> Result<Module> {
                 };
                 has_bmi2 =
                     value.split(',').rfind(|feature| feature.ends_with("bmi2")) == Some("+bmi2");
+            } else if attribute.name != "nounwind"
+                && attribute.name != "no-builtins"
+                && !attribute.name.starts_with("no-builtin-")
+                && attribute.name != "target-cpu"
+                && attribute.name != "tune-cpu"
+            {
+                return Err(format!(
+                    "typed IR attribute `{}` has no tv rule",
+                    attribute.name
+                ));
             }
         }
     }
@@ -1273,11 +1304,19 @@ pub fn from_ir(input: &mir2llvm_ir::Module) -> Result<Module> {
 fn typed_type(ty: &TypedType) -> Result<Ty> {
     Ok(match ty {
         TypedType::Void => Ty::Void,
-        TypedType::Integer(bits) => Ty::Int(u32::from(*bits)),
+        TypedType::Integer(bits) if (1..=128).contains(bits) => Ty::Int(u32::from(*bits)),
+        TypedType::Integer(bits) => {
+            return Err(format!("typed IR integer width {bits} is invalid"));
+        }
         TypedType::Pointer => Ty::Pointer,
         TypedType::Float => Ty::Float,
         TypedType::Double => Ty::Double,
-        TypedType::Vector { lanes, element } => Ty::Vector(*lanes, Box::new(typed_type(element)?)),
+        TypedType::Vector { lanes, element } if *lanes > 0 => {
+            Ty::Vector(*lanes, Box::new(typed_type(element)?))
+        }
+        TypedType::Vector { lanes, .. } => {
+            return Err(format!("typed IR vector has {lanes} lanes"));
+        }
         TypedType::Array { elements, element } if **element == TypedType::Integer(8) => {
             Ty::Bytes(*elements)
         }
@@ -1417,6 +1456,7 @@ fn typed_instruction(
             return_type,
             callee,
             arguments,
+            is_fast,
         } => {
             let result = result.as_deref().map(|name| register(name, registers));
             let return_type = typed_type(return_type)?;
@@ -1433,7 +1473,7 @@ fn typed_instruction(
             (
                 result,
                 Instruction::Call {
-                    is_fast: false,
+                    is_fast: *is_fast,
                     result: return_type,
                     callee,
                     arguments,
@@ -1469,6 +1509,13 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
         .parameters
         .iter()
         .map(|parameter| {
+            for attribute in &parameter.attributes {
+                if !matches!(attribute.as_str(), "noalias" | "zeroext" | "signext") {
+                    return Err(format!(
+                        "typed IR parameter attribute `{attribute}` has no tv rule"
+                    ));
+                }
+            }
             Ok(Parameter {
                 ty: typed_type(&parameter.ty)?,
                 register: register(&parameter.name, &mut registers),
@@ -1484,6 +1531,32 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
             })
         })
         .collect::<Result<_>>()?;
+    for attribute in &function.return_attributes {
+        if !matches!(attribute.as_str(), "zeroext" | "signext") {
+            return Err(format!(
+                "typed IR return attribute `{attribute}` has no tv rule"
+            ));
+        }
+    }
+    for attribute in &function.attributes {
+        if !matches!(
+            attribute.as_str(),
+            "#0" | "alwaysinline" | "inlinehint" | "noinline" | "cold"
+        ) {
+            return Err(format!(
+                "typed IR function attribute `{attribute}` has no tv rule"
+            ));
+        }
+    }
+    if matches!(
+        function.linkage,
+        mir2llvm_ir::Linkage::Private | mir2llvm_ir::Linkage::Weak | mir2llvm_ir::Linkage::LinkOnce
+    ) {
+        return Err(format!(
+            "typed IR linkage {:?} has no tv rule",
+            function.linkage
+        ));
+    }
     let mut labels = HashMap::new();
     for (index, block) in function.blocks.iter().enumerate() {
         if labels.insert(block.label.clone(), index).is_some() {
@@ -1491,6 +1564,10 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
         }
     }
     let mut blocks = Vec::new();
+    let mut defined = registers
+        .values()
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
     for block in &function.blocks {
         if block.instructions.is_empty() {
             return Err(format!("block {} has no instructions", block.label));
@@ -1523,11 +1600,30 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
         }) {
             return Err(format!("block {} has no terminator", block.label));
         }
+        let mut terminated = false;
         let lines = block
             .instructions
             .iter()
             .map(|instruction| {
+                if terminated {
+                    return Err(format!(
+                        "block {} has an instruction after its terminator",
+                        block.label
+                    ));
+                }
                 let (result, does) = typed_instruction(instruction, &mut registers)?;
+                if let Some(result) = result
+                    && !defined.insert(result)
+                {
+                    return Err(format!("register {result} is set twice in {}", block.label));
+                }
+                terminated = matches!(
+                    instruction,
+                    TypedInstruction::Branch { .. }
+                        | TypedInstruction::Jump(_)
+                        | TypedInstruction::Return(_)
+                        | TypedInstruction::Unreachable
+                );
                 Ok(Line {
                     result,
                     does,
@@ -1540,12 +1636,12 @@ fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap
     let result = Function {
         name: function.name.clone(),
         path: None,
-        is_fast: false,
         is_internal: function.linkage == mir2llvm_ir::Linkage::Internal,
+        is_fast: function.is_fast,
         parameters,
         result: typed_type(&function.return_type)?,
         extension: function
-            .attributes
+            .return_attributes
             .iter()
             .find(|attribute| matches!(attribute.as_str(), "zeroext" | "signext"))
             .cloned(),

@@ -23,15 +23,17 @@ the cache's performance on every crate.
 - Hosted builds create a per-target 'runtime.bc' beside the checked
   'runtime.ll'. The runtime C source is target-neutral, while the bitcode is
   necessarily target-specific because its syscall and pointer ABI branches are
-  selected by clang. A
-  SHA-256 stamp covers the runtime source, target triple, CPU/features,
-  sanitization and image kind. Cache hits still run 'check_opaque' on the
-  textual witness before using the bitcode. ThinLTO derives its required
+  selected by clang. A SHA-256 key includes the runtime source, target triple,
+  CPU/features, sanitization, image kind and clang identity. The stamp binds that
+  key to the checked text and bitcode hashes, and same-directory renames publish
+  completed entries. Cache hits still run 'check_opaque' on the textual witness
+  and verify both artifact hashes before use. ThinLTO derives its required
   pre-link summary from the cached bitcode.
 
-The current AST deliberately covers a vertical slice. Globals, metadata,
-atomics, aggregate instructions, declarations with ABI attributes and the
-remaining helper templates are still represented by the existing emitter.
+The current AST deliberately covers a vertical slice. No production MIR
+function is emitted through it yet. Globals, metadata, atomics, aggregate
+instructions, declarations with ABI attributes, and the Node/Python/web helper
+templates remain represented by the existing emitter.
 Unsupported typed constructs fail with their type or construct named.
 The text parser remains in place in full, so this spike retires zero parser
 lines. The adapter is additive until every instruction family has parity.
@@ -54,15 +56,16 @@ The focused checks were:
 - 'opt -passes=verify -disable-output' on the typed vertical slice and linked
   artifacts
 - 'just tv rattle/mir2llvm_wide' (73 x86-64 and 74 wasm32 functions validated)
+- 'just tv rattle/spike rattle/moq_wire' (11/12 and 7,259/7,260 functions
+  validated on x86-64/wasm32, with four unreachable functions in each
+  'moq_wire' target)
+- 'just tv-unit' (12 unit tests and 68 integration tests, including both
+  direct-adapter tests and solver tests)
 
-The full 'mir2llvm-tv --lib' test command also reached its existing solver tests,
-but this host does not have 'z3' or 'bitwuzla' on 'PATH'. Those failures are
-environmental and do not affect the direct-adapter test.
-
-The repository coverage file has no 'spike' or 'moq_wire' entry, so the
-requested crate-level TV command was refused before translation. The typed
-adapter parity test is the available vertical-slice check for this PR, while
-the existing coverage gate remains independent.
+The crate-level TV subjects use the existing independent text parser. The direct
+AST adapter remains a vertical-slice test, so the real-subject runs establish
+current SMT validation but do not claim that those subjects have migrated to
+the adapter.
 
 ## Build measurements
 
@@ -91,9 +94,11 @@ smoke measurements.
 | 'llc -O3' after bitcode link | 0.73 s | 0.67 s | 0.03 s | 89,216 KiB |
 
 The optimized bitcode and objects from the text and bitcode link paths were
-byte-identical in this sample. These measurements show no text-I/O component
-above the 20% threshold. The full perf-backed 'moq_wire' breakdown remains
-unavailable on this host.
+byte-identical in this sample. The runtime-only comparison does not measure the
+program IR's full text parse and disk-write share, and the perf-backed benchmark
+was unavailable. The 20% threshold is therefore not established by this table.
+The decision below is a conservative NO-GO for adding 'libLLVM', pending a
+perf-counter-capable run with per-stage measurements.
 
 ## Decisions
 
@@ -104,12 +109,12 @@ unavailable on this host.
    widen the unvalidated surface. Continue with incremental instruction-family
    migrations after each family has direct-adapter parity and an LLVM verifier
    check.
-2. **In-process 'libLLVM': NO-GO.**
-   The measured text-vs-bitcode link, optimization and codegen paths differ by
-   at most the noise of these single runs, and the only available full build
-   runs do not expose a text-I/O majority. Keep subprocess boundaries. Revisit
-   only with a perf-counter-capable host and a real 'moq_wire' table showing
-   subprocess/text-I/O above 20%.
+2. **In-process 'libLLVM': NO-GO for this PR, with the 20% threshold
+   unresolved.** The runtime-only text-vs-bitcode link, optimization and codegen
+   paths differ by at most the noise of these single runs, but they do not cover
+   the program IR's full formatting, disk-write and parse costs. Keep subprocess
+   boundaries until a perf-counter-capable host supplies the requested per-stage
+   'moq_wire' table.
 
 ## Claim boundary
 

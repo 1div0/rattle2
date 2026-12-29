@@ -149,9 +149,13 @@ pub fn objects_with_lto(
     if units.iter().any(|it| it.needs_wide) {
         modules.push(crate::wide(options)?);
     }
-    let source = folder.join("runtime.c");
-    let runtime = folder.join("runtime.ll");
-    let runtime_bc = folder.join("runtime.bc");
+    // `folder` is a per-build directory. Keep the checked runtime beside its
+    // parent so repeated hosted builds share one artifact per target/options.
+    let runtime_cache = folder.parent().unwrap_or(folder).join(".mir2llvm-runtime");
+    let key = whole::runtime_key(options, Image::Executable, limit)?;
+    let source = runtime_cache.join(format!("{key}.c"));
+    let runtime = runtime_cache.join(format!("{key}.ll"));
+    let runtime_bc = runtime_cache.join(format!("{key}.bc"));
     whole::runtime_bitcode(
         &source,
         options,
