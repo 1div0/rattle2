@@ -345,13 +345,7 @@ hosted Rattle self-compilation, and wasm binary-size comparison remain
 follow-up measurements. The implementation keeps the safe one-CGU system
 allocator default until those lanes provide comparable data.
 
-The `SMALL = 64` cross-unit copy control is the existing `64 without copies`
-column above. It measures the same ARM64 programs with those available-
-externally copies removed. The resulting 3.79x to 12.68x runtime penalties are
-why ThinLTO retains the copies as a pre-link inlining hint rather than dropping
-them speculatively.
-
-The direct ThinLTO control confirms that choice. With `SMALL = 0`, 64-CGU
+The direct ThinLTO copy control confirms that choice. With `SMALL = 0`, 64-CGU
 `moq_track` on the same ARM64 host used 188,705,079 instructions and 56,385,461
 cycles, with a 632,232-byte binary. The matched `SMALL = 64` row used
 171,624,793 instructions and 51,668,201 cycles, with a 773,560-byte binary.
