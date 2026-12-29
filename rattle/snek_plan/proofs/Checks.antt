@@ -76,11 +76,9 @@ covers-answers-returns-clause-whole known same =
     let path = known.made_by-path.ensures.value ∙ ap (λ it. made_by it Mir) known.deref.ensures.value in
     let copied = known.copy.ensures.value ∙ known.deref-2.ensures.value ∙ path in
     let op = rw known.deref-op.ensures.value at known.element-value-4.is in
-    let program = sym known.deref-7.ensures.value ∙ same_text _ _ (sym known.is_same-2.ensures.value ∙ known.if-not-is_same-2.is)
-        ∙ known.deref-8.ensures.value in
     let read = known.is_in.ensures.value known.if-not-is_in.is in
     let found = sym known.written-found.ensures.value ∙ known.in-Some-written-2.is
-        ∙ ap Some (same_text _ _ (sym known.is_same-3.ensures.value ∙ same)) in
+        ∙ ap Some (same_text _ _ (sym known.is_same-2.ensures.value ∙ same)) in
     record {
       proof = record {
         claim = ledger.Proven (Some (record { step = known.element-value-2.value; path = known.copy.result }));
@@ -99,10 +97,9 @@ covers-answers-returns-clause-whole known same =
         | inr way ↦ inr (op ∙ ap Some (sym way.deref-then-not-is_same.ensures.value
             ∙ same_text _ _ (sym way.is_same-then-not-is_same.ensures.value ∙ way.if-not-is_same-then-not-is_same.is)))
       ];
-      program = (rw known.deref-6.ensures.value at known.element-value-5.is) ∙ ap Some program;
-      printed = sym known.deref-else-not-is_same.ensures.value
-        ∙ same_text _ _ (sym known.is_same-else-not-is_same.ensures.value ∙ known.if-not-is_same-else-not-is_same.is)
-        ∙ known.deref-else-not-is_same-3.ensures.value ∙ (rw known.deref-else-not-is_same-2.ensures.value at known.in_proofs.ensures.value);
+      printed = sym known.deref-else-not-is_leaf.ensures.value
+        ∙ same_text _ _ (sym known.is_same-else-not-is_leaf.ensures.value ∙ known.if-not-is_same-else-not-is_leaf.is)
+        ∙ known.deref-else-not-is_leaf-3.ensures.value ∙ (rw known.deref-else-not-is_leaf-2.ensures.value at known.in_proofs.ensures.value);
       produced = (known.in-Some-written.field-0, rw (known.deref-9.ensures.value, known.deref-10.ensures.value)
         at (sym known.written-_printed.ensures.value ∙ known.in-Some-written.is));
       covered = known.covers.ensures.whole known.if-not-covers.is;

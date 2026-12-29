@@ -189,7 +189,6 @@ pub record CoversAnswers (it : ledger.ledger-Ledger) (aim : Aim) (of : Subject) 
   pub needed : Has aim.needs out.step
   pub step : at it.steps out.step ≡ Some print
   pub worker : (at print.command 0 ≡ Some PRINT) ⊎ (at print.command 0 ≡ Some HOSTED_PRINT)
-  pub program : at print.command 2 ≡ Some name
   pub printed : out.path ≡ in_proofs name PRINTED
   pub produced : (hash : Text) × (written it.states out.step out.path ≡ Some hash)
   pub covered : Covers it.steps proof of

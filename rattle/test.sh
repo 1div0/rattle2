@@ -114,6 +114,12 @@ runs() {
 	[ "$status" = 6 ] || fail "$1 exits with $status"
 }
 
+# A copy of the standard library in this folder, as nothing takes one through a link.
+library() {
+	cp -a --reflink=auto "$STDLIB" "$1/"
+	chmod -R u+w "$1/${STDLIB##*/}"
+}
+
 # The sandbox asks Nix for its root once, also when many start together, and again when the root is gone.
 pins=$("$snek" pins)
 eval "$pins"
@@ -156,7 +162,7 @@ sandboxes "whose root is gone" 2
 
 # Only the scripts build the loader cache. A concurrent status never needs it.
 if [ "$(uname -m)" = x86_64 ]; then ln -s "$work/cache/snek/runners" "$work/new/snek/runners"; fi
-ln -s "$STDLIB" "$new/"
+library "$new"
 roots=$work/new/snek/rattle/roots
 cold() { XDG_CACHE_HOME=$work/new "$@" >>"$work/log" 2>&1; }
 cold "$snek" status || fail "a status with a new cache"
@@ -444,9 +450,7 @@ if [ "$(uname -m)" = x86_64 ]; then
 		if [ "$name" != rattle ]; then ln -s "$entry" "$work/changed/snek/$name"; fi
 	done
 	ln -s "$RATTLE_CACHE/src" "$changed/src"
-	# The runner takes no link, and checks each file against the manifest.
-	cp -a --reflink=auto "$STDLIB" "$private_lib"
-	chmod -R u+w "$private_lib"
+	library "$changed"
 	XDG_CACHE_HOME=$work/changed again
 	says "$checked"
 	size=$(stat -c %s "$private_lib/rattle")

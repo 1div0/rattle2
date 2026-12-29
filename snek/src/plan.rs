@@ -1730,7 +1730,6 @@ impl Plan {
             .split_last()
             .map_or(String::new(), |it| it.1.join(" "));
         let mut command = words([if self.hosted { "hosted-print" } else { "print" }, PRINT]);
-        command.push(last.name().to_owned());
         command.push(folders.last().map_or(String::new(), ToString::to_string));
         command.push(libraries);
         command

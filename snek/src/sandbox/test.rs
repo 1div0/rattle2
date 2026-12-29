@@ -449,12 +449,12 @@ fn hosted_steps_use_staged_tools_and_scratch_outputs() -> Result<()> {
     );
     // Only the native printing step requires the crate executable.
     run(
-        &["hosted-print", "digest", "app", "app", "", "", "", "", ""],
+        &["hosted-print", "digest", "app", "", "", "", "", ""],
         "proofs/app.printed",
     )?;
     assert!(
         run(
-            &["print", "digest", "app", "app", "", "", "", "", ""],
+            &["print", "digest", "app", "", "", "", "", ""],
             "proofs/app.printed"
         )
         .is_err()

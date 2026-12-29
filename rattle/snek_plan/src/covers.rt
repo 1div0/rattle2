@@ -512,14 +512,14 @@ fn answers(plan: &mut Checked<'_>, aim: &Aim, of: &Subject) -> bool
         return false;
     }
     let print = &it.steps[out.step];
-    if print.command.len() != 9 || print.has_checkout || print.is_kept {
+    if print.command.len() != 8 || print.has_checkout || print.is_kept {
         return false;
     }
     let op = &print.command[0];
     if !is_same(op, &PRINT) && !is_same(op, &HOSTED_PRINT) {
         return false;
     }
-    if !is_same(&print.command[2], name) || !is_same(&out.path, &crate::steps::in_proofs(name, &PRINTED)) {
+    if !is_leaf(&print.command[2], name) || !is_same(&out.path, &crate::steps::in_proofs(name, &PRINTED)) {
         return false;
     }
     let Some(_printed) = written(&it.states, out.step, &out.path) else { return false };
@@ -534,6 +534,14 @@ fn answers(plan: &mut Checked<'_>, aim: &Aim, of: &Subject) -> bool
     is_same(&found, &digest)
 }
 
+/// Whether a folder's last part is this name. The worker names what it reads and writes by that.
+fn is_leaf(folder: &[u8], name: &[u8]) -> bool {
+    if folder.len() < name.len() {
+        return false;
+    }
+    let at = folder.len() - name.len();
+    is_same(&folder[at..], name) && (at == 0 || folder[at - 1] == b'/')
+}
 
 /// Whether a test claim has the library proofs, fixed test harness verdict and report.
 fn tests(plan: &mut Checked<'_>, aim: &Aim, of: &Subject) -> bool
