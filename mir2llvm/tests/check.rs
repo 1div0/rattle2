@@ -748,13 +748,13 @@ fn library(
     changes: impl Fn(&mut Foreign),
 ) -> Result<(Built, Interface, Foreign)> {
     let options = &variant.options;
-    let (mut module, interface, foreign) = bound(own, options, changes)?;
+    let (mut module, package, foreign) = bound(own, options, changes)?;
     let tables = foreign.python.as_ref().map(|tables| {
         tables.add(
             &mut module,
             options.target,
             &foreign.binding,
-            &interface,
+            &package,
             &foreign.host,
             Abi::Abi3,
         )
@@ -777,7 +777,7 @@ fn library(
         library.extend(entry?);
     }
     let built = library.build(options, folder)?;
-    Ok((built, interface, foreign))
+    Ok((built, package.interface, foreign))
 }
 
 /// The checkout that a crate's folder in rattle/ is in.
@@ -790,7 +790,7 @@ fn bound(
     own: &Path,
     options: &Options,
     changes: impl Fn(&mut Foreign),
-) -> Result<(Module, Interface, Foreign)> {
+) -> Result<(Module, Package, Foreign)> {
     let mut foreign = kit::foreign(own)?;
     let Package { program, interface } = proof::package(own)?;
     library::check_axioms(own, &foreign.binding, &interface)?;
@@ -801,7 +801,7 @@ fn bound(
         ..Request::default()
     };
     let module = mir2llvm::translate(&program, &request, options)?;
-    Ok((module, interface, foreign))
+    Ok((module, Package { program, interface }, foreign))
 }
 
 /// CPython loads the library of `cpython_bytes` and makes the recorded calls again. What that calls is CPython's own.
@@ -914,11 +914,11 @@ fn declared(names: &BTreeSet<String>, folder: &Path) -> Result<BTreeMap<String, 
 /// The module of `boundary_py`, which calls every import of an extension, as it is before and after its tables.
 fn tables(root: &Path, options: &Options, abi: Abi) -> Result<(String, Module, Entry)> {
     let own = root.join("rattle/boundary_py");
-    let (mut module, interface, foreign) = bound(&own, options, |_| ())?;
+    let (mut module, package, foreign) = bound(&own, options, |_| ())?;
     let before = module.text.clone();
     let tables = foreign.python.ok_or("no tables")?;
     let (target, binding) = (options.target, &foreign.binding);
-    let entry = tables.add(&mut module, target, binding, &interface, &foreign.host, abi)?;
+    let entry = tables.add(&mut module, target, binding, &package, &foreign.host, abi)?;
     Ok((before, module, entry))
 }
 
