@@ -304,6 +304,9 @@ impl<'t> Emitter<'t> {
     /// No instruction of MIR unwinds, and neither does the runtime, so nothing here does.
     fn attributes(&self) -> String {
         let mut text = "\nattributes #0 = { nounwind".to_string();
+        if self.options.no_builtins {
+            text += " \"no-builtins\"";
+        }
         if !self.options.target.is_wasm() {
             for it in crate::whole::OPAQUE {
                 let _ = write!(text, " \"no-builtin-{it}\"");

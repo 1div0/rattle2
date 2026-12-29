@@ -1846,17 +1846,27 @@ fn a_lookup_is_one_instruction_where_there_is_one() {
 }
 
 #[test]
-fn shipped_wide_package_matches_proven_hash() {
-    let hashes = include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256");
-    let expected = hashes
-        .lines()
-        .find_map(|line| line.strip_suffix("  rpkg.json"))
-        .expect("the proven wide package hash names rpkg.json");
-    let actual = proof::hash_of(include_bytes!("../src/mir2llvm_wide.rpkg.json"));
-    assert_eq!(
-        actual, expected,
-        "mir2llvm's embedded wide package drifted from the proven package"
-    );
+fn shipped_runtime_packages_match_proven_hashes() {
+    for (hashes, package) in [
+        (
+            include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256"),
+            include_bytes!("../src/mir2llvm_wide.rpkg.json").as_slice(),
+        ),
+        (
+            include_str!("../../rattle/mir2llvm_wasm_rt/mir/rpkg.sha256"),
+            include_bytes!("../src/mir2llvm_wasm_rt.rpkg.json").as_slice(),
+        ),
+    ] {
+        let expected = hashes
+            .lines()
+            .find_map(|line| line.strip_suffix("  rpkg.json"))
+            .expect("the proven package hash names rpkg.json");
+        assert_eq!(
+            proof::hash_of(package),
+            expected,
+            "embedded runtime package drifted"
+        );
+    }
 }
 
 #[test]
@@ -1981,7 +1991,7 @@ fn wide_helpers_are_what_llvm_calls() {
             let (own, shown): (Vec<&str>, Vec<&str>) =
                 defined.partition(|it| it.starts_with("define internal fastcc "));
             assert!(
-                own.len() >= 10 && own.iter().all(|it| it.contains(" #0")),
+                own.len() >= 15 && own.iter().all(|it| it.contains(" #0")),
                 "{own:?}"
             );
             let names: Vec<_> = shown.iter().filter_map(|it| named(it)).collect();
@@ -1996,6 +2006,11 @@ fn wide_helpers_are_what_llvm_calls() {
                 "__floattisf",
                 "roundeven",
                 "roundevenf",
+                "__multi3",
+                "__muloti4",
+                "__ashlti3",
+                "__lshrti3",
+                "__ashrti3",
             ];
             assert_eq!(names, expected, "{}", target.name());
             for (it, name) in shown.iter().zip(expected) {
@@ -2007,9 +2022,9 @@ fn wide_helpers_are_what_llvm_calls() {
                 let by_address = target == Target::WindowsX64 && name.starts_with("__");
                 assert_eq!(it.contains("(ptr %a0"), by_address, "{it}");
             }
-            // Six take one number by its address, and four take two.
+            // Four conversions and three shifts take one wide integer by address. Six helpers take two.
             let loads = text.matches("load i128, ptr %a").count();
-            assert_eq!(loads, if target == Target::WindowsX64 { 12 } else { 0 });
+            assert_eq!(loads, if target == Target::WindowsX64 { 19 } else { 0 });
             let aligned = text.lines().filter(|it| it.contains("load i128, ptr %a"));
             assert!(aligned.clone().all(|it| it.contains(", align 8")), "{text}");
             if options.has_debug {

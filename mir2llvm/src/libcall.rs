@@ -10,7 +10,7 @@ use rattle_ir::types::{Result, Types};
 use rattle_lower::mono::MonoSignature;
 
 /// The names that LLVM calls, each of which is a function of the crate.
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 15] = [
     "__udivti3",
     "__umodti3",
     "__divti3",
@@ -21,6 +21,11 @@ const NAMES: [&str; 10] = [
     "__floattisf",
     "roundeven",
     "roundevenf",
+    "__multi3",
+    "__muloti4",
+    "__ashlti3",
+    "__lshrti3",
+    "__ashrti3",
 ];
 
 /// Who can call the wrappers.
@@ -46,7 +51,8 @@ pub fn module(options: &Options, reach: Reach) -> Result<Module> {
         interface: Some(&package.interface),
         ..Request::default()
     };
-    let options = crate::check(&request, options)?;
+    let mut options = crate::check(&request, options)?;
+    options.no_builtins = true;
     let unit = &emit::lowered(Types::new(&package.program), &request, None)?;
     let mut emitter = Emitter::new(unit, &request, &options, false);
     let mut wrappers = String::new();

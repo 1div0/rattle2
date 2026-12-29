@@ -1188,7 +1188,7 @@ pub fn parse(text: &str) -> Result<Module> {
             }
         } else if line == "!0 = !{}" || line == "!1 = !{i8 0, i8 2}" {
         } else if let Some(it) = line.strip_prefix("attributes #0 = { nounwind") {
-            let mut attributes = it;
+            let mut attributes = it.strip_prefix(" \"no-builtins\"").unwrap_or(it);
             // They let LLVM know less of C's allocator, which nothing here calls.
             for name in ["malloc", "calloc", "realloc", "free"] {
                 let own = format!(" \"no-builtin-{name}\"");
