@@ -774,7 +774,7 @@ fn library(
     if let Some(entry) = tables {
         // Whether each is called is what `header` checks.
         library.host.clear();
-        library.extend(entry?);
+        library.extend(entry?).map_err(|it| it.to_string())?;
     }
     let built = library.build(options, folder)?;
     Ok((built, package.interface, foreign))
@@ -1033,7 +1033,7 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
         level: 1,
         limit: tools::LIMIT,
     };
-    library.extend(entry);
+    library.extend(entry).map_err(|it| it.to_string())?;
     let built = library.build(&options, folder)?;
     if target.is_windows() {
         let mut read = Command::new("llvm-readobj");
@@ -1391,6 +1391,8 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     };
     let text = [
         "public_fn stops::slice {\nparameter it \"&[u32]\"\nresult \"usize\"\n}\n".to_string(),
+        "public_type stops::Bool {\nrepr \"C\"\nfield \"value\" \"bool\" public\n}\n".to_string(),
+        "public_fn stops::invalid_bool {\nparameter it \"Bool\" \"stops::Bool\"\nresult \"usize\"\n}\n".to_string(),
         lent("lent", "&Lent"),
         lent("passed", "Lent"),
         shift("left", "u64"),
@@ -1404,6 +1406,7 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     let interface = rattle_fixtures::interface("stops", &text.concat())?;
     let names = [
         "slice",
+        "invalid_bool",
         "lent",
         "passed",
         "left",
@@ -1451,6 +1454,7 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
     let is_quiet = ("ASAN_OPTIONS", "allocator_may_return_null=1");
     tools::run(Command::new(&program).env(is_quiet.0, is_quiet.1))?;
     let mut cases = vec![("slice", ""), ("lent", ""), ("passed", "")];
+    cases.push(("invalid_bool", ""));
     if options.is_checked {
         let shifts = ["left", "left-wide", "right", "right-negative"];
         cases.extend(shifts.map(|it| (it, "a fact doesn't hold")));

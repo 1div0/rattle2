@@ -73,6 +73,20 @@ pub fn run(task: Task) -> Result<()> {
     if name.is_empty() || !name.chars().all(is_plain) {
         bail!("no library can be named `{name}`");
     }
+    if task.python.is_some() && task.programs.len() > 1 {
+        bail!("--python accepts one program so its module symbol cannot be overwritten");
+    }
+    if task.python.is_some() || task.node {
+        for program in &task.programs {
+            let (_, c) = of(&manifest, program)?;
+            if !c.sources.is_empty() {
+                bail!("{program} has c.sources, which --python/--node would ignore");
+            }
+            if c.jni {
+                bail!("{program} has c.jni, which conflicts with --python/--node");
+            }
+        }
+    }
     let out = match &task.out {
         Some(it) => it.clone(),
         None => repo.root.join(".tmp/c").join(&name),
@@ -137,7 +151,9 @@ fn build(
             let tables = tables.with_context(|| format!("{program} has no [c.python]"))?;
             let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
             let entry = tables.add(&mut module, target, &binding, &package, &c.host, abi);
-            library.extend(entry.map_err(|it| anyhow!("{program}: {it}"))?);
+            library
+                .extend(entry.map_err(|it| anyhow!("{program}: {it}"))?)
+                .map_err(|it| anyhow!("{program}: {it}"))?;
             library.modules.push(module);
             continue;
         }

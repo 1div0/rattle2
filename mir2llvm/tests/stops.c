@@ -13,6 +13,10 @@ typedef struct {
 } Lent;
 
 size_t slice(const uint32_t *items, size_t len);
+typedef struct {
+  uint8_t value;
+} Bool;
+size_t invalid_bool(Bool value);
 size_t lent(Lent it);
 size_t passed(Lent it);
 uint32_t left(uint32_t high, uint32_t low, uint64_t amount);
@@ -48,6 +52,7 @@ int main(int count, char **words) {
   const char *name = words[1];
   const Lent missing = {NULL, 4, NULL, 0};
   if (strcmp(name, "slice") == 0) slice(NULL, 4);
+  if (strcmp(name, "invalid_bool") == 0) invalid_bool((Bool){2});
   if (strcmp(name, "lent") == 0) lent(missing);
   if (strcmp(name, "passed") == 0) passed(missing);
   if (strcmp(name, "left") == 0) left(1, 2, 32);

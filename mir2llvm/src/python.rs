@@ -297,9 +297,14 @@ impl Writer<'_> {
             // The attached token takes no bytes.
             let flags = match it.passes {
                 Passes::Alone => {
+                    let this = if it.is_static && in_class {
+                        "@_Py_NoneStruct"
+                    } else {
+                        "%this"
+                    };
                     let _ = writeln!(
                         self.out,
-                        "define internal ptr {call}(ptr %this, ptr %none) {{\n  %r = call ptr @{own}(ptr %this)\n  ret ptr %r\n}}"
+                        "define internal ptr {call}(ptr %this, ptr %none) {{\n  %r = call ptr @{own}(ptr {this})\n  ret ptr %r\n}}"
                     );
                     4
                 }
@@ -313,6 +318,11 @@ impl Writer<'_> {
                 // The values of the names, a tuple, follow those that come by position.
                 Passes::Fast => {
                     self.host.insert("PyTuple_Size".into());
+                    let this = if it.is_static && in_class {
+                        "@_Py_NoneStruct"
+                    } else {
+                        "%this"
+                    };
                     let _ = writeln!(
                         self.out,
                         "define internal ptr {call}(ptr %this, ptr %given, i64 %count, ptr %names) {{
@@ -324,7 +334,7 @@ more:
   br label %go
 go:
   %all = phi i64 [ %count, %0 ], [ %sum, %more ]
-  %r = call ptr @{own}(ptr %this, ptr %given, i64 %all, ptr %names)
+  %r = call ptr @{own}(ptr {this}, ptr %given, i64 %all, ptr %names)
   ret ptr %r
 }}"
                     );

@@ -13,6 +13,7 @@ use crate::form::{Form, Valid};
 use crate::value::{self, at};
 use rattle_ir::interface::{self, Access, MUT_SLICE, SLICE, Shape, Signature};
 use rattle_ir::layout::{Layout, Width};
+use rattle_ir::syntax::Int;
 use rattle_ir::types::{Id, Result, Type};
 use rattle_lower::binding::{CALLED, numbers};
 use rattle_lower::export::Exposure;
@@ -29,6 +30,11 @@ struct Crossing {
     lent: Option<Lent>,
     /// The type of the value that a reference leads to, in memory of C's.
     target: Option<Id>,
+    /// Whether a pointer may be null because the source wrapped it in `Option`.
+    nullable: bool,
+    /// Whether the reference points at caller-owned output storage. Such
+    /// storage may be uninitialized until the callee writes it.
+    output: bool,
 }
 
 /// What ours gets a reference to, where C passes a value.
@@ -67,17 +73,27 @@ impl<'t> Emitter<'t> {
         if written.len() != parameters.len() {
             return Err("its interface has other parameters".into());
         }
-        let (mut lent, mut targets) = (Vec::new(), Vec::new());
+        let (mut lent, mut targets, mut nullable, mut output) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (&ty, it) in parameters.iter().zip(written) {
             targets.push(self.target_of(it));
             lent.push(self.lent(it)?);
+            nullable.push(option_of(it).is_some());
+            let reference = option_of(it).unwrap_or(it);
+            output.push(is_output(reference));
             if lent.last() == Some(&None) {
                 self.check_address(ty, it, false)?;
             }
         }
         self.check_crossing_result(source, result, lent.iter().any(Option::is_some))?;
         let mut crossings = Vec::new();
-        for ((&ty, lent), target) in parameters.iter().zip(lent).zip(targets) {
+        for ((((&ty, lent), target), nullable), output) in parameters
+            .iter()
+            .zip(lent)
+            .zip(targets)
+            .zip(nullable)
+            .zip(output)
+        {
             crossings.push(match lent {
                 Some(Lent::Borrow) => Crossing {
                     ty,
@@ -85,10 +101,14 @@ impl<'t> Emitter<'t> {
                     slice: None,
                     lent,
                     target: None,
+                    nullable: false,
+                    output: false,
                 },
                 _ => Crossing {
                     lent,
                     target: target?,
+                    nullable,
+                    output,
                     ..self.crossing(ty)?
                 },
             });
@@ -131,6 +151,8 @@ impl<'t> Emitter<'t> {
                 slice: None,
                 lent: None,
                 target: None,
+                nullable: false,
+                output: false,
             });
         }
         let Some(element) = self.slice_of(ty) else {
@@ -140,6 +162,8 @@ impl<'t> Emitter<'t> {
                 slice: None,
                 lent: None,
                 target: None,
+                nullable: false,
+                output: false,
             });
         };
         let one = |scalar: Scalar| Value {
@@ -154,6 +178,8 @@ impl<'t> Emitter<'t> {
             slice: Some(self.layout(element)?.align),
             lent: None,
             target: None,
+            nullable: false,
+            output: false,
         })
     }
 
@@ -202,15 +228,35 @@ impl<'t> Emitter<'t> {
 
     /// The type of the value that C has where this leads, if it is one that C can make.
     fn target_of(&self, written: &interface::Type) -> Result<Option<Id>> {
+        let written = option_of(written).unwrap_or(written);
         let interface::Type::Reference { target, .. } = written else {
             return Ok(None);
         };
-        let Some(path) = plain(target) else {
-            return Ok(None);
+        let ty = match &**target {
+            interface::Type::Scalar(name) => match name.as_str() {
+                "bool" => Type::Bool,
+                "usize" => Type::Usize,
+                "isize" => Type::Isize,
+                "u8" => Type::Int(Int::U8),
+                "u16" => Type::Int(Int::U16),
+                "u32" => Type::Int(Int::U32),
+                "u64" => Type::Int(Int::U64),
+                "i8" => Type::Int(Int::I8),
+                "i16" => Type::Int(Int::I16),
+                "i32" => Type::Int(Int::I32),
+                "i64" => Type::Int(Int::I64),
+                _ => return Ok(None),
+            },
+            interface::Type::Float(format) => Type::Float(*format),
+            interface::Type::MaybeNan(format) => Type::MaybeNan(*format),
+            _ => {
+                let Some(path) = plain(target) else {
+                    return Ok(None);
+                };
+                Type::Named(path.into(), Vec::new())
+            }
         };
-        self.types
-            .find(&Type::Named(path.into(), Vec::new()))
-            .map(Some)
+        self.types.find(&ty).map(Some)
     }
 
     /// Whether C has one as the address in it.
@@ -344,6 +390,23 @@ impl<'t> Emitter<'t> {
         if !shape.generics.is_empty() || !shape.lifetimes.is_empty() {
             return Err(self.no_type(ty, "C has no generic types"));
         }
+        if !shape.implements.iter().any(|it| it == "Copy")
+            && !shape.derives.iter().any(|it| it == "Copy")
+        {
+            return Err(self.no_type(ty, "a [c.values] type has to implement Copy"));
+        }
+        if shape.drop.is_some() {
+            return Err(self.no_type(ty, "a [c.values] type may not implement Drop"));
+        }
+        if self.has_cell(ty)? {
+            return Err(self.no_type(ty, "a [c.values] type may not contain UnsafeCell"));
+        }
+        if self.needs_entry_check(ty)? {
+            return Err(self.no_type(
+                ty,
+                "a [c.values] type has bit patterns that C cannot validate at the boundary",
+            ));
+        }
         let (bits, count) = numbers(text)?;
         let bytes = u64::from(bits / 8);
         let layout = self.layout(ty)?;
@@ -386,12 +449,12 @@ impl<'t> Emitter<'t> {
 
     /// Whether this is an address that is never null, and that C has as nothing more. A `Box` is one of what one side alone knows:
     /// nothing of ours can free what only C knows, and C can only give a handle back. The `check_c` of it comes first.
-    fn is_address(&mut self, ty: Id) -> Result<bool> {
+    pub(crate) fn is_address(&mut self, ty: Id) -> Result<bool> {
         // A `repr(transparent)` one is on the list itself, and not what it has inside.
         let is_listed =
             matches!(self.types.get(ty), Type::Named(path, _) if self.is_pointer_path(path));
         let ty = if is_listed { ty } else { self.within(ty)? };
-        Ok(match self.types.get(ty).clone() {
+        let answer = match self.types.get(ty).clone() {
             Type::NonNull => true,
             Type::Named(path, arguments) if path == BOX => {
                 let is_only = arguments
@@ -407,7 +470,8 @@ impl<'t> Emitter<'t> {
                 leaves.is_some_and(|it| it.iter().all(|it| it.valid == Valid::NonNull))
             }
             _ => false,
-        })
+        };
+        Ok(answer)
     }
 
     /// What C has for a `repr(transparent)` struct: its one field with bytes. Any other type is itself.
@@ -862,6 +926,10 @@ impl<'t> Emitter<'t> {
         let mut ways = boundary.convention.parameters.iter();
         // Where C's values with an enum are.
         let mut entering: Vec<(Id, String)> = Vec::new();
+        // A C value can contain the address of a referenced target. Keep the pointer check
+        // separate from the bit-pattern check of the value that stores that address.
+        let mut pointers: Vec<(Id, String, bool)> = Vec::new();
+        let mut slices: Vec<(Id, String, String)> = Vec::new();
         // Whether C gave a length for elements at null, for each slice and borrow.
         let mut missing: Vec<String> = Vec::new();
         for it in &boundary.parameters {
@@ -869,14 +937,56 @@ impl<'t> Emitter<'t> {
             let form = self.form(it.ty)?;
             let first = arguments.len();
             let mut taken = Vec::new();
-            for way in ways.by_ref().take(it.values.len()) {
+            let c_ways: Vec<_> = ways.by_ref().take(it.values.len()).cloned().collect();
+            let mut c_values = Vec::new();
+            for way in &c_ways {
                 let mut registers = Vec::new();
                 for ty in types(way) {
                     let name = format!("%a{}", own.len());
                     own.push(format!("{ty} {name}"));
                     registers.push(name);
                 }
+                c_values.push((way.clone(), registers));
+            }
+            // Validate the C representation before converting bools, pointers, or
+            // enum tags to their narrower MIR representations. Those conversions
+            // can otherwise erase the invalid bits before the check runs.
+            if it.lent.is_none() && it.slice.is_none() && !it.output {
+                let opaque_target = it.target.is_some_and(|target| self.is_opaque(target));
+                if !opaque_target && let Some((Way::Address(_), registers)) = c_values.first() {
+                    self.check_entering_address(&mut code, it.ty, &registers[0], false)?;
+                }
+                let raw = match c_values.first() {
+                    Some((Way::Address(_), registers)) => Some(registers[0].clone()),
+                    Some((Way::Parts(parts), _)) => {
+                        let raw = room(&mut code, &form.layout, end(parts), 1);
+                        for (way, registers) in &c_values {
+                            if let Way::Parts(parts) = way {
+                                put(&mut code, parts, registers, &raw);
+                            }
+                        }
+                        Some(raw)
+                    }
+                    None => None,
+                };
+                if let Some(raw) = raw
+                    && !opaque_target
+                    && self.needs_entry_check(it.ty)?
+                {
+                    self.check_entering(&mut code, it.ty, &raw)?;
+                }
+            }
+            for (way, registers) in c_values {
+                if it.lent.is_some()
+                    && it.lent != Some(Lent::Borrow)
+                    && let Some(target) = it.target
+                {
+                    pointers.push((target, registers[0].clone(), it.nullable));
+                }
                 if is_borrow || it.lent == Some(Lent::Borrow) {
+                    // Validate the borrow struct before reading its fields. A
+                    // null or misaligned caller address must fail closed.
+                    self.check_entering_address(&mut code, it.ty, &registers[0], false)?;
                     // Every target passes its 32 bytes by their address.
                     missing.push(is_borrow_missing(&mut code, &registers[0]));
                 }
@@ -900,12 +1010,14 @@ impl<'t> Emitter<'t> {
                 } else if it.lent == Some(Lent::Borrow) {
                     arguments.push(format!("ptr {}", registers[0]));
                 } else {
-                    arguments.extend(ours(&mut code, &form, way, &registers));
+                    arguments.extend(ours(&mut code, &form, &way, &registers));
                 }
             }
             if let (Some(align), [address, len]) = (it.slice, &taken[..]) {
                 // C may give null for a slice without elements, and Rattle has no such slice.
                 missing.push(is_missing(&mut code, address, len));
+                let element = self.slice_of(it.ty).ok_or("slice has no element")?;
+                slices.push((element, address.clone(), len.clone()));
                 let is_null = code.value(format_args!("icmp eq ptr {address}, null"));
                 let address = code.value(format_args!(
                     "select i1 {is_null}, ptr inttoptr (i64 {align} to ptr), ptr {address}"
@@ -915,9 +1027,33 @@ impl<'t> Emitter<'t> {
             if it.lent.is_none() && it.slice.is_none() {
                 let bare = |it: &String| it.rsplit(' ').next().unwrap_or_default().to_string();
                 let registers: Vec<String> = arguments[first..].iter().map(bare).collect();
+                if it.output {
+                    // A unique reference is caller-owned output storage. Check
+                    // the storage address itself, without loading its possibly
+                    // uninitialized contents.
+                    if let Some(target) = it.target {
+                        self.check_entering_address(&mut code, target, &registers[0], it.nullable)?;
+                    }
+                    continue;
+                }
                 match it.target {
-                    Some(target) => entering.push((target, registers[0].clone())),
-                    None if self.has_variant(it.ty)? => {
+                    Some(target) => {
+                        let at = located(&mut code, &form, &registers);
+                        // An opaque host value is already the boundary representation. Its
+                        // pointer-sized reference wrapper must not impose data-pointer alignment
+                        // on tagged callback values such as Bun's napi_value.
+                        if !it.nullable
+                            && !matches!(self.types.get(target), Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque)
+                        {
+                            entering.push((it.ty, at.clone()));
+                        }
+                        let pointer = code.value(format_args!(
+                            "load ptr, ptr {at}, align {}",
+                            self.layout(it.ty)?.align.min(8)
+                        ));
+                        pointers.push((target, pointer, it.nullable));
+                    }
+                    None if self.needs_entry_check(it.ty)? => {
                         let at = located(&mut code, &form, &registers);
                         entering.push((it.ty, at));
                     }
@@ -929,8 +1065,17 @@ impl<'t> Emitter<'t> {
         for it in missing {
             aborts_if(&mut code, &it);
         }
+        for (element, address, len) in slices {
+            self.check_entering_slice(&mut code, element, &address, &len)?;
+        }
         for (ty, at) in entering {
-            self.check_variants(&mut code, ty, &at)?;
+            self.check_entering(&mut code, ty, &at)?;
+        }
+        for (target, pointer, nullable) in pointers {
+            self.check_entering_pointer(&mut code, target, &pointer, nullable)?;
+        }
+        if matches!(boundary.convention.result, Way::Address(_)) || signature.is_result_in_memory {
+            self.check_entering_output(&mut code, result, &returned)?;
         }
         let call = format!(
             "call fastcc {} {name}({})",
@@ -1152,6 +1297,24 @@ fn option_of(ty: &interface::Type) -> Option<&interface::Type> {
             path, arguments, ..
         } if path == OPTION => arguments.first(),
         _ => None,
+    }
+}
+
+/// Whether a unique reference points at caller-owned storage that may be
+/// uninitialized until the callee writes it.
+fn is_output(ty: &interface::Type) -> bool {
+    let interface::Type::Reference {
+        access: Access::Unique,
+        target,
+        ..
+    } = ty
+    else {
+        return false;
+    };
+    match &**target {
+        interface::Type::MaybeUninit(_) => true,
+        interface::Type::Named { path, .. } => [MAYBE_UNINIT, SLOT].contains(&path.as_str()),
+        _ => false,
     }
 }
 

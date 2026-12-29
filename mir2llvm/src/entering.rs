@@ -8,6 +8,7 @@ use crate::code::Code;
 use crate::emit::Emitter;
 use crate::value;
 use rattle_ir::types::{Id, Result, Type};
+use rattle_lower::export::Exposure;
 
 /// Whether C gives a length for elements at null. A slice of none may be there.
 pub(crate) fn is_missing(code: &mut Code, address: &str, len: &str) -> String {
@@ -58,83 +59,293 @@ pub(crate) fn aborts_if(code: &mut Code, condition: &str) {
 }
 
 impl Emitter<'_> {
-    /// Whether a value of this type has the number of a variant in it.
-    pub(crate) fn has_variant(&mut self, ty: Id) -> Result<bool> {
-        // Of these C has an address or bytes that only we wrote, and room may have no value yet.
-        if self.is_whole(ty) {
-            return Ok(false);
+    /// The alignment promised by a value at an entry boundary. Opaque values
+    /// include callback function pointers, whose ABI alignment can be four
+    /// bytes even on a target where data pointers are eight-byte aligned.
+    fn entering_alignment(&mut self, ty: Id) -> u64 {
+        if matches!(self.types.get(ty), Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque)
+        {
+            1
+        } else {
+            self.layout(ty).map_or(8, |layout| layout.align)
         }
+    }
+
+    /// Whether a value entering from C or JNI needs a run-time validity check.
+    pub(crate) fn needs_entry_check(&mut self, ty: Id) -> Result<bool> {
         match self.types.get(ty).clone() {
-            Type::Array(it, _) => self.has_variant(it),
+            Type::Bool | Type::NonNull => Ok(true),
+            Type::Array(it, _) => self.needs_entry_check(it),
+            Type::Named(path, _) if path == "alloc::boxed::Box" => Ok(true),
+            Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Pointer => {
+                Ok(true)
+            }
+            // Option and Result are represented by a pointer at this boundary. A null value is
+            // valid, while a non-null one still has to be aligned.
+            Type::Named(path, arguments)
+                if ["core::option::Option", "core::result::Result"].contains(&path.as_str()) =>
+            {
+                match arguments.first() {
+                    Some(&it) => self.needs_entry_check(it),
+                    None => Ok(false),
+                }
+            }
+            Type::Named(..) if self.is_whole(ty) => Ok(false),
             Type::Named(..) => {
                 if !self.is_struct(ty)? {
                     return Ok(true);
                 }
-                for it in self.types.variants(ty)?.concat() {
-                    if self.has_variant(it)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
+                self.types
+                    .variants(ty)?
+                    .concat()
+                    .into_iter()
+                    .map(|it| self.needs_entry_check(it))
+                    .try_fold(false, |found, next| Ok(found || next?))
             }
             _ => Ok(false),
         }
     }
 
-    /// Aborts if the value at an address has a number that no variant has.
-    pub(crate) fn check_variants(&mut self, code: &mut Code, ty: Id, at: &str) -> Result<()> {
-        if !self.has_variant(ty)? {
-            return Ok(());
-        }
-        if let Type::Array(it, len) = self.types.get(ty).clone() {
-            let size = self.layout(it)?.size;
-            for index in 0..len {
-                let one = value::at(code, at, index * size);
-                self.check_variants(code, it, &one)?;
-            }
-            return Ok(());
-        }
-        let Type::Named(..) = self.types.get(ty) else {
-            return Ok(());
+    fn check_pointer_value(&mut self, code: &mut Code, pointer: &str, align: u64, nullable: bool) {
+        let is_null = code.value(format_args!("icmp eq ptr {pointer}, null"));
+        let misaligned = if align > 1 {
+            let address = code.value(format_args!("ptrtoint ptr {pointer} to i64"));
+            let mask = align - 1;
+            let bits = code.value(format_args!("and i64 {address}, {mask}"));
+            code.value(format_args!("icmp ne i64 {bits}, 0"))
+        } else {
+            "false".into()
         };
-        let layout = self.layout(ty)?;
-        let variants = self.types.variants(ty)?;
-        let is_struct = self.is_struct(ty)?;
-        let id = code.number();
-        if !is_struct {
-            let (offset, size) = layout.tag;
-            let from = value::at(code, at, offset);
-            let own = 8 * size;
-            let tag = code.value(format_args!("load i{own}, ptr {from}, align {size}"));
-            let arms = layout.tags.iter().enumerate();
-            let arms: Vec<String> = arms
-                .filter_map(|(n, it)| Some(format!("i{own} {}, label %is{id}.{n}", (*it)?)))
-                .collect();
-            let arms = arms.join(" ");
+        let invalid = if nullable {
+            let present = code.value(format_args!("xor i1 {is_null}, true"));
+            code.value(format_args!("and i1 {present}, {misaligned}"))
+        } else {
+            code.value(format_args!("or i1 {is_null}, {misaligned}"))
+        };
+        aborts_if(code, &invalid);
+    }
+
+    pub(crate) fn check_entering_address(
+        &mut self,
+        code: &mut Code,
+        ty: Id,
+        pointer: &str,
+        nullable: bool,
+    ) -> Result<()> {
+        // Opaque targets have no layout in MIR. Their boundary representation
+        // still gets a null check, while alignment is checked when the target
+        // layout is known.
+        let align = self.entering_alignment(ty);
+        self.check_pointer_value(code, pointer, align, nullable);
+        Ok(())
+    }
+
+    /// Checks a pointer passed for a reference, including the value it points at when present.
+    pub(crate) fn check_entering_pointer(
+        &mut self,
+        code: &mut Code,
+        ty: Id,
+        pointer: &str,
+        nullable: bool,
+    ) -> Result<()> {
+        let align = self.entering_alignment(ty);
+        self.check_pointer_value(code, pointer, align, nullable);
+        if !self.needs_entry_check(ty)? {
+            return Ok(());
+        }
+        if nullable {
+            let is_null = code.value(format_args!("icmp eq ptr {pointer}, null"));
+            let id = code.number();
             code.line(format_args!(
-                "switch i{own} {tag}, label %none{id} [ {arms} ]"
+                "br i1 {is_null}, label %skip{id}, label %check{id}"
             ));
-            code.starts(format!("none{id}"));
-            code.line(format_args!("call void @mir2llvm_abort()"));
-            code.line(format_args!("unreachable"));
-        }
-        for (n, (fields, offsets)) in variants.iter().zip(&layout.offsets).enumerate() {
-            if !is_struct {
-                code.starts(format!("is{id}.{n}"));
-            }
-            for (&field, &offset) in fields.iter().zip(offsets) {
-                if self.has_variant(field)? {
-                    let one = value::at(code, at, offset);
-                    self.check_variants(code, field, &one)?;
-                }
-            }
-            if !is_struct {
-                code.goes_to(&format!("after{id}"));
-            }
-        }
-        if !is_struct {
-            code.starts(format!("after{id}"));
+            code.starts(format!("check{id}"));
+            self.check_entering(code, ty, pointer)?;
+            code.goes_to(&format!("skip{id}"));
+            code.starts(format!("skip{id}"));
+        } else {
+            self.check_entering(code, ty, pointer)?;
         }
         Ok(())
+    }
+
+    /// Checks a caller-owned result buffer before the callee writes it.
+    pub(crate) fn check_entering_output(
+        &mut self,
+        code: &mut Code,
+        ty: Id,
+        pointer: &str,
+    ) -> Result<()> {
+        let align = self.entering_alignment(ty);
+        self.check_pointer_value(code, pointer, align, false);
+        Ok(())
+    }
+
+    /// Checks the address and length pair that represents a slice at an FFI boundary.
+    pub(crate) fn check_entering_slice(
+        &mut self,
+        code: &mut Code,
+        element: Id,
+        address: &str,
+        len: &str,
+    ) -> Result<()> {
+        let align = self.layout(element)?.align;
+        if align > 1 {
+            let has_elements = code.value(format_args!("icmp ne i64 {len}, 0"));
+            let address_bits = code.value(format_args!("ptrtoint ptr {address} to i64"));
+            let bits = code.value(format_args!("and i64 {address_bits}, {}", align - 1));
+            let misaligned = code.value(format_args!("icmp ne i64 {bits}, 0"));
+            let invalid = code.value(format_args!("and i1 {has_elements}, {misaligned}"));
+            aborts_if(code, &invalid);
+        }
+        if self.needs_entry_check(element)? {
+            let is_null = code.value(format_args!("icmp eq ptr {address}, null"));
+            let scan_address = code.value(format_args!(
+                "select i1 {is_null}, ptr inttoptr (i64 {} to ptr), ptr {address}",
+                align.max(1)
+            ));
+            self.check_entering_slice_elements(code, element, &scan_address, len)?;
+        }
+        Ok(())
+    }
+
+    fn check_entering_slice_elements(
+        &mut self,
+        code: &mut Code,
+        element: Id,
+        address: &str,
+        len: &str,
+    ) -> Result<()> {
+        let size = self.layout(element)?.size;
+        let id = code.number();
+        let index_at = code.alloca("i64", 8);
+        code.line(format_args!("store i64 0, ptr {index_at}, align 8"));
+        let empty = code.value(format_args!("icmp eq i64 {len}, 0"));
+        code.line(format_args!(
+            "br i1 {empty}, label %done{id}, label %scan{id}"
+        ));
+        code.starts(format!("scan{id}"));
+        let index = code.value(format_args!("load i64, ptr {index_at}, align 8"));
+        let offset = code.value(format_args!("mul i64 {index}, {size}"));
+        let at = code.value(format_args!(
+            "getelementptr i8, ptr {address}, i64 {offset}"
+        ));
+        self.check_entering(code, element, &at)?;
+        code.line(format_args!("br label %body{id}"));
+        code.starts(format!("body{id}"));
+        let next = code.value(format_args!("add i64 {index}, 1"));
+        code.line(format_args!("store i64 {next}, ptr {index_at}, align 8"));
+        let done = code.value(format_args!("icmp eq i64 {next}, {len}"));
+        code.line(format_args!(
+            "br i1 {done}, label %done{id}, label %scan{id}"
+        ));
+        code.starts(format!("done{id}"));
+        Ok(())
+    }
+
+    /// Whether a value at an address has an invalid bit pattern or pointer.
+    pub(crate) fn check_entering(&mut self, code: &mut Code, ty: Id, at: &str) -> Result<()> {
+        let pointer_option = match self.types.get(ty) {
+            Type::Named(path, arguments)
+                if ["core::option::Option", "core::result::Result"].contains(&path.as_str()) =>
+            {
+                arguments
+                    .first()
+                    .map(|&it| self.is_address(it))
+                    .transpose()?
+            }
+            _ => None,
+        };
+        match self.types.get(ty).clone() {
+            Type::Bool => {
+                let byte = code.value(format_args!("load i8, ptr {at}, align 1"));
+                let invalid = code.value(format_args!("icmp ugt i8 {byte}, 1"));
+                aborts_if(code, &invalid);
+                Ok(())
+            }
+            Type::NonNull => {
+                let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
+                self.check_pointer_value(code, &pointer, self.layout(ty)?.align, false);
+                Ok(())
+            }
+            Type::Array(it, len) => {
+                let size = self.layout(it)?.size;
+                for index in 0..len {
+                    let one = value::at(code, at, index * size);
+                    self.check_entering(code, it, &one)?;
+                }
+                Ok(())
+            }
+            Type::MaybeUninit(_) => Ok(()),
+            Type::Named(path, _)
+                if path == "alloc::boxed::Box"
+                    || self.unit.exports.exposure(&path) == Exposure::Pointer =>
+            {
+                let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
+                self.check_pointer_value(code, &pointer, 8, false);
+                Ok(())
+            }
+            Type::Named(path, _arguments)
+                if ["core::option::Option", "core::result::Result"].contains(&path.as_str())
+                    && pointer_option == Some(true) =>
+            {
+                // Option and Result are represented by a nullable pointer only
+                // when their success value is an address. The pointer check is
+                // performed with the concrete pointee type at the boundary.
+                Ok(())
+            }
+            Type::Named(..) if self.is_whole(ty) => Ok(()),
+            Type::Named(..) => {
+                let layout = self.layout(ty)?;
+                let variants = self.types.variants(ty)?;
+                let is_struct = self.is_struct(ty)?;
+                let id = code.number();
+                if !is_struct {
+                    let (offset, size) = layout.tag;
+                    let from = value::at(code, at, offset);
+                    let own = 8 * size;
+                    let tag = code.value(format_args!("load i{own}, ptr {from}, align {size}"));
+                    let arms = layout.tags.iter().enumerate();
+                    let arms: Vec<String> = arms
+                        .filter_map(|(n, it)| Some(format!("i{own} {}, label %is{id}.{n}", (*it)?)))
+                        .collect();
+                    code.line(format_args!(
+                        "switch i{own} {tag}, label %none{id} [ {} ]",
+                        arms.join(" ")
+                    ));
+                    code.starts(format!("none{id}"));
+                    code.line(format_args!("call void @mir2llvm_abort()"));
+                    code.line(format_args!("unreachable"));
+                }
+                for (n, (fields, offsets)) in variants.iter().zip(&layout.offsets).enumerate() {
+                    if !is_struct {
+                        code.starts(format!("is{id}.{n}"));
+                    }
+                    for (&field, &offset) in fields.iter().zip(offsets) {
+                        if self.needs_entry_check(field)? {
+                            let one = value::at(code, at, offset);
+                            self.check_entering(code, field, &one)?;
+                        }
+                    }
+                    if !is_struct {
+                        code.goes_to(&format!("after{id}"));
+                    }
+                }
+                if !is_struct {
+                    code.starts(format!("after{id}"));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Compatibility names for the C crossing code. Both paths now use the complete entry check.
+    pub(crate) fn has_variant(&mut self, ty: Id) -> Result<bool> {
+        self.needs_entry_check(ty)
+    }
+
+    pub(crate) fn check_variants(&mut self, code: &mut Code, ty: Id, at: &str) -> Result<()> {
+        self.check_entering(code, ty, at)
     }
 }

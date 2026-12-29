@@ -601,7 +601,12 @@ impl Cases {
                     ]);
                     let count = random.below(4);
                     let (whole, len) = (format!("s{index}_{at}"), format!("{count}u"));
-                    let _ = writeln!(text, "static {} {whole}[4];", element.2);
+                    let initializer = if element.0 == "NonNull<u8>" {
+                        " = {(void *)8, (void *)8, (void *)8, (void *)8}"
+                    } else {
+                        ""
+                    };
+                    let _ = writeln!(text, "static {} {whole}[4]{initializer};", element.2);
                     match count {
                         // Ours gets an address all the same, that leads to nothing.
                         0 => {
@@ -694,7 +699,7 @@ fn owner(random: &mut Random) -> Kind {
 }
 
 fn address(random: &mut Random) -> String {
-    format!("0x{:x}u", 1 + random.next() % (1 << 47))
+    format!("0x{:x}u", 8 * (1 + random.next() % (1 << 44)))
 }
 
 /// Some number of this type, as C writes it.

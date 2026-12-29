@@ -5,6 +5,11 @@ fn stops::slice(_0: t1) -> usize {
     _1 = extract _0.0.1
     return _1
 }
+type stops::Bool { variant(bool) }
+fn stops::invalid_bool(_0: t0) -> usize {
+    term t0 = stops::Bool
+    return 0:usize
+}
 fn stops::lent(_0: non_null) -> usize {
     term t0 = stops::Lent
     let _1: usize

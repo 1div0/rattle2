@@ -213,7 +213,12 @@ fn what_only_a_safe_surface_refuses() {
 
 /// Translates a function of this one parameter, which C calls, for each target. `written` is its type in the source, and `ty` is it in
 /// MIR, as the last of `t1` and those after it. A `t::Object` is opaque, and a second time a handle, which has to change nothing.
-fn to_c(ty: &str, written: &str, types: &str, shapes: &str) -> Result<(), String> {
+fn translated_c(
+    ty: &str,
+    written: &str,
+    types: &str,
+    shapes: &str,
+) -> Result<[Vec<String>; 2], String> {
     let last = 1 + ty.matches(" term ").count();
     let mir = format!(
         "fn t::f(_0: t{last}) -> u32 {{ term t0 = non_null term t1 = {ty} return 0:u32 }} {types}"
@@ -244,11 +249,16 @@ fn to_c(ty: &str, written: &str, types: &str, shapes: &str) -> Result<(), String
             };
             texts.push(kit::translate(&mir, &request, &options)?);
         }
-        Ok(texts)
+        Ok::<_, String>(texts)
     });
     let [opaque, handle] = made;
+    Ok([opaque?, handle?])
+}
+
+fn to_c(ty: &str, written: &str, types: &str, shapes: &str) -> Result<(), String> {
+    let [opaque, handle] = translated_c(ty, written, types, shapes)?;
     assert_eq!(opaque, handle, "{written}");
-    opaque.map(|_| ())
+    Ok(())
 }
 
 /// What has no one layout in C isn't passed in some way that we made up.
@@ -486,11 +496,22 @@ fn an_opaque_type_is_only_an_address() {
     let owned = "t::Owned";
     for (ty, written) in [
         (owned, "\"Owned\" \"t::Owned\""),
-        ("non_null", "\"&Object\" \"t::Object\""),
         ("t::Token", "\"Token\" \"t::Token\""),
     ] {
         let made = to_c(ty, written, OPAQUE, OPAQUE_SHAPES);
         made.unwrap_or_else(|it| panic!("{written}: {it}"));
+    }
+    let [opaque, handle] = translated_c(
+        "non_null",
+        "\"&Object\" \"t::Object\"",
+        OPAQUE,
+        OPAQUE_SHAPES,
+    )
+    .expect("opaque and handle references");
+    for (opaque, handle) in opaque.iter().zip(handle) {
+        assert!(opaque.contains("icmp eq ptr"), "{opaque}");
+        assert!(!opaque.contains("ptrtoint ptr"), "{opaque}");
+        assert!(handle.contains("ptrtoint ptr"), "{handle}");
     }
     let within = |outer: &str| format!("t::Owned term t2 = t::Token term t3 = {outer}");
     let result = within("core::result::Result<t0, t2>").replace("t::Owned", "non_null");
@@ -863,6 +884,52 @@ fn crosses(
     kit::translate(&mir, &request, &Options::default())
 }
 
+/// Translates one JNI export. JNI has no C source declaration, so the interface
+/// is the complete description of the native entry point.
+fn crosses_jni(
+    mir_ty: &str,
+    terms: &str,
+    written: &str,
+    result: &str,
+    types: &str,
+) -> Result<String, String> {
+    crosses_jni_with_binding(
+        mir_ty,
+        terms,
+        written,
+        result,
+        types,
+        "",
+        Binding::default(),
+    )
+}
+
+fn crosses_jni_with_binding(
+    mir_ty: &str,
+    terms: &str,
+    written: &str,
+    result: &str,
+    types: &str,
+    shapes: &str,
+    extra: Binding,
+) -> Result<String, String> {
+    let mir = format!("fn t::f(_0: {mir_ty}) -> {result} {{ {terms} return 0:{result} }} {types}");
+    let source =
+        format!("public_fn t::f {{\nparameter it {written}\nresult \"{result}\"\n}}\n{shapes}");
+    let interface = rattle_fixtures::interface("t", &source)?;
+    let binding = Binding {
+        jni: true,
+        exports: BTreeMap::from([("t::f".into(), "Java_t_f".into())]),
+        ..extra
+    };
+    let request = Request {
+        binding: Some(&binding),
+        interface: Some(&interface),
+        ..Request::default()
+    };
+    kit::translate(&mir, &request, &Options::default())
+}
+
 /// The body of the function that C calls.
 fn from_c(text: &str) -> &str {
     let body = text.split(" @f(").nth(1).expect("C's own");
@@ -959,6 +1026,91 @@ fn no_elements_are_at_null() {
         // Only the address of a slice needs one, as a borrow at null is none.
         let has_other = body.contains("inttoptr (i64 4 to ptr)");
         assert_eq!(has_other, written.contains('['), "{written}: {body}");
+    }
+}
+
+/// Values arriving from C are checked before Facts::ALL can attach LLVM range
+/// or nonnull metadata to their loads.
+#[test]
+fn c_entry_values_are_checked() {
+    let bool_text =
+        crosses("bool", "\"bool\"", "", "", Binding::default()).expect("a C bool parameter");
+    let bool_body = from_c(&bool_text);
+    assert!(bool_body.contains("load i8"), "{bool_body}");
+    assert!(bool_body.contains("icmp ugt i8"), "{bool_body}");
+
+    let reference = crosses("non_null", "\"&u32\"", "", "", Binding::default())
+        .expect("a reference to a scalar");
+    let reference_body = from_c(&reference);
+    assert!(reference_body.contains("ptrtoint ptr"), "{reference_body}");
+    assert!(reference_body.contains("and i64"), "{reference_body}");
+
+    let slice = crosses(
+        "bool term t1 = core::slice::RefSlice<t0>",
+        "\"&[bool]\"",
+        "type core::slice::RefSlice<t0> { variant(non_null, usize) }",
+        "",
+        Binding::default(),
+    )
+    .expect("a bool slice");
+    let slice_body = from_c(&slice);
+    assert!(slice_body.contains("icmp ugt i8"), "{slice_body}");
+    assert!(slice_body.contains("icmp ne i64"), "{slice_body}");
+}
+
+/// JNI uses jlong for both scalar values and addresses, so it must reject
+/// invalid bool encodings and missing slices before forwarding them.
+#[test]
+fn jni_entry_values_are_checked() {
+    let bool_text = crosses_jni("bool", "", "\"bool\"", "u32", "").expect("a JNI bool");
+    assert!(bool_text.contains("icmp ugt i64"), "{bool_text}");
+
+    let slice_text = crosses_jni(
+        "t1",
+        "term t0 = u32 term t1 = core::slice::RefSlice<t0>",
+        "\"&[u32]\"",
+        "u32",
+        "type core::slice::RefSlice<t0> { variant(non_null, usize) }",
+    )
+    .expect("a JNI slice");
+    assert!(slice_text.contains("icmp eq ptr"), "{slice_text}");
+    assert!(slice_text.contains("icmp ne i64"), "{slice_text}");
+    assert!(
+        slice_text.contains("inttoptr (i64 4 to ptr)"),
+        "{slice_text}"
+    );
+
+    let borrow_text = crosses_jni_with_binding(
+        "non_null",
+        "",
+        "\"&T\" \"t::T\"",
+        "u32",
+        "type t::T { variant(non_null, usize, raw_pointer, u64) }",
+        "public_type t::T {\nfield \"a\" \"u8\" private\n}\n",
+        Binding {
+            borrows: ["t::T".into()].into(),
+            ..Binding::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("a JNI borrow: {error}"));
+    let address_check = borrow_text
+        .find("ptrtoint ptr")
+        .expect("borrow address is checked");
+    let borrow_load = borrow_text
+        .find("load ptr")
+        .expect("borrow fields are read");
+    assert!(address_check < borrow_load, "{borrow_text}");
+
+    for float in ["f32", "f64", "MaybeNan<f32>"] {
+        let mir = match float {
+            "MaybeNan<f32>" => "maybe_nan_f32",
+            other => other,
+        };
+        let error = crosses_jni(mir, "", &format!("\"{float}\""), "u32", "").expect_err(float);
+        assert!(
+            error.contains("JNI has no float or MaybeNan encoding"),
+            "{float}: {error}"
+        );
     }
 }
 
@@ -1316,7 +1468,7 @@ fn a_funnel_shift_is_by_less_than_the_width() {
 /// C copies such a value as numbers, which have to be just as many bytes and aligned as they are.
 #[test]
 fn a_value_has_the_size_of_its_numbers() {
-    let shape = "public_type t::T {\nfield \"a\" \"u32\" private\nfield \"b\" \"u32\" private\n}\n";
+    let shape = "public_type t::T {\nderive \"Copy\"\nfield \"a\" \"u32\" private\nfield \"b\" \"u32\" private\n}\n";
     let types = "type t::T { variant(u32, u32) }";
     let made = |numbers: &str, own: Binding| {
         let binding = Binding {
@@ -1348,6 +1500,37 @@ fn a_value_has_the_size_of_its_numbers() {
         error.contains("t::T is a borrow, so it can't be a value too"),
         "{error}"
     );
+
+    let non_copy = |derive: &str, fields: &str, mir_types: &str| {
+        let shape = format!("public_type t::T {{\n{derive}{fields}}}\n");
+        crosses(
+            "t::T",
+            "\"T\" \"t::T\"",
+            mir_types,
+            &shape,
+            Binding {
+                values: BTreeMap::from([("t::T".into(), "[u32; 2]".into())]),
+                ..Binding::default()
+            },
+        )
+    };
+    let error = non_copy(
+        "",
+        "field \"a\" \"u32\" private\nfield \"b\" \"u32\" private\n",
+        types,
+    )
+    .expect_err("a [c.values] type without Copy");
+    assert!(error.contains("has to implement Copy"), "{error}");
+    let cell_types =
+        "type t::T { term t0 = u32 term t1 = core::cell::UnsafeCell<t0> variant(t1, t0) }
+         type core::cell::UnsafeCell<t0> { variant(t0) }";
+    let error = non_copy(
+        "derive \"Copy\"\n",
+        "field \"a\" \"UnsafeCell<u32>\" private\nfield \"b\" \"u32\" private\n",
+        cell_types,
+    )
+    .expect_err("a [c.values] type with UnsafeCell");
+    assert!(error.contains("may not contain UnsafeCell"), "{error}");
 }
 
 /// C can make an enum whose number no variant has, and no proof covers one. So each that C passes or lends is looked at first.
