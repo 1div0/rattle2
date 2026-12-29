@@ -202,7 +202,7 @@ if rattle/snek.sh toolchain --can-prove; then
     # One that fails must fail this too, or the Rust was compared with itself.
     if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
   fi
-  rm -f .tmp/proofs/*.mir
+  rm -f .tmp/proofs/native_klaw_handoff.mir
 else
   rattle/snek.sh fetch
 fi
