@@ -120,8 +120,12 @@ pub fn run(task: Task) -> Result<()> {
         };
         let version = task.version.context("snek ffi publish needs --version")?;
         ensure!(
-            !task.lock && !task.check && !task.breaking,
-            "snek ffi publish takes no --lock, --check or --breaking"
+            !task.lock
+                && !task.check
+                && !task.breaking
+                && task.out.is_none()
+                && task.targets.is_empty(),
+            "snek ffi publish takes no --out, --target, --lock, --check or --breaking"
         );
         return ffi_publish::run(ffi_publish::Request {
             program,

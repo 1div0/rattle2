@@ -20,6 +20,7 @@ ffi = [
   "dep:base64",
   "dep:flate2",
   "dep:regex-lite",
+  "dep:roxmltree",
   "dep:semver",
   "dep:snek-ffi",
   "dep:snek-semver",
@@ -47,6 +48,7 @@ rattle-lower = { workspace = true }
 base64 = { version = "0.22", optional = true }
 flate2 = { workspace = true, optional = true }
 regex-lite = { version = "0.1", optional = true }
+roxmltree = { version = "0.21", optional = true }
 zip = { version = "9", default-features = false, features = [
   "deflate-flate2",
 ], optional = true }
@@ -65,9 +67,6 @@ tar = { version = "0.4.47", default-features = false }
 tempfile = { workspace = true }
 toml = { workspace = true }
 zstd = { version = "0.14", default-features = false }
-
-[dev-dependencies]
-roxmltree = "0.21"
 
 [build-dependencies]
 sha2 = { workspace = true }

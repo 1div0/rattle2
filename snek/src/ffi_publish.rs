@@ -23,15 +23,15 @@ use rattle_ir::pkg::Package;
 use semver::Version;
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest as _, Sha256, Sha512};
 use snek_ffi::Caller;
 use snek_ffi::lock::Lock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 use zip::ZipArchive;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -259,7 +259,9 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
     }
     check_tools(&languages, request.dry_run)?;
     if !request.dry_run {
-        source_tag_check(&repo.root, &metadata.name, &metadata.version, &commit)?;
+        // Reserve this version at the attested commit before any registry can accept a
+        // package. A retry from another commit then fails closed instead of mixing bytes.
+        source_tag(&repo.root, &metadata.name, &metadata.version, &commit)?;
     }
     dispatch(
         &repo,
@@ -272,9 +274,6 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         &commit,
         request.dry_run,
     )?;
-    if !request.dry_run {
-        source_tag(&repo.root, &metadata.name, &metadata.version, &commit)?;
-    }
     if request.dry_run {
         println!("validated {} {} (dry run)", metadata.name, metadata.version);
         return Ok(());
@@ -348,6 +347,17 @@ fn verify_artifacts(
                     "metadata names missing artifact {}",
                     path.display()
                 );
+                if matches!(language, Language::Node | Language::Web) {
+                    let (package, _) = npm_identity(&path)?;
+                    let expected = match language {
+                        Language::Node => metadata.name.to_ascii_lowercase(),
+                        Language::Web => format!("{}-web", metadata.name.to_ascii_lowercase()),
+                        _ => unreachable!(),
+                    };
+                    if package != expected {
+                        continue;
+                    }
+                }
                 targets.extend(verify_artifact(
                     &path,
                     &metadata.name,
@@ -391,8 +401,7 @@ fn matches_artifact(language: Language, name: &str) -> bool {
                     && !name.ends_with("-go.tar.gz"))
         }
         Language::Kotlin => name.ends_with("-android.aar") || name.ends_with("-maven.jar"),
-        Language::Node => name.ends_with(".tgz") && !name.contains("-web-"),
-        Language::Web => name.contains("-web-") && name.ends_with(".tgz"),
+        Language::Node | Language::Web => name.ends_with(".tgz"),
     }
 }
 fn verify_artifact(
@@ -1062,7 +1071,6 @@ fn check_baseline(
             &format!("{reference}:{}", relative(&repo.root, &lock)?),
         ],
     );
-    let old_has_lock = old_lock.is_ok();
     let c_required = languages.iter().any(|it| {
         matches!(
             it,
@@ -1096,30 +1104,26 @@ fn check_baseline(
     );
     if let Ok(old) = &old_lock {
         let old = Lock::read(old).map_err(anyhow::Error::msg)?;
-        let changes = old
-            .changes(
-                generated
-                    .as_ref()
-                    .context("generated API lock is missing")?,
-            )
-            .map_err(anyhow::Error::msg)?;
-        if !changes.breaks.is_empty() {
+        if let Some(generated) = generated.as_ref() {
+            let changes = old.changes(generated).map_err(anyhow::Error::msg)?;
+            if !changes.breaks.is_empty() {
+                level = Level::Breaking;
+            } else if !changes.additions.is_empty() {
+                level = Level::Additive;
+            }
+            for item in changes.breaks.iter().chain(&changes.additions) {
+                println!("api: {item}");
+            }
+        } else {
             level = Level::Breaking;
-        } else if !changes.additions.is_empty() {
-            level = Level::Additive;
-        }
-        for item in changes.breaks.iter().chain(&changes.additions) {
-            println!("api: {item}");
+            println!(
+                "api: the current package has no api.json lock, so the baseline ABI cannot be preserved"
+            );
         }
     } else if lock.is_file() {
         level = Level::Breaking;
         println!(
             "api: baseline has no api.json lock, so the current exported ABI is a breaking addition"
-        );
-    } else if old_has_lock {
-        level = Level::Breaking;
-        println!(
-            "api: the current package has no api.json lock, so the baseline ABI cannot be preserved"
         );
     }
     let current_source =
@@ -1190,6 +1194,14 @@ fn check_baseline(
             .collect();
         let old_refused = ffi_refused_at(&repo.root, reference, old_relative_path, languages)?;
         let new_refused = ffi_refused_now(path, languages)?;
+        let old_exports: Vec<_> = old_exports
+            .into_iter()
+            .filter(|export| !old_refused.contains(export))
+            .collect();
+        let now_exports: Vec<_> = now_exports
+            .into_iter()
+            .filter(|export| !new_refused.contains(export))
+            .collect();
         let report = snek_semver::diff_with_export_lists(
             &old,
             &now,
@@ -1279,6 +1291,13 @@ fn historical_library(
             .and_then(toml::Value::as_str)
             .context("baseline library.toml crate entry has no crate")?
             .to_owned();
+        let crate_folder = historical_crate_folder(archive.path(), &name)?;
+        if crate_folder
+            .as_ref()
+            .map_or(true, |folder| !folder.join("mir/rpkg.sha256").is_file())
+        {
+            continue;
+        }
         let values = if let Some(values) = item.get("exports") {
             let values = values
                 .as_array()
@@ -1291,7 +1310,8 @@ fn historical_library(
                         .context("baseline library export must be a string")
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let crate_folder = historical_crate_folder(archive.path(), &name)?
+            let crate_folder = crate_folder
+                .as_ref()
                 .with_context(|| format!("baseline library has no folder for crate {name}"))?;
             let manifest: toml::Table = fs::read_to_string(crate_folder.join("snek.toml"))?
                 .parse()
@@ -1309,12 +1329,12 @@ fn historical_library(
                 .with_context(|| format!("read historical {name} manifest"))?
                 .parse()
                 .with_context(|| format!("parse historical {name} manifest"))?;
-            exports_table(&source)
+            exports_without_interpreted(&source)
         };
         let crate_name = name.clone();
         crates.push(crate_name.clone());
         exports.insert(name, values);
-        if let Some(path) = historical_crate_folder(archive.path(), &crate_name)? {
+        if let Some(path) = crate_folder {
             let path = path
                 .strip_prefix(archive.path())
                 .context("historical crate path escaped archive")?
@@ -1520,6 +1540,22 @@ fn exports_table(table: &toml::Table) -> Vec<String> {
     exports
 }
 
+fn exports_without_interpreted(table: &toml::Table) -> Vec<String> {
+    let interpreted: BTreeSet<_> = table
+        .get("rs")
+        .and_then(toml::Value::as_table)
+        .and_then(|rs| rs.get("interpreted"))
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    exports_table(table)
+        .into_iter()
+        .filter(|export| !interpreted.contains(export.as_str()))
+        .collect()
+}
+
 fn expand_exports(values: &[String], manifest: &toml::Table) -> Result<Vec<String>> {
     let rs = manifest
         .get("rs")
@@ -1601,7 +1637,10 @@ fn load_current(path: &Path, cache: &Path, url: Option<&str>) -> Result<Package>
             output.status.success(),
             "fetching current MIR package failed"
         );
-        fs::write(&archive, output.stdout)?;
+        let mut temporary = NamedTempFile::new_in(&folder)?;
+        temporary.write_all(&output.stdout)?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(&archive).map_err(|error| error.error)?;
     }
     let bytes = fs::read(archive)?;
     let mut decoder = zstd::Decoder::new(&bytes[..])?;
@@ -1778,6 +1817,23 @@ fn validate_maven_url(url: &str) -> Result<()> {
         url.starts_with("https://") && !url.chars().any(char::is_whitespace),
         "Maven repository URL must be an HTTPS URL"
     );
+    let host = url
+        .strip_prefix("https://")
+        .and_then(|it| it.split('/').next())
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default();
+    ensure!(
+        !matches!(
+            host,
+            "central.sonatype.com"
+                | "oss.sonatype.org"
+                | "repository.apache.org"
+                | "repo1.maven.org"
+        ),
+        "direct Maven Central publication is unsupported because packed artifacts have no signed, sources, or javadoc JARs"
+    );
     Ok(())
 }
 
@@ -1804,10 +1860,12 @@ fn check_tools(languages: &[Language], dry: bool) -> Result<()> {
             Language::Node | Language::Web => {
                 required.insert("npm");
             }
-            Language::Python => ensure!(
-                command_exists("uv") || command_exists("twine"),
-                "Python publishing requires uv or twine on PATH"
-            ),
+            Language::Python => {
+                ensure!(
+                    python_program(dry).is_ok(),
+                    "Python publishing requires uv or twine with usable credentials on PATH"
+                );
+            }
             Language::Kotlin => {
                 required.insert("mvn");
             }
@@ -1838,13 +1896,28 @@ fn check_tools(languages: &[Language], dry: bool) -> Result<()> {
             .context("GitHub credentials are unavailable")?;
     }
     if languages.contains(&Language::Python) {
-        let program = if command_exists("uv") { "uv" } else { "twine" };
-        ensure!(
-            python_credentials_available(program),
-            "Python publishing credentials are unavailable"
-        );
+        python_program(dry)?;
     }
     Ok(())
+}
+
+fn python_program(dry: bool) -> Result<&'static str> {
+    if dry {
+        if command_exists("uv") {
+            return Ok("uv");
+        }
+        ensure!(
+            command_exists("twine"),
+            "Python publishing requires uv or twine on PATH"
+        );
+        return Ok("twine");
+    }
+    for program in ["uv", "twine"] {
+        if command_exists(program) && python_credentials_available(program) {
+            return Ok(program);
+        }
+    }
+    bail!("Python publishing credentials are unavailable for uv or twine")
 }
 
 fn python_credentials_available(program: &str) -> bool {
@@ -1857,11 +1930,12 @@ fn python_credentials_available(program: &str) -> bool {
         .iter()
         .any(|name| std::env::var_os(name).is_some())
         || (program == "uv" && std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some())
-        || std::env::home_dir()
-            .map(|home| {
-                home.join(".pypirc").is_file() || home.join(".config/pypa/.pypirc").is_file()
-            })
-            .unwrap_or(false)
+        || (program == "twine"
+            && std::env::home_dir()
+                .map(|home| {
+                    home.join(".pypirc").is_file() || home.join(".config/pypa/.pypirc").is_file()
+                })
+                .unwrap_or(false))
 }
 #[allow(clippy::too_many_arguments)]
 fn dispatch(
@@ -1928,22 +2002,35 @@ fn dispatch(
     Ok(())
 }
 fn npm(file: &Path, dry: bool) -> Result<()> {
-    if !dry {
-        let (package, version) = npm_identity(file)?;
-        if npm_versions(&package)?.iter().any(|it| it == &version) {
-            println!("skipping already-published npm package {package}@{version}");
-            return Ok(());
-        }
+    let (package, version) = npm_identity(file)?;
+    let versions = npm_versions(&package)?;
+    if let Some(integrity) = npm_published_integrity(&package, &version)? {
+        ensure!(
+            integrity == npm_integrity(file)?,
+            "npm package {package}@{version} is already published with different bytes"
+        );
+        println!("skipping already-published npm package {package}@{version}");
+        return Ok(());
     }
     let mut args = vec!["publish".into(), file.display().to_string()];
     if dry {
         args.push("--dry-run".into());
-    } else if npm_identity(file)
-        .ok()
-        .and_then(|(_, version)| Version::parse(&version).ok())
-        .is_some_and(|version| !version.pre.is_empty())
+    }
+    let requested =
+        Version::parse(&version).context("npm package has an invalid semver version")?;
+    let tag = if !requested.pre.is_empty() {
+        Some("next".to_owned())
+    } else if versions
+        .iter()
+        .filter_map(|it| Version::parse(it).ok())
+        .any(|it| it > requested)
     {
-        args.extend(["--tag".into(), "next".into()]);
+        Some(format!("release-{}-{}", requested.major, requested.minor))
+    } else {
+        None
+    };
+    if let Some(tag) = tag {
+        args.extend(["--tag".into(), tag]);
     }
     if !dry
         && (std::env::var_os("NPM_CONFIG_PROVENANCE").is_some_and(|value| value == "true")
@@ -1991,19 +2078,53 @@ fn npm_versions(package: &str) -> Result<Vec<String>> {
     }
     let versions: Value = serde_json::from_slice(&output.stdout)
         .with_context(|| format!("npm registry returned invalid versions for {package}"))?;
-    Ok(versions
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default())
+    Ok(if let Some(items) = versions.as_array() {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    } else if let Some(version) = versions.as_str() {
+        vec![version.to_owned()]
+    } else {
+        Vec::new()
+    })
+}
+
+fn npm_published_integrity(package: &str, version: &str) -> Result<Option<String>> {
+    let output = Command::new("npm")
+        .args([
+            "view",
+            &format!("{package}@{version}"),
+            "dist.integrity",
+            "--json",
+        ])
+        .output()
+        .with_context(|| format!("checking npm package {package}@{version}"))?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        ensure!(
+            error.contains("404") || error.contains("E404"),
+            "npm registry check for {package}@{version} failed: {}",
+            error.trim()
+        );
+        return Ok(None);
+    }
+    let value: Value = serde_json::from_slice(&output.stdout).with_context(|| {
+        format!("npm registry returned invalid integrity for {package}@{version}")
+    })?;
+    Ok(value.as_str().map(str::to_owned))
+}
+
+fn npm_integrity(file: &Path) -> Result<String> {
+    use base64::engine::general_purpose::STANDARD;
+    Ok(format!(
+        "sha512-{}",
+        STANDARD.encode(Sha512::digest(fs::read(file)?))
+    ))
 }
 fn python(files: &[PathBuf], dry: bool) -> Result<()> {
-    let program = if command_exists("uv") { "uv" } else { "twine" };
+    let program = python_program(dry)?;
     if dry && program == "twine" {
         let mut check = vec!["check".into()];
         check.extend(files.iter().map(|it| it.display().to_string()));
@@ -2071,7 +2192,9 @@ fn maven(
         .find(|file| file.extension().is_some_and(|it| it == "jar"));
     let pom = temporary.path().join("pom.xml");
     if let Some(jar) = jar {
-        fs::write(&pom, packed_pom(jar)?)?;
+        let bytes = packed_pom(jar)?;
+        validate_packed_pom(&bytes, group, &metadata.name, &metadata.version, jar)?;
+        fs::write(&pom, bytes)?;
     } else {
         fs::write(&pom, minimal_pom(group, &metadata.name, &metadata.version))?;
     }
@@ -2173,6 +2296,9 @@ fn maven(
             ),
             "-DrepositoryId=central".into(),
         ]);
+        if let Some(settings) = maven_settings(&temporary)? {
+            args.extend(["-s".into(), settings.display().to_string()]);
+        }
         run_required("mvn", &args, None)?;
     }
     Ok(())
@@ -2204,6 +2330,19 @@ fn check_maven_preflight(
         planned.push((file, extension, extension == "aar"));
     }
     ensure!(!planned.is_empty(), "Kotlin publishing has no artifacts");
+    if let Some(jar) = planned
+        .iter()
+        .find(|(file, extension, _)| *extension == "jar" && file.is_file())
+        .map(|(file, _, _)| file.as_path())
+    {
+        validate_packed_pom(
+            &packed_pom(jar)?,
+            group,
+            &metadata.name,
+            &metadata.version,
+            jar,
+        )?;
+    }
     let url = configured_url.context("Maven deployment URL missing")?;
     validate_maven_url(url)?;
     if !dry {
@@ -2254,12 +2393,47 @@ fn maven_already_published(
 }
 
 fn maven_credentials_available() -> bool {
-    ["MAVEN_USERNAME", "MAVEN_PASSWORD", "MAVEN_TOKEN"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-        || std::env::home_dir()
-            .map(|home| home.join(".m2/settings.xml").is_file())
-            .unwrap_or(false)
+    maven_settings_file().is_some()
+        || (std::env::var_os("MAVEN_USERNAME").is_some()
+            && (std::env::var_os("MAVEN_PASSWORD").is_some()
+                || std::env::var_os("MAVEN_TOKEN").is_some()))
+}
+
+fn maven_settings_file() -> Option<PathBuf> {
+    let path = std::env::home_dir()?.join(".m2/settings.xml");
+    let text = fs::read_to_string(&path).ok()?;
+    text.contains("<id>central</id>").then_some(path)
+}
+
+fn maven_settings(temporary: &TempDir) -> Result<Option<PathBuf>> {
+    if maven_settings_file().is_some() {
+        return Ok(None);
+    }
+    let Some(username) = std::env::var_os("MAVEN_USERNAME") else {
+        return Ok(None);
+    };
+    let password = std::env::var_os("MAVEN_PASSWORD")
+        .or_else(|| std::env::var_os("MAVEN_TOKEN"))
+        .context("Maven password or token is unavailable")?;
+    let settings = temporary.path().join("settings.xml");
+    fs::write(
+        &settings,
+        format!(
+            "<settings><servers><server><id>central</id><username>{}</username><password>{}</password></server></servers></settings>\n",
+            xml_escape(&username.to_string_lossy()),
+            xml_escape(&password.to_string_lossy())
+        ),
+    )?;
+    Ok(Some(settings))
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn packed_pom(jar: &Path) -> Result<Vec<u8>> {
@@ -2274,6 +2448,38 @@ fn packed_pom(jar: &Path) -> Result<Vec<u8>> {
         }
     }
     bail!("{} has no packed Maven POM", jar.display())
+}
+
+fn validate_packed_pom(
+    bytes: &[u8],
+    group: &str,
+    name: &str,
+    version: &str,
+    jar: &Path,
+) -> Result<()> {
+    let text = std::str::from_utf8(bytes)
+        .with_context(|| format!("{} has a non-UTF-8 Maven POM", jar.display()))?;
+    let document = roxmltree::Document::parse(text)
+        .with_context(|| format!("{} has an invalid Maven POM", jar.display()))?;
+    let root = document.root_element();
+    let value = |element: &str| {
+        root.children()
+            .find(|node| node.is_element() && node.tag_name().name() == element)
+            .and_then(|node| node.text())
+            .map(str::trim)
+    };
+    for (element, expected) in [
+        ("groupId", group),
+        ("artifactId", name),
+        ("version", version),
+    ] {
+        ensure!(
+            value(element) == Some(expected),
+            "{} Maven POM {element} does not match {expected:?}",
+            jar.display()
+        );
+    }
+    Ok(())
 }
 
 fn minimal_pom(group: &str, name: &str, version: &str) -> String {
@@ -2368,11 +2574,8 @@ fn github_release(
         );
         return Ok(());
     }
-    let status = Command::new("gh")
-        .args(["release", "view", &tag])
-        .current_dir(&repo.root)
-        .status()?;
-    let action = if status.success() { "upload" } else { "create" };
+    let draft = release_draft(repo, &tag)?;
+    let action = if draft.is_some() { "upload" } else { "create" };
     let mut upload = files.to_vec();
     let temp = if sums || (action == "upload" && files.iter().any(|file| is_swift_archive(file))) {
         let temp = TempDir::new()?;
@@ -2382,11 +2585,11 @@ fn github_release(
             BTreeSet::new()
         };
         if action == "upload" {
-            for file in files.iter().filter(|file| is_swift_archive(file)) {
+            for file in files {
                 let name = file
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .context("Swift archive has no UTF-8 filename")?;
+                    .with_context(|| format!("{} has no UTF-8 filename", file.display()))?;
                 if existing.contains(name) {
                     let old = download_release_asset(repo, &tag, name, temp.path())?;
                     ensure!(
@@ -2421,9 +2624,17 @@ fn github_release(
             .into_iter()
             .map(|(name, hash)| format!("{hash}  {name}\n"))
             .collect::<String>();
-        fs::write(&sums_path, text)?;
+        fs::write(&sums_path, &text)?;
         if sums {
-            upload.push(sums_path);
+            let same = if action == "upload" && existing.contains("SHA256SUMS") {
+                let old = download_release_asset(repo, &tag, "SHA256SUMS", temp.path())?;
+                fs::read(old)? == text.as_bytes()
+            } else {
+                false
+            };
+            if !same {
+                upload.push(sums_path);
+            }
         }
         Some(temp)
     } else {
@@ -2432,17 +2643,49 @@ fn github_release(
     if upload.is_empty() {
         return Ok(());
     }
-    let mut args = vec!["release".into(), action.into(), tag];
+    let mut args = vec!["release".into(), action.into(), tag.clone()];
     if action == "create" {
         args.extend(["--target".into(), commit.into()]);
     }
     args.extend(upload.iter().map(|it| it.display().to_string()));
-    if action == "upload" {
-        args.push("--clobber".into());
-    }
     let result = run_required("gh", &args, Some(&repo.root));
     drop(temp);
-    result
+    result?;
+    if draft == Some(true) || (draft.is_none() && release_draft(repo, &tag)? == Some(true)) {
+        run_required(
+            "gh",
+            &["release".into(), "edit".into(), tag, "--draft=false".into()],
+            Some(&repo.root),
+        )?;
+    }
+    Ok(())
+}
+
+fn release_draft(repo: &Repo, tag: &str) -> Result<Option<bool>> {
+    let output = Command::new("gh")
+        .args([
+            "release", "view", tag, "--json", "isDraft", "--jq", ".isDraft",
+        ])
+        .current_dir(&repo.root)
+        .output()?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        ensure!(
+            error.trim().is_empty()
+                || error.contains("404")
+                || error.contains("not found")
+                || error.contains("Could not resolve"),
+            "checking GitHub Release {tag} failed: {}",
+            error.trim()
+        );
+        return Ok(None);
+    }
+    let value = String::from_utf8(output.stdout)?.trim().to_owned();
+    Ok(Some(match value.as_str() {
+        "true" => true,
+        "false" => false,
+        _ => bail!("gh returned an invalid draft state for release {tag}"),
+    }))
 }
 
 fn is_swift_archive(path: &Path) -> bool {
@@ -2576,6 +2819,17 @@ fn destination(
         &["clone".into(), remote.into(), clone.display().to_string()],
         None,
     )?;
+    for entry in fs::read_dir(&clone)? {
+        let entry = entry?;
+        if entry.file_name() != ".git" {
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(path)?;
+            } else {
+                fs::remove_file(path)?;
+            }
+        }
+    }
     if go {
         let unpack = temp.path().join("unpack");
         fs::create_dir_all(&unpack)?;
@@ -3008,14 +3262,15 @@ mod test {
     }
 
     #[test]
-    fn artifact_suffixes_are_disjoint() {
+    fn artifact_suffixes_cover_npm_packages() {
         assert!(matches_artifact(Language::C, "demo-1.0.0-c.tar.gz"));
         assert!(matches_artifact(
             Language::Python,
             "demo-1.0.0-cp311-abi3-linux.whl"
         ));
         assert!(matches_artifact(Language::Web, "demo-web-1.0.0.tgz"));
-        assert!(!matches_artifact(Language::Node, "demo-web-1.0.0.tgz"));
+        assert!(matches_artifact(Language::Node, "demo-web-1.0.0.tgz"));
+        assert!(matches_artifact(Language::Web, "demo-web-1.0.0.tgz"));
     }
 
     #[test]
@@ -3172,6 +3427,25 @@ mod test {
         assert_eq!(
             expand_exports(&values, &manifest).unwrap(),
             ["demo::one", "demo::two"]
+        );
+    }
+
+    #[test]
+    fn historical_default_exports_omit_interpreted_functions() {
+        let manifest: toml::Table =
+            "[rs]\nexports = [\"demo::one\", \"demo::cases\"]\ninterpreted = [\"demo::cases\"]\n"
+                .parse()
+                .unwrap();
+        assert_eq!(exports_without_interpreted(&manifest), ["demo::one"]);
+    }
+
+    #[test]
+    fn packed_maven_pom_coordinates_are_checked() {
+        let pom = br#"<project><groupId>ai.kixel</groupId><artifactId>demo</artifactId><version>1.0.0</version></project>"#;
+        validate_packed_pom(pom, "ai.kixel", "demo", "1.0.0", Path::new("demo.jar"))
+            .expect("matching Maven POM");
+        assert!(
+            validate_packed_pom(pom, "dev.moq", "demo", "1.0.0", Path::new("demo.jar")).is_err()
         );
     }
 

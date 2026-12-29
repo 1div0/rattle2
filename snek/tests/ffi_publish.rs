@@ -47,9 +47,15 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         .trim()
         .to_owned();
     let archive = artifacts.path().join("snek_moq-web-0.0.0.tgz");
-    let attestation = format!(
-        "{{\"name\":\"snek_moq\",\"version\":\"0.0.0\",\"source_commit\":\"{source_commit}\",\"mir\":{{}},\"files\":{{}}}}"
-    );
+    let package = br#"{"name":"snek_moq-web","version":"0.0.0"}"#;
+    let attestation = serde_json::json!({
+        "name": "snek_moq",
+        "version": "0.0.0",
+        "source_commit": source_commit.clone(),
+        "mir": {},
+        "files": {"package/package.json": snek::Digest::of(package).to_string()}
+    })
+    .to_string();
     let gzip = GzEncoder::new(
         File::create(&archive).expect("archive"),
         Compression::best(),
@@ -61,6 +67,12 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
     header.set_size(attestation.len() as u64);
     tar.append_data(&mut header, "package/snek-ffi.json", attestation.as_bytes())
         .expect("attestation entry");
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_size(package.len() as u64);
+    tar.append_data(&mut header, "package/package.json", &package[..])
+        .expect("package entry");
     tar.into_inner()
         .expect("tar finish")
         .finish()
