@@ -82,7 +82,8 @@ pub fn run(task: Task) -> Result<ExitCode> {
         report: task.report.as_deref(),
         dump_smt: task.dump_smt.as_deref(),
         seconds: task.timeout,
-        jobs: jobs::workers(usize::MAX)?,
+        walk_jobs: jobs::workers(usize::MAX)?,
+        solver_jobs: jobs::explicit()?,
     };
     let entries = run.select(&wanted).map_err(|it| anyhow!(it))?;
     let ok = run

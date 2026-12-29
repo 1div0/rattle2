@@ -6,6 +6,7 @@ use crate::verdict::{self, Kind, Verdict};
 use mir2llvm::Target;
 use rattle_ir::pkg::Package;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::time::Instant;
 
@@ -193,7 +194,9 @@ pub struct Run<'a> {
     pub report: Option<&'a Path>,
     pub dump_smt: Option<&'a Path>,
     pub seconds: u64,
-    pub jobs: usize,
+    pub walk_jobs: usize,
+    /// Explicit job count only. Without one the solver race uses its own defaults.
+    pub solver_jobs: Option<NonZeroUsize>,
 }
 
 impl Run<'_> {
@@ -259,7 +262,7 @@ impl Run<'_> {
             subject.walk()
         };
         let mut reports = Vec::new();
-        for chunk in entries.chunks(self.jobs.max(1)) {
+        for chunk in entries.chunks(self.walk_jobs.max(1)) {
             std::thread::scope(|scope| {
                 let threads: Vec<_> = chunk.iter().map(|it| scope.spawn(|| walk(it))).collect();
                 for (entry, thread) in chunk.iter().zip(threads) {
@@ -272,7 +275,7 @@ impl Run<'_> {
             })?;
         }
         let walked = start.elapsed();
-        let (verdicts, work) = verdict::settle(&reports, self.seconds)?;
+        let (verdicts, work) = verdict::settle(&reports, self.seconds, self.solver_jobs)?;
         let solved = start.elapsed() - walked;
         let mut is_fine = true;
         let mut text = String::new();

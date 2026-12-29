@@ -47,7 +47,8 @@ fn run() -> Result<bool, String> {
         report: report.as_deref(),
         dump_smt: folder.as_deref(),
         seconds: SECONDS,
-        jobs: std::thread::available_parallelism().map_or(1, usize::from),
+        walk_jobs: std::thread::available_parallelism().map_or(1, usize::from),
+        solver_jobs: None,
     };
     let mut entries = run.select(&wanted)?;
     if let Some(heavy) = heavy {

@@ -25,7 +25,7 @@ fn verdicts(mir: &str, module: &str) -> Vec<Verdict> {
     let program = parse(mir).expect("it is MIR");
     let reports = subject::walk(&program, module, &["t::f".to_string()]);
     let reports = reports.unwrap_or_else(|why| panic!("{why}\n{module}"));
-    let (mut all, _) = settle(&[reports], 20).expect("the solvers answer");
+    let (mut all, _) = settle(&[reports], 20, None).expect("the solvers answer");
     all.remove(0)
 }
 
@@ -377,7 +377,7 @@ fn each_strict_operator_of_each_type() {
     let program = parse(&mir).expect("it is MIR");
     let module = mir2llvm::translate(&program, &request, &options).expect("it has a translation");
     let reports = subject::walk(&program, &module.text, &exports).expect("both have rules");
-    let (all, _) = settle(&[reports], 20).expect("the solvers answer");
+    let (all, _) = settle(&[reports], 20, None).expect("the solvers answer");
     for it in &all[0] {
         let index = it.path.strip_prefix("t::f").and_then(|it| it.parse().ok());
         let name = index.map(|it: usize| &statements[it]);
