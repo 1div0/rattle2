@@ -28,15 +28,8 @@ esac
 packed=${PACKED:-$work/packed}
 if [ -z "${PACKED:-}" ]; then
 	mkdir "$packed"
-	host=() jobs=() failed=0
-	host=("${names[@]}")
-	if [ "${#host[@]}" != 0 ]; then
-		KEEP=$work/host ffi/release/reproduce.sh moq_wire --lang "$(IFS=, && echo "${host[*]}")" --target "$target" &
-		jobs+=($!)
-	fi
-	for it in "${jobs[@]}"; do wait "$it" || failed=1; done
-	[ "$failed" = 0 ] || exit 1
-	find "$work/host" -maxdepth 1 -name 'moq_wire-*' -exec mv {} "$packed/" \; 2>/dev/null || true
+	KEEP=$work/host ffi/release/reproduce.sh moq_wire --lang "$(IFS=, && echo "${names[*]}")" --target "$target"
+	find "$work/host" -maxdepth 1 -name 'moq_wire-*' -exec mv {} "$packed/" \;
 fi
 packed=$(realpath "$packed")
 # What the development shell sets for its own Python would mislead another one.

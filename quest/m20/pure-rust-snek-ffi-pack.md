@@ -7,7 +7,7 @@ Make `snek ffi pack` work out-of-the-box as a self-contained pure-Rust command i
 1. Delete [`ffi/release/package.py`](/ffi/release/package.py) (854 lines) and the `python3 repo.root.join("ffi/release/package.py")` shell-out in [`snek/src/ffi/pack.rs:192-197`](/snek/src/ffi/pack.rs#L192-L197).
 2. Remove the remaining snek-repo-only assumptions in [`snek/src/ffi/pack.rs`](/snek/src/ffi/pack.rs): `llvm_shell` (`nix develop .#llvm`), `build_kotlin` (`nix develop .#kotlin`), `build_web` (`nix shell --inputs-from . nixpkgs#binaryen`), and `root_rattle_commit` (which fails when a repo's `snek.toml` omits `[rattle]`, even though `Repo::settings` defaults it).
 
-Non-goals: publishing packages to registries (owned by [`snek-ffi-publish.md`](/quest/m20/snek-ffi-publish.md)), changing the packed artifact formats or `snek-ffi.json` attestation schema with the seven native languages and Web, or claiming Rattle proofs over packaging.
+Non-goals: publishing packages to registries (owned by [`snek-ffi-publish.md`](/quest/m20/snek-ffi-publish.md)), changing the packed artifact formats or `snek-ffi.json` attestation schema, or claiming Rattle proofs over packaging.
 
 ## Plan
 

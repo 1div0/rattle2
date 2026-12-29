@@ -2,7 +2,7 @@
 
 ## Goal
 
-Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the eight native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
+Add `snek ffi publish CRATE` (sibling to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release)) to gate FFI releases against `[release].policy` in root `snek.toml` using both the Rattle input `Interface` diff (scoped to exported FFI items) and `snek-ffi`'s `api.json` lock, verify packed artifacts match the current commit, version, and MIR, and publish packages for the seven native languages plus web (`snek js`) by invoking each ecosystem's native platform CLI, with `--dry-run` and idempotent resume.
 
 Non-goals: writing custom registry HTTP uploaders instead of invoking platform tools, building the packages themselves (owned by [`m13/ffi-release`](/docs/snek-ffi.md#packing-a-release)), or publishing Rust crates (owned by the Rust release command).
 

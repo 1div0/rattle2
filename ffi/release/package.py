@@ -624,13 +624,9 @@ def npm(out: Path, args: argparse.Namespace, info: dict[str, object], binding: P
     if not root.is_dir():
         fail(f"{root} does not exist")
     source_entries = directory_entries(root)
-    package_json = {}
-    package_path = root / "package.json"
-    if package_path.is_file():
-        package_json = json.loads(package_path.read_text())
     kind = "web" if web else "node"
     name = npm_name(args.name, kind)
-    package_json.setdefault("description", f"The functions of {args.name} for {'the web' if web else 'Node'}")
+    package_json = {"description": f"The functions of {args.name} for {'the web' if web else 'Node'}"}
     package_json.update(
         {
             "name": name,
