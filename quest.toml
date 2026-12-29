@@ -355,14 +355,16 @@ paths = [
   "mir2llvm/src/**",
   "mir2rs-rt/**",
   "mir2rs/**",
+  "nix/shells/llvm.nix",
   "nix/shells/tv.nix",
+  "nix/with-llvm.sh",
   "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
 ]
 run = '''
 cargo test -q -p mir2llvm-fuzz --no-run
-nix develop .#tv --command cargo test -q -p mir2llvm-fuzz
+nix develop .#tv --command nix/with-llvm.sh cargo test -q -p mir2llvm-fuzz
 mir2llvm-fuzz/run.sh --tier1 --validated --start 2 --functions 24
 mir2llvm-fuzz/run.sh --tier1 --start 1 --functions 12
 '''
@@ -379,7 +381,9 @@ paths = [
   "mir2llvm/src/**",
   "mir2rs-rt/**",
   "mir2rs/**",
+  "nix/shells/llvm.nix",
   "nix/shells/tv.nix",
+  "nix/with-llvm.sh",
   "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",

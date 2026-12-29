@@ -19,4 +19,5 @@ for argument in "$@"; do
 	break
 done
 cargo build -q -p mir2llvm-fuzz
-exec nix develop .#tv --command quest gate "${CARGO_TARGET_DIR:-target}/debug/mir2llvm-fuzz" "$@"
+# with-llvm.sh, as the AddressSanitizer of Darwin's own clang can stall before main.
+exec nix develop .#tv --command nix/with-llvm.sh quest gate "${CARGO_TARGET_DIR:-target}/debug/mir2llvm-fuzz" "$@"
