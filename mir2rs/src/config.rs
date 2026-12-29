@@ -196,13 +196,35 @@ fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
     }
     // A ledger can only list files present at proof time. Also check what
     // is on disk now so adding a module or proof invalidates the build.
-    for part in ["src", "specs", "lemmas", "proofs"] {
-        let dir = folder.join(part);
-        if dir.try_exists().map_err(|error| error.to_string())? {
-            check_new_sources(&dir, &paths)?;
+    let local = local_chain(folder, &repository)?;
+    for crate_folder in local {
+        for part in ["src", "specs", "lemmas", "proofs"] {
+            let dir = crate_folder.join(part);
+            if dir.try_exists().map_err(|error| error.to_string())? {
+                check_new_sources(&dir, &paths)?;
+                paths.push(dir);
+            }
         }
+        paths.push(crate_folder.join("snek.toml"));
     }
     Ok(paths)
+}
+
+fn local_chain(folder: &Path, repository: &Path) -> Result<Vec<PathBuf>> {
+    let root_text = read(&repository.join("snek.toml"))?;
+    let root: toml::Table = toml::from_str(&root_text).map_err(|error| error.to_string())?;
+    let crates_root = repository.join(
+        root.get("crates_dir")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("rattle"),
+    );
+    let crates = crate_paths(&crates_root, repository)?;
+    let external = root.get("external").and_then(toml::Value::as_table);
+    let names = chain(folder, &crates_root, &crates, external, repository, true)?;
+    Ok(names
+        .into_iter()
+        .filter_map(|name| crates.get(&name).cloned())
+        .collect())
 }
 
 fn check_new_sources(dir: &Path, listed: &[PathBuf]) -> Result<()> {

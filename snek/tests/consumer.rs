@@ -368,8 +368,10 @@ fn a_build_takes_only_rust_that_is_not_stale() {
         command
             .env("PATH", &bin)
             .env_remove("SNEK_ALLOW_MATERIALIZED")
-            .env("CARGO_PKG_NAME", "package")
+            .env("CARGO_PKG_NAME", "package-name")
             .env("CARGO_MANIFEST_DIR", &package)
+            .env("OUT_DIR", folder.path().join("out"))
+            .env("OPT_LEVEL", "0")
             .current_dir(&package);
         if snek.is_some() {
             command.env("SNEK_ALLOW_MATERIALIZED", "1");
@@ -385,12 +387,11 @@ fn a_build_takes_only_rust_that_is_not_stale() {
                 assert!(said.contains(help), "{said}");
             }
         }
-        for file in [
-            "src/generated",
-            "mir/rpkg.sha256",
-            "mir/sources.sha256",
-            "snek.toml",
-        ] {
+        let mut watched_files = vec!["mir/rpkg.sha256", "mir/sources.sha256", "snek.toml"];
+        if package.join("src/generated").is_dir() {
+            watched_files.push("src/generated");
+        }
+        for file in watched_files {
             let watched = format!("cargo::rerun-if-changed={file}\n");
             assert!(said.contains(&watched), "{said}");
         }
@@ -401,6 +402,17 @@ fn a_build_takes_only_rust_that_is_not_stale() {
     write("Cargo.toml.orig", "");
     let said = run(None, None);
     assert!(said.contains("cargo::rerun-if-env-changed=PATH"), "{said}");
+
+    // Cargo's hyphenated package name can differ from the Rattle folder. The
+    // checkout command still addresses the folder when [rs] has no override.
+    whole();
+    fs::remove_dir_all(package.join("src/generated")).unwrap();
+    run(Some("printf '%s\\n' \"$*\" > called"), None);
+    assert!(
+        fs::read_to_string(package.join("called"))
+            .unwrap()
+            .starts_with("rs emit package --out ")
+    );
 
     for (path, text, why) in [
         (
@@ -505,6 +517,7 @@ fn every_translation_and_publish_command_refuses_stale_mir() {
                 "slab/mir/sources.sha256",
                 "slab/src/lib.rt",
                 "slab_store/lemmas/Steps.antt",
+                "slab_store/snek.toml",
             ] {
                 assert!(
                     said.contains(&format!(
@@ -525,6 +538,7 @@ fn every_translation_and_publish_command_refuses_stale_mir() {
         "rattle/slab/proofs/Lib.antt",
         "rattle/slab_store/lemmas/Steps.antt",
         "rattle/slab_store/src/store.rt",
+        "rattle/slab_store/src/new.rt",
         "rattle/slab/src/new.rt",
         "rattle/slab/snek.toml",
         "snek.toml",

@@ -506,21 +506,17 @@ def main(crate, package, answers, functions):
         text += " ".join(it for it in parts if it is not None) + "\n"
     if text and before == text:
         print(f"{crate} has the same cases as before")
+        if temporary_hash:
+            hash_path.write_bytes(old_hashes)
         return
     new_cases = text.encode()
     recorded.write_bytes(new_cases)
-    if old_hashes is not None:
-        lines = old_hashes.splitlines(keepends=True)
-        digest = hashlib.sha256(new_cases).hexdigest().encode()
-        found = False
-        for index, line in enumerate(lines):
-            if line.rstrip(b"\r\n").endswith(b"  cases.txt"):
-                lines[index] = digest + b"  cases.txt\n"
-                found = True
-                break
-        if not found:
-            lines.append(digest + b"  cases.txt\n")
-        hash_path.write_bytes(b"".join(lines))
+    # The selected cases are not proven until `just mir` reruns Rattle and
+    # rewrites the package hash. Restore the temporary entry for a new crate
+    # and leave an existing hash untouched, so every unproved edit remains
+    # rejected by proof::committed.
+    if temporary_hash:
+        hash_path.write_bytes(old_hashes)
     print(f"{crate} has new cases. Run `just mir {Path(crate).name}`")
 
 

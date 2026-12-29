@@ -123,8 +123,7 @@ fn package_name(here: &Path) -> String {
             return package.to_owned();
         }
     }
-    env::var("CARGO_PKG_NAME")
-        .unwrap_or_else(|_| here.file_name().unwrap().to_string_lossy().into_owned())
+    here.file_name().unwrap().to_string_lossy().into_owned()
 }
 
 fn require_snek(here: &Path, name: &str) {

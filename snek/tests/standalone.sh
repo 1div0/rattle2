@@ -130,10 +130,16 @@ TOML
 		root_sha=$(sha256sum "$work/dependency/snek.toml" | cut -d' ' -f1)
 		sed -i.old "s|  rattle/slab_store/|  $rev:rattle/slab_store/|" rattle/slab/mir/sources.sha256
 		rm rattle/slab/mir/sources.sha256.old
-		sed -i "/rattle\/slab_store\/specs\/Allows[.]antt/i $sha  $rev:rattle/slab_store/snek.toml" rattle/slab/mir/sources.sha256
+		awk -v sha="$sha" -v rev="$rev" '
+			/rattle\/slab_store\/specs\/Allows[.]antt$/ { print sha "  " rev ":rattle/slab_store/snek.toml" }
+			{ print }
+		' rattle/slab/mir/sources.sha256 >rattle/slab/mir/sources.sha256.new
+		mv rattle/slab/mir/sources.sha256.new rattle/slab/mir/sources.sha256
 		printf '%s  %s:snek.toml\n' "$root_sha" "$rev" >>rattle/slab/mir/sources.sha256
 		sources_sha=$(sha256sum rattle/slab/mir/sources.sha256 | cut -d' ' -f1)
-		sed -i "s|^[^ ]*  sources[.]sha256|$sources_sha  sources.sha256|" rattle/slab/mir/rpkg.sha256
+		awk -v hash="$sources_sha" '{ if ($2 == "sources.sha256") print hash "  sources.sha256"; else print }' \
+			rattle/slab/mir/rpkg.sha256 >rattle/slab/mir/rpkg.sha256.new
+		mv rattle/slab/mir/rpkg.sha256.new rattle/slab/mir/rpkg.sha256
 		run js slab --size --allow-stale-mir --out "$work/package"
 		[ -s "$work/package/index.wasm" ] || fail "snek js wrote no external package"
 		sed -i.old "/$rev:.*[.]rt$/s/^[^ ]*/bad/" rattle/slab/mir/sources.sha256
