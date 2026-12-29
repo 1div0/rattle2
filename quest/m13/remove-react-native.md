@@ -23,7 +23,7 @@ Implementation steps:
    - Remove React Native recipes/references from `just/ffi.just` and `quest.toml`.
 
 3. **Update docs and active quests:**
-   - Update [`docs/snek-ffi.md`](/docs/snek-ffi.md), [`docs/development.md`](/docs/development.md), [`quest/m13/README.md`](/quest/m13/README.md), [`quest/m18/README.md`](/quest/m18/README.md), [`quest/m18/ffi-async-and-fork.md`](/quest/m18/ffi-async-and-fork.md), [`quest/m18/ffi-foreign-drivers.md`](/quest/m18/ffi-foreign-drivers.md), and [`quest/m20/snek-ffi-publish.md`](/quest/m20/snek-ffi-publish.md) to reflect seven native languages (C, C++, Python, Kotlin, Swift, Go, Node) + Web.
+   - Update [`docs/snek-ffi.md`](/docs/snek-ffi.md), [`docs/development.md`](/docs/development.md), [`quest/m13/README.md`](/quest/m13/README.md), [`quest/m18/README.md`](/quest/m18/README.md), and [`quest/m20/snek-ffi-publish.md`](/quest/m20/snek-ffi-publish.md) to reflect seven native languages (C, C++, Python, Kotlin, Swift, Go, Node) + Web.
    - Verify with `just docs`, `quest check`, and `just ci` (Node, Bun, Deno, and `snek ffi pack` tests stay green).
 
 4. **Proven vs tested:** Rattle's 64-bit MIR proofs are unchanged; removing React Native affects only tested FFI codegen, packaging, and docs.
@@ -32,4 +32,4 @@ Implementation steps:
 
 - [Rewrite snek ffi pack in pure Rust and make it standalone in external repos](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling cleanup removing Python packaging script
 - [Add snek ffi publish over platform CLIs](/quest/m20/snek-ffi-publish.md) - drops `react-native` from publish targets
-- [Async tasks, cancellation dispatch, and fork safety in snek ffi](/quest/m18/ffi-async-and-fork.md) - drops `react-native` from `m18` scope
+- [Add proven async task runtime and C/C++ async handles in snek ffi](/quest/m18/ffi-async-runtime-and-c-cpp.md) - `m18` async scope already targets the seven native languages without React Native
