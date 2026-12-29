@@ -1942,4 +1942,95 @@ mod typed_tests {
         };
         assert!(error.contains("typed IR type"), "{error}");
     }
+
+    #[test]
+    fn typed_adapter_matches_text_parser_for_production_spike_width() {
+        let program_result =
+            rattle_ir::parse::parse(include_str!("../../rattle/spike/mir/shown.mir"));
+        assert!(
+            program_result.is_ok(),
+            "spike MIR: {:?}",
+            program_result.as_ref().err()
+        );
+        let Ok(program) = program_result else { return };
+        let options = mir2llvm::Options {
+            target: mir2llvm::Target::LinuxX64,
+            facts: mir2llvm::Facts::ALL,
+            ..mir2llvm::Options::default()
+        };
+        let path = "spike::impl-Rect::width";
+        let typed_result = mir2llvm::typed_vertical_slice(&program, path, &options);
+        assert!(
+            typed_result.is_ok(),
+            "typed production slice: {:?}",
+            typed_result.as_ref().err()
+        );
+        let Ok(typed) = typed_result else { return };
+        let direct_result = from_ir(&typed);
+        assert!(
+            direct_result.is_ok(),
+            "direct adapter: {:?}",
+            direct_result.as_ref().err()
+        );
+        let Ok(direct) = direct_result else { return };
+        let request = mir2llvm::Request {
+            exports: &[path.to_owned()],
+            ..mir2llvm::Request::default()
+        };
+        let text_result = mir2llvm::translate(&program, &request, &options);
+        assert!(
+            text_result.is_ok(),
+            "text production slice: {:?}",
+            text_result.as_ref().err()
+        );
+        let Ok(module) = text_result else { return };
+        let text = module.text;
+        let parsed_result = parse(&text);
+        assert!(
+            parsed_result.is_ok(),
+            "independent text parser: {:?}",
+            parsed_result.as_ref().err()
+        );
+        let Ok(parsed) = parsed_result else { return };
+        let name = &typed.functions[0].name;
+        let direct_result = direct
+            .functions
+            .iter()
+            .find(|function| &function.name == name);
+        assert!(direct_result.is_some(), "direct function missing");
+        let Some(direct_function) = direct_result else {
+            return;
+        };
+        let parsed_result = parsed
+            .functions
+            .iter()
+            .find(|function| &function.name == name);
+        assert!(parsed_result.is_some(), "parsed function missing");
+        let Some(parsed_function) = parsed_result else {
+            return;
+        };
+        assert_eq!(direct.target, parsed.target);
+        assert_eq!(direct_function.parameters, parsed_function.parameters);
+        assert_eq!(direct_function.result, parsed_function.result);
+        assert_eq!(
+            direct_function.blocks[0].len(),
+            parsed_function.blocks[0].len()
+        );
+        for (direct, parsed) in direct_function.blocks[0]
+            .iter()
+            .zip(&parsed_function.blocks[0])
+        {
+            assert_eq!(direct.does, parsed.does);
+        }
+
+        let mut negative = typed;
+        negative.functions[0].return_type = TypedType::Named("unsupported".into());
+        let error_result = from_ir(&negative);
+        assert!(
+            error_result.is_err(),
+            "unsupported production type accepted"
+        );
+        let Err(error) = error_result else { return };
+        assert!(error.contains("typed IR type"), "{error}");
+    }
 }

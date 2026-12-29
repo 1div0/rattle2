@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn the_runtime_names_no_processor() {
-    let text = "define void @f() #0 {\nattributes #0 = { nounwind \"no-builtin-malloc\" \"target-cpu\"=\"generic\" \"target-features\"=\"+neon,+v8a\" \"tune-cpu\"=\"generic\" }\n";
+    let text = "source_filename = \"/tmp/staged-runtime.123.c\"\ndefine void @f() #0 {\nattributes #0 = { nounwind \"no-builtin-malloc\" \"target-cpu\"=\"generic\" \"target-features\"=\"+neon,+v8a\" \"tune-cpu\"=\"generic\" }\n";
     let plain = without_processor(text).unwrap();
     assert_eq!(
         plain,
-        "define void @f() #0 {\nattributes #0 = { nounwind \"no-builtin-malloc\" }\n"
+        "source_filename = \"runtime.c\"\ndefine void @f() #0 {\nattributes #0 = { nounwind \"no-builtin-malloc\" }\n"
     );
     without_processor("attributes #0 = { \"target-cpu\"=\"generic }").unwrap_err();
 }

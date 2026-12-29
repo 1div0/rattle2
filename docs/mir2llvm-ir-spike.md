@@ -16,9 +16,10 @@ the cache's performance on every crate.
   Allocator 'no-builtin-*' attributes remain present.
 - 'mir2llvm/src/whole.rs' now uses that typed attribute path for
   'without_processor'. 'emit.rs' constructs the function attribute set through
-  the same API and emits the return-only bodies of real MIR functions through
-  the typed printer. The `moq_wire` `moq_coding::hop::impl-Hop::id` body is the
-  production vertical slice. Node callback wrappers also use the typed AST for
+  the same API. A direct MIR-to-AST constructor emits the one-load production
+  function 'spike::impl-Rect::width' from its `Rvalue::Load` place and return
+  operand. Return-only bodies such as 'moq_coding::hop::impl-Hop::id' also use
+  their MIR operands directly. Node callback wrappers use the typed AST for
   their alloca, load, comparison, branch and call instructions.
 - 'mir2llvm-tv::llvm::from_ir' converts the typed AST directly to the existing
   validator representation. It does not call the text parser. The validator's
@@ -33,8 +34,8 @@ the cache's performance on every crate.
   and verify both artifact hashes before use. ThinLTO derives its required
   pre-link summary from the cached bitcode.
 
-The current AST deliberately covers a vertical slice. One real return-only MIR
-function and the Node callback wrapper family are emitted through it. Globals,
+The current AST deliberately covers a vertical slice. One real load-and-return
+MIR function and the Node callback wrapper family are emitted through it. Globals,
 metadata, atomics, aggregate instructions, declarations with ABI attributes, and
 the Python/web helper templates remain represented by the existing emitter.
 Unsupported typed constructs fail with their type or construct named.
@@ -44,10 +45,10 @@ lines. The adapter is additive until every instruction family has parity.
 ## Verifier and adapter checks
 
 The typed 'add' module was formatted to canonical '.ll', accepted by
-'opt -passes=verify', and converted to bitcode. The direct adapter and the
-existing text parser produced equal target, function, parameter and instruction
-representations for that module. A named return type is a negative control and
-is rejected by the direct adapter.
+'opt -passes=verify', and converted to bitcode. A production
+'spike::impl-Rect::width' test compares the direct adapter representation with
+the independent text parser representation. Replacing its return type with a
+named type is a negative control and is rejected by the direct adapter.
 
 The focused checks were:
 

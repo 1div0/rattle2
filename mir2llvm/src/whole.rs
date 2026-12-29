@@ -16,7 +16,7 @@ use std::time::Duration;
 /// them too.
 pub(crate) const OPAQUE: [&str; 4] = ["malloc", "calloc", "realloc", "free"];
 const RUNTIME_CACHE_VERSION: &[u8] =
-    b"mir2llvm-runtime-v2; clang=c23,-O2,-Wall,-Wextra,-Werror,-nostdlibinc,-fPIC; settle=attributes-balanced-v1";
+    b"mir2llvm-runtime-v3; clang=c23,-O2,-Wall,-Wextra,-Werror,-nostdlibinc,-fPIC; settle=attributes-balanced-source-v1";
 
 /// Writes the runtime here, and gives what compiles it to IR, as text for [`settle`].
 pub(crate) fn runtime(
@@ -208,7 +208,12 @@ fn check_opaque(text: &str) -> Result<(), String> {
 fn without_processor(text: &str) -> Result<String, String> {
     let mut plain = String::new();
     for line in text.lines() {
-        if line.starts_with("attributes #") {
+        if line.starts_with("source_filename = ") {
+            // Clang records the staged absolute path. A fixed witness keeps
+            // cache bytes and verifier diagnostics independent of the
+            // temporary worktree and publication token.
+            plain.push_str("source_filename = \"runtime.c\"");
+        } else if line.starts_with("attributes #") {
             let (id, attributes) = AttributeSet::parse_line(line)?;
             plain.push_str(&attributes.without_processor().render_line(id));
         } else {

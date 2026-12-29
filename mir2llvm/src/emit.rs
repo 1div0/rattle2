@@ -12,11 +12,11 @@ use crate::value::{self, Value};
 use crate::{Module, Options, Request, Scalarized, symbol};
 use mir2llvm_ir::{
     Attribute, AttributeSet, BasicBlock, Function as IrFunction, Instruction as IrInstruction,
-    Type as IrType, Value as IrValue,
+    Module as IrModule, Type as IrType, Value as IrValue,
 };
 use rattle_ir::interface;
 use rattle_ir::layout::Width;
-use rattle_ir::syntax::{Constant, Function, Inline};
+use rattle_ir::syntax::{Constant, Function, Inline, Operand, Rvalue, Statement};
 use rattle_ir::types::{Environment, Id, Result, Type, Types, lookup, pick};
 use rattle_lower::export::{self, ExportSchema};
 use rattle_lower::lines::{Lines, Written};
@@ -158,6 +158,41 @@ pub fn emit(
         exports += &emitter.hosted_entry(path)?;
     }
     emitter.whole(&exports)
+}
+
+/// Builds the small typed MIR slice without formatting it through the normal
+/// LLVM text emitter. This is used by `mir2llvm-tv` to compare the direct AST
+/// handoff with its independent text parser on a real production function.
+pub fn typed_vertical_slice(
+    program: &rattle_ir::syntax::Program,
+    path: &str,
+    options: &Options,
+) -> Result<IrModule> {
+    options.check()?;
+    let exports = [path.to_owned()];
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    let unit = lowered(Types::new(program), &request, None)?;
+    let mut emitter = Emitter::new(&unit, &request, options, false);
+    let (id, own) = unit
+        .program
+        .functions()
+        .find(|(_, function)| function.path == path)
+        .ok_or_else(|| format!("lowering did not retain `{path}`"))?;
+    let mono::MonoSignature { parameters, result } =
+        own.signature.as_ref().map_err(Clone::clone)?;
+    let signature = emitter.signature(parameters, *result)?;
+    let name = emitter.internal(id);
+    let function = typed_mir_function(&mut emitter, name, own, &signature)?
+        .ok_or_else(|| format!("`{path}` is outside the typed vertical slice"))?;
+    let mut module = IrModule::new(options.target.data_layout(), options.target.triple());
+    module
+        .attributes
+        .push((0, AttributeSet::new([Attribute::bare("nounwind")])));
+    module.functions.push(function);
+    Ok(module)
 }
 
 /// What `runtime.c` has. Its own attributes are facts about that file. Those of the allocator say that a block is new,
@@ -469,6 +504,10 @@ impl<'t> Emitter<'t> {
             FuncKind::Body => self.lines.and_then(|it| it.0.get(path)),
             _ => None,
         };
+        let typed_body = matches!(own.kind, FuncKind::Body)
+            .then(|| typed_mir_function(self, self.internal(id), own, &signature))
+            .transpose()?
+            .flatten();
         let mut code = self.code(&symbol, path, written);
         let code = match &own.kind {
             FuncKind::Heap(operation) => {
@@ -492,13 +531,11 @@ impl<'t> Emitter<'t> {
                     "no translation for `{it}`, which a module of Rust stands in for"
                 ));
             }
+            FuncKind::Body if typed_body.is_some() => code,
             FuncKind::Body => body::text(self, code, own, written, parameters, result)?,
         };
-        let typed_body = matches!(own.kind, FuncKind::Body)
-            .then(|| typed_return_body(&signature, &code))
-            .flatten();
         let after = match typed_body {
-            Some(body) => format!("{head} {body}"),
+            Some(function) => format!("{head} {}", function.body_to_ll()),
             None => self.defined(&head, code),
         };
         Ok(Definition {
@@ -1047,27 +1084,170 @@ impl<'t> Emitter<'t> {
 /// Emits the smallest real MIR functions through the typed AST. Keeping this
 /// deliberately narrow lets larger bodies stay on the established emitter
 /// until every instruction family has an adapter and verifier parity test.
-fn typed_return_body(signature: &Signature, code: &Code<'_>) -> Option<String> {
-    if code.scope.is_some()
-        || !code.text.starts_with("  ret ")
-        || code.text.matches('\n').count() > 1
-    {
-        return None;
+fn typed_mir_function(
+    emitter: &mut Emitter<'_>,
+    name: String,
+    own: &mono::MonoFunc<'_>,
+    signature: &Signature,
+) -> Result<Option<IrFunction>> {
+    // This is deliberately a MIR shape check. The previous implementation
+    // scanned `Code::text` for a `ret` line, which made the typed path a
+    // post-hoc text rewrite and lost the source operands. Keep the first
+    // production slice small until each instruction family has independent TV
+    // rules.
+    if emitter.debug.is_some() {
+        return Ok(None);
     }
-    let line = code.text.trim().strip_prefix("ret ")?;
-    let (ty, value) = line.split_once(' ')?;
-    let ty = typed_type(ty)?;
-    let value = if let Some(name) = value.strip_prefix('%') {
-        let index = name.strip_prefix('a')?.parse::<usize>().ok()?;
-        typed_value(signature.parameters.get(index)?, name, &ty)?
-    } else {
-        IrValue::integer(ty.clone(), value.parse().ok()?).ok()?
+    let statements = match own.source.body.as_ref() {
+        Ok(statements) if !statements.is_empty() => statements,
+        _ => return Ok(None),
     };
-    if value.ty() != &ty || signature.result != ty.to_string() {
-        return None;
+    if statements.len() == 1
+        && let Statement::Return(Operand::Copy(parameter)) = &statements[0]
+        && !signature.is_result_in_memory
+    {
+        let Some(parameter_text) = signature.parameters.get(*parameter) else {
+            return Ok(None);
+        };
+        let (Some(parameter_type), Some(result_type)) =
+            (typed_type(parameter_text), typed_type(&signature.result))
+        else {
+            return Ok(None);
+        };
+        if parameter_type != result_type {
+            return Ok(None);
+        }
+        let Ok(mut function) = typed_function_header(name, result_type.clone(), signature) else {
+            return Ok(None);
+        };
+        let mut entry = BasicBlock::new("entry");
+        entry.push(IrInstruction::Return(Some(IrValue::register(
+            format!("a{parameter}"),
+            result_type,
+        ))));
+        function.blocks.push(entry);
+        return Ok(Some(function));
     }
-    let mut function = IrFunction::new("typed", ty.clone());
-    function.parameters = signature
+    if statements.len() != 2 {
+        return Ok(None);
+    }
+    let Statement::Assign(result_local, Rvalue::Load(place)) = &statements[0] else {
+        return Ok(None);
+    };
+    let Statement::Return(Operand::Copy(return_local)) = &statements[1] else {
+        return Ok(None);
+    };
+    if result_local != return_local || signature.is_result_in_memory {
+        return Ok(None);
+    }
+    let Some(result_type) = typed_type(&signature.result) else {
+        return Ok(None);
+    };
+    // MIR booleans are stored as bytes. The established emitter loads i8 and
+    // truncates to i1, while the first typed instruction family has no cast
+    // instruction yet.
+    if result_type == IrType::Integer(1) {
+        return Ok(None);
+    }
+
+    let Operand::Copy(parameter) = place.pointer else {
+        return Ok(None);
+    };
+    let Some(pointer_text) = signature.parameters.get(parameter) else {
+        return Ok(None);
+    };
+    let Some(pointer_type) = typed_type(pointer_text) else {
+        return Ok(None);
+    };
+    if pointer_type != IrType::Pointer {
+        return Ok(None);
+    }
+    let Ok(mut current) = emitter.types.resolve(place.ty, &own.scope.environment) else {
+        return Ok(None);
+    };
+    let mut offset = 0;
+    let mut unaligned = false;
+    for projection in &place.projections {
+        match projection {
+            rattle_ir::syntax::Projection::Field(variant, index) => {
+                let Ok(parts) = emitter.parts(current, *variant) else {
+                    return Ok(None);
+                };
+                let Some((field, field_offset)) = parts.get(*index) else {
+                    return Ok(None);
+                };
+                current = field;
+                offset += field_offset;
+            }
+            rattle_ir::syntax::Projection::Unaligned => unaligned = true,
+            _ => return Ok(None),
+        }
+    }
+    let Some(local_type) = own
+        .scope
+        .locals
+        .get(*result_local)
+        .and_then(|type_id| type_id.clone().ok())
+    else {
+        return Ok(None);
+    };
+    let Ok(form) = emitter.form(local_type) else {
+        return Ok(None);
+    };
+    let Some(local_text) = form
+        .registers()
+        .and_then(|types| (types.len() == 1).then(|| types[0].clone()))
+    else {
+        return Ok(None);
+    };
+    let Some(local_type) = typed_type(&local_text) else {
+        return Ok(None);
+    };
+    if local_type != result_type {
+        return Ok(None);
+    }
+    let Ok(layout) = emitter.layout(current) else {
+        return Ok(None);
+    };
+    let align = layout.align;
+    let Ok(mut function) = typed_function_header(name, result_type.clone(), signature) else {
+        return Ok(None);
+    };
+    let mut entry = BasicBlock::new("entry");
+    let pointer = IrValue::register(format!("a{parameter}"), IrType::Pointer);
+    let pointer = if offset == 0 {
+        pointer
+    } else {
+        let offset = IrValue::integer(IrType::Integer(64), u128::from(offset))?;
+        let result = "field_ptr";
+        entry.push(IrInstruction::GetElementPtr {
+            result: result.into(),
+            element_type: IrType::Integer(8),
+            pointer,
+            indices: vec![offset],
+        });
+        IrValue::register(result, IrType::Pointer)
+    };
+    entry.push(IrInstruction::Load {
+        result: "loaded".into(),
+        ty: result_type.clone(),
+        pointer,
+        align: if unaligned { 1 } else { align },
+    });
+    entry.push(IrInstruction::Return(Some(IrValue::register(
+        "loaded",
+        result_type,
+    ))));
+    function.blocks.push(entry);
+    Ok(Some(function))
+}
+
+fn typed_function_header(
+    name: String,
+    result_type: IrType,
+    signature: &Signature,
+) -> Result<IrFunction> {
+    let parameters = signature
         .parameters
         .iter()
         .enumerate()
@@ -1078,15 +1258,13 @@ fn typed_return_body(signature: &Signature, code: &Code<'_>) -> Option<String> {
                 attributes: Vec::new(),
             })
         })
-        .collect::<Option<Vec<_>>>()?;
-    let mut entry = BasicBlock::new("entry");
-    entry.push(IrInstruction::Return(Some(value)));
-    function.blocks.push(entry);
-    Some(function.body_to_ll())
-}
-
-fn typed_value(parameter: &str, name: &str, ty: &IrType) -> Option<IrValue> {
-    (parameter == ty.to_string()).then(|| IrValue::register(name, ty.clone()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| "typed MIR parameter has an unsupported LLVM type".to_string())?;
+    let mut function = IrFunction::new(name, result_type);
+    function.parameters = parameters;
+    function.is_fast = true;
+    function.attributes.push("#0".into());
+    Ok(function)
 }
 
 fn typed_type(text: &str) -> Option<IrType> {
