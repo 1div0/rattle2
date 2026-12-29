@@ -169,7 +169,7 @@ impl Target {
             "asan" | "tsan" | "armv7" | "armv7-gnu" => "lane-2",
             "simd128" | "web" | "miri" | "miri-scalar" | "miri-i686" | "miri-s390x"
             | "miri-i586" => "lane-3",
-            name => panic!("target {name} has no Cargo lane"),
+            name => unreachable!("target {name} has no Cargo lane"),
         }
     }
 
