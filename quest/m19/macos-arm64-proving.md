@@ -40,11 +40,7 @@ Implementation steps:
 - aarch64
 - linux - cross-checks byte-for-byte MIR and `sources.sha256` parity against Linux
 
-## Decisions
+## Related
 
-- Maintainer approved updating the host references in `AGENTS.md` and `.agents/skills/{rattle,antt}/SKILL.md` to include ARM64 macOS, then re-reviewing and merging this PR. See [maintainer decision](https://github.com/kixel-ai/snek/pull/587#issuecomment-8162950746).
-
-## Validation
-
-- Proven by Rattle on the pinned compiler and stored MIR: the existing x86-64 Linux and ARM64 Linux bundles from `origin/main` remain unchanged. The translator and all translated functions remain covered by the repository's existing differential interpreter checks.
-- Tested only on this branch: the ARM64 macOS bundle build and `snek prove --check` on `mini`, the corresponding ARM64 Linux check on `azure-arm`, and `just ci` on both hosts. Exact results and the final head SHA will be recorded after those runs.
+- **Decisions** Maintainer approved updating the host references in `AGENTS.md` and `.agents/skills/{rattle,antt}/SKILL.md` to include ARM64 macOS, then re-reviewing and merging this PR. See [maintainer decision](https://github.com/kixel-ai/snek/pull/587#issuecomment-8162950746).
+- **Validation** Proven by Rattle on the pinned compiler and stored MIR: the existing x86-64 Linux and ARM64 Linux bundles from `origin/main` remain unchanged. The translator and all translated functions remain covered by the repository's existing differential interpreter checks. Tested only on this branch: the ARM64 macOS bundle build and `snek prove --check` on `mini`, the corresponding ARM64 Linux check on `azure-arm`, and `just ci` on both hosts. Exact results and the final head SHA will be recorded after those runs.

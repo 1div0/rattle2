@@ -28,6 +28,10 @@ stdlib = "8cc90c5a440c35a05e797c2b179a55565a4cb7a6ce29f0799b7306fa1e7051b2"
 compiler = "3778dbb6ce548530f7918a315d531272d29c4626d535b08f36b1de11710a922b"
 stdlib = "8e311439ddddda579df71f286cf95ab0915fd9d799a4ff4b39e9ac1803cd9d24"
 
+[rattle.hosts.aarch64-darwin]
+compiler = "cca538d0c14e30985df6ba461fb5fb96fcb221949b2abb9a8f57a9015a00e5ff"
+stdlib = "0aa4e105b967e8627d7dee174f235240a40f3fb45fffe707eb218cd9cdb95e71"
+
 # What the crates port, or are compared with, by the commit that each was ported from.
 [upstream.moq]
 url = "https://github.com/moq-dev/moq"

@@ -62,12 +62,13 @@ Darwin)
 	link_args=()
 	sysroot=$(rustc --print sysroot)
 	cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
-	darwin_remap=("--remap-path-prefix=$repo=/rattle2" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$sysroot=/rust")
+	darwin_remap=("--remap-path-prefix=$repo=/snek" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$sysroot=/rust")
 	;;
 Linux)
 	target=aarch64-unknown-linux-musl
 	: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 	link_args=(--musl "$MIR2LLVM_MUSL")
+	unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
 	darwin_remap=()
 	;;
 *)
@@ -84,7 +85,7 @@ case "$commit" in
 3237c1496bb7566637d2bacf51c67d8c984d4e56 | 02de178b9799f273b1f11f84d6f565fd8d326263)
 	# These pins cannot build AnTT for another host. This later fork revision keeps their
 	# compiler and AnTT sources and adds only the static ARM64 bootstrap.
-	commit=61b15ed3e521d7670b9c33e7bc1008ba34b0bf8d
+	commit=3956803f0f04276b4a9d2f5acd49ad5a40f0605e
 	;;
 esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/rattle-arm64.XXXXXX")
@@ -104,8 +105,9 @@ fi
 
 cargo build --release -p mir2llvm --example hosted
 # As 64 modules, whatever the host has, since their number changes the bytes.
-"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" --lto none "$bootstrap/rattle.hosted.json" rattle::main \
-	64 "$output" "$work/libantt.a" "$unwind"
+if [ "$(uname -s)" = Linux ]; then libraries=("$work/libantt.a" "$unwind"); else libraries=("$work/libantt.a"); fi
+"${CARGO_TARGET_DIR:-target}/release/examples/hosted" "${link_args[@]}" "$bootstrap/rattle.hosted.json" rattle::main \
+	64 "$output" "${libraries[@]}"
 llvm-strip --strip-debug "$output"
 if [ "$(uname -s)" = Linux ]; then
 	rattle/static.sh "$output"

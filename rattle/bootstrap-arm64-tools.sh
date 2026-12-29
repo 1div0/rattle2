@@ -59,7 +59,7 @@ Darwin)
 	link_args=()
 	sysroot=$(rustc --print sysroot)
 	cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
-	export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo=/rattle2 --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$sysroot=/rust"
+	export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo=/snek --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$sysroot=/rust"
 	;;
 Linux)
 	: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
@@ -75,7 +75,7 @@ mkdir -p "$output"
 cargo build --release -p mir2llvm --example hosted
 for tool in join hosted_mir mirtext interpret lines; do
 	cp "$bootstrap/$tool.hosted.json" "$output/"
-	"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" --lto none "$output/$tool.hosted.json" "$tool::main" \
+	"${CARGO_TARGET_DIR:-target}/release/examples/hosted" "${link_args[@]}" "$output/$tool.hosted.json" "$tool::main" \
 		64 "$output/$tool"
 	llvm-strip --strip-debug "$output/$tool"
 	if [ "$(uname -s)" = Linux ]; then
