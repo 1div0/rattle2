@@ -167,6 +167,7 @@ fn pack<'a>(root: &'a Path, facts: &'a Facts) -> Pack<'a> {
         source_commit: COMMIT,
         rattle_commit: "12345678",
         maven_group: "ai.kixel",
+        kotlin: None,
         mir: ["demo", "demo_c", "demo_py", "demo_node"]
             .map(|name| (name.into(), "mir".into()))
             .into(),
@@ -338,6 +339,8 @@ fn refuses_stale_libraries_before_writing_even_the_first_wheel() -> Tested {
 
 #[test]
 fn wheel_and_sdist_agree() -> Tested {
+    super::python::check_version("1.0.0")?;
+    assert!(super::python::check_version("2.0.0-rc.1").is_err());
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let facts = facts();

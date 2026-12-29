@@ -96,6 +96,9 @@ pub(super) fn run(request: Request) -> Result<()> {
     let source = cargo_manifest(&repo, &folder, &library.name)?;
     let facts = Facts::read(&source, &repo.root)?;
     let package_version = &facts.version;
+    if languages.contains(&Language::Python) {
+        python::check_version(package_version)?;
+    }
     let settings = manifest.root();
     let group = kotlin::group(
         maven_group.as_deref(),
@@ -170,6 +173,10 @@ pub(super) fn run(request: Request) -> Result<()> {
         .with_context(|| format!("generate bindings for {program}"))?;
     }
 
+    let kotlin = languages
+        .contains(&Language::Kotlin)
+        .then(kotlin::Tools::discover)
+        .transpose()?;
     for tool in ["opt", "llc"] {
         check_llvm(tool)?;
     }
@@ -204,6 +211,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         rattle_commit: &settings.rattle.commit,
         mir: mir_inputs(&repo, &manifest, &library, &languages)?,
         maven_group: group,
+        kotlin,
     };
     build_native(
         &repo,
@@ -342,11 +350,8 @@ fn mir_inputs(
         for kind in kinds(*language) {
             let name = format!("{}_{}", library.name, kind.suffix);
             if !result.contains_key(&name) {
-                add_mir(
-                    &mut result,
-                    &name,
-                    repo.root.join(&repo.crates_dir).join(&name),
-                )?;
+                add_mir(&mut result, &name, repo.root.join(&repo.crates_dir).join(&name))
+                    .with_context(|| format!("need committed MIR for {name}. Run `snek ffi` for that language and `snek prove --write {name}`"))?;
             }
         }
     }
@@ -516,12 +521,6 @@ fn build_native(
     let mut jobs = Vec::new();
     for (kind, targets) in wanted.values() {
         let glue = format!("{name}_{}", kind.suffix);
-        let folder = repo.root.join(&repo.crates_dir).join(&glue);
-        ensure!(
-            folder.join("mir/rpkg.sha256").is_file(),
-            "{} has no committed MIR: run `snek ffi` for that language, and `snek prove --write {glue}`",
-            folder.display()
-        );
         jobs.extend(targets.iter().map(|it| (*kind, glue.clone(), *it)));
     }
     let mut tools = BTreeSet::new();
@@ -739,6 +738,7 @@ struct Pack<'a> {
     rattle_commit: &'a str,
     mir: BTreeMap<String, String>,
     maven_group: &'a str,
+    kotlin: Option<kotlin::Tools>,
 }
 
 impl Pack<'_> {

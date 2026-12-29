@@ -344,6 +344,7 @@ paths = [
   "rattle/wire_simd/mir/**",
   "record/**",
   "rust-toolchain.toml",
+  "snek-ffi/src/native/node.mjs",
   "snek-ffi/*/Cargo.toml",
   "snek-ts/**",
   "snek-release/**",

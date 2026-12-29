@@ -185,11 +185,11 @@ just ffi-release-consume                               # install those of `moq_w
 
 Put Git and LLVM 23 on `PATH`. All builds use `clang` (or `MIR2LLVM_CLANG`), `opt` and `llc`. Native builds also use `llvm-link`, `llvm-ar`, `llvm-nm` and the target linker (`ld.lld`, `ld64.lld` or `lld-link`). Windows needs `llvm-dlltool` and C export checks use `llvm-readobj`. Web builds use `wasm-ld` and Binaryen 133's `wasm-opt`.
 
-For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `kotlin-stdlib.jar` and `kotlinx-coroutines-core-jvm.jar` in the compiler installation's `lib/`, or takes their paths from `KOTLIN_STDLIB` and `COROUTINES`. The JAR and AAR use Maven group `ai.kixel` by default. Set `maven_group = "dev.moq"` in `[release.ffi.NAME]` in the root `snek.toml` to change it for one library. The command-line option takes precedence.
+For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `kotlin-stdlib.jar` and `kotlinx-coroutines-core-jvm.jar` in the compiler installation's `lib/`, or takes their paths from `KOTLIN_STDLIB` and `COROUTINES`. The JAR's POM uses Maven group `ai.kixel` by default. Set `maven_group = "dev.moq"` in `[release.ffi.NAME]` in the root `snek.toml` to change it for one library. The command-line option takes precedence.
 
 | Language | Package | Targets |
 |---|---|---|
-| Python | `cp311-abi3` and `cp315-abi3t` wheels, and an sdist that has their libraries | Linux, macOS and Windows |
+| Python | `cp311-abi3` and `cp315-abi3t` wheels, and an sdist that has their libraries. Hyphens in Cargo versions would split the wheel filename into extra fields and are refused | Linux, macOS and Windows |
 | Swift | One zip: a SwiftPM package around a static XCFramework | macOS, iOS and its simulator on ARM64 |
 | Kotlin and Java | A JAR that loads its own library, and an AAR | Linux, macOS and Windows, and Android |
 | C and C++ | An archive each, with files for CMake and `pkg-config` | All ten of `snek c` |

@@ -41,33 +41,52 @@ pub(super) fn group<'a>(
     Ok(group)
 }
 
-fn jar_path(variable: &str, file: &str) -> Result<PathBuf> {
-    let path = match env::var_os(variable) {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let compiler = if cfg!(windows) {
-                "kotlinc.bat"
-            } else {
-                "kotlinc"
+pub(super) struct Tools {
+    compiler: PathBuf,
+    stdlib: PathBuf,
+    coroutines: PathBuf,
+}
+
+impl Tools {
+    pub(super) fn discover() -> Result<Self> {
+        let program = if cfg!(windows) {
+            "kotlinc.bat"
+        } else {
+            "kotlinc"
+        };
+        let compiler = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .map(|folder| folder.join(program))
+            .find(|path| path.is_file())
+            .context("cannot find kotlinc on PATH")?
+            .canonicalize()?;
+        let jar = |variable: &str, file: &str| -> Result<PathBuf> {
+            let path = match env::var_os(variable) {
+                Some(path) => PathBuf::from(path),
+                None => compiler
+                    .parent()
+                    .and_then(Path::parent)
+                    .context("kotlinc has no installation directory")?
+                    .join("lib")
+                    .join(file),
             };
-            let path = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-                .map(|folder| folder.join(compiler))
-                .find(|path| path.is_file())
-                .context("cannot find kotlinc on PATH")?
-                .canonicalize()?;
-            path.parent()
-                .and_then(Path::parent)
-                .context("kotlinc has no installation directory")?
-                .join("lib")
-                .join(file)
+            ensure!(
+                path.is_file(),
+                "missing {file} at {} (set {variable})",
+                path.display()
+            );
+            Ok(path)
+        };
+        let stdlib = jar("KOTLIN_STDLIB", "kotlin-stdlib.jar")?;
+        let coroutines = jar("COROUTINES", "kotlinx-coroutines-core-jvm.jar")?;
+        for tool in ["javac", "jar"] {
+            run_tool(Command::new(tool).arg("--version"))?;
         }
-    };
-    ensure!(
-        path.is_file(),
-        "missing {file} at {} (set {variable})",
-        path.display()
-    );
-    Ok(path)
+        Ok(Self {
+            compiler,
+            stdlib,
+            coroutines,
+        })
+    }
 }
 
 fn jar(path: &Path) -> Result<ZipArchive<BufReader<File>>> {
@@ -143,27 +162,30 @@ impl Pack<'_> {
     pub(super) fn kotlin(&self, native: &Entries) -> Result<Vec<String>> {
         let name = self.name;
         let version = &self.facts.version;
-        let stdlib = jar_path("KOTLIN_STDLIB", "kotlin-stdlib.jar")?;
-        let coroutines = jar_path("COROUTINES", "kotlinx-coroutines-core-jvm.jar")?;
-        let manifest = member(&stdlib, "META-INF/MANIFEST.MF")?;
+        let tools = self
+            .kotlin
+            .as_ref()
+            .context("Kotlin toolchain was not resolved")?;
+        let manifest = member(&tools.stdlib, "META-INF/MANIFEST.MF")?;
         let kotlin = manifest
             .lines()
             .find_map(|line| line.strip_prefix("Implementation-Version: "))
             .context("kotlin-stdlib.jar has no Implementation-Version")?;
         let readers = self.bindings("kotlin/Readers.kt").is_file();
         let coroutine_version = readers
-            .then(|| member(&coroutines, "META-INF/kotlinx_coroutines_core.version"))
+            .then(|| {
+                member(
+                    &tools.coroutines,
+                    "META-INF/kotlinx_coroutines_core.version",
+                )
+            })
             .transpose()?;
         let pom = self.pom(kotlin, coroutine_version.as_deref())?;
-        // Check for a full JDK before launching either compiler invocation.
-        for tool in ["javac", "jar"] {
-            run_tool(Command::new(tool).arg("--version"))?;
-        }
         let temp = tempfile::tempdir_in(self.root)?;
         let stub = temp.path().join("fastnative.jar");
         let compiled = temp.path().join("compiled.jar");
         run_tool(
-            Command::new("kotlinc")
+            Command::new(&tools.compiler)
                 .arg(self.bindings("compileOnly/FastNative.kt"))
                 .arg("-d")
                 .arg(&stub),
@@ -179,9 +201,9 @@ impl Pack<'_> {
         sources.sort();
         // A unique module avoids two libraries installing the same META-INF file on Android.
         run_tool(
-            Command::new("kotlinc")
+            Command::new(&tools.compiler)
                 .args(["-module-name", name, "-classpath"])
-                .arg(env::join_paths([stub, coroutines])?)
+                .arg(env::join_paths([&stub, &tools.coroutines])?)
                 .args(sources)
                 .arg("-d")
                 .arg(&compiled),
@@ -216,10 +238,6 @@ impl Pack<'_> {
                 <uses-sdk android:minSdkVersion=\"24\" /></manifest>\n"
             );
             android.insert("AndroidManifest.xml".into(), manifest.into_bytes());
-            android.insert(
-                format!("META-INF/maven/{}/{name}/pom.xml", self.maven_group),
-                pom.as_bytes().to_vec(),
-            );
             self.attest(
                 &mut android,
                 "META-INF/snek-ffi.json",

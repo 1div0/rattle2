@@ -13,6 +13,15 @@ const PLATFORMS: [(&str, &str); 6] = [
     ("windows-arm64", "win_arm64"),
 ];
 
+/// A hyphen in the version introduces a build tag in a wheel filename (PEP 427).
+pub(super) fn check_version(version: &str) -> Result<()> {
+    ensure!(
+        !version.contains('-'),
+        "cannot use {version} as a Python wheel version. A hyphen separates fields in the filename"
+    );
+    Ok(())
+}
+
 impl Pack<'_> {
     pub(super) fn python(&self, libraries: &Libraries) -> Result<Vec<String>> {
         let name = self.name;
