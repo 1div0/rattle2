@@ -9,7 +9,7 @@ Eliminate four P0 memory-safety / UB classes in [`rattle/ffi_runtime`](/rattle/f
 3. **Eliminate safe-Go shared-memory mutation & slice-escape UAF:** remove `shared_[T].Read(func([]T))` and `changing_.Write(func([]byte))` from the safe Go API (replacing with `Copy()`, `CopyInto(dst)`, `At(i)`), since Go's type system cannot prevent writing through `[]T` or escaping slices past `defer release_()`.
 4. **Harden C++ & Swift ownership ergonomics:** make `handle(Raw *)` private in C++, delete rvalue `view(...)` overloads, annotate `as_ref()` with `[[clang::lifetimebound]]` + `&& = delete`, make `Bytes_mut` move-only (C++) / `~Copyable` (Swift), propagate C++ callback exceptions/invalid-handle returns through an error status instead of `std::terminate()`/`abort()`, and omit `Sendable` on `!Sync` Swift types.
 
-Non-goals: eliminating C's inherent ability to pass arbitrary garbage integers via casts outside the generated API, changing Python's `Exporter`/`abi3` runtime (owned by [PR #677](https://github.com/kixel-ai/snek/pull/677)), or rewriting `ffi_runtime` into direct LLVM trampolines (evaluated separately by [`spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md)).
+Non-goals: eliminating C's inherent ability to pass arbitrary garbage integers via casts outside the generated API, changing Python's `Exporter`/`abi3` runtime (owned by [PR #677](https://github.com/kixel-ai/snek/pull/677)), or rewriting `ffi_runtime` into direct LLVM trampolines (evaluated separately by [the spike note](/docs/direct-mir2llvm-ffi-spike.md)).
 
 ## Plan
 
@@ -44,7 +44,7 @@ Implementation steps:
 
 - [Enforce link/load-time ABI handshakes, nodiscard C status returns, and Node/Kotlin contract checks](/quest/m13/ffi-abi-handshakes-and-status-contracts.md) - companion C/C++/Kotlin/Node ABI contract hardening
 - [Harden mir2llvm C and JNI boundary validation under Facts::ALL](/quest/m13/harden-c-and-jni-boundary-validation.md) - hardens the LLVM crossing layer beneath these bindings
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - separate spike evaluating direct LLVM FFI trampolines over `ffi_runtime`
+- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/docs/direct-mir2llvm-ffi-spike.md) - separate spike evaluating direct LLVM FFI trampolines over `ffi_runtime`
 
 ## Hosts
 

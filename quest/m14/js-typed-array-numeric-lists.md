@@ -4,7 +4,7 @@
 
 Generalize [`snek-ts`](/snek-ts/src/lib.rs), [`mir2llvm/web.mjs`](/mir2llvm/web.mjs), and `snek-ffi`'s Node JS wrapper ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs)) from `u8`-only `Uint8Array` to matching JS TypedArrays (`Int8Array`, `Uint8Array`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `BigInt64Array`, `BigUint64Array`, `Float32Array`, `Float64Array`) for `copyOut`, `copyIn`, and scoped zero-copy `withView()` (introduced by [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) on all fixed-width numeric `Vec<T>` and `&[T]` lists (excluding `String`/`&str`, `bool`, `u128`/`i128`, and word-sized `usize`/`isize`), keeping plain Rattle `pub struct`s and explicit per-column conversions intact.
 
-Non-goals: introducing a bespoke auto-unpacking columnar-record ABI (which violates the 2026-12-24 explicit-copy decision in [`quest/m13/README.md`](/quest/m13/README.md#plan)), converting `bool`, `u128`/`i128`, or word-sized `usize`/`isize` lists to TypedArrays, rewriting Node's `.rt` N-API glue to call `napi_create_typedarray` before [`/quest/m13/spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md) settles, or extending Rattle's MIR proof beyond MIR.
+Non-goals: introducing a bespoke auto-unpacking columnar-record ABI (which violates the 2026-12-24 explicit-copy decision in [`quest/m13/README.md`](/quest/m13/README.md#plan)), converting `bool`, `u128`/`i128`, or word-sized `usize`/`isize` lists to TypedArrays, rewriting Node's `.rt` N-API glue to call `napi_create_typedarray` before [the direct trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) settles, or extending Rattle's MIR proof beyond MIR.
 
 ## Plan
 
@@ -75,4 +75,4 @@ Implementation steps:
 ## Related
 
 - [Layout-match mir2rs enums and emit TRef<'a> views for Value structs](/quest/m9/mir2rs-borrowed-value-views.md) - complementary zero-copy `&[T]` view ergonomics in Rust
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - settles FFI glue architecture before adding native N-API `napi_create_typedarray` in `.rt` glue
+- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/docs/direct-mir2llvm-ffi-spike.md) - settles FFI glue architecture before adding native N-API `napi_create_typedarray` in `.rt` glue
