@@ -42,9 +42,6 @@ fn ambient(name: &str) -> Result<Option<usize>> {
     let value = value
         .into_string()
         .map_err(|_| anyhow::anyhow!("{name} is not valid UTF-8"))?;
-    if value.trim().is_empty() {
-        return Ok(None);
-    }
     Ok(Some(parse(&value)?.get()))
 }
 

@@ -202,15 +202,15 @@ mod test {
         let other = pool(cache.path());
         let escaped = other.acquire().unwrap();
         assert!(escaped.file.is_none());
-        let (started, ready) = std::sync::mpsc::channel();
+        let (notify, started) = std::sync::mpsc::channel();
         let waiting = std::thread::spawn({
             let other = other.clone();
             move || {
-                started.send(()).unwrap();
+                notify.send(()).unwrap();
                 other.acquire()
             }
         });
-        ready.recv().unwrap();
+        started.recv().unwrap();
         drop(held);
         assert!(waiting.join().unwrap().unwrap().file.is_some());
         drop(escaped);
