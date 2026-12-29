@@ -146,7 +146,8 @@ group, err := cache.Begin(track.Value)
 cache.Push(group.Value, slab.Bytes_View(frame))
 
 // a borrow, not a copy
-chunk, err := cache.AsRef().Chunk(group.Value, 0)</code></pre>
+lent, err := cache.AsRef()
+chunk, err := lent.Chunk(group.Value, 0)</code></pre>
 				<pre class="swift" tabindex="0"><code>let cache = Cache.new(65536, 64, 1 &lt;&lt; 20)
 let group = try cache.begin(cache.open()!)!
 
@@ -184,8 +185,8 @@ slab_GroupId group = slab_Cache_begin(cache, track, &amp;status).value;
 slab_Cache_push(cache, group, slab_Bytes_view(frame, len), &amp;status);
 
 // a borrow, not a copy
-slab_Bytes_ref chunk =
-    slab_Cache_chunk(slab_Cache_as_ref(cache), group, 0, &amp;status);</code></pre>
+slab_Cache_ref lent = slab_Cache_as_ref(cache, &amp;status);
+slab_Bytes_ref chunk = slab_Cache_chunk(lent, group, 0, &amp;status);</code></pre>
 				<pre class="cpp" tabindex="0"><code>auto cache = slab::Cache::new_(65536, 64, 1 &lt;&lt; 20);
 auto group = cache.begin(cache.open().value).value;
 

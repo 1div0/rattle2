@@ -49,6 +49,7 @@ borrows = [
 "ffi_cases::passed::bytes_rest" = "bytes_rest"
 "ffi_cases::passed::bytes_total" = "bytes_total"
 "ffi_cases::passed::journal_bytes" = "journal_bytes"
+"ffi_cases::passed::journal_lent" = "journal_lent"
 "ffi_cases::passed::journal_room" = "journal_room"
 "ffi_cases::passed::room_fill" = "room_fill"
 "ffi_cases::tally::add" = "tally_add"
