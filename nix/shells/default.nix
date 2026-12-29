@@ -12,7 +12,7 @@ let
   llvm = pkgs.llvmPackages_23;
   llvmTools = pkgs.runCommand "llvm-tools" { } ''
     mkdir -p "$out/bin"
-    ln -s ${llvm.clang}/bin/clang ${lib.getBin llvm.llvm}/bin/{dsymutil,opt,llc,llvm-ar,llvm-dlltool,llvm-dwarfdump,llvm-link,llvm-nm,llvm-objcopy,llvm-objdump,llvm-pdbutil,llvm-readobj,llvm-size,llvm-strip,llvm-symbolizer} "$out/bin"
+    ln -s ${llvm.clang}/bin/clang ${lib.getBin llvm.llvm}/bin/{dsymutil,opt,llc,llvm-ar,llvm-dlltool,llvm-dwarfdump,llvm-link,llvm-lto2,llvm-nm,llvm-objcopy,llvm-objdump,llvm-pdbutil,llvm-readobj,llvm-size,llvm-strip,llvm-symbolizer} "$out/bin"
     ln -s ${lib.getBin llvm.lld}/bin/{ld.lld,ld64.lld,lld-link,wasm-ld} "$out/bin"
   '';
 in
