@@ -70,7 +70,11 @@ impl Consumer {
         let root = it.root();
         fs::create_dir_all(root.join("rattle")).unwrap();
         fs::copy(ours.join("snek.toml"), root.join("snek.toml")).unwrap();
-        fs::write(root.join(".gitignore"), "target/\n**/src/generated/\n").unwrap();
+        fs::write(
+            root.join(".gitignore"),
+            ".tmp/\ntarget/\n**/src/generated/\n",
+        )
+        .unwrap();
         for used in uses {
             let folder = root.join("rattle").join(used);
             fs::create_dir(&folder).unwrap();
@@ -363,9 +367,8 @@ fn a_build_takes_only_rust_that_is_not_stale() {
         let mut command = Command::new(&script);
         command
             .env("PATH", &bin)
-            // The old implementation used this as an internal bypass. A
-            // generated crate must still reject stale sources when it is set.
-            .env("SNEK_ALLOW_STALE_MIR", "1")
+            .env_remove("SNEK_ALLOW_MATERIALIZED")
+            .env("CARGO_PKG_NAME", "package")
             .env("CARGO_MANIFEST_DIR", &package)
             .current_dir(&package);
         if snek.is_some() {
@@ -444,6 +447,11 @@ fn a_build_takes_only_rust_that_is_not_stale() {
 #[test]
 #[cfg(feature = "rs")]
 fn every_translation_and_publish_command_refuses_stale_mir() {
+    // A child process supplies Cargo's environment to the real build entry point.
+    if std::env::var_os("MIR2RS_TEST_BUILD").is_some() {
+        assert_eq!(mir2rs::build(), std::process::ExitCode::SUCCESS);
+        return;
+    }
     let it = Consumer::new("slab", &["slab_store", "record"], &[]);
     // `snek test` asks Cargo for workspace metadata before reaching its
     // freshness gate. Supply the smallest workspace manifest for this
@@ -457,28 +465,6 @@ fn every_translation_and_publish_command_refuses_stale_mir() {
     // Let Cargo write the exact lockfile shape this synthetic workspace
     // expects. The command under test then uses `--locked`.
     it.run(Command::new("cargo").arg("generate-lockfile"), true);
-    let source = it.package().join("src/lib.rt");
-    fs::write(&source, "// changed after the proof\n").unwrap();
-    it.run(
-        Command::new("git")
-            .arg("add")
-            .arg(it.root().join("Cargo.toml"))
-            .arg(it.root().join("Cargo.lock"))
-            .arg(&source),
-        true,
-    );
-    it.run(
-        Command::new("git").args([
-            "-c",
-            "user.name=consumer-test",
-            "-c",
-            "user.email=consumer-test@example.invalid",
-            "commit",
-            "-qm",
-            "edit-after-proof",
-        ]),
-        true,
-    );
     let commands: &[&[&str]] = &[
         &["ffi", "pack", "slab"],
         &["rs", "emit", "slab"],
@@ -490,13 +476,118 @@ fn every_translation_and_publish_command_refuses_stale_mir() {
         &["test", "--no-cache"],
         &["upload", "slab", "--check"],
     ];
-    for words in commands {
-        let said = it.run(Command::new("snek").args(words.iter().copied()), false);
-        assert!(
-            said.contains("the MIR that Git has of slab is of other sources"),
-            "{words:?}: {said}"
+    let cargo = it.root().join("generated/slab");
+    fs::create_dir_all(&cargo).unwrap();
+    fs::copy(it.package().join("Cargo.toml"), cargo.join("Cargo.toml")).unwrap();
+    let build = |why: Option<&str>, edit: &str| {
+        let out = TempDir::new().unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "every_translation_and_publish_command_refuses_stale_mir",
+                "--nocapture",
+            ])
+            .env("CARGO_MANIFEST_DIR", &cargo)
+            .env("CARGO_PKG_NAME", "slab")
+            .env("OPT_LEVEL", "0")
+            .env("OUT_DIR", out.path())
+            .env("MIR2RS_TEST_BUILD", "1")
+            .env("SNEK_ALLOW_STALE_MIR", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8([result.stdout, result.stderr].concat()).unwrap();
+        assert_eq!(result.status.success(), why.is_none(), "{edit}: {said}");
+        if let Some(why) = why {
+            assert!(said.contains(why), "{edit}: {said}");
+            assert!(!out.path().join("lib.rs").exists());
+        } else {
+            for input in [
+                "slab/mir/sources.sha256",
+                "slab/src/lib.rt",
+                "slab_store/lemmas/Steps.antt",
+            ] {
+                assert!(
+                    said.contains(&format!(
+                        "cargo::rerun-if-changed={}/rattle/{input}",
+                        it.root().display()
+                    )),
+                    "{said}"
+                );
+            }
+        }
+    };
+    build(None, "before edits");
+    // Commit each mutation so that ffi pack sees a clean checkout.
+    it.snek(&["rs", "emit"], true);
+    for file in [
+        "rattle/slab/src/lib.rt",
+        "rattle/slab/specs/Lib.antt",
+        "rattle/slab/proofs/Lib.antt",
+        "rattle/slab_store/lemmas/Steps.antt",
+        "rattle/slab_store/src/store.rt",
+        "rattle/slab/src/new.rt",
+        "rattle/slab/snek.toml",
+        "snek.toml",
+    ] {
+        let path = it.root().join(file);
+        let before = fs::read_to_string(&path).ok();
+        let text = before.as_deref().unwrap_or_default();
+        let changed = match file {
+            "snek.toml" => {
+                let mut root: toml::Table = toml::from_str(text).unwrap();
+                root["rattle"]["commit"] = "1".repeat(40).into();
+                toml::to_string(&root).unwrap()
+            }
+            "rattle/slab/snek.toml" => text.replace("  \"slab::cache::impl-Cache::advance\",", ""),
+            _ => format!("{text}\n"),
+        };
+        assert_ne!(text, changed);
+        fs::write(&path, changed).unwrap();
+        it.run(Command::new("git").args(["add", "-A", "../.."]), true);
+        it.run(
+            Command::new("git").args([
+                "-c",
+                "user.name=consumer-test",
+                "-c",
+                "user.email=consumer-test@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "-qm",
+                file,
+            ]),
+            true,
         );
+        for words in commands {
+            let said = it.run(
+                Command::new("snek")
+                    .args(*words)
+                    .env("SNEK_ALLOW_STALE_MIR", "1"),
+                false,
+            );
+            assert!(
+                said.contains("the MIR that Git has of slab is of other sources"),
+                "{file} {words:?}: {said}"
+            );
+        }
+        build(Some("changed since"), file);
+        if let Some(before) = before {
+            fs::write(&path, before).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
     }
+    let said = it.snek(&["prove", "--write"], false);
+    assert!(said.contains("rattle/** -text"), "{said}");
+
+    fs::write(it.package().join("mir/cases.txt"), "changed").unwrap();
+    build(Some("cases.txt"), "skewed sibling");
+    let error = rattle_ir::proof::package(&it.package())
+        .err()
+        .expect("skewed MIR");
+    assert!(error.contains("cases.txt"), "{error}");
+    let said = it.snek(&["rs", "emit", "--allow-stale-mir"], false);
+    assert!(said.contains("cases.txt"), "{said}");
 }
 
 #[test]
@@ -553,7 +644,14 @@ fn a_package_that_is_not_whole_is_refused() {
     it.snek(&["rs", "materialize"], true);
 
     let mir = fs::read(generated.join("mir.rs")).unwrap();
-    fs::write(generated.join("mir.rs"), "// older").unwrap();
+    let mut edited = mir.clone();
+    edited[0] ^= 1;
+    fs::write(generated.join("mir.rs"), edited).unwrap();
+    let said = it.run(Command::new("cargo").args(["check", "--offline"]), false);
+    assert!(
+        said.contains("src/generated/mir.rs changed since it was materialized"),
+        "{said}"
+    );
     let said = it.snek(&["rs", "verify-package"], false);
     assert!(
         said.contains("mir.rs isn't the Rust of the crate's MIR"),
@@ -563,6 +661,11 @@ fn a_package_that_is_not_whole_is_refused() {
 
     let manifest = fs::read_to_string(package.join("Cargo.toml")).unwrap();
     for (from, to, expected) in [
+        (
+            "  \"/mir/sources.sha256\",\n",
+            "",
+            "the package lacks mir/sources.sha256",
+        ),
         ("  \"/specs/**\",\n", "", "the package lacks specs/"),
         (
             "  \"/src/**\",\n",

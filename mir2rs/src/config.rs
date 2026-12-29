@@ -86,6 +86,7 @@ pub fn build() -> ExitCode {
                 println!("cargo::rerun-if-changed={}", path.display());
             }
         }
+        proof::committed(&folder)?;
         for input in source_paths(&folder)? {
             println!("cargo::rerun-if-changed={}", input.display());
         }
@@ -193,7 +194,36 @@ fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
         }
         paths.push(file);
     }
+    // A ledger can only list files present at proof time. Also check what
+    // is on disk now so adding a module or proof invalidates the build.
+    for part in ["src", "specs", "lemmas", "proofs"] {
+        let dir = folder.join(part);
+        if dir.try_exists().map_err(|error| error.to_string())? {
+            check_new_sources(&dir, &paths)?;
+        }
+    }
     Ok(paths)
+}
+
+fn check_new_sources(dir: &Path, listed: &[PathBuf]) -> Result<()> {
+    let failed = |error| format!("can't read {}: {error}", dir.display());
+    for entry in fs::read_dir(dir).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let path = entry.path();
+        if entry.file_type().map_err(failed)?.is_dir() {
+            check_new_sources(&path, listed)?;
+        } else if matches!(
+            path.extension().and_then(|it| it.to_str()),
+            Some("rt" | "antt")
+        ) && !listed.contains(&path)
+        {
+            return Err(format!(
+                "{} changed since its MIR was proved (unlisted source)",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn bundled_path(name: &str) -> bool {
@@ -494,6 +524,8 @@ pub const MAP: &str = "mir.map";
 /// Writes the files of [`generate`] for the crate in this folder, whose package [`proof::package`] has.
 /// Leaves other files in `out` alone.
 pub fn write(folder: &Path, out: &Path, goal: Goal, exports: Option<&[String]>) -> Result<()> {
+    proof::committed(folder)?;
+    source_paths(folder)?;
     write_crate(folder, out, goal, exports).map(|_| ())
 }
 
@@ -503,8 +535,6 @@ fn write_crate(
     goal: Goal,
     exports: Option<&[String]>,
 ) -> Result<[&'static str; 6]> {
-    proof::committed(folder)?;
-    source_paths(folder)?;
     let files = proof::package(folder).and_then(|it| generate(folder, it, goal, exports));
     let files = files.map_err(|error| format!("{}: {error}", folder.display()))?;
     let names = files.each_ref().map(|(name, _)| *name);
