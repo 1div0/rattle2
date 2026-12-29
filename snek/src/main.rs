@@ -59,6 +59,8 @@ mod test;
 #[cfg(all(unix, feature = "rs"))]
 mod tester;
 mod toolchain;
+#[cfg(feature = "tv")]
+mod tv;
 #[cfg(unix)]
 mod unix;
 mod upstream;
@@ -341,7 +343,7 @@ enum Task {
     },
     /// Get the pinned Rattle and its proven standard library, and bootstrap the native runner on x86-64 Linux
     ///
-    /// That is 450 MB over public HTTPS. x86-64 and ARM64 Linux prove with them.
+    /// That is 450 MB over public HTTPS. x86-64 Linux, ARM64 Linux and ARM64 macOS prove with them.
     Toolchain {
         /// Get nothing, and exit with 0 if this `snek` proves on this host, or with 1 if not. This needs no repository
         #[arg(long)]
@@ -388,6 +390,9 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Validate LLVM IR against the MIR of [rs] exports with Z3 and Bitwuzla, before optimization
+    #[cfg(feature = "tv")]
+    Tv(tv::Task),
     /// Plan and bump the next release of a Cargo workspace
     ///
     /// The `[release]` of the snek.toml at the repository's root has its ceilings, groups and hooks. All of this is tested, and no
@@ -509,7 +514,7 @@ impl Host {
     fn with(repo: Repo, policy: Policy) -> Result<Self> {
         ensure!(
             can_prove(),
-            "this `snek` can't run the pinned Rattle on this host. x86-64 and ARM64 Linux can, the latter with the `llvm` feature"
+            "this `snek` can't run the pinned Rattle on this host. x86-64 Linux, ARM64 Linux and ARM64 macOS can with the `llvm` feature"
         );
         let manifest = repo.manifest()?;
         let caches = caches()?;
@@ -1579,6 +1584,11 @@ const fn can_prove() -> bool {
             target_os = "linux",
             target_arch = "aarch64"
         ))
+        || cfg!(all(
+            feature = "llvm",
+            target_os = "macos",
+            target_arch = "aarch64"
+        ))
 }
 
 /// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
@@ -1715,7 +1725,7 @@ fn ensure_fresh<'a>(
     };
     ensure!(
         stale.is_empty(),
-        "the MIR that Git has of {stale} is of other sources than these. On x86-64 or ARM64 Linux, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
+        "the MIR that Git has of {stale} is of other sources than these. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
     );
     Ok(())
 }
@@ -1995,6 +2005,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),
+        #[cfg(feature = "tv")]
+        Task::Tv(task) => tv::run(task),
         #[cfg(feature = "ffi")]
         Task::Ffi(task) => ffi::run(task).map(|()| ExitCode::SUCCESS),
     }
@@ -2065,6 +2077,11 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = checked::open_own() {
+        eprintln!("error: {error:#}");
+        return ExitCode::from(2);
     }
     let cli = if scale() {
         if std::env::var_os("SNEK_RUNNER").as_deref() != Some("rust".as_ref())

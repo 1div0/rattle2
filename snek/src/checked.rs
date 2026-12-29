@@ -28,8 +28,30 @@ pub const FOLDER: &str = "checked";
 /// otherwise, by days, and finds what a disk lost.
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The program that runs, also if a build replaced its file since it started.
-const OWN: &str = "/proc/self/exe";
+/// A build may replace the executable during a proof. Only Linux keeps a path to the running image.
+#[cfg(target_os = "macos")]
+static OWN: std::sync::OnceLock<File> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub fn open_own() -> Result<()> {
+    let path = std::env::current_exe().context("can't locate the running snek")?;
+    let file = File::open(path).context("can't read the running snek")?;
+    OWN.get_or_init(|| file);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn own() -> Result<Digest> {
+    use std::io::Seek;
+    let mut file = OWN.get().context("the running snek was not opened")?;
+    file.rewind()?;
+    hash(file)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn own() -> Result<Digest> {
+    hash(&File::open("/proc/self/exe").context("can't read the running snek")?)
+}
 
 /// Only reusable steps that passed or were reused, across both halves of a split proof.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -99,9 +121,7 @@ impl Tree {
                 .as_ref()
                 .map(|it| it.digest.as_bytes().to_vec())
                 .unwrap_or_default(),
-            hash(&File::open(OWN).context("can't read the running snek")?)?
-                .as_bytes()
-                .to_vec(),
+            own()?.as_bytes().to_vec(),
             toolchain.compiler.as_bytes().to_vec(),
             toolchain.stdlib.as_bytes().to_vec(),
             toolchain.checkout.as_bytes().to_vec(),

@@ -12,7 +12,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
 - ✅ Bundle static `rattle_format` and `antt` binaries inside the `stdlib` tarball and expose opt-in / changed-files-only `snek fmt [--check] [PATH...]` (rejected: building `rattle_format` on demand on every repo and skipping `antt fmt`; bulk-reformatting frozen shadow crates).
 
 1. **Bundle static `rattle_format` and `antt` binaries in `stdlib`:**
-   - Build `antt` as a **static** executable on both `x86_64-linux` (`x86_64-unknown-linux-musl`) and `aarch64-linux` (`aarch64-unknown-linux-musl`) in [`rattle/stdlib.sh`](/rattle/stdlib.sh) — rather than reusing the existing dynamically linked `cargo build --release` binary — verify it with `rattle/static.sh`, and bundle it as `stdlib/antt` (recording its license notice if needed). Match this for Darwin once [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md) lands.
+   - Build `antt` as a **static** executable on both `x86_64-linux` (`x86_64-unknown-linux-musl`) and `aarch64-linux` (`aarch64-unknown-linux-musl`) in [`rattle/stdlib.sh`](/rattle/stdlib.sh) — rather than reusing the existing dynamically linked `cargo build --release` binary — verify it with `rattle/static.sh`, and bundle it as `stdlib/antt` (recording its license notice if needed). Include native `antt` and `rattle_format` in the ARM64 macOS bundle as well.
    - Compile `rattle_format` (`tools/format/cli/src/main.rt`, depending only on `compiler/{base,base/walk,syntax}` + `library/std`) alongside `mirtext`/`interpret`/`lines` in [`rattle/steps.py`](/rattle/steps.py), [`rattle/hosted/compiler.py`](/rattle/hosted/compiler.py) (invoked by [`rattle/packages.sh`](/rattle/packages.sh)), and [`rattle/bootstrap-arm64-tools.sh`](/rattle/bootstrap-arm64-tools.sh) (verified static via `rattle/static.sh`), bundling it as `stdlib/rattle_format`.
    - Rebuild and upload the `x86_64-linux` and `aarch64-linux` `stdlib` tarballs and update [`snek.toml`](/snek.toml) + affected `sources.sha256` hashes. Note: `rattle_format` handles `#![...]` inner attributes and refuses BOMs, Unix shebang `#!` lines, or files where its token/AST equivalence check returns `WouldChangeProgram`.
 
@@ -28,10 +28,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
    - Add integration tests in `snek` covering `.rt` formatting, `.rt` `--check` pass/fail, `.rt` `WouldChangeProgram`/syntax refusal, `.antt` formatting and `--check`, idempotency (formatting twice is a no-op), skipping generated `snek ffi` files in both modes, and running on permanent crates (`rattle/snek_key`, `rattle/sha256`, `rattle/mir2llvm_wide`).
    - Document `snek fmt` in [`docs/proving.md`](/docs/proving.md) and [`docs/development.md`](/docs/development.md), keeping [`just/format.sh`](/just/format.sh) free of legacy shadow-port churn (optionally adding a `just fmt-rattle` helper recipe).
    - **Proven vs tested:** the bundled `rattle_format` binary is compiled `--unproved` (via `make_on_compiler` on x86-64 and `mir2llvm` on ARM64) and is **unproved and tested only** in `snek` (upstream `kixel-ai/rattle` maintains `tools/format/specs/Formatting.antt`, which `snek`'s `--unproved` build does not re-check). `snek fmt` CLI orchestration, `--check` diffing, `antt fmt`, static bundling, and skip rules are **tested only**.
-
-## Related
-
-- [Enable native aarch64-darwin proving on macOS via mir2llvm](/quest/m19/macos-arm64-proving.md) - Darwin `stdlib` bundle should include `antt` and `rattle_format` consistently once macOS proving lands
 
 ## Hosts
 
