@@ -2,13 +2,16 @@
 
 use crate::llvm;
 use crate::module::{Module, Report};
-use mir2llvm::{Facts, Options, Request, Target};
+use mir2llvm::web::{Description, Source as WebSource};
+use mir2llvm::{Binding, Facts, Options, Request, Target};
 use rattle_ir::interface::Interface;
 use rattle_ir::pkg::Package;
 use rattle_ir::syntax::Program;
 use rattle_ir::types::Types;
 use rattle_lower::lines::Lines;
 use std::path::Path;
+
+mod description;
 
 pub struct Subject {
     program: Program,
@@ -18,34 +21,86 @@ pub struct Subject {
     target: Target,
     /// Where each statement is written, for messages. Most crates have none.
     lines: Option<Lines>,
+    binding: Option<Binding>,
+    web: Option<WebSource>,
+    plain: Vec<String>,
 }
 
 impl Subject {
     /// Reads a crate's folder, without those of its exports that have no translation for this target.
     pub fn of_crate(
         folder: &Path,
+        package: Package,
         target: Target,
         untranslated: &[String],
+    ) -> Result<Subject, String> {
+        Self::of_crate_kind(folder, package, target, untranslated, None)
+    }
+
+    /// Check both sets of wasm32 shells against a single graph of internal bodies.
+    /// Plain exclusions never remove a requested web export.
+    pub fn of_web_crate(
+        folder: &Path,
+        package: Package,
+        untranslated: &[String],
+        selected: &[String],
+    ) -> Result<Subject, String> {
+        Self::of_crate_kind(
+            folder,
+            package,
+            Target::Wasm32,
+            untranslated,
+            Some(selected),
+        )
+    }
+
+    fn of_crate_kind(
+        folder: &Path,
+        package: Package,
+        target: Target,
+        untranslated: &[String],
+        selected: Option<&[String]>,
     ) -> Result<Subject, String> {
         let path = folder.join("snek.toml");
         let text = std::fs::read_to_string(&path).map_err(|it| format!("{path:?}: {it}"))?;
         let manifest: toml::Table = text.parse().map_err(|it| format!("{path:?}: {it}"))?;
-        let rs = manifest.get("rs").ok_or("the crate has no [rs]")?;
-        let exports = rs.get("exports").and_then(|it| it.as_array());
-        let mut exports: Vec<String> = exports
-            .into_iter()
-            .flatten()
-            .filter_map(|it| Some(it.as_str()?.to_string()))
-            .collect();
-        let stand_ins = rs.get("stand-ins").and_then(|it| it.as_table());
+        let c = manifest.get("c").and_then(|it| it.as_table());
+        let rs = manifest.get("rs").and_then(|it| it.as_table());
+        let binding = c.map(parse_binding).transpose()?;
+        let mut exports: Vec<String> = match &binding {
+            Some(binding) => binding.exports.keys().cloned().collect(),
+            None => list(rs.ok_or("the crate has no [rs]")?, "exports")?,
+        };
+        let web_paths = selected.map(|paths| {
+            if paths.is_empty() {
+                exports.clone()
+            } else {
+                paths.to_vec()
+            }
+        });
+        let stand_ins = rs
+            .and_then(|it| it.get("stand-ins"))
+            .and_then(|it| it.as_table());
         if exports.is_empty() {
             return Err("the crate exports nothing".into());
         }
-        let Package { program, interface } = rattle_ir::proof::package(folder)?;
-        for it in untranslated {
-            let index = exports.iter().position(|own| own == it);
-            exports.remove(index.ok_or_else(|| format!("{it} isn't an export"))?);
+        if selected.is_some() && binding.is_some() {
+            return Err("a web subject cannot have a C binding".into());
         }
+        let Package { program, interface } = package;
+        for it in untranslated {
+            if let Some(index) = exports.iter().position(|own| own == it) {
+                exports.remove(index);
+            } else {
+                return Err(format!("{it} isn't an export"));
+            }
+        }
+        let (web, plain) = if let Some(paths) = web_paths {
+            let plain = std::mem::replace(&mut exports, paths);
+            (Some(WebSource::read(folder, exports.clone())?), plain)
+        } else {
+            (None, Vec::new())
+        };
         let own = Subject {
             program,
             interface: Some(interface),
@@ -58,6 +113,9 @@ impl Subject {
             target,
             // Nothing that is checked depends on them.
             lines: Lines::read(folder).ok(),
+            binding,
+            plain,
+            web,
         };
         for it in untranslated {
             if own.translate(std::slice::from_ref(it)).is_ok() {
@@ -79,22 +137,23 @@ impl Subject {
             exports,
             target,
             lines: None,
+            binding: None,
+            web: None,
+            plain: Vec::new(),
         })
     }
 
     /// The module as `snek` ships it, with every fact on. For wasm32 it has none, as Rattle proves each for 64 bits alone.
     fn translate(&self, exports: &[String]) -> Result<String, String> {
         let request = Request {
-            exports,
+            exports: if self.binding.is_some() { &[] } else { exports },
+            binding: self.binding.as_ref(),
             interface: self.interface.as_ref(),
             stand_ins: &self.stand_ins,
             ..Request::default()
         };
         let options = Options {
             target: self.target,
-            no_builtins: exports.iter().any(|path| {
-                path.starts_with("mir2llvm_wide::") || path.starts_with("mir2llvm_wasm_rt::")
-            }),
             facts: match self.target {
                 Target::Wasm32 => Facts::default(),
                 _ => Facts::ALL,
@@ -106,11 +165,28 @@ impl Subject {
 
     /// Translates it, and goes through all of both.
     pub fn walk(&self) -> Result<Vec<Report>, String> {
+        if let Some(source) = &self.web {
+            let options = Options {
+                target: self.target,
+                facts: Facts::default(),
+                ..Options::default()
+            };
+            let web = mir2llvm::web::emit(source, &options, &self.plain)?;
+            return walk_web(self, &web.module.text, &web.description);
+        }
         let module = self.translate(&self.exports).map_err(|why| {
             let is_wrong = |it: &&String| self.translate(std::slice::from_ref(it)).is_err();
             let wrong: Vec<&String> = self.exports.iter().filter(is_wrong).collect();
             format!("{why}\nthese exports have no translation: {wrong:?}")
         })?;
+        if self.binding.is_some() {
+            return walk_c(
+                &self.program,
+                &module,
+                self.interface.as_ref().ok_or("missing C interface")?,
+                self.binding.as_ref().ok_or("C subject has no Binding")?,
+            );
+        }
         let mut reports = walk(&self.program, &module, &self.exports)?;
         if let Some(lines) = &self.lines {
             reports.iter_mut().for_each(|it| it.add_lines(lines));
@@ -119,9 +195,116 @@ impl Subject {
     }
 }
 
+fn list(table: &toml::Table, key: &str) -> Result<Vec<String>, String> {
+    table
+        .get(key)
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| format!("{key} isn't a list of paths"))?
+        .iter()
+        .map(|it| {
+            it.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{key} has a non-string path"))
+        })
+        .collect()
+}
+
+fn set(table: &toml::Table, key: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    Ok(list(table, key)?.into_iter().collect())
+}
+
+fn map(
+    table: &toml::Table,
+    key: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    table
+        .get(key)
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| format!("{key} isn't a map of paths"))?
+        .iter()
+        .map(|(path, name)| {
+            Ok((
+                path.clone(),
+                name.as_str()
+                    .ok_or_else(|| format!("{key}.{path} isn't a string"))?
+                    .to_owned(),
+            ))
+        })
+        .collect()
+}
+
+fn optional_set(
+    table: &toml::Table,
+    key: &str,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    match table.get(key) {
+        None => Ok(Default::default()),
+        Some(_) => set(table, key),
+    }
+}
+
+fn optional_map(
+    table: &toml::Table,
+    key: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    match table.get(key) {
+        None => Ok(Default::default()),
+        Some(_) => map(table, key),
+    }
+}
+
+fn parse_binding(table: &toml::Table) -> Result<Binding, String> {
+    Ok(Binding {
+        jni: table
+            .get("jni")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false),
+        exports: map(table, "exports")?,
+        imports: optional_map(table, "imports")?,
+        opaque: optional_set(table, "opaque")?,
+        handles: optional_set(table, "handles")?,
+        pointers: optional_set(table, "pointers")?,
+        borrows: optional_set(table, "borrows")?,
+        values: optional_map(table, "values")?,
+    })
+}
+
 /// Goes through all of a module and the MIR that it should be. What it reports is only true once [`settle`](crate::verdict::settle)
 /// has every goal proved.
 pub fn walk(program: &Program, module: &str, exports: &[String]) -> Result<Vec<Report>, String> {
     let module = llvm::parse(module)?;
     Ok(Module::new(Types::new(program), &module).check(exports))
 }
+
+fn walk_c(
+    program: &Program,
+    module: &str,
+    interface: &Interface,
+    binding: &Binding,
+) -> Result<Vec<Report>, String> {
+    let module = llvm::parse_imports(module, binding.imports.values())?;
+    Ok(Module::new(Types::new(program), &module).check_c(binding, interface))
+}
+
+fn walk_web(
+    subject: &Subject,
+    module: &str,
+    description: &Description,
+) -> Result<Vec<Report>, String> {
+    let drops = description::validate(subject, description)?;
+    let parsed = llvm::parse(module)?;
+    if parsed.target != llvm::Target::Wasm32 {
+        return Err("web wrapper target is not wasm32".into());
+    }
+    Ok(
+        Module::new(Types::new(&subject.program), &parsed).check_web(
+            description,
+            &drops,
+            &subject.plain,
+        ),
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod controls;

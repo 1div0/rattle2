@@ -5,6 +5,7 @@ members = [
   "json",
   "kuic_buffer",
   "mir2llvm",
+  "mir2llvm-fuzz",
   "mir2llvm-tv",
   "mir2rs",
   "mir2rs-rt",
@@ -59,6 +60,7 @@ rand = { version = "0.10.5", default-features = false }
 rand_pcg = "0.10.3"
 kio = "0.7.3"
 mir2llvm = { path = "mir2llvm" }
+mir2llvm-tv = { path = "mir2llvm-tv" }
 mir2rs = { path = "mir2rs" }
 rattle-fixtures = { path = "rattle-ir/fixtures" }
 rattle-ir = { path = "rattle-ir" }

@@ -548,7 +548,10 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi-release-consume",
         "ffi-release-reproduce",
         "mir2llvm",
+        "mir2llvm-fuzz",
+        "mir2llvm-fuzz-rt",
         "mir2llvm-tv",
+        "mir2llvm-tv-heavy",
         "mir2llvm-web",
         "plans",
         "plans-standing",
@@ -557,6 +560,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "snek-ffi-kotlin",
         "snek-ffi-libraries",
         "snek-ffi-python",
+        "snek-tv",
         "tools",
     ];
     assert_eq!(read_the_flake, expected);
@@ -687,6 +691,25 @@ fn each_answer_is_at_its_place() {
         Ok(())
     });
     assert_eq!(failed.unwrap_err().to_string(), "no 50");
+}
+
+#[test]
+fn a_run_reuses_its_busy_cargo_directory() {
+    let folder = TempDir::new().unwrap();
+    let scratch = Scratch::new(folder.path(), 1).unwrap();
+    let first = scratch.target("no-avx2-fma").unwrap();
+    let persistent = first.folder.clone();
+    let other = Scratch::new(folder.path(), 1).unwrap();
+    let private = other.target("no-avx2-fma").unwrap();
+    assert!(private.folder.starts_with(&other.folder));
+    drop(other);
+    assert!(!private.folder.exists());
+    let second = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| scratch.target("no-avx2-fma").unwrap());
+        drop(first);
+        waiter.join().unwrap()
+    });
+    assert_eq!(second.folder, persistent);
 }
 
 #[test]

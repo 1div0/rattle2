@@ -179,3 +179,13 @@ fn eviction_keeps_another_checkouts_pass() {
     let store = Store::open(cache, now).unwrap();
     assert_eq!(recent.said(&folder, &store, now).as_deref(), Some("new"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_running_program_hashes_the_same_each_time() {
+    open_own().unwrap();
+    let file = File::open(std::env::current_exe().unwrap()).unwrap();
+    let whole = hash(&file).unwrap();
+    assert_eq!(own().unwrap(), whole);
+    assert_eq!(own().unwrap(), whole);
+}
