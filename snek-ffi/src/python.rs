@@ -658,8 +658,8 @@ impl Writer<'_> {
             .base
             .as_ref()
             .map_or(String::new(), |it| format!("({it})"));
-        // Python rejects every user subclass. The generated owner is the one exception
-        // to its reference class's @final, which typing cannot express directly.
+        // The reference hook rejects direct subclasses and cooperative multiple inheritance.
+        // Only the generated owner may inherit in the stub, which @final cannot express.
         let exception = if it.base.is_some() {
             "  # type: ignore[misc]"
         } else {
