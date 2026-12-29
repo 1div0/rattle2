@@ -340,44 +340,30 @@ before LLVM optimization. Linking, allocator behavior, ThinLTO behavior and
 all measurements here are tested only.
 
 The pinned x86-64 command was run on Azure with LLVM 23.1.6, Rust 1.100.1 and
-the Intel Xeon 6973P-C:
+the Intel Xeon 6973P-C. `just llvm-bench` uses the mimalloc object exposed as
+`MIR2LLVM_TEST_ALLOCATOR` by the pinned `nix develop .#llvm` shell:
 
 ```
-just llvm-bench run --runs 3 --cgus 1,4,64 \
-  --allocator mimalloc=/nix/store/f714g1pds3ag93fxhz2sjrk339ckvpkn-mimalloc-3.5.3/lib/mimalloc.o \
-  moq_wire moq_track
+nix develop .#llvm --command bash -lc \
+  'quest gate python3 mir2llvm/bench/bench.py run --runs 3 --cgus 1,4,64 \
+   --allocator "mimalloc=$MIR2LLVM_TEST_ALLOCATOR" moq_wire moq_track'
 ```
 
 The release build and gate started, but `perf` reported
 `<not supported>` for both `instructions` and `cycles` before the first row.
-No x86-64 numeric row is claimed because the harness requires those counters
-to subtract startup and check parity. The wall time, peak RSS and binary size
-are consequently unreported for this run as well, rather than being mixed
-with rows from a different harness.
+The harness aborts before emitting a row in that case, so this run produced no
+numeric instructions, cycles, wall-time, peak-RSS or binary-size row. The
+counters are needed by this harness's startup subtraction, while wall time,
+RSS and binary size do not themselves require PMU counters. The requested
+Fedora run was also attempted, but its `perf` workload was not visible inside
+the benchmark sandbox. No x86-64 numeric row is claimed from either attempt.
 
 The pinned standard-library bundle has `library/heap` contracts and bodies,
 but no linkable allocator object. No `library/heap` rows are claimed, and
-mimalloc is not used as a substitute for that allocator. The hosted
-self-compilation fixture also remains unavailable on this checkout. Its
-generator now writes `hosted_example.hosted.json`, while the runner expects
-the older `.tmp/hosted.json` package format and rejects the copied file for a
-missing `schema_version`. No self-compilation timing is claimed.
-
-The wasm lane is available and passed. `just llvm-web` ran all 26 tests, and
-`just web-bench` reproduced these pinned x86-64 gzip sizes, in bytes. The
-first value in each pair is the Wasm package and the second includes the
-runtime and JavaScript glue:
-
-| Package | `-Oz` | `-O3` |
-|---|---:|---:|
-| `moq_auth` | 37,163 / 50,471 | 48,797 / 62,105 |
-| `moq_wire` | 84,889 / 102,967 | 113,770 / 131,848 |
-| `moq_wire`, read only | 33,963 / 48,744 | 44,876 / 59,657 |
-| `moq_wire`, read and write | 44,214 / 59,143 | 61,146 / 76,075 |
-| `moq_wire`, per-message | 26,309 / 39,729 | 33,382 / 46,802 |
-| `moq_route` | 268,105 / 282,363 | 568,274 / 582,532 |
-| `moq_track` | 98,895 / 112,527 | 146,919 / 160,551 |
-| `qmux` | 82,746 / 96,264 | 115,482 / 129,000 |
+mimalloc is not used as a substitute for that allocator. The hosted Rattle
+self-compilation benchmark was not run on this checkout. `just hosted` only
+regenerates the hosted example fixture and does not build `rattle::main`, so
+no self-compilation timing is claimed.
 
 The one-CGU system allocator remains the default until the unavailable PMU,
 heap-object and hosted self-compilation lanes provide comparable data.
@@ -594,16 +580,16 @@ By the name of the construct, and of the function that has it:
 
 | | Exports | the former WebAssembly GC backend | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
 |---|---:|---:|---:|---:|---:|
-| `moq_auth` | 41 | 55,153 / 65,466 | 37,163 / 50,467 | 48,797 / 62,101 | 23% |
-| `moq_wire` | 24, and 10 for the former | 129,748 / 145,483 | 84,889 / 102,963 | 113,770 / 131,844 | 29%, with 14 more exports |
-| `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,963 / 48,740 | 44,876 / 59,653 | 28% |
-| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,214 / 59,139 | 61,146 / 76,071 | 33% |
-| `moq_wire`, per-message read and write | 14 | — | 26,309 / 39,725 | 33,382 / 46,798 | — |
-| `moq_route` | 55 | 627,815 / 639,271 | 268,105 / 282,359 | 568,274 / 582,528 | 56% |
-| `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,523 | 146,919 / 160,547 | 36% |
-| `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,260 | 115,482 / 128,996 | 40% |
+| `moq_auth` | 41 | 55,153 / 65,466 | 37,163 / 50,471 | 48,797 / 62,105 | 23% |
+| `moq_wire` | 24, and 10 for the former | 129,748 / 145,483 | 84,889 / 102,967 | 113,770 / 131,848 | 29%, with 14 more exports |
+| `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,963 / 48,744 | 44,876 / 59,657 | 28% |
+| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,214 / 59,143 | 61,146 / 76,075 | 33% |
+| `moq_wire`, per-message read and write | 14 | — | 26,309 / 39,729 | 33,382 / 46,802 | — |
+| `moq_route` | 55 | 627,815 / 639,271 | 268,105 / 282,363 | 568,274 / 582,532 | 56% |
+| `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,527 | 146,919 / 160,551 | 36% |
+| `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,264 | 115,482 / 129,000 | 40% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,143 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,729 bytes with the four files. The generic exports remain for compatibility.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the JavaScript that lends a slice. That is 820 bytes, but the former backend's column was measured with an earlier 415. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
