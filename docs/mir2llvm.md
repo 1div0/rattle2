@@ -104,7 +104,7 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 | `linux-x64` including C bindings | 56,586 | 159 | 19 |
 | `wasm32` including web wrappers | 53,936 | 158 | 26 |
 
-[`coverage.toml`](../mir2llvm-tv/coverage.toml) lists each exception by path and target. The gate fails on a missing or stale entry.
+[`coverage.toml`](../mir2llvm-tv/coverage.toml) lists each exception by target: unreached items by LLVM symbol, the others by MIR path. The gate fails on a missing or stale entry.
 
 - **Nine exports of `boundary` have no LLVM**, as `mir2llvm` refuses them: they take a closure from C or use one of Rust's stand-ins. For wasm32 it refuses seven more, which wake a thread, have an `Atomic<u64>` or [a constant past 32 bits](#what-it-refuses-at-32-bits).
 - **Ten exports of `kuic_connection` have no LLVM on either target.** They depend on the [Rust stand-in for `kuic_provider`](../rattle/kuic_connection/README.md). The gate checks each export still lacks a translation. It never substitutes the proof model for the provider.
