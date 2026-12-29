@@ -3,7 +3,7 @@
 use crate::{
     cores::Cores,
     repo::Pins,
-    store::{Hashing, Store, copy},
+    store::{Hashing, Store, copy, hash},
 };
 use anyhow::{Context, Result, bail, ensure};
 use snek::{
@@ -15,13 +15,14 @@ use snek::{
 use std::os::unix::fs::PermissionsExt;
 use std::{
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
+    time::Duration,
 };
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::NamedTempFile;
 mod interpret;
 mod marks;
 mod print;
@@ -33,8 +34,23 @@ mod tool;
 pub(crate) mod worker;
 
 const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
-const CODE: &str = concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST"));
+// Older workers create the directory before locking it and don't take .gate.
+const LEGACY_GRACE: Duration = Duration::from_secs(60 * 60);
+// This marker is embedded in the executable so a copied worker cannot hide a
+// change to the sandbox implementation from the cache key.
+#[used]
+static SOURCE_MARKER: &[u8] =
+    concat!("SNEK_SANDBOX_DIGEST=", env!("SNEK_SANDBOX_DIGEST")).as_bytes();
 
+fn source() -> Result<Digest> {
+    let source = SOURCE_MARKER
+        .strip_prefix(b"SNEK_SANDBOX_DIGEST=")
+        .context("invalid sandbox source marker")?;
+    std::str::from_utf8(source)
+        .context("sandbox source marker isn't UTF-8")?
+        .parse()
+        .context("invalid sandbox source digest")
+}
 pub struct Done {
     pub status: u8,
     pub outputs: Outputs,
@@ -51,50 +67,95 @@ pub(crate) struct Sealed {
     checkout: PathBuf,
     commit: String,
     work_root: PathBuf,
-    code: &'static str,
+    worker: Digest,
+    image_tools: Digest,
+    source: Digest,
 }
 impl Sealed {
     fn digest(&self) -> Digest {
-        Digest::of_parts([
+        let parts = vec![
             LAYOUT.as_bytes(),
             self.commit.as_bytes(),
-            self.code.as_bytes(),
-        ])
+            self.source.as_bytes(),
+        ];
+        #[cfg(feature = "scale-stub")]
+        let scale = crate::scale().then_some(b"scale-stub".as_slice());
+        #[cfg(not(feature = "scale-stub"))]
+        let scale: Option<&[u8]> = None;
+        Digest::of_parts(parts.into_iter().chain(scale))
     }
+}
+
+fn tool_version(program: &str, args: &[&str]) -> Result<Digest> {
+    let output = match Command::new(program).args(args).output() {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Digest::of_parts([
+                b"missing".as_slice(),
+                program.as_bytes(),
+            ]));
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("can't run {program} for image cache key"));
+        }
+    };
+    ensure!(
+        output.status.success(),
+        "{program} failed while reading its version: {}",
+        code(&output)
+    );
+    Ok(Digest::of_parts([
+        output.stdout.as_slice(),
+        output.stderr.as_slice(),
+    ]))
 }
 
 impl Sandbox {
     pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
+        Self::new_with_images(caches, pins, false)
+    }
+
+    pub fn new_with_images(caches: &Path, pins: &Pins, need_image_tools: bool) -> Result<Self> {
         let work_root = caches.join("snek/work");
         fs::create_dir_all(&work_root)?;
-        sweep_stale(&work_root)?;
-        let sealed = Sealed {
-            stdlib: pins.stdlib.clone(),
-            checkout: pins.checkout.clone(),
-            commit: pins.commit.clone(),
-            work_root,
-            code: if crate::scale() {
-                "scale stub (no proof)"
-            } else {
-                CODE
-            },
-        };
-        for folder in [&sealed.stdlib, &sealed.checkout] {
-            ensure!(folder.is_dir(), "missing {}", folder.display());
-            freeze(folder)?;
-        }
+        sweep_stale(&work_root, LEGACY_GRACE)?;
         let worker = std::env::current_exe()?;
         // Unit tests run inside libtest, which has no __step entry point.
         #[cfg(test)]
         let worker = std::env::var_os("SNEK_WORKER")
             .map(PathBuf::from)
             .unwrap_or(worker);
+        let worker_hash = hash(&File::open(&worker)?)?;
+        // Foreign image scripts may invoke either compiler. Probe them only
+        // when this repository has an image plan, so ordinary proof and test
+        // runs work on hosts without a C or Rust compiler.
+        let image_tools = if need_image_tools {
+            let cc = tool_version("cc", &["--version"])?;
+            let rustc = tool_version("rustc", &["-vV"])?;
+            Digest::of_parts([cc.as_bytes(), rustc.as_bytes()])
+        } else {
+            Digest::of(&[])
+        };
+        let source = source()?;
+        let sealed = Sealed {
+            stdlib: pins.stdlib.clone(),
+            checkout: pins.checkout.clone(),
+            commit: pins.commit.clone(),
+            work_root,
+            worker: worker_hash,
+            image_tools,
+            source,
+        };
+        for folder in [&sealed.stdlib, &sealed.checkout] {
+            ensure!(folder.is_dir(), "missing {}", folder.display());
+        }
         let places = vec![
             pins.stdlib.clone().into(),
             pins.stdlib_hash.clone().into(),
             pins.checkout.clone().into(),
             pins.commit.clone().into(),
-            sealed.code.into(),
+            image_tools.to_string().into(),
+            source.to_string().into(),
             worker.into(),
         ];
         Ok(Self {
@@ -111,6 +172,12 @@ impl Sandbox {
     }
     pub fn digest(&self) -> Digest {
         self.sealed.digest()
+    }
+    pub fn worker_digest(&self) -> Digest {
+        self.sealed.worker
+    }
+    pub fn image_tools_digest(&self) -> Digest {
+        self.sealed.image_tools
     }
     pub fn run(
         &self,
@@ -225,39 +292,85 @@ fn thaw(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn sweep_stale(root: &Path) -> Result<()> {
+fn remove_work(dir: &Path) -> io::Result<()> {
+    // An interruption after directory removal can leave just the sibling lock.
+    if dir.try_exists()? {
+        thaw(dir)?;
+        fs::remove_dir_all(dir)?;
+    }
+    Ok(())
+}
+
+fn report_cleanup(path: &Path, result: io::Result<()>) {
+    if let Err(error) = result
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("can't clean up {}: {error}", path.display());
+    }
+}
+
+fn sweep_stale(root: &Path, grace: Duration) -> Result<()> {
+    let gate = crate::store::open_lock(root.join(".gate"))?;
+    gate.lock()?;
     for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("work.")
-        {
-            continue;
+        match entry {
+            Ok(entry) => report_cleanup(&entry.path(), sweep_entry(&entry, grace)),
+            Err(error) => report_cleanup(root, Err(error)),
         }
-        let path = entry.path();
-        let Ok(lock) = OpenOptions::new().write(true).open(path.join(".lock")) else {
-            continue;
-        };
-        // PID liveness is not safe across PID namespaces. Ownership of this
-        // per-directory lock is the only condition used for sweeping.
-        if lock.try_lock().is_err() {
-            continue;
-        }
-        if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            return Err(e.into());
+    }
+    Ok(())
+}
+
+// PID liveness is unreliable across namespaces. Probe the lock and close it
+// before deleting anything on Windows. The sweep still holds .gate.
+fn unlocked(path: &Path) -> io::Result<bool> {
+    let lock = File::options().read(true).write(true).open(path)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn sweep_entry(entry: &fs::DirEntry, grace: Duration) -> io::Result<()> {
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    let Some(name) = name.strip_prefix("work.") else {
+        return Ok(());
+    };
+    let path = entry.path();
+    let kind = entry.file_type()?;
+    if kind.is_file() && name.ends_with(".lock") && unlocked(&path)? {
+        remove_work(&path.with_extension(""))?;
+        fs::remove_file(path)?;
+    } else if kind.is_dir()
+        && !path.with_added_extension("lock").try_exists()?
+        && entry
+            .metadata()?
+            .modified()?
+            .elapsed()
+            .is_ok_and(|age| age > grace)
+    {
+        let legacy = path.join(".lock");
+        if !legacy.try_exists()? || unlocked(&legacy)? {
+            remove_work(&path)?;
         }
     }
     Ok(())
 }
 
 pub struct Work<'a> {
-    dir: TempDir,
+    lock: Option<File>,
+    dir: PathBuf,
     commit: &'a str,
-    _lock: File,
 }
 impl Drop for Work<'_> {
     fn drop(&mut self) {
-        let _ = thaw(self.dir.path());
+        let result = remove_work(&self.dir).and_then(|()| {
+            drop(self.lock.take());
+            fs::remove_file(self.dir.with_added_extension("lock"))
+        });
+        report_cleanup(&self.dir, result);
     }
 }
 
@@ -268,16 +381,19 @@ impl Sealed {
         image: Option<&str>,
         has_checkout: bool,
     ) -> Result<Work<'_>> {
+        let gate = crate::store::open_lock(self.work_root.join(".gate"))?;
+        gate.lock()?;
         let dir = tempfile::Builder::new()
             .prefix(&format!("work.{}.", std::process::id()))
             .tempdir_in(&self.work_root)?;
-        let lock = crate::store::open_lock(dir.path().join(".lock"))?;
+        let lock = File::create_new(dir.path().with_added_extension("lock"))?;
         lock.lock()?;
         let work = Work {
-            dir,
+            lock: Some(lock),
+            dir: dir.keep(),
             commit: &self.commit,
-            _lock: lock,
         };
+        drop(gate);
         for name in ["proofs", "crates", "tests", "tmp", "home", "kept"] {
             fs::create_dir(work.path(name))?;
         }
@@ -286,6 +402,8 @@ impl Sealed {
                 Some(name) => crate::image::place(name, path)?,
                 None => relative(path)?.to_owned(),
             };
+            // Older sweepers would mistake this input for an idle worker's lock.
+            ensure!(!path.starts_with(".lock"), "reserved work path .lock");
             ensure!(
                 !path.starts_with("tmp") && !path.starts_with("kept") && !path.starts_with("home"),
                 "input in scratch space"
@@ -297,7 +415,7 @@ impl Sealed {
             copy(&mut File::open(from)?, &mut file)?;
             mode(&to, 0o444)?;
         }
-        for entry in fs::read_dir(work.dir.path())? {
+        for entry in fs::read_dir(&work.dir)? {
             let entry = entry?;
             if entry.file_type()?.is_dir()
                 && !["tmp", "home", "kept"]
@@ -308,24 +426,27 @@ impl Sealed {
             }
         }
         #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
-            if has_checkout {
-                std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
-            }
+        std::os::unix::fs::symlink(&self.stdlib, work.path("stdlib"))?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&self.stdlib, work.path("stdlib"))?;
+        if has_checkout {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&self.checkout, work.path("rattle"))?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&self.checkout, work.path("rattle"))?;
         }
-        mode(work.dir.path(), 0o555)?;
+        mode(&work.dir, 0o555)?;
         Ok(work)
     }
 }
 
 impl Work<'_> {
     pub fn path(&self, name: impl AsRef<Path>) -> PathBuf {
-        self.dir.path().join(name)
+        self.dir.join(name)
     }
     pub fn command(&self, name: &str) -> Command {
         let mut cmd = Command::new(name);
-        cmd.current_dir(self.dir.path())
+        cmd.current_dir(&self.dir)
             .env_clear()
             .stdin(Stdio::null())
             .env("HOME", "home")

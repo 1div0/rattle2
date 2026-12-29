@@ -5,7 +5,7 @@ use crate::draft::{Draft, joined};
 use snek_ledger::command::{
     AN_ANTT, AN_BODIES, AN_CHECKED_LOGIC, AN_CODEGEN_INTERFACE, AN_CODEGEN_OUTPUT, AN_CONTRACTS, AN_CRATE_NAME, AN_EXPORT_OUTPUT,
     AN_INTERFACE, AN_LIBRARY_CRATES, AN_LOGIC, AN_LOGIC_HASHES, AN_MIR, AN_O3, AN_OUTPUT, AN_SPEC, AN_TESTS, AN_THREADS,
-    AN_WHOLE_PROGRAM, BODIES, CONTRACTS, INTERFACE, RATTLE, THEOREM, TYPING, VERDICT,
+    AN_UNTRACKED, AN_WHOLE_PROGRAM, BODIES, CONTRACTS, INTERFACE, RATTLE, THEOREM, TYPING, VERDICT,
 };
 use snek_ledger::ledger::Source;
 
@@ -134,6 +134,7 @@ pub fn start_proof(step: &[u8], output: &[u8]) -> Draft
 {
     let mut draft = start(step, output);
     option(&mut draft, &AN_THREADS, &THREADS);
+    draft.say(&AN_UNTRACKED);
     draft
 }
 

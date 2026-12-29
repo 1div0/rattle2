@@ -511,7 +511,10 @@ impl Host {
         } else {
             None
         };
-        let sandbox = Sandbox::new(&caches, &pins, &store)?;
+        let need_image_tools = manifest
+            .crates()
+            .any(|folder| manifest.foreign(folder).is_some());
+        let sandbox = Sandbox::new_with_images(&caches, &pins, need_image_tools)?;
         let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
         let compiler = match (&runner, policy) {
@@ -529,6 +532,8 @@ impl Host {
             compiler,
             stdlib: pins.stdlib_hash.clone(),
             checkout: pins.commit.clone(),
+            worker: sandbox.worker_digest(),
+            image_tools: sandbox.image_tools_digest(),
             sandbox: sandbox.digest(),
         };
         Ok(Host {
@@ -778,7 +783,7 @@ impl Host {
                     &crates
                 };
                 plan.add(inputs, &mode, &self.logic, &self.tools, None)?;
-                asks.note(&plan, &crates, &mode, self.declared(chain).map(|it| it.1))?;
+                asks.note(&plan, inputs, &mode, self.declared(chain).map(|it| it.1))?;
                 wanted.push((last.folder.clone(), *target, plan.newest()));
             }
         }
@@ -1284,6 +1289,9 @@ impl Host {
         was: Was,
         runner: Option<(&Verdicts, usize)>,
     ) -> Result<()> {
+        if scale() {
+            return Ok(());
+        }
         let last = match runner {
             Some(_) => None,
             None => self.repo.record(&aim.folder, target)?,
@@ -1313,6 +1321,7 @@ impl Host {
         to: &Path,
         is_executable: bool,
     ) -> Result<()> {
+        ensure!(!scale(), "the scale harness cannot write proof outputs");
         let mode = if is_executable { 0o755 } else { 0o644 };
         if older.restore(to, digest, mode)? {
             return Ok(());
@@ -1380,8 +1389,8 @@ impl Host {
             Some(it) => it,
             None => {
                 let json = read(printed)?.into_bytes();
-                let package =
-                    Package::read(&json).map_err(|it| anyhow::anyhow!("print.sh gave {it}"))?;
+                let package = Package::read(&json)
+                    .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
                 if let Some(c) = c {
                     let binding = binding::of(c);
                     rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
@@ -1930,8 +1939,14 @@ fn json_error(error: &str) {
 }
 
 /// The scale harness is a separate invocation. It must never produce a usable proof receipt.
+#[cfg(feature = "scale-stub")]
 fn scale() -> bool {
     std::env::args_os().nth(1).is_some_and(|it| it == "__scale")
+}
+
+#[cfg(not(feature = "scale-stub"))]
+fn scale() -> bool {
+    false
 }
 
 fn main() -> ExitCode {

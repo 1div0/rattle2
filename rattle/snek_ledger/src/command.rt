@@ -26,6 +26,7 @@ pub const AN_CODEGEN_INTERFACE: [u8; 19] = *b"--codegen-interface";
 pub const AN_CODEGEN_OUTPUT: [u8; 16] = *b"--codegen-output";
 pub const AN_EXPORT_OUTPUT: [u8; 15] = *b"--export-output";
 pub const AN_CONTRACTS: [u8; 11] = *b"--contracts";
+pub const AN_UNTRACKED: [u8; 11] = *b"--untracked";
 pub const AN_ANTT: [u8; 6] = *b"--antt";
 pub const AN_SPEC: [u8; 6] = *b"--spec";
 pub const AN_BODIES: [u8; 8] = *b"--bodies";
@@ -103,6 +104,7 @@ fn is_setting(word: &[u8]) -> bool
         || word == AN_CRATE_NAME.as_slice()
         || word == AN_LIBRARY_CRATES.as_slice()
         || word == AN_TESTS.as_slice()
+        || word == AN_UNTRACKED.as_slice()
         || word == AN_MIR.as_slice()
         || word == AN_O3.as_slice()
         || word == AN_WHOLE_PROGRAM.as_slice()

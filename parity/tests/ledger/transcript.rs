@@ -31,6 +31,8 @@ impl<'a> Transcript<'a> {
         it.bytes.extend(toolchain.compiler.as_bytes());
         it.text(&toolchain.stdlib);
         it.text(&toolchain.checkout);
+        it.bytes.extend(toolchain.worker.as_bytes());
+        it.bytes.extend(toolchain.image_tools.as_bytes());
         it.bytes.extend(toolchain.sandbox.as_bytes());
         it.number(plan.steps().count());
         let mut names = Vec::new();

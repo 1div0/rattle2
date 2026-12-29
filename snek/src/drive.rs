@@ -73,6 +73,7 @@ struct ExecutionContext<'a> {
     store: &'a Store,
     sandbox: &'a Sandbox,
     folders: &'a BTreeMap<String, String>,
+    trials: Digest,
     #[cfg(feature = "llvm")]
     hosted: Option<&'a Builder>,
     #[cfg(feature = "llvm")]
@@ -103,6 +104,7 @@ pub fn run(
         store,
         sandbox,
         folders,
+        trials: session.toolchain().trials(),
         #[cfg(feature = "llvm")]
         hosted,
         #[cfg(feature = "llvm")]
@@ -244,7 +246,7 @@ fn try_execute(
     resolved: &Resolved,
     context: &ExecutionContext<'_>,
 ) -> Result<(u8, Outputs, String)> {
-    let kept_at = trial_cache(step, resolved.toolchain, context.repo, context.folders);
+    let kept_at = trial_cache(step, context.trials, context.repo, context.folders);
     let before = match &kept_at {
         Some(path) => unpacked(path, context.store)?,
         None => None,

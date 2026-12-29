@@ -13,7 +13,7 @@ pub fn hex(digest: &Digest) -> String {
     text
 }
 
-fn unhex(text: &str) -> Option<Digest> {
+pub fn unhex(text: &str) -> Option<Digest> {
     let text = text.as_bytes();
     if text.len() != 64 {
         return None;

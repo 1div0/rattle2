@@ -2,7 +2,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.snek_ledger.specs.Commands use Text
 from Rattle.snek_ledger.specs.Steps use Has
-from Rattle.snek_ledger.types use ledger-Step as Step, command-AN_ANTT as AN_ANTT, command-AN_CODEGEN_INTERFACE as AN_CODEGEN_INTERFACE, command-AN_CONTRACTS as AN_CONTRACTS, command-AN_INTERFACE as AN_INTERFACE
+from Rattle.snek_ledger.types use ledger-Step as Step, command-AN_ANTT as AN_ANTT, command-AN_CODEGEN_INTERFACE as AN_CODEGEN_INTERFACE, command-AN_CONTRACTS as AN_CONTRACTS, command-AN_INTERFACE as AN_INTERFACE, command-AN_UNTRACKED as AN_UNTRACKED
 use Rattle.snek_ledger.types as ledger
 from Rattle.snek_plan.specs.Crates use is_one_of, stem
 from Rattle.snek_plan.specs.Plans use AreNeeded, Is, IsLibrary, steps_of, used
@@ -106,7 +106,7 @@ mod _ {steps : List Step} {from to : List ℕ} where
   also : {id : ℕ} {this that : Draft} → Has to id → this ≡ that → Is steps from id this → Is steps to id that
   also {id} needed same is = subst (Is steps to id) same (record {
     step = is.step; needed = needed; is_step = is.is_step; sealed = is.sealed; command = is.command; outputs = is.outputs;
-    no_more = is.no_more; all_inputs = is.all_inputs; apart = is.apart
+    no_more = is.no_more; no_less = is.no_less; apart = is.apart
   })
 
   moved : {one : Crate} {logics : Logic} {these those : List Planned} {own : Planned}

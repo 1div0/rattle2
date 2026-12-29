@@ -5,6 +5,7 @@ use crate::plan::{From, Kind, Plan, Step, StepId};
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 #[cfg(test)]
@@ -22,11 +23,25 @@ pub struct Toolchain {
     pub stdlib: String,
     /// The pinned commit of Rattle's checkout, for the steps that see it.
     pub checkout: String,
+    /// The worker used for non-proof steps.
+    pub worker: Digest,
+    /// The host compiler versions used by image steps.
+    pub image_tools: Digest,
     /// What starts a step and brings back its outputs, with the tools that it sees.
     pub sandbox: Digest,
 }
 
 impl Toolchain {
+    /// What AnTT's cache for trials depends on. The worker only starts the compiler for one, so another build of `snek` keeps it.
+    pub fn trials(&self) -> Digest {
+        Digest::of_parts([
+            b"snek trial 1".as_slice(),
+            self.compiler.as_bytes(),
+            self.stdlib.as_bytes(),
+            self.sandbox.as_bytes(),
+        ])
+    }
+
     /// What it is for this step.
     pub fn digest(&self, step: &Step) -> Digest {
         let checkout = if step.has_checkout {
@@ -34,12 +49,27 @@ impl Toolchain {
         } else {
             ""
         };
-        Digest::of_parts([
+        let mut parts = vec![
             b"snek 1".as_slice(),
             self.compiler.as_bytes(),
             self.stdlib.as_bytes(),
             checkout.as_bytes(),
             self.sandbox.as_bytes(),
+        ];
+        let direct_axioms = step.command.first().is_some_and(|it| it == "axioms");
+        if !crate::ledger::is_proof_command(step, true) && !direct_axioms {
+            parts.push(self.worker.as_bytes());
+        }
+        if step.kind.serves_foreign() && step.command.len() == 1 {
+            parts.push(self.image_tools.as_bytes());
+        }
+        let sandbox = Digest::of_parts(parts);
+        Digest::of_parts([
+            b"snek 1".as_slice(),
+            self.compiler.as_bytes(),
+            self.stdlib.as_bytes(),
+            checkout.as_bytes(),
+            sandbox.as_bytes(),
         ])
     }
 }
@@ -315,6 +345,11 @@ impl<'a> Session<'a> {
             State::Reused(outputs) | State::Passed(outputs) => Some(outputs),
             _ => None,
         }
+    }
+
+    /// What runs the steps.
+    pub fn toolchain(&self) -> &Toolchain {
+        &self.toolchain
     }
 
     /// Which steps may reuse what an earlier run made.
