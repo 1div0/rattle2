@@ -63,11 +63,8 @@ run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek
 
 # The MIR that this host lacks, from the releases of this repository. It fails if a crate was edited since its MIR was made.
 [setup.mir]
-# Fetch also runs for tasks that need only the MIR, whose passes are independent of the tool that fetched it.
-run = '''
-cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek
-.tmp/targets/setup/debug/snek fetch
-'''
+after = ["snek"]
+run = ".tmp/targets/setup/debug/snek fetch"
 
 [tests.remote-sync]
 tier = "gate"
@@ -139,6 +136,7 @@ run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --che
 tier = "gate"
 after = ["snek"]
 paths = [
+  "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
   # The library of several crates whose glue `snek ffi` writes for this, as Git only has its hashes.
@@ -175,7 +173,7 @@ if rattle/snek.sh toolchain --can-prove; then
   if [ "$(uname -m)" = x86_64 ]; then
     rattle/snek.sh prove --check
   else
-    nix develop .#llvm --command rattle/snek.sh prove --check
+    nix/with-llvm.sh rattle/snek.sh prove --check
   fi
   # Compare the native search with the same transcript as moq_relay/tests/handoff.rs.
   handoff() {
@@ -191,7 +189,7 @@ if rattle/snek.sh toolchain --can-prove; then
     rattle/test_runner.sh
   else
     # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.
-    nix develop .#llvm --command rattle/snek.sh prove --executable native_klaw_handoff snek_runner
+    nix/with-llvm.sh rattle/snek.sh prove --executable native_klaw_handoff snek_runner
     handoff
     # The Rust decides here, and the runner has to say the same of each crate without a [foreign]. It refuses the others, as no
     # verdict is about their x86-64 executables here.
@@ -199,10 +197,11 @@ if rattle/snek.sh toolchain --can-prove; then
     rattle/snek.sh status --json $own > .tmp/rust.json
     SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json $own | diff .tmp/rust.json -
     # The runner also has to refuse the plans of a planner that lies.
-    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" SNEK_WORKER="$SNEK_BIN" cargo test -q -p snek --bin snek runner:: -- --ignored
+    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" SNEK_WORKER="$SNEK_BIN" cargo test -q --target-dir .tmp/targets/setup -p snek --bin snek runner:: -- --ignored
     # One that fails must fail this too, or the Rust was compared with itself.
     if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
   fi
+  rm -f .tmp/proofs/native_klaw_handoff.mir .tmp/proofs/native_klaw_lifecycle.mir
 else
   rattle/snek.sh fetch
 fi
@@ -212,12 +211,11 @@ fi
 [tests.standalone]
 tier = "gate"
 # It has no LLVM, so on ARM64 it takes the tools that the proofs compiled again after an edit.
-after = ["mir", "prove"]
+after = ["mir", "prove", "snek"]
 # As above, and other hosts translate what the releases have.
 cache = false
 run = """
-cargo build -q -p snek
-snek/tests/standalone.sh "${CARGO_TARGET_DIR:-target}/debug/snek"
+snek/tests/standalone.sh "$PWD/.tmp/targets/setup/debug/snek"
 """
 
 [tests.clippy]
@@ -552,6 +550,7 @@ run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/plans-standing" cargo test -p parity 
 [tests.mir2llvm]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
   "nix/shells/llvm.nix",
@@ -630,7 +629,12 @@ after = ["mir"]
 run = """
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm"
 cargo test -p mir2llvm
-nix develop .#llvm --command "$CARGO_TARGET_DIR/debug/examples/check" gate
+# The hosted allocator fixture needs the LLVM shell's mimalloc object. Darwin links ASan with its clang.
+if [ "$(uname)" = Darwin ] || [ -z "${MIR2LLVM_TEST_ALLOCATOR:-}" ]; then
+  nix develop .#llvm --command "$CARGO_TARGET_DIR/debug/examples/check" gate
+else
+  nix/with-llvm.sh "$CARGO_TARGET_DIR/debug/examples/check" gate
+fi
 """
 
 # That Rattle's interpreter and the web packages of `mir2llvm` agree in Node, Bun and Chromium, what its runtime for wasm32 does, and what its
@@ -638,6 +642,7 @@ nix develop .#llvm --command "$CARGO_TARGET_DIR/debug/examples/check" gate
 [tests.mir2llvm-web]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
   "nix/shells/llvm.nix",
@@ -696,7 +701,7 @@ run = """
 # The translator reads the sources of a web package, and `moq_mux_core` has some of another repository.
 .tmp/targets/setup/debug/snek fetch --sources moq_mux_core
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-web"
-nix develop .#llvm --command cargo test -p mir2llvm --test web
+nix/with-llvm.sh cargo test -p mir2llvm --test web
 """
 
 # That every function that `mir2llvm` writes for these crates means what its MIR does, by Z3 and Bitwuzla, but for those that
@@ -783,6 +788,7 @@ run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p sn
 [tests.snek-ffi-c]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
   "flake.lock",
@@ -859,6 +865,7 @@ snek-ffi/test.sh
 [tests.snek-ffi-libraries]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
   "ffi/library.toml",
@@ -991,10 +998,13 @@ after = ["snek", "mir"]
 run = '''
 set -euo pipefail
 export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+out=$(mktemp -d .tmp/emit.XXXXXX)
+trap 'rm -rf "$out"' EXIT
+export out
 git grep --untracked -lz '^\[rs\]' -- 'rattle/**/snek.toml' |
   xargs -0 -r -P "$(nproc)" -n 1 bash -c '
     it=${1#rattle/}
-    rattle/snek.sh rs emit "${it%/snek.toml}" || { echo "mir2rs refuses $1" >&2; exit 1; }
+    rattle/snek.sh rs emit "${it%/snek.toml}" --out "$out/${it%/snek.toml}" || { echo "mir2rs refuses $1" >&2; exit 1; }
   ' _
 '''
 
@@ -1110,6 +1120,7 @@ fi
 [tests.snek-ffi-python]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "nix/shells/llvm.nix",
   "*/Cargo.toml",
   "Cargo.*",
@@ -1192,6 +1203,7 @@ snek-ffi/python/test.sh
 [tests.snek-ffi-kotlin]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "nix/shells/llvm.nix",
   "*/Cargo.toml",
   "Cargo.*",
@@ -1272,6 +1284,7 @@ nix develop .#kotlin --command snek-ffi/kotlin/test.sh
 [tests.snek-ffi-javascript]
 tier = "gate"
 paths = [
+  "nix/with-llvm.sh",
   "nix/shells/llvm.nix",
   "*/Cargo.toml",
   "Cargo.*",

@@ -27,7 +27,7 @@ Implementation steps:
      - C & C++ tarballs (`CMakeLists.txt`, `pkg-config`, symbol verification against headers).
      - Python `cp311-abi3` / `cp315-abi3t` wheels (`RECORD` SHA-256 digests, `WHEEL`/`METADATA`) and sdist.
      - Swift SwiftPM zip + static XCFramework (`Info.plist`, no Xcode required).
-     - Kotlin/Java JAR + Android AAR (`pom.xml` / manifest).
+     - Kotlin/Java JAR + Android AAR (`pom.xml` / manifest, replacing hardcoded `snek.ffi` with a configurable `--maven-group` / `[release.ffi.<name>].maven_group` defaulting to `ai.kixel` per the 2026-12-28 maintainer decision in [`snek-ffi-publish.md`](/quest/m20/snek-ffi-publish.md)).
      - Go cgo module (`go.mod`, headers, static libs).
      - Node npm package (`package.json`, `.node` binaries) and Web (`--lang web`, `snek js` npm package).
    - Embed deterministic `snek-ffi.json` attestations (version, git commit, Rattle commit, MIR digests, targets, per-file SHA-256) and enforce all existing fail-closed checks (stale library, missing symbol, non-zero archive timestamps, missing license/repository, incompatible semver break).

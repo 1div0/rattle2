@@ -24,9 +24,7 @@ pub(crate) fn run(
 ) -> Result<ExitCode> {
     let mut host = Host::open()?;
     let has_out = out.is_some();
-    if let Some(out) = out {
-        host.out = out;
-    }
+    host.out = out;
     let level = match o3 {
         true => Some(Level::O3),
         false => executable.then_some(Level::Default),
@@ -68,7 +66,7 @@ pub(crate) fn run(
             runner.confirm(&host.toolchain)?;
         }
         println!(
-            "nothing changed since this host checked all of this, which said the following; --recheck does it again, and also writes .tmp/proofs"
+            "nothing changed since this host checked all of this, which said the following; --recheck does it again, and --out DIR also exports MIR"
         );
         print!("{said}");
         return Ok(ExitCode::SUCCESS);
