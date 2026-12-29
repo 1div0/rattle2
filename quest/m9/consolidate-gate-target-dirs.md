@@ -47,5 +47,4 @@ Decided 2026-12-28 (maintainer, `/quest-import` [#647](https://github.com/kixel-
 
 ## Related
 
-- [Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts](/quest/m9/narrow-gate-blast-radius-and-ffi-parallelism.md) - reuses `.tmp/targets/setup` (not a new `setup-ffi` dir) for feature-scoped `[setup.snek-ffi]`
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR simplifying `quest.toml` `[tests.ffi]`
