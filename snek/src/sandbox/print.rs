@@ -7,11 +7,21 @@ pub(super) fn package(
     run_program: bool,
     text: &mut String,
 ) -> Result<u8> {
-    let [_, folder, libraries, exports, shown, interpreted, calls] = args else {
+    let [
+        _,
+        name,
+        folder,
+        libraries,
+        exports,
+        shown,
+        interpreted,
+        calls,
+    ] = args
+    else {
         bail!("invalid printing command")
     };
     let leaf = |p: &str| p.rsplit('/').next().unwrap_or_default().to_owned();
-    let name = leaf(folder);
+    ensure!(leaf(folder) == *name, "wrong program for printing");
     let mir = format!("proofs/{name}.mir");
     if run_program {
         let program = process::output(&mut work.executable(&format!("proofs/{name}"))?)?;
@@ -29,7 +39,7 @@ pub(super) fn package(
     cmd.args([
         "package",
         &mir,
-        &name,
+        name,
         &format!("ours/{folder}/src/main.rt"),
         &format!("proofs/{name}.expansion"),
         &format!("proofs/{name}.rti"),

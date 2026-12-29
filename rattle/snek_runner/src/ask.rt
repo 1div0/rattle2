@@ -45,7 +45,7 @@ impl Action {
             Claim::Trial => self == Action::Check || self == Action::Status,
             Claim::Tested(_) => self == Action::Tests || self == Action::Status,
             Claim::Unproved => self == Action::Build,
-            Claim::Answered => self == Action::Prove,
+            Claim::Answered(_) => self == Action::Prove,
         }
     }
 }
@@ -107,7 +107,7 @@ fn aim(from: &mut Reader) -> Result<Aim, String> {
         4 => Claim::Tested(output(from)?),
         5 => Claim::Trial,
         6 => Claim::Unproved,
-        7 => Claim::Answered,
+        7 => Claim::Answered(output(from)?),
         it => return Err(format!("{it} is no claim")),
     };
     Ok(Aim { claim, needs: from.list(|it| it.number())? })

@@ -7,7 +7,7 @@ use snek::cases::{self, Case};
 use snek::explain::Record;
 use snek::ledger::Target;
 use snek::manifest::{self, Entry, Host, Manifest, Root};
-use snek::modules::{declares_foreign, of_program};
+use snek::modules::{may_declare_foreign, of_program};
 use snek::plan::{Crate, Foreign, Logic, Tools};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,7 +68,7 @@ pub fn crate_of(
         folder: folder.to_owned(),
         files,
         below: Vec::new(),
-        is_foreign: sources.values().any(|it| declares_foreign(it)),
+        is_foreign: sources.values().any(|it| may_declare_foreign(it)),
         of_program: of_program(sources),
     }
 }

@@ -117,16 +117,19 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
 
     # A tiny toolchain whose archive digest covers the compressed bytes.
     # Its four-byte compiler cannot build a runner. The standalone test uses the real one.
-    environment["SNEK_RUNNER"] = "rust"
     tar = io.BytesIO()
     with tarfile.open(fileobj=tar, mode="w") as archive:
         info = tarfile.TarInfo("stdlib/rattle")
         info.size = 4
         archive.addfile(info, io.BytesIO(b"tool"))
+        manifest = f"{sha(b'tool')}  rattle\n".encode()
+        info = tarfile.TarInfo("stdlib/stdlib.manifest.sha256")
+        info.size = len(manifest)
+        archive.addfile(info, io.BytesIO(manifest))
     bundle = packed(tar.getvalue())
     commit = "0" * 40
     config.write_text(base + f'[rattle]\ncommit = "{commit}"\nhosts = {{}}\n')
-    run("toolchain", error="which has none")
+    run("toolchain", "--unsafe-rust-runner", error="which has none")
     # A host that can prove takes its own compiler and stdlib bundle.
     config.write_text(base + f'[rattle]\ncommit = "{commit}"\n' + "".join(
         f'[rattle.hosts.{host}]\ncompiler = "{sha(b"tool")}"\nstdlib = "{sha(bundle)}"\n'
@@ -134,14 +137,14 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
     (root / "snek/rattle" / commit / "src").mkdir(parents=True)
     stdlib = f"/public/stdlib-{sha(bundle)}.tar.zst"
     objects[stdlib] = b"wrong"
-    run("toolchain", error="not the pinned")
+    run("toolchain", "--unsafe-rust-runner", error="not the pinned")
     objects[stdlib] = bundle
     pins = config.read_text()
     config.write_text(pins.replace(sha(b"tool"), sha(b"other")))
-    run("toolchain", error="not the pinned")
+    run("toolchain", "--unsafe-rust-runner", error="not the pinned")
     assert not (root / "snek/rattle" / commit / ("stdlib-" + sha(bundle))).exists()
     config.write_text(pins)
-    run("toolchain")
+    run("toolchain", "--unsafe-rust-runner")
     # Missing mir_url is refused instead of falling back to GitHub Releases.
     config.write_text(base.replace('mir_url = "https://store.test/public/"\n', ""))
     run("upload", "--check", error="mir_url")

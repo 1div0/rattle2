@@ -167,11 +167,20 @@ if [ "$(uname -s):$(uname -m)" = Linux:aarch64 ] || [ "$(uname -s):$(uname -m)" 
 	fi
 fi
 
+# Cover every regular file, including both logics and the hosted helpers.
+rm -rf "$work/bundle/stdlib/crates/"*.cache
+(
+	cd "$work/bundle/stdlib"
+	find . -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
+		printf '%s\0' "${file#./}"
+	done | xargs -0 sha256sum
+) >"$work/bundle/stdlib.manifest.sha256"
+mv "$work/bundle/stdlib.manifest.sha256" "$work/bundle/stdlib/"
+
 # Every step starts without AnTT's cache, so nobody needs one. A file in both logics is stored once.
 # shellcheck disable=SC2016 # The inner Bash expands it.
 if [ "$native" = 1 ]; then
 	native_exec "$work/bundle" bash -euo pipefail -c '
-	rm -rf stdlib/crates/*.cache
 	(cd stdlib/checked_logic && find . -type f -print0) | while IFS= read -r -d "" file; do
 		if cmp -s "stdlib/checked_logic/$file" "stdlib/checked_linux_logic/$file"; then
 			ln -f "stdlib/checked_logic/$file" "stdlib/checked_linux_logic/$file"
@@ -182,7 +191,6 @@ if [ "$native" = 1 ]; then
 else
 	rattle/sandbox.sh --offline --empty-home --bind "$work/bundle" /bundle bash -euo pipefail -c '
 	cd /bundle
-	rm -rf stdlib/crates/*.cache
 	(cd stdlib/checked_logic && find . -type f -print0) | while IFS= read -r -d "" file; do
 		if cmp -s "stdlib/checked_logic/$file" "stdlib/checked_linux_logic/$file"; then
 			ln -f "stdlib/checked_logic/$file" "stdlib/checked_linux_logic/$file"

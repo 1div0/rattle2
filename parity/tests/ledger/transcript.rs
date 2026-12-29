@@ -146,7 +146,7 @@ impl<'a> Transcript<'a> {
             Claim::Tested { report } => (4, Some(report)),
             Claim::Trial { .. } => (5, None),
             Claim::Unproved => (6, None),
-            Claim::Answered { .. } => (7, None),
+            Claim::Answered { printed, .. } => (7, Some(printed)),
             _ => panic!("a new claim"),
         };
         self.bytes.push(tag);

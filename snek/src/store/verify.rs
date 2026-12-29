@@ -36,6 +36,7 @@ impl Store {
             copies: copies.len(),
             damaged: Vec::new(),
         };
+        crate::toolchain::verify_cached(&self.root.join("rattle"), &mut done.damaged)?;
         // Those that lack an object, by its path. A collection may delete both meanwhile.
         let mut lacking = BTreeMap::<PathBuf, PathBuf>::new();
         for (key, _) in entries {
