@@ -1,20 +1,20 @@
-# [M] Eliminate snek cache lock storms, 20 GB thrashing, and 18k-file rescans
+# [M] Eliminate snek cache lock storms, checked-cache thrashing, and 18k-file rescans
 
 ## Goal
 
 Stop `~/.cache/snek` from serializing concurrent agents behind exclusive GC locks, wiping whole-tree `checked/` markers on unrelated evictions, re-scanning all 18k+ step receipts on every `prove --check`, and accumulating unpruned `rattle/` toolchains and remote rsync directories:
 
-1. Raise the default cache budget from 20 GB to 100 GB and throttle automatic `tidy()` runs so multi-agent hosts stop thrashing at the eviction cliff (measured at 19.996 GB / 20.000 GB in `objects + unpacked + steps` and 1.99996 GB / 2.000 GB in `rs`).
+1. Throttle automatic `tidy()` runs behind a cooldown stamp so multi-agent hosts running near their cache limit (measured at 19.996 GB / 20.000 GB in `objects + unpacked + steps` and 1.99996 GB / 2.000 GB in `rs`) stop firing back-to-back GC passes after every single step write, while keeping the universal `--cache-gb 20` default intact for laptops/CI runners and documenting `SNEK_CACHE_GB` for shared multi-agent hosts.
 2. Move `store::collect`'s full directory scans and receipt parsing outside the exclusive `opening` `flock`, holding `opening` only while capturing live leases/pins and performing removals, and cap cache-looker threads (`available_parallelism().min(16)`).
 3. Replace `Tree::of`'s unconditional global `verify_steps()` scan with per-marker dependency lists so `checked/` hits validate only their own receipts/objects (preserving soundness on deletion or corruption) and unrelated evictions do not wipe other worktrees' `checked/` markers.
-4. Prune stale `rattle/<old-commit>` toolchains and unlocked `rattle/remote/*` staging trees in `snek cache prune`.
+4. Safely age-prune stale `rattle/<old-commit>` toolchains and unlocked `rattle/remote/*` staging trees in `snek cache prune` using explicit last-used stamps, digest pins, directory thawing, and symlink guards.
 
 Non-goals: weakening proof verification or trusting `checked/` markers across deleted/corrupted receipts or objects, changing `snek_runner`'s trust boundary or step cache keys, or changing lockless `work.*` directory reclamation (already landed in PR #636).
 
 ## Plan
 
-1. **Raise default cache budget and throttle automatic `tidy()`:**
-   - Raise `--cache-gb` / `SNEK_CACHE_GB` default from `20` to `100` in [`snek/src/main.rs:141-147`](/snek/src/main.rs#L141-L147) (raising the proportional `rs` share in [`snek/src/rs/cache.rs:19`](/snek/src/rs/cache.rs#L19) from 2 GB to 10 GB automatically).
+1. **Throttle automatic `tidy()` while keeping the `--cache-gb 20` default:**
+   - Keep `--cache-gb` / `SNEK_CACHE_GB` default at `20` in [`snek/src/main.rs:141-147`](/snek/src/main.rs#L141-L147) so developer laptops, CI runners, and external repositories do not silently consume 100 GB; document setting `SNEK_CACHE_GB` (e.g., `100`) on shared multi-agent hosts in [`docs/proving.md`](/docs/proving.md).
    - In `tidy()` ([`snek/src/main.rs:1671-1679`](/snek/src/main.rs#L1671-L1679)), gate automatic `store::collect` behind a `.collect-stamp` cooldown (e.g., 1 hour, mirroring `FORGET_EVERY` in [`snek/src/tester/passes.rs:38`](/snek/src/tester/passes.rs#L38)) so concurrent runs do not trigger back-to-back collections after every single step write. Explicit `snek cache prune` ([`snek/src/cmd/cache.rs:27-49`](/snek/src/cmd/cache.rs#L27-L49)) bypasses the cooldown and runs immediately.
 
 2. **Shrink the exclusive `opening` lock critical section in `store::collect` and cap looker threads:**
@@ -30,12 +30,15 @@ Non-goals: weakening proof verification or trusting `checked/` markers across de
    - Remove the unconditional global `verify_steps()` call from `Tree::of`. On a `checked/` hit (`Tree::said`), verify in parallel (bounded to `min(cpus, 16)`) that every recorded step receipt still exists and parses with its sealed hash and every recorded object file is still present (`is_file()`); treat any missing/damaged entry or legacy unversioned marker as a miss (falling through to a normal `prove --check`).
    - In `store::collect`, delete only `checked/` markers that are unparseable/legacy or whose recorded `steps`/`objects` intersect `gone.entries`/`gone.objects`, leaving other worktrees' valid markers intact.
 
-4. **Prune stale `rattle/` toolchains and `rattle/remote/*` trees:**
-   - Extend `store::collect` to age-evict directories in `~/.cache/snek/rattle/<commit>` (excluding the currently active pin if pinned in a live lease, or older than `limits.age`) and `~/.cache/snek/rattle/remote/*` (only after `try_lock()` succeeds on the sibling `.lock` file from [`rattle/on.sh:10-16`](/rattle/on.sh#L10-L16) and mtime exceeds `limits.age`), counting freed bytes in `Collected`.
+4. **Safely age-prune stale `rattle/` toolchains and `rattle/remote/*` trees:**
+   - Skip `~/.cache/snek/rattle` entirely if it is a symlink (`!rattle.is_symlink()`, matching `runners` and `hosted` in [`snek/src/store/collect.rs:133`](/snek/src/store/collect.rs#L133), [`165`](/snek/src/store/collect.rs#L165)) so test fixtures like `rattle/test.sh` and `rattle/test_runner.sh` that symlink the host's real `rattle/` directory cannot prune it.
+   - Maintain a writable last-used stamp file beside each toolchain commit directory (e.g., `rattle/<commit>.used`), touched whenever [`toolchain::fetch`](/snek/src/toolchain.rs#L26) or [`Sandbox::new_with_images`](/snek/src/sandbox.rs#L112) uses that commit (because `rattle/<commit>` itself is frozen `0555`/`0444` at install time and its mtime never advances).
+   - Pin the active toolchain commit in the live run's `pins` file using a 64-hex `Digest` key (`Digest::of_parts([b"rattle-commit\0", commit.as_bytes()])`) so `collect::pins`'s 64-hex line format stays unchanged while protecting any commit in use by a live run; also exclude the current checkout's pinned commit when invoked from a repo.
+   - In `store::collect`, age-evict `rattle/<commit>` directories only when unpinned AND their `.used` stamp (or directory mtime if no `.used` exists yet) exceeds `limits.age`, **thawing** the frozen `0555` directory tree (`0700` dirs) before `remove_dir_all` (and removing the sibling `.used` stamp). Age-evict `rattle/remote/*` directories only after `try_lock()` succeeds on the sibling `.lock` file from [`rattle/on.sh:10-16`](/rattle/on.sh#L10-L16) and mtime exceeds `limits.age`. Count all freed bytes in `Collected`.
 
 5. **Verification (proven vs tested):**
    - **Proven:** None (host Rust tooling in `snek` only; no Rattle MIR changes).
-   - **Tested only:** Add unit tests in `snek/src/store/collect/test.rs` and `snek/src/checked/test.rs` covering: (a) throttled `tidy()` vs immediate `snek cache prune`, (b) concurrent `Store::find` / `Store::pack` not blocked during Phase 1 scan and newly pinned entries spared in Phase 2, (c) `checked/` marker hit failing closed when any recorded step receipt is corrupted/deleted or any recorded object is missing while sparing unrelated worktree markers during eviction, and (d) age-pruning of unlocked `rattle/remote/*` and stale `rattle/<commit>` directories while sparing locked ones. Run `cargo test -p snek` and `just ci`.
+   - **Tested only:** Add unit tests in `snek/src/store/collect/test.rs` and `snek/src/checked/test.rs` covering: (a) throttled `tidy()` vs immediate `snek cache prune`, (b) concurrent `Store::find` / `Store::pack` not blocked during Phase 1 scan and newly pinned entries spared in Phase 2, (c) `checked/` marker hit failing closed when any recorded step receipt is corrupted/deleted or any recorded object is missing while sparing unrelated worktree markers during eviction, and (d) age-pruning of frozen `0555` `rattle/<commit>` directories (thawed before removal, sparing recently stamped, live-pinned, and symlinked `rattle/` trees) and unlocked `rattle/remote/*` directories (sparing locked ones). Run `cargo test -p snek` and `just ci`.
 
 ## Related
 
