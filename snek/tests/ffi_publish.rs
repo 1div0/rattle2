@@ -66,6 +66,46 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         .finish()
         .expect("gzip finish");
 
+    let c_archive = artifacts.path().join("snek_moq-0.0.0-c.tar.gz");
+    let c_body = b"static library";
+    let c_attestation = serde_json::json!({
+        "name": "snek_moq",
+        "version": "0.0.0",
+        "source_commit": source_commit.clone(),
+        "mir": {},
+        "targets": [
+            "android-arm64", "android-x64", "ios-arm64", "ios-simulator-arm64",
+            "linux-arm64", "linux-x64", "mac-arm64", "mac-x64", "windows-arm64", "windows-x64"
+        ],
+        "files": {"libdemo.a": snek::Digest::of(c_body).to_string()}
+    })
+    .to_string();
+    let gzip = GzEncoder::new(
+        File::create(&c_archive).expect("C archive"),
+        Compression::best(),
+    );
+    let mut tar = Builder::new(gzip);
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_size(c_attestation.len() as u64);
+    tar.append_data(
+        &mut header,
+        "package/snek-ffi.json",
+        c_attestation.as_bytes(),
+    )
+    .expect("C attestation");
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_size(c_body.len() as u64);
+    tar.append_data(&mut header, "package/libdemo.a", &c_body[..])
+        .expect("C library");
+    tar.into_inner()
+        .expect("C tar finish")
+        .finish()
+        .expect("C gzip finish");
+
     let wheel = artifacts.path().join("snek_moq-0.0.0-py3-none-any.whl");
     let mut writer = ZipWriter::new(File::create(&wheel).expect("wheel"));
     let options = SimpleFileOptions::default();
@@ -126,7 +166,11 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         "source_commit": source_commit,
         "rattle_commit": rattle_commit,
         "mir": {},
-        "artifacts": ["snek_moq-web-0.0.0.tgz", "snek_moq-0.0.0-py3-none-any.whl"]
+        "artifacts": [
+            "snek_moq-web-0.0.0.tgz",
+            "snek_moq-0.0.0-py3-none-any.whl",
+            "snek_moq-0.0.0-c.tar.gz"
+        ]
     });
     fs::write(
         artifacts.path().join("metadata.json"),
@@ -139,7 +183,7 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
     executable(
         &stubs.path().join("git"),
         &format!(
-            "#!/bin/sh\nif [ \"$1\" = ls-remote ] && [ \"$3\" = origin ]; then exit 0; fi\nexec {real_git} \"$@\"\n"
+            "#!/bin/sh\nif [ \"$1\" = ls-remote ] && [ \"$3\" = origin ]; then exit 0; fi\nif [ \"$1\" = push ]; then printf 'git %s\\n' \"$*\" >> \"$FFI_LOG\"; exit 0; fi\nexec {real_git} \"$@\"\n"
         ),
     );
     executable(
@@ -151,6 +195,11 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         "#!/bin/sh\nprintf '404\\n' >&2\nexit 1\n",
     );
     executable(&stubs.path().join("uv"), "#!/bin/sh\nexit 0\n");
+    let log = artifacts.path().join("commands.log");
+    executable(
+        &stubs.path().join("gh"),
+        "#!/bin/sh\nprintf 'gh %s\\n' \"$*\" >> \"$FFI_LOG\"\nif [ \"$1\" = release ] && [ \"$2\" = view ]; then exit 1; fi\nexit 0\n",
+    );
     let old_path = std::env::var("PATH").expect("PATH");
     let output = Command::new(env!("CARGO_BIN_EXE_snek"))
         .args([
@@ -198,4 +247,30 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args([
+            "ffi",
+            "publish",
+            "ffi",
+            "--version",
+            "0.0.0",
+            "--lang",
+            "c",
+            "--artifacts",
+            artifacts.path().to_str().expect("artifact path"),
+        ])
+        .current_dir(root)
+        .env("PATH", format!("{}:{old_path}", stubs.path().display()))
+        .env("FFI_LOG", &log)
+        .output()
+        .expect("run C publish");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = fs::read_to_string(log).expect("command log");
+    assert!(log.contains("gh release create"), "{log}");
+    assert!(log.contains("git push origin"), "{log}");
 }

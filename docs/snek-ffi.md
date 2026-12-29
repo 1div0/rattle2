@@ -504,4 +504,4 @@ maven_url = "https://MAVEN_HOST/repository/releases"
 
 `--swift-repo`, `--go-repo` and `--maven-group` override the matching per-library key. Maven can also take its upload URL from `MAVEN_REPOSITORY_URL`. Maven publication reuses the packed POM, attaches an Android AAR with the `android` classifier, checks the Maven DNS ownership record and performs a static AAR load preflight before upload.
 
-Rattle's proof covers the MIR only. Interface diffing, lock comparison, artifact attestation, registry checks and publishing command paths are tested with offline fixtures and stub CLIs. Real registry uploads remain platform operations.
+Rattle's proof covers the MIR only. Artifact attestation, wheel RECORD validation, target coverage, baseline export and Maven metadata parsing, plus web and Python dry runs and a non-dry C release with stubbed `git` and `gh`, are tested with offline fixtures. Real registry uploads, destination repository commits, resume behavior and Android loading remain platform operations that are not tested here.
