@@ -70,14 +70,11 @@ impl Subject {
             .as_ref()
             .map(|c| Binding::from(c).verify(folder, &package.program, &package.interface))
             .transpose()?;
-        let mut exports: Vec<String> = match &binding {
-            Some(binding) => binding.exports.keys().cloned().collect(),
-            None => manifest
-                .rs
-                .as_ref()
-                .ok_or("the crate has no [rs]")?
-                .exports
-                .clone(),
+        let mut exports: Vec<String> = match (&binding, &manifest.rs, &manifest.js) {
+            (Some(binding), _, _) => binding.exports.keys().cloned().collect(),
+            (None, Some(rs), _) => rs.exports.clone(),
+            (None, None, Some(js)) => js.exports.keys().cloned().collect(),
+            _ => return Err("the crate has no [rs], [c] or [js]".into()),
         };
         let web_paths = selected.map(|paths| {
             if paths.is_empty() {

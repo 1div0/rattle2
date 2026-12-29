@@ -65,6 +65,9 @@ pub enum Private {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reg {
     Term(T),
+    /// A pointer value. `None` means it was reconstructed from an integer and
+    /// therefore has no object provenance.
+    Pointer(T, Option<T>),
     /// This, or poison unless the second holds. It belongs to the register, as the same term may be fine in another.
     Lane(T, T),
     Private(Private),
@@ -880,6 +883,7 @@ impl<'p> Walk<'_, 'p> {
             Reg::Term(it) if self.m.terms.width(*it).is_multiple_of(8) => {
                 rope.push_term(&self.m.terms, *it)
             }
+            Reg::Pointer(it, _) => rope.push_term(&self.m.terms, *it),
             Reg::Term(it) => rope.push(size, Piece::Narrow(*it)),
             Reg::Undef => rope.push(size, Piece::Hole),
             Reg::Poison => return Err("storing poison".into()),
@@ -943,7 +947,10 @@ impl<'p> Walk<'_, 'p> {
             }
             return Ok(Reg::Lanes(lanes));
         }
-        self.term_of(bytes)
+        match (ty, self.term_of(bytes)?) {
+            (llvm::Ty::Pointer, Reg::Term(it)) => Ok(Reg::Pointer(it, Some(it))),
+            (_, it) => Ok(it),
+        }
     }
 
     fn term_of(&mut self, bytes: &Rope) -> Step<Reg> {
