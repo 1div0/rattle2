@@ -1,0 +1,165 @@
+@font-face { font-family: Jersey; src: url(fonts/Jersey15.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Space; src: url(fonts/SpaceGrotesk.woff2) format("woff2"); font-weight: 300 700; font-display: swap }
+@font-face { font-family: Jet; src: url(fonts/JetBrainsMono.woff2) format("woff2"); font-weight: 100 800; font-display: swap }
+:root {
+	--mint: #c7f0d8;
+	--mint-dark: #bbe9ce;
+	--paper: #f3fcf6;
+	--ink: #16261b;
+	--dim: #46594c;
+	--green: #3fae5f;
+	--yellow: #ffd84d;
+	--red: #ea4a33;
+	--pixel: 4px;
+	background: var(--paper);
+	color: var(--ink);
+	font: 500 1.125rem/1.55 Space, system-ui, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, h3, p, ul, dl, dd, figure, fieldset { margin: 0; padding: 0 }
+ul { list-style: none }
+fieldset { border: none; min-width: 0 }
+a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 2px }
+a:hover { text-decoration-color: var(--red) }
+button { font: inherit; color: inherit; cursor: pointer }
+:focus-visible { outline: 4px solid var(--red); outline-offset: 3px }
+::selection { background: var(--yellow); color: var(--ink) }
+.wrap { width: min(100% - 3rem, 1160px); margin-inline: auto }
+h1, h2, h3, .brand, .menu, dt, th, .tabs { font-family: Jersey, monospace; font-weight: 400 }
+h1 { font-size: min(18vw, 10rem); line-height: .78 }
+h2 { font-size: clamp(3.5rem, 7vw, 5.25rem); line-height: .82; text-wrap: balance; margin-bottom: 1.6rem }
+h3 { font-size: 2.1rem; line-height: .95 }
+p { text-wrap: pretty }
+p + p { margin-top: 1rem }
+code, samp, pre { font-family: Jet, monospace }
+code { font-size: .88em }
+
+/* The field. snek.js draws on its canvas, in cells that fit the checks behind it. */
+.field {
+	--cell: 32px;
+	position: relative;
+	isolation: isolate;
+	min-height: min(46rem, 88svh);
+	padding-bottom: calc(var(--cell) * 4);
+	background: repeating-conic-gradient(var(--mint-dark) 0 25%, var(--mint) 0 50%) 0 0/calc(var(--cell) * 2) calc(var(--cell) * 2);
+}
+canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100% }
+header { display: flex; justify-content: space-between; align-items: center; padding-top: 1.5rem }
+.brand { display: flex; align-items: center; gap: .6rem; font-size: 3rem; line-height: 1; text-decoration: none }
+.brand img { image-rendering: pixelated }
+main { padding-top: clamp(2.5rem, 7vh, 6rem) }
+h1 { width: fit-content }
+main p { max-width: 33rem; margin-top: 1.75rem; font-size: 1.3rem; line-height: 1.45 }
+.actions { display: flex; flex-wrap: wrap; gap: 1rem; width: fit-content; margin-top: 2rem }
+.actions > *, .github {
+	border: var(--pixel) solid var(--ink);
+	background: var(--paper);
+	padding: .55em 1em;
+	font-weight: 700;
+	line-height: 1.3;
+	text-decoration: none;
+	box-shadow: var(--pixel) var(--pixel) 0 var(--ink);
+}
+.github { padding: .3em .8em; font-size: 1rem }
+.actions .primary { background: var(--yellow) }
+.actions > :hover, .github:hover { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink) }
+.actions > :active, .github:active { transform: translate(4px, 4px); box-shadow: none }
+
+/* What the snake has eaten so far. */
+.menu { background: var(--ink); color: var(--mint); font-size: 1.4rem; line-height: 1 }
+.menu .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1rem 2.5rem; padding-block: 1rem }
+.menu ul { display: flex; flex-wrap: wrap; gap: .3rem .2rem }
+.menu li { padding: .25rem .45rem .3rem }
+.menu .eaten { background: var(--green); color: var(--ink) }
+.menu .next { background: var(--red); color: #fff }
+.controls { display: flex; flex: none; align-items: center; gap: .5rem; position: relative }
+.controls button { border: 2px solid var(--mint); background: none; padding: .15rem .6rem }
+.controls button:hover { background: var(--mint); color: var(--ink) }
+.controls span { position: absolute; right: 0; bottom: calc(100% + 1.75rem); white-space: nowrap; background: var(--ink); padding: .3rem .7rem }
+.controls span:empty { display: none }
+
+section { padding-block: clamp(4.5rem, 9vw, 7.5rem) }
+.split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 3rem clamp(3rem, 7vw, 6rem) }
+.more { display: inline-block; margin-top: 1.5rem; font-weight: 700 }
+.note { margin-top: 1rem; font-size: 1rem; color: var(--dim) }
+pre { overflow-x: auto; background: var(--ink); color: var(--mint); padding: 1.1rem 1.3rem; font-size: .95rem; line-height: 1.6; tab-size: 4 }
+pre code { font-size: inherit }
+pre b { font-weight: inherit; color: var(--yellow) }
+pre i { font-style: normal; color: #8fb79e }
+
+.wink { display: flex; align-items: center; gap: 1rem; margin-top: 2rem }
+.wink img { image-rendering: pixelated }
+.wink span { font: 2.1rem/1 Jersey, monospace }
+table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: var(--pixel); margin: calc(var(--pixel) * -1) }
+table th { font-size: 1.8rem; line-height: 1; text-align: left }
+thead th { white-space: nowrap; padding: 0 1rem .3rem; font-size: 1.5rem; color: var(--dim) }
+tbody th { padding-right: 1rem; width: 28% }
+tbody td { padding: .6rem 1rem; line-height: 1.3; font-weight: 600 }
+.runs { background: var(--mint) }
+.builds { background: repeating-linear-gradient(135deg, #ffe998 0 6px, #fff3c4 6px 12px) }
+.none { color: var(--dim) }
+.platforms pre { margin-top: 2rem }
+
+.languages { background: var(--ink); color: var(--mint) }
+.languages pre { background: #0c1710; font-size: .78rem }
+.tabs legend { font-size: 1.5rem; line-height: 1; color: #8fb79e; padding: 0; margin-bottom: .6rem }
+.tablist { display: flex; flex-wrap: wrap }
+.tablist input { position: absolute; opacity: 0; pointer-events: none }
+.tablist label { padding: .45rem .85rem; font-size: 1.7rem; line-height: 1; cursor: pointer }
+.tablist label:hover { color: var(--yellow) }
+.tablist input:checked + label { background: var(--yellow); color: var(--ink) }
+.tablist input:focus-visible + label { outline: 4px solid var(--red); outline-offset: -4px }
+.tabs pre { display: none }
+.tabs:has(#python:checked) .python, .tabs:has(#go:checked) .go, .tabs:has(#swift:checked) .swift, .tabs:has(#kotlin:checked) .kotlin,
+.tabs:has(#node:checked) .node, .tabs:has(#c:checked) .c, .tabs:has(#cpp:checked) .cpp { display: block }
+
+.pair { background: var(--mint) }
+.pair .wrap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4rem clamp(3rem, 7vw, 6rem) }
+.pair .wrap > div { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0 }
+.pair pre { margin-top: 1.5rem }
+.pair .more { justify-self: start }
+
+.additions { background: var(--yellow) }
+.lead { max-width: 38rem; font-size: 1.3rem; line-height: 1.45 }
+.additions ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 clamp(2rem, 4vw, 3.5rem); margin-top: 3rem }
+.additions li { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: .7rem; border-top: var(--pixel) solid var(--ink); padding-block: 1.1rem 2.75rem }
+.additions li p { font-size: 1.05rem }
+.additions li a { justify-self: start; font-weight: 700; font-size: 1rem }
+.additions .more { margin-top: 0 }
+
+dl > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1.5rem; padding-block: 1.05rem; border-top: var(--pixel) solid var(--mint) }
+dl > div:last-child { border-bottom: var(--pixel) solid var(--mint) }
+dt { font-size: 1.85rem; line-height: .95 }
+
+.proven { background: var(--ink); color: var(--mint) }
+.proven li { display: flex; justify-content: space-between; align-items: baseline; gap: 2rem; padding-block: .9rem; border-top: 2px solid #33493a }
+.proven li p { font: clamp(1.8rem, 3.2vw, 2.5rem)/.95 Jersey, monospace }
+.proven li a { flex: none; font: .95rem/1.4 Jet, monospace; color: #8fb79e }
+.proven li:hover p { color: var(--yellow) }
+
+samp { display: block; margin-top: .6rem; font-size: .85rem; line-height: 1.5; color: #b3301d; overflow-wrap: anywhere }
+
+footer { background: repeating-conic-gradient(var(--mint-dark) 0 25%, var(--mint) 0 50%) 0 0/64px 64px }
+footer .wrap { display: flex; justify-content: space-between; gap: 2rem 4rem; padding-block: 3rem }
+footer p { max-width: 38rem; font-size: 1rem }
+footer nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font-weight: 700 }
+
+@media (max-width: 900px) {
+	.split, .pair .wrap { grid-template-columns: minmax(0, 1fr) }
+	.additions ul { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+	.menu .wrap, footer .wrap { flex-direction: column; align-items: flex-start }
+	.controls span { right: auto; left: 0; bottom: auto; top: 0; position: static }
+	.field { min-height: 0; padding-bottom: 20rem }
+}
+@media (max-width: 600px) {
+	.wrap { width: calc(100% - 2.25rem) }
+	main { padding-top: 2.5rem }
+	main p, .lead { font-size: 1.15rem }
+	.additions ul { grid-template-columns: minmax(0, 1fr) }
+	pre { font-size: .82rem; padding: 1rem }
+	dl > div { grid-template-columns: minmax(0, 1fr); gap: .3rem }
+	.proven li { flex-direction: column; gap: .3rem }
+	tbody td { padding: .6rem .7rem; font-size: 1rem }
+}
