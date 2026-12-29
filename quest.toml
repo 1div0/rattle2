@@ -1354,13 +1354,6 @@ export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
 snek-ffi/javascript/test.sh
 '''
 
-# What the packager of `snek ffi pack` refuses, and where its archives have their files.
-[tests.ffi-release]
-tier = "gate"
-phase = "fast"
-paths = ["ffi/release/*.py", "snek-ffi/src/native/node.mjs"]
-run = "python3 ffi/release/test_package.py"
-
 # That two checkouts give the same bytes of each package of `slab`, for every target.
 [tests.ffi-release-reproduce]
 tier = "gate"

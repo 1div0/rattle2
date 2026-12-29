@@ -172,15 +172,20 @@ The runtime's part is **proven**: [who has the value and its lender](../rattle/f
 
 ## Packing a release
 
-`snek ffi pack CRATE` writes the packages of the seven native languages from the MIR of one clean checkout, and publishes nothing:
+`snek ffi pack CRATE` writes the packages of the seven native languages from the MIR of one clean checkout and publishes nothing. The Rust executable packs them directly in any repository with a root `snek.toml`, committed MIR for the crate and its glue, and a package `Cargo.toml` beside the crate or under `generated/NAME`. An omitted `[rattle]` uses the pin bundled with `snek`. Even packing Python distributions requires no Python interpreter, Nix flake or repository scripts.
 
 ```bash
-rattle/snek.sh ffi pack slab                                     # all seven, for every target, in .tmp/ffi-pack/slab/VERSION
-rattle/snek.sh ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
-rattle/snek.sh ffi pack slab --lang web                          # the npm package of what `snek js` writes
-just ffi-release slab                                            # pack it in two new checkouts, and compare the bytes
-just ffi-release-consume                                         # install those of `moq_wire`, and make the recorded calls
+snek ffi pack slab                                    # all seven, for every target, in .tmp/ffi-pack/slab/VERSION
+snek ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
+snek ffi pack slab --lang web                         # the npm package of what `snek js` writes
+snek ffi pack slab --lang kotlin --maven-group dev.moq # override the Maven group
+just ffi-release slab                                  # pack it in two new checkouts, and compare the bytes
+just ffi-release-consume                               # install those of `moq_wire`, and make the recorded calls
 ```
+
+Put Git and LLVM 23 on `PATH`. All builds use `clang` (or `MIR2LLVM_CLANG`), `opt` and `llc`. Native builds also use `llvm-link`, `llvm-ar`, `llvm-nm` and the target linker (`ld.lld`, `ld64.lld` or `lld-link`). Windows needs `llvm-dlltool` and C export checks use `llvm-readobj`. Web builds use `wasm-ld` and Binaryen 133's `wasm-opt`.
+
+For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `kotlin-stdlib.jar` and `kotlinx-coroutines-core-jvm.jar` in the compiler installation's `lib/`, or takes their paths from `KOTLIN_STDLIB` and `COROUTINES`. The JAR and AAR use Maven group `ai.kixel` by default. Set `maven_group = "dev.moq"` in `[release.ffi.NAME]` in the root `snek.toml` to change it for one library. The command-line option takes precedence.
 
 | Language | Package | Targets |
 |---|---|---|
@@ -209,7 +214,7 @@ just ffi-release-consume                                         # install those
 | Each package works with nothing of this checkout | **Tested** by [`consume.sh`](../ffi/release/consume.sh): it installs those of `moq_wire`, and makes the calls that Rattle's interpreter recorded, from C, C++, Go, Python 3.11, 3.15 and 3.15 without a GIL, the sdist, Kotlin on HotSpot, Node, Bun and the web's in Node. Only for the host's own system, and Swift's only on a Mac |
 | CMake picks the library of each system | **Tested** by `consume.sh`, which sets the variables that a toolchain of that system would, and links only the host's. With Xcode, a C program over the packed `slab` **linked once**, on 2026-12-28, for macOS on both processors, iOS and its simulator. The iOS ones did not run |
 | The iOS and Windows libraries, and the AAR, work once installed | Not tested |
-| It refuses a stale library, a missing symbol and a timestamp in an archive, and its metadata has the license and the repository | **Tested** by [`test_package.py`](../ffi/release/test_package.py), and the version of a break by [a test of `snek`](../snek/src/ffi/pack/test.rs). Nothing was uploaded to a registry |
+| It refuses a stale library, a missing symbol and a timestamp in an archive, and its metadata has the license and the repository | **Tested** alongside the version of a break by [the Rust packaging tests](../snek/src/ffi/pack/test.rs). [The standalone test](../snek/tests/standalone.sh) packs C, Python and web packages with only Git and the compiler tools on `PATH`. Nothing was uploaded to a registry |
 
 ## A library of several crates
 

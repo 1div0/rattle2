@@ -36,4 +36,3 @@ Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-sound
 
 - [Measure and consolidate quest.toml and snek test Cargo target directories](/quest/m9/consolidate-gate-target-dirs.md) - keeps setup and gate Cargo target directories bounded (reusing `.tmp/targets/setup` instead of adding `.tmp/targets/setup-ffi`)
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR simplifying `quest.toml` `[tests.ffi]`
-- [Rewrite snek ffi pack in pure Rust and make it standalone in external repos](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling `snek ffi pack` cleanup
