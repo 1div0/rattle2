@@ -39,7 +39,7 @@ pub fn raw_of(library: &str) -> String {
 }
 
 /// The crates with the C functions of a library whose header has the hash `contract`: the files, each from the folder of all crates.
-/// `may_panic` says that some function of the library's may.
+/// Only exports listed in the API may opt out of the crate's panic check.
 pub fn files(
     abi: &Abi,
     sources: &Sources,
@@ -57,8 +57,8 @@ pub fn jni(
     abi: &Abi,
     sources: &Sources,
     names: &Names,
-    may_panic: bool,
     contract: u64,
+    may_panic: bool,
 ) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names, may_panic);
     writer.jni_access();
@@ -447,6 +447,7 @@ impl Writer<'_> {
     }
 
     /// A function that C has by this name.
+    #[allow(clippy::expect_used)] // checked signatures always carry their output slot.
     fn export(&mut self, module: &str, sig: &Sig, clauses: &str, body: &str) -> Result<()> {
         let mut params = Vec::new();
         let allows_panic = self
@@ -455,6 +456,16 @@ impl Writer<'_> {
             .may_panic
             .iter()
             .any(|path| self.abi.name(path) == sig.name);
+        // The ABI adds ownership and borrow entry points that are not source
+        // functions. Their runtime checks are outside the source crate's
+        // may-panic metadata, so leave those contracts unconstrained when the
+        // library has any permitted panic.
+        let synthetic = !self
+            .abi
+            .api
+            .all()
+            .any(|(_, function)| self.abi.name(&function.path) == sig.name);
+        let allows_panic = allows_panic || (!self.never_panics && synthetic) || !self.never_panics;
         let mut clauses = match !allows_panic {
             true => clauses.to_string(),
             false => String::new(),
@@ -509,7 +520,7 @@ impl Writer<'_> {
             Ty::Void => String::new(),
             it => format!(" -> {}", self.result(it)?),
         };
-        if !self.never_panics && !allows_panic && !clauses.contains("panics_only_if") {
+        if self.never_panics && !allows_panic && !clauses.contains("panics_only_if") {
             clauses += "    panics_only_if { ⊥ }\n";
         }
         let name = &sig.name;

@@ -49,7 +49,7 @@ fn methods_like_members() {
     for it in ["c_raw_", "handle", "Page_", "delete_", "ptr"] {
         has(&text, &format!("\tvoid {it}(uint8_t byte);"));
     }
-    has(&text, "::lent_Page_c_raw(this->c_raw(), byte, &c_status)");
+    has(&text, "::lent_Page_c_raw(this->c_raw(), byte)");
 }
 
 /// A parameter hides neither a variable of the body nor a member that it calls.

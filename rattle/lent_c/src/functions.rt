@@ -5,7 +5,7 @@ ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use lent_raw::calls::*;
 use lent_raw::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -13,32 +13,37 @@ use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
 
-pub unsafe fn lent_marked(c_marks: lent_Vec_Mark_ref, c_status: Option<&mut i32>) -> u32
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsSome c_marks.lent)) }
+pub unsafe fn lent_marked(c_marks: lent_Vec_Mark_ref, c_out: Option<&mut Slot<u32>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsSome c_marks.lent)) }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     if c_marks.lent.is_none() { missing() }
     let a0 = match c_marks.lent.begin() {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     };
     let given = lent::marked(a0.get());
     a0.end();
     given
+    };
+    c_out.put(result);
+    0
 }
 
-pub unsafe fn lent_sum_after(c_page: &mut lent_Page_ref, c_then: Option<&'static lent_sum_after_then>, c_then_data: Option<&'static lent_sum_after_then_data>, c_status: Option<&mut i32>) -> u64
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_page.old.lent)) ⊎ ⊤ }
+pub unsafe fn lent_sum_after(c_page: &mut lent_Page_ref, c_then: Option<&'static lent_sum_after_then>, c_then_data: Option<&'static lent_sum_after_then_data>, c_out: Option<&mut Slot<u64>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_page.old.lent)) ⊎ ⊤ }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     if c_page.lent.is_none() { missing() }
     let a0 = match c_page.lent.pass() {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     };
@@ -48,21 +53,28 @@ pub unsafe fn lent_sum_after(c_page: &mut lent_Page_ref, c_then: Option<&'static
     let given = lent::sum_after(a0.get(), a1);
     a0.end();
     given
+    };
+    c_out.put(result);
+    0
 }
 
-pub unsafe fn lent_taken(c_marks: Option<&lent_Vec_Mark>, c_status: Option<&mut i32>) -> u32
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (c_marks ≡ None) }
+pub unsafe fn lent_taken(c_marks: Option<&lent_Vec_Mark>, c_out: Option<&mut Slot<u32>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (c_marks ≡ None) }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     let a0 = match c_marks { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     } };
     let a0 = a0.into_value();
     let given = lent::taken(a0);
     given
+    };
+    c_out.put(result);
+    0
 }
 

@@ -30,14 +30,18 @@ rattle/snek.sh ffi ffi --lang c      # one library of the crates that ffi/librar
 ```
 
 ```c
-snek_status status = 0;
 slab_Cache *cache = slab_Cache_new(65536, 64, 1 << 20);
-slab_option_TrackId track = slab_Cache_open(cache, &status);
-slab_option_GroupId group = slab_Cache_begin(cache, track.value, &status);
-slab_Cache_push(cache, group.value, slab_Bytes_view(bytes, len), &status); // borrows C's bytes, which slab copies
-slab_Bytes_ref chunk = slab_Cache_chunk(slab_Cache_as_ref(cache), group.value, 0, &status); // a borrow, and no copy
-slab_Cache_push(other, newest, chunk, &status); // into another cache from where it lies
-slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
+snek_status status;
+slab_option_TrackId track;
+status = slab_Cache_open(cache, &track);
+slab_option_GroupId group;
+status = slab_Cache_begin(cache, track.value, &group);
+status = slab_Cache_push(cache, group.value, slab_Bytes_view(bytes, len)); // borrows C's bytes, which slab copies
+slab_Bytes_ref chunk;
+status = slab_Cache_chunk(slab_Cache_as_ref(cache), group.value, 0, &chunk); // a borrow, and no copy
+status = slab_Cache_push(other, newest, chunk); // into another cache from where it lies
+slab_Bytes *copy;
+status = slab_Bytes_clone(chunk, &copy);
 ```
 
 **Git has the small crates of glue whole**, such as `slab_c`, `boundary_py` and `kept_node`, for a review to read what a change of `snek ffi` does. Of `moq_wire`'s, `snek_moq`'s and `sessions_c`, which have over 100,000 lines, it has only the `snek.toml`, the `imports.axioms` and the hashes in `mir/`:
@@ -61,7 +65,7 @@ slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 | Claim | How we know |
 |---|---|
 | The crate's MIR has what [its section](catalog.md) says | **Proven** by Rattle, for 64 bits. That ends at the MIR: no proof covers what LLVM makes of it, or C, C++ and Go |
-| A C function calls the crate's only where its `requires` holds, stays in bounds and never overflows. It panics only if the crate may, as `boundary` does. Else it ends the process where C broke a rule that it can see, such as a null handle | **Proven** by Rattle, about the MIR of [each crate that `snek ffi` writes](../rattle/slab_c). No contract says what a function gives back |
+| A C function calls the crate's only where its `requires` holds, stays in bounds and never overflows. It panics only if the crate may, as `boundary` does. Else it ends the process where C broke a rule that it can see, such as a null handle | **Proven** by Rattle, about the 64-bit MIR of [each glue crate](../rattle/slab_c). The C, C++, Go, Swift, Kotlin and Node wrappers and handshakes are tested only |
 | Who may use a value that has a handle, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), for any number of threads |
 | No function leaks what it takes, frees it twice or uses it after | **Checked by Rattle's compiler**, by types that are linear. No theorem states it. `unsafe` could get around it, so [a test](../snek-ffi/tests/committed.rs) looks for it in all that `snek ffi` writes: no body has any |
 | Each of the 1,483 C functions of `boundary`, `moq_wire`, `slab` and [a small library written by hand](../rattle/lent) does what Rattle's interpreter does, through LLVM | **Tested** by [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer in C and in the library: each call that the interpreter recorded. It fails if no test calls a function. The interpreter calls nothing of [`kept`](../rattle/kept), which only tests by hand do, in [Swift](../snek-ffi/swift/kept.swift) and [JavaScript](../snek-ffi/javascript/kept.mjs). That leaves out the `==`, hash and `zeroed` of its `Bytes` |
@@ -79,7 +83,7 @@ slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 
 **Any thread may use a handle**, and many at once may read one. If its type isn't `Sync`, only one call at a time may use it, and another fails with a status, also one within the first. Each call then ends what the value lent before, also one that changes nothing. The header says so at each such type.
 
-**A value that no type has ends the process**: an enum whose number no variant has, or null for a handle that isn't optional. `status_holder` gives no name of who else uses a value yet, so it is always null.
+Checked C calls return `[[nodiscard]] snek_status` directly and write each value result through a null-checked output pointer. `SNEK_STATUS_OK` is zero. The old `{lib}_status_holder` entry point is removed. A generated header references a versioned ABI witness, so a header/library mismatch fails at link time. C++ checks the contract once per process. Kotlin checks it while loading JNI, and Node checks both the contract and exact native export table before binding. A value that no type has ends the process, such as an enum whose number no variant has or a null required handle.
 
 **C++ is a header over C's**, for C++23 with exceptions:
 
@@ -233,11 +237,11 @@ exports = ["slab::cache::*"]  # all of `[rs] exports` but the `interpreted` ones
 `rattle/snek.sh ffi ffi --lang c,cpp,go` writes its headers, its Go and one crate, [`snek_moq_c`](../rattle/snek_moq_c), and `just c snek_moq_c` builds the shared and the static library. What one crate gives goes into another's function as it is:
 
 ```c
-snek_moq_mux_to_length_prefixed(unit, &payload, &nal_error, &status);
-datagram = snek_moq_wire_Datagram_from_fields(3, none, 4, payload, &status);            // moves mux's bytes into wire's message
-snek_moq_slab_Cache_push(cache, group, snek_moq_Bytes_as_ref(bytes, &status), &status); // slab copies what wire wrote, once
-chunk = snek_moq_slab_Cache_chunk(snek_moq_slab_Cache_as_ref(cache), group, 0, &status);
-snek_moq_wire_read(version, kind, chunk, &read, &read_error, &status);                 // wire reads it where slab has it
+status = snek_moq_mux_to_length_prefixed(unit, &payload, &nal_error); // output slots precede the direct status return
+status = snek_moq_wire_Datagram_from_fields(3, none, 4, payload, &datagram); // moves mux's bytes into wire's message
+status = snek_moq_slab_Cache_push(cache, group, snek_moq_Bytes_as_ref(bytes, &chunk)); // slab copies what wire wrote, once
+status = snek_moq_slab_Cache_chunk(snek_moq_slab_Cache_as_ref(cache), group, 0, &chunk);
+status = snek_moq_wire_read(version, kind, chunk, &read, &read_error); // wire reads it where slab has it
 ```
 
 - **A name has the library and the module in front**: `snek_moq_slab_Cache` in C, `snek_moq::slab_Cache` in C++ and `snekmoq.SlabCache` in Go. What has no name in Rattle, such as `snek_moq_Bytes`, is the library's, and all crates share it.

@@ -297,7 +297,7 @@ pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
         &abi,
         &library.sources,
         names,
-        header::header(&abi).contract,
+        header::contract_hash(&abi),
         library.may_panic,
     )
 }

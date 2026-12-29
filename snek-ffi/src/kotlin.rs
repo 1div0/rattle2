@@ -27,7 +27,7 @@ pub(crate) fn symbol(name: &str, method: &str) -> String {
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
     let abi = Abi::new(&library.api, &library.name)?;
     let contract = crate::header::contract_hash(&abi);
-    rattle::jni(&abi, &library.sources, names, library.may_panic, contract)
+    rattle::jni(&abi, &library.sources, names, contract, library.may_panic)
 }
 
 #[derive(Clone, Copy)]

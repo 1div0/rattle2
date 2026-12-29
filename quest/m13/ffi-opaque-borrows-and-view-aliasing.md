@@ -42,7 +42,7 @@ Implementation steps:
 
 ## Related
 
-- [Enforce link/load-time ABI handshakes, nodiscard C status returns, and Node/Kotlin contract checks](/quest/m13/ffi-abi-handshakes-and-status-contracts.md) - companion C/C++/Kotlin/Node ABI contract hardening
+- [Enforce link/load-time ABI handshakes, nodiscard C status returns, and Node/Kotlin contract checks](https://github.com/kixel-ai/snek/pull/707) - companion C/C++/Kotlin/Node ABI contract hardening
 - [Harden mir2llvm C and JNI boundary validation under Facts::ALL](/quest/m13/harden-c-and-jni-boundary-validation.md) - hardens the LLVM crossing layer beneath these bindings
 - [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - separate spike evaluating direct LLVM FFI trampolines over `ffi_runtime`
 

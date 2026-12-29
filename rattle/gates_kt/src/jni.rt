@@ -4,7 +4,7 @@ ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -21,5 +21,11 @@ pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
     requires { ⊤ }
 {
     jni_raw::address(env, buffer)
+}
+
+pub unsafe fn contract() -> u64
+    requires { ⊤ }
+{
+    0x59fdfa82dd509798
 }
 

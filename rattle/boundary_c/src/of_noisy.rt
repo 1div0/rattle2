@@ -5,7 +5,7 @@ ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -21,20 +21,24 @@ pub unsafe fn boundary_Noisy_free(c_self: Option<boundary_Noisy>)
     ffi_free::free(handle);
 }
 
-pub unsafe fn boundary_Noisy_amount(c_self: &mut boundary_Noisy_ref, c_status: Option<&mut i32>) -> u64
-    requires { ⊤ }
+pub unsafe fn boundary_Noisy_amount(c_self: &mut boundary_Noisy_ref, c_out: Option<&mut Slot<u64>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     };
     let given = boundary::values::Noisy::amount(own.get());
     own.end();
     given
+    };
+    c_out.put(result);
+    0
 }
 
 pub unsafe fn boundary_Noisy_new(c_amount: u64) -> Option<boundary_Noisy>

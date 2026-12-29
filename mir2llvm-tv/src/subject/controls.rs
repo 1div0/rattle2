@@ -350,7 +350,7 @@ fn catches_wrong_lent_pointer_and_borrow_length() {
         assert_ne!(wrong, module);
         wrong
     };
-    let wrong = mutate("slab_Bytes_as_mut", "store ptr %a1,", "store ptr %a2,");
+    let wrong = mutate("slab_Bytes_as_mut", "store ptr %a0,", "store ptr %a1,");
     c_fails(&subject, &wrong, "slab_Bytes_as_mut", "indirect or lent");
     let wrong = mutate("slab_Bytes_eq", "icmp ne i64 %v3, 0", "icmp ne i64 %v3, 1");
     c_fails(

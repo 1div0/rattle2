@@ -4,7 +4,7 @@ ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -24,19 +24,17 @@ const _: () = if size_of::<Hold>() != 4 * 8 || align_of::<Hold>() != 8 { abort()
 pub unsafe fn kept_contract() -> u64
     requires { ⊤ }
 {
-    0x57b2899cf94f65ad
+    0x4c5dd2fdb4479903
 }
+
+pub unsafe fn kept_abi_4c5dd2fdb4479903()
+    requires { ⊤ }
+{}
 
 pub unsafe fn kept_status_message(status: i32) -> *const u8
     requires { ⊤ }
 {
     call::message(status).as_ptr()
-}
-
-pub unsafe fn kept_status_holder() -> *const u8
-    requires { ⊤ }
-{
-    call::holder()
 }
 
 /// C has the node and the epoch of a borrow that this library lent, or of its own bytes, which have no node.
@@ -45,13 +43,11 @@ pub unsafe fn kept_hold(
     epoch: u64,
     seen: Seen,
     is_mut: bool,
-    status: Option<&mut i32>,
-    out: &mut MaybeUninit<Hold>,
-)
+    out: Option<&mut MaybeUninit<Hold>>,
+) -> i32
     requires { (it : _) → node ≡ Some it → IsLend it.now epoch seen }
-    panics_only_if { status ≡ None }
 {
-    call::hold(node, epoch, seen, is_mut, status, out)
+    call::hold(node, epoch, seen, is_mut, out)
 }
 
 /// The rest says again what was held, which the room knows.

@@ -1130,6 +1130,13 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
     fn finish(mut self) -> Result<Files> {
         let library = self.writer.abi.prefix.clone();
         let (name, raw) = (crate_of(&library), raw_of(&library));
+        let contract = crate::header::native_contract_hash(self.writer.abi);
+        self.add_own(
+            "contract",
+            &format!(
+                "/// The semantic ABI contract of this addon.\npub fn contract<'s>(env: &mut Env<'s>) -> Result<&'s Js, Raised> {{\n    raw::bigint(env, false, {contract}, 0)\n}}\n"
+            ),
+        )?;
         let free = format!(
             "/// Drops what a handle has now. It does nothing for one without a value.\npub fn {FREE}<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {{\n    \
              let begun = match value(env, js) {{\n        None => return Err(unexpected(env, \"the handle\", \"a handle of {library}\", js)),\n{}        \

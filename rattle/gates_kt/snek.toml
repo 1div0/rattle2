@@ -22,6 +22,7 @@ borrows = [
 [c.exports]
 "gates_kt::functions::gates_waits_live" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1live"
 "gates_kt::jni::address" = "Java_org_kixel_rattle_gates_Native_address"
+"gates_kt::jni::contract" = "Java_org_kixel_rattle_gates_Native_contract"
 "gates_kt::of_waits_count::gates_waits_Count_after" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Count_1after"
 "gates_kt::of_waits_count::gates_waits_Count_free" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Count_1free"
 "gates_kt::of_waits_count::gates_waits_Count_new" = "Java_org_kixel_rattle_gates_Native_gates_1waits_1Count_1new"

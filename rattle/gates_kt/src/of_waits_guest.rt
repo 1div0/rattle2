@@ -4,7 +4,7 @@ ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -20,30 +20,35 @@ pub unsafe fn gates_waits_Guest_free(c_self: Option<gates_waits_Guest>)
     ffi_free::free(handle);
 }
 
-pub unsafe fn gates_waits_Guest_leave(c_self: Option<&gates_waits_Guest>, c_status: Option<&mut i32>) -> u64
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (c_self ≡ None) }
+pub unsafe fn gates_waits_Guest_leave(c_self: Option<&gates_waits_Guest>, c_out: Option<&mut Slot<u64>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (c_self ≡ None) }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     } };
     let own = own.into_value();
     let given = waits::gate::Guest::leave(own);
     given
+    };
+    c_out.put(result);
+    0
 }
 
-pub unsafe fn gates_waits_Guest_visit(c_self: Option<&gates_waits_Guest>, c_status: Option<&mut i32>) -> u64
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (c_self ≡ None) }
+pub unsafe fn gates_waits_Guest_visit(c_self: Option<&gates_waits_Guest>, c_out: Option<&mut Slot<u64>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (c_self ≡ None) }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     } };
@@ -51,22 +56,29 @@ pub unsafe fn gates_waits_Guest_visit(c_self: Option<&gates_waits_Guest>, c_stat
     let given = waits::gate::Guest::visit(own.get_mut());
     call::put_back(own);
     given
+    };
+    c_out.put(result);
+    0
 }
 
-pub unsafe fn gates_waits_Guest_visits(c_self: &mut gates_waits_Guest_ref, c_status: Option<&mut i32>) -> u64
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsThere c_self.old.lent)) }
+pub unsafe fn gates_waits_Guest_visits(c_self: &mut gates_waits_Guest_ref, c_out: Option<&mut Slot<u64>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     };
     let given = waits::gate::Guest::visits(own.get());
     own.end();
     given
+    };
+    c_out.put(result);
+    0
 }
 

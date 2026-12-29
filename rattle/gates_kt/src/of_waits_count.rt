@@ -4,7 +4,7 @@ ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -20,14 +20,15 @@ pub unsafe fn gates_waits_Count_free(c_self: Option<gates_waits_Count>)
     ffi_free::free_alone(handle);
 }
 
-pub unsafe fn gates_waits_Count_after(c_self: &mut gates_waits_Count_ref, c_gate: &mut gates_waits_Gate_ref, c_status: Option<&mut i32>) -> u64
-    requires { ⊤ }
-    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsWhole c_self.old.lent)) ⊎ (¬ (IsThere c_gate.old.lent)) }
+pub unsafe fn gates_waits_Count_after(c_self: &mut gates_waits_Count_ref, c_gate: &mut gates_waits_Gate_ref, c_out: Option<&mut Slot<u64>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsWhole c_self.old.lent)) ⊎ (¬ (IsThere c_gate.old.lent)) }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     let own = match c_self.lent.whole() { None => missing(), Some(it) => match call::take(it) {
         Err(why) => {
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     } };
@@ -35,8 +36,7 @@ pub unsafe fn gates_waits_Count_after(c_self: &mut gates_waits_Count_ref, c_gate
     let a0 = match c_gate.lent.pass() {
         Err(why) => {
             own.undo();
-            refused(c_status, why);
-            return 0;
+            return call::code(why);
         }
         Ok(it) => it,
     };
@@ -45,10 +45,14 @@ pub unsafe fn gates_waits_Count_after(c_self: &mut gates_waits_Count_ref, c_gate
     call::put_back(own);
     a0.end();
     given
+    };
+    c_out.put(result);
+    0
 }
 
 pub unsafe fn gates_waits_Count_new() -> Option<gates_waits_Count>
     requires { ⊤ }
+    panics_only_if { ⊥ }
 {
     let given = waits::gate::Count::new();
     Some(gates_waits_Count { handle: call::handle(Exclusive::new(given)) })

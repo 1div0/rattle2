@@ -328,6 +328,9 @@ impl Writer<'_> {
     fn absent(&self, ret: &Ty) -> Result<String> {
         Ok(match ret {
             Ty::Bool => "false".into(),
+            Ty::Struct(name) if matches!(self.named(name), Some(Type::Option(_))) => {
+                format!("{name}::None")
+            }
             Ty::Handle { .. } => "None".into(),
             Ty::Ref(i) => format!(
                 "{} {{ lent: {}::none() }}",
@@ -810,6 +813,7 @@ impl Writer<'_> {
     }
 
     /// The call, what comes after it, and what it gives.
+    #[allow(clippy::expect_used)] // variant take signatures always carry their output slot.
     pub(super) fn body(
         &self,
         function: &Function,
@@ -839,11 +843,14 @@ impl Writer<'_> {
         let Some(lending) = self.lending(function, owner, args, passes)? else {
             if let (Access::Take(Some(variant)), Some(Type::Object(_))) = (&function.access, owner)
             {
-                let absent = self.absent(sig.value())?;
-                let nothing = format!(
-                    "{}.put({absent}); return 0;",
-                    raw(&sig.params.last().expect("variant output").0)
-                );
+                let nothing = match sig.value() {
+                    Ty::Void => "return 0;".into(),
+                    value => format!(
+                        "{}.put({}); return 0;",
+                        raw(&sig.params.last().expect("variant output").0),
+                        self.absent(value)?
+                    ),
+                };
                 out = self.taken(owner, variant, function.is_group(), &nothing)?;
                 out += &self.give(function, sig, "given")?;
                 return Ok(out);

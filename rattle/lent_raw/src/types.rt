@@ -51,12 +51,6 @@ pub fn lift_lent_option_Mark(it: lent_option_Mark) -> Option<lent::Mark> {
     match it { lent_option_Mark::None => None, lent_option_Mark::Some(it) => Some(it) }
 }
 
-#[repr(C)]
-#[derive(Drop)]
-pub struct lent_Mark_given {
-    pub value: MaybeUninit<lent::Mark>,
-}
-
 #[derive(Drop)]
 #[repr(C)]
 pub struct lent_Scale {

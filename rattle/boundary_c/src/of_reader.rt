@@ -5,7 +5,7 @@ ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::unseen;
@@ -21,21 +21,21 @@ pub unsafe fn boundary_Reader_free(c_self: Option<boundary_Reader>)
     ffi_free::free(handle);
 }
 
-pub unsafe fn boundary_Reader_next(c_self: Option<&boundary_Reader>, c_status: Option<&mut i32>) -> boundary_option_u8
-    requires { ⊤ }
+pub unsafe fn boundary_Reader_next(c_self: Option<&boundary_Reader>, c_out: Option<&mut Slot<boundary_option_u8>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     let hown = match c_self { None => missing(), Some(it) => match call::share(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return boundary_option_u8::None;
+            return call::code(why);
         }
         Ok(it) => it,
     } };
     let own = match hown.get().take() {
         Err(why) => {
             hown.end();
-            refused(c_status, why);
-            return boundary_option_u8::None;
+            return call::code(why);
         }
         Ok(it) => it,
     };
@@ -58,35 +58,40 @@ pub unsafe fn boundary_Reader_next(c_self: Option<&boundary_Reader>, c_status: O
     hown.end();
     let given = match changed {
         Err(why) => {
-            refused(c_status, why);
-            return boundary_option_u8::None;
+            return call::code(why);
         }
         Ok(it) => it,
     };
     lower_boundary_option_u8(given)
+    };
+    c_out.put(result);
+    0
 }
 
-pub unsafe fn boundary_Reader_rest(c_self: &mut boundary_Reader_ref, c_status: Option<&mut i32>) -> boundary_Bytes_ref
-    requires { ⊤ }
+pub unsafe fn boundary_Reader_rest(c_self: &mut boundary_Reader_ref, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
+    let Some(c_out) = c_out else { return 8 };
+    let result = {
     if c_self.lent.is_none() { missing() }
     let hown = match c_self.lent.pass() {
         Err(why) => {
-            refused(c_status, why);
-            return boundary_Bytes_ref { lent: Borrow::none() };
+            return call::code(why);
         }
         Ok(it) => it,
     };
     let own = match hown.get().share() {
         Err(why) => {
             hown.end();
-            refused(c_status, why);
-            return boundary_Bytes_ref { lent: Borrow::none() };
+            return call::code(why);
         }
         Ok(it) => it,
     };
     let (own, lent) = own.lend(move |rest, it| boundary::owned::Reader::rest(&join_boundary_Reader(rest, it)));
     own.end(); hown.end();
     boundary_Bytes_ref { lent: lent }
+    };
+    c_out.put(result);
+    0
 }
 

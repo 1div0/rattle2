@@ -155,10 +155,22 @@ pub fn alone(it: &Object) -> &'static str {
 }
 
 /// The lock covers the doc-free API, opaque layouts, tags and rule version. The outline adds the C declarations.
+#[allow(clippy::expect_used)] // ABI serialization and the fixed digest prefix are structurally infallible.
 pub(crate) fn contract_hash(abi: &Abi) -> u64 {
     let lock = crate::lock::Lock::new(abi.api, &abi.prefix);
     let input =
         serde_json::to_vec(&(lock, outline(abi), declarations(STD))).expect("serializable ABI");
+    let digest = Sha256::digest(input);
+    u64::from_be_bytes(digest[..8].try_into().expect("eight digest bytes"))
+}
+
+/// The Node addon keeps opaque values inside Rattle and has no C ABI for them.
+/// Its load-time contract still covers the semantic lock and shared runtime
+/// declarations, while avoiding C layout lowering that Node does not use.
+#[allow(clippy::expect_used)] // ABI serialization and the fixed digest prefix are structurally infallible.
+pub(crate) fn native_contract_hash(abi: &Abi) -> u64 {
+    let lock = crate::lock::Lock::new(abi.api, &abi.prefix);
+    let input = serde_json::to_vec(&(lock, declarations(STD))).expect("serializable ABI");
     let digest = Sha256::digest(input);
     u64::from_be_bytes(digest[..8].try_into().expect("eight digest bytes"))
 }

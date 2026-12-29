@@ -80,7 +80,7 @@ static void moves() {
 	{
 		const Bytes_ref none = one.as_ref().bytes();
 		boundary_hold_room held;
-		boundary_hold(none.node, none.epoch, false, &status, &held);
+		status = boundary_hold(none.node, none.epoch, false, &held);
 		CHECK(status == 0);
 		THROWS(one.append(std::move(other)), SNEK_STATUS_BORROWED);
 		THROWS(std::move(one).finish(), SNEK_STATUS_BORROWED);
@@ -97,7 +97,7 @@ static void moves() {
 		std::optional<Journal> held_one = journal_of(5);
 		const Bytes_ref lent = held_one->as_ref().bytes();
 		boundary_hold_room held;
-		boundary_hold(lent.node, lent.epoch, false, &status, &held);
+		status = boundary_hold(lent.node, lent.epoch, false, &held);
 		CHECK(status == 0);
 		held_one.reset();
 		CHECK(SAYS(lent, "\5"));

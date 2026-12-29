@@ -216,9 +216,9 @@ class Vec_tuple_u16_bool : public ::snek::handle<::boundary_Vec_tuple_u16_bool, 
 public:
 	explicit Vec_tuple_u16_bool(::boundary_Vec_tuple_u16_bool *c_raw) noexcept : ::snek::handle<::boundary_Vec_tuple_u16_bool, ::boundary_Vec_tuple_u16_bool_free>(c_raw) {}
 	Vec_tuple_u16_bool_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_tuple_u16_bool_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_tuple_u16_bool::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_tuple_u16_bool_ref c_ok{};
+		auto c_status = ::boundary_Vec_tuple_u16_bool_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_tuple_u16_bool::as_ref", ::boundary_status_message);
 		return Vec_tuple_u16_bool_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_tuple_u16_bool new_(size_t room);
@@ -236,16 +236,16 @@ class Bytes : public ::snek::handle<::boundary_Bytes, ::boundary_Bytes_free> {
 public:
 	explicit Bytes(::boundary_Bytes *c_raw) noexcept : ::snek::handle<::boundary_Bytes, ::boundary_Bytes_free>(c_raw) {}
 	Bytes_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Bytes_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Bytes::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Bytes_ref c_ok{};
+		auto c_status = ::boundary_Bytes_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Bytes::as_ref", ::boundary_status_message);
 		return Bytes_ref(c_ok);
 	}
 	static Bytes_ref view(::std::span<const uint8_t> own) noexcept { return Bytes_ref(::boundary_Bytes_view(own.data(), own.size())); }
 	Bytes_mut as_mut() {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Bytes_as_mut(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Bytes::as_mut", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Bytes_mut c_ok{};
+		auto c_status = ::boundary_Bytes_as_mut(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Bytes::as_mut", ::boundary_status_message);
 		return Bytes_mut(c_ok);
 	}
 	static Bytes_mut view_mut(::std::span<uint8_t> own) noexcept { return Bytes_mut(::boundary_Bytes_view_mut(own.data(), own.size())); }
@@ -259,9 +259,9 @@ class String : public ::snek::handle<::boundary_String, ::boundary_String_free> 
 public:
 	explicit String(::boundary_String *c_raw) noexcept : ::snek::handle<::boundary_String, ::boundary_String_free>(c_raw) {}
 	String_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_String_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "String::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_String_ref c_ok{};
+		auto c_status = ::boundary_String_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "String::as_ref", ::boundary_status_message);
 		return String_ref(c_ok);
 	}
 	static ::std::optional<String_ref> view(::std::string_view own) noexcept {
@@ -278,9 +278,9 @@ class Vec_Sample : public ::snek::handle<::boundary_Vec_Sample, ::boundary_Vec_S
 public:
 	explicit Vec_Sample(::boundary_Vec_Sample *c_raw) noexcept : ::snek::handle<::boundary_Vec_Sample, ::boundary_Vec_Sample_free>(c_raw) {}
 	Vec_Sample_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_Sample_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_Sample::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_Sample_ref c_ok{};
+		auto c_status = ::boundary_Vec_Sample_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_Sample::as_ref", ::boundary_status_message);
 		return Vec_Sample_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_Sample new_(size_t room);
@@ -295,9 +295,9 @@ class Vec_u32 : public ::snek::handle<::boundary_Vec_u32, ::boundary_Vec_u32_fre
 public:
 	explicit Vec_u32(::boundary_Vec_u32 *c_raw) noexcept : ::snek::handle<::boundary_Vec_u32, ::boundary_Vec_u32_free>(c_raw) {}
 	Vec_u32_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_u32_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_u32::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_u32_ref c_ok{};
+		auto c_status = ::boundary_Vec_u32_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_u32::as_ref", ::boundary_status_message);
 		return Vec_u32_ref(c_ok);
 	}
 	static Vec_u32_ref view(::std::span<const uint32_t> own) noexcept { return Vec_u32_ref(::boundary_Vec_u32_view(own.data(), own.size())); }
@@ -312,9 +312,9 @@ class Vec_Acked : public ::snek::handle<::boundary_Vec_Acked, ::boundary_Vec_Ack
 public:
 	explicit Vec_Acked(::boundary_Vec_Acked *c_raw) noexcept : ::snek::handle<::boundary_Vec_Acked, ::boundary_Vec_Acked_free>(c_raw) {}
 	Vec_Acked_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_Acked_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_Acked::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_Acked_ref c_ok{};
+		auto c_status = ::boundary_Vec_Acked_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_Acked::as_ref", ::boundary_status_message);
 		return Vec_Acked_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_Acked new_(size_t room);
@@ -330,9 +330,9 @@ class Vec_Stamp : public ::snek::handle<::boundary_Vec_Stamp, ::boundary_Vec_Sta
 public:
 	explicit Vec_Stamp(::boundary_Vec_Stamp *c_raw) noexcept : ::snek::handle<::boundary_Vec_Stamp, ::boundary_Vec_Stamp_free>(c_raw) {}
 	Vec_Stamp_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_Stamp_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_Stamp::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_Stamp_ref c_ok{};
+		auto c_status = ::boundary_Vec_Stamp_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_Stamp::as_ref", ::boundary_status_message);
 		return Vec_Stamp_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_Stamp new_(size_t room);
@@ -347,9 +347,9 @@ class Vec_Shelf : public ::snek::handle<::boundary_Vec_Shelf, ::boundary_Vec_She
 public:
 	explicit Vec_Shelf(::boundary_Vec_Shelf *c_raw) noexcept : ::snek::handle<::boundary_Vec_Shelf, ::boundary_Vec_Shelf_free>(c_raw) {}
 	Vec_Shelf_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_Shelf_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_Shelf::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_Shelf_ref c_ok{};
+		auto c_status = ::boundary_Vec_Shelf_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_Shelf::as_ref", ::boundary_status_message);
 		return Vec_Shelf_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_Shelf new_(size_t room);
@@ -365,9 +365,9 @@ class Vec_String : public ::snek::handle<::boundary_Vec_String, ::boundary_Vec_S
 public:
 	explicit Vec_String(::boundary_Vec_String *c_raw) noexcept : ::snek::handle<::boundary_Vec_String, ::boundary_Vec_String_free>(c_raw) {}
 	Vec_String_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_String_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_String::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_String_ref c_ok{};
+		auto c_status = ::boundary_Vec_String_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_String::as_ref", ::boundary_status_message);
 		return Vec_String_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_String new_(size_t room);
@@ -383,9 +383,9 @@ class Vec_Wide : public ::snek::handle<::boundary_Vec_Wide, ::boundary_Vec_Wide_
 public:
 	explicit Vec_Wide(::boundary_Vec_Wide *c_raw) noexcept : ::snek::handle<::boundary_Vec_Wide, ::boundary_Vec_Wide_free>(c_raw) {}
 	Vec_Wide_ref as_ref() const {
-		::snek_status c_status = 0;
-		auto c_ok = ::boundary_Vec_Wide_as_ref(this->c_raw(), &c_status);
-		::snek::detail::check(c_status, "Vec_Wide::as_ref", ::boundary_status_message, ::boundary_status_holder);
+		::boundary_Vec_Wide_ref c_ok{};
+		auto c_status = ::boundary_Vec_Wide_as_ref(this->c_raw(), &c_ok);
+		::snek::detail::check(c_status, "Vec_Wide::as_ref", ::boundary_status_message);
 		return Vec_Wide_ref(c_ok);
 	}
 	[[nodiscard]] static ::boundary::Vec_Wide new_(size_t room);
@@ -497,120 +497,120 @@ struct std::hash<::boundary_Stamp> {
 };
 namespace boundary {
 inline bool operator==(const ::boundary::Vec_tuple_u16_bool_ref &one, const ::boundary::Vec_tuple_u16_bool_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_tuple_u16_bool_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_tuple_u16_bool_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_Vec_tuple_u16_bool_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_tuple_u16_bool_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::Vec_tuple_u16_bool_ref> {
 	size_t operator()(const ::boundary::Vec_tuple_u16_bool_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_tuple_u16_bool_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_tuple_u16_bool_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_Vec_tuple_u16_bool_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_tuple_u16_bool_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
 namespace boundary {
 inline bool operator==(const ::boundary::Bytes_ref &one, const ::boundary::Bytes_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Bytes_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::Bytes_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_Bytes_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::Bytes_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::Bytes_ref> {
 	size_t operator()(const ::boundary::Bytes_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Bytes_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::Bytes_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_Bytes_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::Bytes_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
 namespace boundary {
 inline bool operator==(const ::boundary::String_ref &one, const ::boundary::String_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_String_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::String_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_String_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::String_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::String_ref> {
 	size_t operator()(const ::boundary::String_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_String_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::String_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_String_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::String_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
 namespace boundary {
 inline bool operator==(const ::boundary::Vec_u32_ref &one, const ::boundary::Vec_u32_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_u32_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_u32_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_Vec_u32_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_u32_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::Vec_u32_ref> {
 	size_t operator()(const ::boundary::Vec_u32_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_u32_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_u32_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_Vec_u32_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_u32_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
 namespace boundary {
 inline bool operator==(const ::boundary::Vec_Acked_ref &one, const ::boundary::Vec_Acked_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_Acked_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_Acked_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_Vec_Acked_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_Acked_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::Vec_Acked_ref> {
 	size_t operator()(const ::boundary::Vec_Acked_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_Acked_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_Acked_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_Vec_Acked_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_Acked_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
 namespace boundary {
 inline bool operator==(const ::boundary::Vec_Stamp_ref &one, const ::boundary::Vec_Stamp_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_Stamp_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_Stamp_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_Vec_Stamp_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_Stamp_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::Vec_Stamp_ref> {
 	size_t operator()(const ::boundary::Vec_Stamp_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_Stamp_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_Stamp_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_Vec_Stamp_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_Stamp_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
 namespace boundary {
 inline bool operator==(const ::boundary::Vec_String_ref &one, const ::boundary::Vec_String_ref &other) {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_String_eq(one, other, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_String_ref: operator==", ::boundary_status_message, ::boundary_status_holder);
+	bool c_ok{};
+	auto c_status = ::boundary_Vec_String_eq(one, other, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_String_ref: operator==", ::boundary_status_message);
 	return c_ok;
 }
 } // namespace
 template <>
 struct std::hash<::boundary::Vec_String_ref> {
 	size_t operator()(const ::boundary::Vec_String_ref &it) const {
-	::snek_status c_status = 0;
-	auto c_ok = ::boundary_Vec_String_hash(it, &c_status);
-	::snek::detail::check(c_status, "boundary::Vec_String_ref: std::hash", ::boundary_status_message, ::boundary_status_holder);
+	uint64_t c_ok{};
+	auto c_status = ::boundary_Vec_String_hash(it, &c_ok);
+	::snek::detail::check(c_status, "boundary::Vec_String_ref: std::hash", ::boundary_status_message);
 	return c_ok;
 	}
 };
