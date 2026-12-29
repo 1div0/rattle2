@@ -46,18 +46,59 @@ pub fn kill_process_group(pgid: i32, signal: Signal) -> io::Result<()> {
     })?;
     // SAFETY: `kill` accepts any process-group id and signal number. No Rust references cross the FFI boundary.
     let result = unsafe { libc::kill(group, signal.as_raw()) };
-    (result == 0)
-        .then_some(())
-        .ok_or_else(io::Error::last_os_error)
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = io::Error::last_os_error();
+        (error.raw_os_error() == Some(libc::ESRCH))
+            .then_some(())
+            .ok_or(error)
+    }
 }
 
 /// Send a signal to one process. Signal 0 checks whether it still exists.
 pub fn kill_process(pid: i32, signal: Signal) -> io::Result<()> {
     // SAFETY: `kill` accepts any process id and signal number. No Rust references cross the FFI boundary.
     let result = unsafe { libc::kill(pid, signal.as_raw()) };
-    (result == 0)
-        .then_some(())
-        .ok_or_else(io::Error::last_os_error)
+    if result == 0 {
+        Ok(())
+    } else {
+        let error = io::Error::last_os_error();
+        (error.raw_os_error() == Some(libc::ESRCH) && signal.as_raw() != 0)
+            .then_some(())
+            .ok_or(error)
+    }
+}
+
+/// The children of a process, or none if it is gone.
+#[cfg(target_os = "linux")]
+pub fn children(pid: i32) -> io::Result<Vec<i32>> {
+    let is_gone = |error: &io::Error| {
+        error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+    };
+    let mut found = Vec::new();
+    let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
+        Ok(tasks) => tasks,
+        Err(error) if is_gone(&error) => return Ok(found),
+        Err(error) => return Err(error),
+    };
+    for task in tasks {
+        let children = task.and_then(|it| fs::read_to_string(it.path().join("children")));
+        let children = match children {
+            Ok(children) => children,
+            Err(error) if is_gone(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        for child in children.split_ascii_whitespace() {
+            found.push(child.parse().map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid child pid: {error}"),
+                )
+            })?);
+        }
+    }
+    Ok(found)
 }
 
 /// Kill a process and the descendants visible in its Linux process tree.
@@ -76,27 +117,7 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
             continue;
         }
         order.push(pid);
-        let tasks = match fs::read_dir(format!("/proc/{pid}/task")) {
-            Ok(tasks) => tasks,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        for task in tasks {
-            let children = match fs::read_to_string(task?.path().join("children")) {
-                Ok(children) => children,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            for child in children.split_ascii_whitespace() {
-                let child = child.parse().map_err(|error| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("invalid child pid: {error}"),
-                    )
-                })?;
-                todo.push(child);
-            }
-        }
+        todo.extend(children(pid)?);
     }
 
     let mut first_error = None;
@@ -109,4 +130,16 @@ pub fn kill_process_tree(root: i32, signal: Signal) -> io::Result<()> {
         }
     }
     first_error.map_or(Ok(()), Err)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod test {
+    use super::*;
+
+    #[test]
+    fn an_exited_tree_is_already_killed() {
+        assert!(kill_process_tree(i32::MAX, Signal::KILL).is_ok());
+        assert!(kill_process(i32::MAX, Signal::KILL).is_ok());
+        assert!(kill_process(i32::MAX, Signal::ZERO).is_err());
+    }
 }

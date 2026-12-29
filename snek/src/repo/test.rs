@@ -395,6 +395,21 @@ fn a_crate_can_be_named_as_a_part() {
     assert_eq!(names, ["group/lemmas"]);
 }
 
+#[test]
+fn sources_include_the_complete_local_record_closure() {
+    let (_folder, repo) = program();
+    fs::write(
+        repo.root.join("rattle/a/snek.toml"),
+        "deps = [\"record\"]\n",
+    )
+    .unwrap();
+    let text = sources_of_p(&repo);
+    assert!(
+        text.lines()
+            .any(|line| line.ends_with("  rattle/record/src/lib.rt"))
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn the_shell_gets_the_pins() {

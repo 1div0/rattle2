@@ -97,6 +97,8 @@ impl Reader<'_> {
             compiler: self.digest()?,
             stdlib: self.text()?,
             checkout: self.text()?,
+            worker: self.digest()?,
+            image_tools: self.digest()?,
             sandbox: self.digest()?,
         };
         let count = self.number()?;

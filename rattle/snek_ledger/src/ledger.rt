@@ -2,6 +2,8 @@
 
 use crate::command::proves;
 use snek_key::request::{Digest, Entry, Keys, Request, keys};
+use sha256::sha256;
+use snek_key::parts::frame;
 
 /// All that every step uses.
 #[derive(Drop)]
@@ -12,8 +14,35 @@ pub struct Toolchain {
     pub stdlib: Vec<u8>,
     /// The pinned commit of Rattle's checkout.
     pub checkout: Vec<u8>,
+    /// The worker used for non-proof steps.
+    pub worker: Digest,
+    /// The host compiler versions used by image steps.
+    pub image_tools: Digest,
     /// What starts a step and brings back its outputs, with the tools that it sees.
     pub sandbox: Digest,
+}
+
+impl Toolchain {
+    pub fn digest(&self, step: &Step) -> Digest
+        ensures { result ≡ specs.toolchain_digest self.now step.now }
+    {
+        let proof = proves(&step.command, true)
+            || step.command.first().is_some_and(|it| it.as_slice() == b"axioms");
+        let mut parts = vec![
+            b"snek 1".to_vec(),
+            self.compiler.to_vec(),
+            self.stdlib.clone(),
+            if step.has_checkout { self.checkout.clone() } else { Vec::new() },
+            self.sandbox.to_vec(),
+        ];
+        if !proof {
+            parts.push(self.worker.to_vec());
+        }
+        if step.is_foreign && step.command.len() == 1 {
+            parts.push(self.image_tools.to_vec());
+        }
+        sha256(frame(&parts))
+    }
 }
 
 /// Where a file that a step reads comes from.
@@ -113,7 +142,7 @@ impl Ledger {
             compiler: self.toolchain.compiler,
             stdlib: copy(&self.toolchain.stdlib),
             checkout,
-            sandbox: self.toolchain.sandbox,
+            sandbox: self.toolchain.digest(step),
             command: copies(&step.command),
             outputs: copies(&step.outputs),
             files,

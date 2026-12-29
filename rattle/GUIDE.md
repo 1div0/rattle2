@@ -4,6 +4,8 @@ What the [`rattle`](../.agents/skills/rattle/SKILL.md) and [`antt`](../.agents/s
 
 Paths that start with `$R` are in the pinned checkout, `~/.cache/snek/rattle/<commit>/src/rattle`. Each Rattle block here was proven once, inside a small crate at the pinned commit, and no test repeats that.
 
+**Contents:** [Rust dialect first](#port-in-the-dialect-of-rust-first) · [Work order](#work-in-this-order) · [Primitives](#primitives-to-reach-for) (`Slot`, linearity, wakes, cancellation, ghost state, locks, collections, numbers, [low-level helpers](#cores-low-level-helpers), [secrets](#secrets-stay-foreign), [memory](#memory), [lock-free](#sharing-without-a-lock), syscalls, foreign calls) · [Fast & provable patterns](#fast-and-provable-four-patterns-from-rattles-examples) · [Scaling proofs](#proofs-that-scale) · [Native builds](#native-builds) · [Pitfalls](#pitfalls)
+
 ## Port in the dialect of Rust first
 
 `just migrate FROM TO --rust` keeps a Rust crate nearly as it is, in `.rt` files with `#![dialect(Rust)]`, and proves it memory-safe with no proof written. Of the 19 files in moq that use only `std`, that took 17 with no edit, where plain `just migrate` took 3. [`moq_priority`](moq_priority) is one such port. Then tighten it:
@@ -188,18 +190,18 @@ index.insert(seeds.tag(key), node);
 - `+`, `-`, `*`, `<<`, `/` and `[i]` are goals too. For input from a peer, use `checked_` or `saturating_`, or parse once into a type with the bound as an invariant.
 - Each operator on an `f32` or `f64` owes that the result isn't a NaN, even `x * 2.0`. `MaybeNan<f32>` and `Simd<T, N>` (up to 64 lanes) owe nothing: integer lanes wrap, and float lanes may be NaN. An integer lane's `/` or `%` by zero still panics.
 - `exp2_nearest`, `log2_nearest` and their kin give the nearest float, so the answer is the same everywhere. `cbrt_nearest` takes 1.6 times the instructions of glibc's `cbrt`, and about as many with FMA.
-- **`cos`, `ln`, `exp`, `log10`, `acos` and `powf` on an `f64` use `mul_add`, which wasm32 has no instruction for,** even with `+simd128`. The contracts and the interpreter's answers count on its single rounding, so no translator splits it: `mir2rs` writes Rust's `mul_add`, a software `fma` there, and `mir2llvm` [refuses it for wasm32](../docs/mir2llvm.md#what-it-refuses-at-32-bits). One `cos` per rotation made `fma` [13% of a CELT decoder's samples](https://github.com/kixel-ai/rattle2/issues/608). Where a hot wasm32 path needs less, such as an answer rounded to `f32` on a bounded domain, write a polynomial for that domain with `*` and `+`, and state its error bound.
+- **`cos`, `ln`, `exp`, `log10`, `acos` and `powf` on an `f64` use `mul_add`, which wasm32 has no instruction for,** even with `+simd128`. The contracts and the interpreter's answers count on its single rounding, so no translator splits it: `mir2rs` writes Rust's `mul_add`, a software `fma` there, and `mir2llvm` [refuses it for wasm32](../docs/mir2llvm.md#what-it-refuses-at-32-bits). One `cos` per rotation made `fma` [13% of a CELT decoder's samples](https://github.com/kixel-ai/snek/issues/608). Where a hot wasm32 path needs less, such as an answer rounded to `f32` on a bounded domain, write a polynomial for that domain with `*` and `+`, and state its error bound.
 
 ### Core's low-level helpers
 
-What each gave through `mir2rs`, in instructions on SSE2, beside the plainest Rattle. [The experiments](https://github.com/kixel-ai/rattle2/blob/adc3fb55dae9e1c1d8718bcff135cd8162edac14/rattle/kernels/src/helpers.rt) was measured once, at one commit.
+What each gave through `mir2rs`, in instructions on SSE2, beside the plainest Rattle. [The experiments](https://github.com/kixel-ai/snek/blob/adc3fb55dae9e1c1d8718bcff135cd8162edac14/rattle/kernels/src/helpers.rt) was measured once, at one commit.
 
 | Helper | Use it? |
 |---|---|
-| `Simd` with `first_set`, to find a pattern of a few bytes | **Yes.** A start code after 30,000 bytes takes 23,534 instructions and not 110,375 ([`rbsp`](https://github.com/moq-dev/kodecs/blob/b1bdd46b74bd151ac62ec91a73fdcd7dbb747470/rattle/rbsp/src/start_code.rt)). Compare a chunk at each offset, `&` the masks, and leave the last bytes to a loop. **It needs vector registers:** on wasm32 without `simd128` it takes [1.4 to 2.2 times the loop's cycles](https://github.com/kixel-ai/rattle2/blob/65bdc95e46fbc5c814e98677200a03c19e1af860/rattle/rbsp/README.md#whole-streams) |
+| `Simd` with `first_set`, to find a pattern of a few bytes | **Yes.** A start code after 30,000 bytes takes 23,534 instructions and not 110,375 ([`rbsp`](https://github.com/moq-dev/kodecs/blob/b1bdd46b74bd151ac62ec91a73fdcd7dbb747470/rattle/rbsp/src/start_code.rt)). Compare a chunk at each offset, `&` the masks, and leave the last bytes to a loop. **It needs vector registers:** on wasm32 without `simd128` it takes [1.4 to 2.2 times the loop's cycles](https://github.com/kixel-ai/snek/blob/65bdc95e46fbc5c814e98677200a03c19e1af860/rattle/rbsp/README.md#whole-streams) |
 | `words::find_byte`, `rfind_byte` | **Yes, for one search:** 478 and not 8,439 for 1,200 bytes. **Not in a loop that goes on after each hit,** since a peer can make every byte one: that takes 6 times the plain loop's instructions, and 17 times its time. `str::find(char)` has it already |
 | `extend_from_copies`, `extend_from_slice`, `slot::copy_from`, `clone` | **Yes,** and never a loop of `push`: 546 and not 12,396 for 1,200 bytes. These reach `clone_in_bulk` by themselves |
-| `slot::move_from` | **Yes,** to move a run of slots: 172 ns and not 585 for 1,200 words, [each with one more copy](https://github.com/kixel-ai/rattle2/blob/3906eab8eac1d37fc80457be82ec66df69ac56ea/rattle/kernels/src/slots.rt) |
+| `slot::move_from` | **Yes,** to move a run of slots: 172 ns and not 585 for 1,200 words, [each with one more copy](https://github.com/kixel-ai/snek/blob/3906eab8eac1d37fc80457be82ec66df69ac56ea/rattle/kernels/src/slots.rt) |
 | `fill_in_bulk`, `with_slots` | **No need to call them:** `[T]::fill` has both, and takes 1,541 instructions where a loop takes 1,557, as LLVM makes the same of it |
 | `==` on slices | **Yes:** it reaches `eq_in_bulk` by itself, which takes 60% of a loop's instructions, and a sixth with AVX2 |
 | `*_faithful` on lanes | **Only with FMA:** ARM64, native Rattle, or x86-64 with `+fma` or, on a CPU that has it, with [`avx2 = true`](../docs/simd.md#avx2-and-fma-in-a-build-for-any-x86-64) in the crate's `snek.toml`. Else it is slower than one scalar call for each lane. It doesn't build for wasm32 or another 32-bit target ([the numbers](loudness/README.md#loudness-and-the-low-level-helpers)) |
@@ -212,8 +214,9 @@ What each gave through `mir2rs`, in instructions on SSE2, beside the plainest Ra
 | `are_bytes` | For a proof that needs `< 256`. It runs nothing |
 | `select_unpredictable` | **No:** the same instructions as an `if` in the loop that we tried. `mir2rs` makes Rust's own of it, and Rattle's compiler an ordinary `if` for now. **Never for a secret:** [it is a hint](#secrets-stay-foreign) |
 | `asm fn` | **No, unless `Simd` can't say it.** The same loop was no faster by hand, needs a proof of its own, doesn't translate, and can't be in a program whose MIR we write. That rules out BMI2 and AVX-512 for our crates too, so we didn't time those |
+| `std::simd::sha256::{rounds, schedule}` | **Available for the exact primitive:** each call computes four rounds or four schedule words with an exact FIPS 180-4 contract. `mir2llvm` selects SHA-NI or SHA2 only when the target explicitly enables those features. Keep the state in `u32x8`, pass four schedule words plus their constants in `u32x4`, and use `u32x16` for the rolling schedule window. The pinned Rattle x86-64-v3 backend and the default hosted ARM64 backend use ordinary instructions, so keep `rattle/sha256` scalar until a shipped backend makes the end-to-end runner faster ([measurements](sha256/README.md#compiler-hashing)). |
 
-MIR also has `carryless_mul`, `bit_deposit`, `sha256_*`, `gather` and `masked_load`, which `core` doesn't expose. Nothing here waits for them: AES-GCM and SHA-256 are foreign, and no loop of ours reads from scattered places.
+MIR also has `carryless_mul`, `bit_deposit`, `gather` and `masked_load`. `core` exposes the first two families and `sha256_*` through safe contracts. `gather` and `masked_load` remain unavailable. The SHA-256 contracts establish FIPS 180-4 values, with no timing or constant-time claim.
 
 ### Secrets stay foreign
 

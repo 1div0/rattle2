@@ -112,7 +112,9 @@ def sources():
 
 def case():
     count = random.choice([1, 2, 3, 4])
-    parts = [random.randbytes(32), b"sha256-", b"", random.randbytes(32)]
+    # The toolchain header carries compiler, stdlib, checkout, worker, image
+    # tools and sandbox digests, in that order.
+    parts = [random.randbytes(32), b"sha256-", b"", random.randbytes(32), random.randbytes(32), random.randbytes(32)]
     steps = []
     for id in range(count):
         inputs = {f"/ours/{id}": b"\0" + random.randbytes(32)} if some(0.8) else {}
@@ -120,7 +122,7 @@ def case():
             if some(0.2):
                 inputs[f"/{source}"] = b"\1" + number(source)
         steps.append(Step(id, inputs))
-    head = parts[0] + text("sha256-") + text("commit") + parts[3] + number(count) + b"".join(it.bytes() for it in steps)
+    head = parts[0] + text("sha256-") + text("commit") + parts[3] + parts[4] + parts[5] + number(count) + b"".join(it.bytes() for it in steps)
     policy = random.choice([0, 1, ONLY_LOOK, ONLY_LOOK])
     head += b"".join(number(0) + number(random.choice([0, 1, 1, 2, 9])) + bytes([not it.is_trial]) for it in steps) + bytes([policy]) + number(4)
     damage = [text("cut") if some(0.2) else None for _ in steps]

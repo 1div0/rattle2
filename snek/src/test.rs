@@ -180,6 +180,8 @@ stack = 4096
             compiler: pins.compiler,
             stdlib: pins.stdlib_hash.clone(),
             checkout: pins.commit.clone(),
+            worker: sandbox.worker_digest(),
+            image_tools: sandbox.image_tools_digest(),
             sandbox: sandbox.digest(),
         },
         sandbox,

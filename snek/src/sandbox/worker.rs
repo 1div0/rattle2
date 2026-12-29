@@ -13,7 +13,7 @@ pub(crate) fn main() -> Result<u8> {
     // SAFETY: getpgrp has no arguments or preconditions. If our parent
     // already died, the inherited group still identifies it.
     process::follow(unsafe { libc::getpgrp() } as u32)?;
-    process::inherit_process_group();
+    process::inherit_process_group()?;
     let mut request = String::new();
     std::io::stdin().read_to_string(&mut request)?;
     let mut args = request
@@ -63,10 +63,19 @@ pub(crate) fn main() -> Result<u8> {
         checkout,
         commit,
         work_root,
-        code: CODE,
+        worker: hash(&File::open(std::env::current_exe()?)?)?,
+        image_tools: Digest::of(&[]),
+        source: source()?,
     };
     #[cfg(unix)]
     let cores = if command.first().is_some_and(|op| op == "answers") {
+        // The parent supplied descriptor 5 for the worker protocol. Mark and
+        // close that original descriptor after duplicating it so it cannot
+        // leak into Rattle or an interpreted child.
+        // SAFETY: descriptor 5 is supplied by process.c for this worker.
+        if unsafe { libc::fcntl(5, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
         // SAFETY: duplicate the pipe supplied by process.c, take ownership
         // only of the new descriptor and never lend it to subprocesses.
         let fd = unsafe { libc::fcntl(5, libc::F_DUPFD_CLOEXEC, 0) };
@@ -74,7 +83,10 @@ pub(crate) fn main() -> Result<u8> {
             return Err(io::Error::last_os_error().into());
         }
         // SAFETY: fcntl returned a new owned file descriptor above.
-        Some(unsafe { File::from_raw_fd(fd) })
+        let file = unsafe { File::from_raw_fd(fd) };
+        // SAFETY: fd 5 was supplied for this worker and is now owned by `file`.
+        unsafe { libc::close(5) };
+        Some(file)
     } else {
         None
     };

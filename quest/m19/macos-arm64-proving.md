@@ -32,7 +32,7 @@ Implementation steps:
 ## Related
 
 - [Release `snek-v0.3.0` with macOS proving and universal LLVM backend fallback](/quest/m19/release-snek-v0-3-0.md)
-- [Adopt `kixel-ai/rattle` `sha256_*` stdlib bump for `rattle/sha256`](/quest/m19/adopt-wave1-fork-stdlib.md) - rebuilds every platform pinned in `snek.toml` when bumping `rattle.commit`
+- Adopted `kixel-ai/rattle`'s `sha256_*` stdlib bump for `rattle/sha256`, rebuilding every platform pinned in `snek.toml` when bumping `rattle.commit`.
 
 ## Hosts
 
