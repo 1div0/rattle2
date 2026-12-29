@@ -206,6 +206,7 @@ pub struct Session<'a> {
     lost: BTreeSet<StepId>,
     /// Those that can run. The kinds are in the order in which others wait for them.
     ready: BTreeSet<(Kind, StepId)>,
+    forced: BTreeSet<StepId>,
 }
 
 impl<'a> Session<'a> {
@@ -235,6 +236,7 @@ impl<'a> Session<'a> {
             unseen: BTreeSet::new(),
             lost: BTreeSet::new(),
             ready: BTreeSet::new(),
+            forced: BTreeSet::new(),
         };
         for (id, step) in plan.steps() {
             let mut remaining = 0_usize;
@@ -364,8 +366,18 @@ impl<'a> Session<'a> {
 
     /// Forces a reusable step to run while leaving all other cached steps alone.
     pub fn rerun(&mut self, id: StepId) {
+        self.forced.insert(id);
         self.unseen.remove(&id);
-        self.miss(id, None);
+        if self.resolved(id).is_some() {
+            self.miss(id, None);
+        }
+    }
+
+    /// Whether the runner may look up this step in its cache.
+    pub fn is_reusable(&self, id: StepId) -> bool {
+        self.plan
+            .step(id)
+            .is_some_and(|step| step.kind.is_reusable() && !self.forced.contains(&id))
     }
 
     /// The plan.
@@ -448,7 +460,7 @@ impl<'a> Session<'a> {
             return;
         };
         let is_missed = self.progress.get(id.0).is_some_and(|it| it.is_missed);
-        if self.policy != Policy::Afresh && step.kind.is_reusable() && !is_missed {
+        if self.policy != Policy::Afresh && self.is_reusable(id) && !is_missed {
             self.unseen.insert(id);
         } else if self.policy == Policy::OnlyLook {
             self.lost.insert(id);
