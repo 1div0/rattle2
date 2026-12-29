@@ -41,5 +41,5 @@ Parked: parked/m21/mir2llvm-thinlto-and-hosted-allocator @ e0700ad50aab522127346
 
 ## Hosts
 
-- x86_64 Linux - PMU and wall-time benchmark lanes
-- wasm32 - `just llvm-web` and binary-size comparison
+- x86_64 - PMU and wall-time benchmark lanes
+- linux - wasm32 `just llvm-web` and binary-size comparison
