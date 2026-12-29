@@ -58,10 +58,11 @@ impl Scratch {
         })
     }
 
-    /// Opens the persistent Cargo target directory for this target. The lock makes targets that
-    /// share a compilation directory wait for the current Cargo process to finish.
+    /// Opens the persistent Cargo target lane. The lock makes targets that
+    /// share a lane wait for the current Cargo process, while a concurrent
+    /// caller gets an ephemeral directory that disappears with this run.
     pub fn target(&self, name: &str) -> Result<CargoDir> {
-        let parent = self.root.join(".tmp/targets/crates");
+        let parent = self.root.join(".tmp/targets");
         fs::create_dir_all(&parent)?;
         let folder = parent.join(name);
         fs::create_dir_all(&folder)?;

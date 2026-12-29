@@ -117,6 +117,32 @@ fn a_crate_is_tested_where_its_file_says_and_one_without_a_file_everywhere() {
 }
 
 #[test]
+fn cargo_targets_use_four_bounded_lanes() {
+    let targets = all(&host("x86_64", "linux"));
+    let lanes: BTreeSet<_> = targets.iter().map(Target::cargo_dir_name).collect();
+    assert_eq!(
+        lanes,
+        BTreeSet::from(["lane-0", "lane-1", "lane-2", "lane-3"])
+    );
+    assert_eq!(
+        targets
+            .iter()
+            .find(|it| it.name == "no-avx2")
+            .unwrap()
+            .cargo_dir_name(),
+        "lane-1"
+    );
+    assert_eq!(
+        targets
+            .iter()
+            .find(|it| it.name == "miri-s390x")
+            .unwrap()
+            .cargo_dir_name(),
+        "lane-3"
+    );
+}
+
+#[test]
 fn a_crate_that_only_a_file_knows_is_an_error() {
     let debug = all(&host("x86_64", "linux")).remove(0);
     let mut fewer = members(&[]);
