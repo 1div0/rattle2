@@ -6,8 +6,9 @@ use rattle_ir::types::Result;
 use snek_ts::{self as ts, Bindings, Type};
 
 const OWN: &str = "export interface Api {
-  /** The bytes of a list or a slice where they are. A view ends with the next call, `make` or `dispose`. */
-  view(value: Owned): Uint8Array;
+  /** Runs synchronously with a zero-copy numeric TypedArray view. The view must not escape the callback. */
+  withView<T>(value: Owned, run: (view: Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | BigUint64Array | BigInt64Array | Float32Array | Float64Array) => T): T;
+  copyText(value: Owned): string;
   /** Frees a region of `reserve`. */
   release(region: Region): void;
   /**
@@ -17,11 +18,12 @@ const OWN: &str = "export interface Api {
   arena<T>(run: () => T): T;
 }
 export declare function instantiate(wasm: BufferSource, index: string): Promise<Api>;
-/** Fixed-size reservations. Reacquire .bytes after memory growth and stop using a slot on release. */
+/** Fixed-size reservations with revocable leases. */
 export declare class RegionPool {
   constructor(api: Api, length: number, count?: number);
   acquire(): Region;
   release(slot: Region): void;
+  [Symbol.dispose](): void;
 }
 ";
 

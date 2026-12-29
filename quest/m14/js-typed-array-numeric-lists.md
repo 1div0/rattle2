@@ -2,14 +2,14 @@
 
 ## Goal
 
-Generalize [`snek-ts`](/snek-ts/src/lib.rs), [`mir2llvm/web.mjs`](/mir2llvm/web.mjs), and `snek-ffi`'s Node JS wrapper ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs)) from `u8`-only `Uint8Array` to matching JS TypedArrays (`Int8Array`, `Uint8Array`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `BigInt64Array`, `BigUint64Array`, `Float32Array`, `Float64Array`) for `copyOut`, `copyIn`, and scoped zero-copy `withView()` (introduced by [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) on all fixed-width numeric `Vec<T>` and `&[T]` lists (excluding `String`/`&str`, `bool`, `u128`/`i128`, and word-sized `usize`/`isize`), keeping plain Rattle `pub struct`s and explicit per-column conversions intact.
+Generalize [`snek-ts`](/snek-ts/src/lib.rs), [`mir2llvm/web.mjs`](/mir2llvm/web.mjs), and `snek-ffi`'s Node JS wrapper ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs)) from `u8`-only `Uint8Array` to matching JS TypedArrays (`Int8Array`, `Uint8Array`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `BigInt64Array`, `BigUint64Array`, `Float32Array`, `Float64Array`) for `copyOut`, `copyIn`, and scoped zero-copy `withView()` (introduced by [PR `#676`](https://github.com/kixel-ai/snek/pull/676)) on all fixed-width numeric `Vec<T>` and `&[T]` lists (excluding `String`/`&str`, `bool`, `u128`/`i128`, and word-sized `usize`/`isize`), keeping plain Rattle `pub struct`s and explicit per-column conversions intact.
 
 Non-goals: introducing a bespoke auto-unpacking columnar-record ABI (which violates the 2026-12-24 explicit-copy decision in [`quest/m13/README.md`](/quest/m13/README.md#plan)), converting `bool`, `u128`/`i128`, or word-sized `usize`/`isize` lists to TypedArrays, rewriting Node's `.rt` N-API glue to call `napi_create_typedarray` before [`/quest/m13/spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md) settles, or extending Rattle's MIR proof beyond MIR.
 
 ## Plan
 
 Decided 2026-12-28 (maintainer, `/quest-import` for [`#649`](https://github.com/kixel-ai/snek/issues/649); updated in PR `#659` to build on `withView()`):
-- ✅ Reframe away from a bespoke auto-unpacking columnar-record ABI; instead generalize `mir2llvm/web.mjs`, `snek-ts`, and `snek-ffi/src/native/native.mjs` from `u8`-only `Uint8Array` to matching JS TypedArrays for `copyOut`, `copyIn`, AND scoped zero-copy `withView()` (superseding raw `view()` per [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) across all fixed-width numeric `Vec<T>`/`&[T]` lists (refusing `String`/`&str`), keeping JS-side Node parity first and deferring native N-API `napi_create_typedarray` in `.rt` glue until `spike-direct-mir2llvm-ffi` settles (rejected: keeping `withView()` `Uint8Array`-only; shipping raw unscoped `view()` over `String`/`&str`; doing full N-API `.rt` glue churn before PR #643 settles; bespoke columnar-record auto-unpacking ABI; closing #649).
+- ✅ Reframe away from a bespoke auto-unpacking columnar-record ABI; instead generalize `mir2llvm/web.mjs`, `snek-ts`, and `snek-ffi/src/native/native.mjs` from `u8`-only `Uint8Array` to matching JS TypedArrays for `copyOut`, `copyIn`, AND scoped zero-copy `withView()` (superseding raw `view()` per [PR `#676`](https://github.com/kixel-ai/snek/pull/676)) across all fixed-width numeric `Vec<T>`/`&[T]` lists (refusing `String`/`&str`), keeping JS-side Node parity first and deferring native N-API `napi_create_typedarray` in `.rt` glue until `spike-direct-mir2llvm-ffi` settles (rejected: keeping `withView()` `Uint8Array`-only; shipping raw unscoped `view()` over `String`/`&str`; doing full N-API `.rt` glue churn before PR #643 settles; bespoke columnar-record auto-unpacking ABI; closing #649).
 
 Verified baseline on `main`:
 - Rust (`mir2rs`) already transfers `exact` numeric `Vec<T>` in O(1) via `rt::vec_from` ([`mir2rs/src/surface.rs`](/mir2rs/src/surface.rs#L127), [`mir2rs-rt/src/rt.rs`](/mir2rs-rt/src/rt.rs#L987)), and [`/quest/m9/mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md) adds `TRef<'a>` `&[T]` views in Rust; C/C++/Go/Python/Kotlin/Swift already support bulk numeric slices.
@@ -28,12 +28,12 @@ Implementation steps:
      - Update `Api.copyOut(value: Owned): Field[] | NumericArray` and per-list `split(value): <TypedArray>` (breaking `snek-ts` return type change, e.g., `Vec_u64.split` changes from `U64[]` to `BigUint64Array`; mark the implementation PR title `!`).
      - Keep `copyIn` / `make` accepting both the matching TypedArray and `Iterable<number | bigint>` (validating every element when non-TypedArray).
      - Keep `copyBytes` / `.bytes` for `u8`/`String`/`&str` byte lists.
-   - Update [`mir2llvm/src/web/typescript.rs`](/mir2llvm/src/web/typescript.rs#L7-L10) so `Api.withView<R>(value: Owned, fn: (view: NumericArray) => R): R` reflects generalized scoped zero-copy TypedArray views (keeping `NativeApi.borrowBytes(bytes: Uint8Array): Region` from [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)).
+   - Update [`mir2llvm/src/web/typescript.rs`](/mir2llvm/src/web/typescript.rs#L7-L10) so `Api.withView<R>(value: Owned, fn: (view: NumericArray) => R): R` reflects generalized scoped zero-copy TypedArray views (keeping `NativeApi.borrowBytes(bytes: Uint8Array): Region` from [PR `#676`](https://github.com/kixel-ai/snek/pull/676)).
    - Record `word: bool` (matching `mir2llvm/src/web.rs`) in [`snek-ffi/src/native.rs`](/snek-ffi/src/native.rs) `index.json` metadata and pass it to `snek-ts` so web (`snek js`) and Node (`snek ffi --lang node`) generate identical `Api` declarations.
 
 2. **Web runtime (`mir2llvm/web.mjs`):**
    - Add a helper mapping each fixed-width numeric element type (checking `!layouts[element].word`, `bits <= 64`, not `bool`) to `{ Ctor, bytes, isFloat, allowsNan, checkType }`.
-   - **`withView(token, fn)`** (generalizing `withView` from [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)):
+   - **`withView(token, fn)`** (generalizing `withView` from [PR `#676`](https://github.com/kixel-ai/snek/pull/676)):
      - Accept any fixed-width numeric list/slice (`Vec<T>`, `&[T]`) and continue refusing `String`/`&str` (callers use `copyText`/`copyBytes`), blocking re-entrant Wasm calls/`dispose`/`make`/`arena`, and rejecting thenables.
      - On little-endian hosts (verified once via `new Uint16Array(new Uint8Array([1, 0]).buffer)[0] === 1`), check pointer alignment (`pointer % Ctor.BYTES_PER_ELEMENT === 0` or zero-length → `new Ctor(0)`), and pass `new Ctor(own.memory.buffer, pointer, length)` to `fn`. On big-endian hosts, fail loudly on `withView()` (or document endianness refusal) rather than passing byte-swapped values.
    - **`copyOut(token)`** ([`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L609)):
@@ -54,7 +54,7 @@ Implementation steps:
    - Keep `snek js` and Node `Api` types and behavior identical without touching `.rt` N-API glue.
 
 4. **Docs, test harness updates & verification (proven vs tested):**
-   - Update [`docs/mir2llvm.md`](/docs/mir2llvm.md#for-the-web) (where `withView(handle, fn)` starts `Uint8Array`-only after [`harden-web-runtime-views-and-ts-stability.md`](/quest/m14/harden-web-runtime-views-and-ts-stability.md)) and [`docs/snek-ffi.md`](/docs/snek-ffi.md#node-and-react-native) (Node numeric list representation) to document the generalized TypedArray `copyOut`/`copyIn`/`withView` surface, exclusions (`String`/`&str` for `withView`, plus `bool`, `u128`/`i128`, `usize`/`isize`), and the `Array.from` note when mapping TypedArrays to non-numeric outputs.
+   - Update [`docs/mir2llvm.md`](/docs/mir2llvm.md#for-the-web) (where `withView(handle, fn)` starts `Uint8Array`-only after [PR `#676`](https://github.com/kixel-ai/snek/pull/676)) and [`docs/snek-ffi.md`](/docs/snek-ffi.md#node-and-react-native) (Node numeric list representation) to document the generalized TypedArray `copyOut`/`copyIn`/`withView` surface, exclusions (`String`/`&str` for `withView`, plus `bool`, `u128`/`i128`, `usize`/`isize`), and the `Array.from` note when mapping TypedArrays to non-numeric outputs.
    - Update [`mir2llvm/tests/shared.mjs`](/mir2llvm/tests/shared.mjs#L105): restrict `hexOf` to unsigned `u8` (`bits === 8 && !signed`) and use `Array.from(items, (it, i) => this.show(item, [it], wanted?.[i]))` instead of `items.map(...)` so TypedArray returns do not coerce stringified `u64`/`i64` values during replay.
    - Update [`snek-ts/src/test.rs`](/snek-ts/src/test.rs#L79) (`qualified_names_survive_a_different_export_order` and new tests for all 10 TypedArray types plus `bool`, `u128`/`i128`, `usize`/`isize`, `f32`/`f64`/`MaybeNan`).
    - **Proven:** None — JS/TS runtime and FFI wrapper only; Rattle's proof covers 64-bit MIR and stops at MIR.
@@ -63,10 +63,6 @@ Implementation steps:
        - `u64`/`i64` extremes (`2^53 + 1`, `u64::MAX`, `i64::MIN`), `-0.0`, NaN acceptance for `MaybeNan` vs rejection for `f32`/`f64`.
        - Empty lists (`length === 0`), alignment checks, detached/shared/subclass/WASM-aliased input buffers, `withView()` re-entrancy/thenable/`String` refusals and `live() === before` leak checks.
      - Run `snek-ts`, `mir2llvm-web`, Node FFI tests, and full `just ci`.
-
-## Required
-
-- [Harden web.mjs memory views, RegionPool, index.json verification, and stable snek-ts naming](/quest/m14/harden-web-runtime-views-and-ts-stability.md) - introduces scoped `withView()` and renames Native `view()` to `borrowBytes()` first so this quest generalizes `withView()` cleanly without reintroducing raw mutable `view()`
 
 ## Closes
 

@@ -101,7 +101,7 @@ function refused(use, elsewhere) {
 async function borrowed(raw, elsewhere) {
 	const api = await kept.load();
 	const { Page, Reader, sum } = api.kept;
-	const page = Page.new(api.view(new Uint8Array([1, 2])));
+	const page = Page.new(api.borrowBytes(new Uint8Array([1, 2])));
 	const reader = Page.reader(page);
 	const own = raw["Page::reader"](raw["Page::new"](new Uint8Array([3])));
 	const uses = [

@@ -61,7 +61,7 @@ pub fn ours(name: &str) -> String {
 const LOAD: &str = "
 export interface NativeApi extends Api {
   /** The caller's bytes as a region, without a copy. A call reads them where they lie. */
-  view(bytes: Uint8Array): Region;
+  borrowBytes(bytes: Uint8Array): Region;
 }
 /** Loads the native code of this package. A package of the same crates has the same `Api`, native or WebAssembly. */
 export declare function load(): Promise<NativeApi>;

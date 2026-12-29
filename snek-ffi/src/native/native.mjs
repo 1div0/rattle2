@@ -68,8 +68,20 @@ export function bindNative(native, { functions, types, bindings }) {
 			this.#own = own;
 			this.at = own.byteOffset;
 			this.length = own.length;
-			this.bytes = own;
 			Object.freeze(this);
+		}
+		write(source, offset = 0) {
+			if (!(source instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
+			if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.length) throw new RangeError("invalid byte offset");
+			if (source.byteLength > this.length - offset) throw new RangeError("too many bytes");
+			this.#own.set(source, offset);
+		}
+		readBytes() { return this.#own.slice(); }
+		fill(run) {
+			if (typeof run !== "function") throw new TypeError("expected fill callback");
+			const result = run(this.#own);
+			if (typeof result?.then === "function") throw new TypeError("a region fill can't wait");
+			return result;
 		}
 		static get(it) { return typeof it === "object" && it !== null && #own in it ? it.#own : undefined; }
 	}
@@ -158,7 +170,7 @@ export function bindNative(native, { functions, types, bindings }) {
 	const { range, api } = regions(memory);
 
 	// The caller's own bytes as a region, without a copy.
-	function view(bytes) {
+	function borrowBytes(bytes) {
 		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
 		return new View(bytes);
 	}
@@ -262,5 +274,5 @@ export function bindNative(native, { functions, types, bindings }) {
 		copyOut,
 		copyBytes,
 	});
-	return { ...api, view, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, ...tree };
+	return { ...api, borrowBytes, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, ...tree };
 }

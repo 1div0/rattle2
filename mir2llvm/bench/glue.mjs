@@ -32,11 +32,10 @@ export class Lender {
 }
 
 class Region {
-	constructor(memory, at, length) { this.memory = memory; this.at = at; this.length = length; this.view = new Uint8Array(memory.buffer, at, length); }
-	get bytes() {
-		if (this.view.buffer !== this.memory.buffer) this.view = new Uint8Array(this.memory.buffer, this.at, this.length);
-		return this.view;
-	}
+	constructor(memory, at, length) { this.memory = memory; this.at = at; this.length = length; }
+	write(source, offset = 0) { new Uint8Array(this.memory.buffer, this.at + offset, source.byteLength).set(source); }
+	readBytes() { return new Uint8Array(this.memory.buffer, this.at, this.length).slice(); }
+	fill(run) { const result = run(new Uint8Array(this.memory.buffer, this.at, this.length)); if (typeof result?.then === "function") throw new TypeError("a region fill can't wait"); return result; }
 }
 
 /** The exports of a module of `mir2llvm`'s by their paths and by the last name of each, and what a `Lender` needs. */

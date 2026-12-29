@@ -38,7 +38,6 @@ export function decode(bytes) {
 }
 
 // Byte ranges of a memory with `base` bytes that are not the host's, a `buffer`, and `grow(bytes)` for at least that many more.
-// Offsets are relative to the base. Reacquire .bytes after growing the memory, including after a bulk byte conversion.
 export function regions(memory, base = 0) {
 	const ranges = new WeakMap();
 	const temporary = new Set();
@@ -55,21 +54,32 @@ export function regions(memory, base = 0) {
 		if (at >= 2 ** 32 || end > 2 ** 32) throw new RangeError("byte range past 4 GiB");
 		const more = end - memory.buffer.byteLength;
 		if (more > 0) memory.grow(more);
-		const token = Object.freeze({
+		const token = {
 			at,
 			length,
-			get bytes() {
+			write(source, offset = 0) {
 				const range = ranges.get(token);
 				if (!range) throw new TypeError("expired region");
-				// The caller can shadow .buffer on the view. Keep the identity private.
-				const buffer = memory.buffer;
-				if (range.buffer !== buffer) {
-					range.view = new Uint8Array(buffer, at, length);
-					range.buffer = buffer;
-				}
-				return range.view;
+				if (!Number.isSafeInteger(offset) || offset < 0 || offset > length) throw new RangeError("invalid byte offset");
+				if (!(source instanceof Uint8Array)) source = Uint8Array.from(source, (it) => check({ integer: [8, false] }, it) && it);
+				if (source.byteLength > length - offset) throw new RangeError("too many bytes");
+				new Uint8Array(memory.buffer, at + offset, source.byteLength).set(source);
 			},
-		});
+			readBytes() {
+				const range = ranges.get(token);
+				if (!range) throw new TypeError("expired region");
+				return new Uint8Array(memory.buffer, at, length).slice();
+			},
+			fill(run) {
+				const range = ranges.get(token);
+				if (!range) throw new TypeError("expired region");
+				if (typeof run !== "function") throw new TypeError("expected fill callback");
+				const result = run(new Uint8Array(memory.buffer, at, length));
+				if (typeof result?.then === "function") throw new TypeError("a region fill can't wait");
+				return result;
+			},
+		};
+		Object.freeze(token);
 		ranges.set(token, { at, end, length });
 		if (isTemporary) temporary.add(token);
 		else explicitEnd = Math.max(explicitEnd, end);
@@ -96,7 +106,7 @@ export function regions(memory, base = 0) {
 		if (end > 0xffff_fff0) throw new RangeError("reserved region past 4 GiB");
 		const target = region(at - base, source.byteLength, true);
 		scratch = Math.ceil(end / 16) * 16;
-		target.bytes.set(source);
+		target.write(source);
 		return target;
 	}
 

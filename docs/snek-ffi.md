@@ -422,7 +422,7 @@ const track = api.types.Option_slab_cache_TrackId.split(Cache.open(cache)); // m
 if (track.tag !== "Some") throw new Error("no room for a track");
 const group = api.types.Option_slab_arena_GroupId.split(Cache.begin(cache, track.fields._0));
 if (group.tag !== "Some") throw new Error("no room for a group");
-Cache.push(cache, api.duplicate(group.fields._0), api.view(frame)); // a `Uint8Array` where it lies. WebAssembly only has `api.copy`
+Cache.push(cache, api.duplicate(group.fields._0), api.borrowBytes(frame)); // a `Uint8Array` where it lies. WebAssembly uses `api.copy`
 const chunk = api.types.Option_Slice_u8.split(Cache.chunk(cache, group.fields._0, 0)); // a borrow, and no copy
 if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // copies it to a `Uint8Array`
 ```

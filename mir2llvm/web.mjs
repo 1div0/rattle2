@@ -7,6 +7,7 @@ import { bind, check, decode } from "./shared.mjs";
 
 // What `region` addresses, in one block that nothing else uses. `reserve` has no such limit.
 const WINDOW = 1 << 20;
+const REGION_POOL = Symbol("snek.RegionPool");
 
 export async function load() {
 	const at = (name) => new URL(name, import.meta.url);
@@ -28,16 +29,18 @@ const isPlain = (t) => t === "unit" || t === "boolean" || isFloat(t) || t.intege
 // What a call takes and gives as it is. A number of 128 bits goes by its address.
 const isDirect = (t) => isPlain(t) && t.integer?.[0] !== 128;
 
-export async function instantiate(wasm, json) {
+export async function instantiate(wasm, json, options = {}) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
+	const module = await WebAssembly.compile(wasm);
+	const [canonical] = WebAssembly.Module.customSections(module, "snek.index");
+	if (!canonical || new TextDecoder().decode(canonical) !== json) throw new Error("index.wasm and index.json metadata mismatch");
 	const { schema, contract, functions, types, layouts, memories, bindings, arena: hasArena, ...marks } = JSON.parse(json);
 	if (schema !== 1) throw new Error("unsupported index.json schema");
-	const module = await WebAssembly.compile(wasm);
 	const [section] = WebAssembly.Module.customSections(module, "snek.contract");
 	if (!section || decode(new Uint8Array(section)) !== contract) throw new Error("index.wasm and index.json ABI contract mismatch");
 	const { exports: own } = await WebAssembly.instantiate(module);
 	const [opaque, isPrivate, copyTypes, borrowed, writable] =
-		[marks.opaque, marks.private, marks.copy, marks.borrowed, marks.writable].map((it) => new Set(it));
+		[options.opaque ?? marks.opaque, marks.private, marks.copy, marks.borrowed, marks.writable].map((it) => new Set(it));
 	const exports = new Map(functions.map((it) => [it.export, it]));
 	for (const it of functions) {
 		it.isDirect = it.parameters.every(({ of }) => isDirect(types[of]));
@@ -49,6 +52,7 @@ export async function instantiate(wasm, json) {
 	let bytes = new Uint8Array(own.memory.buffer);
 	let view = new DataView(own.memory.buffer);
 	let trapped = false;
+	let scoped = false;
 	// The arena that is open, if one is. Whatever is made has the one of its time.
 	let arena = null;
 
@@ -62,6 +66,7 @@ export async function instantiate(wasm, json) {
 
 	function invoke(name, ...args) {
 		if (trapped) throw new Error("instance trapped");
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		try {
 			return own[name](...args);
 		} catch (error) {
@@ -130,20 +135,41 @@ export async function instantiate(wasm, json) {
 	}
 
 	function region(at, length, more) {
-		const item = { at, end: at + length, length, view: null, loans: unlent(), arena, ...more };
-		const token = Object.freeze({
+		const item = { at, end: at + length, length, loans: unlent(), arena, ...more };
+		const token = {
 			at,
 			length,
-			get bytes() {
-				range(token);
-				// The caller can shadow `buffer` on the view, so this has it too.
-				if (item.buffer !== own.memory.buffer) {
-					item.buffer = own.memory.buffer;
-					item.view = new Uint8Array(item.buffer, at, length);
-				}
-				return item.view;
+			write(source, offset = 0) {
+				if (scoped) throw new TypeError("re-entrant Wasm call");
+				const current = range(token);
+				if ([...current.loans.readers.values(), ...current.loans.writers.values()].some((it) => !it.ended))
+					throw new TypeError("region has active loans");
+				if (!Number.isSafeInteger(offset) || offset < 0 || offset > current.length) throw new RangeError("invalid byte offset");
+				const from = bytesOf(source);
+				if (from.byteLength > current.length - offset) throw new RangeError("too many bytes");
+				bytes.set(from, current.at + offset);
 			},
-		});
+			readBytes() {
+				const current = range(token);
+				return bytes.slice(current.at, current.end);
+			},
+			fill(fn) {
+				if (scoped) throw new TypeError("re-entrant Wasm call");
+				const current = range(token);
+				if (typeof fn !== "function") throw new TypeError("expected fill callback");
+				if ([...current.loans.readers.values(), ...current.loans.writers.values()].some((it) => !it.ended))
+					throw new TypeError("region has active loans");
+				scoped = true;
+				try {
+					const result = fn(new Uint8Array(own.memory.buffer, current.at, current.length));
+					if (typeof result?.then === "function") throw new TypeError("a region fill can't wait");
+					return result;
+				} finally {
+					scoped = false;
+				}
+			},
+		};
+		Object.freeze(token);
 		ranges.set(token, item);
 		return token;
 	}
@@ -168,6 +194,7 @@ export async function instantiate(wasm, json) {
 
 	const regions = {
 		region(offset, length) {
+			if (scoped) throw new TypeError("re-entrant Wasm call");
 			checkLength(offset);
 			checkLength(length);
 			if (offset + length > WINDOW) throw new RangeError(`byte range past ${WINDOW}, for which there is reserve()`);
@@ -175,24 +202,29 @@ export async function instantiate(wasm, json) {
 			return region(window.at + offset, length, { loans: window.loans, arena: window.arena });
 		},
 		reserve(length) {
+			if (scoped) throw new TypeError("re-entrant Wasm call");
 			checkLength(length);
 			return region(allocate(length, 16), length, { isOwn: true });
 		},
 		release(token) {
+			if (scoped) throw new TypeError("re-entrant Wasm call");
 			const item = range(token);
 			if (!item.isOwn) throw new TypeError("not a region of reserve()");
+			if (item.pool) throw new TypeError("pooled regions are released by RegionPool");
 			if (item.arena !== arena) throw new TypeError("a region from outside of the arena");
 			giveBack(token, item);
 		},
 		copy(source) {
+			if (scoped) throw new TypeError("re-entrant Wasm call");
 			if (!(source instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
 			const from = bytesOf(source);
 			const token = region(allocate(from.byteLength, 16), from.byteLength);
-			token.bytes.set(from);
+			bytes.set(from, ranges.get(token).at);
 			temporary.add(token);
 			return token;
 		},
 		end() {
+			if (scoped) throw new TypeError("re-entrant Wasm call");
 			for (const token of temporary) {
 				const item = ranges.get(token);
 				if (item.arena !== arena) continue;
@@ -207,6 +239,7 @@ export async function instantiate(wasm, json) {
 	const handles = new WeakMap();
 	const prototype = Object.freeze({
 		[Symbol.dispose]() {
+			if (scoped) throw new TypeError("re-entrant Wasm call");
 			const item = handles.get(this);
 			if (!item) return;
 			// Its memory went with its arena, or nobody can say what is in there.
@@ -421,7 +454,7 @@ export async function instantiate(wasm, json) {
 			for (const prior of regions) {
 				if ((is_changed || prior.is_changed) && overlaps(prior.item, item)) throw new TypeError("overlapping slice borrows");
 			}
-			if (types[of].text) decode(token.bytes);
+			if (types[of].text) decode(bytes.subarray(at, at + length));
 			regions.push({ item, is_changed, canBorrow, stale: conflicts(item, is_changed) });
 			return [at, length / stride];
 		}
@@ -458,6 +491,7 @@ export async function instantiate(wasm, json) {
 	// ---- Operations
 
 	function call(path, ...args) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		const fn = exports.get(path);
 		if (!fn || args.length !== fn.parameters.length) throw new TypeError("unknown export or wrong arity");
 		const { result } = fn;
@@ -523,6 +557,7 @@ export async function instantiate(wasm, json) {
 	}
 
 	function make(of, tag, ...fields) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		if (!Number.isInteger(of) || opaque.has(of)) throw new TypeError("opaque type");
 		const t = types[of];
 		const variant = t?.enum?.find((it) => it.name === tag) ?? (tag === "" && t?.struct);
@@ -544,6 +579,7 @@ export async function instantiate(wasm, json) {
 
 	/** Takes a value apart, whose parts then have no other owner. */
 	function split(token) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		const item = get(token);
 		if (isPrivate.has(item.of)) throw new TypeError("only its crate takes this type apart");
 		const t = types[item.of];
@@ -568,6 +604,7 @@ export async function instantiate(wasm, json) {
 
 	/** A list with these elements, or a slice of them that lasts until it is disposed of. */
 	function copyIn(of, source) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		const t = types[of];
 		const list = listOf(t);
 		if (!list || opaque.has(of)) throw new TypeError("expected the number of a list's type");
@@ -579,6 +616,7 @@ export async function instantiate(wasm, json) {
 			const from = bytesOf(source);
 			if (t.string || t.text) decode(from);
 			count = from.byteLength;
+			if (count > 0x7fff_ffff) throw new RangeError("array too long");
 			made = { loans: [], blocks: allocateAll(needed(count)) };
 			fill = (to) => bytes.set(from, to);
 		} else {
@@ -586,6 +624,7 @@ export async function instantiate(wasm, json) {
 			const input = inputs();
 			const moves = items.map((it) => input.move(element, it));
 			count = items.length;
+			if (count > 0x7fff_ffff) throw new RangeError("array too long");
 			made = input.commit(needed(count));
 			fill = (to) => moves.forEach((it, i) => it(to + i * stride));
 		}
@@ -605,8 +644,39 @@ export async function instantiate(wasm, json) {
 		return bytes.subarray(pointer, pointer + length);
 	}
 
+	function withView(token, fn) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
+		if (typeof fn !== "function") throw new TypeError("expected view callback");
+		const item = get(token);
+		const t = types[item.of];
+		const list = listOf(t);
+		if (!list || t.string || t.text) throw new TypeError("no numeric list view");
+		const memory = memories[list.memory];
+		const element = types[memory.of];
+		let Ctor;
+		if (element?.integer) {
+			const [bits, signed] = element.integer;
+			Ctor = bits === 8 ? (signed ? Int8Array : Uint8Array) : bits === 16 ? (signed ? Int16Array : Uint16Array) :
+				bits === 32 ? (signed ? Int32Array : Uint32Array) : bits === 64 ? (signed ? BigInt64Array : BigUint64Array) : undefined;
+		} else if (isFloat(element)) Ctor = element.endsWith("single") ? Float32Array : Float64Array;
+		if (!Ctor) throw new TypeError("no numeric list view");
+		if (layouts[element]?.word || memory.linear !== Ctor.BYTES_PER_ELEMENT) throw new TypeError("no fixed-width numeric list view");
+		const { pointer, length } = partsOf(item.of, item.at);
+		if (pointer % Ctor.BYTES_PER_ELEMENT !== 0) throw new RangeError("list is not aligned");
+		const borrowed = new Ctor(own.memory.buffer, pointer, length);
+		scoped = true;
+		try {
+			const result = fn(borrowed);
+			if (typeof result?.then === "function") throw new TypeError("a view can't wait");
+			return result;
+		} finally {
+			scoped = false;
+		}
+	}
+
 	/** Takes a list apart. The elements of a slice stay its owner's, so one of those can only be looked into. */
 	function copyOut(token) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		const item = get(token);
 		if (!listOf(types[item.of])) throw new TypeError("no list");
 		const parts = partsOf(item.of, item.at);
@@ -624,26 +694,38 @@ export async function instantiate(wasm, json) {
 	}
 
 	function copyBytes(token) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		bytesIn(token);
 		return copyOut(token);
 	}
 
+	function copyText(token) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
+		const item = get(token);
+		if (!types[item.of].string && !types[item.of].text) throw new TypeError("no list of text");
+		return decode(copyOut(token));
+	}
+
 	function copyInto(token, source) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		const from = bytesOf(source);
 		const item = get(token);
 		if (item.readOnly || !writable.has(item.of)) throw new TypeError("not a mutable byte slice");
 		const to = bytesIn(token);
 		if (from.byteLength > to.byteLength) throw new RangeError("too many bytes");
+		ends(item);
 		to.set(from);
 	}
 
 	function duplicate(token) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		const item = get(token);
 		if (!copyTypes.has(item.of)) throw new TypeError("type is not Copy");
 		return take([item], item.loans, { readOnly: item.readOnly })[0];
 	}
 
 	function inArena(run) {
+		if (scoped) throw new TypeError("re-entrant Wasm call");
 		if (!hasArena) throw new TypeError("a static of this package may keep what an arena frees");
 		if (arena) throw new TypeError("an arena within an arena");
 		if (!invoke("arena_start")) throw new RangeError("out of memory");
@@ -669,32 +751,88 @@ export async function instantiate(wasm, json) {
 		copyOut,
 		copyBytes,
 	});
-	return { ...regions, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyInto, view: bytesIn, arena: inArena, ...tree };
+	const pool = {
+		checkout(base) {
+			const current = range(base);
+			if (!current.poolReservation || current.pool.disposed) throw new TypeError("pool is disposed");
+			const lease = region(current.at, current.length, { loans: current.loans, arena: current.arena, pool: current.pool, isOwn: true });
+			current.pool.leases.add(lease);
+			return lease;
+		},
+		release(lease) {
+			const current = range(lease);
+			if (!current.pool || !current.pool.leases.has(lease)) throw new TypeError("not a pooled region");
+			current.pool.leases.delete(lease);
+			ranges.delete(lease);
+		},
+		free(base) {
+			const current = range(base);
+			if (!current.isOwn || !current.poolReservation) throw new TypeError("not a pool reservation");
+			current.pool.disposed = true;
+			for (const lease of current.pool.leases) ranges.delete(lease);
+			current.pool.leases.clear();
+			giveBack(base, current);
+		},
+		mark(base) {
+			const current = range(base);
+			current.poolReservation = true;
+			current.pool = { leases: new Set(), disposed: false };
+		},
+	};
+	return { ...regions, call, make, split, duplicate, copyIn, copyOut, copyBytes, copyText, copyInto, withView, arena: inArena, [REGION_POOL]: pool, ...tree };
 }
 
 // A fixed number of equal-sized reservations. Release one only after the last consumer is done, including any pending stream write.
 export class RegionPool {
 	#slots = new Set();
 	#free = [];
+	#leased = new Map();
+	#pool;
+	#disposed = false;
 
 	constructor(api, length, count = 1) {
 		if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(length) || length < 1)
 			throw new RangeError("invalid region pool size");
 		if (count * Math.ceil(length / 16) * 16 > 0xffff_fff0) throw new RangeError("region pool past 4 GiB");
-		for (let i = 0; i < count; i++) {
-			const slot = api.reserve(length);
-			this.#slots.add(slot);
-			this.#free.push(slot);
+		this.#pool = api[REGION_POOL];
+		if (!this.#pool) throw new TypeError("expected a snek web API");
+		try {
+			for (let i = 0; i < count; i++) {
+				const slot = api.reserve(length);
+				this.#pool.mark(slot);
+				this.#slots.add(slot);
+				this.#free.push(slot);
+			}
+		} catch (error) {
+			for (const slot of this.#slots) this.#pool.free(slot);
+			throw error;
 		}
 	}
 
 	acquire() {
+		if (this.#disposed) throw new TypeError("pool is disposed");
 		if (!this.#free.length) throw new RangeError("region pool exhausted");
-		return this.#free.pop();
+		const base = this.#free.pop();
+		const lease = this.#pool.checkout(base);
+		this.#leased.set(lease, base);
+		return lease;
 	}
 
 	release(slot) {
-		if (!this.#slots.has(slot) || this.#free.includes(slot)) throw new TypeError("region not checked out from this pool");
-		this.#free.push(slot);
+		if (this.#disposed) throw new TypeError("pool is disposed");
+		const base = this.#leased.get(slot);
+		if (!base) throw new TypeError("region not checked out from this pool");
+		this.#pool.release(slot);
+		this.#leased.delete(slot);
+		this.#free.push(base);
+	}
+
+	[Symbol.dispose]() {
+		if (this.#disposed) return;
+		this.#disposed = true;
+		for (const slot of this.#slots) this.#pool.free(slot);
+		this.#slots.clear();
+		this.#free.length = 0;
+		this.#leased.clear();
 	}
 }

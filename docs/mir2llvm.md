@@ -520,8 +520,8 @@ const isValid = api.arena(() => {
 
 - **A handle is a block of the module's memory.** A call that takes it by value consumes it, and so does `split`. Any other stays until its `[Symbol.dispose]`, or `using`.
 - **`arena(run)`** puts the allocator back to where it was, so it frees whatever `run` made in one step, without a call for each. `run` can't wait, and handles from outside can't go in. A package has none if one of its statics could keep what an arena frees, and says so.
-- **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory, whose `.bytes` is a `Uint8Array` that a stream, `copyTo` or a socket can fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. So is what borrowed any of its bytes before a call that may write to them, also by another region of the same window, and no call gets both at once. Don't change its bytes while something borrows them, as nothing checks that. `RegionPool` keeps some for frames in flight.
-- **Bytes come out without a copy:** `view(handle)` is a `Uint8Array` over a `Vec<u8>`, a `String` or a slice, until the next call. `copyOut` and `copyBytes` are the copies, by name.
+- **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory. Use `region.write(bytes)` for a checked copy, `region.readBytes()` for a fresh copy, or `region.fill(callback)` for a synchronous zero-copy fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. `RegionPool` keeps revocable leases for frames in flight.
+- **Numeric bytes come out without a copy:** `withView(handle, callback)` gives a fixed-width numeric TypedArray only for the callback. It rejects `String` and `&str`, blocks re-entrant calls, and rejects thenables. `copyOut`, `copyBytes` and `copyText` are copies, by name.
 - **A trap ends the instance**, as with WasmGC, since memory may be halfway through a change.
 
 An arena isn't faster for small requests: [neither below](#beside-mir2rs) gains from one, as `split` and `validate` consume all handles anyway. It is what makes a forgotten handle harmless.

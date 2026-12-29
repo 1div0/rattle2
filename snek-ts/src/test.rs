@@ -23,15 +23,15 @@ fn every_list_layout_has_its_own_binding() {
     let (out, bindings) = generate(&names, &types, []).unwrap();
     let tree = serde_json::to_value(bindings).unwrap();
     assert!(out.contains("copyOut(value: Owned): Field[] | Uint8Array;"));
-    for (index, name) in [(1, "Vec_u8"), (2, "Vec_u8_2"), (3, "Vec_u8_3")] {
-        assert_eq!(
-            tree["types"][name]["make"],
-            serde_json::json!(["copyIn", index])
-        );
-        assert!(out.contains(&format!("readonly {name}:")));
-        assert!(out.contains(&format!("\"make\"(values: Iterable<number>): {name};")));
-        assert!(out.contains(&format!("\"split\"(value: {name}): Uint8Array;")));
-    }
+    assert_eq!(
+        tree["types"]["Vec_u8"]["make"],
+        serde_json::json!(["copyIn", 1])
+    );
+    assert!(tree["types"]["Vec_u8_2"].is_null());
+    assert!(tree["types"]["Vec_u8_3"].is_null());
+    assert_eq!(out.matches("export interface Vec_u8 ").count(), 1);
+    assert!(out.contains("\"make\"(values: Iterable<number>): Vec_u8;"));
+    assert!(out.contains("\"split\"(value: Vec_u8): Uint8Array;"));
 }
 
 #[test]

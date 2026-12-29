@@ -69,8 +69,8 @@ export class Linear extends Web {
 		this.next = Math.ceil(this.next / 8) * 8;
 		const region = this.own.region(this.next, from.byteLength);
 		this.next += from.byteLength;
-		region.bytes.set(new Uint8Array(from.buffer));
-		const after = () => Array.from(new Bits(region.bytes.slice().buffer), (it) => (typeof it === "bigint" ? String(it) : it));
+		region.write(new Uint8Array(from.buffer));
+		const after = () => Array.from(new Bits(region.readBytes().buffer), (it) => (typeof it === "bigint" ? String(it) : it));
 		return { given: [region], after };
 	}
 
@@ -89,8 +89,8 @@ export class Linear extends Web {
 async function replays({ folder, crate, cases, hasCalls, makesOpaque }, host) {
 	const description = JSON.parse(await host.text(folder + "/index.json"));
 	// A recording can have a value that only its crate makes, and that no export gives.
-	const json = JSON.stringify({ ...description, ...(makesOpaque && { opaque: [] }) });
-	const { api, live } = await started(folder, json, host);
+	const json = await host.text(folder + "/index.json");
+	const { api, live } = await started(folder, json, host, undefined, makesOpaque ? { opaque: [] } : undefined);
 	// The window of `region` stays.
 	api.region(0, 0);
 	const before = live();
@@ -103,15 +103,7 @@ async function replays({ folder, crate, cases, hasCalls, makesOpaque }, host) {
 
 /** The checks of the web backend's own harness, for which each variant needs the number that its own description has. */
 function shared(given, host) {
-	const text = async (path) => {
-		const it = await host.text(path);
-		if (!path.endsWith("/index.json")) return it;
-		const description = JSON.parse(it);
-		let next = 0;
-		for (const t of description.types) for (const it of t.enum ?? (t.struct ? [t.struct] : [])) it.make = next++;
-		return JSON.stringify(description);
-	};
-	return checks([JSON.stringify(given)], { ...host, text });
+	return checks([JSON.stringify(given)], host);
 }
 
 export function main([input], host) {

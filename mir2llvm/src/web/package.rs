@@ -15,6 +15,7 @@ use std::time::Duration;
 const SCHEMA: u32 = 1;
 /// The custom section of `index.wasm` that says which `index.json` it goes with.
 const CONTRACT: &str = "snek.contract";
+const INDEX: &str = "snek.index";
 /// As much as `rustc` gives a program for wasm32. It comes first in the memory, so a stack that is too deep traps at the address 0.
 const STACK: u32 = 1 << 20;
 /// The largest crate of ours takes `opt` half a minute on a host with other work.
@@ -95,6 +96,7 @@ impl Package {
         run_within(&mut optimizer(&linked, features, level, &wasm)?, LIMIT)?;
         let mut wasm = std::fs::read(&wasm).map_err(|it| format!("{}: {it}", wasm.display()))?;
         add_section(&mut wasm, CONTRACT, contract.as_bytes());
+        add_section(&mut wasm, INDEX, index.as_bytes());
         Ok(Package {
             wasm,
             index,
