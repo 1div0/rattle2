@@ -42,7 +42,6 @@ Implementation steps:
 ## Related
 
 - [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - sibling `m12` quest extending target triples and scalar-extension rules
-- [Expand mir2llvm-tv shipping crate coverage and add optional snek tv CLI](/quest/m12/mir2llvm-tv-shipping-coverage-and-snek-tv.md) - sibling `m12` quest exposing `snek tv` for external crates
 
 ## Hosts
 
