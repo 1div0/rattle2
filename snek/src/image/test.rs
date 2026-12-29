@@ -18,6 +18,27 @@ fn proof_inputs_are_staged_below_private_foreign_directory() {
 }
 
 #[test]
+fn manifest_selection_follows_the_image_script() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("tests/image");
+    let selected = root.join("native/image/Cargo.toml");
+    let deeper = root.join("native/bench/image/Cargo.toml");
+    std::fs::create_dir_all(selected.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(deeper.parent().unwrap()).unwrap();
+    std::fs::write(&selected, "[package]\n").unwrap();
+    std::fs::write(&deeper, "[package]\n").unwrap();
+    let script = folder.path().join("image.sh");
+    std::fs::write(
+        &script,
+        "cargo fetch --manifest-path tests/image/native/image/Cargo.toml\n",
+    )
+    .unwrap();
+    assert_eq!(find_manifest(&root, &script).unwrap(), Some(selected));
+    // A vendored workspace that the script doesn't build is no reason to run Cargo.
+    std::fs::write(&script, "exec cc -o \"$1\" tests/image/a.c\n").unwrap();
+    assert_eq!(find_manifest(&root, &script).unwrap(), None);
+}
+#[test]
 fn only_the_mbx_shim_leaves_the_path() -> Result<()> {
     let root = tempfile::tempdir()?;
     let folder = |name: &str| root.path().join(name);
@@ -68,10 +89,22 @@ fn link_skips_the_mbx_shim_and_leaves_no_work_directory() -> Result<()> {
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))?;
     }
     let script = root.join("image.sh");
-    fs::write(&script, "set -eu\ncargo build\necho image >\"$1\"\n")?;
+    fs::write(
+        &script,
+        "set -eu\ncargo build --manifest-path tests/image/native/image/Cargo.toml\n[ \"$CARGO_HOME\" = \"$PWD/tmp/cargo\" ]\necho image >\"$1\"\n",
+    )?;
+    let manifest = root.join("Cargo.toml");
+    fs::write(
+        &manifest,
+        "[package]\nname = \"image\"\nversion = \"0.0.0\"\n",
+    )?;
 
     let sealed = crate::sandbox::test::sealed(&root)?;
-    let work = sealed.stage(vec![("image.sh", script)], Some("native_ffi"), false)?;
+    let work = sealed.stage(
+        vec![("image.sh", script), ("native/image/Cargo.toml", manifest)],
+        Some("native_ffi"),
+        false,
+    )?;
     let mut text = String::new();
     let code = link(&work, "native_ffi", "tests/image/image.sh", &mut text)?;
     assert_eq!(code, 0, "{text}");

@@ -47,6 +47,7 @@ pub const SUBJECTS: [Subject; 8] = [
         tests: &[
             "calls",
             "crossing",
+            "direct",
             "interpreter",
             "owned",
             "parcels",

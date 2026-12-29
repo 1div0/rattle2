@@ -211,6 +211,8 @@ fn a_failure_below_reaches_each_that_was_asked_for() {
         compiler: Digest::of(b"rattle"),
         stdlib: String::new(),
         checkout: String::new(),
+        worker: Digest::of(b"worker"),
+        image_tools: Digest::of(b"image tools"),
         sandbox: Digest::of(b"sandbox"),
     };
     for failing in [None, Some("base.interface")] {

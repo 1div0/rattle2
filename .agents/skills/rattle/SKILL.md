@@ -8,7 +8,7 @@ license: Apache-2.0
 
 Rattle looks like Rust, but contracts and proofs are written in AnTT, a proof assistant like Agda: use the [`antt`](../antt/SKILL.md) skill for its syntax and tactics. Then read [`rattle/GUIDE.md`](../../../rattle/GUIDE.md) for the primitives to use here. Adapted from Rattle's own skill ([NOTICE](NOTICE)).
 
-`$R` is `~/.cache/rattle2/<commit>/src/rattle`, where `<commit>` is `rattle.commit` in `snek.toml`, which `just toolchain` fills on x86-64 and ARM64 Linux, and `$A` is `$R/../antt`. In `references/`, they are written `rattle/` and `antt/`.
+`$R` is `~/.cache/snek/rattle/<commit>/src/rattle`, where `<commit>` is `rattle.commit` in `snek.toml`, which `just toolchain` fills on x86-64 and ARM64 Linux, and `$A` is `$R/../antt`. In `references/`, they are written `rattle/` and `antt/`.
 
 ## The errors you will hit first
 

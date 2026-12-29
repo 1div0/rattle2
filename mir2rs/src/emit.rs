@@ -12,6 +12,7 @@ use crate::modules::{Module, Modules};
 use crate::ops::{self, Scalar};
 use crate::syntax::{Binary, Constant, Inline, Mode, Rvalue, Statement, Ty, Vector};
 use crate::types::{Environment, Id, Result, Type, pick};
+use rattle_lower::library::Avx2;
 use rattle_lower::mono::effects::EffectFlags;
 use rattle_lower::mono::share::Sharing;
 use rattle_lower::mono::{
@@ -46,7 +47,10 @@ pub struct Emitter<'t, 'p> {
     addressed: BTreeSet<MonoFuncId>,
     calls: Vec<Item>,
     roots: BTreeSet<Item>,
-    avx2: bool,
+    /// The exports at which to start looking for SIMD leaves, grouped by module.
+    leaf_exports: BTreeMap<usize, BTreeSet<Item>>,
+    /// The callees at which the current ordinary body picks a set.
+    picks: BTreeSet<Item>,
     clones: BTreeSet<Item>,
     pub crates: BTreeSet<String>,
     definitions: Vec<Written>,
@@ -71,8 +75,6 @@ pub struct Request<'t> {
     /// What only unsafe Rust can.
     pub entries: &'t [String],
     pub goal: Goal,
-    /// Whether to compile what reaches a vector for AVX2 and FMA too, and to pick as the program runs.
-    pub avx2: bool,
 }
 
 /// The safe functions, and the module `mir` that they call.
@@ -88,10 +90,15 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
     let exports = request.modules.iter().flat_map(|it| &it.exports);
     let paths = interface.functions.keys().chain(interface.types.keys());
     let public = paths.chain(exports).map(|it| short(it)).collect();
+    // A path selected as a boundary must stay distinct from identical functions elsewhere.
+    let mut distinct = request.entries.to_vec();
+    for module in request.modules {
+        distinct.extend_from_slice(&module.avx2_roots);
+    }
     let mut emitter = Emitter {
         unit,
         types: &unit.program.types,
-        sharing: Sharing::new(unit, request.entries),
+        sharing: Sharing::new(unit, &distinct),
         interface,
         stand_ins: request.stand_ins,
         modules: Modules::new(request.modules),
@@ -103,7 +110,8 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
         addressed: BTreeSet::new(),
         calls: Vec::new(),
         roots: BTreeSet::new(),
-        avx2: request.avx2,
+        leaf_exports: BTreeMap::new(),
+        picks: BTreeSet::new(),
         clones: BTreeSet::new(),
         crates: BTreeSet::new(),
         definitions: Vec::new(),
@@ -138,6 +146,7 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
         written.calls = std::mem::take(&mut emitter.calls);
         items.push((item, written));
     }
+    emitter.outline(&mut items)?;
     for id in std::mem::take(&mut emitter.addressed) {
         emitter
             .roots
@@ -151,11 +160,11 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
                 .into(),
         );
     }
-    if request.avx2 && emitter.clones.is_empty() {
+    if request.modules.iter().any(|it| it.avx2 != Avx2::Off) && emitter.clones.is_empty() {
         let mut names = unit
             .program
             .functions()
-            .filter(|(id, _)| unit.effects[*id].contains(EffectFlags::USES_SIMD))
+            .filter(|(id, _)| unit.effects.has_direct_simd(*id))
             .map(|(_, it)| it.path)
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -164,8 +173,13 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
         if names.is_empty() {
             names = "none".into();
         }
+        let mode = if request.modules.iter().any(|it| it.avx2 == Avx2::Leaves) {
+            r#""leaves""#
+        } else {
+            "true"
+        };
         return Err(format!(
-            "no export that could use AVX2 or FMA, so `avx2 = true` does nothing. Vector users without an eligible export: {names}"
+            "no export that could use AVX2 or FMA, so `avx2 = {mode}` does nothing. Vector users without an eligible export: {names}"
         ));
     }
     let check = if request.modules.is_empty() {
@@ -276,20 +290,109 @@ impl Emitter<'_, '_> {
     }
 
     pub fn export_call(&mut self, id: MonoFuncId, values: &str, callback: bool) -> String {
-        self.roots.insert(Item::Function(self.sharing.function(id)));
+        let item = Item::Function(self.sharing.function(id));
+        self.roots.insert(item);
         let name = self.function_name(id);
-        if self.avx2 && !callback && self.unit.effects[id].contains(EffectFlags::USES_SIMD) {
-            self.clones
-                .insert(Item::Function(self.sharing.function(id)));
+        let module = &self.modules.all[self.modules.at];
+        let pick = !callback
+            && match module.avx2 {
+                Avx2::Off => false,
+                Avx2::Exports => self.unit.effects[id].contains(EffectFlags::USES_SIMD),
+                Avx2::Leaves => {
+                    self.leaf_exports
+                        .entry(self.modules.at)
+                        .or_default()
+                        .insert(item);
+                    self.unit.effects.has_direct_simd(id)
+                        || module
+                            .avx2_roots
+                            .iter()
+                            .any(|path| path == self.unit.program[id].path)
+                }
+            };
+        if pick {
+            self.clones.insert(item);
             format!("mir::pick!({name}({values}))")
         } else {
             format!("mir::{name}({values})")
         }
     }
 
-    pub fn call(&mut self, id: MonoFuncId) -> String {
-        self.calls.push(Item::Function(self.sharing.function(id)));
-        self.function_name(id)
+    /// Follow only calls left after fusion, from the exports of each opted-in crate. Stop at the first
+    /// dispatch on each path. The two bodies below it then call within their own set, even in a cycle.
+    fn outline(&mut self, items: &mut [(Item, Written)]) -> Result<()> {
+        if self.leaf_exports.is_empty() {
+            return Ok(());
+        }
+        let found: HashMap<_, _> = items.iter().map(|(id, it)| (*id, it)).collect();
+        let mut edges = BTreeMap::<Item, BTreeSet<Item>>::new();
+        for (&at, exports) in &self.leaf_exports {
+            let roots = &self.modules.all[at].avx2_roots;
+            let direct = |item: Item| match item {
+                Item::Function(id) => self.unit.effects.has_direct_simd(id),
+                _ => false,
+            };
+            let mut explicit = BTreeSet::new();
+            if !roots.is_empty() {
+                let live = fold::reachable(&found, exports, false)?;
+                for path in roots {
+                    let named: BTreeSet<_> = live
+                        .iter()
+                        .copied()
+                        .filter(|it| found[it].paths.contains(path))
+                        .collect();
+                    if !fold::reachable(&found, &named, false)?
+                        .into_iter()
+                        .any(direct)
+                    {
+                        return Err(format!(
+                            "avx2_roots: `{path}` must be reachable from an export and reach a vector or mul_add"
+                        ));
+                    }
+                    explicit.extend(named);
+                }
+            }
+            let entry = |it| direct(it) || explicit.contains(&it);
+            let mut seen = BTreeSet::new();
+            let mut left: Vec<_> = exports.iter().copied().filter(|it| !entry(*it)).collect();
+            while let Some(caller) = left.pop() {
+                if !seen.insert(caller) {
+                    continue;
+                }
+                let body = found
+                    .get(&caller)
+                    .ok_or_else(|| format!("no Rust body for {caller:?}"))?;
+                for &callee in &body.calls {
+                    if entry(callee) {
+                        edges.entry(caller).or_default().insert(callee);
+                    } else {
+                        left.push(callee);
+                    }
+                }
+            }
+        }
+        // A caller can itself be in another entry's AVX2 copy. Keep its direct calls for that copy.
+        for (item, written) in items {
+            if let Some(picks) = edges.remove(item) {
+                self.clones.extend(&picks);
+                self.picks = picks;
+                self.calls.clear();
+                written.picked = Some(self.item(*item)?.text);
+            }
+        }
+        self.picks.clear();
+        Ok(())
+    }
+
+    pub fn call(&mut self, id: MonoFuncId, values: &str) -> String {
+        let item = Item::Function(self.sharing.function(id));
+        self.calls.push(item);
+        let name = self.function_name(id);
+        if self.picks.contains(&item) {
+            format!("crate::mir::pick!({name}({values}))")
+        } else {
+            format!("{name}({values})")
+        }
     }
 
     pub fn check_call(&self, id: MonoFuncId, parameters: &[Id], result: Id) -> Result<()> {
@@ -493,11 +596,10 @@ impl Emitter<'_, '_> {
                 (Purpose::Pointer(_), DispatchArm::Function(id)) => self.address(id),
                 (Purpose::Call(method), DispatchArm::Function(id)) => {
                     self.check_call(id, &method.parameters, method.result)?;
-                    let name = self.call(id);
                     let names: Vec<_> = (0..method.parameters.len())
                         .map(|it| format!("a{it}"))
                         .collect();
-                    format!("{name}({})", names.join(", "))
+                    self.call(id, &names.join(", "))
                 }
                 _ => return Err("a dispatch arm has another purpose".into()),
             };

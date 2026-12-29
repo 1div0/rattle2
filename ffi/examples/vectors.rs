@@ -24,11 +24,11 @@ use rand::SeedableRng;
 use rand_pcg::Pcg64Mcg;
 use replay::api;
 
-use rattle2_moq::{
+use serde_json::{Value, json};
+use snek_moq::{
     AuthError, Cache, Datagram, Group, GroupId, Kind, Message, Probe, ReadError, TrackId, Version,
     read, write,
 };
-use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
 
 const VERSIONS: [Version; 8] = [

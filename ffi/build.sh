@@ -23,7 +23,7 @@ python3 -I - Cargo.lock "$out/ffi/Cargo.lock" <<'EOF'
 import sys, tomllib
 
 ours, theirs = ({(it["name"], it["version"], it.get("checksum")) for it in tomllib.load(open(path, "rb"))["package"]} for path in sys.argv[1:])
-loose = sorted(name for name, _, _ in theirs - ours if name != "rattle2-moq-ffi")
+loose = sorted(name for name, _, _ in theirs - ours if name != "snek-moq-ffi")
 if loose:
     sys.exit(f"Cargo.lock has no version for the bindings of {', '.join(loose)}, so add these to ffi/Cargo.toml")
 EOF

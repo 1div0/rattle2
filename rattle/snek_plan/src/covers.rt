@@ -8,9 +8,7 @@ use crate::steps::{
     verdict,
 };
 use core::cmp::Ordering;
-use snek_ledger::ledger::{Input, Ledger, Source, Step, copy};
-use snek_ledger::command::{CONTRACTS, THEOREM, TYPING, runs};
-use crate::steps::{RTC, RTI};
+use snek_ledger::ledger::{Input, Ledger, Source, copy};
 use snek_ledger::settle::{Aim, Claim, Standing, has};
 
 /// What a claim is about: the last of these crates, each of which comes after those that it uses.
@@ -201,60 +199,7 @@ pub fn is(it: &Ledger, needs: &[usize], id: usize, wanted: &Draft) -> bool
     !step.has_checkout
         && are_same(&step.command, &wanted.command)
         && are_same(&step.outputs, &wanted.outputs)
-        && reads(&step.inputs, &expanded(&it.steps, &wanted.inputs))
-}
-
-/// Recheck exactly the sources and interfaces that the pinned compiler reopens. A path
-/// can occur in several producers. The actual plan must supply it exactly once.
-fn expanded(steps: &[Step], inputs: &[Input]) -> Vec<Input>
-    ensures { result ≡ specs.expanded steps.now inputs.now }
-{
-    let mut extra = Vec::new();
-    for input in inputs {
-        inherit_from(steps, input.source, &mut extra);
-    }
-    let mut all = Vec::new();
-    append(inputs, &mut all);
-    append(&extra, &mut all);
-    all
-}
-
-fn append(inputs: &[Input], acc: &mut Vec<Input>)
-    ensures { acc.new ≡ acc.old ++ inputs.now }
-{
-    for input in inputs {
-        acc.push(Input { path: copy(&input.path), source: input.source });
-    }
-}
-
-fn inherit_from(steps: &[Step], source: Source, acc: &mut Vec<Input>)
-    ensures { acc.new ≡ specs.inherit_from steps.now source acc.old }
-{
-    let Source::Step(id) = source else { return };
-    if id >= steps.len() { return; }
-    let parent = &steps[id];
-    if runs(&parent.command, &CONTRACTS) || runs(&parent.command, &THEOREM) || runs(&parent.command, &TYPING) {
-        inherit_files(&parent.inputs, acc);
-    }
-}
-
-fn inherit_files(inputs: &[Input], acc: &mut Vec<Input>)
-    ensures { acc.new ≡ specs.inherit_files inputs.now acc.old }
-{
-    for input in inputs {
-        if tracked_file(&input.path, input.source) {
-            acc.push(Input { path: copy(&input.path), source: input.source });
-        }
-    }
-}
-
-fn tracked_file(path: &[u8], source: Source) -> bool
-    ensures { result ≡ specs.tracked_file path.now source }
-{
-    match source {
-        Source::File(_) => true,
-        Source::Step(_) => path.ends_with(&RTI) || path.ends_with(&RTC),
-    }
+        && reads(&step.inputs, &wanted.inputs)
 }
 
 /// Whether a step reads all that is wanted and nothing more, and each path once. A plan has the inputs of each step in the order of

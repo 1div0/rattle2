@@ -1,0 +1,205 @@
+//! What a caller passes without a type of the crate: references to arrays and to numbers, `NonZero` and `Range`.
+
+use std::num::NonZero;
+use std::ops::Range;
+
+/// Reads the caller's own block.
+pub fn checksum(block: &[u8; 16]) -> u64 {
+    let mut number: u64 = 7;
+    for it in block.iter() {
+        number = number.wrapping_mul(31).wrapping_add(*it as u64);
+    }
+    number
+}
+
+/// Changes the caller's own block.
+pub fn mirrored(block: &mut [i16; 16], by: i16) {
+    block.reverse();
+    for it in block.iter_mut() {
+        *it = it.wrapping_mul(3).wrapping_add(by);
+    }
+}
+
+/// Goes on to the next state, and gives the old one.
+pub fn advance(state: &mut u8, is_up: bool) -> u8 {
+    let old = *state;
+    *state = if is_up { old.wrapping_add(17) } else { old.wrapping_mul(5) };
+    old
+}
+
+/// It can't divide by zero, as no `NonZero` is that.
+pub fn reduced(number: &u32, by: NonZero<u32>) -> u32 {
+    *number % by.get()
+}
+
+/// Its elements are arrays, and it gives a part of what the caller has.
+pub fn row_mut<'a>(rows: &'a mut [[i16; 4]; 4], at: u8) -> &'a mut [i16; 4] {
+    &mut rows[(at % 4) as usize]
+}
+
+/// Gives a number that the caller has.
+pub fn picked<'a>(block: &'a [u8; 16], at: u8) -> &'a u8 {
+    &block[(at % 16) as usize]
+}
+
+/// Keeps the larger one, and neither if one is NaN.
+pub fn louder(peak: &mut f32, level: &f32, is_reset: &bool) {
+    if *is_reset || *level > *peak {
+        *peak = *level;
+    }
+}
+
+pub fn first_nonzero(numbers: &[u32]) -> Option<NonZero<u32>> {
+    for it in numbers.iter() {
+        if let Some(found) = NonZero::new(*it) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Rattle has no niche for the wide one.
+pub fn negated(number: NonZero<i64>, wide: NonZero<u128>) -> (Option<NonZero<i64>>, Option<NonZero<u128>>) {
+    (NonZero::new(number.get().wrapping_neg()), NonZero::new(wide.get().wrapping_mul(2)))
+}
+
+/// The part of a range that is below `most`, which can be empty or backwards.
+pub fn clipped(range: Range<u32>, most: u32) -> Range<u32> {
+    let Range { start, end } = range;
+    Range { start: if start < most { start } else { most }, end: if end < most { end } else { most } }
+}
+
+/// Rust has its fields where Rattle does, so a slice or a `Vec` of them needs no copy.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Stride {
+    pub from: u8,
+    pub step: NonZero<u16>,
+}
+
+pub fn strides_number(strides: &[Stride]) -> u64 {
+    let mut number: u64 = 1;
+    for it in strides.iter() {
+        number = number.wrapping_mul(31).wrapping_add(it.from as u64 * 65536 + it.step.get() as u64);
+    }
+    number
+}
+
+/// Gives the same block back.
+pub fn with_step(steps: Vec<NonZero<u16>>, step: NonZero<u16>) -> Vec<NonZero<u16>> {
+    let mut steps = steps;
+    steps.push(step);
+    steps
+}
+
+/// A `Range` isn't `Copy`, and neither is this. MIR has one of its own for the call.
+#[derive(Drop, Clone)]
+pub struct Window {
+    pub range: Range<u32>,
+    pub last: Option<Range<u8>>,
+}
+
+impl Window {
+    pub fn number(&self) -> u64 {
+        let own = (self.range.start as u64).wrapping_mul(31).wrapping_add(self.range.end as u64);
+        match &self.last {
+            Some(last) => own.wrapping_mul(31).wrapping_add(last.start as u64 * 256 + last.end as u64),
+            None => own,
+        }
+    }
+
+    pub fn shift(&mut self, by: u32) {
+        let Range { start, end } = self.range.clone();
+        self.range = start.wrapping_add(by)..end.wrapping_add(by);
+        self.last = Some((by % 256) as u8..(start % 256) as u8);
+    }
+}
+
+/// Does what the bytes say. `tests/direct.rs` does the same from safe Rust, and has to get the same.
+#[partial]
+pub fn direct_cases(bytes: &[u8]) -> u64 {
+    let mut block = [0; 16];
+    let mut levels = [0; 16];
+    let mut rows = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]];
+    let mut state: u8 = 1;
+    let mut peak = 1.5f32;
+    let mut strides = Vec::new();
+    let mut steps = Vec::new();
+    let mut window = Window { range: 3..9, last: None };
+    let mut result: u64 = 0;
+    let mut rest = bytes;
+    while let Some((first, more)) = rest.split_first() {
+        let byte = *first;
+        let number = crate::cases::number(more, 0);
+        let small = (number % 4294967296) as u32;
+        block[(byte % 16) as usize] = byte;
+        levels[(byte / 16) as usize] = (byte as i16) * 100;
+        let found = match byte % 12 {
+            0 => checksum(&block),
+            1 => {
+                mirrored(&mut levels, byte as i16);
+                levels_number(&levels)
+            }
+            2 => {
+                let old = advance(&mut state, byte > 100);
+                old as u64 * 256 + state as u64
+            }
+            3 => match NonZero::new(byte as u32 / 12 % 8) {
+                Some(by) => reduced(&small, by) as u64,
+                None => 1000,
+            },
+            4 => {
+                let row = row_mut(&mut rows, byte / 12);
+                row[0] = row[0].wrapping_add(byte as i16);
+                *row = [row[1], row[2], row[3], row[0]];
+                levels_number(&rows[0]) ^ levels_number(&rows[1]).wrapping_mul(3) ^ levels_number(&rows[2]).wrapping_mul(5) ^ levels_number(&rows[3]).wrapping_mul(7)
+            }
+            5 => *picked(&block, byte / 12) as u64,
+            6 => {
+                louder(&mut peak, &f32::from_bits(small), &(byte > 200));
+                if peak.is_nan() { 1 } else { peak.to_bits() as u64 }
+            }
+            7 => match first_nonzero(&[small / 65536 / 65535, small / 65536 / 256, small % 3]) {
+                Some(it) => it.get() as u64,
+                None => 2000,
+            },
+            8 => match (NonZero::new((number / 2) as i64), NonZero::new(number as u128 * 18446744073709551616)) {
+                (Some(number), Some(wide)) => {
+                    let (number, wide) = negated(number, wide);
+                    let number = number.map_or(0, |it| it.get().cast_unsigned());
+                    number ^ wide.map_or(5, |it| (it.get() / 18446744073709551616) as u64)
+                }
+                _ => 3000,
+            },
+            9 => {
+                let Range { start, end } = clipped(small..byte as u32, 1000);
+                start as u64 * 65536 + end as u64
+            }
+            10 => {
+                if let Some(step) = NonZero::new((small % 65536) as u16) {
+                    strides.push(Stride { from: byte, step });
+                    steps = with_step(std::mem::replace(&mut steps, Vec::new()), step);
+                }
+                let mut number = strides_number(&strides);
+                for it in steps.iter() {
+                    number = number.wrapping_mul(31).wrapping_add(it.get() as u64);
+                }
+                number
+            }
+            _ => {
+                window.shift(small);
+                window.number()
+            }
+        };
+        result = result.wrapping_mul(31).wrapping_add(found);
+        rest = more;
+    }
+    result.wrapping_mul(31).wrapping_add(checksum(&block)).wrapping_add(window.number())
+}
+
+fn levels_number(levels: &[i16]) -> u64 {
+    let mut number: u64 = 3;
+    for it in levels.iter() {
+        number = number.wrapping_mul(31).wrapping_add(it.cast_unsigned() as u64);
+    }
+    number
+}

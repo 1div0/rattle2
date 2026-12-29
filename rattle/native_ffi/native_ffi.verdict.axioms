@@ -403,30 +403,30 @@ axiom native_crypto::foreign::impl-Drop-for-Keeper::drop, of the symbol `rattle_
     #[total]
     fn drop(&mut self);
 
-axiom native_udp::foreign::setup, of the symbol `rattle2_udp_setup`
+axiom native_udp::foreign::setup, of the symbol `snek_udp_setup`
     // Why: it only calls `setsockopt`, which never waits for a peer. Of a closed descriptor, or another file's, the kernel says so.
     // Its type is `fn(i32, bool, bool) -> i32`.
     #[total]
-    #[link_name = "rattle2_udp_setup"]
+    #[link_name = "snek_udp_setup"]
     pub safe fn setup(socket: i32, is_v6: bool, coalesces: bool) -> i32;
 
-axiom native_udp::foreign::send, of the symbol `rattle2_udp_send`
+axiom native_udp::foreign::send, of the symbol `snek_udp_send`
     // Why: `sendmmsg` counts no more messages than it is given, or -1, and `MSG_DONTWAIT` keeps it from waiting. It has no statics.
     // Its type is `fn(i32, bool, core::slice::RefSlice<'0, native_udp::foreign::Entry>, core::slice::RefSlice<'1, u8>) -> i32`.
     // It relies on `#[repr(C)] struct native_udp::foreign::Entry { address: [u8; 16], start: u32, len: u32, segment: u16, port: u16, ecn: u32 }`.
     // A clause can assume more than it reads. See "With foreign code" in docs/THREAT_MODEL.md.
     #[total]
-    #[link_name = "rattle2_udp_send"]
+    #[link_name = "snek_udp_send"]
     pub safe fn send(socket: i32, is_v6: bool, entries: &[Entry], bytes: &[u8]) -> i32
         ensures { result ≤ℤ pos (length entries.now) };
 
-axiom native_udp::foreign::receive, of the symbol `rattle2_udp_receive`
+axiom native_udp::foreign::receive, of the symbol `snek_udp_receive`
     // Why: `recvmmsg` counts no more messages than it is given, and `fits` checked each entry, whose `start` stays and whose `len` only shrinks.
     // Its type is `fn(i32, core::slice::MutSlice<'0, native_udp::foreign::Entry>, core::slice::MutSlice<'1, u8>) -> i32`.
     // It relies on `#[repr(C)] struct native_udp::foreign::Entry { address: [u8; 16], start: u32, len: u32, segment: u16, port: u16, ecn: u32 }`.
     // A clause can assume more than it reads. See "With foreign code" in docs/THREAT_MODEL.md.
     #[total]
-    #[link_name = "rattle2_udp_receive"]
+    #[link_name = "snek_udp_receive"]
     pub safe fn receive(socket: i32, entries: &mut [Entry], bytes: &mut [u8]) -> i32
         ensures count { result ≤ℤ pos (length entries.new) }
         ensures within {

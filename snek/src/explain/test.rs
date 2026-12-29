@@ -45,11 +45,7 @@ fn each_step_says_why_it_ran() {
     let inputs = ["crates/a/proofs/lib/f.antt".to_owned()].into();
     assert_eq!(why(&edited, "a.theorem"), &Why::Changed { inputs });
     assert_eq!(why(&edited, "a.contracts"), &Why::Reused);
-    let inputs = [
-        "crates/a/proofs/lib/f.antt".to_owned(),
-        "proofs/a.theorem".to_owned(),
-    ]
-    .into();
+    let inputs = ["proofs/a.theorem".to_owned()].into();
     assert_eq!(why(&edited, "a.typing"), &Why::Changed { inputs });
 
     let mut fewer = library("a");

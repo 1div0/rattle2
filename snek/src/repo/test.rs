@@ -395,6 +395,21 @@ fn a_crate_can_be_named_as_a_part() {
     assert_eq!(names, ["group/lemmas"]);
 }
 
+#[test]
+fn sources_include_the_complete_local_record_closure() {
+    let (_folder, repo) = program();
+    fs::write(
+        repo.root.join("rattle/a/snek.toml"),
+        "deps = [\"record\"]\n",
+    )
+    .unwrap();
+    let text = sources_of_p(&repo);
+    assert!(
+        text.lines()
+            .any(|line| line.ends_with("  rattle/record/src/lib.rt"))
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn the_shell_gets_the_pins() {
@@ -403,7 +418,7 @@ fn the_shell_gets_the_pins() {
     let pins = Repo::pins_for(&root, caches, "x86_64", "linux").unwrap();
     let script = format!("{}echo \"$RATTLE_CACHE\"; echo \"$STDLIB\"", pins.shell);
     let said = output(Command::new("bash").args(["-euc", &script])).unwrap();
-    let cache = format!("/home/it's/$HOME/rattle2/{}", root.rattle.commit);
+    let cache = format!("/home/it's/$HOME/snek/rattle/{}", root.rattle.commit);
     assert_eq!(pins.checkout, Path::new(&cache).join("src"));
     assert_eq!(said, format!("{cache}\n{}\n", pins.stdlib.display()));
 }

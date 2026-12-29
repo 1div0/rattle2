@@ -85,7 +85,7 @@ pub fn files(library: &Library) -> Result<Files> {
     let kt = Kotlin(&abi);
     let mut out = include_str!("kotlin/runtime.kt").replace("PREFIX", p);
     let mut declarations = format!(
-        "\nprivate object Native {{\n    init {{ System.loadLibrary(\"{p}_kt\") }}\n    @JvmStatic external fun address(buffer: ByteBuffer): Long\n"
+        "\nprivate object Native {{\n    init {{ loadNative(\"{p}_kt\") }}\n    @JvmStatic external fun address(buffer: ByteBuffer): Long\n"
     );
     let mut size = 48; // borrow, status, handle
     let mut roots = 2; // A byte transfer pins the loan and its direct buffer.

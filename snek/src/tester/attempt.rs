@@ -7,7 +7,7 @@ use super::scratch::Scratch;
 use anyhow::{Context, Result, ensure};
 use snek::testing::cargo::{Built, Message};
 use snek::testing::targets::{Target, Tool};
-use snek::testing::verdict::{Ended, is_out_of_room, is_refusal, is_skipped, judge, passed_in};
+use snek::testing::verdict::{Ended, is_out_of_room, is_refusal, judge, passed_in, skip_reason};
 use snek::testing::workspace::{RUNTIME, TRANSLATOR};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -141,7 +141,7 @@ impl Tester<'_> {
         let first = target.emulator.unwrap_or(program);
         let mut command = self.processes.limited(first, &BTreeMap::new());
         if let Some(it) = target.emulator {
-            command.arg(program).env("RATTLE2_EMULATOR", it);
+            command.arg(program).env("SNEK_EMULATOR", it);
         }
         if let Some(it) = target.cpu {
             command.env("QEMU_CPU", it);
@@ -252,7 +252,9 @@ impl Tester<'_> {
         let mut jobs = Vec::new();
         for name in names {
             for (test, program) in built.tests.get(name).into_iter().flatten() {
-                if !is_skipped(target.name, name, test, self.is_arm_linux) {
+                if let Some(reason) = skip_reason(target.name, name, test, self.is_arm_linux) {
+                    println!("skipping {}/{}/{}: {reason}", target.name, name, test);
+                } else {
                     jobs.push(Job {
                         name: name.clone(),
                         test: test.clone(),

@@ -8,11 +8,24 @@ pub(crate) fn sealed(root: &Path) -> Result<Sealed> {
         checkout: root.join("checkout"),
         commit: String::new(),
         work_root: root.to_owned(),
-        code: CODE,
+        worker: Digest::of(b"test worker"),
+        image_tools: Digest::of(&[]),
+        source: Digest::of(&[]),
     };
     fs::create_dir(&sealed.stdlib)?;
     fs::create_dir(&sealed.checkout)?;
     Ok(sealed)
+}
+
+#[test]
+fn missing_image_tools_have_a_stable_digest() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("missing-image-tool");
+    let program = program.to_string_lossy();
+    assert_eq!(
+        tool_version(&program, &[]).unwrap(),
+        Digest::of_parts([b"missing".as_slice(), program.as_bytes()])
+    );
 }
 
 #[test]
@@ -54,7 +67,9 @@ fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
         checkout: root.path().join("checkout"),
         commit: "commit".to_owned(),
         work_root: root.path().to_owned(),
-        code: CODE,
+        worker: Digest::of(b"test worker"),
+        image_tools: Digest::of(&[]),
+        source: Digest::of(&[]),
     };
     fs::create_dir(&sealed.stdlib)?;
     fs::create_dir(&sealed.checkout)?;
@@ -99,7 +114,7 @@ fn staging_hides_siblings_and_freezes_inputs() -> Result<()> {
         assert_eq!(fs::read(&original)?, before);
     }
     for name in ["stdlib", "rattle"] {
-        assert!(work.path(name).is_symlink());
+        assert!(work.path(name).is_dir());
     }
     let path = work.dir.path().to_owned();
     sweep_stale(root.path())?;
@@ -123,12 +138,16 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
     const OWNER: &str = "SNEK_TEST_GROUP_OWNER";
     if let Some(path) = std::env::var_os(OWNER) {
         let root = PathBuf::from(path);
+        let source = root.join("source");
+        fs::create_dir_all(&source)?;
         let sealed = Sealed {
-            stdlib: root.clone(),
-            checkout: root.clone(),
+            stdlib: source.clone(),
+            checkout: source,
             commit: String::new(),
             work_root: root,
-            code: CODE,
+            worker: Digest::of(b"test worker"),
+            image_tools: Digest::of(&[]),
+            source: Digest::of(&[]),
         };
         let work = sealed.stage(Vec::new(), None, false)?;
         // Only the grandchild writes the readiness line. Its inherited stdout
@@ -138,8 +157,9 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
         let fifo = std::ffi::CString::new(work.path("tmp/hold").as_os_str().as_encoded_bytes())?;
         // SAFETY: the path is NUL-terminated and valid for the call.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        let (mut child, _group) = process::spawn(&mut cmd)?;
+        let (mut child, mut group) = process::spawn(&mut cmd)?;
         child.wait()?;
+        group.reaped();
         bail!("the step was not interrupted");
     }
     let root = tempfile::tempdir()?;
@@ -162,25 +182,33 @@ fn interrupt_kills_descendants_and_next_start_sweeps_work() -> Result<()> {
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
     assert_eq!(child.wait()?.code(), Some(128 + libc::SIGTERM));
     assert_eq!(out.read_to_end(&mut Vec::new())?, 0);
-    assert_eq!(fs::read_dir(root.path())?.count(), 1);
+    let workdirs = || -> Result<usize> {
+        Ok(fs::read_dir(root.path())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("work."))
+            .count())
+    };
+    assert_eq!(workdirs()?, 1);
     sweep_stale(root.path())?;
-    assert_eq!(fs::read_dir(root.path())?.count(), 0);
+    assert_eq!(workdirs()?, 0);
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn inherited_group_timeout_kills_the_child() -> Result<()> {
     const OWNER: &str = "SNEK_TEST_INHERITED_TIMEOUT";
     if std::env::var_os(OWNER).is_some() {
-        process::inherit_process_group();
+        process::inherit_process_group()?;
         let root = tempfile::tempdir()?;
         let sealed = Sealed {
             stdlib: root.path().join("stdlib"),
             checkout: root.path().join("checkout"),
             commit: String::new(),
             work_root: root.path().to_owned(),
-            code: CODE,
+            worker: Digest::of(b"test worker"),
+            image_tools: Digest::of(&[]),
+            source: Digest::of(&[]),
         };
         fs::create_dir(&sealed.stdlib)?;
         fs::create_dir(&sealed.checkout)?;
@@ -193,6 +221,12 @@ fn inherited_group_timeout_kills_the_child() -> Result<()> {
         let result =
             process::test_output_with_limit(&mut cmd, std::time::Duration::from_millis(100))?;
         assert_eq!(result.status.code(), Some(124));
+        // This one outlives its parent and holds the pipes. Without a limit, only its end lets the step finish.
+        let mut cmd = work.command("/bin/sh");
+        cmd.args(["-c", "/bin/sh -c 'read line < tmp/hold' & echo left"]);
+        let result = process::output(&mut cmd)?;
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"left\n");
         return Ok(());
     }
     let mut child = Command::new(std::env::current_exe()?)
@@ -222,7 +256,9 @@ fn only_the_committed_axioms_pass() -> Result<()> {
         checkout: root.path().join("checkout"),
         commit: String::new(),
         work_root: root.path().to_owned(),
-        code: CODE,
+        worker: Digest::of(b"test worker"),
+        image_tools: Digest::of(&[]),
+        source: Digest::of(&[]),
     };
     fs::create_dir(&sealed.stdlib)?;
     fs::create_dir(&sealed.checkout)?;
@@ -292,7 +328,9 @@ fn hosted_steps_use_staged_tools_and_scratch_outputs() -> Result<()> {
         checkout: root.path().join("checkout"),
         commit: String::new(),
         work_root: root.path().to_owned(),
-        code: CODE,
+        worker: Digest::of(b"test worker"),
+        image_tools: Digest::of(&[]),
+        source: Digest::of(&[]),
     };
     fs::create_dir(&sealed.stdlib)?;
     let tool = root.path().join("tool");
@@ -364,7 +402,9 @@ fn expected_panics_require_the_backend_signal_and_message() -> Result<()> {
         checkout: root.path().join("checkout"),
         commit: String::new(),
         work_root: root.path().to_owned(),
-        code: CODE,
+        worker: Digest::of(b"test worker"),
+        image_tools: Digest::of(&[]),
+        source: Digest::of(&[]),
     };
     fs::create_dir(&sealed.stdlib)?;
     let harness = root.path().join("harness");

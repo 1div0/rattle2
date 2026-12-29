@@ -23,7 +23,7 @@ Implementation steps:
   - Verify [`quest.toml`](/quest.toml#L147) (`[tests.prove]`) and [`snek/tests/standalone.sh`](/snek/tests/standalone.sh) check `snek toolchain --can-prove` (wired in [#561](https://github.com/kixel-ai/rattle2/pull/561)) so `just ci` on `mini` genuinely executes `snek prove --check` instead of falling back to `snek fetch`.
   - Update [`.github/workflows/release.yml`](/.github/workflows/release.yml) release notes to advertise native proving on `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` with zero Nix/bwrap and automatic `mir2llvm` hosted execution on non-x86-64 hosts, ready for [`/quest/m19/release-snek-v0-3-0.md`](/quest/m19/release-snek-v0-3-0.md) to trigger the `0.3.0` cut right after merge.
 - **Verification (proven vs tested):**
-  - **Proven:** 64-bit Rattle MIR of `core..std` and every proved `rattle2` crate (checked by AnTT identically to Linux).
+  - **Proven:** 64-bit Rattle MIR of `core..std` and every proved `snek` crate (checked by AnTT identically to Linux).
   - **Tested only:**
     1. **Self-hosting loop on `mini`:** export `compiler/cli/rattle` MIR + `antt.shims` using the macOS `rattle` binary, recompile via `mir2llvm`, and verify identical MIR output.
     2. **Cross-OS/arch byte-parity:** verify `snek prove --check` produces byte-identical `.rpkg` JSON, `cases.txt`, `lines`, and `mir/sources.sha256` across `aarch64-darwin` (`mini`), `aarch64-linux` (`azure-arm`), and `x86_64-linux` (`azure-x64`).

@@ -4,7 +4,7 @@ import ctypes
 import sys
 import time
 
-import rattle2_moq as moq
+import snek_moq as moq
 
 LITE07, SIZE = moq.Version.LITE07, 1200
 is_counting = sys.argv[1] == "count"

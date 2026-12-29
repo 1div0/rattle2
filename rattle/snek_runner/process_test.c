@@ -1,4 +1,4 @@
-// Tries the two axioms about `process.c`, for `rattle/test_runner.sh`, with sanitizers.
+// Tries the four axioms about `process.c`, for `rattle/test_runner.sh`, with sanitizers.
 
 #include "process.c"
 
@@ -6,6 +6,7 @@
 
 #define CHECK(it) ((it) ? (void)0 : (printf("%d: %s\n", __LINE__, #it), exit(1)))
 #define SPAWN(words, out, errors, cores) snek_runner_spawn((const uint8_t *)(words), sizeof(words) - 1, out, errors, cores)
+#define SPAWN_AT(words, cwd, out, errors, cores) snek_runner_spawn_at((const uint8_t *)(words), sizeof(words) - 1, (const uint8_t *)(cwd), sizeof(cwd) - 1, out, errors, cores)
 
 // What the shell exits with for this script.
 #define RUN(script) snek_runner_wait(SPAWN("sh\0-c\0" script "\0", -1, 2, -1))
@@ -41,6 +42,28 @@ int main(int argc, char **argv) {
 	// A child stays in the runner's group, so the parent can interrupt the
 	// worker and all of its descendants together.
 	CHECK(snek_runner_wait(SPAWN("/proc/self/exe\0__group\0", -1, 2, -1)) == 0);
+	char folder[] = "/tmp/snek-runner-XXXXXX";
+	CHECK(mkdtemp(folder) != NULL);
+	CHECK(snek_runner_wait_at(SPAWN_AT("/proc/self/exe\0__group\0", folder, -1, 2, -1)) == 1);
+	// It has the allocator's settings and no core files.
+	CHECK(snek_runner_wait_at(SPAWN_AT("sh\0-c\0[ -n \"$GLIBC_TUNABLES\" ] && [ \"$(ulimit -c)\" = 0 ]\0", folder, -1, 2, -1)) == 0);
+	// The direct child has its own group. Reap it only after killing that group,
+	// so a descendant holding the output pipe cannot survive the step.
+	int direct[2];
+	CHECK(pipe2(direct, O_CLOEXEC) == 0);
+	CHECK(snek_runner_wait_at(SPAWN_AT("sh\0-c\0sleep 30 & exit 0\0", folder, direct[1], 2, -1)) == 0);
+	close(direct[1]);
+	char drained[1];
+	CHECK(read(direct[0], drained, sizeof(drained)) == 0);
+	close(direct[0]);
+	CHECK(snek_runner_thaw((const uint8_t *)folder, strlen(folder)) == 0);
+	char link[sizeof(folder) + 8];
+	snprintf(link, sizeof(link), "%s/link", folder);
+	CHECK(snek_runner_link((const uint8_t *)"target", 6, (const uint8_t *)link, strlen(link)) == 0);
+	char target[16] = {0};
+	CHECK(readlink(link, target, sizeof(target) - 1) == 6 && strcmp(target, "target") == 0);
+	unlink(link);
+	rmdir(folder);
 
 	// As Rattle's start leaves them.
 	signal(SIGPIPE, SIG_IGN);

@@ -1,8 +1,8 @@
 //! The calls that `measure.ts` and `measure.py` time, from Rust, for what each takes without a binding.
 
-use rattle2_moq::auth::Claims;
-use rattle2_moq::mux::{Defaults, Timescale, Timestamp, Track, annexb_units, fragment_frames};
-use rattle2_moq::{Cache, Datagram, Group, GroupId, Kind, Message, TrackId, Version, read, write};
+use snek_moq::auth::Claims;
+use snek_moq::mux::{Defaults, Timescale, Timestamp, Track, annexb_units, fragment_frames};
+use snek_moq::{Cache, Datagram, Group, GroupId, Kind, Message, TrackId, Version, read, write};
 use std::hint::black_box;
 use swole::bench;
 

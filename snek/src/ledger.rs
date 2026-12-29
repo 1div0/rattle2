@@ -437,7 +437,7 @@ fn name_of(session: &Session<'_>, id: StepId) -> String {
 
 /// The options that a step of a proof can have. A trial is the command of a proof with one more, so what a step is called
 /// doesn't tell. One that the plan starts to use has to be here first, and in `rattle/snek_ledger/src/command.rt`.
-const OPTIONS: [&str; 19] = [
+const OPTIONS: [&str; 20] = [
     "--output",
     "--checked-logic",
     "--logic-hashes",
@@ -454,6 +454,7 @@ const OPTIONS: [&str; 19] = [
     "--crate-name",
     "--library-crates",
     "--tests",
+    "--untracked",
     "--mir",
     "-O3",
     "--whole-program",
@@ -484,6 +485,11 @@ fn check_proof(step: &Step, may_assume: bool) -> Result<(), LedgerRejection> {
         }),
         None => Ok(()),
     }
+}
+
+/// Whether a step runs a recognized proof command, with the options allowed for its role.
+pub(crate) fn is_proof_command(step: &Step, may_assume: bool) -> bool {
+    check_proof(step, may_assume).is_ok()
 }
 
 /// Refuses a claim unless its steps are only those of a proof, with the last ones of each crate, and with all that those read. One that takes

@@ -421,10 +421,14 @@ fn only_the_folder_of_a_killed_run_is_swept() {
     let alive = open(root.path());
     let digest = alive.add_bytes(b"in use").unwrap();
     let runs = root.path().join("runs");
-    fs::create_dir(runs.join("dead")).unwrap();
+    let dead = runs.join("dead");
+    fs::create_dir_all(dead.join("nested")).unwrap();
+    fs::write(dead.join("nested/file"), "stale").unwrap();
+    set_mode(&dead.join("nested"), 0o555).unwrap();
+    set_mode(&dead, 0o555).unwrap();
     fs::write(
         runs.join("legacy.lock"),
-        runs.join("dead").as_os_str().as_encoded_bytes(),
+        dead.as_os_str().as_encoded_bytes(),
     )
     .unwrap();
     // One that names another folder deletes nothing there.

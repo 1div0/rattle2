@@ -44,9 +44,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=REPO / ".tmp") as root:
         root = Path(root)
         make(root / "checkout", asked.crates)
-        (root / "cache").mkdir()
+        (root / "cache/snek").mkdir(parents=True)
         shared = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-        (root / "cache/rattle2").symlink_to(shared / "rattle2")
+        (root / "cache/snek/rattle").symlink_to(shared / "snek/rattle")
         environment = os.environ | {
             "XDG_CACHE_HOME": str(root / "cache"),
             "CARGO_MANIFEST_DIR": str(root / "checkout"),
@@ -55,6 +55,9 @@ def main():
 
         def run(snek, *words):
             start = time.monotonic()
+            # __scale is available only in builds with the non-default
+            # scale-stub feature. Its cache keys carry a scale marker and can
+            # never be reused as proof receipts.
             done = subprocess.run([snek.resolve(), "__scale", *words], env=environment, capture_output=True, text=True)
             if done.returncode != 0:
                 raise SystemExit(f"{snek} {' '.join(words)} failed: {done.stdout[-2000:]}{done.stderr[-2000:]}")

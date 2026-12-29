@@ -4,6 +4,9 @@ use crate::aliases::{Route, asked, halvings, logged, longest, opened};
 use crate::crossing::{
     Acked, Event, Only, Part, Refused, Signal, after, after_mut, cut, decode, encode, extended, halve, part, swapped, turned, unused, weight,
 };
+use crate::direct::{
+    Stride, Window, advance, checksum, clipped, first_nonzero, louder, mirrored, negated, picked, reduced, row_mut, strides_number, with_step,
+};
 use crate::owned::{Address, Counter, Journal, Loan, Reader, Shared, Vault, hash, joined, longer, returned};
 use crate::parcels::{bag, last, latest, paid, price, put, slip, slip_number, weighed};
 use crate::values::{
@@ -14,6 +17,8 @@ use crate::{Column, count_if, deposit, first_digit, mask, remaining, reverse};
 use parcel::{Bag, Fault, Slip, Stamp, Weight};
 use record::{Log, Show, call, shown};
 use std::cell::Cell;
+use std::num::NonZero;
+use std::ops::Range;
 
 struct Here;
 
@@ -23,6 +28,8 @@ shown! { struct Sample { is_last, at, level } }
 shown! { struct Wide { small, number } }
 shown! { struct Message { name, key, body, samples, kind, route } }
 shown! { struct Shelf { journal, column } }
+shown! { struct Stride { from, step } }
+shown! { struct Window { range, last } }
 shown! { struct Stamp { is_paid, day } }
 shown! { enum Signal { Idle, Level(level), Span { start, len }, At(column), Near[column, is_near], Wide(number) } }
 shown! { enum Refused { Short, Unknown } }
@@ -36,6 +43,30 @@ shown! { enum Slip<'a> { Blank, Written { to, stamp } } }
 impl Show<Here> for Column {
     fn show(&self, log: &mut Log<Here>) {
         u32::from(*self).show(log);
+    }
+}
+
+macro_rules! direct {
+    ($($Integer:ident)+) => {$(
+        impl Show<Here> for NonZero<$Integer> {
+            fn show(&self, log: &mut Log<Here>) {
+                self.get().show(log);
+            }
+        }
+
+        impl Show<Here> for Range<$Integer> {
+            fn show(&self, log: &mut Log<Here>) {
+                (self.start, self.end).show(log);
+            }
+        }
+    )+};
+}
+
+direct! { u8 u16 u32 i64 u128 }
+
+impl Show<Here> for f32 {
+    fn show(&self, log: &mut Log<Here>) {
+        self.to_bits().show(log);
     }
 }
 
@@ -53,6 +84,7 @@ pub fn script() -> String {
     numbers(&mut log);
     owned(&mut log);
     crossing(&mut log);
+    direct(&mut log);
     values(&mut log);
     callbacks(&mut log);
     parcels(&mut log);
@@ -210,6 +242,44 @@ fn crossing(log: &mut Log<Here>) {
 fn both<T>(log: &mut Log<Here>, it: T) -> T {
     let it = log.object("first", it);
     log.object("second", it)
+}
+
+#[partial]
+fn direct(log: &mut Log<Here>) {
+    let mut block = [7; 16];
+    block[3] = 255;
+    call!(log, checksum(&block));
+    call!(log, picked(&block, 19));
+    let mut levels = [-300; 16];
+    levels[0] = 32767;
+    call!(log, mirrored(&mut levels, 5); levels);
+    let mut state = 250;
+    call!(log, advance(&mut state, true); state);
+    call!(log, advance(&mut state, false); state);
+    let mut rows = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]];
+    call!(log, row_mut(&mut rows, 6));
+    let mut peak = 1.5;
+    call!(log, louder(&mut peak, &0.5, &false); peak);
+    call!(log, louder(&mut peak, &2.5, &false); peak);
+    if let Some(by) = NonZero::new(7) {
+        call!(log, reduced(&4294967295, by));
+    }
+    call!(log, first_nonzero(&[0, 0, 9]));
+    call!(log, first_nonzero(&[0]));
+    if let (Some(least), Some(half)) = (NonZero::new(-9223372036854775808), NonZero::new(170141183460469231731687303715884105728)) {
+        call!(log, negated(least, half));
+    }
+    call!(log, clipped(3..9, 5));
+    call!(log, clipped(9..3, 5));
+    if let Some(step) = NonZero::new(65535) {
+        call!(log, strides_number(&[Stride { from: 1, step }, Stride { from: 2, step }]));
+        let steps = call!(log, with_step(Vec::new(), step));
+        call!(log, with_step(steps, step));
+    }
+    let mut window = Window { range: 3..9, last: None };
+    call!(log, Window::number(&window));
+    call!(log, Window::shift(&mut window, 4294967295); window);
+    call!(log, Window::number(&window));
 }
 
 #[partial]

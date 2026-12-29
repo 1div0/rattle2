@@ -494,11 +494,8 @@ impl Body<'_, '_, '_> {
                     values.push(value);
                     types.push(ty);
                 }
-                let (name, table) = self.callee(callee, &types, result)?;
-                if let Some(table) = table {
-                    values.insert(0, table);
-                }
-                self.set(*local, &format!("{name}({})", values.join(", ")));
+                let call = self.call(callee, &types, result, values)?;
+                self.set(*local, &call);
             }
             Statement::ReadConstant(local, witness, ..) => {
                 let ty = self.local(*local)?;
@@ -1092,26 +1089,26 @@ impl Body<'_, '_, '_> {
         }
     }
 
-    /// What to call, and a table to give it first.
-    fn callee(
+    /// A call, with a table before the other arguments for a method.
+    fn call(
         &mut self,
         callee: &Callee,
         parameters: &[Id],
         result: Id,
-    ) -> Result<(String, Option<String>)> {
+        mut values: Vec<String>,
+    ) -> Result<String> {
         Ok(match self.mono.call(callee)? {
             CallTarget::Direct(id) => {
                 self.emitter.check_call(id, parameters, result)?;
-                (self.emitter.call(id), None)
+                self.emitter.call(id, &values.join(", "))
             }
             CallTarget::Dispatch(id) => {
                 let Callee::Method(witness, ..) = callee else {
                     return Err("only a method has a dispatch".into());
                 };
-                (
-                    self.emitter.dispatch(id),
-                    Some(self.dispatch_table(witness)?),
-                )
+                let name = self.emitter.dispatch(id);
+                values.insert(0, self.dispatch_table(witness)?);
+                format!("{name}({})", values.join(", "))
             }
             CallTarget::Indirect => {
                 let Callee::Indirect(operand) = callee else {
@@ -1124,9 +1121,9 @@ impl Body<'_, '_, '_> {
                 }
                 let result = self.emitter.ty(result)?;
                 let ty = format!("unsafe fn({}) -> {result}", types.join(", "));
-                (
-                    format!("core::mem::transmute::<*mut u8, {ty}>({pointer})"),
-                    None,
+                format!(
+                    "core::mem::transmute::<*mut u8, {ty}>({pointer})({})",
+                    values.join(", ")
                 )
             }
         })

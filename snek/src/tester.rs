@@ -79,7 +79,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         return cli::run_cargo(words);
     }
     let mut environment = inherited();
-    let (host, rustc) = cli::host(&environment)?;
+    let (host, rustc) = cli::host(&environment, words.wants_armv7())?;
     let chosen = choose(&host, &words.targets)?;
     let repo = Repo::find()?;
     let cpus = thread::available_parallelism()?.get();
@@ -89,7 +89,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
     let checkout = Checkout::open(repo, &processes)?;
     let passes = Passes::new(
-        caches.join("rattle2-ci"),
+        caches.join("snek/tests"),
         words.no_cache,
         &checkout,
         &processes,
@@ -139,6 +139,9 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
                     .any(|part| matches!(part, Part::Refusal(name) if name == it))
         });
         ensure!(is_tested, "none of these targets tests {it}");
+    }
+    if let Some(target) = chosen.targets.iter().find(|it| it.name == "asan") {
+        environment::probe_asan(&processes.environment, &target.environment)?;
     }
     let mut written = BTreeMap::new();
     for is_for_size in [false, true] {

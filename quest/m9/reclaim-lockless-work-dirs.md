@@ -2,14 +2,14 @@
 
 ## Goal
 
-Make `snek`'s work-directory lifecycle in [`snek/src/sandbox.rs`](/snek/src/sandbox.rs) reclaim stale `work.*` directories even when `.lock` is missing, prevent `Work::drop` from deleting `.lock` before directory removal succeeds or silently swallowing removal failures, and coordinate safely with older `snek` binaries sharing `~/.cache/rattle2/snek`.
+Make `snek`'s work-directory lifecycle in [`snek/src/sandbox.rs`](/snek/src/sandbox.rs) reclaim stale `work.*` directories even when `.lock` is missing, prevent `Work::drop` from deleting `.lock` before directory removal succeeds or silently swallowing removal failures, and coordinate safely with older `snek` binaries sharing `~/.cache/snek/work`.
 
 Non-goals: changing `snek/src/store.rs` run-lease locking or adding `bwrap`/OS mount namespaces.
 
 ## Plan
 
 Decided 2026-12-28 (triage, `/quest-import`):
-- ✅ Mirror `Store::open`'s gate + sibling `.lock` pattern (its `opening` gate in [`snek/src/store.rs:597-599`](/snek/src/store.rs#L597-L599), named `.gate` here) and add a conservative grace-period sweep for lockless `work.*` directories (rejected: keeping an interior `.lock` inside `work.*`, which `remove_dir_all` can delete before the rest of the directory; sweeping lockless `work.*` directories immediately without a grace period, which races older `snek` binaries sharing `~/.cache/rattle2/snek` without `.gate`).
+- ✅ Mirror `Store::open`'s gate + sibling `.lock` pattern (its `opening` gate in [`snek/src/store.rs:597-599`](/snek/src/store.rs#L597-L599), named `.gate` here) and add a conservative grace-period sweep for lockless `work.*` directories (rejected: keeping an interior `.lock` inside `work.*`, which `remove_dir_all` can delete before the rest of the directory; sweeping lockless `work.*` directories immediately without a grace period, which races older `snek` binaries sharing `~/.cache/snek/work` without `.gate`).
 
 1. **Coordinate with `.gate` and move `.lock` beside `work.*`**
    - Mirror `Store::open`'s gate pattern ([`snek/src/store.rs:148-167`](/snek/src/store.rs#L148-L167), [`snek/src/store.rs:622-660`](/snek/src/store.rs#L622-L660)): serialize work-directory creation in `Sealed::stage` and sweeping in `sweep_stale` ([`snek/src/sandbox.rs`](/snek/src/sandbox.rs)) with a `.gate` lock file in `work_root`.
@@ -24,7 +24,7 @@ Decided 2026-12-28 (triage, `/quest-import`):
 3. **Reclaim legacy and lockless `work.*` directories safely in `sweep_stale`**
    - Hold `.gate` across `sweep_stale` ([`snek/src/sandbox.rs`](/snek/src/sandbox.rs)).
    - If a sibling `work.<pid>.<rand>.lock` exists: `try_lock`, drop the `File` handle (for Windows compatibility), thaw and `fs::remove_dir_all` the directory, then unlink the sibling lock file. Also unlink orphaned `work.*.lock` files whose directory is already gone once `try_lock` succeeds.
-   - If only a legacy interior `.lock` exists (from older `snek` binaries that do not take `.gate`) or **no** lock file exists at all: sweep the directory only once its mtime exceeds a conservative grace period (e.g., 1 hour, parameterized for tests) — and for a legacy interior `.lock`, only if `try_lock` also succeeds before dropping the handle — so older `snek` binaries sharing `~/.cache/rattle2/snek` without `.gate` are not raced mid-stage.
+   - If only a legacy interior `.lock` exists (from older `snek` binaries that do not take `.gate`) or **no** lock file exists at all: sweep the directory only once its mtime exceeds a conservative grace period (e.g., 1 hour, parameterized for tests) — and for a legacy interior `.lock`, only if `try_lock` also succeeds before dropping the handle — so older `snek` binaries sharing `~/.cache/snek/work` without `.gate` are not raced mid-stage.
    - If thawing or `fs::remove_dir_all` fails with a non-`NotFound` error (for example, an undeletable leftover owned by another user), report the error (`eprintln!`), keep any sibling `.lock`, and continue sweeping the remaining entries rather than failing `Sandbox::new`.
 
 4. **Tests, cache digest, and platform notes**
