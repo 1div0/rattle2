@@ -9,14 +9,10 @@ cd "$(dirname "$0")/../.."
 commit=$(rattle/snek.sh pins kodecs.syntax)
 mode=${1:-}
 root=$PWD
-target_dir="${CARGO_TARGET_DIR:-$root/.tmp/targets/setup}"
-snek_bin="$target_dir/debug/snek"
-if [ ! -x "$snek_bin" ]; then
-	features=(--features ffi)
-	if [ "$(uname -m)" != x86_64 ]; then
-		features=(--features "ffi,llvm")
-	fi
-	(cd "$root" && CARGO_BUILD_BUILD_DIR="$target_dir" cargo build -q --no-default-features "${features[@]}" --target-dir "$target_dir" -p snek --bin snek)
+snek_bin="${SNEK_BIN:-${CARGO_TARGET_DIR:-$root/.tmp/targets}/snek-core/debug/snek}"
+if [ -n "${SNEK_BIN:-}" ] && [ ! -x "$snek_bin" ]; then
+	echo "SNEK_BIN is not an executable file: $snek_bin" >&2
+	exit 1
 fi
 # Each mode has a copy of its own, so they can run at once.
 case $mode in

@@ -160,16 +160,11 @@ impl Target {
         )
     }
 
-    /// The bounded Cargo target lane. Targets with conflicting flags are
-    /// serialized, and compatible callers reuse the same build.
+    /// The Cargo target directory. The two SIMD fallback checks share one compilation.
     pub fn cargo_dir_name(&self) -> &'static str {
         match self.name {
-            "debug" | "release" | "wasm32" => "lane-0",
-            "scalar" | "avx2" | "no-avx2" | "no-fma" | "neon" => "lane-1",
-            "asan" | "tsan" | "armv7" | "armv7-gnu" => "lane-2",
-            "simd128" | "web" | "miri" | "miri-scalar" | "miri-i686" | "miri-s390x"
-            | "miri-i586" => "lane-3",
-            name => unreachable!("target {name} has no Cargo lane"),
+            "no-avx2" | "no-fma" => "no-avx2-fma",
+            name => name,
         }
     }
 
