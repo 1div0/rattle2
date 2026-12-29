@@ -516,11 +516,12 @@ export async function instantiate(wasm, json) {
 				if (stale.some(({ loan }) => loans.has(loan))) throw new TypeError("object is also borrowed");
 			}
 			const blocks = allocateAll(needed);
+			const moved = [];
 			for (const [token, { item, access }] of uses) {
 				if (item.loan && (access !== "shared" || item.loan.unique)) item.loan.ended = true;
 				if (access === "move") {
-					releaseLoans(item.loans);
 					removeHandle(token);
+					moved.push(item);
 				}
 				else {
 					if (!item.loan || item.loan.ended) item.loan = { ended: false, unique: access === "unique" };
@@ -534,7 +535,7 @@ export async function instantiate(wasm, json) {
 				}
 				if (canBorrow) loans.add(borrow(item, is_changed));
 			}
-			return { loans: [...loans], blocks };
+			return { loans: [...loans], blocks, moved };
 		}
 		return { use, move, lend, commit };
 	}
@@ -551,6 +552,7 @@ export async function instantiate(wasm, json) {
 		const given = [];
 		const blocks = [];
 		let loans = [];
+		let moved = [];
 		let to;
 		if (fn.isDirect) {
 			fn.parameters.forEach(({ of }, i) => {
@@ -586,6 +588,7 @@ export async function instantiate(wasm, json) {
 			});
 			const made = input.commit([...returned, ...numbers.map(([, of]) => layouts[of])]);
 			loans = made.loans;
+			moved = made.moved;
 			if (returned.length) to = made.blocks.shift();
 			numbers.forEach(([index, of, value], i) => {
 				const at = made.blocks[i];
@@ -595,16 +598,24 @@ export async function instantiate(wasm, json) {
 			});
 		}
 		if (to === undefined) {
-			const value = invoke(path, ...given);
-			blocks.forEach(freeBlock);
-			return shown(result, value);
+			try {
+				const value = invoke(path, ...given);
+				blocks.forEach(freeBlock);
+				return shown(result, value);
+			} finally {
+				moved.forEach((item) => releaseLoans(item.loans));
+			}
 		}
-		invoke(path, to, ...given);
-		blocks.forEach(freeBlock);
-		if (!isPlain(types[result])) return handle(result, to, loans);
-		const value = readPlain(result, to);
-		freeBlock({ of: result, at: to });
-		return value;
+		try {
+			invoke(path, to, ...given);
+			blocks.forEach(freeBlock);
+			if (!isPlain(types[result])) return handle(result, to, loans);
+			const value = readPlain(result, to);
+			freeBlock({ of: result, at: to });
+			return value;
+		} finally {
+			moved.forEach((item) => releaseLoans(item.loans));
+		}
 	}
 
 	function make(of, tag, ...fields) {
@@ -616,16 +627,21 @@ export async function instantiate(wasm, json) {
 		const input = inputs();
 		const moves = variant.members.map((it, i) => input.move(it.of, fields[i]));
 		const { tag: place } = layouts[of];
-		const { loans, blocks: [at] } = input.commit([layouts[of]]);
-		moves.forEach((it, i) => it(at + variant.members[i].at));
-		if (place && variant.tag !== undefined) {
-			const [offset, size] = place;
-			if (size === 8) view.setBigInt64(at + offset, BigInt(variant.tag), true);
-			else if (size === 4) view.setInt32(at + offset, variant.tag, true);
-			else if (size === 2) view.setInt16(at + offset, variant.tag, true);
-			else view.setInt8(at + offset, variant.tag);
+		const made = input.commit([layouts[of]]);
+		const [at] = made.blocks;
+		try {
+			moves.forEach((it, i) => it(at + variant.members[i].at));
+			if (place && variant.tag !== undefined) {
+				const [offset, size] = place;
+				if (size === 8) view.setBigInt64(at + offset, BigInt(variant.tag), true);
+				else if (size === 4) view.setInt32(at + offset, variant.tag, true);
+				else if (size === 2) view.setInt16(at + offset, variant.tag, true);
+				else view.setInt8(at + offset, variant.tag);
+			}
+			return handle(of, at, made.loans);
+		} finally {
+			made.moved.forEach((item) => releaseLoans(item.loans));
 		}
-		return handle(of, at, loans);
 	}
 
 	/** Takes a value apart, whose parts then have no other owner. */
@@ -694,12 +710,16 @@ export async function instantiate(wasm, json) {
 			made = input.commit(needed(count));
 			fill = (to) => moves.forEach((it, i) => it(to + i * stride));
 		}
-		const [pointer, at] = made.blocks;
-		const offsets = layouts[of].list;
-		fill(pointer);
-		view.setUint32(at + offsets[0], pointer, true);
-		for (const offset of offsets.slice(1)) view.setUint32(at + offset, count, true);
-		return handle(of, at, made.loans, { isOwn: offsets.length === 2 });
+		try {
+			const [pointer, at] = made.blocks;
+			const offsets = layouts[of].list;
+			fill(pointer);
+			view.setUint32(at + offsets[0], pointer, true);
+			for (const offset of offsets.slice(1)) view.setUint32(at + offset, count, true);
+			return handle(of, at, made.loans, { isOwn: offsets.length === 2 });
+		} finally {
+			made.moved?.forEach((item) => releaseLoans(item.loans));
+		}
 	}
 
 	function bytesIn(token) {
@@ -835,7 +855,11 @@ export async function instantiate(wasm, json) {
 		checkArena(item) {
 			if (item.arena !== null && item.arena !== arena) throw new TypeError("a region from outside of the arena");
 		},
+		checkFreeArena(item) {
+			if (item.arena !== arena) throw new TypeError("a region from outside of the arena");
+		},
 		checkToken(token) { this.checkArena(range(token)); },
+		checkFreeToken(token) { this.checkFreeArena(range(token)); },
 		checkout(base) {
 			this.check();
 			const current = range(base);
@@ -861,7 +885,7 @@ export async function instantiate(wasm, json) {
 			this.check();
 			const current = range(base);
 			if (!current.isOwn || !current.poolReservation) throw new TypeError("not a pool reservation");
-			this.checkArena(current);
+			this.checkFreeArena(current);
 			for (const lease of current.pool.leases) {
 				const item = ranges.get(lease);
 				if (item) {
@@ -937,7 +961,7 @@ export class RegionPool {
 	[Symbol.dispose]() {
 		if (this.#disposed) return;
 		this.#pool.check();
-		for (const slot of this.#slots) this.#pool.checkToken(slot);
+		for (const slot of this.#slots) this.#pool.checkFreeToken(slot);
 		for (const slot of this.#slots) this.#pool.free(slot);
 		this.#disposed = true;
 		this.#slots.clear();

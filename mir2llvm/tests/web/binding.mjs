@@ -156,8 +156,10 @@ function regions({ api, live, memory }, RegionPool) {
 		outer.release(slot);
 		const again = outer.acquire();
 		outer.release(again);
+		refuses(TypeError, () => outer[Symbol.dispose](), "outside of the arena");
 	});
-	api.arena(() => outer[Symbol.dispose]());
+	outer[Symbol.dispose]();
+	assert(live() === before, "an outer pool is freed outside its arena");
 }
 
 function arenas({ api, live, memory }) {
