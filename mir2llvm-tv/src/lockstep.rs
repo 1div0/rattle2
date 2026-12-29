@@ -1413,6 +1413,7 @@ impl<'m, 'p> Walk<'m, 'p> {
             result: ty,
             callee: own,
             arguments,
+            ..
         } = &line.does
         else {
             return self.differs(line, "a call");

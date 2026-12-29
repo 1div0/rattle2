@@ -42,7 +42,6 @@ Implementation steps:
 
 ## Related
 
-- [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) - sibling `m12` verification quest covering boundary wrappers
 - [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; the parked quest retains only unavailable cross-host measurements
 
 ## Hosts

@@ -3,6 +3,8 @@
 //! A call is taken to do what the function that it names does. That function is then checked too, so the claim is by induction over
 //! the calls that a program has made.
 
+mod boundary;
+
 use crate::form::Form;
 use crate::layout::{Layouts, Shape};
 use crate::llvm::{self, Function, Initial, Instruction, Operand as Llvm, Target, Ty as Type_};
@@ -127,6 +129,7 @@ pub struct Module<'p> {
     /// Where the walk through this item is, and the goals that it left so far.
     pub here: Here<'p>,
     pub obligations: Vec<Obligation>,
+    binding: Option<(&'p mir2llvm::Binding, &'p rattle_ir::interface::Interface)>,
     tables_space: Space,
 }
 
@@ -152,6 +155,7 @@ impl<'p> Module<'p> {
             pointer_calls: BTreeSet::new(),
             here: Here::default(),
             obligations: Vec::new(),
+            binding: None,
             tables_space,
             values: HashMap::new(),
         }
@@ -392,17 +396,25 @@ impl<'p> Module<'p> {
     pub fn check(&mut self, exports: &[String]) -> Vec<Report> {
         let mut reports = Vec::new();
         let mut done = HashSet::new();
+        self.plain_exports(exports, &mut reports, &mut done);
+        self.finish(reports, done)
+    }
+
+    fn plain_exports(
+        &mut self,
+        exports: &[String],
+        reports: &mut Vec<Report>,
+        done: &mut HashSet<String>,
+    ) {
         for path in exports {
             let name = mir2llvm::symbol(path);
             let outcome = self.export(path, &name);
-            self.reports(
-                &mut reports,
-                name.clone(),
-                format!("the export {path}"),
-                outcome,
-            );
+            self.reports(reports, name.clone(), format!("the export {path}"), outcome);
             done.insert(name);
         }
+    }
+
+    fn finish(&mut self, mut reports: Vec<Report>, mut done: HashSet<String>) -> Vec<Report> {
         let mut later: Vec<(Symbol, String)> = Vec::new();
         loop {
             let mut has_progress = false;
@@ -508,6 +520,13 @@ impl<'p> Module<'p> {
         let index =
             index.ok_or_else(|| Stop::Failed(format!("LLVM's module has no function {name}")))?;
         let code = &module.functions[*index];
+        if code.is_fast
+            && (!code.attributes.is_empty()
+                || code.export_name.is_some()
+                || code.parameters.iter().any(|p| !p.attributes.is_empty()))
+        {
+            return failed("a fastcc function has boundary attributes");
+        }
         for it in &code.parameters {
             // Only C's callers extend a number, and nothing reads the bits above.
             if code.is_fast && it.extension.is_some() {
@@ -534,6 +553,18 @@ impl<'p> Module<'p> {
                 }
                 if path == HAS_KEPT {
                     return is_no(code);
+                }
+                if let Some((binding, interface)) = self.binding
+                    && let Some((source, external)) = binding
+                        .imports
+                        .iter()
+                        .find(|(source, _)| rattle_ir::interface::declared(source) == *path)
+                {
+                    let signature = interface
+                        .imports
+                        .get(source)
+                        .ok_or("missing C import interface")?;
+                    return self.import(code, path, arguments, signature, external);
                 }
                 lockstep::check(self, code, path, arguments)
             }
@@ -901,6 +932,15 @@ impl<'p> Module<'p> {
     /// Checks that a function with C's convention passes its arguments to the one that it is for, and gives its result.
     fn export(&mut self, path: &str, name: &str) -> Step<()> {
         let code = self.code(name)?;
+        if code.export_name.is_some()
+            || code.attributes.len() != usize::from(code.extension.is_some())
+            || code
+                .parameters
+                .iter()
+                .any(|p| p.attributes.len() != usize::from(p.extension.is_some()))
+        {
+            return failed("a plain export has unexpected ABI attributes");
+        }
         if code.is_fast || code.is_internal {
             return failed("an export has another calling convention");
         }
@@ -1018,7 +1058,8 @@ impl<'p> Module<'p> {
     /// Linux on AArch64 leaves the high bits of a narrow argument or result unspecified.
     fn by_value(&self, ty: Id) -> Option<(Type_, Option<&'static str>)> {
         let scalar = self.scalar(ty).filter(|it| it.bytes <= 8)?;
-        let is_narrow = self.llvm.target != Target::Arm64 && scalar.bytes < 4 && !scalar.is_float();
+        let is_narrow =
+            scalar.bytes < 4 && !scalar.is_float() && self.llvm.target.extends(&scalar.register());
         let extension = match (is_narrow, scalar.is_signed()) {
             (false, _) => None,
             (true, true) => Some("signext"),
