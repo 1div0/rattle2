@@ -157,10 +157,16 @@ pub record Covers (steps : List Step) (aim : Aim) (of : Subject) : Type 0 where
 abbrev pub IsProofStep : List Step → List ℕ → ℕ → Text → Type 0
 IsProofStep steps needs id word = Has needs id × ((one : Step) × (at steps id ≡ Some one) × (at one.command 1 ≡ Some word))
 
--- The report is what a run of this executable wrote, which a verdict of the claim made.
+-- This step built what that verdict's MIR was printed for.
+abbrev pub IsHostedBuild : List Step → ℕ → ℕ → Type 0
+IsHostedBuild steps build verdict =
+    (built : Step) × (printed : Step) × (id : ℕ) × (proven : Text) × (mir : Text)
+    × (at steps build ≡ Some built) × Has built.inputs (record { path = proven; source = ledger.Step id })
+    × (at steps id ≡ Some printed) × Has printed.inputs (record { path = mir; source = ledger.Step verdict })
+
+-- The report is what a run of this executable wrote, which this step made.
 pub record IsTestRun (it : ledger.ledger-Ledger) (needs : List ℕ) (out : Place) (compiled : ℕ) (executable : Text) : Type 0 where
   pub test : Step
-  pub verdict : IsProofStep it.steps needs compiled VERDICT
   pub needed : Has needs out.step
   pub step : at it.steps out.step ≡ Some test
   pub worker : (at test.command 0 ≡ Some TEST) ⊎ (at test.command 0 ≡ Some HOSTED_TEST)
@@ -168,15 +174,22 @@ pub record IsTestRun (it : ledger.ledger-Ledger) (needs : List ℕ) (out : Place
   pub reads : Has test.inputs (record { path = executable; source = ledger.Step compiled })
   pub report : (hash : Text) × (written it.states out.step out.path ≡ Some hash)
 
+pub record IsHarness (it : ledger.ledger-Ledger) (needs : List ℕ) (out : Place) : Type 0 where
+  pub maker : ℕ
+  pub executable : Text
+  pub run : IsTestRun it needs out maker executable
+  pub compiled : ℕ
+  pub verdict : IsProofStep it.steps needs compiled VERDICT
+  -- Rattle's own backend made it, or a build of the MIR that the verdict is about, whose lowering is only tested.
+  pub made_it : (maker ≡ compiled) ⊎ IsHostedBuild it.steps maker compiled
+
 pub record CoversTested (it : ledger.ledger-Ledger) (aim : Aim) (of : Subject) : Type 0 where
   pub out : Place
   pub claim : aim.claim ≡ ledger.Tested out
   pub made : List Planned
   pub chain : IsChain of.chain
   pub below : AreLibraries it.steps aim.needs of.logic of.chain made
-  pub compiled : ℕ
-  pub executable : Text
-  pub run : IsTestRun it aim.needs out compiled executable
+  pub harness : IsHarness it aim.needs out
 
 pub record CoversAnswers (it : ledger.ledger-Ledger) (aim : Aim) (of : Subject) : Type 0 where
   pub proof : Aim

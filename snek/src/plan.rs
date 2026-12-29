@@ -2050,6 +2050,12 @@ impl Plan {
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
             let entry = format!("{}::main", runner.name);
             let package = self.hosted_package((mir, &package), &runner, &below, tools);
+            // What says that the build is of the MIR that this verdict is about.
+            proof.push(mir);
+            proof.extend(package.iter().find_map(|(path, from)| match from {
+                From::Step(id) if path.ends_with(HOSTED_PROVEN) => Some(*id),
+                _ => None,
+            }));
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),

@@ -115,7 +115,6 @@ covers-is_test_run-returns known found =
     let op = rw known.deref-op.ensures.value at known.element-value-2.is in
     record {
       test = known.element-value.value;
-      verdict = known.is_proof_step.ensures.value known.if-not-is_proof_step.is;
       needed = known.has.ensures.value known.if-not-has.is;
       step = rw known.deref-test.ensures.value at known.element-value.is;
       worker = elim known.not-then-not-is_same.branch [

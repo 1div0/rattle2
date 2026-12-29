@@ -2,7 +2,7 @@
 
 use crate::Digest;
 use crate::explain::{Record, Was};
-use crate::plan::{Aim, Claim, From as PlanFrom, Kind, RATTLE, Step, StepId};
+use crate::plan::{Aim, Claim, From as PlanFrom, HOSTED_PROVEN, Kind, RATTLE, Step, StepId};
 use crate::session::{Session, State};
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeSet;
@@ -615,24 +615,7 @@ fn answered_is_sound(
             kind: "Covers-verified MIR verdict",
         });
     }
-    let proof_ids: Vec<_> = aim
-        .needs
-        .iter()
-        .copied()
-        .filter(|id| {
-            session
-                .plan()
-                .step(*id)
-                .is_some_and(|it| it.kind.proof().is_some())
-        })
-        .collect();
-    if !proof_ids.contains(&mir_id) {
-        return Err(LedgerRejection::UnclosedInput {
-            step: print.name(),
-            dependency: verdict.name(),
-        });
-    }
-    rests_on_proof_steps(session, &proof_ids, false)?;
+    rests_on_proof_steps(session, &proof_steps(session, aim), false)?;
     require_output(session, printed)?;
     for output in ran {
         require_output(session, output)?;
@@ -640,80 +623,85 @@ fn answered_is_sound(
     Ok(())
 }
 
-/// A test report is meaningful only when the test step ran the executable
-/// produced by a verdict in the same proof chain.
+/// A test report is meaningful only when the test step ran the executable that a verdict in the same proof chain made, or that was
+/// built from the MIR of one where Rattle's own backend can't run.
 fn tested_is_sound(
     session: &Session<'_>,
     aim: &Aim,
     report: &(StepId, String),
 ) -> Result<(), LedgerRejection> {
-    let Some(test_id) = aim.needs.iter().copied().find(|id| {
+    let step = |id: StepId| {
         session
             .plan()
-            .step(*id)
-            .is_some_and(|it| it.kind == Kind::Test)
-    }) else {
-        return Err(LedgerRejection::MissingStep {
-            crate_name: aim.folder.clone(),
-            kind: "test harness",
-        });
+            .step(id)
+            .ok_or(LedgerRejection::UnknownStep { id: id.0 })
     };
-    let Some(test) = session.plan().step(test_id) else {
-        return Err(LedgerRejection::UnknownStep { id: test_id.0 });
-    };
-    let Some((executable, compiled)) = test.inputs.iter().find_map(|(path, from)| {
-        path.starts_with("proofs/")
-            .then_some((path, *from))
-            .and_then(|(path, from)| match from {
-                PlanFrom::Step(id) => Some((path, id)),
-                PlanFrom::File(_) => None,
-            })
-    }) else {
-        return Err(LedgerRejection::MissingStep {
-            crate_name: test.crate_name.clone(),
-            kind: "test harness executable",
-        });
-    };
-    let verdict = session
-        .plan()
-        .step(compiled)
-        .ok_or(LedgerRejection::UnknownStep { id: compiled.0 })?;
-    if !aim.needs.contains(&compiled)
-        || verdict.kind != Kind::Verdict
-        || verdict.command.iter().any(|it| it == "--mir")
-        || !verdict.outputs.contains(executable)
-    {
-        return Err(LedgerRejection::MissingStep {
-            crate_name: test.crate_name.clone(),
-            kind: "Covers-verified test harness verdict",
-        });
-    }
-    let proof_ids: Vec<_> = aim
-        .needs
-        .iter()
-        .copied()
-        .filter(|id| {
-            session
-                .plan()
-                .step(*id)
-                .is_some_and(|it| it.kind.proof().is_some())
+    let needed = |id: StepId, kind: &'static str| {
+        let step = step(id)?;
+        if aim.needs.contains(&id) {
+            return Ok(step);
+        }
+        Err(LedgerRejection::MissingStep {
+            crate_name: step.crate_name.clone(),
+            kind,
         })
-        .collect();
-    if !proof_ids.contains(&compiled) {
-        return Err(LedgerRejection::UnclosedInput {
-            step: test.name(),
-            dependency: verdict.name(),
+    };
+    // The step that made this input of that step, if one did.
+    let maker = |of: &Step, is_it: &dyn Fn(&str) -> bool, kind| {
+        let made = of.inputs.iter().find_map(|(path, from)| match from {
+            PlanFrom::Step(id) if is_it(path) => Some((*id, path.clone())),
+            _ => None,
         });
-    }
-    rests_on_proof_steps(session, &proof_ids, false)?;
-    if report.0 != test_id || !test.outputs.contains(&report.1) {
+        made.ok_or_else(|| LedgerRejection::MissingStep {
+            crate_name: of.crate_name.clone(),
+            kind,
+        })
+    };
+    let test = needed(report.0, "test harness")?;
+    let executable = test.command.get(1).filter(|_| test.kind == Kind::Test);
+    let Some(executable) = executable else {
+        return Err(LedgerRejection::NotAProof {
+            step: test.name(),
+            command: test.command.join(" "),
+        });
+    };
+    if !test.outputs.contains(&report.1) {
         return Err(LedgerRejection::MissingOutput {
             step: test.name(),
             output: report.1.clone(),
         });
     }
+    let (compiled, _) = maker(test, &|it| it == executable, "test harness executable")?;
+    let built = needed(compiled, "test harness executable")?;
+    let (verdict, output) = if built.kind == Kind::Build {
+        let is_proven = |it: &str| it.ends_with(HOSTED_PROVEN);
+        let (printed, _) = maker(built, &is_proven, "proven MIR of the test harness")?;
+        let printed = needed(printed, "proven MIR of the test harness")?;
+        let (id, path) = maker(printed, &|it| it.ends_with(".mir"), "MIR verdict input")?;
+        (id, path)
+    } else {
+        (compiled, executable.clone())
+    };
+    let kind = "Covers-verified test harness verdict";
+    let verdict = needed(verdict, kind)?;
+    if verdict.kind != Kind::Verdict || !verdict.outputs.contains(&output) {
+        return Err(LedgerRejection::MissingStep {
+            crate_name: test.crate_name.clone(),
+            kind,
+        });
+    }
+    rests_on_proof_steps(session, &proof_steps(session, aim), false)?;
     require_output(session, report)?;
     Ok(())
+}
+
+/// Those that a claim needs and that prove something.
+fn proof_steps(session: &Session<'_>, aim: &Aim) -> Vec<StepId> {
+    let proves = |id: &StepId| {
+        let step = session.plan().step(*id);
+        step.is_some_and(|it| it.kind.proof().is_some())
+    };
+    aim.needs.iter().copied().filter(proves).collect()
 }
 
 fn require_output(
