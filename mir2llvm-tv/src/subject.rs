@@ -24,36 +24,24 @@ impl Subject {
     /// Reads a crate's folder, without those of its exports that have no translation for this target.
     pub fn of_crate(
         folder: &Path,
+        package: Package,
         target: Target,
         untranslated: &[String],
     ) -> Result<Subject, String> {
-        let path = folder.join("snek.toml");
-        let text = std::fs::read_to_string(&path).map_err(|it| format!("{path:?}: {it}"))?;
-        let manifest: toml::Table = text.parse().map_err(|it| format!("{path:?}: {it}"))?;
-        let rs = manifest.get("rs").ok_or("the crate has no [rs]")?;
-        let exports = rs.get("exports").and_then(|it| it.as_array());
-        let mut exports: Vec<String> = exports
-            .into_iter()
-            .flatten()
-            .filter_map(|it| Some(it.as_str()?.to_string()))
-            .collect();
-        let stand_ins = rs.get("stand-ins").and_then(|it| it.as_table());
-        if exports.is_empty() {
-            return Err("the crate exports nothing".into());
-        }
-        let Package { program, interface } = rattle_ir::proof::package(folder)?;
+        let rs = rattle_lower::library::config::of(folder)?.ok_or("the crate has no [rs]")?;
+        let mut exports = rs.exports;
+        let Package { program, interface } = package;
         for it in untranslated {
             let index = exports.iter().position(|own| own == it);
             exports.remove(index.ok_or_else(|| format!("{it} isn't an export"))?);
         }
+        if exports.is_empty() {
+            return Err("the crate has no exports to validate".into());
+        }
         let own = Subject {
             program,
             interface: Some(interface),
-            stand_ins: stand_ins
-                .into_iter()
-                .flatten()
-                .map(|it| it.0.clone())
-                .collect(),
+            stand_ins: rs.stand_ins.into_keys().collect(),
             exports,
             target,
             // Nothing that is checked depends on them.
@@ -92,6 +80,9 @@ impl Subject {
         };
         let options = Options {
             target: self.target,
+            no_builtins: exports.iter().any(|path| {
+                path.starts_with("mir2llvm_wide::") || path.starts_with("mir2llvm_wasm_rt::")
+            }),
             facts: match self.target {
                 Target::Wasm32 => Facts::default(),
                 _ => Facts::ALL,

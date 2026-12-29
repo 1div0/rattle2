@@ -30,6 +30,19 @@ exports = ["wide::floats", "wide::rounds", "wide::signed", "wide::unsigned"]
 
 ["rattle/mir2llvm_wide"]
 
+["rattle/mir2llvm_wasm_rt"]
+# copy_chunk_at reads eight bytes here. Only the zero-length branch uses these views.
+unreached = [
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/mir2llvm_wasm_rt".wasm32]
+unreached = [
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
 ["rattle/boundary"]
 untranslated = [
   "boundary::aliases::asked",
@@ -161,4 +174,81 @@ unreached = [
   "core::process::abort",
   "core::slice::views::empty_mut",
   "core::slice::views::to_mut_array",
+]
+
+["rattle/flate"]
+unreached = ["LEDGER"]
+
+["rattle/flate".wasm32]
+unreached = ["LEDGER"]
+
+["rattle/kodecs_h264"]
+unreached = ["LEDGER", "core::slice::views::to_mut_array"]
+
+["rattle/kodecs_h264".wasm32]
+unreached = ["LEDGER", "core::slice::views::to_mut_array"]
+
+["rattle/moq_model"]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/moq_model".wasm32]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/moq_route"]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::num::overflow::impl-Overflow-for-u64::overflow",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/moq_route".wasm32]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array",
+]
+
+# These exports reach kuic_provider, which only has a Rust stand-in.
+
+["rattle/kuic_connection"]
+untranslated = [
+  "kuic_connection::edge::impl-Connection::handle_timeout",
+  "kuic_connection::edge::impl-Connection::insecure",
+  "kuic_connection::edge::impl-Connection::is_connected",
+  "kuic_connection::edge::impl-Connection::new",
+  "kuic_connection::edge::impl-Connection::open_path",
+  "kuic_connection::edge::impl-Connection::receive",
+  "kuic_connection::edge::impl-Connection::set_congestion",
+  "kuic_connection::edge::impl-Connection::transmit",
+  "kuic_connection::edge::impl-Connection::update_keys",
+  "kuic_connection::script::pair_cases",
+]
+unreached = ["LEDGER", "core::mem::swapping::swap_values"]
+
+["rattle/kuic_connection".wasm32]
+untranslated = [
+  "kuic_connection::edge::impl-Connection::handle_timeout",
+  "kuic_connection::edge::impl-Connection::insecure",
+  "kuic_connection::edge::impl-Connection::is_connected",
+  "kuic_connection::edge::impl-Connection::new",
+  "kuic_connection::edge::impl-Connection::open_path",
+  "kuic_connection::edge::impl-Connection::receive",
+  "kuic_connection::edge::impl-Connection::set_congestion",
+  "kuic_connection::edge::impl-Connection::transmit",
+  "kuic_connection::edge::impl-Connection::update_keys",
+  "kuic_connection::script::pair_cases",
+]
+unreached = [
+  "LEDGER",
+  "core::mem::swapping::swap_values",
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
 ]

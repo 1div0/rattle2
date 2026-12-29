@@ -27,10 +27,12 @@ mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
 mod glue;
+mod heavy;
 #[cfg(feature = "llvm")]
 mod hosted_llvm;
 mod http;
 mod image;
+mod jobs;
 #[cfg(feature = "llvm")]
 mod js;
 mod lines;
@@ -57,10 +59,26 @@ mod test;
 #[cfg(all(unix, feature = "rs"))]
 mod tester;
 mod toolchain;
+#[cfg(feature = "tv")]
+mod tv;
 #[cfg(unix)]
 mod unix;
 mod upstream;
 mod wide;
+
+#[cfg(feature = "llvm")]
+pub(crate) fn hosted_codegen_config(hosted: bool) -> Result<(String, String, usize)> {
+    if hosted {
+        hosted_llvm::hosted_plan_config()
+    } else {
+        Ok(("system".to_owned(), String::new(), 1))
+    }
+}
+
+#[cfg(not(feature = "llvm"))]
+pub(crate) fn hosted_codegen_config(_hosted: bool) -> Result<(String, String, usize)> {
+    Ok(("system".to_owned(), String::new(), 1))
+}
 
 use anyhow::{Context, Result, bail, ensure};
 use chains::{Chain, Crates, Folders};
@@ -121,9 +139,12 @@ struct Cli {
     command: Task,
 }
 
-/// What the cache keeps, which every run that adds to it tidies at its end.
+/// What the cache keeps between periodic collections.
 #[derive(Args)]
 struct Keep {
+    /// Bound concurrent proof and translation work. The environment form is SNEK_JOBS.
+    #[arg(long, global = true, value_name = "N", env = "SNEK_JOBS")]
+    jobs: Option<NonZero<usize>>,
     /// Delete what no run used for this many days from the cache
     #[arg(
         long,
@@ -142,6 +163,12 @@ struct Keep {
         default_value_t = 20
     )]
     cache_gb: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct O3Options {
+    pub(crate) notes: bool,
+    pub(crate) no_fallback: bool,
 }
 
 impl Keep {
@@ -171,7 +198,7 @@ enum Task {
     },
     /// Prove crates, and all below them
     ///
-    /// Without a CRATE, proves all. A program's MIR goes to .tmp/proofs/NAME.mir.
+    /// Without a CRATE, proves all. A program's MIR goes to .tmp/proofs/NAME.mir unless --check is given without --out.
     Prove {
         #[command(flatten)]
         chosen: Chosen,
@@ -201,6 +228,12 @@ enum Task {
         /// The same, and as fast as Rattle can make it
         #[arg(long, group = "mode")]
         o3: bool,
+        /// Print functions that Rattle's O3 optimizer declines
+        #[arg(long, requires = "o3")]
+        notes: bool,
+        /// Refuse Rattle's O3 fallback path
+        #[arg(long, requires = "o3")]
+        no_fallback: bool,
         /// Prove the last crate, a library, with its #[test] functions, and run them
         #[arg(long, group = "mode")]
         tests: bool,
@@ -357,6 +390,9 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Validate LLVM IR against the MIR of [rs] exports with Z3 and Bitwuzla, before optimization
+    #[cfg(feature = "tv")]
+    Tv(tv::Task),
     /// Plan and bump the next release of a Cargo workspace
     ///
     /// The `[release]` of the snek.toml at the repository's root has its ceilings, groups and hooks. All of this is tested, and no
@@ -407,8 +443,8 @@ struct Kept {
 /// All that a command needs of this checkout and host.
 struct Host {
     repo: Repo,
-    /// Where programs and MIR go.
-    out: PathBuf,
+    /// An explicit --out also requests MIR copies during a check.
+    out: Option<PathBuf>,
     manifest: Manifest,
     externals: Externals,
     mirs: Mirs,
@@ -420,6 +456,7 @@ struct Host {
     /// What decides instead of this, if it is there.
     runner: Option<Program>,
     toolchain: Toolchain,
+    budget: usize,
     logic: Logic,
     tools: Tools,
     #[cfg(feature = "llvm")]
@@ -482,13 +519,14 @@ impl Host {
         let manifest = repo.manifest()?;
         let caches = caches()?;
         let pins = Repo::pins(manifest.root(), &caches)?;
+        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        store.toolchain(&pins.commit)?;
         ensure!(
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
         );
         ensure_host_compiler_arch(&pins.stdlib.join("rattle"))?;
         let (manifest, externals) = external::resolve(manifest, &caches.join("snek"), &[])?;
-        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
         #[cfg(feature = "llvm")]
         let hosted = if hosted_llvm::use_hosted() {
             Some(hosted_llvm::Builder::new(
@@ -500,7 +538,13 @@ impl Host {
         let need_image_tools = manifest
             .crates()
             .any(|folder| manifest.foreign(folder).is_some());
-        let sandbox = Sandbox::new_with_images(&caches, &pins, need_image_tools)?;
+        let budget = jobs::proof_budget(drive::HEAVY, drive::BUDGET)?;
+        let sandbox = Sandbox::new_with_images(
+            &caches,
+            &pins,
+            need_image_tools,
+            jobs::interpreter_cores(budget)?,
+        )?;
         let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
         let compiler = match (&runner, policy) {
@@ -529,16 +573,21 @@ impl Host {
             lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
             logic: repo::logic(&pins)?,
             tools: repo::tools(&pins, &store)?,
-            out: repo.root.join(".tmp/proofs"),
+            out: None,
             repo,
             store,
             seen,
             sandbox,
             runner,
             toolchain,
+            budget,
             #[cfg(feature = "llvm")]
             hosted,
         })
+    }
+
+    fn budget(&self) -> usize {
+        self.budget
     }
 
     fn crates(&self) -> Crates<'_> {
@@ -725,7 +774,15 @@ impl Host {
             let mut own = self.generated([it]).into_iter();
             own.all(|it| !failed.contains_key(it))
         });
-        let (mut plan, mut wanted) = (Plan::new().for_hosted(self.uses_hosted()), Vec::new());
+        let (allocator, allocator_digest, cgus) = hosted_codegen_config(self.uses_hosted())?;
+        let (mut plan, mut wanted) = (
+            Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
+                allocator,
+                allocator_digest,
+                cgus,
+            ),
+            Vec::new(),
+        );
         let (mut folders, reader) = (BTreeMap::new(), Reader::Look(&self.seen));
         let mut known = self.crates().read_all(&chains, reader)?;
         let mut asks = Asks::default();
@@ -768,7 +825,12 @@ impl Host {
         if self.runner.as_ref().is_some_and(|it| it.reuse_status) {
             asks.status(&known, &self.logic);
         }
-        let session = Session::new(&plan, self.toolchain.clone(), Policy::OnlyLook, drive::JOBS);
+        let session = Session::new(
+            &plan,
+            self.toolchain.clone(),
+            Policy::OnlyLook,
+            self.budget(),
+        );
         let record = |aim: &Aim| {
             let target = ledger::target_of(&aim.claim).map(|target| {
                 if self.uses_hosted() && target == Target::Linux {
@@ -886,6 +948,7 @@ impl Host {
         mode: &Mode,
         policy: Policy,
         answers: Answers,
+        o3: O3Options,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let generated = self.generated(chains);
         let (after, first): (Vec<_>, Vec<_>) =
@@ -899,9 +962,9 @@ impl Host {
             };
         if is_one {
             glue::write_all(&self.repo, &self.manifest, &generated)?;
-            return self.run_at_once(chains, mode, policy, answers);
+            return self.run_at_once(chains, mode, policy, answers, o3);
         }
-        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers)?;
+        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers, o3)?;
         let written = match outcome.ok {
             true => glue::write_all(&self.repo, &self.manifest, &generated),
             false => Err(anyhow::anyhow!("they may depend on what failed")),
@@ -917,7 +980,7 @@ impl Host {
             });
             return Ok((outcome, folders));
         }
-        let (then, own) = self.run_at_once(&after, mode, policy, answers)?;
+        let (then, own) = self.run_at_once(&after, mode, policy, answers, o3)?;
         outcome.extend(then);
         folders.extend(own);
         Ok((outcome, folders))
@@ -929,10 +992,18 @@ impl Host {
         mode: &Mode,
         policy: Policy,
         answers: Answers,
+        o3: O3Options,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let (mut known, mut plan, mut folders) = (
             BTreeMap::new(),
-            Plan::new().for_hosted(self.uses_hosted()),
+            {
+                let (allocator, allocator_digest, cgus) =
+                    hosted_codegen_config(self.uses_hosted())?;
+                Plan::new()
+                    .for_hosted(self.uses_hosted())
+                    .hosted_codegen(allocator, allocator_digest, cgus)
+                    .o3_options(o3.notes, o3.no_fallback)
+            },
             BTreeMap::new(),
         );
         // Only a run that checks or publishes translated MIR needs Git's full file listing.
@@ -1017,10 +1088,21 @@ impl Host {
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
-        let older = take_outputs(&plan, &self.out)?;
+        let out = self
+            .out
+            .clone()
+            .unwrap_or_else(|| self.repo.root.join(".tmp/proofs"));
+        let older = take_outputs(&plan, &out)?;
 
         let toolchain = self.toolchain.clone();
-        let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
+        let mut session = Session::weighted(&plan, toolchain, policy, self.budget(), drive::weight);
+        if o3.notes {
+            for (id, step) in plan.steps() {
+                if step.command.iter().any(|word| word == "--notes") {
+                    session.rerun(id);
+                }
+            }
+        }
         let action = Action::of(mode);
         let record = |aim: &Aim| {
             let target = ledger::target_of(&aim.claim).map(|target| {
@@ -1038,6 +1120,7 @@ impl Host {
         }
         let mut outcome = Outcome {
             ok: true,
+            dependencies: checked::Dependencies::default(),
             is_narrow: matches!(mode, Mode::Trial { only } if !only.is_empty()),
             ran: Vec::new(),
             reused: 0,
@@ -1050,6 +1133,18 @@ impl Host {
             outdated: BTreeSet::new(),
         };
         for (id, step) in plan.steps() {
+            // Both the Rust driver and native replay record the final keys and outputs here.
+            if answers == Answers::Check
+                && step.kind.is_reusable()
+                && let Some(outputs) = session.outputs(id)
+            {
+                let key = session
+                    .resolved(id)
+                    .context("a passing step has inputs")?
+                    .key;
+                outcome.dependencies.steps.insert(key);
+                outcome.dependencies.objects.extend(outputs.values());
+            }
             let text = printed.texts.get(&id).cloned().unwrap_or_default();
             let broken = match session.state(id) {
                 State::Reused(_) => {
@@ -1059,10 +1154,13 @@ impl Host {
                 State::Passed(_) => {
                     outcome.ran.push(step.name());
                     // A build always notes that it proves nothing, which its result says too, and Cargo what it compiles.
-                    let is_known = matches!(
-                        step.kind,
-                        Kind::Build | Kind::Object | Kind::Link | Kind::Image
-                    );
+                    let is_diagnostic =
+                        o3.notes && step.command.iter().any(|word| word == "--notes");
+                    let is_known = !is_diagnostic
+                        && matches!(
+                            step.kind,
+                            Kind::Build | Kind::Object | Kind::Link | Kind::Image
+                        );
                     if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD)
                         && !text.trim().is_empty()
                     {
@@ -1073,8 +1171,9 @@ impl Host {
                         continue;
                     }
                     // And what it says of its axioms is in their list.
-                    let is_known =
-                        is_known || step.outputs.iter().any(|it| it.ends_with(".axioms"));
+                    let is_known = is_known
+                        || (!is_diagnostic
+                            && step.outputs.iter().any(|it| it.ends_with(".axioms")));
                     if !is_known && !text.trim().is_empty() {
                         outcome.notes.push(Note {
                             step: step.name(),
@@ -1179,6 +1278,10 @@ impl Host {
         // Two crates of one name go to one place, which the last gets.
         let mut exports = BTreeMap::new();
         for export in plan.exports() {
+            // keep_answers reads the store directly. Still invalidate stale exports in take_outputs above.
+            if answers == Answers::Check && self.out.is_none() && export.name.ends_with(".mir") {
+                continue;
+            }
             if let Some(digest) = session
                 .outputs(export.step)
                 .and_then(|it| it.get(&export.path))
@@ -1188,7 +1291,7 @@ impl Host {
         }
         let exports: Vec<_> = exports.into_iter().collect();
         let copied = parallel(&exports, |(name, digest)| {
-            self.copy_out(&older, *digest, &self.out.join(name), !name.contains('.'))
+            self.copy_out(&older, *digest, &out.join(name), !name.contains('.'))
         });
         copied.into_iter().collect::<Result<()>>()?;
         if answers == Answers::Skip {
@@ -1280,6 +1383,11 @@ impl Host {
         );
         if let Some((verdicts, at)) = runner {
             verdicts.explain(at, &mut record)?;
+            for (step, id) in record.steps.iter_mut().zip(&aim.needs) {
+                if session.is_forced(*id) && step.why == snek::explain::Why::Absent {
+                    step.why = snek::explain::Why::Asked;
+                }
+            }
         }
         self.repo.set_record(&aim.folder, target, &record)
     }
@@ -1635,7 +1743,13 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     let chains = folders.iter().map(|it| host.chain(it));
     let chains = chains.collect::<Result<Vec<_>>>()?;
     let mode = Mode::Prove { executable: None };
-    let ran = host.run(&chains, &mode, Policy::Reuse, Answers::Check)?;
+    let ran = host.run(
+        &chains,
+        &mode,
+        Policy::Reuse,
+        Answers::Check,
+        O3Options::default(),
+    )?;
     if !ran.0.ok {
         return finish(ran, false, false);
     }
@@ -1669,12 +1783,8 @@ fn cache() -> Result<PathBuf> {
 
 /// Keeps the cache in its limits after a run that added to it.
 fn tidy(store: &Store, limits: Limits) {
-    if !store.has_grown() {
-        return;
-    }
-    let done = cache().and_then(|it| store::collect(&it, limits, SystemTime::now(), false));
     // It says nothing about what was proven, and the next run tries again.
-    if let Err(error) = done {
+    if let Err(error) = store.tidy(limits, SystemTime::now()) {
         eprintln!("snek didn't tidy its cache: {error:#}");
     }
 }
@@ -1724,14 +1834,7 @@ fn finish(
     if is_json {
         println!("{}", json(&outcome)?);
     } else if is_raw {
-        for failure in &outcome.failures {
-            print!(
-                "{}{}",
-                failure.text,
-                failure.broken.as_deref().unwrap_or_default()
-            );
-            println!("error: {} failed", failure.step);
-        }
+        print!("{}", raw_text(&outcome));
     } else {
         print!("{}", outcome.text(&folders));
     }
@@ -1744,6 +1847,19 @@ fn finish(
         (false, true) => 1,
         _ => 2,
     }))
+}
+
+fn raw_text(outcome: &Outcome) -> String {
+    let mut text = String::new();
+    for note in &outcome.notes {
+        text.push_str(&note.text);
+    }
+    for failure in &outcome.failures {
+        text.push_str(&failure.text);
+        text.push_str(failure.broken.as_deref().unwrap_or_default());
+        text.push_str(&format!("error: {} failed\n", failure.step));
+    }
+    text
 }
 
 /// Has Rattle's interpreter run what the tests compare with, as `prove --check` does.
@@ -1770,12 +1886,13 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
         Policy::Reuse
     };
     let mode = Mode::Prove { executable: None };
-    let ran = host.run(&chains, &mode, policy, Answers::Check);
+    let ran = host.run(&chains, &mode, policy, Answers::Check, O3Options::default());
     tidy(&host.store, limits);
     finish(ran?, false, false)
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
+    jobs::configure(cli.keep.jobs)?;
     let limits = cli.keep.limits();
     match cli.command {
         Task::Check { chosen, only, raw } => cmd::check::run(chosen, only, raw, limits),
@@ -1789,6 +1906,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             check,
             executable,
             o3,
+            notes,
+            no_fallback,
             tests,
             unproved,
             foreign,
@@ -1797,8 +1916,25 @@ fn run(cli: Cli) -> Result<ExitCode> {
             out,
             raw,
         } => cmd::prove::run(
-            chosen, no_cache, recheck, write, affected, upload, check, executable, o3, tests,
-            unproved, foreign, image, axiom, out, raw, limits,
+            chosen,
+            no_cache,
+            recheck,
+            write,
+            affected,
+            upload,
+            check,
+            executable,
+            o3,
+            notes,
+            no_fallback,
+            tests,
+            unproved,
+            foreign,
+            image,
+            axiom,
+            out,
+            raw,
+            limits,
         ),
         Task::Lookup(it) => lookup::run(&it),
         Task::Status { chosen, target } => cmd::status::run(chosen, target),
@@ -1864,6 +2000,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),
+        #[cfg(feature = "tv")]
+        Task::Tv(task) => tv::run(task),
         #[cfg(feature = "ffi")]
         Task::Ffi(task) => ffi::run(task).map(|()| ExitCode::SUCCESS),
     }

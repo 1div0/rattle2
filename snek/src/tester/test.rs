@@ -549,6 +549,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi-release-reproduce",
         "mir2llvm",
         "mir2llvm-tv",
+        "mir2llvm-tv-heavy",
         "mir2llvm-web",
         "plans",
         "plans-standing",
@@ -557,6 +558,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "snek-ffi-kotlin",
         "snek-ffi-libraries",
         "snek-ffi-python",
+        "snek-tv",
         "tools",
     ];
     assert_eq!(read_the_flake, expected);
@@ -621,6 +623,8 @@ fn only_what_can_change_an_answer_is_a_setting() {
         ("CARGO_TARGET_DIR", "/t"),
         ("CARGO_TARGET_X_LINKER", "ld"),
         ("ASAN_OPTIONS", "detect_leaks=1"),
+        ("SNEK_JOBS", "1"),
+        ("QUEST_WORKERS", "128"),
         ("HOME", "/here"),
         ("TMPDIR", "/t"),
     ]

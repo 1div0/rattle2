@@ -1,6 +1,6 @@
 # Vision
 
-**Replace Rust and JavaScript/TypeScript with Rattle in every one of our repositories.** Write each core once in proven native Rattle, compile its MIR straight to every target we ship, and kill Rust↔JS divergence. This repo (becoming `snek`) is the LLM-first toolchain making Rattle painless enough to bet the stack on.
+**Replace Rust and JavaScript/TypeScript with Rattle in every one of our repositories.** Write each core once in proven native Rattle, compile its MIR straight to every target we ship, and kill Rust↔JS divergence. This repo (`snek`) is the LLM-first toolchain making Rattle painless enough to bet the stack on.
 
 ## Replace
 

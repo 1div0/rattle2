@@ -70,6 +70,35 @@ says 'none of these ports any file'
 if [ "${SNEK_STANDALONE_PROVE:-1}" = 0 ]; then
 	echo "Skipping snek js in the archive smoke test (requires LLVM 23 and Binaryen 133)"
 else
+	# A clean external repository with the bundled Rattle pin. Only Git and the requested target's
+	# tools are on PATH. Even the Python wheels must be built without running Python.
+	(
+		mkdir -p "$work/pack/rattle" "$work/tools"
+		cp -r rattle/{slab,slab_store,slab_c,slab_py,slab_pyraw} "$work/pack/rattle"
+		cp snek.toml .gitignore "$work/pack"
+		cd "$work/pack"
+		cat >rattle/slab/Cargo.toml <<'TOML'
+[package]
+name = "external-slab"
+version = "1.2.3"
+license = "MIT"
+repository = "https://example.org/project/slab"
+TOML
+		git init -q
+		git add .
+		git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false -c core.hooksPath=/dev/null commit -qm bindings
+		for tool in git opt llc llvm-ar llvm-link llvm-nm ld.lld wasm-ld wasm-opt; do
+			ln -s "$(command -v "$tool")" "$work/tools/$tool"
+		done
+		ln -s "${MIR2LLVM_CLANG:-$(command -v clang)}" "$work/tools/clang"
+		unset MIR2LLVM_CLANG
+		PATH="$work/tools" run ffi pack slab --lang c,python,web --target linux-arm64 --out "$work/dist"
+		jq -e --arg head "$(git rev-parse HEAD)" '
+			.source_commit == $head and .version == "1.2.3" and .cargo_name == "external-slab" and
+			(.rattle_commit | test("^[0-9a-f]{8,40}$")) and (.artifacts | length == 5)
+		' "$work/dist/metadata.json" >/dev/null || fail "wrong standalone metadata"
+		[ -s "$work/dist/slab-1.2.3-c.tar.gz" ] && [ -s "$work/dist/slab-web-1.2.3.tgz" ] || fail "missing standalone archive"
+	)
 	# Move this checkout's exact slab_store sources into a separate Git repository.
 	# slab still needs the bundled record crate, and its proof names the external files by commit.
 	(
@@ -214,11 +243,16 @@ fn main() -> u8 {
 }
 RATTLE
 run prove --write doubled
+cp .tmp/proofs/doubled.mir "$work/written.mir"
 says 'rattle/doubled: proven'
 grep -qF '{"call":"double","args":[21],"result":"42"}' rattle/doubled/mir/calls.txt || fail "the interpreter recorded no call"
 grep -q '  rattle/record/src/lib.rt$' rattle/doubled/mir/sources.sha256 || fail "the sources lack those of snek"
-run prove --check doubled
-says '0 steps ran'
+# Hosted and native builds have different helper steps. Count this host's fully cached plan.
+"$snek" prove --check --json doubled >"$work/log" || fail "checking the unchanged proof"
+steps=$(jq -e 'select(.ok and .ran == []) | .reused' "$work/log") || fail "the unchanged proof did not reuse every step"
+[ ! -e .tmp/proofs/doubled.mir ] || fail "--check left a MIR copy"
+run prove --check --out "$work/checked" doubled
+cmp "$work/written.mir" "$work/checked/doubled.mir" || fail "--check --out exported different MIR"
 run rs emit doubled --out "$work/rust"
 grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
 [ "$(git ls-files -co --exclude-standard | grep -cv '^rattle/doubled/')" = 2 ] || fail "it wrote more than the crate's own files"
@@ -257,7 +291,10 @@ planted "$work/print" 'SNEK_PRINT_DIGEST='
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
 says 'rattle/doubled mir: proven'
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
-jq -e '(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"] and .reused == 10' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
+jq -e --argjson steps "$steps" '
+	(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	and .reused > 0 and .reused + (.ran | length) == $steps
+' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"

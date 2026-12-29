@@ -15,13 +15,14 @@ use snek::{
 use std::os::unix::fs::PermissionsExt;
 use std::{
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
+    time::Duration,
 };
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::NamedTempFile;
 mod interpret;
 mod marks;
 mod print;
@@ -33,6 +34,8 @@ mod tool;
 pub(crate) mod worker;
 
 const LAYOUT: &str = "proofs crates tests tmp home kept stdlib rattle";
+// Older workers create the directory before locking it and don't take .gate.
+const LEGACY_GRACE: Duration = Duration::from_secs(60 * 60);
 // This marker is embedded in the executable so a copied worker cannot hide a
 // change to the sandbox implementation from the cache key.
 #[used]
@@ -109,13 +112,23 @@ fn tool_version(program: &str, args: &[&str]) -> Result<Digest> {
 
 impl Sandbox {
     pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
-        Self::new_with_images(caches, pins, false)
+        Self::new_with_images(
+            caches,
+            pins,
+            false,
+            crate::jobs::interpreter_cores(crate::drive::BUDGET)?,
+        )
     }
 
-    pub fn new_with_images(caches: &Path, pins: &Pins, need_image_tools: bool) -> Result<Self> {
+    pub fn new_with_images(
+        caches: &Path,
+        pins: &Pins,
+        need_image_tools: bool,
+        cores: usize,
+    ) -> Result<Self> {
         let work_root = caches.join("snek/work");
         fs::create_dir_all(&work_root)?;
-        sweep_stale(&work_root)?;
+        sweep_stale(&work_root, LEGACY_GRACE)?;
         let worker = std::env::current_exe()?;
         // Unit tests run inside libtest, which has no __step entry point.
         #[cfg(test)]
@@ -158,7 +171,7 @@ impl Sandbox {
         Ok(Self {
             sealed,
             places,
-            cores: Cores::new(thread::available_parallelism()?.get())?,
+            cores: Cores::new(cores)?,
         })
     }
     pub fn cores(&self) -> &Cores {
@@ -289,48 +302,85 @@ fn thaw(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn sweep_stale(root: &Path) -> Result<()> {
-    let gate = crate::store::open_lock(root.join(".gate"))?;
-    gate.lock()?;
-    sweep_stale_locked(root)
+fn remove_work(dir: &Path) -> io::Result<()> {
+    // An interruption after directory removal can leave just the sibling lock.
+    if dir.try_exists()? {
+        thaw(dir)?;
+        fs::remove_dir_all(dir)?;
+    }
+    Ok(())
 }
 
-fn sweep_stale_locked(root: &Path) -> Result<()> {
+fn report_cleanup(path: &Path, result: io::Result<()>) {
+    if let Err(error) = result
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("can't clean up {}: {error}", path.display());
+    }
+}
+
+fn sweep_stale(root: &Path, grace: Duration) -> Result<()> {
+    let gate = crate::store::open_lock(root.join(".gate"))?;
+    gate.lock()?;
     for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("work.")
-        {
-            continue;
+        match entry {
+            Ok(entry) => report_cleanup(&entry.path(), sweep_entry(&entry, grace)),
+            Err(error) => report_cleanup(root, Err(error)),
         }
-        let path = entry.path();
-        let Ok(lock) = OpenOptions::new().write(true).open(path.join(".lock")) else {
-            continue;
-        };
-        // PID liveness is not safe across PID namespaces. Ownership of this
-        // per-directory lock is the only condition used for sweeping.
-        if lock.try_lock().is_err() {
-            continue;
-        }
-        // Windows refuses to remove a directory while its lock handle is
-        // open. The gate still excludes concurrent staging and sweeping.
-        drop(lock);
-        if let Err(e) = thaw(&path).and_then(|()| fs::remove_dir_all(path))
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            return Err(e.into());
+    }
+    Ok(())
+}
+
+// PID liveness is unreliable across namespaces. Probe the lock and close it
+// before deleting anything on Windows. The sweep still holds .gate.
+fn unlocked(path: &Path) -> io::Result<bool> {
+    let lock = File::options().read(true).write(true).open(path)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn sweep_entry(entry: &fs::DirEntry, grace: Duration) -> io::Result<()> {
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    let Some(name) = name.strip_prefix("work.") else {
+        return Ok(());
+    };
+    let path = entry.path();
+    let kind = entry.file_type()?;
+    if kind.is_file() && name.ends_with(".lock") && unlocked(&path)? {
+        remove_work(&path.with_extension(""))?;
+        fs::remove_file(path)?;
+    } else if kind.is_dir()
+        && !path.with_added_extension("lock").try_exists()?
+        && entry
+            .metadata()?
+            .modified()?
+            .elapsed()
+            .is_ok_and(|age| age > grace)
+    {
+        let legacy = path.join(".lock");
+        if !legacy.try_exists()? || unlocked(&legacy)? {
+            remove_work(&path)?;
         }
     }
     Ok(())
 }
 
 pub struct Work<'a> {
-    _lock: File,
-    dir: TempDir,
+    lock: Option<File>,
+    dir: PathBuf,
     commit: &'a str,
 }
 impl Drop for Work<'_> {
     fn drop(&mut self) {
-        let _ = thaw(self.dir.path());
+        let result = remove_work(&self.dir).and_then(|()| {
+            drop(self.lock.take());
+            fs::remove_file(self.dir.with_added_extension("lock"))
+        });
+        report_cleanup(&self.dir, result);
     }
 }
 
@@ -346,11 +396,11 @@ impl Sealed {
         let dir = tempfile::Builder::new()
             .prefix(&format!("work.{}.", std::process::id()))
             .tempdir_in(&self.work_root)?;
-        let lock = crate::store::open_lock(dir.path().join(".lock"))?;
+        let lock = File::create_new(dir.path().with_added_extension("lock"))?;
         lock.lock()?;
         let work = Work {
-            _lock: lock,
-            dir,
+            lock: Some(lock),
+            dir: dir.keep(),
             commit: &self.commit,
         };
         drop(gate);
@@ -362,18 +412,18 @@ impl Sealed {
                 Some(name) => crate::image::place(name, path)?,
                 None => relative(path)?.to_owned(),
             };
+            // Older sweepers would mistake this input for an idle worker's lock.
+            ensure!(!path.starts_with(".lock"), "reserved work path .lock");
             ensure!(
                 !path.starts_with("tmp") && !path.starts_with("kept") && !path.starts_with("home"),
                 "input in scratch space"
             );
             let to = work.path(&path);
             fs::create_dir_all(to.parent().context("missing parent")?)?;
-            let mut file = File::create_new(&to)
+            stage_input(&from, &to)
                 .with_context(|| format!("staging {} from {}", to.display(), from.display()))?;
-            copy(&mut File::open(from)?, &mut file)?;
-            mode(&to, 0o444)?;
         }
-        for entry in fs::read_dir(work.dir.path())? {
+        for entry in fs::read_dir(&work.dir)? {
             let entry = entry?;
             if entry.file_type()?.is_dir()
                 && !["tmp", "home", "kept"]
@@ -393,18 +443,44 @@ impl Sealed {
             #[cfg(windows)]
             std::os::windows::fs::symlink_dir(&self.checkout, work.path("rattle"))?;
         }
-        mode(work.dir.path(), 0o555)?;
+        mode(&work.dir, 0o555)?;
         Ok(work)
     }
 }
 
+/// Cache objects are immutable. Keep the inode shared with the cache and only copy when the
+/// source is writable or the two paths are on different filesystems.
+fn stage_input(from: &Path, to: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let readonly = {
+        let mode = fs::metadata(from)?.permissions().mode() & 0o777;
+        mode == 0o444 || mode == 0o555
+    };
+    #[cfg(not(unix))]
+    let readonly = false;
+    if readonly {
+        match fs::hard_link(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() != io::ErrorKind::CrossesDevices => return Err(error.into()),
+            Err(_) => {}
+        }
+    }
+    let mut file = File::create_new(to)?;
+    copy(&mut File::open(from)?, &mut file)?;
+    #[cfg(unix)]
+    let executable = fs::metadata(from)?.permissions().mode() & 0o111 != 0;
+    #[cfg(not(unix))]
+    let executable = false;
+    mode(to, if executable { 0o555 } else { 0o444 })
+}
+
 impl Work<'_> {
     pub fn path(&self, name: impl AsRef<Path>) -> PathBuf {
-        self.dir.path().join(name)
+        self.dir.join(name)
     }
     pub fn command(&self, name: &str) -> Command {
         let mut cmd = Command::new(name);
-        cmd.current_dir(self.dir.path())
+        cmd.current_dir(&self.dir)
             .env_clear()
             .stdin(Stdio::null())
             .env("HOME", "home")

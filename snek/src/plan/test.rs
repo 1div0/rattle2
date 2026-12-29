@@ -426,6 +426,12 @@ fn an_attested_hosted_helper_package_uses_the_unified_builder() {
             "mirtext::main",
             env!("SNEK_HOSTED_DIGEST"),
             "--unproved",
+            "--lto",
+            "none",
+            "--allocator",
+            "system",
+            "--cgus",
+            "1",
         ])
     );
     assert_eq!(
@@ -629,6 +635,50 @@ fn only_o3_optimizes_and_never_the_mir() {
                 .any(|it| plan.step(*it).unwrap().outputs == ["proofs/b"])
         );
     }
+}
+
+#[test]
+fn o3_diagnostics_reach_verdict_and_build() {
+    let mut plan = Plan::new().o3_options(true, true);
+    plan.add(
+        &stacked(&[library("a"), program("b")]),
+        &Mode::Prove {
+            executable: Some(Level::O3),
+        },
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    let executable = step(&plan, "b.executable");
+    assert!(
+        executable
+            .command
+            .windows(4)
+            .any(|it| { it == ["-O3", "--whole-program", "--notes", "--no-fallback"] })
+    );
+
+    let mut plan = Plan::new().o3_options(true, true);
+    plan.add(
+        &stacked(&[program("b")]),
+        &Mode::Unproved,
+        &logic(),
+        &tools(),
+        None,
+    )
+    .unwrap();
+    let build = plan
+        .steps()
+        .find(|(_, step)| step.kind == Kind::Build)
+        .unwrap()
+        .1;
+    assert!(
+        build
+            .command
+            .windows(4)
+            .any(|it| { it == ["-O3", "--notes", "--no-fallback", "--crate-name"] })
+    );
+    assert!(!build.command.contains(&"--whole-program".to_owned()));
 }
 
 #[test]

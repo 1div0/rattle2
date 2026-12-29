@@ -33,8 +33,6 @@ enum Language {
     /// A Node-API addon for Node, Bun and Deno, as Rattle in `rattle/CRATE_node` and `rattle/CRATE_node_raw`, and the JavaScript
     /// package around it, with the API that `snek js` gives
     Node,
-    /// The package of a TurboModule for React Native, with the API that `snek js` gives, and the same Rattle as for `node`
-    ReactNative,
     /// The WebAssembly package that `snek js` writes, for npm consumers
     Web,
 }
@@ -45,7 +43,7 @@ impl Language {
             Language::C | Language::Cpp | Language::Go | Language::Swift => Caller::C,
             Language::Python => Caller::Python,
             Language::Kotlin => Caller::Kotlin,
-            Language::Node | Language::ReactNative => Caller::JavaScript,
+            Language::Node => Caller::JavaScript,
             Language::Web => Caller::JavaScript,
         }
     }
@@ -80,6 +78,9 @@ pub struct Task {
     /// NAME-ffi-vVERSION tag
     #[arg(long, value_name = "COMMIT")]
     baseline: Option<String>,
+    /// For `pack`: override release.ffi.NAME.maven_group (defaults to ai.kixel)
+    #[arg(long)]
+    maven_group: Option<String>,
 }
 
 fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
@@ -102,11 +103,12 @@ pub fn run(task: Task) -> Result<()> {
             out: task.out,
             targets: task.targets,
             baseline: task.baseline,
+            maven_group: task.maven_group,
         });
     }
     ensure!(
-        task.targets.is_empty() && task.baseline.is_none(),
-        "only `snek ffi pack` takes --target and --baseline"
+        task.targets.is_empty() && task.baseline.is_none() && task.maven_group.is_none(),
+        "only `snek ffi pack` takes --target, --baseline and --maven-group"
     );
     let [program] = task.programs.as_slice() else {
         bail!("snek ffi CRATE --lang LANGUAGE");
@@ -178,10 +180,6 @@ pub fn run(task: Task) -> Result<()> {
                 write(&out, snek_ffi::kotlin::files(library))?;
             }
             Language::Node => write(&out.join("node"), snek_ffi::native::node(library))?,
-            Language::ReactNative => write(
-                &out.join("react-native"),
-                snek_ffi::native::react::files(library),
-            )?,
             Language::Web => bail!("web is packed by `snek ffi pack`"),
         }
         let Some(files) = crossing else {
