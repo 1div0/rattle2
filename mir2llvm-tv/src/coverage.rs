@@ -112,24 +112,40 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
             Some(toml::Value::Table(it)) => it,
             Some(_) => return Err(format!("{path}: wasm32 is no table")),
         };
+        let mut arm = match own.remove("linux-arm64") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(it)) => it,
+            Some(_) => return Err(format!("{path}: linux-arm64 is no table")),
+        };
         if let Some(exports) = own.get("exports")
             && wasm.insert("exports".into(), exports.clone()).is_some()
         {
             return Err(format!("{path}: wasm32 has the same exports"));
         }
+        if let Some(exports) = own.get("exports")
+            && arm.insert("exports".into(), exports.clone()).is_some()
+        {
+            return Err(format!("{path}: linux-arm64 has the same exports"));
+        }
         let native = Entry::read(&path, Target::LinuxX64, &own)?;
         let is_c = native.mode == Mode::C;
-        if targets.contains(&Target::LinuxX64) {
+        let selected = |target: Target| targets.is_empty() || targets.contains(&target);
+        if selected(Target::LinuxX64) {
             entries.push(native);
         }
         if is_c {
             for target in [Target::LinuxArm64, Target::WindowsX64] {
-                if targets.contains(&target) {
+                if selected(target) {
                     entries.push(Entry::read(&path, target, &own)?);
                 }
             }
-        } else if targets.contains(&Target::Wasm32) {
-            entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
+        } else {
+            if selected(Target::LinuxArm64) {
+                entries.push(Entry::read(&path, Target::LinuxArm64, &arm)?);
+            }
+            if selected(Target::Wasm32) {
+                entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
+            }
         }
     }
     Ok(entries)

@@ -46,7 +46,7 @@ Implementation steps:
 
 ## Related
 
-- [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/docs/mir2llvm.md) - coordinates `mir2llvm-tv` checking of `crossing.rs` entry guards
+- The boundary validator in [`mir2llvm-tv/src/module/boundary.rs`](/mir2llvm-tv/src/module/boundary.rs) covers `crossing.rs` entry guards
 - [Typed mir2llvm options, ModuleMeta verification, and 128-bit/hosted ABI guards](/quest/m21/typed-mir2llvm-options-and-abi-guards.md) - sibling `mir2llvm` soundness hardening
 
 ## Hosts
