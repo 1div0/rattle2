@@ -487,8 +487,7 @@ impl<'p> Module<'p> {
             };
             reports.push(Report {
                 name: name.clone(),
-                // A global has no path, but its name ends like it.
-                path: path.unwrap_or_else(|| name.split('.').skip(1).collect()),
+                path: path.unwrap_or_else(|| name.clone()),
                 outcome,
                 obligations: Vec::new(),
             });
@@ -704,7 +703,7 @@ impl<'p> Module<'p> {
                 .first()
                 .filter(|it| it.ty == Type_::Pointer && !it.noalias);
             let first = first.ok_or_else(|| Stop::Failed("no parameter for a table".into()))?;
-            walk.registers[first.register] = Some(Reg::Term(table));
+            walk.registers[first.register] = Some(Reg::Pointer(table, Some(table)));
             let mut values = Vec::new();
             for &ty in &types {
                 values.push((walk.any_value(&mut state, ty, "an argument".into())?, ty));
@@ -991,13 +990,18 @@ impl<'p> Module<'p> {
                     let Value::Scalar(it) = value else {
                         return Err("a number of C's that isn't one".into());
                     };
-                    walk.registers[next(&own, extension)?] = Some(Reg::Term(it));
+                    walk.registers[next(&own, extension)?] = Some(if own == Type_::Pointer {
+                        Reg::Pointer(it, Some(it))
+                    } else {
+                        Reg::Term(it)
+                    });
                     values.push((value, ty));
                     continue;
                 }
                 // C passes the address of any other value.
                 let pointer = walk.m.terms.any_word();
-                walk.registers[next(&Type_::Pointer, None)?] = Some(Reg::Term(pointer));
+                walk.registers[next(&Type_::Pointer, None)?] =
+                    Some(Reg::Pointer(pointer, Some(pointer)));
                 let place = Address {
                     pointer,
                     ty,
@@ -1018,7 +1022,7 @@ impl<'p> Module<'p> {
                     let Value::Scalar(value) = value else {
                         return Err("a number of C's that isn't one".into());
                     };
-                    let Reg::Term(it) = it else {
+                    let (Reg::Term(it) | Reg::Pointer(it, _)) = it else {
                         return failed("an export gives no number");
                     };
                     walk.same(&state, value, it, &|| "an export's result".into())?;
@@ -1214,6 +1218,16 @@ impl Walk<'_, '_> {
                 }
             };
             match &line.does {
+                // A zero-size allocation yields a dangling pointer made
+                // from its alignment. The return check verifies the address.
+                Instruction::Cast(llvm::Cast::IntToPtr, _, (ty, value), Type_::Pointer)
+                    if *ty == self.m.llvm.target.word() && call.is_none() =>
+                {
+                    let bits = self.number(&mut state, ty, value)?;
+                    self.registers[line.result.ok_or("missing allocation result")?] =
+                        Some(Reg::Pointer(bits, None));
+                    state.at.1 += 1;
+                }
                 Instruction::Return(_) => {
                     let registers = self.registers.clone();
                     ends.push(End {
@@ -1255,7 +1269,7 @@ impl Walk<'_, '_> {
                     let mut result = None;
                     if let Some(index) = line.result {
                         let it = self.m.terms.any_word();
-                        self.registers[index] = Some(Reg::Term(it));
+                        self.registers[index] = Some(Reg::Pointer(it, Some(it)));
                         result = Some(it);
                     }
                     call = Some((name.clone(), given, result));

@@ -31,11 +31,21 @@ impl<'p> Walk<'_, 'p> {
                 let it = self.registers.get(*index).cloned().flatten();
                 let it =
                     it.ok_or_else(|| Stop::Failed("LLVM uses a register before it is set".into()))?;
-                self.resolved(state, it)
+                let it = self.resolved(state, it);
+                if matches!(
+                    (&it, ty),
+                    (Reg::Term(_), Ty::Pointer) | (Reg::Pointer(..), Ty::Int(_))
+                ) {
+                    return failed("a pointer and an integer were interchanged");
+                }
+                it
             }
             Operand::Global(name, offset) => {
                 let it = self.m.named(name)?;
-                Reg::Term(self.m.terms.plus(it, *offset))
+                Reg::Pointer(self.m.terms.plus(it, *offset), Some(it))
+            }
+            Operand::Number(value) if *ty == Ty::Pointer => {
+                Reg::Pointer(self.m.terms.constant(*value, self.m.terms.word()), None)
             }
             Operand::Number(value) => match ty.lanes() {
                 None => Reg::Term(
@@ -66,7 +76,7 @@ impl<'p> Walk<'_, 'p> {
             return it;
         };
         match state.objects.get(*index).and_then(|it| it.bound) {
-            Some(address) => Reg::Term(self.m.terms.plus(address, *offset)),
+            Some(address) => Reg::Pointer(self.m.terms.plus(address, *offset), Some(address)),
             None => it,
         }
     }
@@ -79,7 +89,7 @@ impl<'p> Walk<'_, 'p> {
 
     fn as_number(&mut self, state: &mut State, it: &Reg) -> Step<T> {
         match it {
-            Reg::Term(it) => {
+            Reg::Term(it) | Reg::Pointer(it, _) => {
                 self.is_set(state, *it)?;
                 Ok(*it)
             }
@@ -244,7 +254,7 @@ impl<'p> Walk<'_, 'p> {
                     self.copied(state, &arguments[1], size)?
                 };
                 if name.starts_with("llvm.memcpy")
-                    && let Reg::Term(from) =
+                    && let Reg::Pointer(from, _) =
                         self.operand(state, &Ty::Pointer, &arguments[1].value.1)?
                 {
                     let is_fine = self.are_apart(from, to, size)?;
@@ -281,7 +291,7 @@ impl<'p> Walk<'_, 'p> {
     fn copied(&mut self, state: &mut State, from: &Argument, size: u64) -> Step<Rope> {
         match self.operand(state, &Ty::Pointer, &from.value.1)? {
             Reg::Private(it) => self.read_private(state, &it, size, from.align),
-            Reg::Term(it) => {
+            Reg::Pointer(it, _) => {
                 self.is_set(state, it)?;
                 self.read(state, it, size, from.align)
             }
@@ -352,7 +362,7 @@ impl<'p> Walk<'_, 'p> {
                 let align = align.map_or_else(|| own_align(ty, self.m.llvm.target), Ok)?;
                 let bytes = match self.operand(state, &Ty::Pointer, from)? {
                     Reg::Private(it) => self.read_private(state, &it, size, align)?,
-                    Reg::Term(it) => {
+                    Reg::Pointer(it, _) => {
                         self.is_set(state, it)?;
                         self.read(state, it, size, align)?
                     }
@@ -390,7 +400,9 @@ impl<'p> Walk<'_, 'p> {
                         let more = more.ok_or("an unknown place in an `alloca`")?;
                         Reg::Private(moved(it, signed(more, self.m.terms.word()) as i64))
                     }
-                    Reg::Term(from) => Reg::Term(self.m.terms.add(from, more)),
+                    Reg::Pointer(from, provenance) => {
+                        Reg::Pointer(self.m.terms.add(from, more), provenance)
+                    }
                     Reg::Undef => Reg::Undef,
                     _ => return Err("a step from no address".into()),
                 };
@@ -427,6 +439,11 @@ impl<'p> Walk<'_, 'p> {
                     Ok(walk.m.terms.binary(Op::Xor, it[0], sign))
                 })?;
                 self.give(line, it)?;
+            }
+            // Pointer conversions are paired with the MIR operation that
+            // authorizes them. A spare inttoptr cannot create a pointer.
+            Instruction::Cast(Cast::PtrToInt | Cast::PtrToAddr | Cast::IntToPtr, ..) => {
+                return Ok(false);
             }
             Instruction::Cast(how, flags, (from, a), to) => {
                 let it = self.cast(state, *how, *flags, from, a, to)?;
@@ -584,6 +601,65 @@ impl<'p> Walk<'_, 'p> {
         }
     }
 
+    /// Consume exactly the pointer cast requested by MIR. This is an event
+    /// even if its result is unused: only ptrtoint exposes the pointer.
+    pub fn pointer_cast(&mut self, state: &mut State, how: Cast, expected: T) -> Step<Reg> {
+        let line = self.next(state)?;
+        let word = self.m.llvm.target.word();
+        let (input, output) = if how == Cast::IntToPtr {
+            (&word, &Ty::Pointer)
+        } else {
+            (&Ty::Pointer, &word)
+        };
+        let Instruction::Cast(op, _, (from, value), to) = &line.does else {
+            return failed(format!(
+                "missing provenance operation `{how}` before {}",
+                line.text
+            ));
+        };
+        if (*op, from, to) != (how, input, output) {
+            return failed(format!(
+                "expected `{how}` for pointer provenance, found {}",
+                line.text
+            ));
+        }
+        let operand = self.operand(state, from, value)?;
+        let bits = self.as_number(state, &operand)?;
+        self.same(state, expected, bits, &|| {
+            format!("the result of `{how}` has another address")
+        })?;
+        let result = match how {
+            Cast::IntToPtr => Reg::Pointer(bits, None),
+            Cast::PtrToInt | Cast::PtrToAddr => Reg::Term(bits),
+            _ => return Err("not a pointer cast".into()),
+        };
+        self.give(line, result)?;
+        state.at.1 += 1;
+        Ok(operand)
+    }
+
+    /// WithAddr computes an offset from the original pointer and steps
+    /// from that same pointer. Check the base before arithmetic cancels it.
+    pub fn with_addr(&mut self, state: &mut State, base: T, address: T) -> Step<()> {
+        let pointer = self.pointer_cast(state, Cast::PtrToAddr, base)?;
+        let subtract = self.line(state)?;
+        let Instruction::Binary(Integer::Sub, ..) = &subtract.does else {
+            return failed("WithAddr needs a pointer difference");
+        };
+        self.silent(state, subtract)?;
+        let step = self.line(state)?;
+        let Instruction::Step(1, from, _) = &step.does else {
+            return failed("WithAddr needs getelementptr to preserve provenance");
+        };
+        if self.operand(state, &Ty::Pointer, from)? != pointer {
+            return failed("WithAddr changed the base pointer provenance");
+        }
+        self.silent(state, step)?;
+        let result = step.result.ok_or("WithAddr without a result")?;
+        let bits = self.number(state, &Ty::Pointer, &Operand::Register(result))?;
+        self.same(state, address, bits, &|| "the result of WithAddr".into())
+    }
+
     // ---- Operators
 
     fn integer_binary(
@@ -724,6 +800,9 @@ impl<'p> Walk<'_, 'p> {
         a: &Operand,
         to: &Ty,
     ) -> Step<Reg> {
+        if from.lane_type() == &Ty::Pointer || to.lane_type() == &Ty::Pointer {
+            return Err(format!("no rule for `{how}` with pointers").into());
+        }
         if how == Cast::Bitcast && from.lanes() != to.lanes() {
             let bits = self.lanes_of(state, from, a)?;
             let whole = self.m.terms.concat(&bits);
@@ -736,15 +815,11 @@ impl<'p> Walk<'_, 'p> {
                 }
             });
         }
-        if matches!(
-            how,
-            Cast::Bitcast | Cast::PtrToInt | Cast::PtrToAddr | Cast::IntToPtr
-        ) {
-            // They keep all bits, also those that have no value.
-            return match from.lane_bits(self.m.llvm.target)? == to.lane_bits(self.m.llvm.target)? {
-                true => self.operand(state, from, a),
-                false => Err(format!("`{how}` to another size").into()),
-            };
+        if how == Cast::Bitcast {
+            if from.lane_bits(self.m.llvm.target)? != to.lane_bits(self.m.llvm.target)? {
+                return Err("bitcast to another size".into());
+            }
+            return self.operand(state, from, a);
         }
         let width = to.lane_bits(self.m.llvm.target)?;
         self.each(state, from, &[a], |walk, state, it| {
@@ -832,6 +907,15 @@ impl<'p> Walk<'_, 'p> {
         let b = self.taken(state, opposite, b);
         Ok(match (a, b) {
             (Reg::Term(a), Reg::Term(b)) => Reg::Term(self.m.terms.pick(condition, a, b)),
+            (Reg::Pointer(a, x), Reg::Pointer(b, y)) => {
+                let address = self.m.terms.pick(condition, a, b);
+                let origin = match (x, y) {
+                    (Some(x), Some(y)) => Some(self.m.terms.pick(condition, x, y)),
+                    (None, None) => None,
+                    _ => Some(address),
+                };
+                Reg::Pointer(address, origin)
+            }
             (Reg::Private(a), Reg::Private(b)) => {
                 Reg::Private(Private::Pick(condition, a.into(), b.into()))
             }
@@ -878,6 +962,9 @@ impl<'p> Walk<'_, 'p> {
         arguments: &[Argument],
         result: &Ty,
     ) -> Step<bool> {
+        // The parser has already checked this for every call. Keep the walk's
+        // local error useful when a synthetic instruction is constructed.
+        self.m.llvm.check_intrinsic(full)?;
         let name = full.strip_prefix("llvm.").unwrap_or(full);
         let first = name.split('.').next().unwrap_or(name);
         match first {
@@ -1094,7 +1181,7 @@ impl<'p> Walk<'_, 'p> {
             self.give(line, Reg::Lanes(words.into_iter().map(Reg::Term).collect()))?;
             return Ok(true);
         }
-        if name.starts_with("x86.ssse3.pshuf.b.128") {
+        if full == "llvm.x86.ssse3.pshuf.b.128" {
             let table = self.lanes_of(state, ty, operands[0])?;
             let mut lanes = Vec::new();
             for index in self.lanes_of(state, ty, operands[1])? {

@@ -66,10 +66,13 @@ impl Subject {
         let manifest: toml::Table = text.parse().map_err(|it| format!("{path:?}: {it}"))?;
         let c = manifest.get("c").and_then(|it| it.as_table());
         let rs = manifest.get("rs").and_then(|it| it.as_table());
+        let js = manifest.get("js").and_then(|it| it.as_table());
         let binding = c.map(parse_binding).transpose()?;
-        let mut exports: Vec<String> = match &binding {
-            Some(binding) => binding.exports.keys().cloned().collect(),
-            None => list(rs.ok_or("the crate has no [rs]")?, "exports")?,
+        let mut exports: Vec<String> = match (&binding, rs, js) {
+            (Some(binding), _, _) => binding.exports.keys().cloned().collect(),
+            (None, Some(rs), _) => list(rs, "exports")?,
+            (None, None, Some(js)) => map(js, "exports")?.into_keys().collect(),
+            _ => return Err("the crate has no [rs], [c] or [js]".into()),
         };
         let web_paths = selected.map(|paths| {
             if paths.is_empty() {

@@ -3,6 +3,7 @@
 
 use crate::form::{Kind, Leaf, Scalar};
 use crate::layout::Shape;
+use crate::llvm::Cast as LlvmCast;
 use crate::module::Symbol;
 use crate::rope::Rope;
 use crate::term::{Arithmetic, Count, Float, Node, Op, T, mask};
@@ -871,6 +872,10 @@ impl Walk<'_, '_> {
                 Ok(self.m.terms.not(both))
             }
             (Kind::Unsigned | Kind::Signed | Kind::Pointer | Kind::NonNull, Binary::ThreeWay) => {
+                if matches!(left.kind, Kind::Pointer | Kind::NonNull) {
+                    self.pointer_cast(state, LlvmCast::PtrToAddr, a)?;
+                    self.pointer_cast(state, LlvmCast::PtrToAddr, b)?;
+                }
                 Ok(self.m.terms.three_way(left.is_signed(), a, b))
             }
             (Kind::Unsigned | Kind::Signed, _) => {
@@ -960,7 +965,7 @@ impl Walk<'_, '_> {
             }
             Binary::BitDeposit | Binary::BitExtract => {
                 let deposit = op == Binary::BitDeposit;
-                match width == 128 && self.m.llvm.has_bmi2 {
+                match width == 128 && self.m.llvm.effective_features.contains("bmi2") {
                     true => self.m.terms.move_halves(a, b, deposit),
                     false => self.m.terms.move_bits(a, b, deposit),
                 }
@@ -1435,13 +1440,29 @@ impl Walk<'_, '_> {
             }
             (Intrinsic::Distance, [to, from]) => {
                 let (to, from) = (self.word(state, to)?, self.word(state, from)?);
+                self.pointer_cast(state, LlvmCast::PtrToAddr, to)?;
+                self.pointer_cast(state, LlvmCast::PtrToAddr, from)?;
                 word(self.m.terms.sub(to, from))
             }
             (
                 Intrinsic::Addr | Intrinsic::ExposeProvenance | Intrinsic::WithExposedProvenance,
                 [it],
-            )
-            | (Intrinsic::WithAddr, [_, it]) => word(self.word(state, it)?),
+            ) => {
+                let how = match intrinsic {
+                    Intrinsic::Addr => LlvmCast::PtrToAddr,
+                    Intrinsic::ExposeProvenance => LlvmCast::PtrToInt,
+                    _ => LlvmCast::IntToPtr,
+                };
+                let value = self.word(state, it)?;
+                self.pointer_cast(state, how, value)?;
+                word(value)
+            }
+            (Intrinsic::WithAddr, [base, address]) => {
+                let base = self.word(state, base)?;
+                let address = self.word(state, address)?;
+                self.with_addr(state, base, address)?;
+                word(address)
+            }
             _ => None,
         })
     }

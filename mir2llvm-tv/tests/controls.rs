@@ -35,6 +35,157 @@ fn translate(mir: &str) -> String {
         .text
 }
 
+#[test]
+fn module_contracts_are_required() {
+    let mir = "fn t::f() -> u32 { abort oops }";
+    let module = validates(mir);
+    for prefix in [
+        "target triple",
+        "target datalayout",
+        "attributes #0",
+        "declare void @mir2llvm_abort",
+    ] {
+        let line = module.lines().find(|s| s.starts_with(prefix)).unwrap();
+        let why = walk(mir, &module.replace(line, "")).unwrap_err();
+        assert!(
+            why.contains(prefix.strip_prefix("declare void ").unwrap_or(prefix)),
+            "{why}"
+        );
+        let why = walk(mir, &format!("{module}\n{line}")).unwrap_err();
+        assert!(why.contains("duplicate"), "{why}");
+    }
+    for name in ["malloc", "calloc", "realloc", "free"] {
+        let attr = format!("no-builtin-{name}");
+        let why = walk(mir, &module.replace(&format!(" \"{attr}\""), "")).unwrap_err();
+        assert!(why.contains(&attr), "{why}");
+    }
+    for wrong in [
+        "call i32 @mir2llvm_abort()",
+        "call void @mir2llvm_abort(i32 1)",
+    ] {
+        let why = walk(mir, &module.replace("call void @mir2llvm_abort()", wrong)).unwrap_err();
+        assert!(why.contains("declaration of @mir2llvm_abort"), "{why}");
+    }
+}
+
+#[test]
+fn hardware_calls_require_the_right_target_and_feature() {
+    use Target::{LinuxArm64, LinuxX64, Wasm32};
+    let program = parse("fn t::f() -> u32 { return 1:u32 }").unwrap();
+    let request = Request {
+        exports: &["t::f".into()],
+        ..Default::default()
+    };
+    let check = |target, attrs: &str, call: &str| {
+        let options = Options {
+            target,
+            ..Default::default()
+        };
+        let module = mir2llvm::translate(&program, &request, &options)
+            .unwrap()
+            .text;
+        let body = module.replacen("entry:\n", &format!("entry:\n  %extra = call {call}\n"), 1);
+        assert_ne!(body, module);
+        let module = body;
+        let line = module
+            .lines()
+            .find(|line| line.starts_with("attributes #0"))
+            .unwrap();
+        let wrong = module.replace(
+            line,
+            &format!("{}{} }}", line.strip_suffix(" }").unwrap(), attrs),
+        );
+        mir2llvm_tv::llvm::parse(&wrong)
+    };
+    let flags = |list: &str| format!(" \"target-features\"=\"{list}\"");
+    let shuffle = "<16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> zeroinitializer, <16 x i8> zeroinitializer)";
+    for (native, feature, call) in [
+        (LinuxX64, "ssse3", shuffle),
+        (LinuxX64, "bmi2", "i32 @llvm.x86.bmi.pdep.32(i32 1, i32 1)"),
+        (LinuxX64, "bmi2", "i64 @llvm.x86.bmi.pext.64(i64 1, i64 1)"),
+        (
+            LinuxX64,
+            "pclmul",
+            "<2 x i64> @llvm.x86.pclmulqdq(<2 x i64> zeroinitializer, <2 x i64> zeroinitializer, i8 0)",
+        ),
+        (
+            LinuxX64,
+            "sha",
+            "<4 x i32> @llvm.x86.sha256msg1(<4 x i32> zeroinitializer, <4 x i32> zeroinitializer)",
+        ),
+        (
+            LinuxArm64,
+            "aes",
+            "<16 x i8> @llvm.aarch64.neon.pmull64(i64 1, i64 1)",
+        ),
+        (
+            LinuxArm64,
+            "sha2",
+            "<4 x i32> @llvm.aarch64.crypto.sha256su0(<4 x i32> zeroinitializer, <4 x i32> zeroinitializer)",
+        ),
+    ] {
+        let enabled = flags(&format!("-{feature},+{feature},-not{feature}"));
+        check(native, &enabled, call).unwrap();
+        for target in [LinuxX64, LinuxArm64, Wasm32] {
+            let attrs = if target == native { "" } else { &enabled };
+            let why = check(target, attrs, call).unwrap_err();
+            assert!(why.contains(&format!("+{feature}")), "{why}");
+        }
+        let disabled = flags(&format!("+{feature},-{feature}"));
+        assert!(check(native, &disabled, call).is_err());
+    }
+    let cpu = " \"target-cpu\"=\"x86-64-v3\"";
+    check(LinuxX64, cpu, shuffle).unwrap();
+    for list in ["-sse3", "+avx2,-ssse3", "+ssse3,", "ssse3"] {
+        assert!(check(LinuxX64, &format!("{cpu}{}", flags(list)), shuffle).is_err());
+    }
+    let bad = shuffle.replace(".128(", ".128.extra(");
+    assert!(
+        check(LinuxX64, cpu, &bad)
+            .unwrap_err()
+            .contains(".128.extra")
+    );
+}
+
+#[test]
+fn pointer_provenance_casts_are_not_interchangeable() {
+    let exposed = "fn t::f(_0: raw_pointer) -> raw_pointer {
+        let _1: usize let _2: raw_pointer
+        _1 = intrinsic expose_provenance(_0)
+        _2 = intrinsic with_exposed_provenance(_1)
+        return _2
+    }";
+    let with_addr = "fn t::f(_0: raw_pointer, _1: raw_pointer) -> raw_pointer {
+        let _2: usize let _3: raw_pointer
+        _2 = intrinsic addr(_1)
+        _3 = intrinsic with_addr(_0, _2)
+        return _3
+    }";
+    for (mir, from, to) in [
+        (exposed, "ptrtoint", "ptrtoaddr"),
+        (with_addr, "ptrtoaddr ptr %a1", "ptrtoint ptr %a1"),
+        (
+            with_addr,
+            "getelementptr i8, ptr %a0, i64 %v3",
+            "inttoptr i64 %v1 to ptr",
+        ),
+        (
+            with_addr,
+            "getelementptr i8, ptr %a0",
+            "getelementptr i8, ptr %a1",
+        ),
+    ] {
+        let module = validates(mir);
+        assert_eq!(module.matches(from).count(), 1, "{module}");
+        let all = verdicts(mir, &module.replace(from, to));
+        assert!(
+            all.iter().any(|v| v.kind == Kind::Failed
+                && v.findings.iter().any(|f| f.why.contains("provenance"))),
+            "{all:?}"
+        );
+    }
+}
+
 #[track_caller]
 fn validates(mir: &str) -> String {
     let module = translate(mir);
