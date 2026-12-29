@@ -23,8 +23,11 @@ just prove --write moq_wire        # and keep its MIR, and rewrite the MIR's has
 just prove path/to/lib path/to/bin # other folders, first to last. src/, specs/ and proofs/, with no Bazel and no sudo
 just prove --tests path/to/lib     # prove its #[test] functions with it, and run them
 just prove --o3 path/to/bin        # prove it, and compile it as fast as Rattle can, to .tmp/proofs/NAME
+just prove --o3 --notes path/to/bin # print functions that Rattle's O3 optimizer declines
+just prove --o3 --no-fallback path/to/bin # fail instead of retrying O3 with a fallback
 just prove --unproved path/to/bin  # only compile it, to .tmp/proofs/NAME-unproved
 just bench moq_wire --base main     # count its instructions in Rattle's own binary, beside another commit's
+just bench --notes                  # print O3 optimizer notes while building benchmarks
 just bench --compare-rs            # count all of them beside the same programs from `snek rs` and rustc
 just rs-bench                      # count each port's Rust through LLVM, beside what it was ported from
 just rs-bench moq_wire --base main # beside another commit's port, and --wall takes CPU time
@@ -35,6 +38,8 @@ just prune --dry-run               # say what is old in the cache of proofs, or 
 just migrate path/to/rust path/to/new --off feature=lab --dep path/to/lib # each --dep is a crate of native Rattle that it uses
 just migrate path/to/rust path/to/new --rust # keep it in Rattle's dialect of Rust, and prove only that it is memory-safe
 ```
+
+`--notes` and `--no-fallback` apply to Rattle's native x86-64 `-O3` backend. `snek prove --o3` and `snek bench` refuse these flags on hosted ARM64 backends, where `mir2llvm` builds the executable.
 
 A failed `just check` prints each open goal. The first few have what is known there and the lines that would answer them, cut short for a whole crate and in full with `--only`, and the log that it names has the rest. A prefix that no function has gets those that someone may have meant, from the crate's compiled bodies.
 

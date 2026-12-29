@@ -25,7 +25,7 @@ fn verdicts(mir: &str, module: &str) -> Vec<Verdict> {
     let program = parse(mir).expect("it is MIR");
     let reports = subject::walk(&program, module, &["t::f".to_string()]);
     let reports = reports.unwrap_or_else(|why| panic!("{why}\n{module}"));
-    let (mut all, _) = settle(&[reports], 20).expect("the solvers answer");
+    let (mut all, _) = settle(&[reports], 20, None).expect("the solvers answer");
     all.remove(0)
 }
 
@@ -377,7 +377,7 @@ fn each_strict_operator_of_each_type() {
     let program = parse(&mir).expect("it is MIR");
     let module = mir2llvm::translate(&program, &request, &options).expect("it has a translation");
     let reports = subject::walk(&program, &module.text, &exports).expect("both have rules");
-    let (all, _) = settle(&[reports], 20).expect("the solvers answer");
+    let (all, _) = settle(&[reports], 20, None).expect("the solvers answer");
     for it in &all[0] {
         let index = it.path.strip_prefix("t::f").and_then(|it| it.parse().ok());
         let name = index.map(|it: usize| &statements[it]);
@@ -870,4 +870,30 @@ fn what_is_never_reached_with_64_bits() {
         "ret i32 2",
         "MIR does a `transmute` between two sizes next",
     );
+}
+
+#[test]
+fn a_static_indexed_after_a_branch() {
+    let mir = "fn t::f(_0: bool) -> u8 {
+        term t0 = [u8; 2] let _1: non_null let _2: usize let _3: u8
+        _1 = static_pointer t::TABLE
+        cond _0 { _2 = 0:usize } else { _2 = 1:usize }
+        _3 = load *(_1: t0)[_2]
+        return _3
+    }
+    static t::TABLE: t0 { term t0 = [u8; 2] initial construct t0.0(1:u8, 2:u8) }";
+    catches(mir, "\\01\\02", "\\01\\03", "byte 1 of t::TABLE");
+}
+
+#[test]
+fn nearest_with_ties_away_from_zero() {
+    for ty in ["f32", "f64"] {
+        let mir = format!(
+            "fn t::f(_0: {ty}) -> {ty} {{
+            let _1: {ty} _1 = to_whole.strict.ties_away {ty} _0 return _1
+        }}"
+        );
+        catches(&mir, "fcmp oge", "fcmp ogt", "the result");
+        catches(&mir, "1.0,", "0x4000000000000000,", "the result");
+    }
 }

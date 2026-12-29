@@ -13,6 +13,8 @@ pub(crate) fn run(
     check: bool,
     executable: bool,
     o3: bool,
+    notes: bool,
+    no_fallback: bool,
     tests: bool,
     unproved: bool,
     foreign: bool,
@@ -43,6 +45,11 @@ pub(crate) fn run(
             "Git has no `-text` attribute for {}/**. Add `{}/** -text` to .gitattributes before `snek prove --write` so MIR hashes cannot change with Windows line endings",
             host.repo.crates_dir,
             host.repo.crates_dir
+        );
+    }
+    if (notes || no_fallback) && host.uses_hosted() {
+        bail!(
+            "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend, not hosted mir2llvm"
         );
     }
     let has_out = out.is_some();
@@ -125,7 +132,13 @@ pub(crate) fn run(
     } else {
         Policy::Reuse
     };
-    let mut ran = host.run(&chains, &mode, policy, answers);
+    let mut ran = host.run(
+        &chains,
+        &mode,
+        policy,
+        answers,
+        O3Options { notes, no_fallback },
+    );
     tidy(&host.store, limits);
     if let Ok((outcome, _)) = &mut ran {
         outcome.notes.extend(left_out);
