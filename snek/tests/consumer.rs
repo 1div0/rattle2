@@ -582,9 +582,7 @@ fn every_translation_and_publish_command_refuses_stale_mir() {
 
     fs::write(it.package().join("mir/cases.txt"), "changed").unwrap();
     build(Some("cases.txt"), "skewed sibling");
-    let error = rattle_ir::proof::package(&it.package())
-        .err()
-        .expect("skewed MIR");
+    let error = rattle_ir::proof::package(&it.package()).expect_err("skewed MIR");
     assert!(error.contains("cases.txt"), "{error}");
     let said = it.snek(&["rs", "emit", "--allow-stale-mir"], false);
     assert!(said.contains("cases.txt"), "{said}");
