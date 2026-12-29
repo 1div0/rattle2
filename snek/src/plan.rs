@@ -476,6 +476,10 @@ pub struct Plan {
     hosted_allocator: String,
     hosted_allocator_digest: String,
     hosted_cgus: usize,
+    /// Extra diagnostics for native x86-64 O3 commands.
+    o3_notes: bool,
+    /// Refuse the native O3 fallback path.
+    o3_no_fallback: bool,
 }
 
 /// A library that was planned, with all that its steps were made of.
@@ -703,6 +707,30 @@ impl Plan {
         self.hosted_allocator_digest = allocator_digest.into();
         self.hosted_cgus = cgus.max(1);
         self
+    }
+
+    /// Adds the native O3 diagnostic options to verdict and unproved build steps.
+    pub fn o3_options(mut self, notes: bool, no_fallback: bool) -> Self {
+        self.o3_notes = notes;
+        self.o3_no_fallback = no_fallback;
+        self
+    }
+
+    fn o3_flags(&self) -> Vec<String> {
+        let mut flags = words(["-O3", "--whole-program"]);
+        flags.extend(self.o3_diagnostics());
+        flags
+    }
+
+    fn o3_diagnostics(&self) -> Vec<String> {
+        let mut flags = Vec::new();
+        if self.o3_notes {
+            flags.push("--notes".to_owned());
+        }
+        if self.o3_no_fallback {
+            flags.push("--no-fallback".to_owned());
+        }
+        flags
     }
 
     fn hosted_build_command(
@@ -1205,6 +1233,7 @@ impl Plan {
         let executable = format!("proofs/{}", own.stem);
         let list = format!("{executable}.axioms");
         let mut options = words(["-O3", "--image", IMAGE, "--foreign-stack", stack]);
+        options.extend(self.o3_diagnostics());
         options.extend(each("--axiom", axioms.iter().cloned()));
         let joined = self.verdict(own, below, logic, &executable, options, Some(image));
         self.export(own.stem.clone(), joined, executable);
@@ -1654,7 +1683,7 @@ impl Plan {
                 return hosted;
             }
             let options = match level {
-                Some(Level::O3) => words(["-O3", "--whole-program"]),
+                Some(Level::O3) => self.o3_flags(),
                 _ => Vec::new(),
             };
             let compiled = self.verdict(&own, below, logic, &executable, options, None);
@@ -2154,7 +2183,9 @@ impl Plan {
         let stem = format!("{}-unproved", last.name());
         let output = format!("proofs/{stem}");
         let library = LIBRARY.map(|it| it.0).join(",");
-        let mut command = words([RATTLE, "build", "--output", &output, "--unproved", "-O3"]);
+        let mut command = words([RATTLE, "build", "--output", &output, "--unproved"]);
+        command.push("-O3".to_owned());
+        command.extend(self.o3_diagnostics());
         command.extend(words([
             "--crate-name",
             last.name(),
