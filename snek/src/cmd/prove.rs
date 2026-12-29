@@ -23,6 +23,19 @@ pub(crate) fn run(
     limits: Limits,
 ) -> Result<ExitCode> {
     let mut host = Host::open()?;
+    if write {
+        let crates = format!("{}/*", host.repo.crates_dir);
+        let said = repo::output(
+            std::process::Command::new("git")
+                .args(["check-attr", "text", "--", &crates])
+                .current_dir(&host.repo.root),
+        )?;
+        ensure!(
+            said.lines().any(|line| line.ends_with(": unset")),
+            "Git has no `-text` attribute for {}/**. Add `rattle/** -text` to .gitattributes before `snek prove --write` so MIR hashes cannot change with Windows line endings",
+            host.repo.crates_dir
+        );
+    }
     let has_out = out.is_some();
     host.out = out;
     let level = match o3 {

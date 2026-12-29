@@ -29,6 +29,9 @@ pub struct Task {
     /// Destination for index.wasm, index.json, index.mjs, shared.mjs, index.d.ts and index.d.mts
     #[arg(long, value_name = "FOLDER", default_value = ".tmp/js")]
     out: PathBuf,
+    /// Allow compiling stale MIR for local debugging.
+    #[arg(long)]
+    allow_stale_mir: bool,
 }
 
 pub fn run(task: Task) -> Result<()> {
@@ -49,6 +52,12 @@ pub fn run(task: Task) -> Result<()> {
     } else {
         (manifest, crate::external::Externals::default())
     };
+    let chains: Vec<_> = folders.iter().filter_map(|it| manifest.chain(it)).collect();
+    let generated = crate::glue::among(&manifest, chains.iter().flatten().map(String::as_str));
+    crate::glue::write_all(&repo, &manifest, &generated)?;
+    if !task.allow_stale_mir {
+        crate::ensure_named_fresh(&repo, &manifest, crates)?;
+    }
     let place = |folder: &str| {
         externals
             .place(folder)

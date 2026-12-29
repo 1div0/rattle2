@@ -6,7 +6,7 @@ use crate::glue;
 use crate::mir;
 use crate::repo::{self, Repo, Sources};
 use anyhow::{Context, Result};
-use snek::manifest::{Manifest, Outside};
+use snek::manifest::Manifest;
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -24,7 +24,8 @@ pub fn is_stale(
     let was = fs::read_to_string(place.join(repo::SOURCES_FILE)).unwrap_or_default();
     let now = sources.of(manifest, folder)?;
     if manifest.is_resolved() {
-        return Ok(was != now);
+        let normalized = sources.of_normalized(manifest, folder)?;
+        return Ok(was != now && was != normalized);
     }
     // A host that proves nothing never gets the other repositories. Their commits decide what is in them, so it is enough that
     // the MIR is of those commits.
@@ -32,15 +33,22 @@ pub fn is_stale(
         .split_inclusive('\n')
         .partition(|it| external::is_outside(it));
     let chain = manifest.declared(folder).context("it is a crate")?;
-    let mut wanted = chain.iter().filter_map(|it| manifest.outside(it));
-    let has = |it: &Outside| {
-        let file = format!("  {}/snek.toml\n", it.from.place());
-        outside.iter().any(|it| it.ends_with(&file))
-    };
-    let is_whole = match wanted.clone().next() {
-        Some(_) => wanted.all(has),
-        None => outside.is_empty(),
-    };
+    let wanted: BTreeSet<_> = chain
+        .iter()
+        .filter_map(|it| manifest.outside(it))
+        .map(|it| format!("{}:{}/snek.toml", it.from.rev, it.from.path))
+        .collect();
+    // A non-resolved manifest cannot know the hashes of an external checkout,
+    // but it can and must know exactly which pinned dependency manifests were
+    // part of the proof. Matching one suffix used to let an added or removed
+    // external dependency pass silently.
+    let has: BTreeSet<_> = outside
+        .iter()
+        .filter_map(|line| line.trim_end().split_once("  ").map(|(_, path)| path))
+        .filter(|path| path.ends_with("/snek.toml"))
+        .map(ToOwned::to_owned)
+        .collect();
+    let is_whole = wanted.iter().all(|it| has.contains(it));
     // Nor does it know which of the crates that `snek` can bring they use, so it takes one that is there whole and as it is now.
     for it in bundle::CRATES {
         if !outside.is_empty() && !chain.iter().any(|own| own == it) {

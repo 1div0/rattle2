@@ -82,6 +82,16 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     let (host, rustc) = cli::host(&environment, words.wants_armv7())?;
     let chosen = choose(&host, &words.targets)?;
     let repo = Repo::find()?;
+    if !words.allow_stale_mir {
+        let manifest = repo.manifest()?;
+        let names = if words.crates.is_empty() {
+            manifest.kept().map(|(name, _)| name.to_owned()).collect()
+        } else {
+            words.crates.clone()
+        };
+        crate::glue::stage_for_names(&repo, &manifest, &names)?;
+        crate::ensure_named_fresh(&repo, &manifest, &names)?;
+    }
     let cpus = crate::jobs::workers(thread::available_parallelism()?.get())?;
     let scratch = Scratch::new(&repo.root, cpus)?;
     scratch.join(&mut environment);

@@ -54,6 +54,7 @@ pub struct Library<'t> {
 /// The module of a proven crate, by the package that came of its proof. It is refused if [`AXIOMS`] in its folder isn't what the proof
 /// takes as given of C.
 pub fn module(folder: &Path, binding: &Binding, options: &Options) -> Result<Module> {
+    proof::committed(folder)?;
     let package = proof::package(folder)?;
     check_axioms(folder, binding, &package.interface)?;
     // A report does without them, and most crates have none.

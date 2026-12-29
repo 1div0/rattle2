@@ -50,6 +50,9 @@ pub struct Task {
     /// Have AddressSanitizer look at each access, for tests on this host
     #[arg(long, conflicts_with = "targets")]
     sanitize: bool,
+    /// Allow using stale MIR for local debugging.
+    #[arg(long)]
+    allow_stale_mir: bool,
 }
 
 #[derive(Clone)]
@@ -65,6 +68,18 @@ fn targets(name: &str) -> Result<Targets, String> {
 pub fn run(task: Task) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
+    let folders: Vec<_> = task
+        .programs
+        .iter()
+        .map(|name| crate::affected::named(&repo, &manifest, name))
+        .collect::<Result<_>>()?;
+    let chains: Vec<_> = folders.iter().filter_map(|it| manifest.chain(it)).collect();
+    let generated = crate::glue::among(&manifest, chains.iter().flatten().map(String::as_str));
+    crate::glue::write_all(&repo, &manifest, &generated)?;
+    if !task.allow_stale_mir {
+        let names: Vec<_> = task.programs.clone();
+        crate::ensure_named_fresh(&repo, &manifest, &names)?;
+    }
     let name = match (&task.name, task.programs.first()) {
         (Some(it), _) | (None, Some(it)) => it.clone(),
         (None, None) => bail!("which crate?"),

@@ -2,6 +2,7 @@
 
 use crate::pkg::Package;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -29,15 +30,84 @@ pub fn file_name(hash: &str) -> String {
     format!("{hash}.rpkg.zst")
 }
 
-/// The hash that this folder has of its package.
-fn committed(folder: &Path) -> Result<String> {
+/// The hash that this folder has of its package, after checking every sibling
+/// named by `mir/rpkg.sha256`.
+///
+/// The package hash alone is insufficient here. A merge can leave a package
+/// hash from one proof beside `sources.sha256` or another MIR file from a
+/// different proof. Refuse that directory before any translator reads it.
+pub fn committed(folder: &Path) -> Result<String> {
     let path = folder.join(HASH);
     let text = read(&path)?;
-    let mut lines = text.lines().filter_map(|it| it.split_once("  "));
-    let hash = lines.find(|it| it.1 == PACKAGE).map(|it| it.0);
-    let hash = hash.filter(|it| is_hash(it));
-    let hash = hash.ok_or_else(|| format!("{} has no hash of {PACKAGE}", path.display()))?;
-    Ok(hash.to_owned())
+    let mut written = BTreeMap::new();
+    for line in text.lines() {
+        let (hash, name) = line
+            .split_once("  ")
+            .ok_or_else(|| format!("{} has an invalid line `{line}`", path.display()))?;
+        if !is_hash(hash) && name != PACKAGE {
+            return Err(format!("{} has an invalid hash for {name}", path.display()));
+        }
+        if written.insert(name.to_owned(), hash.to_owned()).is_some() {
+            return Err(format!("{} names {name} more than once", path.display()));
+        }
+    }
+    let hash = written
+        .get(PACKAGE)
+        .filter(|hash| is_hash(hash))
+        .cloned()
+        .ok_or_else(|| format!("{} has no hash of {PACKAGE}", path.display()))?;
+    ensure_siblings(&path, &written)?;
+    Ok(hash)
+}
+
+fn ensure_siblings(path: &Path, written: &BTreeMap<String, String>) -> Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| format!("{} has no folder", path.display()))?;
+    let mut actual = BTreeMap::new();
+    for entry in std::fs::read_dir(folder)
+        .map_err(|error| format!("can't read {}: {error}", folder.display()))?
+    {
+        let entry = entry.map_err(|error| format!("can't read {}: {error}", folder.display()))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|name| format!("{name:?} in {} isn't UTF-8", folder.display()))?;
+        if name
+            == path
+                .file_name()
+                .and_then(|it| it.to_str())
+                .unwrap_or_default()
+        {
+            continue;
+        }
+        let bytes = std::fs::read(entry.path())
+            .map_err(|error| format!("can't read {}: {error}", entry.path().display()))?;
+        actual.insert(name, hash_of(&bytes));
+    }
+    if !written.contains_key("sources.sha256") {
+        return Err(format!("{} has no hash of sources.sha256", path.display()));
+    }
+    // `rpkg.json` is the package in the content-addressed store, not a sibling
+    // in this checkout. Every other entry must name exactly one file beside the
+    // hash file.
+    let mut expected = written.clone();
+    expected.remove(PACKAGE);
+    if actual != expected {
+        let mut names = BTreeMap::new();
+        for name in actual.keys().chain(expected.keys()) {
+            if actual.get(name) != expected.get(name) {
+                names.insert(name, (actual.get(name), expected.get(name)));
+            }
+        }
+        let names: Vec<_> = names.keys().map(|it| it.as_str()).collect();
+        return Err(format!(
+            "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 or ARM64 Linux, `snek prove --write` writes them again and deletes any that is no longer made",
+            folder.display(),
+            names.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 pub fn is_hash(text: &str) -> bool {
@@ -76,6 +146,7 @@ fn unpacked(packed: &[u8]) -> Option<Vec<u8>> {
 
 /// The package of the crate in this folder.
 pub fn package(folder: &Path) -> Result<Package> {
+    committed(folder)?;
     Package::read(&json(folder)?)
 }
 
