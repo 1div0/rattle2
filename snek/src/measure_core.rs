@@ -31,14 +31,13 @@ pub fn go(
     let printed = host.drive_here(&mut session, folders)?;
     if notes {
         for (id, step) in plan.steps() {
-            if step.command.iter().any(|word| word == "--notes") {
-                if let Some(text) = printed
+            if step.command.iter().any(|word| word == "--notes")
+                && let Some(text) = printed
                     .texts
                     .get(&id)
                     .filter(|text| !text.trim().is_empty())
-                {
-                    eprintln!("{}:\n{}", step.name(), text.trim_end());
-                }
+            {
+                eprintln!("{}:\n{}", step.name(), text.trim_end());
             }
         }
     }
