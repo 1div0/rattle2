@@ -18,7 +18,7 @@ The website, <https://snek.kixel.me>, is in [`site/`](site/public/index.html). T
 ## Quickstart
 
 ```bash
-nix develop --command just ci   # run all gate checks (proves changed crates on x86-64/ARM64 Linux)
+nix develop --command just ci   # run all gate checks (proves changed crates on x86-64/ARM64 Linux and ARM64 macOS)
 just toolchain                  # fetch pinned Rattle + proven stdlib, bootstrap native runner
 just check moq_wire             # fast trial of proofs in seconds (proves nothing)
 just prove moq_wire             # prove a crate and its dependencies
@@ -27,7 +27,7 @@ just test slab                  # test generated Rust across runnable targets
 just docs                       # regenerate docs/catalog.md + index below and check links
 ```
 
-x86-64 and ARM64 Linux run Rattle ([the ARM64 compiler is built by `mir2llvm`](docs/proving.md#the-arm64-bundle)). Other hosts fetch the proven MIR by its committed hash (`just fetch`) and test the generated code. See [Proving a crate](docs/proving.md), [Writing native Rattle](rattle/GUIDE.md), and [Developing snek](docs/development.md#development) for all commands.
+x86-64 Linux, ARM64 Linux and ARM64 macOS run Rattle ([the ARM64 compilers are built by `mir2llvm`](docs/proving.md#the-arm64-bundle)). Other hosts fetch the proven MIR by its committed hash (`just fetch`) and test the generated code. See [Proving a crate](docs/proving.md), [Writing native Rattle](rattle/GUIDE.md), and [Developing snek](docs/development.md#development) for all commands.
 
 Trusted proof steps run the pinned compiler in fresh relative staging directories with read-only copies of declared inputs, fixed read-only toolchain links, and a cleared environment. This prevents accidental relative reads and store mutation; it is not an OS mount namespace (deliberate absolute host reads and network access are outside this boundary). Untrusted third-party corpora use networkless `bwrap` in [`rattle/sandbox.sh`](rattle/sandbox.sh).
 
@@ -48,4 +48,4 @@ Trusted proof steps run the pinned compiler in fresh relative staging directorie
 
 ## What is proven, and what is only tested
 
-**Rattle's proof ends at its MIR**, and is about a 64-bit `core` and `alloc`. Everything after that, `mir2rs`, `mir2llvm`, the safe functions, the stand-ins, `rustc` and LLVM, is only tested, but for one step: SMT solvers [check what `mir2llvm` writes](docs/mir2llvm.md#each-function-against-its-mir) for ten crates against the MIR. On 32-bit machines there is no whole proof, so there arithmetic that Rattle proved can't overflow is still checked, and aborts if it does. [What stands in the way](docs/proving.md#the-standard-library-at-32-bits) is 31 functions of `core`, and that Rattle has no 32-bit host.
+**Rattle's proof ends at its MIR**, and is about a 64-bit `core` and `alloc`. Everything after that, `mir2rs`, `mir2llvm`, the safe functions, the stand-ins, `rustc` and LLVM, is only tested, but for one step: SMT solvers [check what `mir2llvm` writes](docs/mir2llvm.md#each-function-against-its-mir) against the MIR before LLVM optimizes it, for the reachable functions of sixteen crates on x86-64 Linux and wasm32. On 32-bit machines there is no whole proof, so there arithmetic that Rattle proved can't overflow is still checked, and aborts if it does. [What stands in the way](docs/proving.md#the-standard-library-at-32-bits) is 31 functions of `core`, and that Rattle has no 32-bit host.

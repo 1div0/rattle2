@@ -106,9 +106,12 @@ fn swizzles_check_every_index_including_out_of_range_bytes() {
         check(&mir, &changed, Kind::Failed);
         let unsupported = if target.is_arm() {
             text.replace(intrinsic, "llvm.wasm.swizzle")
+        } else if cpu.is_empty() {
+            text.replace(features, &features.replace('+', "-"))
         } else {
-            text.replace(if cpu.is_empty() { features } else { cpu }, "generic")
+            text.replace(cpu, "generic")
         };
-        check(&mir, &unsupported, Kind::Refused);
+        let error = llvm::parse(&unsupported).unwrap_err();
+        assert!(error.contains("requires its own architecture"), "{error}");
     }
 }

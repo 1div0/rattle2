@@ -2,7 +2,9 @@
 //! Compare copies as text, including optimization hints and even unreached bodies.
 //! An import is a cross-unit reference even if the emitter folded away its last use.
 
-use super::{Declaration, Initial, Module, Result, Target, Token, declaration, lex, parse};
+use super::{
+    Declaration, Initial, Module, Prototype, Result, Target, Token, declaration, lex, parse,
+};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -69,7 +71,7 @@ impl<'a> Program<'a> {
             uses.extend(symbols);
             if line.starts_with("declare ") {
                 self.declarations.push(
-                    declaration(line, target, true)
+                    declaration(line, target, Prototype::CrossUnit)
                         .map_err(|why| format!("cross-unit declaration {name}: {why}"))?,
                 );
                 self.shared.insert(name);
