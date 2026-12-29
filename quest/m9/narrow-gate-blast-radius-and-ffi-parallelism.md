@@ -1,0 +1,38 @@
+# [S] Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts
+
+## Goal
+
+Cut unnecessary gate re-runs and FFI wall-clock/CPU time so concurrent PRs touch fewer shared gate tasks:
+
+1. Replace overbroad `"rattle/**/src/lib.rt"` and `"rattle/**/snek.toml"` globs in [`quest.toml`](/quest.toml) FFI gate tests (currently invalidating all 9 FFI suites — 16/29 gate tests — on any unrelated crate edit) with the specific crates each suite reads, add explicit `paths` to `[tests.uploaded]` and `[tests.standalone]` (which currently have no `paths` and `cache = false`, pulling `snek`, `mir`, `prove`, `uploaded`, and `standalone` into even pure `quest/`/`docs/` markdown PRs!), and decouple pure-LLVM FFI gate tests from `mir2rs/**` via feature-scoped `snek` setup builds.
+2. Stop [`ffi/release/consume.sh`](/ffi/release/consume.sh) from calling [`ffi/release/reproduce.sh`](/ffi/release/reproduce.sh) (which clones the repo twice and builds every target twice) when `[tests.ffi-release-reproduce]` already tests two-checkout reproducibility on `slab`.
+3. Parallelize the remaining serial build/test loops in [`snek-ffi/kotlin/test.sh`](/snek-ffi/kotlin/test.sh), [`snek-ffi/javascript/test.sh`](/snek-ffi/javascript/test.sh), and [`snek-ffi/swift/test.sh`](/snek-ffi/swift/test.sh).
+
+Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing React Native / `rust2` (handled by [`remove-react-native.md`](/quest/m13/remove-react-native.md) and [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
+
+## Plan
+
+1. **Narrow FFI `paths` in `quest.toml` and decouple `mir2rs` from native FFI tests:**
+   - Audit why `snek-ffi`, `snek-ffi-c`, `snek-ffi-libraries`, `snek-ffi-python`, `snek-ffi-kotlin`, `snek-ffi-javascript`, `ffi-release-reproduce`, `ffi-release-consume`, and `ffi` list `"rattle/**/src/lib.rt"` and `"rattle/**/snek.toml"` ([`quest.toml:770`](/quest.toml#L770), [`795`](/quest.toml#L795), [`862`](/quest.toml#L862), [`1147`](/quest.toml#L1147), [`1219`](/quest.toml#L1219), [`1301`](/quest.toml#L1301), [`1378`](/quest.toml#L1378), [`1456`](/quest.toml#L1456), [`1528`](/quest.toml#L1528)).
+   - Where `snek ffi` reads all `rattle/**/snek.toml` only to build the manifest index (`Repo::manifest`), check if narrowing to the tested crates (and their transitive deps) is sound or whether `snek` still hashes every manifest; at minimum, replace `"rattle/**/src/lib.rt"` in each FFI test with the exact `rattle/<crate>/src/lib.rt` entries that test's libraries actually reference (including transitive deps of `ffi/library.toml` and `snek-ffi/replay/sessions/library.toml`), failing loud in tests if a new crate is added without updating `quest.toml` (matching `mir2llvm/tests/web.rs:34-43`).
+   - Add explicit `paths` to `[tests.uploaded]` ([`quest.toml:129-135`](/quest.toml#L129-L135)) and `[tests.standalone]` ([`quest.toml:215-221`](/quest.toml#L215-L221)), matching `[tests.native]` ([`quest.toml:1003-1017`](/quest.toml#L1003-L1017)) and `[tests.prove]` ([`quest.toml:140-169`](/quest.toml#L140-L169)): today omitting `paths` on those two `cache = false` tests causes `quest test --tier gate` (and `pre-push`) to pull `['snek', 'mir', 'uploaded', 'prove', 'standalone']` into even pure `quest/` or `docs/` markdown PRs.
+   - Add a feature-scoped setup target (e.g., `[setup.snek-ffi]` building `cargo build -q --target-dir .tmp/targets/setup-ffi -p snek --no-default-features --features ffi,llvm --bin snek -p snek-ffi --example replay --example bind`) so the pure-LLVM FFI gate tests (`snek-ffi-c`, `snek-ffi-libraries`, `snek-ffi-python`, `snek-ffi-kotlin`, `snek-ffi-javascript`, `ffi-release-reproduce`, `ffi-release-consume`) no longer list `mir2rs/**` or `mir2rs-rt/**` in their `paths` and skip re-running on `mir2rs`-only PRs. Keep any `snek` path-coverage unit tests passing.
+
+2. **Pack once in `ffi/release/consume.sh`:**
+   - In [`ffi/release/consume.sh:30-46`](/ffi/release/consume.sh#L30-L46), replace the two `ffi/release/reproduce.sh` calls with direct single-checkout `rattle/snek.sh ffi pack` calls (using a temporary clean clone only when the working tree is dirty, as `snek ffi pack` requires a clean checkout at [`snek/src/ffi/pack.rs:58-63`](/snek/src/ffi/pack.rs#L58-L63)). This eliminates a redundant second git clone and second full compile of every target for `moq_wire`, while `[tests.ffi-release-reproduce]` continues verifying byte-for-byte reproducibility across two checkouts of differing path lengths on `slab`.
+
+3. **Parallelize serial loops in Kotlin, JavaScript, and Swift FFI scripts:**
+   - [`snek-ffi/kotlin/test.sh:20-58`](/snek-ffi/kotlin/test.sh#L20-L58), [`69-71`](/snek-ffi/kotlin/test.sh#L69-L71): run per-crate `snek ffi` + `snek c` + `replay` generation jobs in parallel (collecting per-crate logs and failing whole on any error), then compile once with `kotlinc`, and run the independent `java -Xcheck:jni` test classes in parallel.
+   - [`snek-ffi/javascript/test.sh:74-80`](/snek-ffi/javascript/test.sh#L74-L80): flatten `native()` so `node`, `asan` (and `react-native` if still present) builds run in parallel across all crates in `together` rather than serially per crate.
+   - [`snek-ffi/swift/test.sh:9-17`](/snek-ffi/swift/test.sh#L9-L17): run per-crate `snek ffi`, replay generation, and `snek c` builds in parallel before invoking `snek-ffi/swift/run.sh`.
+
+4. **Verification (proven vs tested):**
+   - **Proven:** None (CI configuration and test scripts only; no Rattle MIR changes).
+   - **Tested only:** Run `quest check`, `cargo test -p snek`, and `just ci`, and verify with `quest test --tier gate --explain-key` (or dry diff check) that editing an unrelated `rattle/kuic_endpoint/src/lib.rt` or `mir2rs/src/lib.rs` no longer invalidates the native FFI gate tests.
+
+## Related
+
+- [Cut per-worktree .tmp bloat and redundant nix develop .#llvm spawns](/quest/m9/worktree-disk-and-redundant-nix-cleanup.md) - touches overlapping FFI scripts and `quest.toml`
+- [Remove React Native target from snek ffi, snek c, and docs](/quest/m13/remove-react-native.md) - concurrent PR editing `snek-ffi/javascript/test.sh`, `ffi/release/consume.sh`, and `quest.toml`
+- [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR simplifying `quest.toml` `[tests.ffi]`
+- [Rewrite snek ffi pack in pure Rust and make it standalone in external repos](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling `snek ffi pack` cleanup
