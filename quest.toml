@@ -299,7 +299,7 @@ tier = "gate"
 phase = "fast"
 paths = [
   "Cargo.*",
-  "flake.nix",
+  "flake.lock",
   "mir2llvm-fuzz/**",
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
@@ -322,7 +322,7 @@ tier = "gate"
 phase = "fast"
 paths = [
   "Cargo.*",
-  "flake.nix",
+  "flake.lock",
   "mir2llvm-fuzz/**",
   "mir2llvm-tv/**",
   "mir2llvm/src/**",

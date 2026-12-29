@@ -548,6 +548,8 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi-release-consume",
         "ffi-release-reproduce",
         "mir2llvm",
+        "mir2llvm-fuzz",
+        "mir2llvm-fuzz-rt",
         "mir2llvm-tv",
         "mir2llvm-web",
         "plans",
