@@ -774,3 +774,174 @@ fn releases_go_by_age_and_then_by_size() {
         assert_eq!(tidy(&root, limits(9, 0), 5).left, 0);
     }
 }
+
+#[test]
+fn automatic_cleanup_is_shared_but_prune_is_immediate() {
+    let root = TempDir::new().unwrap();
+    let now = day(1);
+    let write = |name, at| {
+        let run = open(&root, 0);
+        keep(&run, name, &[name]);
+        run.tidy(NOTHING, at).unwrap();
+    };
+    keep(&open(&root, 0), "before", &["before"]);
+    write("first", now);
+    assert_eq!(count(&root), (1, 1));
+    write("second", now + Duration::from_secs(3599));
+    assert_eq!(count(&root), (2, 2));
+    assert_eq!(tidy(&root, NOTHING, 1).entries, 2);
+    write("third", now);
+    write("fourth", now + Duration::from_secs(3600));
+    assert_eq!(count(&root), (1, 1));
+    // A competitor skips even if the winner hasn't written the stamp yet.
+    throttled(root.path(), NOTHING, day(2), || {
+        throttled(root.path(), NOTHING, day(2), || -> Result<()> {
+            panic!("two concurrent scans")
+        })
+    })
+    .unwrap();
+}
+
+#[test]
+fn pins_and_replacements_after_the_scan_win() {
+    let root = TempDir::new().unwrap();
+    let (read, _) = keep(&open(&root, 0), "read", &["reader"]);
+    let (write, _) = keep(&open(&root, 0), "write", &["writer"]);
+    let (renewed, _) = keep(&open(&root, 0), "renewed", &["newer"]);
+    keep(&open(&root, 0), "unused", &["old"]);
+    let run = open(&root, 0);
+    // A scan can finish even with another holder of opening. Pins taken before
+    // the removal phase count, regardless of when the candidates were found.
+    let shared = gate(root.path()).unwrap();
+    shared.lock_shared().unwrap();
+    let scan = std::thread::scope(|scope| {
+        let scan = scope.spawn(|| Scan::read(root.path(), NOTHING, day(3)).unwrap());
+        assert!(run.find(read).unwrap().is_some());
+        let object = run.add_bytes(b"writer").unwrap();
+        run.pack(write, &[object]).unwrap();
+        scan.join().unwrap()
+    });
+    drop(shared);
+    // This run finishes before collection takes the gate.
+    assert!(open(&root, 1).find(renewed).unwrap().is_some());
+    let done = scan.finish(root.path(), NOTHING, day(3), false).unwrap();
+    assert_eq!(done.entries, 1);
+    for key in [read, write, renewed] {
+        assert!(matches!(run.look(key, Trust::Bytes), Found::Whole(_)));
+    }
+}
+
+#[test]
+fn a_writer_that_ended_during_collection_can_name_an_old_object() {
+    let root = TempDir::new().unwrap();
+    let (old, _) = keep(&open(&root, 0), "old", &["shared"]);
+    let writer = open(&root, 0);
+    let key = Digest::of(b"new");
+    let object = writer.add_bytes(b"shared").unwrap();
+    writer.pack(key, &[object]).unwrap();
+    let scan = Scan::read(root.path(), NOTHING, day(2)).unwrap();
+    // The native runner publishes its own receipt after Store::pack.
+    let entry = Entry {
+        key,
+        step: "new".into(),
+        outputs: [("out".into(), object)].into(),
+    };
+    writer
+        .seal(&writer.entry(key), &serde_json::to_string(&entry).unwrap())
+        .unwrap();
+    drop(writer);
+    scan.finish(root.path(), NOTHING, day(2), false).unwrap();
+    let store = open(&root, 2);
+    assert_eq!(store.look(old, Trust::Bytes), Found::Nothing);
+    assert!(matches!(store.look(key, Trust::Bytes), Found::Whole(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_old_unpinned_toolchains_and_idle_remote_trees_expire() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = TempDir::new().unwrap();
+    let rattle = root.path().join("rattle");
+    let pinned = open(&root, 0);
+    let commit = |letter: &str| rattle.join(letter.repeat(40));
+    let [old, recent, active, legacy] = ["a", "b", "c", "d"].map(commit);
+    let remote = rattle.join("remote/host.name-123");
+    let roots = rattle.join("roots");
+    fs::create_dir_all(&roots).unwrap();
+    fs::write(roots.join("keep"), b"still here").unwrap();
+    for dir in [&old, &recent, &active, &legacy, &remote] {
+        fs::create_dir_all(dir.join("lib")).unwrap();
+        fs::write(dir.join("lib/file"), b"12345").unwrap();
+    }
+    let link = commit("e");
+    symlink(&roots, &link).unwrap();
+    symlink(&roots, old.join("lib/link")).unwrap();
+    for dir in [old.join("lib"), old.clone()] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    pinned.toolchain(&"c".repeat(40)).unwrap();
+    for (dir, at) in [(&recent, 3), (&old, 0), (&active, 0), (&link, 0)] {
+        fs::File::create(dir.with_extension("used"))
+            .unwrap()
+            .set_modified(day(at))
+            .unwrap();
+    }
+    let lock = fs::File::create(remote.with_added_extension("lock")).unwrap();
+    lock.set_modified(day(0)).unwrap();
+    lock.lock().unwrap();
+    fs::File::open(&remote)
+        .unwrap()
+        .set_modified(day(0))
+        .unwrap();
+    let dry = collect(root.path(), days(3), day(4), true).unwrap();
+    assert!(!legacy.with_extension("used").exists() && old.exists());
+    assert_eq!(dry.freed, 5 + roots.as_os_str().len() as u64);
+    assert_eq!(tidy(&root, days(3), 4), dry);
+    assert!(!old.exists() && !old.with_extension("used").exists());
+    assert!(legacy.with_extension("used").exists());
+    assert!(recent.exists() && active.exists() && link.is_symlink() && remote.exists());
+    assert!(roots.join("keep").exists());
+    lock.unlock().unwrap();
+    lock.set_modified(day(4)).unwrap();
+    assert_eq!(tidy(&root, days(3), 4).freed, 0);
+    lock.set_modified(day(0)).unwrap();
+    let dry = collect(root.path(), days(3), day(4), true).unwrap();
+    assert_eq!(dry.freed, 5);
+    assert_eq!(tidy(&root, days(3), 4), dry);
+    assert!(!remote.exists());
+    drop(pinned);
+    assert_eq!(tidy(&root, days(3), 4).freed, 5);
+    assert!(!active.exists());
+    assert!(recent.exists() && legacy.exists());
+    assert_eq!(tidy(&root, days(3), 8).freed, 10);
+}
+
+#[cfg(unix)]
+#[test]
+fn borrowed_toolchains_and_remote_directories_are_untouched() {
+    use std::os::unix::fs::symlink;
+    let root = TempDir::new().unwrap();
+    let real = TempDir::new().unwrap();
+    let commit = real.path().join("a".repeat(40));
+    let remote = real.path().join("remote/job");
+    for dir in [&commit, &remote] {
+        fs::create_dir_all(dir).unwrap();
+        fs::File::open(dir).unwrap().set_modified(day(0)).unwrap();
+    }
+    fs::File::create(commit.with_extension("used"))
+        .unwrap()
+        .set_modified(day(0))
+        .unwrap();
+    symlink(real.path(), root.path().join("rattle")).unwrap();
+    tidy(&root, NOTHING, 2);
+    assert!(commit.exists() && remote.exists());
+    fs::remove_file(root.path().join("rattle")).unwrap();
+    fs::create_dir(root.path().join("rattle")).unwrap();
+    symlink(
+        real.path().join("remote"),
+        root.path().join("rattle/remote"),
+    )
+    .unwrap();
+    tidy(&root, NOTHING, 2);
+    assert!(remote.exists());
+}

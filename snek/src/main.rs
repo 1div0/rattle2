@@ -135,7 +135,7 @@ struct Cli {
     command: Task,
 }
 
-/// What the cache keeps, which every run that adds to it tidies at its end.
+/// What the cache keeps between periodic collections.
 #[derive(Args)]
 struct Keep {
     /// Delete what no run used for this many days from the cache
@@ -496,13 +496,14 @@ impl Host {
         let manifest = repo.manifest()?;
         let caches = caches()?;
         let pins = Repo::pins(manifest.root(), &caches)?;
+        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        store.toolchain(&pins.commit)?;
         ensure!(
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
         );
         ensure_host_compiler_arch(&pins.stdlib.join("rattle"))?;
         let (manifest, externals) = external::resolve(manifest, &caches.join("snek"), &[])?;
-        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
         #[cfg(feature = "llvm")]
         let hosted = if hosted_llvm::use_hosted() {
             Some(hosted_llvm::Builder::new(
@@ -1068,6 +1069,7 @@ impl Host {
         }
         let mut outcome = Outcome {
             ok: true,
+            dependencies: checked::Dependencies::default(),
             is_narrow: matches!(mode, Mode::Trial { only } if !only.is_empty()),
             ran: Vec::new(),
             reused: 0,
@@ -1080,6 +1082,18 @@ impl Host {
             outdated: BTreeSet::new(),
         };
         for (id, step) in plan.steps() {
+            // Both the Rust driver and native replay record the final keys and outputs here.
+            if answers == Answers::Check
+                && step.kind.is_reusable()
+                && let Some(outputs) = session.outputs(id)
+            {
+                let key = session
+                    .resolved(id)
+                    .context("a passing step has inputs")?
+                    .key;
+                outcome.dependencies.steps.insert(key);
+                outcome.dependencies.objects.extend(outputs.values());
+            }
             let text = printed.texts.get(&id).cloned().unwrap_or_default();
             let broken = match session.state(id) {
                 State::Reused(_) => {
@@ -1699,12 +1713,8 @@ fn cache() -> Result<PathBuf> {
 
 /// Keeps the cache in its limits after a run that added to it.
 fn tidy(store: &Store, limits: Limits) {
-    if !store.has_grown() {
-        return;
-    }
-    let done = cache().and_then(|it| store::collect(&it, limits, SystemTime::now(), false));
     // It says nothing about what was proven, and the next run tries again.
-    if let Err(error) = done {
+    if let Err(error) = store.tidy(limits, SystemTime::now()) {
         eprintln!("snek didn't tidy its cache: {error:#}");
     }
 }
