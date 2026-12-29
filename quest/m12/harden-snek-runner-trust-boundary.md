@@ -9,7 +9,7 @@ Eliminate four fail-open bypasses around the proven [`rattle/snek_runner`](/ratt
 3. **Verify unpacked `stdlib` contents and harden `toolchain::source()`:** verify a pinned `stdlib.manifest.sha256` inside the stdlib bundle on disk (in `snek_runner` and `snek cache verify`), reject symlinks in `rattle/snek_runner/src/job.rt::copy_out`, and apply the same git hardening (`-c core.hooksPath=/dev/null`, `.git/info/attributes`, `rev-parse HEAD == commit`) to `toolchain::source()` as `external::fetch()`.
 4. **Replace ambient `SNEK_RUNNER` env overrides on x86-64 with fail-closed flags and surface ARM64 `[foreign]` status explicitly:** on x86-64 Linux (`is_native()`), replace ambient `SNEK_RUNNER=rust` with an explicit `--unsafe-rust-runner` bootstrap flag (isolated cache root, refuses `--write`/`--upload`, tagged unverified in text/JSON output) and replace ambient `SNEK_RUNNER=<path>` with an explicit `--runner <PATH>` flag (refusing `--write`/`--upload` on x86-64 unless verified against the pinned runner); keep ARM64 Linux's non-native Rust decider as the settled default (preserving `azure-arm` peer `just mir --upload` authority per [`quest/m19/README.md`](/quest/m19/README.md) and [`docs/proving.md`](/docs/proving.md)) while tagging ARM64 partial `[foreign]` checks explicitly in JSON/text output and naming unproved hosted runner outputs `snek_runner-unproved`.
 
-Non-goals: deleting the Rust bootstrap path needed when editing the 6 `snek_runner` crates themselves, replacing `snek/src/plan.rs` with single-planner `snek_runner` (owned by [`spike-snek-runner-single-planner.md`](/quest/m12/spike-snek-runner-single-planner.md)), or changing `checked/` per-marker caching (landed in PR [#651](https://github.com/kixel-ai/snek/pull/651)).
+Non-goals: deleting the Rust bootstrap path needed when editing the 6 `snek_runner` crates themselves, replacing `snek/src/plan.rs` with a single-planner `snek_runner` (concluded No-Go in PR [#650](https://github.com/kixel-ai/snek/pull/650)), or changing `checked/` per-marker caching (landed in PR [#651](https://github.com/kixel-ai/snek/pull/651)).
 
 ## Plan
 
@@ -51,7 +51,7 @@ Implementation steps:
 
 ## Related
 
-- [Spike declarative crate-graph handoff making snek_runner the single proof planner](/quest/m12/spike-snek-runner-single-planner.md) - complementary `m12` work simplifying Rust↔`snek_runner` planning
+- [Permanent crate confinement & Guarantee.antt locks](/quest/m12/allows-and-guarantee-permanent-crates.md) - locks confinement on `snek_runner` and the 6 kernel crates
 
 ## Hosts
 
