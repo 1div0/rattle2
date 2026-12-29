@@ -18,6 +18,7 @@ mod disk;
 mod drive;
 mod entry;
 mod foreign;
+mod graph;
 mod job;
 mod process;
 mod seal;
@@ -79,6 +80,8 @@ fn settle() -> Result<bool, String> {
         out.send()?;
         return Ok(false);
     }
+    let graph = word == "graph";
+    let word = if graph { from.text()? } else { word };
     let Some(action) = Action::of(&word) else { return Err(format!("{word} is nothing that snek does")) };
     if only_look && action != Action::Status {
         return Err(String::from("only status may use a file stamp for the compiler"));
@@ -97,22 +100,29 @@ fn settle() -> Result<bool, String> {
     let mut extras = Vec::new();
     let mut called = Vec::new();
     let mut kinds = Vec::new();
-    let plan = from.list(|it| {
+    let mut plan = if graph { Vec::new() } else { from.list(|it| {
         let (step, kind, extra, is_trial) = step(it)?;
         called.push(Called { name: extra.name.as_bytes().to_vec(), is_trial });
         extras.push(extra);
         kinds.push(kind);
         Ok(step)
-    })?;
+    })? };
     let places = from.list(|it| Ok(Place { folder: it.text()?, below: it.words()? }))?;
-    let asks: Vec<Ask> = from.list(ask)?;
+    let (places, crates) = read_all(places)?;
+    let disk = Disk { root: root.clone(), places, crates, logic };
+    let asks: Vec<Ask> = if graph {
+        let built = graph::build(&disk, action, &mut from)?;
+        plan = built.steps;
+        extras = built.extras;
+        kinds = built.kinds;
+        called = built.called;
+        built.asks
+    } else {
+        from.list(ask)?
+    };
     if !from.is_empty() {
         return Err(String::from("snek says more than this knows"));
     }
-
-    // All that the claims are about is read before any step runs, as `snek` did before it planned.
-    let (places, crates) = read_all(places)?;
-    let disk = Disk { root: root.clone(), places, crates, logic };
     let foreign = read_foreign(&disk, &asks)?;
     // A script runs outside of the sandbox, so the plan's word isn't enough for one.
     for (step, extra) in plan.iter().zip(&extras) {
@@ -165,8 +175,11 @@ fn settle() -> Result<bool, String> {
         records = from.list(|it| it.maybe(record))?;
     }
     let mut out = Writer::new(VERDICTS);
+    if graph && action != Action::Status {
+        ask::graph_records(&schedule, &called, &damage, &asks, &standings, &records, &mut out);
+    }
     let is_wrong = say_all(action, &schedule, &called, &asks, standings, &records, &mut out);
-    if action != Action::Status {
+    if !graph && action != Action::Status {
         ask::explain(&schedule, &called, &damage, &asks, &records, &mut out);
     }
     out.send()?;
