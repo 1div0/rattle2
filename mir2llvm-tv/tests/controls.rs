@@ -385,6 +385,34 @@ fn a_call_for_a_copy() {
     assert_eq!(found.kind, Kind::Failed, "{found:?}");
 }
 
+/// A trampoline emitted only by an FFI backend has no MIR item for the TV walk to pair with.
+/// Keeping it externally callable therefore fails closed instead of silently extending the
+/// validated surface.
+#[test]
+fn an_untracked_public_trampoline_is_rejected() {
+    let mir = "fn t::f() -> u32 { return 0:u32 }";
+    let module = translate(mir);
+    let extra = r#"
+define i32 @slab_c_trampoline() #0 {
+entry:
+  ret i32 0
+}
+"#;
+    let all = verdicts(mir, &(module + extra));
+    let trampoline = all
+        .iter()
+        .find(|it| it.name == "slab_c_trampoline")
+        .expect("the extra public function is reported");
+    assert_eq!(trampoline.kind, Kind::Failed, "{trampoline:?}");
+    assert!(
+        trampoline
+            .findings
+            .iter()
+            .any(|it| it.why.contains("isn't an export")),
+        "{trampoline:?}"
+    );
+}
+
 #[test]
 fn noalias_on_what_is_compared() {
     catches(
