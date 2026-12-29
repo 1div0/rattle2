@@ -1,4 +1,4 @@
-//! Runs the scripts that `parity/auth` and `parity/mux` run on the real crates, on what `rattle2-moq` exports. An answer that
+//! Runs the scripts that `parity/auth` and `parity/mux` run on the real crates, on what `snek-moq` exports. An answer that
 //! the real crate gave too shows that the exports mean the same. Each call is kept, for the other languages to repeat.
 //!
 //! The scripts call `crate::api`, so a crate that uses this has an `api` that is `replay::api`, and `cases` and `leases` that are moq-auth's.

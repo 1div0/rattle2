@@ -107,7 +107,7 @@ def case():
     needs = list(range(len(steps)))
     if some(0.7):
         spoil(steps, needs)
-    plan = digest() + text("sha256-" * some(0.9)) + text("commit") + digest() + number(len(steps)) + b"".join(it.bytes() for it in steps)
+    plan = digest() + text("sha256-" * some(0.9)) + text("commit") + digest() + digest() + digest() + number(len(steps)) + b"".join(it.bytes() for it in steps)
     events = b""
     goes_wrong = random.randrange(3 * len(steps))
     for id, step in enumerate(steps):

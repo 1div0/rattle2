@@ -138,6 +138,26 @@ fn slot<T: Default>(slots: &Slots<T>, digest: Digest) -> Arc<Mutex<T>> {
 }
 
 impl Store {
+    /// Checks every cached step receipt and that each object it names remains present.
+    /// This lightweight check protects the host-wide `checked/` shortcut.
+    pub fn verify_steps(&self) -> Result<()> {
+        let files = collect::files(&self.root.join("steps"), "")?;
+        ensure!(!files.is_empty(), "the proof cache has no step receipts");
+        for (key, _) in files {
+            let path = self.entry(key);
+            let entry = Entry::parse(key, &fs::read(&path)?)
+                .with_context(|| format!("can't parse {}", path.display()))?;
+            for object in entry.objects() {
+                ensure!(
+                    self.object(object).is_file(),
+                    "{} names missing object {object}",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Opens the cache in this folder for a run that starts now, and deletes what runs that were killed left.
     pub fn open(root: &Path, now: SystemTime) -> Result<Self> {
         let runs = root.join("runs");
@@ -650,11 +670,33 @@ fn leases(runs: &Path) -> Result<(Vec<Lease>, Vec<Lease>)> {
 }
 
 /// Deletes the folders of runs that ended without doing so.
+fn thaw(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Ok(());
+    }
+    set_mode(path, 0o700)?;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            thaw(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn sweep(runs: &Path, dead: Vec<Lease>) {
     for it in dead {
-        if it.folder.parent() == Some(runs) {
-            let _ = fs::remove_dir_all(it.folder);
+        let removed = if it.folder.parent() == Some(runs) {
+            match thaw(&it.folder).and_then(|()| fs::remove_dir_all(&it.folder)) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                Err(_) => false,
+            }
+        } else {
+            true
+        };
+        if removed {
+            let _ = fs::remove_file(it.lock);
         }
-        let _ = fs::remove_file(it.lock);
     }
 }

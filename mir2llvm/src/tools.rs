@@ -63,11 +63,17 @@ pub fn clang(target: Target) -> Command {
 
 /// `clang` for a target, with only the headers that come with it.
 pub fn plain_clang(target: Target) -> Command {
+    let mut clang = bare_clang(target);
+    clang.arg("-ffreestanding");
+    clang
+}
+
+/// The same, but `clang` may know what C's library does.
+fn bare_clang(target: Target) -> Command {
     let plain = std::env::var_os("MIR2LLVM_CLANG").unwrap_or("clang".into());
     let mut clang = Command::new(plain);
     // Some systems' protector of the stack takes more names of them, which no library here may.
-    let options = ["-ffreestanding", "-fno-stack-protector"];
-    clang.args(["-target", target.triple()]).args(options);
+    clang.args(["-target", target.triple(), "-fno-stack-protector"]);
     if target.is_arm() && !target.is_apple() && !target.is_windows() {
         // Or it calls a library of its own for each atomic.
         clang.arg("-mno-outline-atomics");
@@ -86,6 +92,24 @@ pub fn passes(names: &str, from: &Path, to: &Path) -> Command {
     opt
 }
 
+/// `opt` with a module summary, for a bitcode file that will enter ThinLTO.
+/// The summary is part of the pre-link artifact and is required for the
+/// linker to build an index instead of treating the input as regular LTO.
+pub fn thinlto_passes(names: &str, from: &Path, to: &Path) -> Command {
+    let pipeline = names.strip_prefix("default<").map_or_else(
+        || names.to_owned(),
+        |rest| format!("thinlto-pre-link<{rest}"),
+    );
+    let mut command = Command::new("opt");
+    command
+        .arg(format!("-passes={pipeline}"))
+        .arg(from)
+        .arg("-module-summary")
+        .arg("-o")
+        .arg(to);
+    command
+}
+
 /// What runs over each module of ours: LLVM's own passes at this level, and AddressSanitizer's if the options want it.
 pub fn pipeline(level: u32, options: &Options) -> String {
     let mut passes = Vec::new();
@@ -98,7 +122,14 @@ pub fn pipeline(level: u32, options: &Options) -> String {
     passes.join(",")
 }
 
-/// `llc`, which makes an object of a module for a library.
+/// What an object becomes a part of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Image {
+    Library,
+    Executable,
+}
+
+/// `llc`, which makes a position-independent object of a module: for a library, unless the module says that it is for an executable.
 pub fn llc(module: &Path, level: u32, object: &Path) -> Command {
     let mut llc = Command::new("llc");
     llc.arg(format!("-O{level}"));
@@ -107,11 +138,44 @@ pub fn llc(module: &Path, level: u32, object: &Path) -> Command {
     llc
 }
 
-/// `clang` for the C that is part of a library. Sanitized C stops where UndefinedBehaviorSanitizer or AddressSanitizer finds
-/// something.
+/// `clang` for the C that is part of a library, to an object, or to bitcode with `-emit-llvm`. Sanitized C stops where
+/// UndefinedBehaviorSanitizer or AddressSanitizer finds something.
 pub fn compile(source: &Path, target: Target, is_sanitized: bool, output: &Path) -> Command {
     let mut clang = plain_clang(target);
-    clang.args(["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c"]);
+    clang.arg("-c");
+    with_flags(clang, source, target, is_sanitized, output)
+}
+
+/// `clang` for the runtime, to IR as text. It knows C's library, but for these functions, of which it takes nothing for granted.
+/// `-ffreestanding` would have it forget their names, wherever it stands.
+pub(crate) fn compile_runtime(
+    source: &Path,
+    target: Target,
+    is_sanitized: bool,
+    image: Image,
+    opaque: &[&str],
+    output: &Path,
+) -> Command {
+    let mut clang = bare_clang(target);
+    // Nothing of this host's headers may be in it.
+    clang.args(["-nostdlibinc", "-S", "-emit-llvm"]);
+    clang.args(opaque.iter().map(|it| format!("-fno-builtin-{it}")));
+    let mut clang = with_flags(clang, source, target, is_sanitized, output);
+    if image == Image::Executable {
+        // The last of these counts.
+        clang.arg("-fPIE");
+    }
+    clang
+}
+
+fn with_flags(
+    mut clang: Command,
+    source: &Path,
+    target: Target,
+    is_sanitized: bool,
+    output: &Path,
+) -> Command {
+    clang.args(["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]);
     if !target.is_windows() {
         clang.arg("-fPIC");
     }

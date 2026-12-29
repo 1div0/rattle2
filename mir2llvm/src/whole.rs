@@ -1,0 +1,235 @@
+//! Links modules and the runtime to one, so that LLVM sees into every call between them before it makes the code.
+//!
+//! Then it could also see that nothing needs a block of memory, and take the allocation as one that worked. `fallible_allocations` lets
+//! a program count on the error of a size that no system has, so LLVM may not know C's allocator as such: see [`OPAQUE`].
+
+use crate::tools::{self, Image, run_within, save};
+use crate::{Options, RUNTIME, Target};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// The functions of C's allocator that LLVM takes to be nothing but calls to the system. `clang` marks each call of these in the runtime as
+/// `nobuiltin`, which it stays where LLVM inlines it. LLVM inlines such a function only into one with the same attributes, so ours have
+/// them too.
+pub(crate) const OPAQUE: [&str; 4] = ["malloc", "calloc", "realloc", "free"];
+
+/// Writes the runtime here, and gives what compiles it to IR, as text for [`settle`].
+pub(crate) fn runtime(
+    source: &Path,
+    options: &Options,
+    image: Image,
+    output: &Path,
+) -> Result<Command, String> {
+    save(source.to_path_buf(), RUNTIME)?;
+    let (target, is_sanitized) = (options.target, options.is_sanitized);
+    Ok(tools::compile_runtime(
+        source,
+        target,
+        is_sanitized,
+        image,
+        &OPAQUE,
+        output,
+    ))
+}
+
+/// Has the runtime be for the same processor as a module of ours that names none. `clang` takes a newer one for most targets, and LLVM
+/// inlines no function into one for less.
+pub(crate) fn settle(runtime: &Path) -> Result<(), String> {
+    let place = |it: std::io::Error| format!("{}: {it}", runtime.display());
+    let text = std::fs::read_to_string(runtime).map_err(place)?;
+    check_opaque(&text)?;
+    std::fs::write(runtime, without_processor(&text)?).map_err(place)
+}
+
+/// Refuses a runtime in which LLVM knows an allocator. `clang` ignores the options for that beside some others, and says nothing.
+fn check_opaque(text: &str) -> Result<(), String> {
+    match ["allockind", "\"alloc-family\""]
+        .into_iter()
+        .find(|it| text.contains(it))
+    {
+        None => Ok(()),
+        Some(it) => Err(format!(
+            "the runtime has `{it}`, with which LLVM could take an allocation that fails as one that worked"
+        )),
+    }
+}
+
+fn without_processor(text: &str) -> Result<String, String> {
+    let mut plain = String::new();
+    for line in text.lines() {
+        let mut line = line.to_string();
+        if line.starts_with("attributes #") {
+            for name in ["target-cpu", "target-features", "tune-cpu"] {
+                let start = format!(" \"{name}\"=\"");
+                if let Some((before, rest)) = line.split_once(&start) {
+                    let (_, after) = rest.split_once('"').ok_or("an attribute has no end")?;
+                    line = format!("{before}{after}");
+                }
+            }
+        }
+        plain += &line;
+        plain.push('\n');
+    }
+    Ok(plain)
+}
+
+/// Links these to one module in this folder, in which only these names stay public, and optimizes it as a whole. Level 0 only drops
+/// what nothing uses.
+pub(crate) fn link<'t>(
+    parts: &[PathBuf],
+    public: impl Iterator<Item = &'t str>,
+    level: u32,
+    folder: &Path,
+    limit: Duration,
+) -> Result<PathBuf, String> {
+    let (whole, only) = (folder.join("whole.bc"), folder.join("only.bc"));
+    // It refuses two public functions of one name.
+    run_within(
+        Command::new("llvm-link").args(parts).arg("-o").arg(&whole),
+        limit,
+    )?;
+    let passes = match level {
+        0 => "internalize,globaldce".to_string(),
+        _ => format!("internalize,default<O{level}>,globaldce"),
+    };
+    let mut opt = tools::passes(&passes, &whole, &only);
+    let public: Vec<&str> = public.collect();
+    opt.arg(format!("-internalize-public-api-list={}", public.join(",")));
+    run_within(&mut opt, limit)?;
+    Ok(only)
+}
+
+/// Runs LLVM's ThinLTO linker on bitcode modules and emits one relocatable
+/// object. The linker performs the cross-module summaries and parallel
+/// backend code generation. This is deliberately separate from [`link`],
+/// whose full-module optimization is used for a single hosted unit and
+/// libraries.
+pub(crate) fn thinlto(
+    parts: &[PathBuf],
+    target: Target,
+    jobs: usize,
+    level: u32,
+    output: &Path,
+    limit: Duration,
+) -> Result<Vec<PathBuf>, String> {
+    if parts.is_empty() {
+        return Err("ThinLTO needs at least one bitcode module".into());
+    }
+    if target.is_apple() || target.is_windows() {
+        // ld64.lld does not implement `-r`, and the COFF linker has no
+        // relocatable ThinLTO output mode. llvm-lto2 emits the native object
+        // directly after resolving all symbols from the input summaries.
+        let mut command = Command::new("llvm-lto2");
+        command
+            .arg("run")
+            .arg(format!("-O{level}"))
+            .arg(format!("--thinlto-threads={jobs}"));
+        let mut response = String::new();
+        for part in parts {
+            let symbols = run_within(
+                Command::new("llvm-lto2").arg("dump-symtab").arg(part),
+                limit,
+            )?;
+            for line in symbols.lines() {
+                let Some((flags, symbol)) = line.split_once(' ') else {
+                    continue;
+                };
+                if flags.starts_with(['D', 'H']) {
+                    response.push_str("-r\n");
+                    // An undefined reference must not become the prevailing
+                    // definition supplied by another module.
+                    let resolution = if flags.contains('U') { "x" } else { "px" };
+                    response.push_str(&format!("{},{symbol},{resolution}\n", part.display()));
+                }
+            }
+            response.push_str(&format!("{}\n", part.display()));
+        }
+        let prefix = output.with_extension("lto");
+        let response_path = output.with_extension("lto.rsp");
+        save(response_path.clone(), &response)?;
+        let prefix_name = prefix
+            .file_name()
+            .ok_or_else(|| format!("{} has no file name", prefix.display()))?
+            .to_owned();
+        if let Some(parent) = prefix.parent() {
+            for entry in
+                std::fs::read_dir(parent).map_err(|it| format!("{}: {it}", parent.display()))?
+            {
+                let path = entry.map_err(|it| it.to_string())?.path();
+                if path != response_path
+                    && path.file_name().is_some_and(|name| {
+                        name.to_string_lossy()
+                            .starts_with(prefix_name.to_string_lossy().as_ref())
+                    })
+                {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        run_within(
+            command
+                .arg(format!("@{}", response_path.display()))
+                .arg("-o")
+                .arg(&prefix),
+            limit,
+        )?;
+        let _ = std::fs::remove_file(&response_path);
+        let mut generated: Vec<_> = std::fs::read_dir(prefix.parent().unwrap_or(Path::new(".")))
+            .map_err(|it| it.to_string())?
+            .filter_map(|entry| entry.ok().map(|it| it.path()))
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .starts_with(prefix_name.to_string_lossy().as_ref())
+                })
+            })
+            .collect();
+        generated.sort();
+        if generated.is_empty() {
+            return Err(format!(
+                "{}: llvm-lto2 did not produce an object with prefix {}",
+                output.display(),
+                prefix.display()
+            ));
+        }
+        let mut objects = Vec::with_capacity(generated.len());
+        for (index, path) in generated.into_iter().enumerate() {
+            let destination = if index == 0 {
+                output.to_owned()
+            } else {
+                output.with_file_name(format!(
+                    "{}.{}",
+                    output.file_name().unwrap_or_default().to_string_lossy(),
+                    index
+                ))
+            };
+            std::fs::rename(&path, &destination).map_err(|error| {
+                format!(
+                    "{}: can't move llvm-lto2 output {}: {error}",
+                    output.display(),
+                    path.display()
+                )
+            })?;
+            objects.push(destination);
+        }
+        Ok(objects)
+    } else {
+        let mut command = Command::new("ld.lld");
+        command
+            .arg("-r")
+            .arg(format!("--thinlto-jobs={jobs}"))
+            .arg(format!("--lto-O{level}"))
+            .args(parts)
+            .arg("-o")
+            .arg(output)
+            // `llc` emits PIC objects and hosted links are PIE on ELF. Keep
+            // the ThinLTO backend on the same relocation model as the
+            // independent path.
+            .arg("-plugin-opt=-relocation-model=pic");
+        run_within(&mut command, limit).map(|_| vec![output.to_owned()])
+    }
+}
+
+#[cfg(test)]
+mod test;

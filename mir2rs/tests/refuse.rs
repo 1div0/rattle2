@@ -295,19 +295,9 @@ fn types_that_safe_rust_cannot_give() {
     assert!(export(&takes("f32"), &mir("f32"), "").is_ok());
     assert!(export(&takes("MaybeNan<f32>"), &mir("maybe_nan_f32"), "").is_ok());
     cannot_export(
-        &takes("&u8"),
-        &mir("non_null"),
-        "no rule for what its reference leads to",
-    );
-    cannot_export(
         &function("parameter x \"Vec<u8>\" \"alloc::vec::Vec\"\nresult \"u32\""),
         &mir("u32"),
         "`Vec<u8>` in the source is u32 in its MIR",
-    );
-    cannot_export(
-        &takes("&[u8; 4]"),
-        &mir("non_null"),
-        "a reference to an array should be to a slice",
     );
     cannot_export(
         &takes("[u8; KEY]"),
@@ -577,6 +567,8 @@ fn a_borrow_cannot_carry_a_callback_away() {
         "&(dyn Fn(&T) -> &T + Unconditional)",
         "&mut (dyn FnMut(&mut Vec<u8>) + Unconditional)",
         "&mut (dyn FnMut((u8, &mut String)) + Unconditional)",
+        "&mut (dyn FnMut(&u8) + Unconditional)",
+        "&(dyn Fn(&[u8; 4]) -> &u8 + Unconditional)",
     ] {
         cannot_export(&with(callback), dynamic, "a `String` only by value");
     }
@@ -630,7 +622,7 @@ fn callbacks_with_types_that_rust_cannot_have() {
             "&[E]",
             "c::E",
             "core::slice::RefSlice<t6>",
-            "a callback's `&[E]`: a slice of `E` would need a copy",
+            "a callback's `&[E]`: a reference to elements of `E` would need a copy",
         ),
         (
             "Vec<u128>",
@@ -726,7 +718,7 @@ fn structs_with_nothing_to_hide() {
     );
     let error = takes_struct("&[T]", &numbered, ordered).expect_err("another layout");
     assert!(
-        error.contains("a slice of `T` would need a copy"),
+        error.contains("a reference to elements of `T` would need a copy"),
         "{error}"
     );
 
@@ -1251,7 +1243,12 @@ fn references_to_what_rust_lays_out_itself() {
             "non_null",
             "could be kept after the call",
         ),
-        ("&[E]", copy, "t1", "a slice of `E` would need a copy"),
+        (
+            "&[E]",
+            copy,
+            "t1",
+            "a reference to elements of `E` would need a copy",
+        ),
     ] {
         let error = on_enum(ty, lines, mir).expect_err(ty);
         assert!(error.contains(message), "{ty}: {error}");
@@ -1274,7 +1271,7 @@ fn slices_of_types_of_the_crate() {
     cannot_export(
         &with("drop \"c::drop\""),
         mir,
-        "the elements of a slice of `T` aren't `Copy`",
+        "the elements of type `T` behind a reference aren't `Copy`",
     );
     let exposed = "derive \"Copy\"\nfield \"n\" \"u32\" public invariant";
     cannot_export(
@@ -1291,7 +1288,7 @@ fn slices_of_types_of_the_crate() {
     cannot_export(
         &nested,
         mir,
-        "a slice's elements have to be numbers, `bool`, arrays or a `Copy` struct",
+        "the elements behind a reference have to be numbers, `bool`, arrays or a `Copy` struct",
     );
 }
 
@@ -1393,18 +1390,26 @@ fn other_crates() {
 
 /// Rust aligns a `u128` to only 8 bytes there, and what Rattle proved loads it from 16.
 #[test]
-fn a_slice_of_u128_on_armv7() {
-    let builds = |element: &str, target: &str| {
+fn a_reference_to_u128_on_armv7() {
+    let builds = |written: &str, target: &str| {
+        let element = written.trim_matches(|it: char| !it.is_ascii_alphanumeric());
+        let (element, _) = element.split_once(';').unwrap_or((element, ""));
+        let element = element.trim_start_matches("mut ").trim_start_matches('[');
+        let ty = if written == format!("&[{element}]") {
+            "t1"
+        } else {
+            "non_null"
+        };
         let mir = format!(
-            "fn c::f(_0: t1) -> u32 {{ term t0 = {element} term t1 = core::slice::RefSlice<t0> return 1:u32 }}
+            "fn c::f(_0: {ty}) -> u32 {{ term t0 = {element} term t1 = core::slice::RefSlice<t0> return 1:u32 }}
              type core::slice::RefSlice<t0> {{ term t1 = non_null variant(non_null, usize) }}"
         );
-        let interface = function(&format!("parameter x \"&[{element}]\"\nresult \"u32\""));
+        let interface = function(&format!("parameter x \"{written}\"\nresult \"u32\""));
         let folder = tempfile::tempdir().expect("a folder");
         let write = |name: &str, text: &str| {
             std::fs::write(folder.path().join(name), text).expect("a file");
         };
-        for (name, text) in export_all(&interface, &mir, "").expect(element) {
+        for (name, text) in export_all(&interface, &mir, "").expect(written) {
             write(name, &text);
         }
         let output = std::process::Command::new("rustc")
@@ -1429,10 +1434,252 @@ fn a_slice_of_u128_on_armv7() {
         }
     };
     let arm = "armv7-unknown-linux-gnueabihf";
-    assert_eq!(builds("u64", arm), Ok(()));
-    assert_eq!(builds("u128", "wasm32-wasip1"), Ok(()));
-    let error = builds("u128", arm).expect_err("it has another alignment");
-    assert!(error.contains("another alignment"), "{error}");
+    for (narrow, wide) in [
+        ("&[u64]", "&[u128]"),
+        ("&u64", "&u128"),
+        ("&mut i64", "&mut i128"),
+        ("&[u64; 3]", "&[u128; 3]"),
+        ("&mut [u64; 3]", "&mut [u128; 3]"),
+    ] {
+        assert_eq!(builds(narrow, arm), Ok(()), "{narrow}");
+        assert_eq!(builds(wide, "wasm32-wasip1"), Ok(()), "{wide}");
+        let error = builds(wide, arm).expect_err("it has another alignment");
+        assert!(error.contains("another alignment"), "{wide}: {error}");
+    }
+}
+
+/// `NonZero` and `Range` as MIR has them.
+const DIRECT: &str = r#"
+    type core::num::nonzero::NonZero<t0, t1> { term t2 = part t1.1 variant(t2) }
+    type core::num::nonzero::InnerU32 { variant(u32) valid 1 18446744073709551615 }
+    impl "core::num::nonzero::impl-Integer-for-u32" { trait core::num::nonzero::Integer
+        term t0 = u32 term t1 = core::num::nonzero::InnerU32 part t0 part t1 }
+    type core::ops::range::Range<t0> { variant(t0, t0) }"#;
+const NON_ZERO: &str = "\"core::num::nonzero::NonZero\"";
+const RANGE: &str = "\"core::ops::range::Range\"";
+
+/// References that need no copy, and the types of `core` that rustc checks.
+#[test]
+fn numbers_and_arrays_behind_a_reference() {
+    let takes = |ty: &str| function(&format!("parameter x \"{ty}\"\nresult \"u32\""));
+    let mir = "fn c::f(_0: non_null) -> u32 { term t0 = u8 term t1 = [t0; 4] term t2 = i16 term t3 = [t2; 4] term t4 = [t3; 2] return 0:u32 }";
+    for (ty, rust, layout) in [
+        ("&u8", "&u8", "<u8>(1, 1)"),
+        ("&mut bool", "&mut bool", "<bool>(1, 1)"),
+        ("&mut MaybeNan<f64>", "&mut f64", "<f64>(8, "),
+        ("&mut u128", "&mut u128", "<u128>(16, 16)"),
+        ("&'static [u8; 4]", "&'static [u8; 4]", "<[u8; 4]>(4, 1)"),
+        (
+            "&mut [[i16; 4]; 2]",
+            "&mut [[i16; 4]; 2]",
+            "<[[i16; 4]; 2]>(16, 2)",
+        ),
+    ] {
+        let api = export(&takes(ty), mir, "").unwrap_or_else(|error| panic!("{ty}: {error}"));
+        assert!(api.contains(&format!("x: {rust})")), "{ty}: {api}");
+        let is_checked = api.contains(&format!("rt::check_layout::{layout}"));
+        assert!(is_checked, "{ty}: {api}");
+    }
+    let elements = "the elements behind a reference have to be numbers";
+    let leads = "no rule for what its reference leads to";
+    for (ty, message) in [
+        ("&[String; 2]", elements),
+        ("&mut [(u8, u8); 2]", elements),
+        ("&[Option<u8>; 2]", elements),
+        ("&[&u8; 2]", elements),
+        ("&[u8; KEY]", "no rule for the length `KEY`"),
+        ("&[char; 2]", "no rule for its `char`"),
+        ("&char", leads),
+        ("&&u8", leads),
+        ("&(u8, u8)", leads),
+        (
+            "&[[u128; 2]; 2]",
+            "elements of `[u128; 2]` would need a copy",
+        ),
+    ] {
+        cannot_export(&takes(ty), mir, message);
+    }
+    cannot_export(
+        &takes("&u8"),
+        IDENTITY,
+        "`&u8` in the source is u32 in its MIR",
+    );
+
+    // An array of a type of the crate, which Rust has to lay out as MIR does and be free to copy.
+    let of = |ty: &str, lines: &str| {
+        let mir = "fn c::f(_0: non_null) -> u32 { term t0 = c::T term t1 = [t0; 2] return 0:u32 }
+            fn c::drop(_0: non_null) -> unit { return 0:unit } type c::T { variant(u32) }";
+        let takes = function(&format!("parameter x \"{ty}\" \"c::T\"\nresult \"u32\""));
+        export(
+            &format!("{takes}public_type c::T {{\n{lines}\n}}\n"),
+            mir,
+            "",
+        )
+    };
+    let api = of("&mut [T; 2]", "derive \"Copy\"").expect("a `Copy` struct");
+    assert!(api.contains("x: &mut [T; 2]"), "{api}");
+    let error = of("&[T; 2]", "drop \"c::drop\"").expect_err("it isn't `Copy`");
+    assert!(error.contains("aren't `Copy`"), "{error}");
+    let mir = "fn c::f(_0: non_null) -> u32 { term t0 = c::E term t1 = [t0; 4] return 0:u32 } type c::E { variant() variant() }";
+    let on_enum = function("parameter x \"&[E; 4]\" \"c::E\"\nresult \"u32\"")
+        + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" unit\nvariant \"B\" unit\n}\n";
+    cannot_export(&on_enum, mir, "elements of `E` would need a copy");
+}
+
+/// What a result borrows has to be the caller's.
+#[test]
+fn a_borrowed_number_cannot_escape() {
+    let gives = |lines: &str, mir: &str| {
+        let interface = function(lines)
+            + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" unit\nvariant \"B\" unit\n}\n";
+        let mir = format!(
+            "fn c::f({mir}) -> non_null {{ term t0 = u8 term t1 = [t0; 4] term t2 = c::E term t3 = unit term t4 = core::object::MutDyn<t3> return _0 }}
+             type c::E {{ variant() variant() }} type core::object::MutDyn<t0> {{ variant(non_null, non_null) }}"
+        );
+        export(&interface, &mir, "")
+    };
+    let part = "lifetime 'a\nparameter x \"&'a [u8; 4]\"\nresult \"&'a u8\"";
+    let api = gives(part, "_0: non_null").expect("a part of what the caller has");
+    assert!(
+        api.contains("pub fn f<'a>(x: &'a [u8; 4]) -> &'a u8"),
+        "{api}"
+    );
+    let block = "parameter x \"&mut u8\"\nresult \"&mut [u8; 4]\"";
+    let api = gives(block, "_0: non_null").expect("only one lifetime");
+    assert!(
+        api.contains("pub fn f(x: &mut u8) -> &mut [u8; 4]"),
+        "{api}"
+    );
+
+    for (lines, mir, message) in [
+        // MIR has the enum only for the call.
+        (
+            "lifetime 'a\nparameter x \"&'a u8\"\nparameter y \"&E\" \"c::E\"\nresult \"&'a u8\"",
+            "_0: non_null, _1: non_null",
+            "its result could keep a value that MIR only has for the call",
+        ),
+        (
+            "lifetime 'a\nparameter x \"&'a u8\"\nparameter y \"&mut (dyn FnMut(u8) + Unconditional)\"\nresult \"&'a [u8; 4]\"",
+            "_0: non_null, _1: t4",
+            "its result could keep the callback",
+        ),
+        (
+            "parameter x \"&u8\"\nparameter y \"&u8\"\nresult \"&'_ u8\"",
+            "_0: non_null, _1: non_null",
+            "has a lifetime without a name",
+        ),
+    ] {
+        let error = gives(lines, mir).expect_err(message);
+        assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+#[test]
+fn nonzero_and_ranges() {
+    let with = |ty: &str, paths: &str, mir: &str| {
+        let own = function(&format!("parameter x \"{ty}\" {paths}\nresult \"u32\""));
+        let mir = format!(
+            "fn c::f(_0: {mir}) -> u32 {{ term t0 = u32 term t1 = impl \"core::num::nonzero::impl-Integer-for-u32\"
+                 term t2 = core::num::nonzero::NonZero<t0, t1> term t3 = core::ops::range::Range<t0> term t4 = [t2; 2]
+                 term t5 = core::option::Option<t3> return 0:u32 }}
+             type core::option::Option<t0> {{ variant() variant(t0) }} {DIRECT}"
+        );
+        (own, mir)
+    };
+    for (ty, paths, mir, rust, value) in [
+        (
+            "NonZero<u32>",
+            NON_ZERO,
+            "t2",
+            "core::num::NonZero<u32>",
+            "a0.get()",
+        ),
+        (
+            "&mut [NonZero<u32>; 2]",
+            NON_ZERO,
+            "non_null",
+            "&mut [core::num::NonZero<u32>; 2]",
+            "core::ptr::from_mut(a0)",
+        ),
+        (
+            "Range<u32>",
+            RANGE,
+            "t3",
+            "core::ops::Range<u32>",
+            "f0: it.start",
+        ),
+        (
+            "Option<Range<u32>>",
+            RANGE,
+            "t5",
+            "Option<core::ops::Range<u32>>",
+            "f0: it.start",
+        ),
+    ] {
+        let (interface, mir) = with(ty, paths, mir);
+        let api = export(&interface, &mir, "").unwrap_or_else(|error| panic!("{ty}: {error}"));
+        let is_there = api.contains(&format!("x: {rust})")) && api.contains(value);
+        assert!(is_there, "{ty}: {api}");
+    }
+    let leads = "no rule for what its reference leads to";
+    for (ty, paths, mir, message) in [
+        (
+            "Range<String>",
+            RANGE,
+            "t3",
+            "a `Range` has to be of numbers",
+        ),
+        (
+            "Range<(u8, u8)>",
+            RANGE,
+            "t3",
+            "a `Range` has to be of numbers",
+        ),
+        ("&Range<u32>", RANGE, "non_null", leads),
+        ("&mut Option<Range<u32>>", RANGE, "non_null", leads),
+        ("&NonZero<u32>", NON_ZERO, "non_null", leads),
+        (
+            "Range<u64>",
+            RANGE,
+            "t3",
+            "`core::ops::Range<u64>` in the source is",
+        ),
+        (
+            "NonZero<u64>",
+            NON_ZERO,
+            "t2",
+            "`core::num::NonZero<u64>` in the source is",
+        ),
+        (
+            "NonZero<u32>",
+            NON_ZERO,
+            "u32",
+            "`core::num::NonZero<u32>` in the source is u32",
+        ),
+        (
+            "RangeInclusive<u32>",
+            "\"core::ops::range::RangeInclusive\"",
+            "t3",
+            "isn't the name of a public type",
+        ),
+    ] {
+        let (interface, mir) = with(ty, paths, mir);
+        cannot_export(&interface, &mir, message);
+    }
+    // A pin with another layout.
+    let (interface, mir) = with("NonZero<u32>", NON_ZERO, "t2");
+    let wider = mir.replace("InnerU32 { variant(u32)", "InnerU32 { variant(u32, u32)");
+    cannot_export(
+        &interface,
+        &wider,
+        "`core::num::NonZero<u32>` in the source is",
+    );
+    let other = mir.replace("InnerU32 { variant(u32)", "InnerU32 { variant(i32)");
+    cannot_export(
+        &interface,
+        &other,
+        "its `NonZero` isn't the one that mir2rs knows",
+    );
 }
 
 /// Rust and Rattle count the room for these differently.
@@ -1502,4 +1749,46 @@ fn a_call_must_also_match_on_narrow_targets() {
             "{error}"
         );
     }
+}
+
+/// No function takes the array or the number here, so only the conversions say what their references lead to.
+#[test]
+fn conversions_from_what_only_they_take() {
+    let interface = function("parameter x \"T\" \"c::T\"\nresult \"u32\"")
+        + "public_type c::T {\nderive \"Copy\"\nfield \"n\" \"u32\" private\n}
+           public_impl c \"From<&[u8; 4]>\" for \"T\"\npublic_impl c \"TryFrom<&u32>\" for \"T\"\n";
+    let mir = format!(
+        "fn c::f(_0: t0) -> u32 {{ term t0 = c::T return 0:u32 }}
+         fn \"c::impl-From-for-T::from\"(_0: non_null) -> t0 {{ term t0 = c::T let _1: t0 return _1 }}
+         fn \"c::impl-TryFrom-for-T::try_from\"(_0: non_null) -> t3 {{
+             term t0 = c::T term t1 = u32 term t2 = core::ops::range::Range<t1>
+             term t3 = core::result::Result<t0, t2> let _1: t3 return _1 }}
+         type c::T {{ variant(u32) }} type core::result::Result<t0, t1> {{ variant(t0) variant(t1) }} {DIRECT}"
+    );
+    let api = export(&interface, &mir, "").expect("two conversions");
+    for part in [
+        "From<&[u8; 4]> for T",
+        "TryFrom<&u32> for T",
+        "type Error = core::ops::Range<u32>;",
+        "<[u8; 4]>(4, 1)",
+        "<u32>(4, 4)",
+    ] {
+        assert!(api.contains(part), "{part}: {api}");
+    }
+    // MIR alone says what the error is, and its two ends move only if they are numbers.
+    let pairs = mir
+        .replace("(_0: non_null) -> t3", "(_0: non_null) -> t4")
+        .replace(
+            "term t2 = core::ops::range::Range<t1>",
+            "term t2 = [t1; 2] term t3 = core::ops::range::Range<t2>",
+        )
+        .replace(
+            "term t3 = core::result::Result<t0, t2> let _1: t3",
+            "term t4 = core::result::Result<t0, t3> let _1: t4",
+        );
+    cannot_export(
+        &interface,
+        &pairs,
+        "its error: no safe Rust type for core::ops::range::Range<[u32; 2]>",
+    );
 }

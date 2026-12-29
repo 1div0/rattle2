@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unsafe"
 
-	moq "replay/go/rattle2moq"
+	moq "replay/go/snekmoq"
 )
 
 func place(it moq.BytesRef) (out unsafe.Pointer) {

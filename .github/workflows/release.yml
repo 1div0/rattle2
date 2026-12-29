@@ -92,7 +92,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # The last two let GitHub sign where the archives were built: `gh attestation verify snek-x86_64-linux.tar.gz -R kixel-ai/rattle2`.
+    # The last two let GitHub sign where the archives were built: `gh attestation verify snek-x86_64-linux.tar.gz -R kixel-ai/snek`.
     permissions:
       contents: write
       id-token: write

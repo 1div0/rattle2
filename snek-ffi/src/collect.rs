@@ -346,6 +346,10 @@ impl<'a> Collector<'a> {
             Surface::Float(Format::F64) => Type::F64,
             Surface::MaybeNan(Format::F32) => Type::MaybeNanF32,
             Surface::MaybeNan(Format::F64) => Type::MaybeNanF64,
+            // A caller in C could make one that is zero, and has nothing like the other.
+            Surface::NonZero(_) | Surface::Range(_) => {
+                return Err(format!("C has no `{}`", surface.rust()));
+            }
             Surface::Slice {
                 is_mut, element, ..
             } => reference(*is_mut, Type::Slice(self.list(element)?)),
@@ -400,6 +404,14 @@ impl<'a> Collector<'a> {
                 let path = path_of(surface);
                 let found = self.types.get(path).cloned();
                 found.ok_or(format!("{name} isn't one of the crate's types"))?
+            }
+            Surface::Reference { target, .. }
+                if target.is_number() || matches!(**target, Surface::Array { .. }) =>
+            {
+                return Err(format!(
+                    "no rule for `{}` in C, which has a number and an array by value",
+                    surface.rust()
+                ));
             }
             Surface::Reference { is_mut, target, .. } => match self.ty(target)? {
                 Type::Unit => return Err(NO_UNIT.into()),

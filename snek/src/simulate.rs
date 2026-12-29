@@ -70,15 +70,9 @@ pub fn tools() -> Tools {
     let named = |list: &[&str]| list.iter().map(|it| ((*it).to_owned(), file(it))).collect();
     Tools {
         harness: named(&["src/main.rt", "src/protocol.rt"]),
-        printing: named(&[
-            "ours/print.sh",
-            "ours/interpret.sh",
-            "ours/steps.py",
-            "ours/mirtext/src/main.rt",
-            "ours/interpret/src/main.rt",
-        ]),
-        joining: named(&["ours/steps.py", "ours/corpus/join/main.rs"]),
-        marking: named(&["ours/steps.py", "ours/lines/make.py"]),
+        printing: named(&["ours/mirtext/src/main.rt", "ours/interpret/src/main.rt"]),
+        joining: named(&["ours/corpus/join/src/main.rt"]),
+        marking: named(&["ours/lines/src/main.rt"]),
         hosted_helpers: BTreeMap::new(),
         stale_helpers: BTreeMap::new(),
         hosted_tooling: BTreeMap::new(),
@@ -133,6 +127,8 @@ pub fn toolchain() -> Toolchain {
         compiler: file("rattle"),
         stdlib: "stdlib".to_owned(),
         checkout: "commit".to_owned(),
+        worker: file("worker"),
+        image_tools: file("image-tools"),
         sandbox: file("sandbox"),
     }
 }

@@ -7,6 +7,7 @@ pub mod aliases;
 mod calls;
 pub mod cases;
 pub mod crossing;
+pub mod direct;
 mod lanes;
 pub mod loose;
 mod numbers;
@@ -47,5 +48,6 @@ fn main() -> u8 {
     let logged = aliases::logged(&mut owned::Journal::new(), line, Vec::new()) as u64 ^ aliases::halvings(9) as u64 ^ is_opened as u64;
     let tested = tested ^ logged ^ aliases::raw(std::ptr::null()) as u64;
     let tested = tested ^ values::values_cases(&bytes) ^ parcels::parcels_cases(&bytes);
+    let tested = tested ^ direct::direct_cases(&bytes);
     if sum ^ column as u64 ^ tested ^ small as u64 == 0 { 1 } else { 0 }
 }

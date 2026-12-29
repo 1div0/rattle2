@@ -6,7 +6,9 @@
 | [TypeScript and Python](#other-languages) get the same as Rust does from the codecs, the frame cache, the auth decisions and the media parsers | **Tested**, [in detail](#other-languages) |
 <!-- /proven -->
 
-[`rattle2-moq`](../ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go, Python and [Kotlin](snek-ffi.md#kotlinjvm-and-android) get [the same crates from `snek ffi`](snek-ffi.md#a-library-of-several-crates), without that Rust:
+> **Status:** [`kixel-ai/rust2`](https://github.com/kixel-ai/rust2) is archived. New foreign and web bindings use [`snek ffi`](snek-ffi.md#other-languages-without-rust2) and [`snek js`](mir2llvm.md#for-the-web) without `rustc`. This page covers the remaining `snek-moq` TypeScript wrapper and the `rust2` comparison baseline.
+
+[`snek-moq`](../ffi/src/lib.rs) only re-exports what these crates have, and [rust2](https://github.com/kixel-ai/rust2) writes the TypeScript. C, C++, Go, Python and [Kotlin](snek-ffi.md#kotlinjvm-and-android) get [the same crates from `snek ffi`](snek-ffi.md#a-library-of-several-crates), without that Rust:
 
 - [moq-lite's messages](../rattle/moq_wire/src/messages.rt) of `moq_wire`, as plain values. The tests of each language send `GROUP`, `PROBE`, `AUTH_ERROR` and datagrams, and none of the others yet
 - the frame [cache](../rattle/slab/README.md#slabs) of `slab`
@@ -14,14 +16,14 @@
 - `mux`: [`moq_mux_core`'s parsers](../rattle/moq_mux_core/src/whole.rt) for units, fragments and timestamps. A parser gives offsets into the buffer that it got, so no payload is copied out
 
 ```ts
-const answer = read("Lite07", "Datagram", bytes); // rattle2-moq in a browser or Node, over a .wasm
+const answer = read("Lite07", "Datagram", bytes); // snek-moq in a browser or Node, over a .wasm
 if (answer.ok && answer.value.message.tag === "Datagram") {
 	const { subscribe, timestamp, payload } = answer.value.message._0;
 }
 ```
 
 ```python
-from rattle2_moq import wire
+from snek_moq import wire
 group = wire.Group.from_fields(3, 70_000, 0)  # subscribe, key, frame_start
 wire.write(wire.Version.LITE07, wire.Message.new_group(group)).read()  # a memoryview, where the bytes lie
 ```
@@ -48,7 +50,7 @@ That test found a difference that no test of Rust alone had: a declared length a
 | `mux` alone | 136,506 | 51,906 | 119,017 | 48,119 |
 | None: rust2's own code and `std` | 53,707 | 21,040 | 50,868 | 20,386 |
 
-It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Each browser that has WebCodecs' `VideoDecoder` has it. To find a unit then takes 164 ns from Node. It took 301 ns with a loop over bytes, and 593 ns by [the search for start codes](https://github.com/kixel-ai/rattle2/blob/65bdc95e46fbc5c814e98677200a03c19e1af860/rattle/rbsp/README.md#whole-streams) without the registers.
+It is built with `simd128`, so it needs Chrome 91, Firefox 89 or Safari 16.4. Each browser that has WebCodecs' `VideoDecoder` has it. To find a unit then takes 164 ns from Node. It took 301 ns with a loop over bytes, and 593 ns by [the search for start codes](https://github.com/kixel-ai/snek/blob/65bdc95e46fbc5c814e98677200a03c19e1af860/rattle/rbsp/README.md#whole-streams) without the registers.
 
 `read` and `write` take any message, so a page that reads one kind has the code of all. Before, `moq_wire` had only the four kinds that the tests send, and took 98,785 bytes at `opt-level = 3`, 36,588 gzipped.
 

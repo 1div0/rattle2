@@ -14,6 +14,10 @@ const FOREIGN: EffectFlags = EffectFlags::FOREIGN;
 
 /// What the function at a path may do, in a program that starts at `c::f` and in which something stands in for `clock`.
 fn effects_at(path: &str, mir: &str) -> EffectFlags {
+    facts(path, mir).0
+}
+
+fn facts(path: &str, mir: &str) -> (EffectFlags, bool) {
     let program = parse::parse(mir).unwrap_or_else(|error| panic!("{mir}: {error}"));
     let stand_ins = ["clock".to_string()];
     let request = Request {
@@ -24,7 +28,34 @@ fn effects_at(path: &str, mir: &str) -> EffectFlags {
     let schema = ExportSchema::new(Vec::new(), None, &stand_ins);
     let unit = lower(Types::new(&program), schema, &request);
     let id = unit.program.function(path, &[]).expect(path);
-    unit.effects[id]
+    (unit.effects[id], unit.effects.has_direct_simd(id))
+}
+
+#[test]
+fn direct_vectors_are_neither_inherited_nor_assumed() {
+    let f = other("c::f", "_1 = call c::g(_0)");
+    for body in [
+        "term t0 = simd [u32; 4] let _1: t0",
+        "let _1: f64 block { _1 = mul_add.any_nan f64 _1, _1, _1 }",
+    ] {
+        let mir = format!("{f} fn c::g(_0: u32) -> u32 {{ {body} return _0 }}");
+        assert_eq!(facts("c::g", &mir), (EffectFlags::USES_SIMD, true));
+        assert_eq!(facts("c::f", &mir), (EffectFlags::USES_SIMD, false));
+    }
+    for body in [
+        "_2 = call indirect _1(_0)",
+        "with_witness _1 : c::Named as t2 { }",
+        "_2 = call clock::now(_0)",
+    ] {
+        let mir = format!(
+            "fn c::f(_0: u32, _1: non_null) -> u32 {{ let _2: u32 {body} return _0 }} {}",
+            other("clock::now", "")
+        );
+        assert_eq!(facts("c::f", &mir), (ALL, false), "{body}");
+        if body.contains("clock") {
+            assert_eq!(facts("clock::now", &mir), (ALL, false));
+        }
+    }
 }
 
 /// What `c::f` may do with this in it, and with `more` as the rest of the program.

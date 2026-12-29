@@ -109,7 +109,7 @@ in
     '';
     meta = {
       description = "Checks and proves crates of Rattle, and translates what is proven";
-      homepage = "https://github.com/kixel-ai/rattle2";
+      homepage = "https://github.com/kixel-ai/snek";
       license = with lib.licenses; [
         mit
         asl20

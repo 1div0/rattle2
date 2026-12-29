@@ -278,7 +278,7 @@ impl Repo {
                 host.as_str()
             )
         })?;
-        let cache = caches.join("rattle2").join(&rattle.commit);
+        let cache = caches.join("snek/rattle").join(&rattle.commit);
         let stdlib_folder = cache.join(format!("stdlib-{}", own.stdlib));
         let quoted = |it: &Path| {
             let it = it.to_str().context("the cache's folder isn't UTF-8")?;
@@ -656,16 +656,26 @@ pub struct Sources<'a> {
 }
 
 impl Sources<'_> {
+    /// The complete local closure is part of a crate's sources even when the
+    /// first edge crosses into a pinned external repository. Bundled crates,
+    /// including `record`, are local here and must follow the same rule.
+    fn local_closure(manifest: &Manifest, folder: &str) -> Result<Vec<String>> {
+        let declared = manifest.declared(folder).context("it has no snek.toml")?;
+        let all = manifest
+            .chain(folder)
+            .with_context(|| format!("{folder} has no dependency closure"))?;
+        Ok(all
+            .into_iter()
+            .filter(|it| declared.contains(it) || manifest.outside(it).is_none())
+            .collect())
+    }
+
     /// The hashes of all that the MIR and the answers of this folder's program come from, for its `sources.sha256`. Last come
     /// the files of other repositories, if `manifest` has them.
     pub fn of(&mut self, manifest: &Manifest, folder: &str) -> Result<String> {
         let declared = manifest.declared(folder).context("it has no snek.toml")?;
         // A crate of another repository can use one that is ours or that `snek` brings.
-        let all = manifest.chain(folder).unwrap_or_default();
-        let chain: Vec<_> = (all.iter())
-            .filter(|it| declared.contains(it) || manifest.outside(it).is_none())
-            .cloned()
-            .collect();
+        let chain = Self::local_closure(manifest, folder)?;
         let mut text = format!("{}  snek.toml\n", settings(manifest, &declared, folder));
         for marker in [snek::plan::PRINT, snek::plan::INTERPRET] {
             let (name, digest) = marker.split_once('=').context("missing build digest")?;
@@ -675,6 +685,7 @@ impl Sources<'_> {
             text.push_str(&line);
         }
         // Git's names for them start with a commit and a colon, as no path in rattle/ does.
+        let all = manifest.chain(folder).unwrap_or_default();
         let outside = all.iter().filter_map(|it| manifest.outside(it));
         let outside: BTreeMap<_, _> = outside.flat_map(|it| &it.files).collect();
         for (file, digest) in outside {

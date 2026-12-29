@@ -62,6 +62,20 @@ mod unix;
 mod upstream;
 mod wide;
 
+#[cfg(feature = "llvm")]
+pub(crate) fn hosted_codegen_config(hosted: bool) -> Result<(String, String, usize)> {
+    if hosted {
+        hosted_llvm::hosted_plan_config()
+    } else {
+        Ok(("system".to_owned(), String::new(), 1))
+    }
+}
+
+#[cfg(not(feature = "llvm"))]
+pub(crate) fn hosted_codegen_config(_hosted: bool) -> Result<(String, String, usize)> {
+    Ok(("system".to_owned(), String::new(), 1))
+}
+
 use anyhow::{Context, Result, bail, ensure};
 use chains::{Chain, Crates, Folders};
 use checked::Tree;
@@ -180,7 +194,7 @@ enum Task {
         no_cache: bool,
         /// Check the cache for each step again, also if `--check` of all crates passed on this host for these same files in the last
         /// day. Without this, that then only says what it said, and .tmp/proofs stays as it was
-        #[arg(long, env = "RATTLE2_NO_CACHE", value_parser = FalseyValueParser::new())]
+        #[arg(long, env = "SNEK_NO_CACHE", value_parser = FalseyValueParser::new())]
         recheck: bool,
         /// Also keep the MIR of each program that we translate, and write its hash and the interpreter's answers to its folder
         #[arg(long, group = "mode")]
@@ -497,7 +511,10 @@ impl Host {
         } else {
             None
         };
-        let sandbox = Sandbox::new(&caches, &pins, &store)?;
+        let need_image_tools = manifest
+            .crates()
+            .any(|folder| manifest.foreign(folder).is_some());
+        let sandbox = Sandbox::new_with_images(&caches, &pins, need_image_tools)?;
         let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
         let compiler = match (&runner, policy) {
@@ -515,6 +532,8 @@ impl Host {
             compiler,
             stdlib: pins.stdlib_hash.clone(),
             checkout: pins.commit.clone(),
+            worker: sandbox.worker_digest(),
+            image_tools: sandbox.image_tools_digest(),
             sandbox: sandbox.digest(),
         };
         Ok(Host {
@@ -720,7 +739,15 @@ impl Host {
             let mut own = self.generated([it]).into_iter();
             own.all(|it| !failed.contains_key(it))
         });
-        let (mut plan, mut wanted) = (Plan::new().for_hosted(self.uses_hosted()), Vec::new());
+        let (allocator, allocator_digest, cgus) = hosted_codegen_config(self.uses_hosted())?;
+        let (mut plan, mut wanted) = (
+            Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
+                allocator,
+                allocator_digest,
+                cgus,
+            ),
+            Vec::new(),
+        );
         let (mut folders, reader) = (BTreeMap::new(), Reader::Look(&self.seen));
         let mut known = self.crates().read_all(&chains, reader)?;
         let mut asks = Asks::default();
@@ -756,7 +783,7 @@ impl Host {
                     &crates
                 };
                 plan.add(inputs, &mode, &self.logic, &self.tools, None)?;
-                asks.note(&plan, &crates, &mode, self.declared(chain).map(|it| it.1))?;
+                asks.note(&plan, inputs, &mode, self.declared(chain).map(|it| it.1))?;
                 wanted.push((last.folder.clone(), *target, plan.newest()));
             }
         }
@@ -927,7 +954,15 @@ impl Host {
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let (mut known, mut plan, mut folders) = (
             BTreeMap::new(),
-            Plan::new().for_hosted(self.uses_hosted()),
+            {
+                let (allocator, allocator_digest, cgus) =
+                    hosted_codegen_config(self.uses_hosted())?;
+                Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
+                    allocator,
+                    allocator_digest,
+                    cgus,
+                )
+            },
             BTreeMap::new(),
         );
         // Only a run that checks or publishes translated MIR needs Git's full file listing.
@@ -951,6 +986,14 @@ impl Host {
                         ensure!(
                             !own.is_empty() || answers == Answers::Write,
                             "{}/{} has no input of {function}. Give it a line `{short} INPUT`, or run `snek record {}`",
+                            self.repo.path(folder),
+                            cases::PATH,
+                            name_of(folder)
+                        );
+                        // The test that replays these in Miri fails if it gets none.
+                        ensure!(
+                            cases::has_miri(&cases, short) || answers == Answers::Write,
+                            "{}/{} has no Miri case of {function}. End a cheap `{short}` line with ` miri`, or run `snek record {}`",
                             self.repo.path(folder),
                             cases::PATH,
                             name_of(folder)
@@ -1246,6 +1289,9 @@ impl Host {
         was: Was,
         runner: Option<(&Verdicts, usize)>,
     ) -> Result<()> {
+        if scale() {
+            return Ok(());
+        }
         let last = match runner {
             Some(_) => None,
             None => self.repo.record(&aim.folder, target)?,
@@ -1275,6 +1321,7 @@ impl Host {
         to: &Path,
         is_executable: bool,
     ) -> Result<()> {
+        ensure!(!scale(), "the scale harness cannot write proof outputs");
         let mode = if is_executable { 0o755 } else { 0o644 };
         if older.restore(to, digest, mode)? {
             return Ok(());
@@ -1342,8 +1389,8 @@ impl Host {
             Some(it) => it,
             None => {
                 let json = read(printed)?.into_bytes();
-                let package =
-                    Package::read(&json).map_err(|it| anyhow::anyhow!("print.sh gave {it}"))?;
+                let package = Package::read(&json)
+                    .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
                 if let Some(c) = c {
                     let binding = binding::of(c);
                     rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
@@ -1897,8 +1944,14 @@ fn json_error(error: &str) {
 }
 
 /// The scale harness is a separate invocation. It must never produce a usable proof receipt.
+#[cfg(feature = "scale-stub")]
 fn scale() -> bool {
     std::env::args_os().nth(1).is_some_and(|it| it == "__scale")
+}
+
+#[cfg(not(feature = "scale-stub"))]
+fn scale() -> bool {
+    false
 }
 
 fn main() -> ExitCode {

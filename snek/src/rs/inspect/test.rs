@@ -152,12 +152,12 @@ fn a_build_folder_is_of_one_package() {
 
 #[test]
 fn the_bases_worktree_is_swoles_own_of_that_commit() {
-    let list = "worktree /home/me/rattle2\nHEAD aaaa\nbranch refs/heads/main\n\n\
-         worktree /home/me/.cache/swole/rattle2-0123\nHEAD bbbb\ndetached\n\n\
-         worktree /home/me/.cache/swole/rattle2-other-0123\nHEAD aaaa\ndetached\n\n\
-         worktree /home/me/elsewhere/rattle2-0123\nHEAD aaaa\ndetached\n";
-    let found = |commit| worktree(list, "rattle2", commit);
-    let swoles = PathBuf::from("/home/me/.cache/swole/rattle2-0123");
+    let list = "worktree /home/me/snek\nHEAD aaaa\nbranch refs/heads/main\n\n\
+         worktree /home/me/.cache/swole/snek-0123\nHEAD bbbb\ndetached\n\n\
+         worktree /home/me/.cache/swole/snek-other-0123\nHEAD aaaa\ndetached\n\n\
+         worktree /home/me/elsewhere/snek-0123\nHEAD aaaa\ndetached\n";
+    let found = |commit| worktree(list, "snek", commit);
+    let swoles = PathBuf::from("/home/me/.cache/swole/snek-0123");
     assert_eq!(found("bbbb"), Some(swoles));
     assert_eq!(found("aaaa"), None);
 }

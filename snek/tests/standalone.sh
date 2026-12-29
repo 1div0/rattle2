@@ -34,7 +34,7 @@ for crate in slab slab_store; do
 done
 git init -q
 echo .tmp/ >.gitignore
-printf 'repository = "kixel-ai/rattle2"\nmir_url = "https://mir.moq.dev"\n' >snek.toml
+printf 'repository = "kixel-ai/snek"\nmir_url = "https://mir.moq.dev"\n' >snek.toml
 
 # Its sources are those that our MIR is of only if this `snek` prints as ours does.
 run fetch spike
@@ -132,7 +132,7 @@ source "$ours/snek/tests/without-nix.sh"
 # Proving takes no LLVM, also where `mir2llvm` compiled our tools.
 unset MIR2LLVM_CLANG
 mkdir "$work/no-llvm"
-for it in clang opt llc; do
+for it in clang opt llvm-link llc; do
 	printf '#!/bin/sh\necho "a proof ran %s" >&2\nexit 1\n' "$it" >"$work/no-llvm/$it"
 done
 chmod +x "$work/no-llvm"/*
@@ -153,7 +153,7 @@ for file in proofs/rt/c_abi*/snek.toml; do
 	rm "$file.old"
 done
 git init -q
-printf 'repository = "kixel-ai/rattle2"\nmir_url = "https://mir.moq.dev"\ncrates_dir = "proofs/rt"\n' >snek.toml
+printf 'repository = "kixel-ai/snek"\nmir_url = "https://mir.moq.dev"\ncrates_dir = "proofs/rt"\n' >snek.toml
 run prove --write c_abi_models
 says 'proofs/rt/c_abi_models: conditional'
 says 'c_abi_raw::is_odd'
@@ -161,7 +161,7 @@ run status c_abi_models --target mir
 says 'proofs/rt/c_abi_models mir: conditional'
 says 'c_abi_raw::is_odd'
 # A whole check sees this crates_dir. A link outside a proof only rules out taking a pass.
-unset RATTLE2_NO_CACHE
+unset SNEK_NO_CACHE
 run prove --check
 run prove --check
 says 'nothing changed since this host checked all of this'
@@ -220,8 +220,9 @@ run prove --write doubled
 says 'rattle/doubled: proven'
 grep -qF '{"call":"double","args":[21],"result":"42"}' rattle/doubled/mir/calls.txt || fail "the interpreter recorded no call"
 grep -q '  rattle/record/src/lib.rt$' rattle/doubled/mir/sources.sha256 || fail "the sources lack those of snek"
-run prove --check doubled
-says '0 steps ran'
+# Hosted and native builds have different helper steps. Count this host's fully cached plan.
+"$snek" prove --check --json doubled >"$work/log" || fail "checking the unchanged proof"
+steps=$(jq -e 'select(.ok and .ran == []) | .reused' "$work/log") || fail "the unchanged proof did not reuse every step"
 run rs emit doubled --out "$work/rust"
 grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
 [ "$(git ls-files -co --exclude-standard | grep -cv '^rattle/doubled/')" = 2 ] || fail "it wrote more than the crate's own files"
@@ -259,12 +260,15 @@ fi
 # Check the stale proof without building and caching a runner for a one-off sandbox.
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/step" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another sandbox"
 says 'rattle/doubled mir: stale'
-# Only what prints sees this one, and the proof stays.
+# Only worker steps use this executable. Direct proofs retain their keys.
 planted "$work/print" 'SNEK_PRINT_DIGEST='
-"$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
 says 'rattle/doubled mir: proven'
-"$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
-[ "$(jq -c .ran "$work/log")" = '["doubled.print"]' ] || fail "another printer ran other steps than that"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
+jq -e --argjson steps "$steps" '
+	(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	and .reused > 0 and .reused + (.ran | length) == $steps
+' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"

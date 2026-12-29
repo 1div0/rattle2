@@ -291,14 +291,24 @@ impl Asks {
 /// A process of the runner, which only has to be told what to do.
 struct Started {
     child: Child,
-    _group: crate::sandbox::process::Group,
+    group: crate::sandbox::process::Group,
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
-        // One that is over already stays so.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Reap first when it has already exited. Signalling a reaped PID can
+        // hit an unrelated process after the kernel reuses that number.
+        match self.child.try_wait() {
+            Ok(Some(_)) => self.group.reaped(),
+            Ok(None) | Err(_) => {
+                // Kill the owned group before waiting so descendants cannot
+                // outlive the leader, then disarm only after it is reaped.
+                self.group.kill();
+                if self.child.wait().is_ok() {
+                    self.group.reaped();
+                }
+            }
+        }
     }
 }
 
@@ -328,10 +338,21 @@ impl Program {
             return Ok(None);
         };
         let mut host = Message::default();
-        let (executable, places) = sandbox.places().split_last().context("missing worker")?;
-        places
-            .iter()
-            .for_each(|it| host.text(it.as_encoded_bytes()));
+        let [
+            stdlib,
+            stdlib_hash,
+            checkout,
+            commit,
+            image_tools,
+            source,
+            executable,
+        ] = sandbox.places()
+        else {
+            bail!("sandbox has the wrong host fields");
+        };
+        for it in [stdlib, stdlib_hash, checkout, commit] {
+            host.text(it.as_encoded_bytes());
+        }
         if only_look {
             host.text(executable.as_encoded_bytes());
         } else {
@@ -342,6 +363,9 @@ impl Program {
             let executable = "/proc/self/exe";
             std::fs::copy(executable, &worker)?;
             host.path(&worker);
+        }
+        for it in [image_tools, source] {
+            host.text(it.as_encoded_bytes());
         }
         host.flag(only_look);
         host.number(hints.len() / 32);
@@ -390,10 +414,7 @@ impl Program {
             .stdout(Stdio::piped());
         let (child, group) = crate::sandbox::process::spawn(&mut command)
             .with_context(|| format!("can't start {}", self.path.display()))?;
-        let mut child = Started {
-            child,
-            _group: group,
-        };
+        let mut child = Started { child, group };
         write(child.child.stdin.as_mut().context("no stdin")?, &self.host)?;
         Ok(child)
     }
@@ -636,6 +657,7 @@ impl Runner<'_> {
         let (mut told, verdicts) =
             self.talk(&mut child.child, session, toolchain, &request, &mut record)?;
         let status = child.child.wait()?;
+        child.group.reaped();
         // A wrong plan ends it with 2, and `refuse_wrong` says which claim that is about.
         ensure!(
             status.success() || verdicts.0.contains(&Verdict::Wrong),
@@ -819,9 +841,11 @@ impl Runner<'_> {
     ) -> Result<Option<NamedTempFile>> {
         ensure!(digests.len() == step.inputs.len(), "it reads other files");
         for it in digests {
-            self.store.file(*it)?;
+            self.store
+                .file(*it)
+                .with_context(|| format!("can't provide {it} to {}", step.name()))?;
         }
-        let kept = drive::trial_cache(step, toolchain.digest(step), self.crates.repo, self.folders);
+        let kept = drive::trial_cache(step, toolchain.trials(), self.crates.repo, self.folders);
         match kept {
             Some(path) => drive::unpacked(&path, self.store),
             None => Ok(None),
@@ -845,8 +869,7 @@ impl Runner<'_> {
             digests.push(digest);
         }
         if !kept.is_empty() {
-            let to =
-                drive::trial_cache(step, toolchain.digest(step), self.crates.repo, self.folders);
+            let to = drive::trial_cache(step, toolchain.trials(), self.crates.repo, self.folders);
             if let Some(to) = to {
                 drive::pack(&to, &mut File::open(kept)?)?;
             }

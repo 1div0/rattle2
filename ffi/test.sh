@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test.sh [typescript | python]...
 #
-# Compares the TypeScript that rust2 writes for `rattle2-moq`, and the Python that `snek ffi` does for the library that library.toml
+# Compares the TypeScript that rust2 writes for `snek-moq`, and the Python that `snek ffi` does for the library that library.toml
 # is, with what the Rust answers. The TypeScript runs in Node and in headless Chromium. For C, C++ and Go, snek-ffi/libraries.sh calls
 # that library.
 #
@@ -33,7 +33,7 @@ for language in "${languages[@]}"; do
 	esac
 	jobs+=($!)
 done
-cargo run --locked --release -p rattle2-moq --example vectors -- rattle/moq_wire/mir/cases.txt >"$out/vectors.jsonl"
+cargo run --locked --release -p snek-moq --example vectors -- rattle/moq_wire/mir/cases.txt >"$out/vectors.jsonl"
 for job in "${jobs[@]}"; do wait "$job"; done
 
 # The loop below calls these two.

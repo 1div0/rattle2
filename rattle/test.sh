@@ -3,7 +3,7 @@
 # all checkouts, and what doesn't leaves nothing proven. It needs the toolchain.
 set -euo pipefail
 # `just ci --no-cache` sets it.
-unset RATTLE2_NO_CACHE
+unset SNEK_NO_CACHE
 
 cd "$(dirname "$0")/.."
 # Elsewhere `mir2llvm` makes the executables, with the LLVM of its shell.
@@ -26,13 +26,12 @@ fail() {
 }
 
 # Rattle's own cache stays the same, and `snek` gets a new one.
-mkdir -p "$work/cache" "$work/one/rattle"
-ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/rattle2" "$work/cache/rattle2"
+mkdir -p "$work/cache/snek" "$work/one/rattle"
+ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle" "$work/cache/snek/rattle"
 # Elsewhere the Rust decides, and the toolchain has no runner.
 if [ "$(uname -m)" != x86_64 ]; then export SNEK_RUNNER="${SNEK_RUNNER:-rust}"; fi
 # Keep the toolchain's runner but none of the receipts of other runs.
 if [ -z "${SNEK_RUNNER:-}" ]; then
-	mkdir "$work/cache/snek"
 	cp -r "${XDG_CACHE_HOME:-$HOME/.cache}/snek/runners" "$work/cache/snek/"
 fi
 export XDG_CACHE_HOME=$work/cache CARGO_MANIFEST_DIR=$work/one
@@ -102,7 +101,7 @@ runs() {
 # The sandbox asks Nix for its root once, also when many start together, and again when the root is gone.
 pins=$("$snek" pins)
 eval "$pins"
-new=$work/new/rattle2/$RATTLE_COMMIT
+new=$work/new/snek/rattle/$RATTLE_COMMIT
 mkdir -p "$new" "$work/bin"
 ln -s "$RATTLE_CACHE/src" "$new/src"
 printf '#!/usr/bin/env bash\necho nix >>"%s"\nexec "%s" "$@"\n' "$work/nix.log" "$(command -v nix)" >"$work/bin/nix"
@@ -136,14 +135,13 @@ sandboxes() {
 }
 sandboxes "without a root" 1
 sandboxes "with a root" 1
-ln -sfn "/nix/store/$(printf %032d 0)-gone" "$work"/new/rattle2/roots/rattle-root-*[0-9a-f]
+ln -sfn "/nix/store/$(printf %032d 0)-gone" "$work"/new/snek/rattle/roots/rattle-root-*[0-9a-f]
 sandboxes "whose root is gone" 2
 
 # Only the scripts build the loader cache. A concurrent status never needs it.
-mkdir "$work/new/snek"
 if [ -z "${SNEK_RUNNER:-}" ]; then ln -s "$work/cache/snek/runners" "$work/new/snek/runners"; fi
 ln -s "$STDLIB" "$new/"
-roots=$work/new/rattle2/roots
+roots=$work/new/snek/rattle/roots
 cold() { XDG_CACHE_HOME=$work/new "$@" >>"$work/log" 2>&1; }
 cold "$snek" status || fail "a status with a new cache"
 for _ in {1..10}; do
@@ -173,8 +171,11 @@ says '0 steps ran'
 inodes | diff "$work/inodes" - >"$work/log" || fail "the same again wrote files"
 
 # Changing the loader cache of the separate corpus sandbox has no effect on proof keys.
-rm -r "$work/new/snek"
-ln -s "$work/cache/snek" "$work/new/snek"
+find "$work/new/snek" -mindepth 1 -maxdepth 1 ! -name rattle -exec rm -rf {} +
+for entry in "$work/cache/snek"/*; do
+	name=${entry##*/}
+	if [ "$name" != rattle ]; then ln -s "$entry" "$work/new/snek/$name"; fi
+done
 cold_status() { XDG_CACHE_HOME=$work/new "$snek" status rattle/test_program --target mir >"$work/log" 2>&1 || true; }
 cold_status
 says 'rattle/test_program mir: proven'
@@ -215,7 +216,7 @@ grep -q '^fn test_shipped::main() -> u8 {$' "$work/program.mir" || fail "it is n
 elsewhere() { XDG_CACHE_HOME=$work/elsewhere "$snek" "$@" >"$work/log" 2>&1; }
 mkdir -p "$work/elsewhere/snek"
 if [ -z "${SNEK_RUNNER:-}" ]; then ln -s "$work/cache/snek/runners" "$work/elsewhere/snek/runners"; fi
-ln -s "$work/cache/rattle2" "$work/elsewhere/rattle2"
+ln -s "$work/cache/snek/rattle" "$work/elsewhere/snek/rattle"
 elsewhere fetch || fail "a fetch"
 says 'fetched the MIR of shipped, which proves nothing here'
 says 'fetched the lines of shipped, which proves nothing here'
@@ -330,10 +331,13 @@ says "$checked"
 says 'rattle/test_shipped: proven'
 # Even a pass has to check the compiler from its first block to its last. Keep the real toolchain read-only.
 if [ -z "${SNEK_RUNNER:-}" ]; then
-	changed=$work/changed/rattle2/$RATTLE_COMMIT
+	changed=$work/changed/snek/rattle/$RATTLE_COMMIT
 	private_lib=$changed/${STDLIB##*/}
 	mkdir -p "$private_lib"
-	ln -s "$XDG_CACHE_HOME/snek" "$work/changed/snek"
+	for entry in "$XDG_CACHE_HOME/snek"/*; do
+		name=${entry##*/}
+		if [ "$name" != rattle ]; then ln -s "$entry" "$work/changed/snek/$name"; fi
+	done
 	ln -s "$RATTLE_CACHE/src" "$changed/src"
 	for file in "$STDLIB"/*; do
 		if [ "${file##*/}" != rattle ]; then ln -s "$file" "$private_lib/"; fi
@@ -360,7 +364,7 @@ with open(sys.argv[1], "r+b") as f:
 fi
 again --recheck
 silent "$checked"
-RATTLE2_NO_CACHE=1 again
+SNEK_NO_CACHE=1 again
 silent "$checked"
 again --json
 silent "$checked"
@@ -405,14 +409,14 @@ says "$checked"
 sed -i '1i // A comment.' "$double"
 prove || fail "a comment"
 says 'test_double.theorem'
-says 'test_program.theorem'
-says 'test_program.mir'
+silent 'test_program.theorem'
+silent 'test_program.mir'
 status explain
 says 'ran test_double.theorem: changed: rattle/test_double/src/lib.rt'
 
 sed -i 's/x as u64 \* 2/2 * (x as u64)/' "$double"
 prove || fail "another body for the same contract"
-says 'test_program.theorem'
+silent 'test_program.theorem'
 says 'test_program.mir'
 
 sed -i 's/result ≡ 2 \* x/result ≡ x * 2/' "$double"

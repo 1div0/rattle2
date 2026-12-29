@@ -471,6 +471,11 @@ pub struct Plan {
     libraries: BTreeMap<String, Vec<Library>>,
     /// Whether executable-running paths use the hosted LLVM backend on this host.
     hosted: bool,
+    /// Explicit standalone hosted code-generation choices. Internal helper
+    /// builds intentionally use the system allocator and independent objects.
+    hosted_allocator: String,
+    hosted_allocator_digest: String,
+    hosted_cgus: usize,
 }
 
 /// A library that was planned, with all that its steps were made of.
@@ -609,6 +614,7 @@ impl Draft {
     fn proof(kind: Kind, step: &str, of: &Planned, output: &str) -> Self {
         let mut draft = Draft::new(kind, step, of, output);
         draft.add(words(["--threads", THREADS]));
+        draft.add(words(["--untracked"]));
         draft
     }
 
@@ -685,6 +691,58 @@ impl Plan {
         self
     }
 
+    /// Sets the standalone hosted allocator and code-generation choices. The
+    /// allocator digest is part of every executable step's cache key.
+    pub fn hosted_codegen(
+        mut self,
+        allocator: impl Into<String>,
+        allocator_digest: impl Into<String>,
+        cgus: usize,
+    ) -> Self {
+        self.hosted_allocator = allocator.into();
+        self.hosted_allocator_digest = allocator_digest.into();
+        self.hosted_cgus = cgus.max(1);
+        self
+    }
+
+    fn hosted_build_command(
+        &self,
+        entry: &str,
+        level: Option<Level>,
+        proven: bool,
+        standalone: bool,
+    ) -> Vec<String> {
+        let mut command = words([HOSTED_BUILD, entry, HOSTED_BACKEND_DIGEST]);
+        if level == Some(Level::O3) {
+            command.extend(words(["-O3", "--whole-program"]));
+        }
+        if !proven {
+            command.push("--unproved".to_owned());
+        }
+        let (lto, allocator, digest, cgus) = if standalone {
+            let optimized = level.is_none_or(|it| matches!(it, Level::O3 | Level::Default));
+            let lto = if optimized && self.hosted_cgus > 1 {
+                "thin"
+            } else {
+                "none"
+            };
+            (
+                lto,
+                self.hosted_allocator.as_str(),
+                self.hosted_allocator_digest.as_str(),
+                self.hosted_cgus,
+            )
+        } else {
+            ("none", "system", "", 1)
+        };
+        command.extend(words(["--lto", lto, "--allocator", allocator, "--cgus"]));
+        command.push(cgus.to_string());
+        if !digest.is_empty() {
+            command.extend(words(["--allocator-digest", digest]));
+        }
+        command
+    }
+
     /// All steps, each after those that it needs.
     pub fn steps(&self) -> impl Iterator<Item = (StepId, &Step)> {
         self.steps
@@ -720,37 +778,7 @@ impl Plan {
         plan
     }
 
-    fn push(&mut self, mut step: Step) -> StepId {
-        // Rattle rechecks the sources recorded in contracts, theorems and typings. Those
-        // producers already include the sources inherited from their own dependencies.
-        if matches!(
-            step.kind,
-            Kind::Contracts | Kind::Theorem | Kind::Trial | Kind::Typing | Kind::Verdict
-        ) {
-            let parents: BTreeSet<_> = step
-                .inputs
-                .values()
-                .filter_map(|from| match from {
-                    From::Step(id) => self
-                        .step(*id)
-                        .filter(|it| {
-                            matches!(it.kind, Kind::Contracts | Kind::Theorem | Kind::Typing)
-                        })
-                        .map(|_| *id),
-                    _ => None,
-                })
-                .collect();
-            for parent in parents.into_iter().filter_map(|id| self.step(id)) {
-                for (path, from) in &parent.inputs {
-                    if matches!(from, From::File(_))
-                        || path.ends_with(".rti")
-                        || path.ends_with(".rtc")
-                    {
-                        step.inputs.insert(path.clone(), *from);
-                    }
-                }
-            }
-        }
+    fn push(&mut self, step: Step) -> StepId {
         if let Some(id) = self.index.get(&step) {
             return *id;
         }
@@ -1262,7 +1290,7 @@ impl Plan {
         let hosted = self.push(Step {
             kind: Kind::Build,
             crate_name: own.stem.clone(),
-            command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+            command: self.hosted_build_command(&entry, None, false, true),
             inputs: [(package.clone(), From::Step(step))].into(),
             outputs: vec![executable.clone()],
             has_checkout: false,
@@ -1425,14 +1453,7 @@ impl Plan {
         let step = self.push(draft.done(vec![printed.clone()]));
         if self.hosted {
             let executable = format!("proofs/{output_stem}");
-            let command = words([
-                HOSTED_BUILD,
-                path,
-                HOSTED_BACKEND_DIGEST,
-                "-O3",
-                "--whole-program",
-                "--unproved",
-            ]);
+            let command = self.hosted_build_command(path, Some(Level::O3), false, true);
             let hosted = self.push(Step {
                 kind: Kind::Build,
                 crate_name: last.name().to_owned(),
@@ -1617,19 +1638,7 @@ impl Plan {
         let compiled = (level.is_some() || (printing.is_some() && !self.hosted)).then(|| {
             if self.hosted && level.is_some() {
                 let entry = format!("{}::main", own.name);
-                let optimization = matches!(level, Some(Level::O3)).then_some("-O3");
-                let whole_program = matches!(level, Some(Level::O3)).then_some("--whole-program");
-                let command = [
-                    Some(HOSTED_BUILD),
-                    Some(entry.as_str()),
-                    Some(HOSTED_BACKEND_DIGEST),
-                    optimization,
-                    whole_program,
-                ]
-                .into_iter()
-                .flatten()
-                .map(ToOwned::to_owned)
-                .collect();
+                let command = self.hosted_build_command(&entry, level, true, true);
                 let package = self.hosted_package((mir, &path), &own, below, tools);
                 let step = Step {
                     kind: Kind::Build,
@@ -1782,7 +1791,7 @@ impl Plan {
             let step = Step {
                 kind: Kind::Build,
                 crate_name: name.to_owned(),
-                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                command: self.hosted_build_command(&entry, None, false, false),
                 inputs: [(format!("proofs/{name}.hosted.json"), From::File(*package))].into(),
                 outputs: vec![output],
                 has_checkout: false,
@@ -1815,7 +1824,7 @@ impl Plan {
                 let step = Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
-                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                    command: self.hosted_build_command(&entry, None, false, false),
                     inputs: [(package_path, From::Step(package_step))].into(),
                     outputs: vec![output],
                     has_checkout: false,
@@ -2015,7 +2024,7 @@ impl Plan {
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
-                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                command: self.hosted_build_command(&entry, None, false, false),
                 inputs: package,
                 outputs: vec![executable.clone()],
                 has_checkout: false,

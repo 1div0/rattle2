@@ -11,14 +11,16 @@
 | `mir2llvm` writes the same MIR for wasm32, as [a package for JavaScript](#for-the-web) where whatever overflows at 32 bits traps | **Tested** in Node, Bun and Chromium against Rattle's interpreter. Rattle's proof is about 64 bits. [What is validated](#what-is-validated-for-wasm32) are the functions of ten crates before `opt`, and nothing of the JavaScript |
 <!-- /proven -->
 
-[`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++ and Go**, with no Rust in between, and Python is to follow. `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. [What it lacks](#what-it-lacks-for-a-binding) is below.
+**Contents:** [Hosted Rust shims](#a-program-that-calls-rust) · [SMT validation (`mir2llvm-tv`)](#each-function-against-its-mir) · [Build speed](#how-fast-it-builds) · [Runtime speed](#what-it-builds) · [Optimization facts](#what-llvm-is-told) · [Target platforms](#every-platform) · [Debug lines](#lines-for-a-debugger) · [WebAssembly (`snek js`)](#for-the-web) · [Limits](#what-it-lacks-for-a-binding)
 
-**The reasons are build time and correctness, not the speed of the code.**
+[`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++, Go, Swift, Python, Kotlin, Node, and React Native** with no Rust in between, plus wasm32 packages via [`snek js`](#for-the-web). `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. [What it lacks](#what-it-lacks-for-a-binding) is below.
+
+**The goals are build time, correctness, and closing the measured runtime gap to Rattle's `-O3` compiler.** Under the hybrid LLVM-first short-term strategy (`kixel-ai/rattle#27`), `mir2llvm` is planned to carry new MIR hardware ops added in the fork and an explicit opt-in hosted x86-64 Linux execution path (not yet implemented in `snek`) while Rattle's verified `x86-model` backend stays intact for self-hosting (with the compiler binary itself trusted) and verified x86-64 defaults. Rattle's **proof** stops at 64-bit MIR. `mir2llvm-tv` **SMT-validates** the translation to LLVM IR before `opt` for the crates and MIR files in [`coverage.toml`](../mir2llvm-tv/coverage.toml) on x86-64 Linux and wasm32. For floats it checks only that the operators and operands match. Operations outside that coverage, hosted programs, LLVM lowering (`opt`/`llc`), the C runtime, and hosted shims are **tested** only.
 
 - **An unoptimized build from nothing takes a 7th to a 15th of the time** of `mir2rs` and `rustc`: 1.2 s of the processor's time for `moq_wire`, in place of 18 to 20 s. After an edit it is 1.7 to 7 times faster.
 - **An optimized build takes a third of the time on small crates, and a bit more than half on large ones**: 8 to 10 s for `moq_wire`, in place of 16 to 17 s. LLVM is nearly all of that.
 - **Rust is a poor step on the way from Rattle to C.** Its rules for `unsafe` code, such as those for aliasing, come on top of what the MIR says, and `mir2rs` has to keep them all. Without it there is no `rustc` to trust, and whoever builds a binding needs no Rust toolchain.
-- **The code is as fast as that of `mir2rs`, and slower than that of Rattle's own compiler**, which [is faster by 8% to 39% of the cycles](#what-it-builds) on five of six crates. What Rattle proved gains about 1%.
+- **Closing the runtime gap to Rattle's `-O3` compiler is now an active goal**, measured with `just llvm-bench run` (and checked against MIR semantics with `mir2llvm-tv` before `opt` for covered crates). Today the code is as fast as that of `mir2rs`, and slower than that of Rattle's own compiler, which [is faster by 8% to 39% of the cycles](#what-it-builds) on five of six crates; what Rattle proved gains about 1%.
 
 `just ci` tests it when it, [`rattle-ir`](../rattle-ir), [`rattle-lower`](../rattle-lower), `mir2rs` or the MIR of one of these crates changes. That takes 50 to 70 seconds of the processor's time, of which `moq_wire` at `-O3` is 11, `moq_track` 9 and [all calls of C and CPython](../rattle/c_abi/README.md#a-library-that-c-calls) 8 on x86-64. On ARM64 Linux and on a Mac it runs the same, and skips nothing. It makes a library for [each other target](#every-platform) too and looks at the file, but only `just platforms` runs those. Each crate runs once at `-O0`, with AddressSanitizer and a test of each fact, and all but `moq_track` once at `-O3`, where LLVM is told the facts. `just llvm` also runs each kind of fact alone and compiles all crates for each target, in 7 minutes of the processor's time. `just llvm-bench run` and `just llvm-bench compile` measure it.
 
@@ -29,7 +31,7 @@
 | They work on x86-64 macOS under Rosetta, the iOS simulator, Android on both processors and x86-64 Windows | **Tested**, on [fewer calls](#every-platform) |
 | They work on an iPhone | **Tested** on iOS 27.2.1 on a physical iPhone 12, with the runtime, random C ABI, `c_abi`, `wide`, `moq_wire`, `moq_track` and backtrace suites |
 | They work on ARM64 Windows | **Not tested.** They are only compiled, and `clang` has the same data layout for each |
-| An atomic on a raw pointer changes its address by bytes | **Tested**, on [48 answers](../mir2llvm/tests/pointers.txt) of Rattle's interpreter for [MIR that we wrote](../mir2llvm/tests/pointers.mir), as no source gives such MIR. `mir2llvm-tv` has no rule for it |
+| Atomic fetch on a raw pointer uses a `usize` operand and returns the old pointer | **SMT-validated** from [handwritten MIR](../mir2llvm/tests/pointers.mir) to LLVM IR before `opt` on x86-64 Linux and wasm32. The eight operations act on the address bits, with offsets in bytes and unsigned min/max. **Tested** separately on native builds against [48 answers](../mir2llvm/tests/pointers.txt) from Rattle's interpreter |
 | It refuses what it has no rule for | **Tested**, by [name](../mir2llvm/tests/translate.rs). That includes what `boundary` takes from Rust: its stand-ins, and four exports that call a closure |
 | It calls Rust as `rustc` compiled it, and several modules compute what one does | **Tested**, [as below](#a-program-that-calls-rust) |
 | `mirtext`, `rattle-ir`, `rattle-lower`, `opt`, `llc` and `clang` | Trusted |
@@ -47,7 +49,22 @@ Rattle's own compiler calls the checker of its proofs, which is Rust, through 13
 - **What crosses:** `bool`, `char`, numbers of up to 64 bits, addresses, references, a type of Rust's own as the address of its `Box`, and `&str`, `&[T]` and `&mut [T]` as an address and a length. Any other type is refused by name, and so are a result with a length for Windows, and a shim that doesn't fit its function's MIR.
 - **A panic in a shim ends the process.** Nothing unwinds into our code.
 
-**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way, and `units::objects` runs `opt` and `llc` on some at a time. A name that another module uses is `hidden`, so no other library sees it. Each module also has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline. `translate` still writes one, and the same text as before.
+**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way. At `-O2` and above, `units::objects` and `hosted::objects` emit optimized bitcode and use LLVM 23's `ld.lld` ThinLTO path on ELF, or `llvm-lto2` on Apple and Windows targets, across multiple units. `-O0`, sanitizers and an explicit `Lto::None` keep independent `opt` and `llc` objects. A name that another module uses is `hidden`, so no other library sees it. Each module still has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline before ThinLTO. `translate` still writes one, and the same text as before.
+
+ThinLTO is **tested**, together with its linker and code generation. It does not change Rattle's proof boundary. The runtime bitcode is compiled through [`whole::runtime`](../mir2llvm/src/whole.rs) and [`whole::settle`](../mir2llvm/src/whole.rs), whose `no-builtin-malloc`, `no-builtin-calloc`, `no-builtin-realloc` and `no-builtin-free` attributes keep libc allocator calls opaque. `allockind` and `alloc-family` remain refused. `fallible_allocations`, over-aligned and zeroed allocations, and `realloc` growth and shrink cases are runtime tests, not MIR proofs.
+
+Standalone hosted executables may opt into a mimalloc object or a Rattle
+`library/heap` object with `Allocator`. Shared FFI libraries made by
+[`mir2llvm::library`](../mir2llvm/src/library.rs) have no allocator option and
+continue to use the host `malloc` ABI. A custom allocator cannot be combined
+with `--asan`. The allocator choice and ThinLTO mode are part of `snek`'s
+hosted executable cache key.
+
+The **proven** claim remains Rattle's unchanged 64-bit MIR. If a
+`library/heap` crate is compiled, Rattle proves that crate's MIR as well.
+`mir2llvm-tv` **validates** the pre-`opt` translation where its coverage says
+so. ThinLTO, allocator objects, runtime behavior, linking, benchmarks and
+cross-target builds are **tested only**.
 
 | | One module | 4 modules | 64 modules | 64 without copies |
 |---|---|---|---|---|
@@ -75,10 +92,11 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 | It reads and writes only memory that MIR does there, divides and shifts by what LLVM defines, and computes with no byte that nobody set | **Validated**, the same way |
 | Each `nuw`, `nsw`, `nneg`, `exact`, `!range`, `!nonnull`, `llvm.assume`, `unreachable`, alignment and `noalias` holds | **Validated**, from what MIR's `strict` operators and valid values say. A `noalias` parameter of a function with a loop is refused, and `mir2llvm` writes none |
 | Statics have the right bytes, a `dyn` has a case for each type that can be there, and a function that C calls passes on its arguments | **Validated** |
-| It sees a mistake | **Tested** on [21 small modules](../mir2llvm-tv/tests/controls.rs) with one thing wrong each: `<=` for `<`, an element past the end, another field, a swapped lane, `nsw` where it wraps, `exact` where there is a rest, a `!range` without the last tag, `noalias` on equal pointers, a loop that starts or steps wrong, a lost store, a lost `align 1`, a tag that is aligned to less than its size, a `memcpy` between places that may overlap, a table without its padding, a call of another function for a copy, `noalias` on what a `memcmp` reads, C's `memcmp` of what may be no bytes, a `memcpy` of a place to itself, and a rounding that the thread chooses. The solvers have to give numbers for which it goes wrong. [Others for wasm32](../mir2llvm-tv/tests/wasm32.rs) are [below](#what-is-validated-for-wasm32) |
-| Its own terms and layouts are right | **Tested**, on [random terms](../mir2llvm-tv/tests/terms.rs) by both solvers, and on [random types](../mir2llvm-tv/tests/layouts.rs) at 64 and 32 bits beside `rattle-ir`'s layouts, which share no code with these |
+| It sees a mistake | **Tested** with [deliberately changed modules](../mir2llvm-tv/tests/controls.rs) covering arithmetic, control flow, layout, aliasing, memory operations and [wasm32 traps](#what-is-validated-for-wasm32) |
+| It detects mistakes in pointer fetches and float operations | **Tested** in the same suite. The parser refuses unordered comparisons in place of ordered equality or less-than. The walk rejects an atomic fetch of the wrong width, operation or ordering. Solvers refute changes to the byte offset or returned pointer, rounding ties away from zero instead of to even, skipped NaN canonicalization and reversed NaN preference in min/max. Float counterexamples are in the uninterpreted model |
+| Its own terms and layouts are right | **Tested** on [random terms and concrete float-to-integer bounds](../mir2llvm-tv/tests/terms.rs). The bounds tests evaluate truncation and comparison on `f32` and `f64` values for signed and unsigned widths from 8 to 128 bits. The [layout tests](../mir2llvm-tv/tests/layouts.rs) compare random types at 64 and 32 bits with `rattle-ir`'s independent layouts |
 
-**It validates all 20,395 functions, statics and tables that anything reaches for x86-64 Linux, and all 19,391 for wasm32,** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and three [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
+**It validates all 20,575 functions, statics and tables that anything reaches for x86-64 Linux, and all 19,576 for wasm32,** in `spike`, `varint`, `h264_transform`, `wire_simd`, `boundary`, `kuic_wire`, `moq_auth`, `moq_track`, `moq_wire`, `mir2llvm_wide` and four [files of MIR](../mir2llvm/tests), with none refused and none that a solver gives up on. [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists the rest, and the gate fails on whatever is missing there or no longer true:
 
 - **Nine exports of `boundary` have no LLVM**, as `mir2llvm` refuses them: they take a closure from C or use one of Rust's stand-ins. For wasm32 it refuses seven more, which wake a thread, have an `Atomic<u64>` or [a constant past 32 bits](#what-it-refuses-at-32-bits).
 - **141 functions and statics are never reached, and 142 for wasm32.** Nothing that was validated calls or names them where MIR lets it get to, mostly in a branch that a generic's arguments rule out. So nothing is said of what is in them.
@@ -188,9 +206,50 @@ Rattle's own compiler at `-O3`, which exists only for x86-64 and always uses AVX
 | `moq_track` | 67.7 M, 5.4–5.5 ms |
 
 - **On the two large crates it is a tie with `mir2rs`**, within about 3% on each host. Both are LLVM on the same MIR.
-- `h264_transform` takes 7% to 43% fewer cycles than `mir2rs` through C. LLVM's vector types took 290 lines in place of the 1,306 of [`simd.rs`](../mir2rs-rt/src/simd.rs). From Rust, `mir2rs` wins that back in two of four columns, by inlining.
+- `h264_transform` takes 7% to 43% fewer cycles than `mir2rs` through C. LLVM's vector types need far less lowering code ([`vector.rs`](../mir2llvm/src/vector.rs)) than `mir2rs`'s per-ISA intrinsics ([`simd.rs`](../mir2rs-rt/src/simd.rs)). From Rust, `mir2rs` wins that back in two of four columns, by inlining.
 - **A call through C costs small functions more than any fact gains**: with `mir2rs` on both sides, `varint` takes 28% to 45% longer through C than from Rust, by the least times above.
 - **Rattle's own compiler makes faster code than `mir2llvm` for the same processors on five of six**, by 8% to 39% of the cycles, and slower on `wire_simd`. On `moq_wire` it runs 29% fewer instructions. Its allocator is a part of that: `mimalloc` in place of glibc's took 7% off the instructions of `mir2rs`.
+
+### A whole program
+
+The tables above call `mir2llvm` through C, and Rattle's own compiler builds the whole program, so they compare two things at once. `just llvm-bench run` now also gives `mir2llvm` the whole program: the same harness in Rattle, its crate and [`runtime.c`](../mir2llvm/src/runtime.c), optimized as one module. It writes the commit, Rattle's, the versions of LLVM and Rust, the processor, every command, and the SHA-256 of each input to `run.json`.
+
+Instructions of a round at `d5014b75e`, a later commit than that of the tables above:
+
+| | C, x86-64 | Whole, x86-64 | C, x86-64-v3 | Whole, x86-64-v3 | Rattle's, x86-64-v3 | C, ARM64 | Whole, ARM64 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `spike` | 32,743 | 32,267 | 32,743 | 32,267 | 37,024 | 29,799 | 29,270 |
+| `varint` | 24,673 | 16,975 | 24,671 | 16,973 | 19,038 | 20,471 | 11,915 |
+| `wire_simd` | 8,189 | 7,847 | 7,009 | 6,864 | 7,091 | 6,995 | 6,660 |
+| `h264_transform` | 7,064 | 3,302 | 5,384 | 2,118 | 5,974 | 4,872 | 1,686 |
+| `moq_wire` | 533.5 M | 523.5 M | 517.4 M | 504.5 M | 367.9 M | 444.1 M | 422.8 M |
+| `moq_track` | 184.9 M | 180.0 M | 181.5 M | 177.0 M | 158.5 M | 164.3 M | 162.1 M |
+
+x86-64 is a Ryzen 9 9950X and ARM64 a Neoverse-V3, both on Linux. The Ryzen was too busy for its cycles to say much.
+
+- **On the four small crates the gap was the calls through C.** As a whole program `mir2llvm` runs 3% to 65% fewer instructions than Rattle's own compiler.
+- **On the two large ones it is not.** `mir2llvm` still runs 37% more instructions on `moq_wire` and 12% more on `moq_track`.
+
+What each step changed in the whole program:
+
+| | Instructions, `moq_wire` | `moq_track` | Code, `moq_wire` | `moq_track` |
+|---|---:|---:|---:|---:|
+| The runtime optimized with the program, x86-64 | -0.7% | -0.8% | -1.1% | -1.1% |
+| the same, ARM64 | -1.8% | -0.8% | -1.1% | -1.0% |
+| For a position-independent executable, x86-64 | 0.0% | 0.0% | +112 bytes | +112 bytes |
+| the same, ARM64 | 0.0% | 0.0% | -96 bytes | -96 bytes |
+
+- On ARM64 the cycles stayed within 0.4% for each step on these two. The other four crates ran the same instructions, but for 28 fewer of `spike` on ARM64.
+- **An executable's own relocation model gains nothing here**, as no program of these has a thread-local or a global on its hot path. It is right all the same: LLVM reaches a thread's data without a call.
+- Building took as long as before, within the noise of the hosts. The web packages of the four crates that have one are the same, byte for byte, as is the wasm32 IR of the other two.
+
+### Why AVX2 slows `h264_transform`
+
+**It is a store that the next load has to wait for, in LLVM's code, and not how we write the IR.** `forward` ends in one 32-byte store. LLVM's x86 backend splits it in two, as its value is two halves put together. `quant` then loads all 32 bytes at once, which the processor can't take from two stores that are still under way. On a Core Ultra 7 270K Plus, 4.8 million calls of both take 384 M cycles with `x86-64-v3` and 265 M without, and `ld_blocks.store_forward` counts one for each. With `quant` on another block it is 134.6 M against 205 M, and with the store kept whole 167 M. A Ryzen 9 9950X shows the same, with 437 M against 396 M.
+
+`mir2rs` has it too, as it is the same LLVM. A whole program doesn't, as LLVM inlines both: there `x86-64-v3` takes about a third fewer cycles. [#628](https://github.com/kixel-ai/snek/issues/628) has the rest.
+
+### What the facts gain
 
 What each kind of fact changes, in instructions and cycles, against no facts. On x86-64:
 
@@ -212,6 +271,89 @@ On ARM64 Linux:
 | All three | -0.7%, -0.6% | -0.3%, -0.2% | +0.0%, +0.0% | -9.3%, -1.4% |
 | All, and an untrue `noalias` | – | -0.2%, +0.4% | – | -9.3%, -1.5% |
 
+ThinLTO hosted builds, pinned LLVM 23.1.6 and Rust 1.100.1, on ARM64 Linux
+(Neoverse-V3). Each value is the minimum of three runs, except the wall-time
+range, which gives the minimum and maximum. Peak RSS is the measured process
+maximum in KiB. System allocator rows are:
+The 1-CGU row uses the existing whole-module path. The 4- and 64-CGU rows use
+`ld.lld --thinlto-jobs=<jobs>` on ARM64 Linux.
+
+| Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `moq_wire` | 1 | 511,324 | 587,840 | 423,026,957 | 145,231,825 | 46,294,597–47,327,480 | 3,948 |
+| `moq_wire` | 4 | 940,540 | 1,392,504 | 444,439,159 | 151,408,252 | 47,801,960–49,943,841 | 4,572 |
+| `moq_wire` | 64 | 1,042,428 | 1,545,128 | 444,218,985 | 152,543,858 | 47,486,914–49,559,868 | 4,448 |
+| `moq_track` | 1 | 191,676 | 223,784 | 162,335,836 | 48,306,888 | 15,246,831–16,564,810 | 1,040 |
+| `moq_track` | 4 | 479,676 | 700,944 | 163,507,142 | 48,741,222 | 15,361,349–15,374,891 | 1,040 |
+| `moq_track` | 64 | 524,092 | 773,560 | 171,624,793 | 51,612,472 | 16,247,356–16,277,619 | 1,040 |
+
+The same three-run harness with the pinned ARM64 mimalloc object produced the
+following rows. The object increased RSS and binary size while reducing the
+allocation-heavy instruction and cycle counts:
+
+| Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `moq_wire` | 1 | 692,988 | 856,672 | 368,524,339 | 137,973,496 | 45,543,810–47,001,661 | 13,540 |
+| `moq_wire` | 4 | 1,122,172 | 1,661,336 | 389,450,542 | 144,257,034 | 47,218,429–48,045,911 | 14,568 |
+| `moq_wire` | 64 | 1,224,092 | 1,814,000 | 389,230,372 | 145,092,103 | 47,737,485–48,022,584 | 14,612 |
+| `moq_track` | 1 | 373,340 | 492,648 | 149,751,484 | 46,049,477 | 14,477,310–15,875,197 | 7,448 |
+| `moq_track` | 4 | 661,340 | 969,808 | 150,979,475 | 46,429,229 | 14,625,579–14,981,226 | 7,384 |
+| `moq_track` | 64 | 705,756 | 1,042,400 | 159,097,122 | 49,620,209 | 15,601,539–15,923,913 | 7,388 |
+
+`just llvm-bench compile --runs 1 --cgus 1,4,64 moq_track` measured hosted
+system builds at 3,574, 7,964 and 13,213 ms for 1, 4 and 64 CGUs, with
+123,656, 154,324 and 109,616 KiB peak RSS. The corresponding mimalloc builds
+took 3,602, 8,048 and 13,550 ms, with 123,660, 154,324 and 113,292 KiB.
+These are single-run compile smoke measurements, while the runtime table uses
+three runs.
+
+The matched LTO control is now part of `bench.py`. A one-run ARM64 check of
+`moq_track` at this head gave the following system rows, with the same source,
+allocator and CGU count in each pair:
+
+| CGUs | LTO | Instructions | Cycles | ns | Peak RSS KiB | Binary bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 4 | none | 169,594,822 | 50,824,054 | 15,994,447 | 1,040 | 538,160 |
+| 4 | thin | 163,507,142 | 48,761,832 | 15,318,352 | 1,040 | 700,944 |
+| 64 | none | 179,904,672 | 54,289,161 | 17,032,542 | 1,040 | 565,744 |
+| 64 | thin | 171,624,793 | 51,668,201 | 16,248,655 | 1,040 | 773,560 |
+
+The corresponding one-run ARM64 `moq_wire` control gave these rows:
+
+| CGUs | LTO | Instructions | Cycles | ns | Peak RSS KiB | Binary bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | none | 423,026,969 | 146,127,657 | 47,323,411 | 3,956 | 587,840 |
+| 4 | none | 458,251,339 | 154,767,582 | 50,319,997 | 4,648 | 1,174,576 |
+| 4 | thin | 444,439,171 | 151,916,675 | 48,704,652 | 4,580 | 1,392,504 |
+| 64 | none | 459,978,588 | 156,326,135 | 49,798,675 | 4,572 | 1,282,144 |
+| 64 | thin | 444,218,993 | 152,754,915 | 51,540,284 | 4,456 | 1,545,128 |
+
+The same one-run compile control for `moq_wire` measured 5,470 ms and
+162,296 KiB for 4 CGUs without LTO, 7,030 ms and 483,608 KiB with ThinLTO,
+1,840 ms and 388,076 KiB for 64 CGUs without LTO, and 2,020 ms and 784,664
+KiB with ThinLTO. These compile values are wall time and peak RSS for the
+hosted link step.
+
+These are directional smoke measurements rather than a release benchmark.
+The x86-64 run was attempted on the requested Azure and Fedora hosts. Azure
+reported unavailable PMU counters, and Fedora's perf workload was not visible
+inside the benchmark sandbox, so no x86-64 numbers are claimed here. No
+`library/heap` object or hosted self-compilation and wasm binary-size run was
+available in this checkout. The one-CGU system allocator remains the default.
+
+No pinned `library/heap` object was available in this checkout, so heap rows
+and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
+hosted Rattle self-compilation, and wasm binary-size comparison remain
+follow-up measurements. The implementation keeps the safe one-CGU system
+allocator default until those lanes provide comparable data.
+
+The direct ThinLTO copy control supports keeping the `available_externally`
+cross-unit copies (`SMALL = 64`). With `SMALL = 0`, 64-CGU `moq_track` on the
+same ARM64 host used 188,705,079 instructions and 56,385,461
+cycles, with a 632,232-byte binary. The matched `SMALL = 64` row used
+171,624,793 instructions and 51,668,201 cycles, with a 773,560-byte binary.
+These are one-run controls with the benchmark's zero-round startup subtracted.
+
 - **All facts together gain about 1%** on the large crates, and 1% to 4% of the size. `mir2rs` already tells `rustc` what can't overflow.
 - On `wire_simd` they help ARM64 and hurt x86-64: fewer instructions, but 10% more cycles.
 - The `noalias` is untrue, and only shows what there would be to gain. It covers public functions, as only [the signatures in the package](proving.md#the-package-of-a-crate) name a `&mut`: 47 of 2,098 functions of `moq_track`, 4 of 82 of `wire_simd`, and none of the other two. [Every pointer of `mir2rs`](../rattle/moq_track/README.md#what-each-lever-is-worth) with it, as untrue, gained at most 4%, on tracks.
@@ -223,6 +365,7 @@ Each kind is a switch, and all are off by default. The reasons are beside the ru
 - `strict` addition, subtraction and multiplication get `nuw` or `nsw`. A `strict` division only has a divisor that fits, and a `strict` shift only an amount that does, so they get neither these nor `exact`.
 - What is loaded gets the `!range` of its tag or `bool`, and `!nonnull`. Divisors that aren't 0 get an `llvm.assume`.
 - **`noalias` is left out, as it doesn't follow.** LLVM's rule holds until the function returns. Rattle's borrow can end earlier: a function may give its `&mut` up, and then the same call may use that memory through another pointer. Rattle's [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL_DETAILS.md) says that its MIR has no aliasing rules. `mirtext` would have to print which borrows last for the whole call, and Rattle would have to prove it. Only what the allocator gives has it, as `malloc`'s result does in C. It lacks `malloc`'s `allockind`, with which LLVM drops an allocation that nothing needs and takes it as one that worked, also where no system has that much.
+- **The runtime is optimized with the module**, in a library and in a hosted program of one unit, so LLVM inlines the allocator's wrapper. It may not know the `malloc`, `calloc`, `realloc` and `free` below that as C's own either, for the same reason. Each call has `nobuiltin`, the build refuses a runtime with `allockind`, and [tests](../mir2llvm/tests/stops.mir) ask for 2^62 bytes that nothing uses, in a library and in a program. Without the `nobuiltin` both take that as memory that they got. The linked runtime's own functions stand in place of our declarations, so the `noalias` above only counts where the runtime stays apart. Saying it in C too changed no count of the benchmark on ARM64. This is **tested**, and neither proven nor validated: `mir2llvm-tv` sees the IR before LLVM optimizes or links it.
 - Address arithmetic isn't `inbounds` either. In MIR a pointer may hold any address, and only an access has to be in its block.
 
 ## Every platform
@@ -328,7 +471,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 ## For the web
 
-**This is the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2rs):
+**This is the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/snek/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2rs):
 
 - **23% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
 - **1.6 to 5.1 times as fast** on the recorded cases of MoQ's five larger cores at `-Oz`, and 2.5 to 8.4 at `-O3`, which is as fast as `mir2rs` through `rustc`.
@@ -350,10 +493,10 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 `just llvm-web` runs all of that, and `just ci` does when one of its files changes. To make a package:
 
 ```sh
-nix develop .#llvm --command cargo run --release -p mir2llvm --example web -- .tmp/web rattle/moq_auth rattle/moq_wire --size
+just js moq_auth moq_wire --size --out .tmp/web   # or `just js FOLDER` for a library.toml folder
 ```
 
-It joins the crates to one module, as `snek js` does. Without `--size` it is at `-O3`. `--export PATH` leaves out all other exports, and `--features +simd128` takes 2 to 3% off `moq_auth` and `moq_wire` where an engine has SIMD.
+`snek js` joins the crates into one module (at `-O3` without `--size`). For single-export or custom-feature experiments (`--export PATH`, `--features +simd128`), use `nix develop .#llvm --command cargo run --release -p mir2llvm --example web -- ...`; `+simd128` takes 2 to 3% off `moq_auth` and `moq_wire` where an engine has SIMD.
 
 ### Handles, regions and arenas
 
@@ -385,7 +528,7 @@ An arena isn't faster for small requests: [neither below](#beside-mir2rs) gains 
 
 ### At 32 bits
 
-Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
+Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
 
 - **Each `.strict` operator, division, shift and cast is tested, and traps** in place of an overflow. The text has no `nsw`, `nuw`, `nneg`, `inbounds`, `!range` or `llvm.assume`, and `Options` refuses facts. Traps of the checks that the 64-bit proof covers never happen.
 - **Sizes and offsets are [`rattle-lower`'s](../rattle-lower) for 32 bits**, for types, statics, and constants that `size_of` gives. A lent `usize` or `isize` slice therefore has a four-byte stride, and JavaScript must fill it with `Uint32Array` or `Int32Array`-width values.
@@ -394,7 +537,7 @@ Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com
 
 By the name of the construct, and of the function that has it:
 
-- A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
+- A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
 - A static with an address inside of another static, but for its start. Rattle counts how far in it is by the layouts of 64 bits.
 - `Atomic<u64>` and `Atomic<i64>`, and `to_le_bytes` and its like of an `usize` or `isize`, which have 8 bytes.
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so a package reads the `.rt` files of its crates, by the hashes that the proof has of them, and refuses any `BITS` that isn't of a type with a fixed size. In the library only `{:p}` reads it, which is refused where a program can reach it.
@@ -425,7 +568,7 @@ By the name of the construct, and of the function that has it:
 | `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,523 | 146,919 / 160,547 | 36% |
 | `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,260 | 115,482 / 128,996 | 40% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the JavaScript that lends a slice. That is 820 bytes, but the former backend's column was measured with an earlier 415. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
@@ -508,7 +651,7 @@ Three kinds of claim, which never add up to one:
 | **Validated** by [`mir2llvm-tv`](#each-function-against-its-mir), with Z3 and Bitwuzla | From that MIR to LLVM's text for wasm32 before `opt`, with addresses, layouts and `usize` of 32 bits. Where each `strict` operator has a result, both sides do the same. Where one has none, LLVM gets to `llvm.trap`, with nothing undefined before it |
 | **Tested** alone | [`wasm32.c`](../mir2llvm/src/wasm32.c), `opt`, `llc`, `wasm-ld`, `wasm-opt`, [`web.mjs`](../mir2llvm/web.mjs), what a package has for JavaScript and TypeScript, and the runs in Node, Bun and Chromium |
 
-**`just ci` validates the same ten crates and three files for wasm32 as for x86-64 Linux.** `moq_route` and `qmux`, which have [packages below](#beside-mir2rs) too, are not among them. The modules have the exports that C would call. A web package gets its functions from the same translator, but its own exports, for JavaScript, are only tested.
+**`just ci` validates the same ten crates and four files for wasm32 as for x86-64 Linux.** `moq_route` and `qmux`, which have [packages below](#beside-mir2rs) too, are not among them. The modules have the exports that C would call. A web package gets its functions from the same translator, but its own exports, for JavaScript, are only tested.
 
 **How it goes past a test.** LLVM has a branch to the function's one `llvm.trap` for each operator that may have no result: a sum, a shift, a division, a cast or a negation, and one for all lanes of a vector. At each, the checker has two goals. Where MIR has a result, the condition holds, so a trap never replaces an answer. And where the condition holds, MIR has a result, so nothing goes on with a wrong one. What LLVM does before the branch may not count on the operator, so a `udiv` or a `load` that comes too early is refuted. MIR's own `abort` is another call, and neither stands for the other.
 

@@ -280,8 +280,9 @@ fn a_proof_sees_only_what_it_should() {
     }
     assert!(!sees("a.interface", "crates/a/specs") && sees("a.contracts", "crates/a/specs"));
     assert!(sees("a.theorem", "crates/a/proofs") && sees("b.theorem", "crates/b/specs"));
-    // Proofs recheck the sources of contracts they read. Compilation still needs only interfaces.
-    assert!(sees("b.theorem", "crates/a/src") && !sees("b.bodies", "crates/a/src"));
+    // `--untracked` keeps a leaf edit from invalidating a dependent theorem.
+    // Compilation still needs only interfaces.
+    assert!(!sees("b.theorem", "crates/a/src") && !sees("b.bodies", "crates/a/src"));
     let verdict = step(&plan, "b.mir");
     for input in ["a.typing", "b.theorem", "a.rtb", "b.rtb"] {
         assert!(
@@ -425,6 +426,12 @@ fn an_attested_hosted_helper_package_uses_the_unified_builder() {
             "mirtext::main",
             env!("SNEK_HOSTED_DIGEST"),
             "--unproved",
+            "--lto",
+            "none",
+            "--allocator",
+            "system",
+            "--cgus",
+            "1",
         ])
     );
     assert_eq!(
@@ -527,8 +534,9 @@ fn only_a_program_sees_its_own_files() {
     };
     assert_eq!(seen(&[both.clone(), program("b")], &PROVE), 0);
     assert_eq!(seen(&[both.clone()], &Mode::Tests), 0);
-    // The interface, bodies, theorem and the verdict that rechecks its sources.
-    assert_eq!(seen(&[both], &PROVE), 8);
+    // The interface, bodies, theorem and the verdict inputs that remain after
+    // `--untracked` stops transitive source expansion.
+    assert_eq!(seen(&[both], &PROVE), 6);
 }
 
 #[test]

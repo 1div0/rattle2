@@ -13,9 +13,10 @@ doctest = false
 
 [features]
 default = ["rs", "llvm", "ffi", "release"]
+scale-stub = []
 rs = ["dep:mir2rs"]
 llvm = ["dep:mir2llvm"]
-ffi = ["dep:snek-ffi"]
+ffi = ["dep:semver", "dep:snek-ffi"]
 release = ["dep:snek-release"]
 
 [dependencies]
@@ -34,6 +35,8 @@ mir2llvm = { workspace = true, optional = true }
 mir2rs = { workspace = true, optional = true }
 rattle-ir = { workspace = true }
 rattle-lower = { workspace = true }
+# Only for `snek ffi pack`.
+semver = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Only for `snek ffi`.

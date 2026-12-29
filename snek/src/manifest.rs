@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use rattle_lower::library::Avx2;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
@@ -353,9 +354,12 @@ pub struct Rs {
     /// The Rust module that takes the place of a crate that only the proof needs.
     #[serde(default)]
     pub stand_ins: BTreeMap<String, String>,
-    /// Whether each export that reaches a vector is compiled a second time for AVX2 and FMA. A program picks one as it runs.
+    /// Where Rust chooses the AVX2 and FMA copy at run time.
     #[serde(default)]
-    pub avx2: bool,
+    pub avx2: Avx2,
+    /// Additional entry points for leaf dispatch, by MIR path.
+    #[serde(default, rename = "avx2_roots")]
+    pub avx2_roots: Vec<String>,
     /// Where it is tested, if not in the places that the root's file has.
     pub targets: Option<Vec<Runner>>,
     /// Whether this crate's tests also run on 32-bit targets.
@@ -570,6 +574,8 @@ pub enum Error {
     BadPath(String, String),
     /// We would translate this crate, which calls foreign code.
     ForeignRs(String),
+    /// This crate selects dispatch boundaries without leaf dispatch.
+    BadAvx2(String, String),
     /// This crate's `[c]` stands beside another table that leaves no room for it.
     OtherThanC(String, &'static str),
     /// A web test crate needs exports of its own and no other target.
@@ -637,6 +643,7 @@ impl fmt::Display for Error {
                     "{a} and {b} are both `{name}`, and Rattle tells crates apart only by name"
                 )
             }
+            Error::BadAvx2(it, why) => write!(f, "the [rs] of `{it}`: {why}"),
             Error::ForeignRs(it) => {
                 write!(
                     f,
@@ -884,6 +891,11 @@ impl Manifest {
         };
         manifest.add(outside)?;
         for (folder, entry) in &manifest.crates {
+            if let Some(rs) = &entry.rs {
+                rs.avx2
+                    .check(&rs.avx2_roots)
+                    .map_err(|why| Error::BadAvx2(folder.clone(), why))?;
+            }
             if let Some(foreign) = &entry.foreign {
                 foreign.check(folder)?;
                 if entry.rs.is_some() {
@@ -1321,7 +1333,7 @@ impl Manifest {
         for (package, folder) in self.programs() {
             let Some(rs) = self.rs(folder) else { continue };
             let is_tested = match runner {
-                Runner::Avx2 => rs.avx2,
+                Runner::Avx2 => rs.avx2 != Avx2::Off,
                 _ => rs
                     .targets
                     .as_ref()

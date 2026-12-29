@@ -21,7 +21,7 @@ esac
 
 build() {
 	local given=$1 name=$1 package made
-	[ "$given" != ffi ] || name=rattle2_moq
+	[ "$given" != ffi ] || name=snek_moq
 	made=$out/made/$name
 	mkdir -p "$made"
 	rattle/snek.sh ffi "$given" --lang python --check --out "$made" >/dev/null

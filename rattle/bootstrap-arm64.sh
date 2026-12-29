@@ -80,20 +80,14 @@ cd "$(dirname "$0")/.."
 pins=$(rattle/snek.sh pins)
 eval "$pins"
 commit=$RATTLE_COMMIT
-if [ "$commit" = 3237c1496bb7566637d2bacf51c67d8c984d4e56 ]; then
-	# That one can't build AnTT for another host. Fork commit 3956803f0f04276b4a9d2f5acd49ad5a40f0605e adds the Darwin Mach-O
-	# static bootstrap and LC_UUID, changes AnTT's build-id/cache identity, and differs under rattle/compiler and rattle/library.
-	commit=3956803f0f04276b4a9d2f5acd49ad5a40f0605e
-fi
-case "$(uname -s)" in
-Darwin) work=/private/tmp/rattle-arm64-source ;;
-Linux) work=/tmp/rattle-arm64-source ;;
+case "$commit" in
+3237c1496bb7566637d2bacf51c67d8c984d4e56 | 02de178b9799f273b1f11f84d6f565fd8d326263)
+	# These pins cannot build AnTT for another host. This later fork revision keeps their
+	# compiler and AnTT sources and adds only the static ARM64 bootstrap.
+	commit=61b15ed3e521d7670b9c33e7bc1008ba34b0bf8d
+	;;
 esac
-if [ -e "$work" ]; then
-	echo "error: bootstrap work directory already exists: $work" >&2
-	exit 1
-fi
-mkdir "$work"
+work=$(mktemp -d "${TMPDIR:-/tmp}/rattle-arm64.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/source"
 git -C "$work/source" fetch -q --depth 1 https://github.com/kixel-ai/rattle "$commit"
@@ -110,14 +104,8 @@ fi
 
 cargo build --release -p mir2llvm --example hosted
 # As 64 modules, whatever the host has, since their number changes the bytes.
-libraries=("$work/libantt.a")
-if [ "$(uname -s)" = Linux ]; then
-	# Rust's standard library unwinds with this.
-	unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
-	libraries=("$work/libantt.a" "$unwind")
-fi
-"${CARGO_TARGET_DIR:-target}/release/examples/hosted" "${link_args[@]}" "$bootstrap/rattle.hosted.json" rattle::main \
-	64 "$output" "${libraries[@]}"
+"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" --lto none "$bootstrap/rattle.hosted.json" rattle::main \
+	64 "$output" "$work/libantt.a" "$unwind"
 llvm-strip --strip-debug "$output"
 if [ "$(uname -s)" = Linux ]; then
 	rattle/static.sh "$output"
