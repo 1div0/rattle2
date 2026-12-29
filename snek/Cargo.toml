@@ -22,6 +22,7 @@ ffi = [
   "dep:regex-lite",
   "dep:semver",
   "dep:snek-ffi",
+  "dep:snek-semver",
   "dep:zip",
 ]
 release = ["dep:snek-release"]
@@ -54,6 +55,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Only for `snek ffi`.
 snek-ffi = { workspace = true, optional = true }
+snek-semver = { workspace = true, optional = true }
 # Only for `snek release`.
 snek-release = { workspace = true, optional = true }
 # Only for the names that Git gives the files of other repositories.

@@ -1611,6 +1611,7 @@ dependencies = [
  "signal-hook",
  "snek-ffi",
  "snek-release",
+ "snek-semver",
  "tar",
  "tempfile",
  "toml",

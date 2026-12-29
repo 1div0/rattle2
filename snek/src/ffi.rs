@@ -2,6 +2,7 @@
 //! proof stale.
 
 use crate::bundle;
+use crate::ffi_publish;
 use crate::repo::{Repo, SOURCES_FILE};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, ValueEnum};
@@ -16,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 mod pack;
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Language {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+pub(crate) enum Language {
     /// The C functions, as Rattle in `rattle/CRATE_c`, and their header
     C,
     /// C++23 over the C ABI, with that
@@ -81,6 +82,30 @@ pub struct Task {
     /// For `pack`: override release.ffi.NAME.maven_group (defaults to ai.kixel)
     #[arg(long)]
     maven_group: Option<String>,
+    /// Source package version for `publish`.
+    #[arg(long, value_name = "VER")]
+    version: Option<String>,
+    /// Packed artifacts directory for `publish`.
+    #[arg(long, value_name = "DIR")]
+    artifacts: Option<PathBuf>,
+    /// Allow a release without a prior FFI baseline.
+    #[arg(long)]
+    first_release: bool,
+    /// Print and validate publishing commands without changing registries or Git.
+    #[arg(long)]
+    dry_run: bool,
+    /// Ignore the configured release policy.
+    #[arg(long)]
+    no_check: bool,
+    /// Tighten the configured release policy.
+    #[arg(long, value_name = "LEVEL")]
+    max: Option<ffi_publish::Ceiling>,
+    /// Destination repository for SwiftPM packages.
+    #[arg(long)]
+    swift_repo: Option<String>,
+    /// Destination repository for Go modules.
+    #[arg(long)]
+    go_repo: Option<String>,
 }
 
 fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
@@ -89,6 +114,40 @@ fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
 }
 
 pub fn run(task: Task) -> Result<()> {
+    if task.programs.first().is_some_and(|it| it == "publish") {
+        let [_, program] = task.programs.as_slice() else {
+            bail!("snek ffi publish CRATE --version VER --lang LANGUAGE");
+        };
+        let version = task.version.context("snek ffi publish needs --version")?;
+        ensure!(
+            !task.lock && !task.check && !task.breaking,
+            "snek ffi publish takes no --lock, --check or --breaking"
+        );
+        return ffi_publish::run(ffi_publish::Request {
+            program,
+            languages: task.lang,
+            version,
+            artifacts: task.artifacts,
+            baseline: task.baseline,
+            first_release: task.first_release,
+            dry_run: task.dry_run,
+            no_check: task.no_check,
+            max: task.max,
+            swift_repo: task.swift_repo,
+            go_repo: task.go_repo,
+        });
+    }
+    if task.first_release
+        || task.dry_run
+        || task.no_check
+        || task.max.is_some()
+        || task.swift_repo.is_some()
+        || task.go_repo.is_some()
+        || task.version.is_some()
+        || task.artifacts.is_some()
+    {
+        bail!("publish-only options require `snek ffi publish`");
+    }
     if task.programs.first().is_some_and(|it| it == "pack") {
         let [_, program] = task.programs.as_slice() else {
             bail!("snek ffi pack CRATE");
@@ -217,7 +276,7 @@ pub fn run(task: Task) -> Result<()> {
 }
 
 /// The folder of this crate, or of this library of several, and whether it is one of those.
-fn place(repo: &Repo, manifest: &Manifest, name: &str) -> Result<(PathBuf, bool)> {
+pub(crate) fn place(repo: &Repo, manifest: &Manifest, name: &str) -> Result<(PathBuf, bool)> {
     let several = repo.root.join(name);
     let is_several = several.join(snek_ffi::MANIFEST).exists();
     let folder = match (is_several, manifest.folder(name)) {

@@ -169,6 +169,14 @@ pub(super) fn run(request: Request) -> Result<()> {
             targets: Vec::new(),
             baseline: None,
             maven_group: None,
+            version: None,
+            artifacts: None,
+            first_release: false,
+            dry_run: false,
+            no_check: false,
+            max: None,
+            swift_repo: None,
+            go_repo: None,
         })
         .with_context(|| format!("generate bindings for {program}"))?;
     }
