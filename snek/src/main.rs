@@ -1222,7 +1222,22 @@ impl Host {
                 }
             }
             outcome.ok &= standing.is_good();
-            outcome.crates.push(line);
+            // A print-only claim settles too, but no interpreter answered.
+            if *standing == Standing::Answered
+                && let Claim::Answered { ran, .. } = &aim.claim
+                && ran.is_empty()
+            {
+                let why = self
+                    .repo
+                    .inside(&aim.folder)
+                    .and_then(|folder| self.manifest.no_interp_reason(folder));
+                outcome.notes.push(Note {
+                    step: aim.folder.clone(),
+                    text: format!("MIR only, no interpreter runs. {}", why.unwrap_or_default()),
+                });
+            } else {
+                outcome.crates.push(line);
+            }
         }
         let recorded: Vec<_> = recorded.into_iter().collect();
         let remembered = parallel(&recorded, |((_, target), (_, at, aim, was))| {

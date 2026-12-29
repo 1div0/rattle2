@@ -157,6 +157,7 @@ rm -r rattle/spike/mir
 mv "$work/spike-mir" rattle/spike/mir
 run prove --check slab_c
 says 'rattle/slab_c: proven'
+says 'MIR only, no interpreter runs. These generated ABI entry points require a foreign caller.'
 # Folders each bring what they use, also what only this `snek` has.
 run prove rattle/slab_c rattle/slab
 says 'rattle/slab_c: proven'
