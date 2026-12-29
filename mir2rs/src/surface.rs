@@ -377,7 +377,10 @@ impl Emitter<'_, '_> {
             }
             Surface::NonZero(_) => {
                 self.non_zero(id)?;
-                format!("core::num::NonZero::new_unchecked({value}.f0.f0)")
+                // Rattle proves it for 64 bits alone, and wrapping arithmetic can give zero on 32.
+                format!(
+                    "core::num::NonZero::new({value}.f0.f0).unwrap_or_else(|| rt::unreachable())"
+                )
             }
             Surface::Range(_) => {
                 format!("{{ let it: {ty} = {value}; it.f0..it.f1 }}")
