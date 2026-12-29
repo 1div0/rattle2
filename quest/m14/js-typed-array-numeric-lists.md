@@ -13,7 +13,7 @@ Decided 2026-12-28 (maintainer, `/quest-import` for [`#649`](https://github.com/
 
 Verified baseline on `main`:
 - Rust (`mir2rs`) already transfers `exact` numeric `Vec<T>` in O(1) via `rt::vec_from` ([`mir2rs/src/surface.rs`](/mir2rs/src/surface.rs#L127), [`mir2rs-rt/src/rt.rs`](/mir2rs-rt/src/rt.rs#L987)), and [`/quest/m9/mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md) adds `TRef<'a>` `&[T]` views in Rust; C/C++/Go/Python/Kotlin/Swift already support bulk numeric slices.
-- [`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L574-L641) currently special-cases only `isBytes(element)` (`u8`) for `copyIn`, `copyOut`, and `view: bytesIn`, while every other numeric list loops per element into a JS `Array`.
+- [`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L560-L630) currently special-cases only `isBytes(element)` (`u8`) for `copyIn`, `copyOut`, and `view: bytesIn`, while every other numeric list loops per element into a JS `Array`.
 - [`snek-ts/src/lib.rs`](/snek-ts/src/lib.rs#L27-L46) currently collapses `f32`/`f64`/`MaybeNan<f32>`/`MaybeNan<f64>` into `Type::Number` and `usize`/`isize` into `Type::Integer(64, signed)`, and hardcodes `Uint8Array` only for `Type::Integer(8, false)` at [`snek-ts/src/lib.rs`](/snek-ts/src/lib.rs#L437-L444).
 - [`mir2llvm/src/web.rs`](/mir2llvm/src/web.rs#L571) already records `layouts[of].word` for `usize`/`isize` (`4` bytes on `wasm32` vs `8` bytes on 64-bit Node), while [`snek-ffi/src/native.rs`](/snek-ffi/src/native.rs#L472-L484) maps `Int::Usize`/`Int::Isize` to `Is::Integer(64, is_signed)` without a `word` flag.
 
@@ -33,28 +33,29 @@ Implementation steps:
 
 2. **Web runtime (`mir2llvm/web.mjs`):**
    - Add a helper mapping each fixed-width numeric element type (checking `!layouts[element].word`, `bits <= 64`, not `bool`) to `{ Ctor, bytes, isFloat, allowsNan, checkType }`.
-   - **`view(token)`** (generalizing `bytesIn` at [`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L611-L617)):
+   - **`view(token)`** (generalizing `bytesIn` at [`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L600)):
      - Accept any fixed-width numeric list/slice (`Vec<T>`, `&[T]`, `String`, `&str`).
      - On little-endian hosts (verified once via `new Uint16Array(new Uint8Array([1, 0]).buffer)[0] === 1`), check pointer alignment (`pointer % Ctor.BYTES_PER_ELEMENT === 0` or zero-length → `new Ctor(0)`), and return `new Ctor(own.memory.buffer, pointer, length)` directly with the same next-call/`make`/`dispose`/memory-growth invalidation rule as `Uint8Array` `view` today. On big-endian hosts, fail loudly on `view()` (or document endianness refusal) rather than returning byte-swapped values.
-   - **`copyOut(token)`** ([`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L620-L635)):
+   - **`copyOut(token)`** ([`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L609)):
      - For fixed-width numeric lists: return `new Ctor(0)` when `length === 0`; on little-endian hosts take the fast path `new Ctor(own.memory.buffer, pointer, length).slice()` (one bulk memcpy out of WASM memory); on big-endian hosts fill `new Ctor(length)` via `DataView` with `littleEndian = true`.
      - Preserve handle consumption and element/block freeing (`freeElements`, `freeBlock`).
-   - **`copyIn(of, source)`** ([`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L586-L609)):
+   - **`copyIn(of, source)`** ([`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L570)):
      - For fixed-width numeric lists:
-       - When `source instanceof Ctor`: snapshot non-`ArrayBuffer`, `SharedArrayBuffer`, WASM-memory-aliasing (`source.buffer === own.memory.buffer`), or subclass inputs via a clean `new Ctor(source.buffer, source.byteOffset, source.byteLength)` / `.slice()` before allocation (preventing TOCTOU and detachment on memory growth, matching `bytesOf` at [`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L578-L583)).
+       - When `source instanceof Ctor`: snapshot non-`ArrayBuffer`, `SharedArrayBuffer`, WASM-memory-aliasing (`source.buffer === own.memory.buffer`), or subclass inputs via a clean `new Ctor(source.buffer, source.byteOffset, source.length)` / `.slice()` before allocation (passing element count `source.length`, not `source.byteLength`, to prevent TOCTOU, neighboring-memory reads, and detachment on memory growth, matching `bytesOf` at [`mir2llvm/web.mjs`](/mir2llvm/web.mjs#L562)).
        - For non-`MaybeNan` `f32`/`f64`, validate `!Number.isNaN(x)` for every element (matching [`snek-ts/src/shared.mjs`](/snek-ts/src/shared.mjs#L19-L29)); for `MaybeNan<f32>`/`MaybeNan<f64>`, accept NaN without rejecting.
        - For non-TypedArray iterables, validate each element via `check(elementType, it)` into a fresh `Ctor` before allocating WASM memory.
        - Copy raw bytes into WASM memory in bulk on little-endian hosts (`bytes.set(new Uint8Array(from.buffer, from.byteOffset, from.byteLength), pointer)`), with `DataView` fallback on big-endian hosts.
      - Keep `copyBytes` and `copyInto` checking `u8` byte lists specifically.
 
 3. **Node JS wrapper parity ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs)):**
-   - Update `lists` classification ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs#L16-L22)) to identify the same 10 fixed-width numeric element types (excluding `bool`, `u128`/`i128`, and `word` `usize`/`isize`).
+   - Update `lists` classification ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs#L14)) to identify the same 10 fixed-width numeric element types (excluding `bool`, `u128`/`i128`, and `word` `usize`/`isize`).
    - In `copyOut`: wrap the raw numeric array returned by the native addon into the matching TypedArray (`new Ctor(items)`), keeping `u8` fast path (`Uint8Array`) unchanged.
    - In `copyIn`: accept matching TypedArrays (validating NaN on non-`MaybeNan` `f32`/`f64` and snapshotting `SharedArrayBuffer`/subclasses) as well as iterables, converting to the native addon's expected array representation.
    - Keep `snek js` and Node `Api` types and behavior identical without touching `.rt` N-API glue.
 
-4. **Test harness updates & verification (proven vs tested):**
-   - Update [`mir2llvm/tests/shared.mjs`](/mir2llvm/tests/shared.mjs#L103-L105): restrict `hexOf` to unsigned `u8` (`bits === 8 && !signed`) and use `Array.from(items, (it, i) => this.show(item, [it], wanted?.[i]))` instead of `items.map(...)` so TypedArray returns do not coerce stringified `u64`/`i64` values during replay.
+4. **Docs, test harness updates & verification (proven vs tested):**
+   - Update [`docs/mir2llvm.md`](/docs/mir2llvm.md#for-the-web) (where `view(handle)` is currently described as `Uint8Array`-only) and [`docs/snek-ffi.md`](/docs/snek-ffi.md#node-and-react-native) (Node numeric list representation) to document the generalized TypedArray `copyOut`/`copyIn`/`view` surface, exclusions (`bool`, `u128`/`i128`, `usize`/`isize`), and the `Array.from` note when mapping TypedArrays to non-numeric outputs.
+   - Update [`mir2llvm/tests/shared.mjs`](/mir2llvm/tests/shared.mjs#L105): restrict `hexOf` to unsigned `u8` (`bits === 8 && !signed`) and use `Array.from(items, (it, i) => this.show(item, [it], wanted?.[i]))` instead of `items.map(...)` so TypedArray returns do not coerce stringified `u64`/`i64` values during replay.
    - Update [`snek-ts/src/test.rs`](/snek-ts/src/test.rs#L79) (`qualified_names_survive_a_different_export_order` and new tests for all 10 TypedArray types plus `bool`, `u128`/`i128`, `usize`/`isize`, `f32`/`f64`/`MaybeNan`).
    - **Proven:** None — JS/TS runtime and FFI wrapper only; Rattle's proof covers 64-bit MIR and stops at MIR.
    - **Tested only:**

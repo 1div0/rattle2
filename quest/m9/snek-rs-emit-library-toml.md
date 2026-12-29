@@ -19,7 +19,7 @@ Verified baseline on `main`:
 Implementation steps:
 
 1. **Resolve crate-or-library targets in [`snek/src/rs.rs`](/snek/src/rs.rs):**
-   - Mirror `place()` in [`snek/src/ffi.rs`](/snek/src/ffi.rs#L202-L211) and `library()` in [`snek/src/js.rs`](/snek/src/js.rs#L89-L99) using `rattle_lower::library::MANIFEST` (`library.toml`):
+   - Mirror `place()` in [`snek/src/ffi.rs`](/snek/src/ffi.rs#L222) and `library()` in [`snek/src/js.rs`](/snek/src/js.rs#L89-L99) using `rattle_lower::library::MANIFEST` (`library.toml`):
      - Detect whether `repo.root.join(&program).join(MANIFEST)` exists (accepting a repository-relative folder path such as `ffi` as well as a single crate name).
      - Refuse name ambiguity loudly when both a crate in `Manifest` and a `library.toml` folder share the same name.
      - Refuse `--export` when emitting a `library.toml` folder (its `library.toml` already selects each crate's exports).
