@@ -1441,6 +1441,9 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     };
     let text = [
         "public_fn stops::slice {\nparameter it \"&[u32]\"\nresult \"usize\"\n}\n".to_string(),
+        "public_fn stops::flags {\nparameter it \"&[bool]\"\nresult \"usize\"\n}\n".to_string(),
+        "public_fn stops::flag {\nparameter it \"bool\"\nresult \"usize\"\n}\n".to_string(),
+        "public_fn stops::reference {\nparameter it \"&u32\"\nresult \"usize\"\n}\n".to_string(),
         "public_type stops::Bool {\nrepr \"C\"\nfield \"value\" \"bool\" public\n}\n".to_string(),
         "public_fn stops::invalid_bool {\nparameter it \"Bool\" \"stops::Bool\"\nresult \"usize\"\n}\n".to_string(),
         lent("lent", "&Lent"),
@@ -1456,6 +1459,9 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     let interface = rattle_fixtures::interface("stops", &text.concat())?;
     let names = [
         "slice",
+        "flags",
+        "flag",
+        "reference",
         "invalid_bool",
         "lent",
         "passed",
@@ -1488,9 +1494,29 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
     let module = folder.join("module.ll");
     let text = with_stops(|it| kit::translate(include_str!("stops.mir"), it, options))?;
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
+    // Exercise the actual JNI entry points with the native calling convention.
+    // None of these functions calls into the JVM.
+    let jni = with_stops(|request| {
+        let binding = Binding {
+            jni: true,
+            exports: ["slice", "flags", "flag", "reference", "invalid_bool"]
+                .map(|it| (format!("stops::{it}"), format!("Java_stops_{it}")))
+                .into(),
+            ..Binding::default()
+        };
+        let request = Request {
+            binding: Some(&binding),
+            ..*request
+        };
+        kit::translate(include_str!("stops.mir"), &request, options)
+    })?;
+    let jni = tools::save(folder.join("jni.ll"), &jni)?;
     let (source, program) = (folder.join("stops.c"), folder.join("stops"));
     std::fs::write(&source, include_str!("stops.c")).map_err(|it| it.to_string())?;
     let mut clang = tools::clang(options.target);
+    clang
+        .arg("-DTEST_JNI")
+        .arg(tools::object(&jni, variant.level, options)?);
     clang.args(["-std=c23", "-Wall", "-Wextra", "-Werror"]);
     if options.is_sanitized {
         clang.arg("-fsanitize=address");
@@ -1504,7 +1530,27 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
     let is_quiet = ("ASAN_OPTIONS", "allocator_may_return_null=1");
     tools::run(Command::new(&program).env(is_quiet.0, is_quiet.1))?;
     let mut cases = vec![("slice", ""), ("lent", ""), ("passed", "")];
-    cases.push(("invalid_bool", ""));
+    cases.extend(
+        [
+            "invalid_bool",
+            "bad-bit",
+            "bad-element",
+            "misaligned-slice",
+            "null-ref",
+            "misaligned-ref",
+            "jni-bit",
+            "jni-element",
+            "jni-null-slice",
+            "jni-misaligned-slice",
+            "jni-null-ref",
+            "jni-misaligned-ref",
+            "jni-null-out",
+            "jni-misaligned-out",
+            "jni-null-buffer",
+            "jni-bad-buffer",
+        ]
+        .map(|name| (name, "")),
+    );
     if options.is_checked {
         let shifts = ["left", "left-wide", "right", "right-negative"];
         cases.extend(shifts.map(|it| (it, "a fact doesn't hold")));

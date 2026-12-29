@@ -1373,6 +1373,13 @@ fn an_import_may_give_a_slice() {
     };
     let text = kit::translate(&mir, &windows, &options).expect("Windows C's struct");
     assert!(text.contains("declare void @g(ptr"), "{text}");
+    let after = text
+        .split_once("call void @g(")
+        .expect("a Windows sret call")
+        .1;
+    let before_return = after.split_once("ret ").expect("the wrapper returns").0;
+    assert!(before_return.contains("icmp eq ptr"), "{after}");
+    assert!(before_return.contains("icmp ugt i8"), "{after}");
 }
 
 /// Nothing looks for null in a struct, so a slice is no field there, and no element.
