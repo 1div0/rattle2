@@ -305,4 +305,16 @@ jq -e --argjson steps "$steps" '
 ' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
+# The sources have the interpreter's too, as it gives `calls.txt`. Without that, it runs nothing, and an edit of it stales nothing.
+planted "$work/interpret" 'SNEK_INTERPRET_DIGEST='
+grep -q '  SNEK_INTERPRET_DIGEST$' rattle/doubled/mir/sources.sha256 || fail "the sources lack the interpreter that ran"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/interpret" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another interpreter"
+jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another interpreter"
+sed -i.old '/^calls = /d' rattle/doubled/snek.toml
+rm rattle/doubled/snek.toml.old
+run prove --write doubled
+if grep -q 'SNEK_INTERPRET_DIGEST\|  rattle/interpret/' rattle/doubled/mir/sources.sha256; then fail "the sources have an interpreter that runs nothing"; fi
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/interpret" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof without the interpreter"
+jq -e '.wrote == []' "$work/log" >/dev/null || fail "another interpreter changed a crate that it never runs"
+
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"

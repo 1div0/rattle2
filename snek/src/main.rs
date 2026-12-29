@@ -53,6 +53,7 @@ mod rs_cache;
 mod runner;
 mod sandbox;
 mod seen;
+mod stdlib;
 mod store;
 #[cfg(test)]
 mod test;

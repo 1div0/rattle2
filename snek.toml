@@ -15,8 +15,9 @@ skipped = ["corpus"]
 commit = "02de178b9799f273b1f11f84d6f565fd8d326263"
 
 # For each host, the compiler of that commit, and the bundle of it with its logic and standard library, checked and proven there.
-# `just stdlib` builds the x86-64 bundle, and `just packages` and then `just stdlib-arm64` the ARM64 one. Each `sources.sha256`
-# attests all of these, so every host writes the same one.
+# `just stdlib` builds the x86-64 bundle, and `just packages` and then `just stdlib-arm64` the ARM64 one. The keys of
+# each host's steps have its own two, and `snek toolchain` checks them. No `sources.sha256` has any, only the commit and what
+# `steps.py` makes the library of. So every host writes the same one, and a new bundle of the same library changes none.
 #
 # `just bootstrap` built this compiler, and others got the same file: https://github.com/anthropics/rattle/issues/13
 [rattle.hosts.x86_64-linux]
