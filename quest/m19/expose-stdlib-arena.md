@@ -52,7 +52,7 @@ Implementation steps (all stdlib sites verified on `main`):
 
 5. **Rebuild per-arch `stdlib` bundles and refresh hashes:**
    - Rebuild and upload `stdlib-<sha>.tar.zst` for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
-   - Update `[rattle.hosts]` `stdlib` hashes in [`snek.toml`](/snek.toml) and refresh committed `mir/sources.sha256` across affected crates (via the host-independent stdlib-content digest once [`/quest/m9/decouple-sources-sha256-churn.md`](/quest/m9/decouple-sources-sha256-churn.md) lands, or via `[rattle.hosts]` in [`snek/src/repo.rs`](/snek/src/repo.rs) beforehand).
+   - Update `[rattle.hosts]` `stdlib` hashes in [`snek.toml`](/snek.toml) and refresh committed `mir/sources.sha256` across affected crates (via the digest of what makes the standard library, in [`snek/src/stdlib.rs`](/snek/src/stdlib.rs)).
    - Coordinate stdlib bundle rebuilds if [`/quest/m19/wire-antt-solver-in-stdlib.md`](/quest/m19/wire-antt-solver-in-stdlib.md) is landing in parallel.
 
 6. **Verification (proven vs tested):**
@@ -72,7 +72,6 @@ Implementation steps (all stdlib sites verified on `main`):
 ## Related
 
 - [Wire antt/lib/solver into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - also rebuilds per-arch `stdlib` tarballs
-- [Decouple non-semantic host pins and interpreter inputs from mir/sources.sha256](/quest/m9/decouple-sources-sha256-churn.md) - attests host-independent stdlib build inputs in `sources.sha256` so adding `arena` without a commit bump still invalidates stale MIR
 
 ## Hosts
 
