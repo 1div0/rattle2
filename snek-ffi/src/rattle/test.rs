@@ -260,9 +260,9 @@ fn a_handle_alone() {
         method("set", Receiver::Mut, &[COUNT], Type::Unit),
         method("into_count", Receiver::Owned, &[], COUNT),
     ];
-    assert_eq!(
+    has(
         proofs(vec![object(Form::Hidden, true, methods)], vec![]),
-        None
+        &["cross-Packed"]
     );
 }
 
@@ -276,7 +276,7 @@ fn a_handle_that_calls_share() {
     // Each call has the value alone.
     has(
         proofs(vec![object(Form::Hidden, false, get())], vec![]),
-        &["cross-Packed"],
+        &["cross-Packed", "cross-Single"],
     );
 }
 

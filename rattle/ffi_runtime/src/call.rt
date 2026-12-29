@@ -9,7 +9,6 @@ use crate::node::{Reserved, full};
 use crate::object::{Object, Owned};
 use std::fmt::{Debug, Write};
 use std::marker::Unconditional;
-use std::mem::MaybeUninit;
 use std::slot::Slot;
 use std::process::abort;
 use std::str::from_utf8;
@@ -379,54 +378,101 @@ impl Words {
     }
 }
 
-/// The caller initializes this slot through a typed acquisition before releasing it.
+/// Zero is Empty. Only Active has an initialized linear slot, and only release opens it.
+#[repr(C)]
 #[derive(Drop)]
-pub struct Hold {
+pub enum Hold {
+    Empty,
+    Active(Active),
+}
+
+#[derive(Drop)]
+pub struct Active {
+    at: *const u8,
+    len: usize,
     held: Slot<crate::cross::Hold>,
     ghost is_there: { slot.IsFull held },
 }
 
-#[inline]
-#[total]
-fn save(out: &mut MaybeUninit<Hold>, held: crate::cross::Hold) -> i32 {
-    out.write(Hold { held: full(held) });
-    0
-}
-
-#[inline]
-#[partial]
-pub fn hold_borrow<U: Drop + 'static>(borrow: Borrow<U>, out: &mut MaybeUninit<Hold>) -> i32 {
-    if borrow.is_none() { return code(Status::Outlived); }
-    match borrow.begin() {
-        Err(why) => code(why),
-        Ok(held) => save(out, held.hold()),
+impl Hold {
+    #[inline]
+    #[total]
+    pub fn ptr(&self) -> *const u8 {
+        match self {
+            Hold::Empty => std::ptr::null(),
+            Hold::Active(live) => live.at,
+        }
     }
-}
 
-#[inline]
-#[partial]
-pub fn hold_loan(loan: Loan, out: &mut MaybeUninit<Hold>) -> i32 {
-    if loan.is_none() { return code(Status::Outlived); }
-    match loan.begin() {
-        Err(why) => code(why),
-        Ok(held) => save(out, held.hold()),
+    #[inline]
+    #[total]
+    pub fn len(&self) -> usize {
+        match self {
+            Hold::Empty => 0,
+            Hold::Active(live) => live.len,
+        }
     }
-}
 
-#[inline]
-#[partial]
-pub fn hold_text(text: Text, out: &mut MaybeUninit<Hold>) -> i32 {
-    if text.is_none() { return code(Status::Outlived); }
-    match text.begin() {
-        Err(why) => code(why),
-        Ok(Words { held }) => save(out, held.hold()),
+    #[inline]
+    #[partial]
+    pub fn release(&mut self) -> i32 {
+        match std::mem::replace(self, Hold::Empty) {
+            Hold::Empty => code(Status::Outlived),
+            Hold::Active(mut live) => {
+                std::mem::replace(live.held.get_mut(), crate::cross::Hold::None).end();
+                0
+            }
+        }
     }
-}
 
-#[inline]
-#[partial]
-pub fn release(held: &mut Hold) {
-    std::mem::replace(held.held.get_mut(), crate::cross::Hold::None).end();
+    #[inline]
+    #[total]
+    fn save<U: 'static>(&mut self, reading: Reading<U>) -> i32 {
+        let items = reading.get();
+        let at = items.as_ptr() as *const u8;
+        let len = items.len();
+        *self = Hold::Active(Active { at, len, held: full(reading.hold()) });
+        0
+    }
+
+    #[inline]
+    #[partial]
+    pub fn borrow<U: Drop + 'static>(&mut self, borrow: Borrow<U>) -> i32 {
+        if matches!(self, Hold::Active(_)) { return code(Status::Borrowed); }
+        if borrow.is_none() { return code(Status::Outlived); }
+        match borrow.begin() {
+            Err(why) => code(why),
+            Ok(held) => self.save(held),
+        }
+    }
+
+    #[inline]
+    #[partial]
+    pub fn loan(&mut self, loan: Loan) -> i32 {
+        if matches!(self, Hold::Active(_)) { return code(Status::Borrowed); }
+        if loan.is_none() { return code(Status::Outlived); }
+        match loan.begin() {
+            Err(why) => code(why),
+            Ok(mut held) => {
+                let bytes = held.get_mut();
+                let len = bytes.len();
+                let at = bytes.as_mut_ptr() as *const u8;
+                *self = Hold::Active(Active { at, len, held: full(held.hold()) });
+                0
+            }
+        }
+    }
+
+    #[inline]
+    #[partial]
+    pub fn text(&mut self, text: Text) -> i32 {
+        if matches!(self, Hold::Active(_)) { return code(Status::Borrowed); }
+        if text.is_none() { return code(Status::Outlived); }
+        match text.begin() {
+            Err(why) => code(why),
+            Ok(Words { held }) => self.save(held),
+        }
+    }
 }
 
 /// What a status says broke, as C's text.
