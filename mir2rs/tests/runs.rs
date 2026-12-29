@@ -1382,7 +1382,7 @@ fn main() {
 ";
                 write("main.rs", &(text + main));
             }
-            _ => write(&name, &text),
+            _ => write(name, &text),
         }
     }
     folder
