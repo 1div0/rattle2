@@ -10,12 +10,12 @@ The package has one linear-handle API. Constructors, variants, vectors, borrowed
 
 ## What is proven and what is tested
 
-Rattle proves the MIR of each crate and its contracts. The `snek js` translation, generated WebAssembly, JavaScript API and TypeScript callers are tested. They are not covered by Rattle's proof. [`snek-ffi/javascript/snek-moq/test.ts`](../snek-ffi/javascript/snek-moq/test.ts) replays the full combined-package corpus in Node: 24,096 reads, 640 writes, 4,000 cache steps and 33,379 calls across all 68 exported functions. [`ffi/test.py`](../ffi/test.py) runs the same vectors through Python. Separately, [`just ffi-js`](../just/ffi.just) compares the pinned `moq/js` parity bundle in Node, Bun and Chromium. That browser comparison is a test of the parity bundle, not proof of the generated package.
+Rattle proves the MIR of each crate and its contracts. The `snek js` translation, generated WebAssembly, JavaScript API and TypeScript callers are tested. They are not covered by Rattle's proof. [`snek-ffi/javascript/snek-moq/test.ts`](../snek-ffi/javascript/snek-moq/test.ts) replays the full combined-package corpus in Node: 24,096 reads, 640 writes, 4,000 cache steps and 33,379 calls to 68 `auth` and `mux` functions. [`ffi/test.py`](../ffi/test.py) runs the same vectors through Python. The vectors' expected answers come from the generated Rust bindings. Separately, [`just ffi-js`](../just/ffi.just) compares the pinned `moq/js` parity bundle in Node, Bun and Chromium. That browser comparison is a test of the parity bundle, not proof of the generated package.
 
 <!-- proven: moq_wire slab moq_auth moq_mux_core -->
 | Claim | How we know |
 |---|---|
-| TypeScript and Python get the same answers as the Rust bindings for the codecs, frame cache, auth decisions and media parsers | **Tested** against Rattle's interpreter by the complete replay corpus above |
+| TypeScript and Python get the same answers as the Rust bindings for the codecs, frame cache, auth decisions and media parsers | **Tested** by replaying [the complete vector corpus](#what-is-proven-and-what-is-tested), whose expected answers come from the generated Rust bindings |
 <!-- /proven -->
 
 The native [`snek ffi`](snek-ffi.md) package uses the same proven crates and the same recorded calls. Its C, C++, Go, Python, Kotlin, Swift and Node bindings are tested at their language boundaries. The generated bindings add no proof. See [what is tested](testing.md) for the distinction between Rattle's proof and these tests.

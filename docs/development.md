@@ -81,7 +81,7 @@ just snek-ffi-javascript [PART] # test Node, Bun, Deno, and Hermes/JSI bindings 
 just snek-ffi-app STEP          # build (`make`) or run (`android`, `ios`) the React Native test app
 just ffi-release [CRATE]        # run `snek ffi pack` in two fresh checkouts and verify byte reproducibility
 just ffi-release-consume [LANG] # install packed moq_wire packages outside this checkout and replay recorded calls
-just ffi-test [typescript|python] # compare snek-moq TypeScript and Python bindings with Rattle
+just ffi-test [typescript|python] # compare snek-moq TypeScript and Python bindings with generated Rust answers
 just ffi-js                     # compare auth, mux, wire, route, and track against moq/js (needs network)
 just native-ffi                 # prove rattle/native_ffi under committed axioms and run it
 just native-moq                 # prove rattle/native_ffi and test interoperability with moq's stock client

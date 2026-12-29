@@ -2,8 +2,9 @@
 # test.sh [typescript | python]...
 #
 # Compares the package that `snek js` writes for `snek-moq`, and the Python
-# package that `snek ffi` writes for the library in library.toml, with Rattle's
-# recorded calls. For C, C++ and Go, snek-ffi/libraries.sh calls that library.
+# package that `snek ffi` writes for the library in library.toml, with vectors
+# whose calls come from Rattle and whose expected answers come from generated
+# Rust bindings. For C, C++ and Go, snek-ffi/libraries.sh calls that library.
 #
 # With arguments, it builds and runs only those of the two.
 set -euo pipefail
