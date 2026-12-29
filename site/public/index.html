@@ -48,6 +48,48 @@
 		</div>
 	</div>
 
+	<section class="rattle" id="rattle">
+		<div class="wrap split">
+			<div>
+				<h2>What’s Rattle?</h2>
+				<p class="lead">A language from Anthropic. It looks like Rust, except a function can promise what it does, and the compiler makes you prove it.</p>
+				<p>It’s a research preview, and Anthropic asks you not to use it in production. So that part’s on us.</p>
+				<a class="more" href="https://github.com/anthropics/rattle">Read about Rattle</a>
+			</div>
+			<pre tabindex="0" aria-label="A function in Rattle, with its contract"><code><i>#[total]</i>
+pub fn sum(bytes: &amp;[u8]) -&gt; u64
+    <b>requires</b> { specs.total bytes.now &lt; 2 ^ 64 }
+    <b>ensures</b> { result ≡ specs.total bytes.now }
+{
+    let mut total = 0;
+    let mut i = 0;
+    while i &lt; bytes.len() {
+        total += bytes[i] as u64;
+        i += 1;
+    }
+    total
+}</code></pre>
+		</div>
+		<ul class="wrap">
+			<li>
+				<h3>Every input</h3>
+				<p>A test tries a few inputs. A proof covers all of them.</p>
+			</li>
+			<li>
+				<h3>No undefined behavior</h3>
+				<p>Whatever the input, and however the threads interleave. No panics or hangs either, if the contract says so.</p>
+			</li>
+			<li>
+				<h3>Fast because it’s proven</h3>
+				<p>An index that’s proven in bounds needs no check. Anthropic’s <a href="https://github.com/anthropics/rattle/blob/main/rattle/examples/zlib/README.md">verified zlib</a> decompresses about 1.5x as fast as libdeflate in its early benchmark.</p>
+			</li>
+			<li>
+				<h3>Made for agents</h3>
+				<p>The agent writes the code and the proof. You review the contract and its specs, and the compiler checks the rest.</p>
+			</li>
+		</ul>
+	</section>
+
 	<section class="platforms" id="platforms">
 		<div class="wrap split">
 			<div>
