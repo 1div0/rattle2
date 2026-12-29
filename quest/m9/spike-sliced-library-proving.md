@@ -4,7 +4,7 @@
 
 Run a time-boxed spike measuring Rattle's `--sliced` flag (already used for the 7 stdlib crates in [`rattle/steps.py`](/rattle/steps.py#L155-L156), where library `typing` writes only `"passed\n"` and program `verdict`s link and type-check only reached items) across eligible `snek` library crates, quantifying `.typing` cache disk reduction, `typing` + `verdict` CPU/wall time, and peak RSS, and either enable automatic slicing for eligible libraries if Go criteria pass or record a measured No-Go decision.
 
-Non-goals: rewriting the Rust↔`snek_runner` planner architecture (tracked in [`/quest/m12/spike-snek-runner-single-planner.md`](/quest/m12/spike-snek-runner-single-planner.md)), adding `ForTests.antt` cache-key filtering before any crate in `snek` uses `ForTests.antt`, slicing crates that define `extern "Rattle"` items (which Rattle refuses in `compiler/cli/rattle/src/sources.rt`), or changing any crate's MIR semantics.
+Non-goals: rewriting the Rust↔`snek_runner` planner architecture (see the [single-planner decision](/quest/m12/README.md)), adding `ForTests.antt` cache-key filtering before any crate in `snek` uses `ForTests.antt`, slicing crates that define `extern "Rattle"` items (which Rattle refuses in `compiler/cli/rattle/src/sources.rt`), or changing any crate's MIR semantics.
 
 ## Plan
 
@@ -27,10 +27,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
 3. **Verification (proven vs tested):**
    - **Proven (64-bit Rattle MIR):** if Go, `snek_ledger`'s command-validation proofs and `snek_plan`'s `nothing_is_stale` / `nothing_else_is_read` theorems, plus Rattle MIR proofs of every exercised crate.
    - **Tested only:** `--sliced` benchmarks, byte-for-byte MIR identity checks, `snek/src/plan.rs` parity against `snek_plan`, and `just ci`.
-
-## Related
-
-- [Spike declarative crate-graph handoff making snek_runner the single proof planner](/quest/m12/spike-snek-runner-single-planner.md) - touches `snek_plan` and `snek/src/plan.rs`; coordinate edits if PR `#650` lands first
 
 ## Hosts
 

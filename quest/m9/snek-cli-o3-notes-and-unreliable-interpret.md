@@ -34,7 +34,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
 ## Related
 
 - [Add two-tier differential MIR fuzzer across interpreter, mir2llvm -O0/-O3, mir2rs, and mir2llvm-tv](/quest/m12/mir2llvm-differential-fuzzer.md) - Tier 2 `.rt -> mirtext -> interpret` fuzzing can reuse multi-seed / `--unreliable` options
-- [Spike declarative crate-graph handoff making snek_runner the single proof planner](/quest/m12/spike-snek-runner-single-planner.md) - touches `snek/src/plan.rs` and `snek_plan`
 
 ## Hosts
 
