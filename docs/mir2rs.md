@@ -220,7 +220,7 @@ The generated crate selects a layout at compile time. Rust must give `u64` and `
 - The pinned compiler accepts only `x86_64-linux` in `#![targets(...)]`. Such a crate requires 64-bit little-endian. The translator refuses unknown targets. A nonzero offset into a static requires its original layout.
 - Enum tags, niches and transmutes use native byte order. Rattle's byte conversion routines handle the requested byte order, including when the [scalar SIMD path](../mir2rs-rt/src/simd.rs) runs on big-endian targets.
 
-Rattle's proof covers the 64-bit MIR. The translation, the 32-bit layouts and big-endian execution are [tested](testing.md#which-tests-run-on-32-bits). Until [32-bit core and alloc proofs](https://github.com/kixel-ai/rattle/issues/11) are available, 32-bit `.strict` arithmetic checks for overflow and aborts on failure. Reaching an `unreachable` edge also aborts there. A `usize` or `isize` literal or switch key outside the target’s range stops compilation. These target rules apply to `mir2rs` only.
+Rattle's proof covers the 64-bit MIR. The translation, the 32-bit layouts and big-endian execution are [tested](testing.md#which-tests-run-on-32-bits). Until [32-bit core and alloc proofs](https://github.com/kixel-ai/rattle/issues/11) are available, 32-bit `.strict` arithmetic checks for overflow and aborts on failure. Reaching an `unreachable` edge also aborts there, as does a `NonZero` that would leave by value as zero. A `usize` or `isize` literal or switch key outside the target’s range stops compilation. These target rules apply to `mir2rs` only.
 
 ### Size
 
