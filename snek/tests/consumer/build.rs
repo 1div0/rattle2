@@ -245,10 +245,8 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
                 .then_some((hash, inside.to_owned(), path))
             })
             .collect();
-        let listed: std::collections::BTreeSet<_> = own
-            .iter()
-            .map(|(_, path, _)| path.to_owned())
-            .collect();
+        let listed: std::collections::BTreeSet<_> =
+            own.iter().map(|(_, path, _)| path.to_owned()).collect();
         if own.is_empty() || listed != local {
             continue;
         }
