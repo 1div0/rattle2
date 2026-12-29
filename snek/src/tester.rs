@@ -86,6 +86,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     let chosen = choose(&host, &words.targets)?;
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
+    let freshness_repo = Repo::at(repo.root.clone())?;
     let names: Vec<String> = if words.crates.is_empty() {
         manifest.kept().map(|(name, _)| name.to_owned()).collect()
     } else {
@@ -97,14 +98,13 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
             .collect()
     };
     if !names.is_empty() {
-        crate::glue::stage_for_names(&repo, &manifest, &names)?;
+        crate::glue::stage_for_names(&freshness_repo, &manifest, &names)?;
     }
     let cpus = crate::jobs::workers(thread::available_parallelism()?.get())?;
     let scratch = Scratch::new(&repo.root, cpus)?;
     scratch.join(&mut environment);
     let folder: PathBuf = scratch.folder.clone();
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
-    let freshness_repo = Repo::at(repo.root.clone())?;
     let checkout = Checkout::open(repo, &processes)?;
     let passes = Passes::new(
         caches.join("snek/tests"),
@@ -151,6 +151,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
                 .collect()
         };
         if !freshness.is_empty() {
+            crate::glue::stage_for_names(&freshness_repo, &manifest, &freshness)?;
             crate::ensure_named_fresh(&freshness_repo, &manifest, &freshness)?;
         }
     }
