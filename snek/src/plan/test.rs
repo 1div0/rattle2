@@ -676,8 +676,9 @@ fn o3_diagnostics_reach_verdict_and_build() {
         build
             .command
             .windows(4)
-            .any(|it| { it == ["-O3", "--whole-program", "--notes", "--no-fallback"] })
+            .any(|it| { it == ["-O3", "--notes", "--no-fallback", "--crate-name"] })
     );
+    assert!(!build.command.contains(&"--whole-program".to_owned()));
 }
 
 #[test]

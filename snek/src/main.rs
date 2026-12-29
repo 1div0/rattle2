@@ -1149,7 +1149,9 @@ impl Host {
                 State::Passed(_) => {
                     outcome.ran.push(step.name());
                     // A build always notes that it proves nothing, which its result says too, and Cargo what it compiles.
-                    let is_known = !o3.notes
+                    let is_diagnostic =
+                        o3.notes && step.command.iter().any(|word| word == "--notes");
+                    let is_known = !is_diagnostic
                         && matches!(
                             step.kind,
                             Kind::Build | Kind::Object | Kind::Link | Kind::Image
@@ -1165,7 +1167,8 @@ impl Host {
                     }
                     // And what it says of its axioms is in their list.
                     let is_known = is_known
-                        || (!o3.notes && step.outputs.iter().any(|it| it.ends_with(".axioms")));
+                        || (!is_diagnostic
+                            && step.outputs.iter().any(|it| it.ends_with(".axioms")));
                     if !is_known && !text.trim().is_empty() {
                         outcome.notes.push(Note {
                             step: step.name(),
@@ -1375,6 +1378,11 @@ impl Host {
         );
         if let Some((verdicts, at)) = runner {
             verdicts.explain(at, &mut record)?;
+            for (step, id) in record.steps.iter_mut().zip(&aim.needs) {
+                if session.is_forced(*id) {
+                    step.why = snek::explain::Why::Asked;
+                }
+            }
         }
         self.repo.set_record(&aim.folder, target, &record)
     }
@@ -1821,14 +1829,7 @@ fn finish(
     if is_json {
         println!("{}", json(&outcome)?);
     } else if is_raw {
-        for failure in &outcome.failures {
-            print!(
-                "{}{}",
-                failure.text,
-                failure.broken.as_deref().unwrap_or_default()
-            );
-            println!("error: {} failed", failure.step);
-        }
+        print!("{}", raw_text(&outcome));
     } else {
         print!("{}", outcome.text(&folders));
     }
@@ -1841,6 +1842,19 @@ fn finish(
         (false, true) => 1,
         _ => 2,
     }))
+}
+
+fn raw_text(outcome: &Outcome) -> String {
+    let mut text = String::new();
+    for note in &outcome.notes {
+        text.push_str(&note.text);
+    }
+    for failure in &outcome.failures {
+        text.push_str(&failure.text);
+        text.push_str(failure.broken.as_deref().unwrap_or_default());
+        text.push_str(&format!("error: {} failed\n", failure.step));
+    }
+    text
 }
 
 /// Has Rattle's interpreter run what the tests compare with, as `prove --check` does.

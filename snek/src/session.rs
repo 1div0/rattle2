@@ -380,6 +380,11 @@ impl<'a> Session<'a> {
             .is_some_and(|step| step.kind.is_reusable() && !self.forced.contains(&id))
     }
 
+    /// Whether this step was explicitly forced to run despite a reusable cache entry.
+    pub fn is_forced(&self, id: StepId) -> bool {
+        self.forced.contains(&id)
+    }
+
     /// The plan.
     pub fn plan(&self) -> &'a Plan {
         self.plan

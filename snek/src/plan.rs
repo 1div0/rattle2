@@ -2184,7 +2184,8 @@ impl Plan {
         let output = format!("proofs/{stem}");
         let library = LIBRARY.map(|it| it.0).join(",");
         let mut command = words([RATTLE, "build", "--output", &output, "--unproved"]);
-        command.extend(self.o3_flags());
+        command.push("-O3".to_owned());
+        command.extend(self.o3_diagnostics());
         command.extend(words([
             "--crate-name",
             last.name(),

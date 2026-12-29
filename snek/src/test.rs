@@ -1,5 +1,39 @@
 use super::*;
 
+#[test]
+fn raw_output_keeps_success_notes() {
+    let outcome = Outcome {
+        ok: true,
+        dependencies: checked::Dependencies::default(),
+        is_narrow: false,
+        ran: Vec::new(),
+        reused: 0,
+        crates: Vec::new(),
+        failures: Vec::new(),
+        notes: vec![Note {
+            step: "b.executable".to_owned(),
+            text: "declined b::hot\n".to_owned(),
+        }],
+        wrote: Vec::new(),
+        deleted: Vec::new(),
+        differs: Vec::new(),
+        outdated: BTreeSet::new(),
+    };
+    assert_eq!(raw_text(&outcome), "declined b::hot\n");
+}
+
+#[test]
+fn o3_diagnostics_conflict_with_foreign_modes() {
+    for words in [
+        "snek prove --o3 --notes --foreign a",
+        "snek prove --o3 --no-fallback --foreign a",
+        "snek prove --o3 --notes --image image a",
+        "snek prove --o3 --no-fallback --image image a",
+    ] {
+        assert!(Cli::try_parse_from(words.split(' ')).is_err(), "{words}");
+    }
+}
+
 fn parse(words: &str) -> Cli {
     Cli::try_parse_from(words.split(' ')).unwrap()
 }
