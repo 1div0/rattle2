@@ -15,6 +15,7 @@ use mir2llvm::python::Abi;
 use mir2llvm::{AXIOMS, Binding, Facts, Options, Request, Target};
 use rattle_ir::interface::{Interface, Type};
 use rattle_ir::parse::parse;
+use rattle_ir::pkg;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_ir::types::Types;
@@ -1493,6 +1494,51 @@ fn ffi_runtime_monomorphizations_translate_together() {
             module
                 .text
                 .contains(&format!("@{}", mir2llvm::symbol(path))),
+            "{path}"
+        );
+    }
+}
+
+/// Splice the four wrapper bodies into the joined package at the MIR level. This is the smallest
+/// Option B prototype: no `.rt` source is generated during the splice, and the existing
+/// `ffi_runtime` and `ffi_free` monomorphizations are what LLVM sees.
+#[test]
+fn direct_slab_wrappers_over_joined_runtime_translate() {
+    let folder = folder("slab_c");
+    let json = proof::json(&folder).expect("the package is fetched");
+    let Package {
+        mut program,
+        interface,
+    } = proof::package(&folder).expect("`just fetch` gets it");
+    let wrappers = [
+        "slab_c::of_cache::slab_Cache_new",
+        "slab_c::of_cache::slab_Cache_allocated",
+        "slab_c::of_cache::slab_Cache_push",
+        "slab_c::of_cache::slab_Cache_free",
+    ];
+    let direct: Vec<String> = wrappers
+        .iter()
+        .map(|path| path.replace("slab_c::of_cache", "direct"))
+        .collect();
+    for (from, to) in wrappers.into_iter().zip(&direct) {
+        let text = pkg::text(&json, &[from.into()]).expect("the wrapper has MIR");
+        let text = text.replacen(&format!("fn {from}"), &format!("fn {to}"), 1);
+        program
+            .join(parse(&text).expect("the wrapper text is MIR"))
+            .expect("the wrapper joins the package");
+    }
+    let request = Request {
+        exports: &direct,
+        interface: Some(&interface),
+        ..Request::default()
+    };
+    let module = mir2llvm::translate(&program, &request, &Options::default())
+        .expect("the direct wrappers lower over ffi_runtime");
+    for path in direct {
+        assert!(
+            module
+                .text
+                .contains(&format!("@{}", mir2llvm::symbol(&path))),
             "{path}"
         );
     }

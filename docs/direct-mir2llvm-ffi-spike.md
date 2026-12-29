@@ -2,10 +2,9 @@
 
 Decided 2026-12-28 on `azure-arm` (`aarch64`, Linux). **No-go for a cutover.**
 
-This time-boxed `slab` spike tested the direct export boundary and the MIR that an Option B backend would need to consume. It did not
-implement a new Option A core or a backend that synthesizes wrapper MIR. The result is a cutover no-go because the first hidden handle
-still requires generated wrapper code, the direct path has no complete C or CPython library, and the mandatory validation and latency
-criteria remain unmet.
+This time-boxed `slab` spike tested the direct export boundary and an Option B MIR-level wrapper splice. It did not implement a new
+Option A core or a backend that synthesizes wrapper MIR from `LoweredUnit`. The result is a cutover no-go because the direct backend
+has no complete C or CPython library, and the mandatory validation and latency criteria remain unmet.
 
 ## Direct lowering result
 
@@ -19,22 +18,29 @@ export map named the requested symbol, `handles` contained `slab::cache::Cache`,
 | Export `slab::cache::impl-Cache::push` with `Cache` marked as a handle and `GroupId` as `[u64; 2]` | **Emitted** a 273,185-byte LLVM module. The slice borrow is lowered, but no handle allocation or lifetime guard is added. |
 | Export `slab::cache::impl-Cache::new` with `Cache` marked as a handle | **Refused** because `Cache` has no C representation. The error is `a struct needs repr(C), and nothing else in it`. |
 | Export `slab::cache::impl-Cache::new` with `Cache` marked as a pointer | **Refused** because `Cache` is not one address. The error is `it isn't one address, and nothing more`. |
+| Splice `Cache::new`, `allocated`, `push` and `free` wrapper MIR into the joined package with `Program::join`, then translate the four `direct::*` exports | **Passed** the committed `mir2llvm` test `direct_slab_wrappers_over_joined_runtime_translate`. No `.rt` source is generated during this test. The joined package already contains the proven `ffi_runtime` and `ffi_free` MIR, and the spliced bodies lower all four operations. |
 | Translate `slab_Cache_new`, `slab_Cache_allocated`, `slab_Cache_push` and `slab_Cache_free` from the existing `slab_c` package | **Passed** the committed `mir2llvm` test `ffi_runtime_monomorphizations_translate_together`. This proves that existing monomorphized `ffi_runtime` MIR can reach LLVM. It does not prove that a backend can synthesize those bodies from `LoweredUnit`. |
 | `snek c slab` without a generated binding | **Refused** because `rattle/slab/snek.toml` has no `[c]`. |
 
-The direct `push` and receiver probes show that Option B can lower target methods once their ordinary argument descriptions are available.
-The constructor is the cutover blocker. `slab::cache::Cache` is a hidden Rattle object. The generated C ABI constructs it with
-`slab::cache::Cache::new`, wraps it with `ffi_runtime::call::handle`, and later releases it through `ffi_free::free`. Those
-monomorphizations live in `slab_c`'s generated MIR. The direct target package has no operation that creates the `Handle<Cache>`, and
-marking the hidden value as a C handle or pointer cannot supply that operation.
+The direct `push` and receiver probes show that a naïve direct export can lower target methods once their ordinary argument
+descriptions are available. The constructor is refused in that mode because `slab::cache::Cache` is a hidden Rattle object and the
+target package has no operation that creates the `Handle<Cache>`. Marking the hidden value as a C handle or pointer cannot supply that
+operation.
+
+The Option B MIR splice supplies the missing wrapper body. It includes `Cache::new`, `ffi_runtime::call::handle`, the borrow and
+cleanup paths for `allocated` and `push`, and `ffi_free::free`. LLVM translates all four after `Program::join`, so the experiment
+shows that joined `ffi_runtime` and `ffi_free` MIR is sufficient once a wrapper body exists. The test copies those bodies from the
+existing generated package and renames them at the MIR level. A backend still needs to synthesize equivalent bodies from
+`LoweredUnit` without writing `.rt` files, and this spike does not implement that synthesis. No direct CPython wrapper was emitted
+after this C boundary probe, so the Python ABI remains tested through the generated path only.
 
 The committed `mir2llvm` test `direct_slab_exports_stop_at_hidden_constructor` records the hand-written direct probes. The companion
 monomorphization test records the existing generated package as a reachability control. Together they distinguish translating a wrapper
 that already exists from synthesizing one without `.rt` source generation.
 
 Option A would require a new proven type-erased `ffi_runtime` core with storage, drop and vtable operations, plus LLVM trampolines and a
-new validation surface. The time-boxed spike did not build that core because Option B reached the same missing constructor operation
-first. Neither option is ready for a safe cutover.
+new validation surface. The time-boxed spike did not build that core. Option B has a positive MIR-level feasibility result, while its
+source-free wrapper synthesis and CPython entry points remain unimplemented. Neither option is ready for a safe cutover.
 
 ## Baseline measurements
 
@@ -63,10 +69,10 @@ against the complete generated library would be misleading. The 5% runtime crite
 
 | Obligation | Existing generated path | Direct path in this spike | Evidence |
 |---|---|---|---|
-| `Borrow::begin` and `Near::begin` preconditions | Rattle proves the generated `slab_c` MIR, including its `IsSome` and `IsThere` guards | No direct constructor or borrow wrapper was synthesized | Generated source counts and the constructor refusal |
-| `end()` and rollback on every error path | Rattle's linear checker checks the generated body. The C glue has 23 explicit `end()` calls | No direct trampoline body exists for a proof or fault injection | Generated source and the limits of the TV control below |
-| Single free and ownership transfer through `free_with` and `Owned` | `ffi_runtime` and `ffi_free` are proven in Rattle. The C glue calls `ffi_free::free` four times | The direct target package has no `Handle<Cache>` constructor or direct free wrapper | Constructor refusal and the monomorphization reachability test |
-| Target preconditions, nulls and enum validity | Null, freed-handle and exclusive-use checks are in the generated Rattle glue. The glue proof covers them. `c_export` supplies checks for C slices and enum tags | The direct `allocated` receiver has no `missing()` guard. A null handle can reach Rattle code that takes `&Cache` | Generated `missing()` paths and the direct receiver module |
+| `Borrow::begin` and `Near::begin` preconditions | Rattle proves the generated `slab_c` MIR, including its `IsSome` and `IsThere` guards | The Option B splice carries the generated checks, but no independent fault control validates a synthesized wrapper | Generated source counts, the splice test and the TV limits below |
+| `end()` and rollback on every error path | Rattle's linear checker checks the generated body. The C glue has 23 explicit `end()` calls | The Option B splice carries the generated cleanup, but no synthesized direct body reached fault injection | Generated source, splice test and the TV limits below |
+| Single free and ownership transfer through `free_with` and `Owned` | `ffi_runtime` and `ffi_free` are proven in Rattle. The C glue calls `ffi_free::free` four times | The Option B splice translates `free` over the joined runtime. A source-free synthesizer has not been implemented | Splice test and the monomorphization reachability test |
+| Target preconditions, nulls and enum validity | Null, freed-handle and exclusive-use checks are in the generated Rattle glue. The glue proof covers them. `c_export` supplies checks for C slices and enum tags | The naïve direct `allocated` receiver has no `missing()` guard. The Option B splice preserves the generated guard | Generated `missing()` paths, direct receiver module and splice test |
 | Callback, CPython refcount and exception behavior | `slab_py` is conditional on its 66 foreign-code axioms and its runtime suites are tested | No direct CPython extension was emitted | Conditional proof output and the Python suites below |
 
 Rattle proves the MIR of `slab`, `ffi_runtime`, `ffi_free` and generated `slab_c`. `slab_py` is conditional on its 66 foreign-code
@@ -88,7 +94,8 @@ establish a linear-cleanup theorem for a function outside the MIR input.
 
 The existing generated libraries passed the replay, misuse and sanitizer suites.
 
-- `quest gate bash -euc 'snek-ffi/test.sh slab handles'` passed the C replay and handle-lifetime misuse run under AddressSanitizer.
+- `quest gate bash -euc 'snek-ffi/test.sh slab handles'` passed the `slab` recorded-call replay under AddressSanitizer and the shared
+  `boundary_c` and `lent_c` handle-lifetime misuse run. The handle test does not exercise `slab_c`-specific misuse cases.
 - `quest gate bash -euc 'snek-ffi/python/test.sh'` passed the full newest, oldest and free-threaded Python suite. The slab replay
   reported `slab agrees: 55 steps and 93 cases`, and `test.py` passed its 20-test run on each supported interpreter mode.
 
@@ -96,14 +103,15 @@ These are tests against Rattle's interpreter and the host runtimes. They do not 
 
 ## Decision and follow-up boundary
 
-The mandatory Go criteria are not satisfied. Generated C and Python replay, misuse and sanitizer tests pass. Direct lowering can consume
-existing monomorphized `ffi_runtime` MIR and can emit a receiver method, while it cannot construct the first hidden handle from the
-crate's target MIR. The direct path has no complete library, no direct latency measurement and no fault-injected validation of its
-linear obligations. The result is **no-go** for cutting over `snek-ffi` and **no VISION.md revision** from this spike.
+The mandatory Go criteria are not satisfied. Generated C and Python replay, misuse and sanitizer tests pass. The Option B MIR splice
+emits `Cache::new`, `allocated`, `push` and `free` over joined `ffi_runtime` and `ffi_free` MIR. A source-free backend has not yet
+synthesized those bodies from `LoweredUnit`, no direct CPython extension exists, no direct library latency is measured and no
+fault-injected validation covers synthesized linear obligations. The result is **no-go** for cutting over `snek-ffi` and **no
+VISION.md revision** from this spike.
 
 No glue was deleted. The current checkout tracks 7,011 lines in `snek-ffi/src/rattle` plus `snek/src/glue.rs`, and 61,727 lines in 27
 language glue directories matching the generated C, Python, Kotlin and Node families. A successful future cutover could remove roughly
 68,738 lines and those 27 generated directories after a replacement runtime is proven. This PR removes zero lines of glue. The current
-m18 consumers therefore retain the generated path and its AnTT surface. A future cutover quest needs a proven type-erased
-`ffi_runtime` core or an explicit MIR representation for each trampoline, followed by C and CPython validation and a real
-direct-versus-generated latency measurement.
+m18 consumers therefore retain the generated path and its AnTT surface. A successful cutover could reduce the per-language crate and
+function pressure that motivated AnTT's 3,000-function ceiling, but this spike makes no such reduction. A future cutover quest needs
+the `LoweredUnit` wrapper synthesizer, direct C and CPython validation and a real direct-versus-generated latency measurement.
