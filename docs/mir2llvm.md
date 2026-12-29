@@ -334,17 +334,38 @@ KiB with ThinLTO. These compile values are wall time and peak RSS for the
 hosted link step.
 
 These are directional smoke measurements rather than a release benchmark.
-The x86-64 run was attempted on the requested Azure and Fedora hosts. Azure
-reported unavailable PMU counters, and Fedora's perf workload was not visible
-inside the benchmark sandbox, so no x86-64 numbers are claimed here. No
-`library/heap` object or hosted self-compilation and wasm binary-size run was
-available in this checkout. The one-CGU system allocator remains the default.
+Rattle proves the pinned MIR. `mir2llvm-tv` validates the covered translation
+before LLVM optimization. Linking, allocator behavior, ThinLTO behavior and
+all measurements here are tested only.
 
-No pinned `library/heap` object was available in this checkout, so heap rows
-and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
-hosted Rattle self-compilation, and wasm binary-size comparison remain
-follow-up measurements. The implementation keeps the safe one-CGU system
-allocator default until those lanes provide comparable data.
+The pinned x86-64 command was run on Azure with LLVM 23.1.6, Rust 1.100.1 and
+the Intel Xeon 6973P-C. `just llvm-bench` uses the mimalloc object exposed as
+`MIR2LLVM_TEST_ALLOCATOR` by the pinned `nix develop .#llvm` shell:
+
+```
+nix develop .#llvm --command bash -lc \
+  'quest gate python3 mir2llvm/bench/bench.py run --runs 3 --cgus 1,4,64 \
+   --allocator "mimalloc=$MIR2LLVM_TEST_ALLOCATOR" moq_wire moq_track'
+```
+
+The release build and gate started, but `perf` reported
+`<not supported>` for both `instructions` and `cycles` before the first row.
+The harness aborts before emitting a row in that case, so this run produced no
+numeric instructions, cycles, wall-time, peak-RSS or binary-size row. The
+counters are needed by this harness's startup subtraction, while wall time,
+RSS and binary size do not themselves require PMU counters. The requested
+Fedora run was also attempted, but its `perf` workload was not visible inside
+the benchmark sandbox. No x86-64 numeric row is claimed from either attempt.
+
+The pinned standard-library bundle has `library/heap` contracts and bodies,
+but no linkable allocator object. No `library/heap` rows are claimed, and
+mimalloc is not used as a substitute for that allocator. The hosted Rattle
+self-compilation benchmark was not run on this checkout. `just hosted` only
+regenerates the hosted example fixture and does not build `rattle::main`, so
+no self-compilation timing is claimed.
+
+The one-CGU system allocator remains the default until the unavailable PMU,
+heap-object and hosted self-compilation lanes provide comparable data.
 
 The direct ThinLTO copy control supports keeping the `available_externally`
 cross-unit copies (`SMALL = 64`). With `SMALL = 0`, 64-CGU `moq_track` on the
