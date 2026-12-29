@@ -191,12 +191,13 @@ What Rattle proved of a crate leaves the sandbox as one file of JSON, `<hash>.rp
 - `program`: its MIR, with each function and type in the order that `mirtext` reached them.
 - `interface`: what each public item asks of a caller, with every type as the compiler resolved it, so nothing has to find what a name in the source stands for. It also has:
   - for each `From` and `TryFrom`, the exact MIR path of its method, and the error of a `TryFrom`. MIR has one type for all references, so only the path tells two conversions apart.
-  - the compiler's names of the `Fn` and `FnMut` traits.
+  - the compiler's names of the `Drop`, `Fn` and `FnMut` traits.
+  - `declared`: the lines, without a body, of each public function of another crate that the program reaches. A Rust function can stand in for one.
   - whether a `Drop` is derived, and the source order of a `#[repr(C)]` struct's fields, private ones too, for `snek release` to compare.
   - the declaration of each function that has clauses or is `#[total]`, without its body.
   - `needs_64bit`: what depends on 64-bit pointers. Rattle folds most of it to numbers before MIR.
 - `targets`: the `#![targets]` of each crate that is in it.
-- `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there. Only the baseline of `snek release` may have version 1, whose missing fields aren't compared.
+- `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there. Only the baseline of `snek release` may have version 1, and its report then says what isn't compared.
 - `metadata`, which may be left out: only for diagnostics. It is the one place whose keys a reader doesn't have to know, so nothing that a proof or a safe caller relies on may be there. `mirtext` doesn't write it yet.
 
 The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, of which [`shown.mir`](../rattle/spike/mir/shown.mir) has some. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.

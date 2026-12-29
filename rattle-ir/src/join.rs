@@ -49,12 +49,16 @@ impl Program {
 impl Interface {
     /// The public items of both, for the [program that has both](Program::join). One that both have has to be the same.
     pub fn join(&mut self, more: Interface) -> Result<(), String> {
-        if self.fn_trait != more.fn_trait || self.fn_mut_trait != more.fn_mut_trait {
-            return Err("the programs disagree about the Fn or FnMut trait identity".into());
+        if self.drop_trait != more.drop_trait
+            || self.fn_trait != more.fn_trait
+            || self.fn_mut_trait != more.fn_mut_trait
+        {
+            return Err("the programs have other names for Drop, Fn or FnMut".into());
         }
         self.needs_64bit.extend(more.needs_64bit);
         self.needs_64bit.sort();
         self.needs_64bit.dedup();
+        add(&mut self.declared, more.declared, |_, a, b| a == b)?;
         add(&mut self.targets, more.targets, |_, a, b| a == b)?;
         add(&mut self.functions, more.functions, |_, a, b| a == b)?;
         add(&mut self.imports, more.imports, |_, a, b| a == b)?;

@@ -95,6 +95,8 @@ pub fn inspect(wide: &mut Vec<String>, module: &str, text: &str, root: AnyNode<'
             // A turbofish on an imported function has just one segment.
             let owner = if children.len() > 1 { source(text, children.get(children.len() - 2).unwrap()) } else { "" };
             let sensitive = match source(text, name) {
+                // By itself, it is a constant of the crate, or a function.
+                "BITS" | "to_le_bytes" | "to_be_bytes" | "to_ne_bytes" if owner.is_empty() => false,
                 "BITS" => !fixed(owner) && !matches!(owner, "Ipv4Addr" | "Ipv6Addr"),
                 "size_of" | "align_of" => {
                     let args = last.children().get(1);

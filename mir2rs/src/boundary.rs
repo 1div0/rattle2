@@ -671,10 +671,15 @@ impl Emitter<'_, '_> {
         ))
     }
 
-    /// Only direct calls of the closure trait can use Rust's external table.
-    /// Rattle's compound dyn witness stores its first bound at part 2.
+    /// The arms for Rust's closures of a dispatch that their tables can get to. Such a table is of a borrowed `dyn Fn` or `dyn FnMut`,
+    /// which have no supertraits, so any other trait but `Drop` is of the program's own tables. Rattle's compound witness has its
+    /// first bound at part 2.
     pub fn external_arms(&mut self, dispatch: &Dispatch) -> Result<String> {
         let mut arms = String::new();
+        let own = &self.interface;
+        if ![&own.fn_trait, &own.fn_mut_trait, &own.drop_trait].contains(&&dispatch.trait_name) {
+            return Ok(arms);
+        }
         let Purpose::Call(method) = &dispatch.purpose else {
             return Err(format!(
                 "no translation for external callback {:?} dispatch",
@@ -685,7 +690,7 @@ impl Emitter<'_, '_> {
             || dispatch.trait_name == self.interface.fn_mut_trait;
         if !closure || !matches!(dispatch.part, None | Some(2)) {
             return Err(format!(
-                "no translation for external callback Drop or supertrait dispatch `{}`",
+                "no translation for external callback Drop or compound dispatch `{}`",
                 dispatch.trait_name
             ));
         }
@@ -753,12 +758,7 @@ impl Emitter<'_, '_> {
                 self.modules.path(module)
             );
         }
-        if arms.is_empty() {
-            return Err(format!(
-                "no matching external callback for dispatch of `{}`",
-                dispatch.trait_name
-            ));
-        }
+        // Without one, it only calls closures of other types, which are the program's own.
         Ok(arms)
     }
 

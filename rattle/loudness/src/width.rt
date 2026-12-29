@@ -2,6 +2,8 @@
 
 type Word = usize;
 
+const BITS: u32 = 8;
+
 macro_rules! bits {
     ($t:ty) => {
         <$t>::BITS
@@ -43,5 +45,5 @@ pub fn words() -> usize {
 /// These have as many on each target, so they aren't recorded.
 #[total]
 pub fn fixed() -> u32 {
-    u64::BITS + u8::BITS
+    u64::BITS + u8::BITS + BITS
 }

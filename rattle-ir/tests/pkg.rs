@@ -111,6 +111,8 @@ fn no_field_can_be_left_out_or_added() {
     small.insert(
         "interface".into(),
         json!({
+            "declared": {},
+            "drop_trait": whole["interface"]["drop_trait"],
             "fn_trait": whole["interface"]["fn_trait"],
             "fn_mut_trait": whole["interface"]["fn_mut_trait"],
             "needs_64bit": [],
@@ -297,17 +299,41 @@ fn discriminants_are_one_for_each_variant() {
 /// Rattle folds these to numbers before MIR, so only the interface still says that they were a width.
 #[test]
 fn widths_are_recorded_before_they_are_folded() {
-    let own = Package::read(&package_of("spike")).expect("a package");
+    let own = Package::read(&package_of("loudness")).expect("a package");
     let recorded: BTreeSet<&str> = own.interface.needs_64bit.iter().map(|it| &**it).collect();
     let expected = [
-        "spike::width: ::BITS in a macro",
-        "spike::width: Word::BITS",
-        "spike::width: size_of::<[usize; 4]>",
-        "spike::width: t::BITS in a macro",
-        "spike::width: usize::BITS",
-        "spike: isize::BITS",
+        "loudness::width: ::BITS in a macro",
+        "loudness::width: Word::BITS",
+        "loudness::width: size_of::<[usize; 4]>",
+        "loudness::width: t::BITS in a macro",
+        "loudness::width: usize::BITS",
+        "loudness: isize::BITS",
     ];
     assert_eq!(recorded, BTreeSet::from(expected));
     let narrow = Package::read(&package_of("slab")).expect("a package");
     assert!(narrow.interface.needs_64bit.is_empty());
+}
+
+/// `kuic_connection` only calls these, and a Rust function stands in for each.
+#[test]
+fn what_a_used_crate_promises_is_there() {
+    let own = Package::read(&package_of("kuic_connection")).expect("a package");
+    let stood_in = |path: &&String| path.starts_with("kuic_provider::");
+    let called: Vec<&String> = own.program.functions.keys().filter(stood_in).collect();
+    assert!(!called.is_empty());
+    for path in called
+        .into_iter()
+        .filter(|it| !it.contains("::impl-") || !it.contains("-for-"))
+    {
+        let it = own.interface.declared.get(path);
+        let it = it.unwrap_or_else(|| panic!("no declaration of {path}"));
+        assert!(
+            it.source.iter().any(|line| line.contains("pub ")),
+            "{path}: {it:?}"
+        );
+        assert!(!own.interface.functions.contains_key(path));
+    }
+    let all = own.interface.declared.iter();
+    let mut own = all.filter(|(path, _)| path.starts_with("kuic_provider::"));
+    assert!(own.any(|(_, it)| it.source.iter().any(|line| line.contains("ensures"))));
 }

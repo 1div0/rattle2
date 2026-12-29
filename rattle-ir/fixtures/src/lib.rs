@@ -60,6 +60,7 @@ pub fn interface(name: &str, text: &str) -> Result<Interface> {
         }
     }
     let mut all = Interface {
+        drop_trait: "#bb6fbcc5043d0a1c".into(),
         fn_trait: "#439e1941fee4bcdf".into(),
         fn_mut_trait: "#3021f60df3e50959".into(),
         name: name.to_owned(),

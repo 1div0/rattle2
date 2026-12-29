@@ -162,12 +162,16 @@ pub fn read_v1(json: &[u8]) -> Result<Package, String> {
         .get_mut("interface")
         .and_then(Value::as_object_mut)
         .ok_or("schema v1 package has no interface")?;
+    interface.insert("declared".into(), Value::Object(Default::default()));
+    interface.insert("drop_trait".into(), Value::String(String::new()));
     interface.insert("fn_trait".into(), Value::String(String::new()));
     interface.insert("fn_mut_trait".into(), Value::String(String::new()));
     interface.insert("needs_64bit".into(), Value::Array(Vec::new()));
     if let Some(types) = interface.get_mut("types").and_then(Value::as_object_mut) {
         for shape in types.values_mut().filter_map(Value::as_object_mut) {
-            shape.insert("is_derived_drop".into(), Value::Bool(false));
+            let derives = shape.get("derives").and_then(Value::as_array);
+            let is_derived = derives.is_some_and(|all| all.iter().any(|it| it == "Drop"));
+            shape.insert("is_derived_drop".into(), Value::Bool(is_derived));
             // v1 did not record private fields, so its C layout is unavailable.
             shape.insert("c_order".into(), Value::Array(Vec::new()));
         }
@@ -1111,6 +1115,8 @@ mod tests {
         let mut old: Value = serde_json::from_slice(&bytes).expect("package JSON");
         old["schema_version"] = Value::from(1);
         let interface = old["interface"].as_object_mut().expect("interface");
+        interface.remove("declared");
+        interface.remove("drop_trait");
         interface.remove("fn_trait");
         interface.remove("fn_mut_trait");
         interface.remove("needs_64bit");
@@ -1173,7 +1179,7 @@ mod tests {
             "]}".repeat(depth)
         );
         let json = format!(
-            r#"{{"schema_version":1,"targets":{{}},"interface":{{"functions":{{}},"impls":[],"imports":{{}},"name":"demo","types":{{}}}},
+            r#"{{"schema_version":1,"targets":{{}},"interface":{{"functions":{{}},"impls":[],"imports":{{}},"name":"demo","types":{{"demo::S":{{"derives":["Drop"],"docs":[],"drop":"demo::S::impl-Drop::drop","exposed":[],"fields":[],"generics":[],"ghosts":[],"has_owns":false,"implements":[],"is_send":true,"is_sync":true,"lifetimes":[],"reprs":[],"variants":null}}}}}},
             "program":[{{"function":{{"body":[{body}],"entry":null,"generics":{{"parameters":0,"terms":[]}},"hint":[],"name":"demo::f","parameters":["u32"],"result":"u32","variables":[]}}}},
             {{"type":{{"align":1,"discriminants":[4,9],"generics":{{"parameters":0,"terms":[]}},"hides_niche":false,"name":"demo::E","orders":[],"tag":null,"valid":null,"variants":[[],[]]}}}},
             {{"type":{{"align":1,"discriminants":[],"generics":{{"parameters":0,"terms":[]}},"hides_niche":false,"name":"demo::I","orders":[],"tag":null,"valid":null,"variants":[[],[]]}}}}]}}"#
@@ -1183,6 +1189,7 @@ mod tests {
         assert_eq!(numbers("demo::E"), &[4, 9]);
         assert_eq!(numbers("demo::I"), &[0, 1]);
         assert!(old.program.functions["demo::f"].body.is_ok());
+        assert!(old.interface.types["demo::S"].is_derived_drop);
         read_v1(
             json.replace(r#""schema_version":1"#, r#""schema_version":2"#)
                 .as_bytes(),

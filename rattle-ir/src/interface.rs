@@ -234,9 +234,22 @@ pub struct Impl {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Declaration {
+    /// By its own mark or its crate's, of which `source` only has the first.
+    pub is_total: bool,
+    /// Its lines, without the body.
+    pub source: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Interface {
     pub functions: BTreeMap<String, Signature>,
-    /// Canonical compiler identities for closure traits.
+    /// The public functions of the crates it uses that its MIR has, exported or not. A Rust function can stand in for one, and has to
+    /// do what this says. One that isn't here, such as a trait's method, has no declaration that could be compared.
+    pub declared: BTreeMap<String, Declaration>,
+    /// The compiler's names in MIR of `Drop` and the closures' traits.
+    pub drop_trait: String,
     pub fn_trait: String,
     pub fn_mut_trait: String,
     /// Layout-sensitive constructs by crate, including uses folded before MIR.

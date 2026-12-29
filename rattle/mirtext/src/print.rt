@@ -31,9 +31,10 @@ pub fn items(units: &[Unit], hints: &[Bodies], wanted: &[String]) -> Result<Stri
 }
 
 /// Only rpkg v2 requires explicit discriminants. The hosted bootstrap format stays unchanged.
-pub fn package(units: &[Unit], hints: &[Bodies], wanted: &[String], wide: &mut Vec<String>) -> Result<String, String> {
+pub fn package(units: &[Unit], hints: &[Bodies], wanted: &[String], wide: &mut Vec<String>, reached: &mut Vec<String>) -> Result<String, String> {
     let printed = print(units, hints, wanted, true)?;
     wide.extend(printed.wide);
+    reached.extend(printed.reached);
     Ok(format!("[{}]", printed.text))
 }
 
@@ -64,6 +65,7 @@ fn print(units: &[Unit], hints: &[Bodies], wanted: &[String], explicit: bool) ->
     let mut printer = Printer {
         explicit,
         wide: Vec::new(),
+        reached: Vec::new(),
         names: Names::new(units)?,
         hints: hint_texts(hints),
         types: Queue::new(),
@@ -156,6 +158,8 @@ struct Scope {
 struct Printer {
     explicit: bool,
     wide: Vec<String>,
+    /// The path of each function that it wrote.
+    reached: Vec<String>,
     names: Names,
     hints: HashMap<u64, String>,
     types: Queue,
@@ -225,8 +229,9 @@ impl Printer {
             && matches!(owner.rsplit("::").next().and_then(|it| it.strip_prefix("impl-")).and_then(|it| it.split('-').next()), Some("usize" | "isize"))
             && matches!(name, "to_le_bytes" | "to_be_bytes" | "to_ne_bytes" | "from_le_bytes" | "from_be_bytes" | "from_ne_bytes")
         {
-            self.wide.push(path);
+            self.wide.push(path.clone());
         }
+        self.reached.push(path);
         let parameters = types(&function.parameters);
         let (generics, terms) = self.generics(&function.generics);
         let entry = match &function.entry {

@@ -99,6 +99,13 @@ pub fn check(
                     continue;
                 }
                 Baseline::Loaded(package) => *package,
+                Baseline::First(package) => {
+                    report.notes.push(format!(
+                        "{}: its baseline has schema 1, which says nothing of a #[repr(C)] struct's source order, a TryFrom's error or a Drop by derive_where, so those aren't compared",
+                        krate.name
+                    ));
+                    *package
+                }
             };
             let current = load(&hash, &cache, mir_url.as_deref())
                 .with_context(|| format!("loading the current MIR package for {}", krate.name))?;
@@ -243,7 +250,11 @@ fn to_finding(finding: InterfaceFinding) -> Finding {
 
 enum Baseline {
     Loaded(Box<Package>),
-    OlderSchema { version: u32 },
+    /// Of schema 1, which only a baseline may have.
+    First(Box<Package>),
+    OlderSchema {
+        version: u32,
+    },
 }
 
 fn discover(package: &Path) -> Result<Vec<RattleCrate>> {
@@ -472,6 +483,7 @@ fn load(hash: &str, cache: &Path, mir_url: Option<&str>) -> Result<Package> {
     }
     match load_bytes(&json)? {
         Baseline::Loaded(package) => Ok(*package),
+        Baseline::First(_) => bail!("MIR package uses older schema 1"),
         Baseline::OlderSchema { version } => bail!("MIR package uses older schema {version}"),
     }
 }
@@ -550,7 +562,7 @@ fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
         .schema_version;
     if version < pkg::SCHEMA_VERSION {
         if version == 1 {
-            return Ok(Baseline::Loaded(Box::new(
+            return Ok(Baseline::First(Box::new(
                 snek_semver::read_v1(bytes).map_err(|error| anyhow::anyhow!(error))?,
             )));
         }

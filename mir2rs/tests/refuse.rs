@@ -660,7 +660,7 @@ fn what_a_callback_of_rust_has_no_code_for() {
             "fn c::f(_0: t1) -> unit {{ term t0 = unit term t1 = core::object::MutDyn<t0> term t2 = u32 term t3 = generated_1<t2>
                  let _1: non_null let _2: non_null let _3: t3 let _4: unit let _5: non_null let _6: u32
                  _1 = extract _0.0.0 _2 = extract _0.0.1 _3 = construct t3.0(_6) {body} return 0:unit }}
-             fn c::inner(_0: non_null, _1: non_null) -> unit {{ let _2: unit _2 = call method table(_1).0.#7d1.0(_0) return 0:unit }}
+             fn c::inner(_0: non_null, _1: non_null) -> unit {{ let _2: unit _2 = call method table(_1).0.#bb6fbcc5043d0a1c.0(_0) return 0:unit }}
              type core::object::MutDyn<t0> {{ variant(non_null, non_null) }} type generated_1<t0> {{ variant(t0) }}"
         );
         export(&interface, &mir, "")
@@ -677,12 +677,12 @@ fn what_a_callback_of_rust_has_no_code_for() {
             "external callback Pointer",
         ),
         (
-            "_4 = call method table(_2).0.#7d1.0(_1)".into(),
-            "Drop or supertrait dispatch `#7d1`",
+            "_4 = call method table(_2).0.#bb6fbcc5043d0a1c.0(_1)".into(),
+            "Drop or compound dispatch `#bb6fbcc5043d0a1c`",
         ),
         (
             "_4 = call c::inner(_1, _2)".into(),
-            "Drop or supertrait dispatch `#7d1`",
+            "Drop or compound dispatch `#bb6fbcc5043d0a1c`",
         ),
         (
             format!("_4 = call method table(_2).2.{FN_MUT}.1(_1, _3)"),
@@ -691,6 +691,29 @@ fn what_a_callback_of_rust_has_no_code_for() {
     ] {
         let error = with(&body).expect_err(&body);
         assert!(error.contains(message), "{body}: {error}");
+    }
+}
+
+/// Only the program's own tables can be of these, so a callback beside them changes nothing.
+#[test]
+fn a_callback_beside_other_tables() {
+    let interface =
+        function("parameter x \"&mut (dyn FnMut(u32) + Unconditional)\"\nresult \"()\"");
+    for call in [
+        "_4 = call method table(_5).0.#7d2.0(_1)".to_owned(),
+        // Another closure's, as its argument shows.
+        format!("_4 = call method table(_5).2.{FN_MUT}.0(_1, _7)"),
+    ] {
+        let mir = format!(
+            "fn c::f(_0: t1) -> unit {{ term t0 = unit term t1 = core::object::MutDyn<t0> term t2 = u32 term t3 = generated_1<t2>
+                 term t4 = u64 term t5 = generated_1<t4>
+                 let _1: non_null let _2: non_null let _3: t3 let _4: unit let _5: non_null let _6: u32 let _7: t5
+                 _1 = extract _0.0.0 _2 = extract _0.0.1 _3 = construct t3.0(_6)
+                 _4 = call method table(_2).2.{FN_MUT}.0(_1, _3) {call} return 0:unit }}
+             type core::object::MutDyn<t0> {{ variant(non_null, non_null) }} type generated_1<t0> {{ variant(t0) }}"
+        );
+        let api = export(&interface, &mir, "").unwrap_or_else(|error| panic!("{call}: {error}"));
+        assert_eq!(api.matches("unsafe fn call0(").count(), 1, "{api}");
     }
 }
 
