@@ -31,9 +31,25 @@ cargo run --locked --release -p snek-moq --example vectors -- rattle/moq_wire/mi
 # shellcheck disable=SC2329
 typescript() {
 	rattle/snek.sh js ffi --out "$out/web"
-	tsc --noEmit --strict --module nodenext --target esnext --skipLibCheck snek-ffi/javascript/snek-moq/test.ts
+	# Type-check a real consumer against the generated declarations. The replay
+	# below runs through the same package at runtime and checks every vector.
+	cat >"$out/consumer.ts" <<'EOF'
+import { load } from "./web/index.mjs";
+const api = await load();
+const version = api.moq_coding.Version.make("Lite01", {});
+const group = api.moq_lite.Group.make({ subscribe: 1n, key: 2n, frame_start: 0n });
+const message = api.moq_wire.Message.make("Group", { _0: group });
+const result = api.moq_wire.write(version, message);
+const split = api.types.Result_Vec_u8_moq_coding_coding_error_EncodeError.split(result);
+if (split.tag === "Ok") {
+	const bytes = api.types.Vec_u8.bytes(split.fields._0);
+	if (!(bytes instanceof Uint8Array)) throw new Error("expected bytes");
+}
+EOF
+	printf '{ "type": "module" }\n' >"$out/package.json"
+	tsc --noEmit --strict --module nodenext --target esnext --skipLibCheck "$out/consumer.ts"
 	node --experimental-strip-types --disable-warning=ExperimentalWarning \
-		snek-ffi/javascript/snek-moq/test.ts "$out/web"
+		snek-ffi/javascript/snek-moq/test.ts "$out/web" "$out/vectors.jsonl"
 }
 # shellcheck disable=SC2329
 python() {

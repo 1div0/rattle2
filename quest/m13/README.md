@@ -8,6 +8,8 @@ Non-goals: exporting a crate that is written in Rust, Dart/C# (deferred until re
 
 ## Plan
 
+**Downstream audit:** On 2026-12-28 I audited the repository and its quest references for remaining `rust2` consumers. PR [#640](https://github.com/kixel-ai/snek/pull/640) removes the last in-tree runtime, generated binding and test consumers. The required ledger issue could not be filed in [`kixel-ai/rust2`](https://github.com/kixel-ai/rust2) because GitHub archived the repository on 2026-12-25 and locked its issues. The archive's existing parking record is [issue #2170](https://github.com/kixel-ai/rust2/issues/2170).
+
 - **Port, don't redesign.** rust2's generators and runtimes for these languages work and are tested. What feeds them changes to Rattle's interface (in the `.rpkg.zst` bundle), in place of `rust2-extract`, 11,703 lines on nightly `rustc`, and what is under them to proven Rattle.
 - **The path** becomes `.rt` → MIR → LLVM, by [`mir2llvm`](/docs/mir2llvm.md#straight-to-llvm), with the runtime and the glue in Rattle and proven too. Rust is a poor intermediate for a language that is about correctness and quick builds: it adds rules that MIR doesn't have, and `rustc` to what is trusted. `mir2rs` stays for Rust callers and `crates.io` materialization. Rattle's proof ends at the MIR, and all after it is only tested.
 - **Compiler infrastructure** is shared in [`rattle-lower`](/rattle-lower/src/mono.rs). Its frozen `LoweredUnit` gives `mir2rs`, `mir2llvm` and `snek-ffi` one program, layouts, effects and export schema. The next steps are leaf-outlined SIMD dispatch and zero-copy safe-ABI types (`&[T; N]`, scalar `&mut`, `NonZero`/`Range`).

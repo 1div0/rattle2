@@ -81,7 +81,8 @@ ffi-js:
     cargo run -q --release -p snek-moq --example vectors -- rattle/moq_wire/mir/cases.txt >.tmp/js/vectors.jsonl
     quest gate rattle/snek.sh js --include-tests moq_wire moq_auth moq_route moq_mux_core slab moq_track qmux moq_json moq_msf --out .tmp/js/core
     quest gate bun parity/js/build.ts
-    quest gate node --experimental-strip-types snek-ffi/javascript/snek-moq/test.ts .tmp/js/core
+    quest gate node ffi/browser.mjs --cores .tmp/js
+    quest gate node --experimental-strip-types snek-ffi/javascript/snek-moq/test.ts .tmp/js/core .tmp/js/vectors.jsonl
 
 # Measure the TypeScript and Python of snek-moq: the size of the .wasm, calls and copies across the boundary, and times.
 [group('bench')]

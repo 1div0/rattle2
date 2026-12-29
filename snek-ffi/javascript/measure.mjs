@@ -70,7 +70,10 @@ async function snek(folder) {
 		"Write a datagram": () => ok(write(datagram()).length === datagramBytes.length, "its length"),
 		"Read one, and write it again": () => ok(write(read("Datagram", datagramBytes)).length === datagramBytes.length, "its length"),
 		"Put a frame in the cache": push,
-		"Get one, copied": () => ok(slab.types.Slice_u8.bytes(some("Option_Slice_u8", Cache.chunk(cache, state.newest, 0))).length === SIZE, "a frame"),
+		"Get one, copied": () => {
+			const newest = slab.duplicate(state.newest);
+			return ok(slab.types.Slice_u8.bytes(some("Option_Slice_u8", Cache.chunk(cache, newest, 0))).length === SIZE, "a frame");
+		},
 		"Make a cache, and drop it": () => Cache.new(64, 4, 1000n)[Symbol.dispose](),
 	};
 }
