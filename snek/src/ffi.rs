@@ -135,6 +135,7 @@ pub fn run(task: Task) -> Result<()> {
             max: task.max,
             swift_repo: task.swift_repo,
             go_repo: task.go_repo,
+            maven_group: task.maven_group,
         });
     }
     if task.first_release
