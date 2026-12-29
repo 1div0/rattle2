@@ -29,7 +29,16 @@ pub const FOLDER: &str = "checked";
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The program that runs, also if a build replaced its file since it started.
+#[cfg(target_os = "linux")]
 const OWN: &str = "/proc/self/exe";
+
+fn own() -> Result<Digest> {
+    #[cfg(target_os = "linux")]
+    let path = PathBuf::from(OWN);
+    #[cfg(not(target_os = "linux"))]
+    let path = std::env::current_exe().context("can't locate the running snek")?;
+    hash(&File::open(path).context("can't read the running snek")?)
+}
 
 /// Only reusable steps that passed or were reused, across both halves of a split proof.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -99,9 +108,7 @@ impl Tree {
                 .as_ref()
                 .map(|it| it.digest.as_bytes().to_vec())
                 .unwrap_or_default(),
-            hash(&File::open(OWN).context("can't read the running snek")?)?
-                .as_bytes()
-                .to_vec(),
+            own()?.as_bytes().to_vec(),
             toolchain.compiler.as_bytes().to_vec(),
             toolchain.stdlib.as_bytes().to_vec(),
             toolchain.checkout.as_bytes().to_vec(),

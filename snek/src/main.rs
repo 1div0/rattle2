@@ -1988,10 +1988,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    if let Err(error) = checked::open_own() {
-        eprintln!("error: {error:#}");
-        return ExitCode::from(2);
-    }
     let cli = if scale() {
         if std::env::var_os("SNEK_RUNNER").as_deref() != Some("rust".as_ref())
             || !matches!(std::env::args().nth(2).as_deref(), Some("prove" | "status"))
