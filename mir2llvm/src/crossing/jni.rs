@@ -167,7 +167,8 @@ impl<'t> Emitter<'t> {
                 // Unique references are caller-owned output storage. It may be
                 // uninitialized until the callee writes it, so check the slot's
                 // address without loading its old contents.
-                let target = self.output_target(&arg.ty)?.unwrap_or(ty);
+                let reference = option_of(&arg.ty).unwrap_or(&arg.ty);
+                let target = self.output_target(reference)?.unwrap_or(ty);
                 self.check_entering_address(&mut code, target, &at, nullable)?;
             } else if is_borrow {
                 self.check_entering_address(&mut code, ty, &at, false)?;

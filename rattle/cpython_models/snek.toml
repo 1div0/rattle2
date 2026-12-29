@@ -33,8 +33,6 @@ functions = [
 # What Python can call, and its name there.
 [c.exports]
 "cpython::init" = "cpython_init"
-"cpython_bytes::is_kept" = "cpython_bytes_is_kept"
-"cpython_bytes::length_or" = "cpython_bytes_length_or"
 "cpython_bytes::measured" = "cpython_bytes_measured"
 
 # What `cpython_raw` declares, and CPython's function in the place of its model. `imports.axioms` says what each has to do.

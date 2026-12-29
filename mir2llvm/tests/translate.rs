@@ -1061,6 +1061,21 @@ fn c_entry_values_are_checked() {
     let slice_body = from_c(&slice);
     assert!(slice_body.contains("icmp ugt i8"), "{slice_body}");
     assert!(slice_body.contains("icmp ne i64"), "{slice_body}");
+
+    let transparent = crosses(
+        "t::Flag",
+        "\"Flag\" \"t::Flag\"",
+        "type t::Flag { variant(bool) }",
+        "public_type t::Flag {\nrepr \"transparent\"\nfield \"value\" \"bool\" public\n}\n",
+        Binding::default(),
+    )
+    .expect("a transparent bool parameter");
+    let transparent_body = from_c(&transparent);
+    assert!(transparent_body.contains("load i8"), "{transparent_body}");
+    assert!(
+        transparent_body.contains("icmp ugt i8"),
+        "{transparent_body}"
+    );
 }
 
 /// JNI uses jlong for both scalar values and addresses, so it must reject
@@ -1301,7 +1316,7 @@ fn a_slice_of_references_to_what_one_side_knows() {
 /// C gives a slice that may be missing as a struct, whose address is null then. It gets none of ours that way.
 #[test]
 fn an_import_may_give_a_slice() {
-    let ty = "term t0 = non_null term t1 = u8 term t2 = core::slice::RefSlice<t1> term t3 = core::option::Option<t2>";
+    let ty = "term t0 = non_null term t1 = bool term t2 = core::slice::RefSlice<t1> term t3 = core::option::Option<t2>";
     let mir = format!(
         "fn \"t::extern-g\"(_0: non_null) -> t3 {{ {ty} let _1: t3 _1 = call \"t::extern-g\"(_0) return _1 }}
         fn t::f(_0: non_null) -> u32 {{ {ty} let _1: t3 _1 = call \"t::extern-g\"(_0) return 0:u32 }}
@@ -1309,8 +1324,8 @@ fn an_import_may_give_a_slice() {
         type core::slice::RefSlice<t0> {{ variant(non_null, usize) }}
         type core::option::Option<t0> {{ variant() variant(t0) }}"
     );
-    let shape = "public_fn t::g {\nparameter it \"&'static u8\"\nresult \"Option<&'static [u8]>\"\n}\n\
-        public_fn t::h {\nparameter it \"&'static u8\"\nresult \"Option<&'static [u8]>\"\n}\n\
+    let shape = "public_fn t::g {\nparameter it \"&'static u8\"\nresult \"Option<&'static [bool]>\"\n}\n\
+        public_fn t::h {\nparameter it \"&'static u8\"\nresult \"Option<&'static [bool]>\"\n}\n\
         public_fn t::f {\nparameter it \"&'static u8\"\nresult \"u32\"\n}\n";
     let mut interface = rattle_fixtures::interface("t", shape).expect("an interface");
     let make = |interface: &Interface, binding: Binding| {
@@ -1340,6 +1355,8 @@ fn an_import_may_give_a_slice() {
     };
     let text = make(&interface, imported).expect("C's struct");
     assert!(text.contains("declare { ptr, i64 } @g(ptr"), "{text}");
+    assert!(text.contains("icmp eq ptr"), "{text}");
+    assert!(text.contains("icmp ugt i8"), "{text}");
     let windows_binding = Binding {
         exports: BTreeMap::from([("t::f".to_string(), "f".to_string())]),
         imports: names(),

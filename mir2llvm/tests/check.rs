@@ -839,7 +839,10 @@ fn python(
         &[&calls],
         folder,
         variant,
-        changes,
+        |it| {
+            cpython_model_test_exports(it);
+            changes(it);
+        },
     )
 }
 
@@ -880,7 +883,12 @@ fn header(
     std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
     let options = tested().options;
     let own = root.join("rattle").join(program);
-    let (module, _, foreign) = bound(&own, &options, changes)?;
+    let (module, _, foreign) = bound(&own, &options, |it| {
+        if program == "cpython_models" {
+            cpython_model_test_exports(it);
+        }
+        changes(it);
+    })?;
     let names: BTreeSet<&str> = foreign
         .binding
         .imports
@@ -910,6 +918,19 @@ fn header(
         true => Ok(format!(" ({} functions)", names.len())),
         false => Err(format!("{program} never calls {}", uncalled.join(", "))),
     }
+}
+
+/// The replay and header tests call these model helpers directly. They stay out of the manifest so
+/// `snek c --python` rejects exports that its Python tables do not consume.
+fn cpython_model_test_exports(it: &mut Foreign) {
+    it.binding.exports.insert(
+        "cpython_bytes::is_kept".into(),
+        "cpython_bytes_is_kept".into(),
+    );
+    it.binding.exports.insert(
+        "cpython_bytes::length_or".into(),
+        "cpython_bytes_length_or".into(),
+    );
 }
 
 /// How `clang` calls each of these functions of CPython's on this host, by CPython's own header.

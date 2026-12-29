@@ -1,8 +1,9 @@
 //! Stops the program at a value of C's that is none of ours: an enum whose number no variant has, or elements at null. C can make one,
 //! and Rattle's proof takes each value that it gets as one of its type's.
 //!
-//! For an enum this looks at what C passes and at what a `&` or a `&mut` of it leads to. It doesn't look into a slice, or into what is
-//! only room. For null it looks at a slice and at a borrow, which are parameters by themselves.
+//! It checks enum tags, bool bytes, pointer values and slice elements before
+//! proven code can attach validity metadata to loads. For null it looks at a
+//! slice and at a borrow, which are parameters by themselves.
 
 use crate::code::{Code, POINTER};
 use crate::emit::Emitter;
@@ -62,7 +63,14 @@ pub(crate) fn aborts_if(code: &mut Code, condition: &str) {
 impl Emitter<'_> {
     /// The alignment promised by storage at an entry boundary.
     pub(crate) fn entering_alignment(&mut self, ty: Id) -> u64 {
-        self.layout(ty).map_or(8, |layout| layout.align)
+        if matches!(
+            self.types.get(ty),
+            Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque
+        ) {
+            1
+        } else {
+            self.layout(ty).map_or(8, |layout| layout.align)
+        }
     }
 
     /// A transparent wrapper may have the C representation of an opaque
@@ -246,7 +254,7 @@ impl Emitter<'_> {
         pointer: &str,
         nullable: bool,
     ) -> Result<()> {
-        let align = self.pointer_value_alignment(ty);
+        let align = self.entering_alignment(ty);
         self.check_pointer_value(code, pointer, align, nullable);
         if !self.needs_entry_check(ty)? {
             return Ok(());
