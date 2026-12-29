@@ -448,13 +448,13 @@ def main(crate, package, answers, functions):
     if temporary_hash:
         lines = old_hashes.splitlines(keepends=True)
         digest = hashlib.sha256(old_cases or b"").hexdigest().encode()
-        found = False
+        listed = False
         for index, line in enumerate(lines):
             if line.rstrip(b"\r\n").endswith(b"  cases.txt"):
                 lines[index] = digest + b"  cases.txt\n"
-                found = True
+                listed = True
                 break
-        if not found:
+        if not listed:
             lines.append(digest + b"  cases.txt\n")
         hash_path.write_bytes(b"".join(lines))
     try:

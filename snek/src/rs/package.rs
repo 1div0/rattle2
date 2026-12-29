@@ -92,10 +92,20 @@ pub fn materialize(folder: &Path, files: &Files) -> Result<PathBuf> {
         let path = staged.join(name);
         fs::write(&path, text).with_context(|| format!("can't write {}", path.display()))?;
     }
+    // Keep the previous tree until the replacement is in place. If the
+    // rename fails, restore it so a transient filesystem error cannot erase
+    // a previously valid materialization.
     if out.exists() {
-        fs::remove_dir_all(&out)?;
+        let old = tempfile::tempdir_in(&source_files)?;
+        let previous = old.path().join("previous");
+        fs::rename(&out, &previous)?;
+        if let Err(error) = fs::rename(&staged, &out) {
+            fs::rename(&previous, &out)?;
+            return Err(error.into());
+        }
+    } else if let Err(error) = fs::rename(&staged, &out) {
+        return Err(error.into());
     }
-    fs::rename(staged, &out)?;
     Ok(out)
 }
 

@@ -21,6 +21,26 @@ use rattle_lower::library::config::{of, rattle, root};
 
 const CARGO: &str = "Cargo.toml";
 
+// These crates are bundled into every `snek` executable. Downstream
+// repositories need not check out their source folders, but they remain part
+// of the dependency closure that the active settings digest commits to.
+const BUNDLED_CRATES: &[&str] = &[
+    "cpython",
+    "cpython_glue",
+    "cpython_raw",
+    "cpython_values",
+    "ffi_free",
+    "ffi_parked",
+    "ffi_runtime",
+    "history",
+    "jni_raw",
+    "napi_raw",
+    "napi_values",
+    "record",
+    "interpret",
+    "mirtext",
+];
+
 /// What we read of the `Cargo.toml` of a package whose build script calls [`build`].
 #[derive(Deserialize)]
 struct Cargo {
@@ -137,7 +157,10 @@ fn source_paths(folder: &Path, verify: bool) -> Result<Vec<PathBuf>> {
     let path = folder.join("mir/sources.sha256");
     let text = read(&path)?;
     let repository = repository_root(folder)?;
-    if verify && !text.trim().is_empty() {
+    if text.trim().is_empty() {
+        return Err(format!("{} is empty", path.display()));
+    }
+    if verify {
         verify_settings(folder, &repository, &text)?;
     }
     let mut paths = Vec::new();
@@ -156,19 +179,31 @@ fn source_paths(folder: &Path, verify: bool) -> Result<Vec<PathBuf>> {
             continue;
         }
         let file = repository.join(name);
-        let bytes = fs::read(&file).map_err(|error| {
-            format!(
-                "can't read {} named by {}: {error}",
-                file.display(),
-                path.display()
-            )
-        })?;
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && bundled_path(name) => {
+                continue;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "can't read {} named by {}: {error}",
+                    file.display(),
+                    path.display()
+                ));
+            }
+        };
         if verify && proof::hash_of(&bytes) != expected {
             return Err(format!("{name} changed since its MIR was proved"));
         }
         paths.push(file);
     }
     Ok(paths)
+}
+
+fn bundled_path(name: &str) -> bool {
+    name.strip_prefix("rattle/")
+        .and_then(|it| it.split('/').next())
+        .is_some_and(|it| BUNDLED_CRATES.contains(&it))
 }
 
 fn repository_root(here: &Path) -> Result<PathBuf> {
@@ -423,6 +458,8 @@ fn walk_chain(
             if !found.contains(&dep) {
                 found.push(dep);
             }
+        } else if BUNDLED_CRATES.contains(&dep.as_str()) && !found.contains(&dep) {
+            found.push(dep);
         }
     }
     let own = relative_crate(folder, crates_root, repository)?;

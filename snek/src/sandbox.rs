@@ -142,7 +142,13 @@ impl Sandbox {
         let image_tools = if need_image_tools {
             let cc = tool_version("cc", &["--version"])?;
             let rustc = tool_version("rustc", &["-vV"])?;
-            let ld = tool_version("ld", &["--version"])?;
+            // Apple's linker accepts `-v` but rejects GNU's `--version`.
+            // Keep the probe successful on both Darwin and ELF hosts.
+            let ld = if cfg!(target_os = "macos") {
+                tool_version("ld", &["-v"])?
+            } else {
+                tool_version("ld", &["--version"])?
+            };
             let cargo = tool_version("cargo", &["--version"])?;
             let liburing_include = std::env::var_os("LIBURING_INCLUDE")
                 .unwrap_or_default()

@@ -26,7 +26,7 @@ use process::Processes;
 use scratch::Scratch;
 use snek::testing::targets::choose;
 use snek::testing::workspace::TRANSLATOR;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -137,19 +137,37 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     }
     let packages = deciding::packages(&checkout, &words.crates)?;
     if !words.allow_stale_mir {
-        let freshness: Vec<_> = if words.crates.is_empty() {
-            names
-                .iter()
-                .filter(|name| manifest.folder(name).is_ok())
-                .cloned()
-                .collect()
+        let seeds: Vec<_> = if words.crates.is_empty() {
+            names.clone()
         } else {
-            packages
-                .iter()
-                .filter(|name| manifest.folder(name).is_ok())
-                .cloned()
-                .collect()
+            packages.iter().cloned().collect()
         };
+        let members = checkout.workspace.members();
+        let mut freshness = BTreeSet::new();
+        for seed in seeds {
+            if manifest.folder(&seed).is_ok() {
+                freshness.insert(seed.clone());
+            }
+            let package = if members.contains(&seed) {
+                Some(seed)
+            } else {
+                manifest
+                    .folder(&seed)
+                    .ok()
+                    .and_then(|folder| manifest.program_in(folder).map(str::to_owned))
+            };
+            if let Some(package) = package.filter(|it| members.contains(it)) {
+                freshness.extend(
+                    checkout
+                        .workspace
+                        .closure(&package)?
+                        .own
+                        .into_iter()
+                        .filter(|name| manifest.folder(name).is_ok()),
+                );
+            }
+        }
+        let freshness: Vec<_> = freshness.into_iter().collect();
         if !freshness.is_empty() {
             crate::glue::stage_for_names(&freshness_repo, &manifest, &freshness)?;
             crate::ensure_named_fresh(&freshness_repo, &manifest, &freshness)?;
