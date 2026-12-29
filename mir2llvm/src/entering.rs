@@ -74,20 +74,13 @@ impl Emitter<'_> {
     /// The alignment of a pointer stored in a value that crosses by value.
     /// `NonNull` and configured pointer wrappers erase their pointee, so their
     /// only checkable invariant is non-nullness. A `Box` keeps its pointee in
-    /// the MIR type, except when that pointee is opaque to this crate.
-    fn pointer_value_alignment(&mut self, ty: Id) -> u64 {
+    /// the MIR type. Opaque pointees already report alignment one.
+    pub(crate) fn pointer_value_alignment(&mut self, ty: Id) -> u64 {
         match self.types.get(ty).clone() {
             Type::NonNull => 1,
             Type::Named(path, arguments) if path == "alloc::boxed::Box" => arguments
                 .first()
-                .map(|&inner| {
-                    if self.is_known_by_one(inner) {
-                        1
-                    } else {
-                        self.entering_alignment(inner)
-                    }
-                })
-                .unwrap_or(1),
+                .map_or(1, |&inner| self.entering_alignment(inner)),
             Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Pointer => 1,
             _ => self.entering_alignment(ty),
         }
@@ -99,8 +92,8 @@ impl Emitter<'_> {
     }
 
     /// Whether an imported function result needs the entry bit-pattern check.
-    /// Imported results use the ABI representation supplied by that function,
-    /// so [c.values] whole types keep their prior behavior.
+    /// Imported results use the same boundary bit-pattern checks as incoming
+    /// [c.values] parameters.
     pub(crate) fn needs_written_check(&mut self, ty: Id) -> Result<bool> {
         // Imported slice results use a two-word `(address, length)` ABI even
         // when their MIR type is `Option<&[T]>`. That ABI is already decoded
@@ -120,7 +113,7 @@ impl Emitter<'_> {
         ) {
             return Ok(false);
         }
-        self.needs_check(ty, false)
+        self.needs_check(ty, true)
     }
 
     fn needs_check(&mut self, ty: Id, c_values: bool) -> Result<bool> {
@@ -366,14 +359,35 @@ impl Emitter<'_> {
                     && pointer_option == Some(true) =>
             {
                 // Option and Result are represented by a nullable pointer only
-                // when their success value is an address. The pointer check is
-                // performed with the concrete pointee type at the boundary.
+                // when their success value is an address. Check the stored
+                // pointer with the concrete pointee alignment, including Box.
+                let inner = match self.types.get(ty).clone() {
+                    Type::Named(_, arguments) => arguments[0],
+                    _ => unreachable!(),
+                };
+                let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
+                let align = self.pointer_value_alignment(inner);
+                self.check_pointer_value(code, &pointer, align, true);
                 Ok(())
             }
             Type::Named(..) => {
                 let layout = self.layout(ty)?;
                 let variants = self.types.variants(ty)?;
                 let is_struct = self.is_struct(ty)?;
+                if !is_struct && layout.tags.iter().all(Option::is_none) {
+                    let Some(variant) = layout.untagged else {
+                        aborts_if(code, "true");
+                        return Ok(());
+                    };
+                    for (&field, &offset) in variants[variant].iter().zip(&layout.offsets[variant])
+                    {
+                        if self.needs_entry_check(field)? {
+                            let one = value::at(code, at, offset);
+                            self.check_entering(code, field, &one)?;
+                        }
+                    }
+                    return Ok(());
+                }
                 let id = code.number();
                 if !is_struct {
                     let (offset, size) = layout.tag;
@@ -384,13 +398,19 @@ impl Emitter<'_> {
                     let arms: Vec<String> = arms
                         .filter_map(|(n, it)| Some(format!("i{own} {}, label %is{id}.{n}", (*it)?)))
                         .collect();
+                    let default = layout.untagged.map_or_else(
+                        || format!("%none{id}"),
+                        |variant| format!("%is{id}.{variant}"),
+                    );
                     code.line(format_args!(
-                        "switch i{own} {tag}, label %none{id} [ {} ]",
+                        "switch i{own} {tag}, label {default} [ {} ]",
                         arms.join(" ")
                     ));
-                    code.starts(format!("none{id}"));
-                    code.line(format_args!("call void @mir2llvm_abort()"));
-                    code.line(format_args!("unreachable"));
+                    if layout.untagged.is_none() {
+                        code.starts(format!("none{id}"));
+                        code.line(format_args!("call void @mir2llvm_abort()"));
+                        code.line(format_args!("unreachable"));
+                    }
                 }
                 for (n, (fields, offsets)) in variants.iter().zip(&layout.offsets).enumerate() {
                     if !is_struct {

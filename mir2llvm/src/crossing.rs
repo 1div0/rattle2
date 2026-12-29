@@ -86,6 +86,15 @@ impl<'t> Emitter<'t> {
         let (mut lent, mut targets, mut nullable, mut output) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (&ty, it) in parameters.iter().zip(&written) {
+            let slice = option_of(it).unwrap_or(it);
+            if let interface::Type::Named {
+                path, arguments, ..
+            } = slice
+                && ["core::slice::RefSlice", "core::slice::MutSlice"].contains(&path.as_str())
+                && arguments.first().is_some_and(contains_reference)
+            {
+                return Err("nested references are unsupported at a C boundary".into());
+            }
             targets.push(self.target_of(it));
             lent.push(self.lent(it)?);
             nullable.push(option_of(it).is_some());
@@ -316,6 +325,9 @@ impl<'t> Emitter<'t> {
         let interface::Type::Reference { target, .. } = written else {
             return Ok(None);
         };
+        if contains_reference(target) {
+            return Err("nested references are unsupported at a C boundary".into());
+        }
         self.interface_id(target)
     }
 
@@ -323,6 +335,9 @@ impl<'t> Emitter<'t> {
         let interface::Type::Reference { target, .. } = written else {
             return Ok(None);
         };
+        if contains_reference(target) {
+            return Err("nested references are unsupported at a C boundary".into());
+        }
         self.interface_id(target)
     }
 
@@ -460,16 +475,20 @@ impl<'t> Emitter<'t> {
                     .map(|it| self.has_unchecked_enum(it))
                     .try_fold(false, |found, next| Ok(found || next?))
             }
-            Type::Named(path, _) if self.is_whole(ty) && self.numbers_of(&path).is_none() => {
-                Ok(false)
+            Type::Named(path, _) => {
+                if !self.is_struct(ty)? && self.layout(ty)?.untagged.is_some() {
+                    return Ok(true);
+                }
+                if self.is_whole(ty) && self.numbers_of(&path).is_none() {
+                    return Ok(false);
+                }
+                self.types
+                    .variants(ty)?
+                    .concat()
+                    .into_iter()
+                    .map(|it| self.has_unchecked_enum(it))
+                    .try_fold(false, |found, next| Ok(found || next?))
             }
-            Type::Named(..) => self
-                .types
-                .variants(ty)?
-                .concat()
-                .into_iter()
-                .map(|it| self.has_unchecked_enum(it))
-                .try_fold(false, |found, next| Ok(found || next?)),
             _ => Ok(false),
         }
     }
@@ -497,7 +516,7 @@ impl<'t> Emitter<'t> {
         if self.has_unchecked_enum(ty)? {
             return Err(self.no_type(
                 ty,
-                "a [c.values] type may not contain an Option or Result with bytes",
+                "a [c.values] type may not contain an enum with unchecked bit patterns",
             ));
         }
         let (bits, count) = numbers(text)?;
@@ -1080,7 +1099,7 @@ impl<'t> Emitter<'t> {
                 if matches!(it.lent, Some(Lent::Pointer | Lent::Maybe)) {
                     let align = it
                         .target
-                        .map(|target| self.entering_alignment(target))
+                        .map(|target| self.pointer_value_alignment(target))
                         .unwrap_or(8);
                     pointer_values.push((registers[0].clone(), it.nullable, align));
                 }

@@ -381,10 +381,8 @@ fn a_reference_leads_to_what_c_has() {
         (address, "&T"),
         (address, "&'a mut T"),
         (address, "&[T; 2]"),
-        (address, "&&T"),
         (address, "&mut MaybeUninit<T>"),
         (optional, "Option<&T>"),
-        (slice, "&[&T]"),
     ] {
         let written = format!("\"{written}\" \"t::T\"");
         let good = to_c(ty, &written, types, &shapes("repr \"C\"\n", "&u8"));
@@ -392,6 +390,14 @@ fn a_reference_leads_to_what_c_has() {
         let error = to_c(ty, &written, types, &shapes("", "&u8")).expect_err(&written);
         assert!(
             error.contains("t::T in C: a struct needs `repr(C)`"),
+            "{written}: {error}"
+        );
+    }
+    for (ty, written) in [(address, "&&T"), (slice, "&[&T]")] {
+        let written = format!("\"{written}\" \"t::T\"");
+        let error = to_c(ty, &written, types, &shapes("repr \"C\"\n", "&u8")).expect_err(&written);
+        assert!(
+            error.contains("nested references are unsupported"),
             "{written}: {error}"
         );
     }
@@ -494,13 +500,12 @@ public_type t::Array {\nrepr \"transparent\"\nfield \"0\" \"[u8; 4]\" private\n}
 #[test]
 fn an_opaque_type_is_only_an_address() {
     let owned = "t::Owned";
-    for (ty, written) in [
-        (owned, "\"Owned\" \"t::Owned\""),
-        ("t::Token", "\"Token\" \"t::Token\""),
-    ] {
-        let made = to_c(ty, written, OPAQUE, OPAQUE_SHAPES);
-        made.unwrap_or_else(|it| panic!("{written}: {it}"));
-    }
+    to_c("t::Token", "\"Token\" \"t::Token\"", OPAQUE, OPAQUE_SHAPES).expect("opaque token");
+    let [opaque_owned, handle_owned] =
+        translated_c(owned, "\"Owned\" \"t::Owned\"", OPAQUE, OPAQUE_SHAPES)
+            .expect("opaque and handle owned values");
+    assert!(!opaque_owned.iter().any(|it| it.contains("ptrtoint ptr")));
+    assert!(handle_owned.iter().any(|it| it.contains("ptrtoint ptr")));
     let [opaque, handle] = translated_c(
         "non_null",
         "\"&Object\" \"t::Object\"",
@@ -1278,14 +1283,19 @@ fn an_addon_refuses_what_its_calls_do_not_fit() {
     }
 }
 
-/// Each address there is as large as the next, whatever it leads to.
+/// Slices of references are refused because their elements need a second boundary check.
 #[test]
 fn a_slice_of_references_to_what_one_side_knows() {
     let types = "type t::Object { variant(u64) }
         type core::slice::RefSlice<t0> { variant(non_null, usize) }";
     let shapes = "public_type t::Object {\nfield \"a\" \"u64\" private\n}\n";
     let ty = "non_null term t2 = core::slice::RefSlice<t1>";
-    to_c(ty, "\"&[&Object]\" \"t::Object\"", types, shapes).expect("addresses");
+    let error =
+        to_c(ty, "\"&[&Object]\" \"t::Object\"", types, shapes).expect_err("a slice of references");
+    assert!(
+        error.contains("nested references are unsupported"),
+        "{error}"
+    );
 }
 
 /// C gives a slice that may be missing as a struct, whose address is null then. It gets none of ours that way.
@@ -1561,7 +1571,28 @@ fn a_value_has_the_size_of_its_numbers() {
         },
     )
     .expect_err("a [c.values] type with an Option payload");
-    assert!(error.contains("may not contain an Option"), "{error}");
+    assert!(
+        error.contains("may not contain an enum with unchecked bit patterns"),
+        "{error}"
+    );
+
+    let shape = "public_type t::Mode {\nderive \"Copy\"\nenum\nvariant \"Off\" unit\nvariant \"On\" tuple\nfield \"0\" \"bool\" private\n}\n\
+public_type t::T {\nderive \"Copy\"\nfield \"mode\" \"Mode\" private\n}\n";
+    let error = crosses(
+        "t::T",
+        "\"T\" \"t::T\"",
+        "type t::Mode { variant() variant(bool) } type t::T { term t0 = t::Mode variant(t0) }",
+        shape,
+        Binding {
+            values: BTreeMap::from([("t::T".into(), "[u8; 1]".into())]),
+            ..Binding::default()
+        },
+    )
+    .expect_err("a [c.values] type with a niche enum payload");
+    assert!(
+        error.contains("may not contain an enum with unchecked bit patterns"),
+        "{error}"
+    );
 }
 
 /// C can make an enum whose number no variant has, and no proof covers one. So each that C passes or lends is looked at first.
