@@ -102,6 +102,11 @@ static void between_crates(void) {
 
 	const snek_moq_slab_Cache_ref lent = snek_moq_slab_Cache_as_ref(cache);
 	CHECK(SAME(VALUE(snek_moq_Bytes_ref, snek_moq_slab_Cache_chunk, lent, group.value, 0), "frame", 5) && status == 0);
+	// A chunk that isn't there leaves nothing of what C had in its room.
+	snek_moq_Bytes_ref absent;
+	memset(&absent, 0xff, sizeof absent);
+	CHECK(snek_moq_slab_Cache_chunk(lent, group.value, 99, &absent) == SNEK_STATUS_OK);
+	CHECK(!absent.ptr && absent.len == 0 && !absent.node && absent.epoch == 0);
 	// `wire` reads the message where the cache has it. Only the payload is copied, into the message.
 	const snek_moq_option_slab_Frame frame = VALUE(snek_moq_option_slab_Frame, snek_moq_slab_Cache_frame, lent, group.value, 1);
 	CHECK(frame.some && snek_moq_slab_Frame_end(frame.value) == snek_moq_slab_Frame_first(frame.value) + 1);

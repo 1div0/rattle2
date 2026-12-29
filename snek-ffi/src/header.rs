@@ -79,13 +79,13 @@ void {library}_abi_{contract:016x}(void);
 #if defined(_MSC_VER)
 #pragma comment(linker, "/include:{library}_abi_{contract:016x}")
 #else
-#if defined(__APPLE__)
-__attribute__((used))
-#elif defined(__ELF__) && __has_attribute(retain)
-__attribute__((used, retain))
-#else
-#error "No linker retention rule for the snek ABI witness"
+/* Without `retain`, such as before GCC 11, a linker that drops unused sections may drop the reference too. {library}_contract still tells. */
+#if defined(__ELF__) && defined(__has_attribute)
+#if __has_attribute(retain)
+__attribute__((retain))
 #endif
+#endif
+__attribute__((used))
 static void (*const {library}_abi_witness)(void) = &{library}_abi_{contract:016x};
 #endif
 
