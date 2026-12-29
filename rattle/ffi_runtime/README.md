@@ -69,4 +69,4 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
 | The same of `ffi_cases`, by hand | 62.4 / 598 | **38.0 / 509** |
 
-Nearly all of the time to make and free one was in its atomic steps (4 left of 8). These are single-threaded; the first call after a mutation still takes the lock, and concurrent reads through the lane share one atomic counter.
+Nearly all of the time to make and free one was in its atomic steps (4 left of 8). These are single-threaded; the first call after a mutation still takes the lock, and concurrent reads through the lane share one atomic counter. Under contention on a single shared handle, the lock path scaled poorly (~20× slower at 8 threads, ~70× at 32 threads on an earlier Xeon measurement), and the lane is unmeasured under multi-thread contention.

@@ -27,7 +27,7 @@ just test slab                  # test generated Rust across runnable targets
 just docs                       # regenerate docs/catalog.md + index below and check links
 ```
 
-x86-64 and ARM64 Linux run Rattle ([the ARM64 compiler is built by `mir2llvm`](docs/proving.md#the-arm64-bundle)). Other hosts fetch committed MIR and test the generated code. See [Proving a crate](docs/proving.md), [Writing native Rattle](rattle/GUIDE.md), and [Developing snek](docs/development.md#development) for all commands.
+x86-64 and ARM64 Linux run Rattle ([the ARM64 compiler is built by `mir2llvm`](docs/proving.md#the-arm64-bundle)). Other hosts fetch the proven MIR by its committed hash (`just fetch`) and test the generated code. See [Proving a crate](docs/proving.md), [Writing native Rattle](rattle/GUIDE.md), and [Developing snek](docs/development.md#development) for all commands.
 
 Trusted proof steps run the pinned compiler in fresh relative staging directories with read-only copies of declared inputs, fixed read-only toolchain links, and a cleared environment. This prevents accidental relative reads and store mutation; it is not an OS mount namespace (deliberate absolute host reads and network access are outside this boundary). Untrusted third-party corpora use networkless `bwrap` in [`rattle/sandbox.sh`](rattle/sandbox.sh).
 

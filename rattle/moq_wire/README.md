@@ -4,7 +4,7 @@
 | Claim | How we know |
 |---|---|
 | [moq's wire codecs](#wire-codecs) never panic, overflow or read out of bounds, whatever a peer sends, and always end | **Proven** by Rattle, about their MIR |
-| A message reads back as it was written | **Proven** for [the core moq-lite and moq-transport messages](#wire-codecs), and **tested** for the rest |
+| A message reads back as it was written | **Proven** for [the messages listed in its table](#wire-codecs), and **tested** for the rest |
 | The codecs do the same as moq's own | **Tested**, [in detail](#wire-codecs) |
 <!-- /proven -->
 

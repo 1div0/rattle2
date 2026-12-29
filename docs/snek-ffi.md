@@ -131,15 +131,15 @@ Library sizes and `-O3` build times (Core Ultra 7 270K, fat LTO for the earlier 
 | CPU time to build `ffi`'s | 16.2 s | 14.1 s |
 | The same of the sessions' | 23.4 s | 20.8 s |
 
-Current C call costs with the read lane, single-lock getters, stack-allocated holds, and node recycling (Ryzen 9 9950X, median of seven runs via `swole`, vs. before the lane):
+Current C call costs (`swole`):
 
-| From C, in ns and instructions | Before | Now |
+| From C, in ns and instructions | Baseline | Now |
 |---|---:|---:|
-| Read a field of a value (Xeon 6973P-C, min of 8) | 42 / 240 | **15 / 121** |
-| Hold borrowed bytes, and release them (Xeon 6973P-C, min of 8) | 42 / 323, 1 alloc | **44 / 249, 0 allocs** |
-| Borrow the bytes of a value | 33.4 / 256 | **15.4 / 87** |
-| Call a method that lends its bytes | 38.0 / 253 | **15.8 / 87** |
-| Make a handle, and free it | 52.5 / 477 | **24.8 / 347** |
+| Read a field of a value *(Xeon 6973P-C, min of 8; before vs. with read lane)* | 42 / 240 | **15 / 121** |
+| Hold borrowed bytes, and release them *(Xeon 6973P-C, min of 8; heap vs. stack hold)* | 42 / 323, 1 alloc | **44 / 249, 0 allocs** |
+| Borrow the bytes of a value *(Ryzen 9 9950X, median of 7; read-only lane vs. lending in lane)* | 33.4 / 256 | **15.4 / 87** |
+| Call a method that lends its bytes *(Ryzen 9 9950X, median of 7; read-only lane vs. lending in lane)* | 38.0 / 253 | **15.8 / 87** |
+| Make a handle, and free it *(Ryzen 9 9950X, median of 7; before vs. with node recycling)* | 52.5 / 477 | **24.8 / 347** |
 
 **To prove `moq_wire_c`**, the 1,143 functions that `moq_wire` makes, takes 13.4 s of CPU time for the theorem and 4.0 s for the MIR.
 
