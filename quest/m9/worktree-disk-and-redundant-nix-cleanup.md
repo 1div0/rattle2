@@ -5,10 +5,10 @@
 Shrink per-worktree `.tmp/` disk bloat after `just ci` (measured at 6.8 GB in a single worktree vs 59 MB clean) by ~2.4+ GB and eliminate ~25+ redundant `nix develop .#llvm` / `nix shell nixpkgs#binaryen` evaluations per gate run that contend on the Nix daemon across concurrent agents:
 
 1. Clean up ephemeral gate outputs on success: `.tmp/mir2llvm/variants` (~1.0 GB), `.tmp/generated` (~293 MB), and `.tmp/proofs/*.mir` (~1.1 GB on `prove --check`).
-2. Deduplicate `snek` builds in [`quest.toml`](/quest.toml) and [`rattle/test_runner.sh`](/rattle/test_runner.sh) so `[setup.mir]`, `[tests.standalone]`, and `test_runner.sh` reuse `.tmp/targets/setup` instead of creating an extra default `target/` directory.
+2. Deduplicate `snek` builds in [`quest.toml`](/quest.toml) and [`rattle/test_runner.sh`](/rattle/test_runner.sh) so `[setup.mir]`, ARM64 `[tests.prove]` ([`quest.toml:203`](/quest.toml#L203)), `[tests.standalone]` ([`quest.toml:220-221`](/quest.toml#L220-L221)), and `test_runner.sh` reuse `.tmp/targets/setup` instead of creating an extra default `target/` directory.
 3. Guard `nix develop .#llvm` and `nix shell nixpkgs#binaryen` behind tool-presence checks (since [`nix/shells/default.nix`](/nix/shells/default.nix) already ships LLVM 23 `llvmTools`, `MIR2LLVM_CLANG`, and `pkgs.binaryen`) and batch repeated Nix calls in [`ffi/release/consume.sh`](/ffi/release/consume.sh).
 
-Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and `pkgs.perf`), removing per-task Cargo target isolation needed for parallel `quest test` lanes, or changing React Native / `rust2` targets (tracked separately in [`remove-react-native.md`](/quest/m13/remove-react-native.md) and [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
+Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and `pkgs.perf`), consolidating the 11+ per-task `.tmp/targets/*` and `.tmp/targets/crates/*` Cargo directories (tracked in [`consolidate-gate-target-dirs.md`](/quest/m9/consolidate-gate-target-dirs.md)), or changing React Native / `rust2` targets (tracked separately in [`remove-react-native.md`](/quest/m13/remove-react-native.md) and [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
 
 ## Plan
 
@@ -18,9 +18,10 @@ Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and
    - In [`snek/src/main.rs:1189-1193`](/snek/src/main.rs#L1189-L1193), skip materializing exported `.mir` files into `.tmp/proofs/` when `answers == Answers::Check` and neither `--executable`, `--o3`, `--write`, nor `--out` was requested (~1.1 GB saved per worktree). Verify `snek` tests and `just ci` still pass without stale `.tmp/proofs/*.mir` assumptions.
 
 2. **Deduplicate `snek` builds and default `target/` creation:**
-   - In [`quest.toml:34-70`](/quest.toml#L34-L70), have `[setup.mir]` depend on or share `[setup.snek]`'s binary without running a duplicate `cargo build` when `[setup.snek]` already ran (or keep a shared `snek-bin` setup).
-   - In [`quest.toml:215-221`](/quest.toml#L215-L221), add `"snek"` to `[tests.standalone]`'s `after` list and pass `"$PWD/.tmp/targets/setup/debug/snek"` to `snek/tests/standalone.sh` instead of running `cargo build -q -p snek` into default `target/`.
-   - In [`rattle/test_runner.sh:43-47`](/rattle/test_runner.sh#L43-L47), pass `--target-dir "$PWD/.tmp/targets/setup"` (or `${CARGO_TARGET_DIR:-$PWD/.tmp/targets/setup}`) to `cargo test -q -p snek --bin snek runner:: -- --ignored` so `[tests.prove]` does not create a second `target/` directory.
+   - In [`quest.toml:36-71`](/quest.toml#L36-L71), have `[setup.mir]` depend on or share `[setup.snek]`'s binary without running a duplicate `cargo build` when `[setup.snek]` already ran (or keep a shared `snek-bin` setup).
+   - In [`quest.toml:203`](/quest.toml#L203) (ARM64 `[tests.prove]`), pass `--target-dir "$PWD/.tmp/targets/setup"` (or `CARGO_TARGET_DIR="$PWD/.tmp/targets/setup"`) to `cargo test -q -p snek --bin snek runner:: -- --ignored` so ARM64 `[tests.prove]` does not materialize a leaked default `target/` directory.
+   - In [`quest.toml:213-221`](/quest.toml#L213-L221), add `"snek"` to `[tests.standalone]`'s `after` list and pass `"$PWD/.tmp/targets/setup/debug/snek"` to `snek/tests/standalone.sh` instead of running `cargo build -q -p snek` into default `target/`.
+   - In [`rattle/test_runner.sh:45-49`](/rattle/test_runner.sh#L45-L49), pass `--target-dir "${CARGO_TARGET_DIR:-$PWD/.tmp/targets/setup}"` (or set `CARGO_TARGET_DIR`) for both the fallback `cargo build` (line 46) and `cargo test -q -p snek --bin snek runner:: -- --ignored` (line 49) so `[tests.prove]` does not create a second `target/` directory.
 
 3. **Skip redundant `nix develop .#llvm` and `nix shell nixpkgs#binaryen` when tools are already on `PATH` (preserving Darwin's LLVM 23 ASan shell):**
    - [`nix/shells/default.nix:13-17`](/nix/shells/default.nix#L13-L17), [`72`](/nix/shells/default.nix#L72), [`74`](/nix/shells/default.nix#L74), and [`89`](/nix/shells/default.nix#L89) already provide LLVM 23 `llvmTools`, `MIR2LLVM_CLANG`, and `pkgs.binaryen`. However, on macOS (`Darwin`), the default shell keeps clang 21 ahead on `PATH` for `mbx` sharing while AddressSanitizer requires LLVM 23 `clang` ([`quest.toml:1101-1104`](/quest.toml#L1101-L1104), [`snek-ffi/programs.sh:24-25`](/snek-ffi/programs.sh#L24-L25)).
@@ -38,6 +39,7 @@ Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and
 
 ## Related
 
+- [Measure and consolidate quest.toml and snek test Cargo target directories](/quest/m9/consolidate-gate-target-dirs.md) - consolidates the 11+ `.tmp/targets/*` directories and audits `.tmp/targets/crates/*`
 - [Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts](/quest/m9/narrow-gate-blast-radius-and-ffi-parallelism.md) - touches overlapping FFI scripts and `quest.toml`
 - [Remove React Native target from snek ffi, snek c, and docs](/quest/m13/remove-react-native.md) - concurrent PR editing `snek-ffi/javascript/test.sh`, `ffi/release/consume.sh`, and `quest.toml`
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR removing `.tmp/target-ffi` and `rust2-ffi` from `quest.toml`
