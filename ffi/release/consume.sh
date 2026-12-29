@@ -87,10 +87,6 @@ use_cpp() {
 		add_executable(calls calls.cpp)
 		target_link_libraries(calls moq_wire Threads::Threads)
 	END
-	nixpkgs cmake -S . -B build -Dmoq_wire_DIR="$PWD/package/cmake"
-	nixpkgs cmake --build build
-	timeout 120 build/calls "$answers"
-
 	# Which library each system gets, of a package that has all of them, or none and an error. No toolchain of theirs is here, so
 	# this sets what each would.
 	local it
@@ -154,7 +150,13 @@ use_cpp() {
 		windows-arm64 WIN32=1 CMAKE_SYSTEM_NAME=Windows CMAKE_SYSTEM_PROCESSOR=ARM64
 		windows-x64 WIN32=1 CMAKE_SYSTEM_NAME=Windows CMAKE_SYSTEM_PROCESSOR=AMD64
 	END
-	nixpkgs cmake -S systems -B systems/build
+	# shellcheck disable=SC2016 # The shell inside nixpkgs expands these values.
+	ANSWERS="$answers" nixpkgs bash -euc '
+		cmake -S . -B build -Dmoq_wire_DIR="$PWD/package/cmake"
+		cmake --build build
+		timeout 120 build/calls "$ANSWERS"
+		cmake -S systems -B systems/build
+	'
 	echo "C++ agrees, and CMake picks the library of each system"
 }
 # shellcheck disable=SC2329
@@ -185,12 +187,14 @@ use_python() {
 	# The archive without a language in its name.
 	source_of() { find "$packed" -name "$1-*.tar.gz" | grep -E "/$1-[0-9.]+\.tar\.gz$"; }
 	local pythons pip setuptools build version abi wheel
-	pythons=$(nix build --no-link --print-out-paths "$repo#pythons")
-	{ read -r pip && read -r setuptools && read -r build; } < <(
-		for it in python3Packages.pip python3Packages.setuptools python3; do
-			nix build --inputs-from "$repo" --no-link --print-out-paths "nixpkgs#$it^out"
-		done
-	)
+	nix build --inputs-from "$repo" --no-link --print-out-paths \
+		"$repo#pythons" nixpkgs#python3Packages.pip^out nixpkgs#python3Packages.setuptools^out nixpkgs#python3^out >paths
+	{
+		read -r pythons
+		read -r pip
+		read -r setuptools
+		read -r build
+	} <paths
 	cp "$repo/snek-ffi/python/replay.py" .
 	(cd "$repo" && "$writer" python rattle/moq_wire) >calls.py
 	installed() {
