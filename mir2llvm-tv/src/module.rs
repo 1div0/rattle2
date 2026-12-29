@@ -66,6 +66,7 @@ struct BoundaryFlow {
     memory: HashMap<(usize, u64), BoundaryOrigin>,
     calls: Vec<(usize, usize, Vec<BoundaryOrigin>, Vec<BoundaryPointer>)>,
     external_calls: Vec<BoundaryCall>,
+    switches: Vec<(BoundaryOrigin, Vec<u128>)>,
     returns: Vec<BoundaryOrigin>,
 }
 
@@ -175,6 +176,8 @@ pub struct Module<'p> {
     /// Where the walk through this item is, and the goals that it left so far.
     pub here: Here<'p>,
     pub obligations: Vec<Obligation>,
+    c_exports: BTreeMap<String, String>,
+    c_imports: BTreeMap<String, String>,
     tables_space: Space,
 }
 
@@ -200,6 +203,8 @@ impl<'p> Module<'p> {
             pointer_calls: BTreeSet::new(),
             here: Here::default(),
             obligations: Vec::new(),
+            c_exports: BTreeMap::new(),
+            c_imports: BTreeMap::new(),
             tables_space,
             values: HashMap::new(),
         }
@@ -253,7 +258,7 @@ impl<'p> Module<'p> {
             )
     }
 
-    fn is_runtime(&self, name: &str) -> bool {
+    pub(crate) fn is_runtime(&self, name: &str) -> bool {
         matches!(
             name,
             "mir2llvm_allocate"
@@ -491,7 +496,7 @@ impl<'p> Module<'p> {
                 format!("the export {path}"),
                 outcome,
             );
-            done.insert(name);
+            done.insert(name.clone());
         }
         let mut later: Vec<(Symbol, String)> = Vec::new();
         loop {
@@ -593,9 +598,35 @@ impl<'p> Module<'p> {
             );
             done.insert(name);
         }
+        let expected_drops: BTreeSet<String> = description
+            .layouts
+            .iter()
+            .filter_map(|layout| layout.drop.clone())
+            .collect();
+        let actual_drops: BTreeSet<String> = self
+            .llvm
+            .functions
+            .iter()
+            .filter(|code| code.name.starts_with("drop "))
+            .filter_map(|code| code.export_name.clone())
+            .collect();
+        if expected_drops != actual_drops {
+            self.reports(
+                &mut reports,
+                "web drops".into(),
+                "web drop entrypoints".into(),
+                Err(Stop::Failed(
+                    "web drop entrypoints differ from Description".into(),
+                )),
+            );
+            done.insert("web drops".into());
+        }
+        let mut drop_number = 0;
         for code in &self.llvm.functions {
             if let Some(path) = code.name.strip_prefix("drop ") {
-                let outcome = self.web_drop(path, &code.name);
+                let expected_name = format!("drop {drop_number}");
+                let outcome = self.web_drop(path, &code.name, &expected_name);
+                drop_number += 1;
                 self.reports(
                     &mut reports,
                     code.name.clone(),
@@ -612,17 +643,29 @@ impl<'p> Module<'p> {
     /// generated fastcc target, including the ABI attributes and boundary
     /// guards.  Its target is then sent through the ordinary MIR lockstep
     /// walk, so every reachable internal function remains covered.
-    pub fn check_c(&mut self, exports: &[String]) -> Vec<Report> {
+    pub fn check_c(
+        &mut self,
+        exports: &[String],
+        c_exports: &BTreeMap<String, String>,
+        c_imports: &BTreeMap<String, String>,
+    ) -> Vec<Report> {
+        self.c_exports = c_exports.clone();
+        self.c_imports = c_imports.clone();
         let mut reports = Vec::new();
         let mut done = HashSet::new();
         for path in exports {
-            let name = self
-                .llvm
-                .functions
-                .iter()
-                .find(|it| it.path.as_deref() == Some(path) && !it.is_fast && !it.is_internal)
-                .map(|it| it.name.clone())
-                .unwrap_or_else(|| mir2llvm::symbol(path));
+            let Some(name) = self.c_exports.get(path) else {
+                let name = mir2llvm::symbol(path);
+                self.reports(
+                    &mut reports,
+                    name.clone(),
+                    format!("the C export {path}"),
+                    Err(Stop::Failed("the C export is absent from Binding".into())),
+                );
+                done.insert(name);
+                continue;
+            };
+            let name = name.clone();
             let outcome = self.c_export(path, &name);
             self.reports(
                 &mut reports,
@@ -1037,6 +1080,12 @@ impl<'p> Module<'p> {
                             flow.calls.push((block, result_register, values, pointers));
                         }
                     }
+                    Instruction::Switch((_, own), _, cases) => {
+                        flow.switches.push((
+                            value(own, &flow),
+                            cases.iter().map(|(tag, _)| *tag).collect(),
+                        ));
+                    }
                     Instruction::Return(own) => {
                         let returned = own.as_ref().map_or_else(
                             || {
@@ -1078,7 +1127,7 @@ impl<'p> Module<'p> {
         flow
     }
 
-    fn web_drop(&mut self, path: &str, name: &str) -> Step<()> {
+    fn web_drop(&mut self, path: &str, name: &str, expected_name: &str) -> Step<()> {
         let code = self.code(name)?;
         if code.is_fast
             || code.is_internal
@@ -1097,6 +1146,9 @@ impl<'p> Module<'p> {
             .iter()
             .find(|it| it.path.as_deref() == Some(path) && it.is_fast && it.is_internal)
             .ok_or_else(|| Stop::Failed(format!("the web drop has no fastcc target for {path}")))?;
+        if code.export_name.as_deref() != Some(expected_name) {
+            return failed("a web drop has another public name");
+        }
         let calls: Vec<_> = code
             .blocks
             .iter()
@@ -1115,6 +1167,10 @@ impl<'p> Module<'p> {
         if calls.len() != 1
             || calls[0].1 != &target.result
             || calls[0].0.len() != target.parameters.len()
+            || !matches!(
+                calls[0].0.first().map(|it| &it.value.1),
+                Some(Llvm::Register(register)) if *register == parameter.register
+            )
         {
             return failed("a web drop has another fastcc call");
         }
@@ -1132,6 +1188,9 @@ impl<'p> Module<'p> {
             .iter()
             .find(|it| it.path == path)
             .ok_or_else(|| Stop::Failed(format!("web description has no function {path}")))?;
+        if code.export_name.as_deref() != Some(function.export.as_str()) {
+            return failed("a web export has another public name");
+        }
         let (types, result) = self.types_of(path, &[])?;
         if types.len() != function.parameters.len() {
             return failed("a web export has another number of parameters");
@@ -1204,6 +1263,8 @@ impl<'p> Module<'p> {
                         return failed("a web export call has another signature");
                     }
                     calls.push(line);
+                } else if matches!(&line.does, Instruction::Call { .. }) {
+                    return failed("a web export has another number of fastcc calls");
                 }
             }
         }
@@ -1220,6 +1281,9 @@ impl<'p> Module<'p> {
         if code.is_fast || code.is_internal {
             return failed("a C export has another calling convention");
         }
+        if code.path.as_deref() != Some(path) {
+            return failed("a C export has another Binding path");
+        }
         let (types, result) = self.types_of(path, &[])?;
         let target = self
             .llvm
@@ -1228,15 +1292,15 @@ impl<'p> Module<'p> {
             .find(|it| it.path.as_deref() == Some(path) && it.is_fast && it.is_internal)
             .ok_or_else(|| Stop::Failed(format!("the C export has no fastcc target for {path}")))?;
         self.check_c_attributes(code, &types, result)?;
-        self.check_boundary_call(code, target, &types, result, false)?;
         self.check_c_marshal(code, &types)?;
+        self.check_boundary_call(code, target, &types, result, false)?;
         self.check_c_guards(code, &types)?;
         self.check_c_result(code, target, result)?;
         self.bind(&Symbol::Function(path.into(), Vec::new()), &target.name)?;
         Ok(())
     }
 
-    fn import(&self, code: &Function) -> Step<()> {
+    fn import(&self, code: &Function, expected_name: &str) -> Step<()> {
         let calls: Vec<_> = code
             .blocks
             .iter()
@@ -1258,6 +1322,9 @@ impl<'p> Module<'p> {
             return failed("an import shim has another number of external calls");
         }
         let (name, result, result_attributes, arguments) = calls[0];
+        if name != expected_name {
+            return failed("an import shim calls another Binding symbol");
+        }
         if let Some(declaration) = self.declaration(name) {
             if declaration.result != *result
                 || declaration.result_attributes != *result_attributes
@@ -1314,6 +1381,11 @@ impl<'p> Module<'p> {
 
     fn check_c_attributes(&mut self, code: &Function, types: &[Id], result: Id) -> Step<()> {
         let result_shape = self.shape(result)?;
+        if let Some((ty, extension)) = self.by_value(result)
+            && (code.result != ty || code.extension.as_deref() != extension)
+        {
+            return failed("a C export has a wrong result extension");
+        }
         let has_sret = code
             .parameters
             .iter()
@@ -1448,6 +1520,14 @@ impl<'p> Module<'p> {
                     return failed("a boundary call has another parameter type");
                 }
                 calls.push((line, arguments));
+            } else if let Instruction::Call { callee, .. } = &line.does
+                && (web || !matches!(callee, Llvm::Global(name, 0) if name == "mir2llvm_abort"))
+            {
+                return failed(if web {
+                    "a web export has another number of fastcc calls"
+                } else {
+                    "a C export has an unexpected call"
+                });
             }
         }
         if calls.len() != 1 {
@@ -1459,20 +1539,35 @@ impl<'p> Module<'p> {
         }
         let mut flow = self.boundary_flow(code);
         if web {
-            let arguments: HashSet<_> = calls[0]
-                .1
-                .iter()
-                .filter_map(|it| match it.value.1 {
-                    Llvm::Register(register) => Some(register),
-                    _ => None,
-                })
-                .collect();
-            for parameter in &code.parameters {
-                if parameter.ty == Type_::Pointer && !arguments.contains(&parameter.register) {
-                    flow.values
-                        .insert(parameter.register, BoundaryOrigin::Result);
-                    flow.pointers
-                        .insert(parameter.register, BoundaryPointer::Result(0));
+            // The web shell always exposes an output pointer for an aggregate
+            // result.  The fastcc target consumes that pointer only when its
+            // own result is returned in memory.  Identify the shell's first
+            // parameter from the MIR result convention, rather than guessing
+            // from whether the call happens to use a pointer.
+            let result_is_memory =
+                self.types.get(result) != &Type::Unit && self.by_value(result).is_none();
+            if result_is_memory {
+                let Some(parameter) = code.parameters.first() else {
+                    return failed("a web indirect result has no output parameter");
+                };
+                if parameter.ty != Type_::Pointer {
+                    return failed("a web indirect result has a non-pointer output");
+                }
+                flow.values
+                    .insert(parameter.register, BoundaryOrigin::Result);
+                flow.pointers
+                    .insert(parameter.register, BoundaryPointer::Result(0));
+                for (_, _, origins, pointers) in &mut flow.calls {
+                    for (origin, pointer) in origins.iter_mut().zip(pointers.iter_mut()) {
+                        if matches!(origin, BoundaryOrigin::Parameter(register, 0) if *register == parameter.register)
+                        {
+                            *origin = BoundaryOrigin::Result;
+                        }
+                        if matches!(pointer, BoundaryPointer::Parameter(register, 0) if *register == parameter.register)
+                        {
+                            *pointer = BoundaryPointer::Result(0);
+                        }
+                    }
                 }
             }
             let result_parameters: HashSet<_> = flow
@@ -1522,13 +1617,28 @@ impl<'p> Module<'p> {
             .iter()
             .find(|(_, _, own, _)| own.len() == calls[0].1.len())
             .ok_or_else(|| Stop::Failed("the boundary call has no data-flow record".into()))?;
+        if let Ok(expected_origins) = self.expected_boundary_origins(code, types, result, web)
+            && (origins.len() != expected_origins.len()
+                || origins
+                    .iter()
+                    .zip(&expected_origins)
+                    .any(|(actual, expected)| {
+                        !matches!(expected, BoundaryOrigin::Unknown) && actual != expected
+                    }))
+        {
+            return failed(if web {
+                "a web boundary call marshals another source byte"
+            } else {
+                "a C boundary call marshals another source byte"
+            });
+        }
         self.check_boundary_origins(
             code,
             origins,
             "a boundary call passes direct arguments in another order",
             web,
         )?;
-        self.check_boundary_result(code, target, &flow, web)?;
+        self.check_boundary_result(code, target, &flow, result, web)?;
         if !web {
             self.check_c_byval(code)?;
         } else {
@@ -1547,33 +1657,88 @@ impl<'p> Module<'p> {
     }
 
     fn check_boundary_result(
-        &self,
+        &mut self,
         code: &Function,
         target: &Function,
         flow: &BoundaryFlow,
+        result: Id,
         web: bool,
     ) -> Step<()> {
-        let result = flow
+        let boundary_result = flow
             .returns
             .last()
             .cloned()
             .ok_or_else(|| Stop::Failed("a boundary shell has no return".into()))?;
-        let result = if web && matches!(result, BoundaryOrigin::Unknown) {
+        let boundary_result = if web && matches!(boundary_result, BoundaryOrigin::Unknown) {
             result_memory(flow)
         } else {
-            result
+            boundary_result
         };
-        if target.result == Type_::Void {
+        let is_unit = self.types.get(result) == &Type::Unit;
+        let target_memory = !is_unit && self.form(result)?.registers().is_none();
+        if target_memory {
+            let Some((_, _, _, pointers)) = flow.calls.first() else {
+                return failed("an indirect boundary result has no fastcc call");
+            };
+            let c_sret = code.parameters.first().is_some_and(|parameter| {
+                parameter
+                    .attributes
+                    .iter()
+                    .any(|attribute| matches!(attribute, llvm::Attribute::SRet(_)))
+            });
+            let right_pointer = if web || c_sret {
+                matches!(pointers.first(), Some(BoundaryPointer::Result(0)))
+            } else {
+                matches!(
+                    pointers.first(),
+                    Some(BoundaryPointer::Result(_)) | Some(BoundaryPointer::Stack(_, _))
+                )
+            };
+            if !right_pointer {
+                return failed(if web {
+                    "a web indirect result loses its output buffer"
+                } else {
+                    "a C indirect result loses its sret buffer"
+                });
+            }
+        }
+        if is_unit && target.result == Type_::Void {
             return Ok(());
         }
-        let right = match result {
-            BoundaryOrigin::CallWhole => true,
-            BoundaryOrigin::Aggregate(parts) => parts
-                .iter()
-                .enumerate()
-                .all(|(index, own)| matches!(own, BoundaryOrigin::CallPart(at) if *at == index)),
-            _ => false,
-        };
+        let right = (target_memory
+            && target.result == Type_::Void
+            && matches!(&boundary_result, BoundaryOrigin::Unknown))
+            || (web
+                && target_memory
+                && target.result == Type_::Void
+                && matches!(&boundary_result, BoundaryOrigin::Aggregate(_)))
+            || (!web
+                && target_memory
+                && target.result == Type_::Void
+                && code.parameters.first().is_some_and(|parameter| {
+                    parameter
+                        .attributes
+                        .iter()
+                        .any(|attribute| matches!(attribute, llvm::Attribute::SRet(_)))
+                })
+                && matches!(&boundary_result, BoundaryOrigin::Aggregate(_)))
+            || (!web
+                && target.result == Type_::Void
+                && target_memory
+                && matches!(
+                    flow.calls
+                        .first()
+                        .and_then(|(_, _, _, pointers)| pointers.first()),
+                    Some(BoundaryPointer::Stack(_, _))
+                )
+                && matches!(&boundary_result, BoundaryOrigin::Aggregate(_)))
+            || match &boundary_result {
+                BoundaryOrigin::CallWhole => true,
+                BoundaryOrigin::Aggregate(parts) => parts.iter().enumerate().all(
+                    |(index, own)| matches!(own, BoundaryOrigin::CallPart(at) if *at == index),
+                ),
+                _ => false,
+            };
         if !right {
             return failed(if web {
                 "a web export returns bytes other than the fastcc result"
@@ -1663,6 +1828,94 @@ impl<'p> Module<'p> {
             }
         }
         Ok(())
+    }
+
+    fn expected_boundary_origins(
+        &mut self,
+        code: &Function,
+        types: &[Id],
+        result: Id,
+        web: bool,
+    ) -> Step<Vec<BoundaryOrigin>> {
+        let mut parameters = code.parameters.iter();
+        let mut expected = Vec::new();
+        let indirect = if web {
+            self.form(result)?.registers().is_none()
+        } else {
+            self.types.get(result) != &Type::Unit
+                && self.by_value(result).is_none()
+                && self.shape(result)?.size > 16
+        };
+        let web_result =
+            web && self.types.get(result) != &Type::Unit && self.by_value(result).is_none();
+        let has_c_sret = !web
+            && code.parameters.first().is_some_and(|it| {
+                it.attributes
+                    .iter()
+                    .any(|attribute| matches!(attribute, llvm::Attribute::SRet(_)))
+            });
+        if web_result || has_c_sret {
+            parameters
+                .next()
+                .ok_or_else(|| Stop::Failed("a boundary result has no output parameter".into()))?;
+            if indirect || has_c_sret {
+                expected.push(BoundaryOrigin::Result);
+            }
+        }
+        for &ty in types {
+            let name = self.types.name(ty);
+            let is_slice = name.starts_with("core::slice::") || name == "core::str::RefStr";
+            if is_slice {
+                let pointer = parameters
+                    .next()
+                    .ok_or_else(|| Stop::Failed("a boundary slice has no pointer".into()))?;
+                let length = parameters
+                    .next()
+                    .ok_or_else(|| Stop::Failed("a boundary slice has no length".into()))?;
+                expected.extend([
+                    BoundaryOrigin::Parameter(pointer.register, 0),
+                    BoundaryOrigin::Parameter(length.register, 0),
+                ]);
+                continue;
+            }
+            if self.by_value(ty).is_some() {
+                let parameter = parameters.next().ok_or_else(|| {
+                    Stop::Failed(format!(
+                        "a boundary value has no parameter for {}",
+                        self.types.name(ty)
+                    ))
+                })?;
+                expected.push(BoundaryOrigin::Parameter(parameter.register, 0));
+                continue;
+            }
+            let parameter = parameters
+                .next()
+                .ok_or_else(|| Stop::Failed("a boundary aggregate has no pointer".into()))?;
+            let form = self.form(ty)?;
+            if !web
+                && !parameter
+                    .attributes
+                    .iter()
+                    .any(|attribute| matches!(attribute, llvm::Attribute::ByVal(_)))
+            {
+                let count = form.registers().map_or(1, |registers| registers.len());
+                for _ in 1..count {
+                    parameters.next().ok_or_else(|| {
+                        Stop::Failed("a boundary aggregate has too few registers".into())
+                    })?;
+                }
+            }
+            match (&form.leaves, &form.words) {
+                (Some(leaves), _) => {
+                    expected.extend(leaves.iter().map(|_| BoundaryOrigin::Unknown))
+                }
+                (None, Some(words)) => {
+                    expected.extend(words.iter().map(|_| BoundaryOrigin::Unknown))
+                }
+                _ => expected.push(BoundaryOrigin::Unknown),
+            }
+        }
+        Ok(expected)
     }
 
     fn check_web_arguments(
@@ -1813,7 +2066,28 @@ impl<'p> Module<'p> {
         Ok(ranges)
     }
 
-    fn check_c_guards(&self, code: &Function, types: &[Id]) -> Step<()> {
+    fn enum_tags(&mut self, id: Id, depth: usize) -> Result<HashSet<u128>> {
+        if depth > 16 {
+            return Ok(HashSet::new());
+        }
+        let mut tags: HashSet<u128> = self.shape(id)?.tags.iter().flatten().copied().collect();
+        match self.types.get(id).clone() {
+            Type::Named(path, arguments) => {
+                for fields in self.types.variants(&path, &arguments)? {
+                    for field in fields {
+                        tags.extend(self.enum_tags(field, depth + 1)?);
+                    }
+                }
+            }
+            Type::Array(element, _) | Type::Simd(element, _) | Type::MaybeUninit(element) => {
+                tags.extend(self.enum_tags(element, depth + 1)?);
+            }
+            _ => {}
+        }
+        Ok(tags)
+    }
+
+    fn check_c_guards(&mut self, code: &Function, types: &[Id]) -> Step<()> {
         let flow = self.boundary_flow(code);
         let Some((call_block, _, call_origins, call_pointers)) = flow.calls.first() else {
             return failed("a C shell has no call for its guard");
@@ -1857,11 +2131,10 @@ impl<'p> Module<'p> {
                 .ok_or_else(|| Stop::Failed("a C guard names no block".into()))?;
             let yes_abort = self.reaches_abort(code, yes);
             let no_abort = self.reaches_abort(code, no);
-            let (abort, good) = match (yes_abort, no_abort) {
-                (true, false) => (yes, no),
-                (false, true) => (no, yes),
-                _ => continue,
-            };
+            if !yes_abort || no_abort {
+                return failed("a C slice guard has its abort branch reversed");
+            }
+            let (abort, good) = (yes, no);
             if self.reaches(code, abort, *call_block)
                 || !self.reaches(code, good, *call_block)
                 || !self.dominates(code, block, *call_block)
@@ -1880,10 +2153,26 @@ impl<'p> Module<'p> {
             } else {
                 return failed("a C slice lacks its null alignment substitution");
             }
-            let _ = length;
+            if !call_origins.iter().any(|origin| {
+                matches!(origin, BoundaryOrigin::Parameter(parameter, _) if *parameter == length)
+            }) {
+                return failed("a C slice guard does not use its length");
+            }
         }
         if guards < slice_count {
             return failed("a C slice is missing its null and nonzero-length guard");
+        }
+        let mut valid_tags = HashSet::new();
+        for ty in types {
+            valid_tags.extend(self.enum_tags(*ty, 0)?);
+        }
+        for (origin, cases) in &flow.switches {
+            if !cases.iter().all(|tag| valid_tags.contains(tag)) {
+                return failed("a C enum check accepts an invalid tag");
+            }
+            if !matches!(origin, BoundaryOrigin::Parameter(_, _)) {
+                return failed("a C enum check does not read its parameter");
+            }
         }
         for (block, lines) in code.blocks.iter().enumerate() {
             let Some(Instruction::Switch(_, other, _)) = lines.last().map(|it| &it.does) else {
@@ -2023,6 +2312,9 @@ impl<'p> Module<'p> {
             if code.is_fast && it.extension.is_some() {
                 return Err("a parameter that is extended".into());
             }
+            if code.is_fast && !it.attributes.is_empty() {
+                return Err("a fastcc parameter has a C ABI attribute".into());
+            }
         }
         Ok(code)
     }
@@ -2045,6 +2337,26 @@ impl<'p> Module<'p> {
                 if path == HAS_KEPT {
                     return is_no(code);
                 }
+                let external = code
+                    .blocks
+                    .iter()
+                    .flatten()
+                    .find_map(|line| match &line.does {
+                        Instruction::Call {
+                            is_fast: false,
+                            callee: Llvm::Global(name, 0),
+                            ..
+                        } if self.declaration(name).is_some() && !self.is_runtime(name) => self
+                            .c_imports
+                            .iter()
+                            .find(|(_, expected)| expected.as_str() == name)
+                            .map(|(path, expected)| (path.as_str(), expected.as_str())),
+                        _ => None,
+                    });
+                if let Some((_, expected)) = external {
+                    self.import(code, expected)?;
+                    return self.bind(symbol, name);
+                }
                 if code.blocks.iter().flatten().any(|line| {
                     matches!(
                         &line.does,
@@ -2055,7 +2367,7 @@ impl<'p> Module<'p> {
                         } if self.declaration(name).is_some() && !self.is_runtime(name)
                     )
                 }) {
-                    return self.import(code);
+                    return failed("an ordinary MIR function calls an external C symbol");
                 }
                 lockstep::check(self, code, path, arguments)
             }

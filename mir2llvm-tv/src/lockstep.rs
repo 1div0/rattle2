@@ -1415,7 +1415,9 @@ impl<'m, 'p> Walk<'m, 'p> {
             return self.differs(line, "a call");
         };
         let external = match own {
-            Llvm::Global(name, 0) if !*is_fast && self.m.is_declaration(name) => {
+            Llvm::Global(name, 0)
+                if !*is_fast && self.m.is_runtime(name) && self.m.is_declaration(name) =>
+            {
                 if let Some(declaration) = self.m.declaration(name) {
                     if declaration.result != *ty
                         || declaration.result_attributes != *result_attributes

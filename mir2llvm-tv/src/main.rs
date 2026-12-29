@@ -128,11 +128,22 @@ fn entries(root: &Path) -> Result<Vec<Entry>> {
             .and_then(toml::Value::as_bool)
             .unwrap_or(false);
         let is_c = own.get("c").and_then(toml::Value::as_bool).unwrap_or(false);
-        if !is_web {
-            entries.push(x64);
-        }
-        if !is_c {
+        if is_web {
+            // Web packages still retain the ordinary native and wasm32 MIR
+            // coverage.  The web shell is an additional subject over the same
+            // wasm32 package, rather than a replacement for it.
+            let mut plain = own.clone();
+            plain.remove("web");
+            let mut plain_wasm = wasm.clone();
+            plain_wasm.remove("web");
+            entries.push(Entry::read(&path, Target::LinuxX64, &plain)?);
+            entries.push(Entry::read(&path, Target::Wasm32, &plain_wasm)?);
             entries.push(wasm_entry);
+        } else {
+            entries.push(x64);
+            if !is_c {
+                entries.push(wasm_entry);
+            }
         }
     }
     Ok(entries)

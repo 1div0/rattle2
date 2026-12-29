@@ -179,7 +179,12 @@ impl Subject {
             format!("{why}\nthese exports have no translation: {wrong:?}")
         })?;
         if self.binding.is_some() {
-            return walk_c(&self.program, &module, &self.exports);
+            return walk_c(
+                &self.program,
+                &module,
+                &self.exports,
+                self.binding.as_ref().ok_or("C subject has no Binding")?,
+            );
         }
         let mut reports = walk(&self.program, &module, &self.exports)?;
         if let Some(lines) = &self.lines {
@@ -270,9 +275,18 @@ pub fn walk(program: &Program, module: &str, exports: &[String]) -> Result<Vec<R
     Ok(Module::new(Types::new(program), &module).check(exports))
 }
 
-fn walk_c(program: &Program, module: &str, exports: &[String]) -> Result<Vec<Report>, String> {
+fn walk_c(
+    program: &Program,
+    module: &str,
+    exports: &[String],
+    binding: &Binding,
+) -> Result<Vec<Report>, String> {
     let module = llvm::parse(module)?;
-    Ok(Module::new(Types::new(program), &module).check_c(exports))
+    Ok(Module::new(Types::new(program), &module).check_c(
+        exports,
+        &binding.exports,
+        &binding.imports,
+    ))
 }
 
 fn walk_web(
@@ -354,7 +368,17 @@ fn validate_description(program: &Program, description: &Description) -> Result<
                 "web description layout {index} `{name}` differs from MIR"
             ));
         }
-        let expected = list_offsets(&mut types, &mut layouts, id, written.list.len())?;
+        let list_count = match &description.types[index] {
+            mir2llvm::web::Is::Text(_) | mir2llvm::web::Is::Slice(_) => 2,
+            mir2llvm::web::Is::String(_) | mir2llvm::web::Is::Vec(_) => 3,
+            _ => 0,
+        };
+        if written.list.len() != list_count {
+            return Err(format!(
+                "web description list offsets {index} `{name}` have another count"
+            ));
+        }
+        let expected = list_offsets(&mut types, &mut layouts, id, list_count)?;
         if expected != written.list {
             return Err(format!(
                 "web description list offsets {index} `{name}` differ from MIR"
@@ -444,6 +468,50 @@ fn validate_description(program: &Program, description: &Description) -> Result<
                 "web description function {index} `{}` references another MIR type",
                 function.path
             ));
+        }
+        for (parameter, expected) in function.parameters.iter().zip(parameters) {
+            let is_slice = matches!(
+                types.get(expected),
+                Type::Named(path, _) if path == "core::slice::RefSlice"
+                    || path == "core::slice::MutSlice"
+                    || path == "core::str::RefStr"
+            );
+            match (parameter.lent, is_slice) {
+                (None, false) => {}
+                (Some(memory), true) => {
+                    let memory = description.memories.get(memory).ok_or_else(|| {
+                        format!("web function {index} references missing lent memory")
+                    })?;
+                    let element = match types.get(expected).clone() {
+                        Type::Named(path, arguments)
+                            if path == "core::slice::RefSlice"
+                                || path == "core::slice::MutSlice" =>
+                        {
+                            arguments.first().copied()
+                        }
+                        Type::Named(path, _) if path == "core::str::RefStr" => {
+                            Some(types.intern(Type::Int(Int::U8)))
+                        }
+                        _ => None,
+                    };
+                    if element != ids.get(memory.of).copied()
+                        || parameter.is_changed
+                            != matches!(
+                                types.get(expected),
+                                Type::Named(path, _) if path == "core::slice::MutSlice"
+                            )
+                    {
+                        return Err(format!(
+                            "web function {index} has another lent memory mapping"
+                        ));
+                    }
+                }
+                (Some(_), false) | (None, true) => {
+                    return Err(format!(
+                        "web function {index} has another lent parameter mapping"
+                    ));
+                }
+            }
         }
     }
     for (index, memory) in description.memories.iter().enumerate() {
@@ -934,7 +1002,13 @@ mod controls {
     }
 
     fn c_fails(subject: &Subject, module: &str, path: &str, reason: &str) {
-        let reports = walk_c(&subject.program, module, &subject.exports).unwrap();
+        let reports = walk_c(
+            &subject.program,
+            module,
+            &subject.exports,
+            subject.binding.as_ref().unwrap(),
+        )
+        .unwrap();
         assert!(
             reports.iter().any(|it| it.path.contains(path)
                 && matches!(&it.outcome, Outcome::Failed(why, _) if why.contains(reason))),
@@ -943,7 +1017,13 @@ mod controls {
     }
 
     fn c_fails_reason(subject: &Subject, module: &str, reason: &str) {
-        let reports = walk_c(&subject.program, module, &subject.exports).unwrap();
+        let reports = walk_c(
+            &subject.program,
+            module,
+            &subject.exports,
+            subject.binding.as_ref().unwrap(),
+        )
+        .unwrap();
         assert!(
             reports.iter().any(|it| {
                 matches!(&it.outcome, Outcome::Failed(why, _) if why.contains(reason))

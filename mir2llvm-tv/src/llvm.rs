@@ -347,6 +347,8 @@ pub struct Function {
     pub name: String,
     /// The path in the comment before it. It is only a hint.
     pub path: Option<String>,
+    /// The public WebAssembly export name, when the definition carries one.
+    pub export_name: Option<String>,
     pub is_fast: bool,
     pub is_internal: bool,
     pub parameters: Vec<Parameter>,
@@ -1398,7 +1400,7 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
         reader.takes(it);
     }
     reader.takes("cold");
-    match reader.peek().cloned() {
+    let export_name = match reader.peek().cloned() {
         Some(Token::Text(key)) => {
             if key != b"wasm-export-name" {
                 return Err(format!(
@@ -1408,18 +1410,20 @@ fn header(line: &str, target: Target) -> Result<(Function, Names)> {
             }
             reader.at += 1;
             reader.wants("=")?;
-            if !matches!(reader.next()?, Token::Text(_)) {
+            let Token::Text(name) = reader.next()? else {
                 return Err("a wasm export name is not text".into());
-            }
+            };
+            Some(String::from_utf8(name).map_err(|it| it.to_string())?)
         }
-        Some(Token::Mark('{')) | None => {}
+        Some(Token::Mark('{')) | None => None,
         Some(token) => return Err(format!("no rule for function attribute {token:?}")),
-    }
+    };
     reader.wants("{")?;
     reader.ends()?;
     let function = Function {
         name,
         path: None,
+        export_name,
         is_fast,
         is_internal,
         parameters,
