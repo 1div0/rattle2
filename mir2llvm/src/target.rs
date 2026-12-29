@@ -311,6 +311,11 @@ impl Target {
         self.triple().contains("-windows-")
     }
 
+    /// Whether the target has a native object format for ThinLTO.
+    pub fn supports_thinlto(self) -> bool {
+        !self.is_wasm()
+    }
+
     /// The attributes by which a system can go up the stack from any instruction of a function, as `clang` has them. Apple's own
     /// `backtrace` goes by frame pointers, and its crash reports and all other systems by the tables.
     pub fn traceable(self) -> &'static str {

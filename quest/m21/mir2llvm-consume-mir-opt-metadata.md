@@ -47,16 +47,13 @@ Steps once `Waiting` clears:
 
 - kixel-ai/rattle: `quest/m2/mir-export-opt-metadata.md` landed and pinned in `snek.toml` - check that the `kixel-ai/rattle` PR exporting additive proved `noalias`/`inbounds` metadata and optional pre-scalarized MIR is merged and `snek.toml` pins that compiler commit (and rebuilt per-arch `stdlib` bundles)
 
-## Required
-
-- [Add ThinLTO across mir2llvm CGUs and opt-in allocator for standalone hosted binaries](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md) - ensures issue #595 closes only once all three performance tracks have landed
-
 ## Closes
 
 - https://github.com/kixel-ai/rattle2/issues/595
 
 ## Related
 
+- [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; the remaining cross-host measurements are tracked separately in [`mir2llvm-thinlto-and-hosted-allocator`](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md)
 - [`kixel-ai/rattle#27`](https://github.com/kixel-ai/rattle/pull/27) - Rust-repo roadmap and LLVM-first backend reconciliation
 
 ## Hosts

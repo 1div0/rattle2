@@ -20,7 +20,7 @@ mkdir -p "$output"
 cargo build --release -p mir2llvm --example hosted
 for tool in join hosted_mir mirtext interpret lines; do
 	cp "$bootstrap/$tool.hosted.json" "$output/"
-	"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" "$output/$tool.hosted.json" "$tool::main" \
+	"${CARGO_TARGET_DIR:-target}/release/examples/hosted" --musl "$MIR2LLVM_MUSL" --lto none "$output/$tool.hosted.json" "$tool::main" \
 		64 "$output/$tool"
 	llvm-strip --strip-debug "$output/$tool"
 	rattle/static.sh "$output/$tool"
