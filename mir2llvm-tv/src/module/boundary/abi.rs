@@ -198,6 +198,43 @@ impl Module<'_> {
         Ok(id)
     }
 
+    fn reference_target(&mut self, ty: &Written) -> Step<Id> {
+        use rattle_ir::syntax::Int;
+        let target = match ty {
+            Written::Named {
+                path, arguments, ..
+            } if path == "core::mem::maybe_uninit::MaybeUninit" && arguments.len() == 1 => {
+                Type::MaybeUninit(self.reference_target(&arguments[0])?)
+            }
+            Written::Named {
+                path, arguments, ..
+            } if arguments.is_empty() && self.types.program.definitions.contains_key(path) => {
+                Type::Named(path.clone(), vec![])
+            }
+            Written::MaybeUninit(inner) => Type::MaybeUninit(self.reference_target(inner)?),
+            Written::Scalar(name) if name == "bool" => Type::Bool,
+            Written::Scalar(name) if name == "usize" => Type::Usize,
+            Written::Scalar(name) if name == "isize" => Type::Isize,
+            Written::Scalar(name) => Type::Int(
+                [
+                    Int::U8,
+                    Int::U16,
+                    Int::U32,
+                    Int::U64,
+                    Int::I8,
+                    Int::I16,
+                    Int::I32,
+                    Int::I64,
+                ]
+                .into_iter()
+                .find(|it| it.rust() == name)
+                .ok_or("unsupported C scalar reference")?,
+            ),
+            _ => return Err(format!("unsupported C reference target {ty:?}").into()),
+        };
+        Ok(self.types.intern(target))
+    }
+
     fn c_arg(
         &mut self,
         id: Id,
@@ -218,7 +255,6 @@ impl Module<'_> {
             _ => (false, written),
         };
         if !result && let Written::Reference { target, access, .. } = written {
-            use rattle_ir::syntax::Int;
             mode = match &**target {
                 Written::Named { path, .. } if binding.borrows.contains(path) && !maybe => {
                     Mode::LentBorrow
@@ -228,51 +264,7 @@ impl Module<'_> {
                 {
                     Mode::LentPointer(maybe)
                 }
-                ty => {
-                    let target = match ty {
-                        Written::Named {
-                            path, arguments, ..
-                        } if arguments.is_empty()
-                            && self.types.program.definitions.contains_key(path) =>
-                        {
-                            Type::Named(path.clone(), vec![])
-                        }
-                        Written::MaybeUninit(inner) => {
-                            let Written::Named {
-                                path, arguments, ..
-                            } = &**inner
-                            else {
-                                return Err(format!("unsupported C output target {ty}").into());
-                            };
-                            if !arguments.is_empty()
-                                || !self.types.program.definitions.contains_key(path)
-                            {
-                                return Err(format!("unsupported C output target {ty}").into());
-                            }
-                            Type::MaybeUninit(self.types.intern(Type::Named(path.clone(), vec![])))
-                        }
-                        Written::Scalar(name) if name == "bool" => Type::Bool,
-                        Written::Scalar(name) if name == "usize" => Type::Usize,
-                        Written::Scalar(name) if name == "isize" => Type::Isize,
-                        Written::Scalar(name) => Type::Int(
-                            [
-                                Int::U8,
-                                Int::U16,
-                                Int::U32,
-                                Int::U64,
-                                Int::I8,
-                                Int::I16,
-                                Int::I32,
-                                Int::I64,
-                            ]
-                            .into_iter()
-                            .find(|it| it.rust() == name)
-                            .ok_or("unsupported C scalar reference")?,
-                        ),
-                        _ => return Err(format!("unsupported C reference target {ty}").into()),
-                    };
-                    Mode::Reference(self.types.intern(target), maybe)
-                }
+                ty => Mode::Reference(self.reference_target(ty)?, maybe),
             };
         }
         if matches!(self.types.get(id),Type::Named(path,_) if binding.borrows.contains(path))
@@ -334,7 +326,7 @@ impl Module<'_> {
         // register, so the boundary contract must describe the widened outer
         // part independently of the inner pass.
         if self.types.get(base) == &Type::Bool
-            && let Some([part]) = parts.as_mut().map(Vec::as_mut_slice)
+            && let Some([part]) = parts.as_deref_mut()
             && part.ty == Ty::Int(1)
         {
             part.ty = Ty::Int(8);
