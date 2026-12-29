@@ -290,7 +290,39 @@ impl Writer<'_> {
             panics.push("⊤".into());
         }
         let mut passes: Vec<Pass> = Vec::new();
-        let mut caller_views: Vec<(bool, String)> = Vec::new();
+        // Inspect raw extents before acquiring any exclusive use, reserving a handle or reading text.
+        let mut views = Vec::new();
+        for (arg, ty) in &args {
+            let Type::Ref(m, inner) = ty.some() else { continue };
+            let Type::Slice(i) = **inner else { continue };
+            if function.keeps() == Some(*arg) { continue; }
+            let name = match arg {
+                Arg::Param(n) => raw(&parameter(&function.params[*n].name)),
+                Arg::Receiver => raw("self"),
+                Arg::Static => continue,
+            };
+            let view = format!("{name}.lent.view_range()");
+            if function.slots().any(|(ty, lender)| ty.some().is_ref() && lender == Some(*arg)) {
+                let _ = writeln!(checks, "    if {view}.is_some() {{ refused(c_status, Status::Outlived); return{zero}; }}");
+            }
+            let width = match &self.abi.api.objects[i].form {
+                Form::String => "1".to_string(),
+                Form::List(item) => format!("std::mem::size_of::<{}>()", self.own(item)?),
+                _ => continue,
+            };
+            views.push((*m == Mutability::Mut, view, width));
+        }
+        for (n, left) in views.iter().enumerate() {
+            for right in &views[n + 1..] {
+                let (other, mutable, status) = match (left.0, right.0) {
+                    (false, false) => continue,
+                    (true, true) => (left, right, "Exclusive"),
+                    (false, true) => (left, right, "Borrowed"),
+                    (true, false) => (right, left, "Borrowed"),
+                };
+                let _ = writeln!(checks, "    if ffi_runtime::cross::overlaps({}, {}, {}) {{ refused(c_status, Status::{status}); return{zero}; }}", other.1, mutable.1, other.2);
+            }
+        }
         for (arg, ty) in &args {
             let undo: String = passes
                 .iter()
@@ -317,19 +349,9 @@ impl Writer<'_> {
                 });
                 continue;
             }
-            if let Some(view) = self.caller_view(function, ty, *arg) {
-                caller_views.push(view);
-            }
             let pass = self.argument(function, *arg, ty, &fail, &mut checks, &mut panics)?;
             self.generics.extend(pass.generics);
             passes.push(pass);
-        }
-        for (n, (left_mut, left)) in caller_views.iter().enumerate() {
-            for (right_mut, right) in caller_views.iter().skip(n + 1) {
-                let status = if *left_mut { "Status::Exclusive" } else if *right_mut { "Status::Borrowed" } else { continue };
-                let _ = writeln!(checks,
-                    "    if {left}.is_view() && {right}.is_view() {{\n        if ffi_runtime::cross::ranges_overlap({left}.raw(), {right}.raw()) != Some(false) {{ refused(c_status, {status}); return{zero}; }}\n    }}");
-            }
         }
         for it in passes.iter().filter_map(|it| it.ready.as_ref()) {
             let _ = writeln!(checks, "    {it}");
@@ -341,18 +363,6 @@ impl Writer<'_> {
         };
         let module = self.module(owner);
         self.export(&module, &sig, &clauses, &(checks + &body))
-    }
-
-    fn caller_view(&self, function: &Function, ty: &Type, arg: Arg) -> Option<(bool, String)> {
-        let Type::Ref(m, inner) = ty.some() else { return None };
-        let Type::Slice(i) = inner.base() else { return None };
-        if !self.abi.api.objects[*i].form.is_sliced() { return None }
-        let name = match arg {
-            Arg::Param(n) => raw(&parameter(&function.params[n].name)),
-            Arg::Receiver => raw("self"),
-            Arg::Static => return None,
-        };
-        Some((*m == Mutability::Mut, format!("{name}.lent")))
     }
 
     /// What a call gives that failed.

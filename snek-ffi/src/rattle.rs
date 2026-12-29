@@ -94,7 +94,7 @@ const HEAD: &str = "// Written by `snek ffi`. Do not edit.\n";
 
 /// What the contracts of each module of functions use.
 const GHOSTS: &str = "\
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 ";
 
@@ -103,7 +103,7 @@ const USES: &str = "\
 use ffi_runtime::call::{self, Text, missing, refused};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -636,6 +636,13 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
 {{
     call::release(held);
 }}
+
+pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
+    requires {{ ⊤ }}
+{{
+    call::release(held);
+    0
+}}
 "#
         );
         self.line("library", text);
@@ -645,6 +652,7 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
             "status_holder",
             "hold",
             "release",
+            "hold_release",
         ] {
             let name = format!("{lib}_{it}");
             self.exports.insert(format!("library::{name}"), name);
@@ -754,8 +762,10 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
                         .insert(format!("{module}::{}", sig.name), sig.name.clone());
                     continue;
                 }
-                // C makes these itself.
-                Own::AsRef | Own::View | Own::ViewMut => continue,
+                Own::AsRef => format!(
+                    "    let Some(c_self) = c_self else {{ missing() }};\n    let lent = match call::lend_whole_value(&c_self.handle) {{\n        Err(why) => {{ refused(c_status, why); return {borrow} {{ lent: Near::none() }}; }}\n        Ok(it) => it,\n    }};\n    {borrow} {{ lent }}\n"
+                ),
+                Own::View | Own::ViewMut => continue,
             };
             self.export(&module, &sig, clauses, &body)?;
         }
