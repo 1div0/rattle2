@@ -273,8 +273,8 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 | Where | How to get it | What it does |
 | --- | --- | --- |
 | x86-64 Linux | The flake or [release archive](https://github.com/kixel-ai/snek/releases), with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
-| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link`, `llc`, `llvm-lto2` and `ld.lld` on `PATH` |
-| ARM64 macOS | The flake or release archive | The same fetch and translation tools. A hosted executable also needs LLVM 23's `clang`, `opt`, `llvm-link`, `llc` and `llvm-lto2` on `PATH` |
+| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `ld.lld` for ThinLTO |
+| ARM64 macOS | The flake or release archive | The same fetch and translation tools. A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `llvm-lto2` for ThinLTO |
 | Other hosts | The flake on Unix, or a release archive for ARM64 macOS or x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
 
 `snek toolchain --can-prove` exits with 0 where it proves, and needs no repository.

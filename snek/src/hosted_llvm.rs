@@ -207,27 +207,22 @@ pub(crate) const fn use_hosted() -> bool {
     !crate::is_native()
 }
 
-/// Checks the tools only on the path that is about to compile native code.
-pub(crate) fn check_tools() -> Result<()> {
-    check_tools_with_path(None)
-}
-
-fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
+/// Check only the tools used by this hosted build, after a cache miss.
+fn check_tools(target: Target, lto: Lto, path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
-    let target = Target::host().context("this host has no supported mir2llvm target")?;
-    let lto = target.is_apple() || target.is_windows();
-    let linker = (!lto).then_some("ld.lld");
-    let mut names = vec!["clang", "opt", "llvm-link", "llc"];
-    if lto {
-        names.push("llvm-lto2");
-    }
-    if let Some(linker) = linker {
-        names.push(linker);
-    }
-    for name in names {
+    let linker = match lto {
+        Lto::None => None,
+        Lto::Thin if target.is_apple() || target.is_windows() => Some("llvm-lto2"),
+        Lto::Thin => Some("ld.lld"),
+    };
+    let tools = ["clang", "opt", "llvm-link", "llc"];
+    for name in tools.into_iter().chain(linker) {
         let mut command = Command::new(name);
         if let Some(path) = path {
             command.env("PATH", path);
+        }
+        if name == "llvm-lto2" {
+            command.arg("run");
         }
         match command.arg("--version").output() {
             Ok(output) if output.status.success() => {
@@ -259,7 +254,7 @@ fn check_tools_with_path(path: Option<&Path>) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} `clang`, `opt`, `llvm-link`, `llc`, and the selected ThinLTO linker; {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
+        "mir2llvm hosted executable compilation needs LLVM {LLVM_MAJOR} tools. Missing or incompatible tools: {}. Install the pinned LLVM toolchain or enter `nix develop .#llvm`",
         missing.join(", ")
     )
 }
@@ -367,7 +362,7 @@ impl Builder {
         if !force && executable.is_file() {
             return Ok(executable);
         }
-        check_tools()?;
+        check_tools(self.target, lto, None)?;
         fs::create_dir_all(&self.cache)?;
         let temporary = tempfile::Builder::new()
             .prefix(".hosted-")
@@ -512,250 +507,4 @@ pub(crate) fn hosted_plan_config() -> Result<(String, String, usize)> {
 }
 
 #[cfg(test)]
-mod test {
-    use super::*;
-
-    const FIXTURE: &[u8] = br#"{"hosted_version":1,"program":[{"function":{"body":[{"return":["u8","0"]}],"entry":null,"generics":{"parameters":0,"terms":[]},"hint":[],"name":"fixture::main","parameters":[],"result":"u8","variables":[]}}],"shims":[]}"#;
-
-    #[test]
-    fn a_proven_build_needs_the_mir_of_its_proof() {
-        let check = |joined: Option<&str>, verdict: Option<&str>, is_proven| {
-            let [joined, verdict] = [joined, verdict].map(|it| it.map(str::as_bytes));
-            check_proven("a::main", joined, verdict, is_proven).map_err(|it| it.to_string())
-        };
-        check(Some("same"), Some("same"), true).unwrap();
-        check(None, None, false).unwrap();
-        for is_proven in [true, false] {
-            let error = check(Some("other"), Some("same"), is_proven).unwrap_err();
-            assert!(error.contains("isn't the one that was proven"), "{error}");
-        }
-        for (joined, verdict) in [(None, None), (Some("same"), None), (None, Some("same"))] {
-            let error = check(joined, verdict, true).unwrap_err();
-            assert!(error.contains("lacks the MIR"), "{error}");
-        }
-    }
-
-    #[test]
-    fn hosted_selection_keeps_x86_native_default() {
-        assert_eq!(
-            use_hosted(),
-            !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        );
-    }
-
-    #[test]
-    fn missing_tools_name_the_required_version() {
-        let _ = LLVM_MAJOR;
-        assert!(
-            check_tools().is_ok() || check_tools().unwrap_err().to_string().contains("LLVM 23")
-        );
-    }
-
-    #[test]
-    fn an_empty_path_names_each_missing_tool() {
-        let path = tempfile::tempdir().unwrap();
-        let error = check_tools_with_path(Some(path.path()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("clang"), "{error}");
-        assert!(error.contains("opt (LLVM"), "{error}");
-        assert!(error.contains("llvm-link (LLVM"), "{error}");
-        assert!(error.contains("llc (LLVM"), "{error}");
-        assert!(error.contains("LLVM 23"), "{error}");
-    }
-
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
-    #[test]
-    fn builder_compiles_and_runs_a_hosted_fixture() {
-        if let Err(error) = check_tools() {
-            eprintln!("skipping hosted compilation fixture without LLVM: {error}");
-            return;
-        }
-        let cache = tempfile::tempdir().unwrap();
-        let builder = Builder::new(cache.path().to_owned()).unwrap();
-        let executable = builder
-            .build_with(
-                FIXTURE,
-                "fixture::main",
-                2,
-                true,
-                false,
-                Lto::None,
-                Allocator::System,
-                NonZeroUsize::MIN,
-            )
-            .unwrap();
-        let output = Command::new(executable).output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
-
-    /// Runs the complete `mir2llvm/tests/hosted` package produced by the fixture generator.
-    /// The package is generated on x86-64 because its generator runs our tools as Rattle compiles them, which is only for x86-64,
-    /// then passed in through `SNEK_HOSTED_FIXTURE` for this native ARM64 integration test.
-    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
-    #[test]
-    fn builder_matches_the_hosted_reference_fixture() {
-        let Some(package) = env::var_os("SNEK_HOSTED_FIXTURE") else {
-            return;
-        };
-        let expected = env::var_os("SNEK_HOSTED_EXPECTED").expect("hosted fixture expected path");
-        check_tools().expect("the hosted fixture test requires LLVM 23");
-        let cache = tempfile::tempdir().unwrap();
-        let builder = Builder::new(cache.path().to_owned()).unwrap();
-        let executable = builder
-            .build_with(
-                &fs::read(package).unwrap(),
-                "hosted::main",
-                2,
-                true,
-                false,
-                Lto::None,
-                Allocator::System,
-                NonZeroUsize::MIN,
-            )
-            .unwrap();
-        let work = tempfile::tempdir().unwrap();
-        let output = Command::new(executable)
-            .current_dir(work.path())
-            .env("HOSTED", "a=b")
-            .arg("two words")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let expected = format!("{}drop 1\n", fs::read_to_string(expected).unwrap());
-        assert_eq!(str::from_utf8(&output.stdout).unwrap(), expected);
-    }
-
-    #[test]
-    fn hosted_fixture_is_a_valid_package() {
-        let program = pkg::hosted(FIXTURE).unwrap();
-        assert!(program.functions.contains_key("fixture::main"));
-    }
-
-    fn runner_fixture() -> Program {
-        rattle_ir::parse::parse(
-            r##"type core::slice::RefSlice<t0> { variant(non_null, usize) }
-            fn snek_runner::main() -> u8 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _0: t1
-                let _1: i32
-                let _2: i32
-                let _3: i32
-                let _4: i32
-                let _5: i32
-                let _6: i32
-                _1 = call "snek_runner::foreign::spawn"(_0, 1:i32, 2:i32, 3:i32)
-                _2 = call "snek_runner::foreign::wait"(_1)
-                _3 = call "snek_runner::foreign::link"(_0, _0)
-                _4 = call "snek_runner::foreign::spawn_at"(_0, _0, 1:i32, 2:i32, 3:i32)
-                _5 = call "snek_runner::foreign::wait_at"(_4)
-                _6 = call "snek_runner::foreign::thaw"(_0)
-                return 0:u8
-            }
-            fn "snek_runner::foreign::spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _4: i32
-                _4 = call "#15d65fc119ea594f"(_0, _1, _2, _3)
-                return _4
-            }
-            fn "snek_runner::foreign::wait"(_0: i32) -> i32 {
-                let _1: i32
-                _1 = call "#b7e8b68afa995919"(_0)
-                return _1
-            }
-            fn "snek_runner::foreign::link"(_0: t1, _1: t1) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _2: i32
-                _2 = call "#b4800ec154c93d90"(_0, _1)
-                return _2
-            }
-            fn "snek_runner::foreign::spawn_at"(_0: t1, _1: t1, _2: i32, _3: i32, _4: i32) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _5: i32
-                _5 = call "#2010d9442e58e40d"(_0, _1, _2, _3, _4)
-                return _5
-            }
-            fn "snek_runner::foreign::wait_at"(_0: i32) -> i32 {
-                let _1: i32
-                _1 = call "#751afd0782b2bf9f"(_0)
-                return _1
-            }
-            fn "snek_runner::foreign::thaw"(_0: t1) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                let _1: i32
-                _1 = call "#d550ec30fcf660"(_0)
-                return _1
-            }
-            "##,
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn snek_runner_imports_supply_mir2llvm_signatures() {
-        let mut interface = Interface::default();
-        let mut program = runner_fixture();
-        let mut wrong = program.clone();
-        let wrapper = wrong
-            .functions
-            .get_mut("snek_runner::foreign::spawn")
-            .unwrap();
-        let Statement::Call(_, _, args) = &mut wrapper.body.as_mut().unwrap()[0] else {
-            unreachable!()
-        };
-        args.swap(1, 2);
-        assert!(
-            add_snek_runner_imports(&mut wrong, &mut interface)
-                .unwrap_err()
-                .to_string()
-                .contains("unsupported foreign call")
-        );
-        let foreign = add_snek_runner_imports(&mut program, &mut interface).unwrap();
-        let request = mir2llvm::Request {
-            interface: Some(&interface),
-            foreign: &foreign,
-            ..mir2llvm::Request::default()
-        };
-        let options = Options {
-            target: Target::LinuxArm64,
-            ..Options::default()
-        };
-        hosted::translate_units_with_request(
-            &program,
-            "snek_runner::main",
-            &options,
-            NonZeroUsize::MIN,
-            &request,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn snek_runner_imports_refuse_a_changed_mir_signature() {
-        let mut interface = Interface::default();
-        let mut program = runner_fixture();
-        add_snek_runner_imports(&mut program, &mut interface).unwrap();
-        program
-            .functions
-            .get_mut("snek_runner::foreign::extern-wait")
-            .unwrap()
-            .result = rattle_ir::syntax::Ty::Int(rattle_ir::syntax::Int::I64);
-        let error = add_snek_runner_imports(&mut program, &mut interface).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("snek_runner::foreign::extern-wait")
-        );
-        program
-            .functions
-            .get_mut("snek_runner::foreign::extern-wait")
-            .unwrap()
-            .result = rattle_ir::syntax::Ty::Int(rattle_ir::syntax::Int::I32);
-        add_snek_runner_imports(&mut program, &mut interface).unwrap();
-    }
-}
+mod test;
