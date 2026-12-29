@@ -1,0 +1,158 @@
+fn ffi_free::free<t0, t1>(_0: t2) -> unit {
+    term t2 = ffi_runtime::handle::Handle<t0>
+    term t3 = "ffi_free::free::closure-1"<t0, t1>
+    term t4 = impl "ffi_free::free::closure-1::FnOnce"<t0, t1>
+    term t5 = impl "core::ops::impl-Drop-for-T"<t3>
+    term t6 = impl "core::clone::impl-Clone-for-T"<t3>
+    let _1: t2
+    let _2: t3
+    let _3: unit
+    let _4: non_null
+    let _5: non_null
+    let _6: usize
+    let _7: u32
+    let _8: unit
+    let _9: raw_pointer
+    let _10: non_null
+    let _11: non_null
+    _1 = _0
+    _2 = construct t3.0()
+    _3 = call ffi_free::free_with<t0, t3, t4, t5, t6>(_1, _2)
+    return 0:unit
+}
+
+
+fn ffi_free::free_with<t0, t1, t2, t3, t4>(_0: t5, _1: t1) -> unit {
+    term t5 = ffi_runtime::handle::Handle<t0>
+    term t6 = ffi_runtime::handle::End<t0>
+    term t7 = core::option::Option<t6>
+    term t8 = ffi_free::Later<t0, t1, t2>
+    term t9 = alloc::alloc::Global
+    term t10 = impl "alloc::alloc::impl-Allocator-for-Global"
+    term t11 = alloc::boxed::Box<t8, t9, t10>
+    term t12 = history::Seen
+    term t13 = generated_5515cc7a453fbe40<t7, t12>
+    term t14 = core::option::Option<t0>
+    term t15 = generated_f8fa5e1c5000811a<t0>
+    term t16 = core::option::Option<t11>
+    term t17 = impl "ffi_free::impl-Parked-for-Later-T-F"<t0, t1, t2, t3, t4>
+    term t18 = impl "core::ops::impl-Drop-for-T"<t9>
+    term t19 = impl "alloc::boxed::impl-DerefMove-for-Box-T-A"<t8, t9, t10, t18>
+    let _2: non_null
+    let _3: non_null
+    let _4: non_null
+    let _5: t5
+    let _6: t11
+    let _7: t8
+    let _8: non_null
+    let _9: t13
+    let _10: t5
+    let _11: t12
+    let _12: t7
+    let _13: t0
+    let _14: t1
+    let _15: t15
+    let _16: unit
+    let _17: t5
+    let _18: t16
+    let _19: t11
+    let _20: t8
+    let _21: t5
+    let _22: t11
+    let _23: t5
+    let _24: non_null
+    let _25: non_null
+    let _26: usize
+    let _27: u32
+    let _28: unit
+    let _29: raw_pointer
+    let _30: non_null
+    let _31: non_null
+    with_storage _2: t5 {
+        store *(_2: t5) = _0
+        block {
+            loop {
+                with_storage _4: t7 {
+                    _8 = address_of *(_2: t5)
+                    _3 = call "ffi_runtime::handle::impl-Handle-T-3::node"<t0>(_8)
+                    _10 = load *(_2: t5)
+                    _11 = call ffi_runtime::gate::unseen()
+                    _9 = call "ffi_runtime::handle::impl-Handle-T-3::free"<t0>(_10, _11)
+                    _12 = extract _9.0.0
+                    store *(_4: t7) = _12
+                    _27 = variant_at *(_4: t7)
+                    switch _27 {
+                        0 => {
+                            return 0:unit
+                        }
+                        1 => {
+                            _27 = variant_at *(_4: t7).1.0
+                            switch _27 {
+                                0 => {
+                                    _27 = variant_at *(_4: t7).1.0.0.0
+                                    switch _27 {
+                                        0 => {
+                                            return 0:unit
+                                        }
+                                        1 => {
+                                            _13 = load *(_4: t7).1.0.0.0.1.0
+                                            _14 = _1
+                                            _15 = construct t15.0(_13)
+                                            _16 = call method t2.#d94be6825ba71cb0.0(_14, _15)
+                                            return 0:unit
+                                        }
+                                        otherwise => {
+                                            unreachable
+                                        }
+                                    }
+                                }
+                                1 => {
+                                    _17 = load *(_4: t7).1.0.1.0
+                                    _5 = _17
+                                }
+                                otherwise => {
+                                    unreachable
+                                }
+                            }
+                        }
+                        otherwise => {
+                            unreachable
+                        }
+                    }
+                    block {
+                        block {
+                            _20 = construct t8.0(_5, _1)
+                            _19 = call "alloc::boxed::impl-Box-T::new"<t8>(_20)
+                            _18 = call "ffi_runtime::node::impl-Node::park"<t8, t17>(_3, _19)
+                            _27 = variant_of _18
+                            switch _27 {
+                                1 => {
+                                }
+                                otherwise => {
+                                    exit 0
+                                }
+                            }
+                            _6 = extract _18.1.0
+                            exit 1
+                        }
+                        return 0:unit
+                    }
+                    _22 = _6
+                    _7 = call "alloc::boxed::impl-DerefMove-for-Box-T-A::deref_move"<t8, t9, t10, t18>(_22)
+                    _21 = extract _7.0.0
+                    _23 = _21
+                    store *(_2: t5) = _23
+                }
+            }
+        }
+    }
+}
+
+
+type ffi_free::Later<t0, t1, t2> {
+    term t3 = generated_f8fa5e1c5000811a<t0>
+    term t4 = unit
+    term t5 = ffi_runtime::handle::Handle<t0>
+    variant(t5, t1)
+}
+

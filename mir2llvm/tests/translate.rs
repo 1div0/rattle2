@@ -15,7 +15,6 @@ use mir2llvm::python::Abi;
 use mir2llvm::{AXIOMS, Binding, Facts, Options, Request, Target};
 use rattle_ir::interface::{Interface, Type};
 use rattle_ir::parse::parse;
-use rattle_ir::pkg;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_ir::types::Types;
@@ -1474,9 +1473,73 @@ fn a_binding_names_what_there_is() {
     }
 }
 
-/// The generated C package is the smallest existing witness that `ffi_runtime`'s generic items
-/// have been monomorphized into callable MIR. A direct backend would need to produce these same
-/// four instantiations without writing the package's `.rt` sources first.
+/// Join the target with standalone runtime MIR fixtures and synthesize the four C wrappers.
+///
+/// The fixtures are split by package. No generated binding crate is read here. Wrapper MIR is
+/// written by the synthesizer fixture and joined after the proven target and runtime programs.
+fn synthesized_slab_package() -> (rattle_ir::syntax::Program, Interface, Vec<String>) {
+    let root = folder("slab")
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("the checkout")
+        .to_owned();
+    let mut target = proof::package(&folder("slab")).expect("the target package is fetched");
+    let read_program = |name: &str| {
+        let text = std::fs::read_to_string(root.join("mir2llvm/tests/programs").join(name))
+            .expect("the standalone package fixture");
+        assert!(
+            !text.contains("slab_c::"),
+            "the standalone fixture has no generated binding"
+        );
+        let mut items = Vec::new();
+        let mut item = String::new();
+        for line in text.lines() {
+            let starts = ["fn ", "type ", "impl ", "static ", "thread_local "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix));
+            if starts && !item.is_empty() {
+                items.push(std::mem::take(&mut item));
+            }
+            if !item.is_empty() || starts {
+                item.push_str(line);
+                item.push('\n');
+            }
+        }
+        if !item.is_empty() {
+            items.push(item);
+        }
+        let mut program = rattle_ir::syntax::Program::default();
+        for item in items {
+            program
+                .join(parse(&item).expect("the standalone fixture item parses"))
+                .expect("standalone fixture items agree");
+        }
+        program
+    };
+    target
+        .program
+        .join(read_program("direct_ffi_runtime.mir"))
+        .expect("the target joins the ffi_runtime package");
+    target
+        .program
+        .join(read_program("direct_ffi_free.mir"))
+        .expect("the target joins the ffi_free package");
+    let wrappers = read_program("direct_slab_wrappers.mir");
+    target
+        .program
+        .join(wrappers)
+        .expect("the target joins synthesized wrappers");
+    let exports = vec![
+        "direct::slab_Cache_new".to_string(),
+        "direct::slab_Cache_allocated".to_string(),
+        "direct::slab_Cache_push".to_string(),
+        "direct::slab_Cache_free".to_string(),
+    ];
+    (target.program, target.interface, exports)
+}
+
+/// Keep a generated-package reachability control for the timing comparison. The separate-package
+/// synthesizer test does not load this package.
 #[test]
 fn ffi_runtime_monomorphizations_translate_together() {
     let folder = folder("slab_c");
@@ -1500,7 +1563,7 @@ fn ffi_runtime_monomorphizations_translate_together() {
         ..Request::default()
     };
     let module = mir2llvm::translate(&program, &request, &Options::default())
-        .expect("ffi_runtime monomorphizations translate");
+        .expect("generated ffi_runtime monomorphizations translate");
     for path in paths {
         assert!(
             module
@@ -1511,42 +1574,17 @@ fn ffi_runtime_monomorphizations_translate_together() {
     }
 }
 
-/// Splice the four wrapper bodies into the joined package at the MIR level. This is the smallest
-/// Option B prototype: no `.rt` source is generated during the splice, and the existing
-/// `ffi_runtime` and `ffi_free` monomorphizations are what LLVM sees.
 #[test]
-fn direct_slab_wrappers_over_joined_runtime_translate() {
-    let folder = folder("slab_c");
-    let json = proof::json(&folder).expect("the package is fetched");
-    let Package {
-        mut program,
-        interface,
-    } = proof::package(&folder).expect("`just fetch` gets it");
-    let wrappers = [
-        "slab_c::of_cache::slab_Cache_new",
-        "slab_c::of_cache::slab_Cache_allocated",
-        "slab_c::of_cache::slab_Cache_push",
-        "slab_c::of_cache::slab_Cache_free",
-    ];
-    let direct: Vec<String> = wrappers
-        .iter()
-        .map(|path| path.replace("slab_c::of_cache", "direct"))
-        .collect();
-    for (from, to) in wrappers.into_iter().zip(&direct) {
-        let text = pkg::text(&json, &[from.into()]).expect("the wrapper has MIR");
-        let text = text.replacen(&format!("fn {from}"), &format!("fn {to}"), 1);
-        program
-            .join(parse(&text).expect("the wrapper text is MIR"))
-            .expect("the wrapper joins the package");
-    }
+fn direct_slab_synthesizer_joins_only_target_and_runtime() {
+    let (program, interface, exports) = synthesized_slab_package();
     let request = Request {
-        exports: &direct,
+        exports: &exports,
         interface: Some(&interface),
         ..Request::default()
     };
     let module = mir2llvm::translate(&program, &request, &Options::default())
-        .expect("the direct wrappers lower over ffi_runtime");
-    for path in direct {
+        .expect("the synthesized wrappers lower over the joined runtime");
+    for path in exports {
         assert!(
             module
                 .text
