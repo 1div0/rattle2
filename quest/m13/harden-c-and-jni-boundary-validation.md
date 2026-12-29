@@ -12,7 +12,7 @@ Non-goals: adding runtime alignment checks for every non-null C pointer on hot p
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Route `jni_export` through the exact same entry-validation IR builder as `c_export` (checking non-null/alignment on `%out` and buffer-addressed arguments, rejecting `Target::Wasm32`, and explicitly refusing `Type::Float(_)`/`Type::MaybeNan(_)` since Kotlin has no float JNI encoding today) rather than maintaining a parallel, weaker JNI parameter decoder in `crossing/jni.rs` (rejected: keeping JNI validation separate from C crossing validation; bitcasting `jlong` directly to float, which would misread buffer addresses as float bits).
 - ✅ Validate `bool < 2` and non-null non-optional references/`NonNull`/`Lent::Pointer` unconditionally in `entering.rs`, AND refuse `&[T]` in `check_c` when `T` has invalid bit-patterns (`bool`, `NonNull`, enums) unless an explicit entry scan loop validates every element — eliminating silent LLVM poison under `Facts::ALL` (rejected: disabling `!range`/`!nonnull` under `Facts::ALL` globally, which penalizes internal proven Rattle loops; leaving C `bool = 2` as prose-only UB).
 - ✅ Check alignment `(ptr & (align - 1)) == 0` on entering non-null references and non-empty slices (`align > 1`) in `entering.rs` too (a single bit-test branch per crossing call, updating [`mir2llvm-tv-crossing-and-web-shims.md`](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) in lockstep if already landed) so misaligned C pointers fail closed instead of causing UB (rejected: leaving non-null C pointer alignment unchecked).

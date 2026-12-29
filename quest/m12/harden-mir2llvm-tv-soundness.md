@@ -13,7 +13,7 @@ Non-goals: expanding 64-bit target triple coverage or `units.rs` CGU validation 
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Fix these four `mir2llvm-tv` validator soundness bugs immediately in the existing checker rather than waiting for [`spike-typed-mir2llvm-ir.md`](/quest/m21/spike-typed-mir2llvm-ir.md), because `mir2llvm-tv` is actively expanding onto ARM64 and feature-gated SIMD in `m12` and must not give false `Validated` passes on mis-targeted intrinsics or stripped `no-builtin-*` attributes (rejected: deferring until a typed IR AST replaces `llvm.rs`).
 - ✅ Keep 64-bit `fits_float` UF congruence untouched per `m12`'s settled non-goal on `QF_FP`, while adding pointer-provenance distinction in `Reg` where bitvector SMT checks `ptrtoaddr`/`ptrtoint`/`WithAddr` cheaply (rejected: adding `QF_FP` float bit-blasting).
 

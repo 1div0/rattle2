@@ -16,7 +16,7 @@ Non-goals: embedding `sources.sha256` inside `rpkg.json` (freshness is enforced 
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Batch all schema-requiring soundness fixes (`From`/`TryFrom` exact `method_path`, canonical `Fn`/`FnMut` IDs, `derives`/`is_derived_drop`/`#[repr(C)]` private fields, contract `source` lines for stand-ins, and 64-bit layout-sensitivity flags) into ONE coordinated `SCHEMA_VERSION = 2` bump with no v1 translator shim, while adding a minimal read-only v1 `Interface` baseline reader strictly inside `snek-semver` / `snek-release` so the first release after v2 still diffs against v1 tags instead of silently skipping `snek-semver` (and regenerating committed MIR in `snek` via `just mir --upload` plus filing tracking issues in `moq-dev/moq`, `moq-dev/kodecs`, and `moq-dev/metrics` when it lands) (rejected: multiple separate schema bumps causing repeated full-repo MIR churn; leaving `snek-release/src/rattle.rs` silently skipping the first release's interface diff on v1 baselines; carrying a v1 fallback inside `mir2rs`/`mir2llvm`/`snek-ffi`).
 - ✅ Keep `rattle/mirtext` decoupled from `snek.toml` (only compiler AST/MIR metadata goes into `rpkg.json`; `model-only = true` stays in `snek.toml` under [`stand-ins-axioms-and-model-only-guards.md`](/quest/m12/stand-ins-axioms-and-model-only-guards.md)) (rejected: teaching `mirtext` to parse `snek.toml`).
 

@@ -14,7 +14,7 @@ Non-goals: rewriting Python FFI away from generated `.rt` glue (evaluated separa
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Box `Value` (or over-allocate and align inside `PyObject` data, verifying `size_of::<Value>()` fits in `i32`) whenever `align_of::<Value>() > 8` (and enforce an explicit compile-time alignment check in `snek-ffi/src/collect.rs` + `mir2llvm/src/python.rs`) so `u128`/`i128`/SIMD-containing Python exports never cause misaligned-load UB on `abi3` or `abi3t` (rejected: refusing all `> 8`-byte aligned Python types when boxing/over-alignment handles them cleanly; leaving `check_opaque` skipped for Python).
 - ✅ Implement `bf_releasebuffer` + atomic export counter on `Exporter` so `mv.release()` releases the Rattle `Hold` deterministically and a second writable `memoryview(mv.obj)` fails closed with `BufferError` (rejected: leaving `Hold` tied to `Exporter` GC and allowing two concurrent writable `memoryview`s in free-threaded Python).
 

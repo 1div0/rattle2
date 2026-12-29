@@ -13,7 +13,7 @@ Non-goals: bumping `.rpkg.zst` `SCHEMA_VERSION` (owned by [`rpkg-v2-interface-an
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Verify freshness via the existing `mir/rpkg.sha256` + `mir/sources.sha256` cryptographic binding rather than embedding `sources.sha256` inside `rpkg.json`, preserving content-addressed `.rpkg.zst` deduplication on `mir.moq.dev` and avoiding a schema bump (rejected: embedding source hashes inside `rpkg.json`, which breaks dedup and forces repo-wide MIR regeneration before freshness checks can land).
 - ✅ Keep `Repo::settings`'s bundled `[rattle]` pin default (respecting `m20`'s settled decision for repos like `moq-dev/metrics`), and enforce freshness against the resolved active pin so upgrading `snek` to a new bundled Rattle commit fails closed on stale MIR instead of silently translating old MIR (rejected: requiring explicit `[rattle]` in every root `snek.toml`).
 - ✅ Include `mir/sources.sha256` in materialized `.crate` packages (reversing `snek/src/rs/package.rs:163-171`) and require `SNEK_ALLOW_MATERIALIZED=1` for `src/generated/` in non-packaged Git checkouts (`!Cargo.toml.orig`) so stale local `src/generated/` directories can never silently override `snek rs emit` (rejected: leaving `src/generated/` silently authoritative in Git checkouts with only a prose warning in `docs/proving.md`).

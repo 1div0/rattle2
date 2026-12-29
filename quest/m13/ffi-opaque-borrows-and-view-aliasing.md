@@ -13,7 +13,7 @@ Non-goals: eliminating C's inherent ability to pass arbitrary garbage integers v
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Replace transparent C `T_ref`/`T_mut` raw-pointer structs and the `Near::Whole` (`node == NULL`) bypass with opaque handle/borrow tokens (keeping `Packed`/`Near` fields behind opaque accessor structs and validating handle liveness via `ffi_runtime`'s generational `Node` table on `as_ref` too, so `T_as_ref` after `T_free` fails closed with `SNEK_STATUS_MOVED`/`OUTLIVED` instead of UAF) (rejected: leaving public mutable `{ ptr, len, node, epoch }` fields and raw-pointer `Near::Whole` UAF documented only in prose).
 - ✅ Enforce runtime byte-range overlap checks (`!(a_end <= b_start || b_end <= a_start)`) in generated FFI trampolines whenever any parameter is a `Loan::View` (`&mut [u8]` with `node == NULL`) against every other `Loan::View`/`Borrow::View` in the call, returning `Status::Exclusive`/`Status::Borrowed` — making `&mut` aliasing UB impossible across C, C++, Go, and Kotlin (rejected: prose-only non-aliasing rules).
 - ✅ Remove mutable/escaping `Read(func([]T))`/`Write(func([]byte))` callbacks from the safe Go API and replace them with safe `Copy()`/`CopyInto(dst)`/`At(i)` methods, since Go cannot enforce slice immutability or non-escape (rejected: keeping safe-Go callbacks that allow writing into immutable shared Rattle buffers and escaping dangling slices).

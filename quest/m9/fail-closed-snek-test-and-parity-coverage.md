@@ -13,7 +13,7 @@ Non-goals: rewriting `record/choose.py` into a standalone embedded branch-covera
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Preserve [`docs/testing.md`](/docs/testing.md#which-tests-run-on-32-bits)'s documented build-only default on `wasm32`/`armv7` with `test-32bit = true` as the opt-in (adding no new `snek.toml` key and avoiding running full tests of all 40+ crates under wasmtime/`pi`), while removing `Target::only_built`'s 0-vs-1 global flip so build-only is always the consistent default for unopted crates in whole-workspace runs (explicit `snek test CRATE --target wasm32,armv7` still runs that crate's tests) and reporting `N tested, M build-only` explicitly (rejected: flipping all crates without a new key to run full tests on `pi`/wasmtime; adding a competing `wasm32 = ...` key).
 - ✅ Satisfy `#654` fail-closed immediately by honoring `repo.crates_dir`, rejecting 0 matched crates in `snek parity`/`snek record`, and failing loud on unsupported hosts or outside a checkout with `record/choose.py` rather than trying to invoke a nonexistent `<checkout>/record/choose.py` via `python3` (rejected: leaving `snek record` failing with raw `python3: can't open file` and silently ignoring unsupported ARM64 hosts).
 - ✅ Remove the `answers == Answers::Write` bypass on empty `mir/cases.txt` (adding an explicit `--bootstrap-cases` flag that conflicts with `--upload` for initializing a brand-new crate before cases exist) so `snek prove --write --upload` can never publish MIR with 0 interpreter runs (rejected: keeping `--write` silently accepting 0 cases).

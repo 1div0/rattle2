@@ -13,7 +13,7 @@ Non-goals: implementing and proving `__fix*fti`/`__muloti4` in `mir2llvm_wide` (
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Replace `cpu: String` / `features: String` and `WITHOUT_SSSE3` denylist with explicit typed per-architecture CPU profiles and feature enums (`X64Cpu`/`X64Features`, `Arm64Cpu`/`Arm64Features`, `Wasm32Features`) with CLI parsers at the boundary (`snek c` / `snek js` / `mir2llvm/examples/*`), so cross-arch strings (`LinuxArm64` + `"x86-64-v3"`) and unknown CPUs defaulting to SSSE3 (`"prescott"` -> `SIGILL`) become impossible (rejected: expanding `WITHOUT_SSSE3` with more CPU names).
 - ✅ Refuse 64-bit `f32`/`f64 -> i128`/`u128` and `i128` overflowing/saturating `mul` fail-closed in `code.rs` now (plus add a CI link test against empty stubs verifying zero unresolved `compiler-rt`/`libgcc` symbols) rather than silently linking unproved host `libgcc`/`compiler-rt` (rejected: leaving host `libgcc` fallback silent).
 - ✅ Generate `hosted.h` from `hosted.rs::CALLS` (via build/test check or `include!`) and `#include` it in `hosted.c` under `-Werror` so syscall table drift fails at C compile time; leave replacing `snek/src/hosted_llvm.rs`'s 6 hardcoded compiler item hashes (`PR #636` class) and `mir2llvm/src/body.rs:1098`'s magic `"#7d1"` static path to a follow-up once `rattle/mirtext` (and `kixel-ai/rattle` if `verdict --mir` omits them) exports named hosted `extern "C"` symbols and runtime hooks (rejected: keeping parallel unverified `CALLS` and `hosted.c` tables).

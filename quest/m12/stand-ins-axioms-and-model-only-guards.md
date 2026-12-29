@@ -13,7 +13,7 @@ Non-goals: proving the Rust stand-in implementations themselves in Rattle, chang
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Reuse `rattle-lower::binding::check_axioms` over `rpkg` v2's `interface.functions[].source` lines so `[rs.stand-ins]` and `[c.imports]` share one uniform axiom-file format (`axiom <path> ... // Why: ...`) enforced inside `Library::of_crate` as well as `snek` CLI (rejected: inventing a second custom parser for `.rt` files in Rust; checking stand-in axioms only in `snek` CLI while leaving `mir2rs::build()` unchecked).
 - ✅ Mark model crates like `rattle/kuic_provider` with `model-only = true` in `snek.toml` (hashed into `mir/sources.sha256`) so omitting or misspelling `[rs.stand-ins]` can never silently compile dummy crypto stubs into production Rust (rejected: relying on prose comments in `stand-ins/src/lib.rs`).
 - ✅ Also run `binding::check_axioms` for `[c]` crates during plain `snek prove CRATE` (fixing `snek/src/main.rs:647-668`, which currently hashes empty bytes when `imports.axioms` is missing until `--write`/`--check` runs) (rejected: leaving plain `snek prove` inconsistent with `--write`/`--check`).

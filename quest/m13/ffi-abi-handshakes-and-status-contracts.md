@@ -18,7 +18,7 @@ Non-goals: redesigning `T_ref`/`T_mut`/`hold` handles or `Loan::View` aliasing (
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Make C/C++ header-vs-library skew a **hard link-time error** via an exported `{lib}_abi_{hash}` witness symbol referenced from header inline wrappers/static anchors (in addition to `{lib}_contract()`), AND compute the hash semantically over doc-stripped `Api` + layout/tag map + `lock::RULES` so editing doc comments does not churn ABI hashes while any real layout/ABI change always breaks the link (rejected: keeping `{lib}_contract()` as a prose comment in `header.rs:73-74`; hashing raw header text with doc comments).
 - ✅ Make `snek_status` the direct `[[nodiscard]]` return value of checked C functions (always returning `0` on success and writing outputs into null-checked `out` pointers, never returning `MaybeUninit::uninit()` by value), and delete dead `{lib}_status_holder()` rather than keeping a stub that always returns `NULL` (rejected: keeping trailing `snek_status *` that writes nothing on success; keeping a dead `status_holder()` ABI symbol).
 

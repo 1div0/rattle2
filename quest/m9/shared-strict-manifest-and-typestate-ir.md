@@ -12,7 +12,7 @@ Non-goals: bumping `.rpkg.zst` `SCHEMA_VERSION` (owned by [`rpkg-v2-interface-an
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Extract a thin zero-heavy-dep `snek-manifest` crate shared by `snek`, `rattle-lower`, `mir2rs`, `snek-ffi`, `mir2llvm`, and `snek-release` with `#[serde(deny_unknown_fields)]` everywhere and consistent `kebab-case` keys (`avx2-roots`, `crates-dir`, `mir-url`) with no silent alias shims (updating every in-repo `snek.toml` in the same PR and filing issues in `moq-dev/moq`, `moq-dev/kodecs`, and `moq-dev/metrics` on landing per [`AGENTS.md`](/AGENTS.md)) (rejected: keeping five diverging `snek.toml` deserializers; adding permanent snake/kebab alias shims).
 - ✅ Split `VerifiedPackage` from an explicit `UnverifiedPackage` test wrapper (rather than keeping open `pub` fields on `Package`/`Library`/`Binding`), and replace `*const` AST keys in `Scope` with dense indices assigned during `pkg::decode` (rejected: leaving `Scope` keyed on raw pointers where cloning silently yields `EffectFlags::NONE`).
 

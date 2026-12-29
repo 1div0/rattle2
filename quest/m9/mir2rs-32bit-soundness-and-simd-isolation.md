@@ -11,7 +11,7 @@ Non-goals: proving 32-bit `core`/`alloc`/`std` in Rattle (tracked in [`kixel-ai/
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Preserve [`quest/README.md`](/quest/README.md)'s settled safe 32-bit fallback (so all crates — including 32-bit-tested crates with stand-ins, callbacks, or aligned `AtomicU64` like `rattle/boundary` — continue to build and run on `wasm32`/`armv7`/`i686` with checked overflow aborts and zero new manifest key), while making `rt::unreachable()` abort via a `const extern "C" fn` on `#[cfg(not(target_pointer_width = "64"))]` (matching `rt::must` / `overflow()`) and checking `Statement::Switch` `usize`/`isize` arm constants with `rt::word`/`rt::signed_word` (instead of keying a `compile_error!` on conservative `EffectFlags::NEEDS_64BIT`, which sets `EffectFlags::ALL` on stand-ins/indirect calls and 64-bit atomics) (rejected: breaking the settled 32-bit fallback with a default `compile_error!` or keying `compile_error!` on `EffectFlags::NEEDS_64BIT`; leaving `unreachable_unchecked()` active on 32-bit).
 - ✅ Fix `#653`'s `CHOSEN` atomic race AND delete the public `sets` Cargo feature (`#[cfg(feature = "sets")] pub use crate::simd::allow_avx2`), gating dual-set test dispatch behind an internal `#[cfg(mir2rs_test_sets)]` checked via `cargo::rustc-check-cfg` so `--all-features` or transitive feature unification in `kodecs`/`moq` can never leak a process-wide mutable toggle into public Rust APIs (rejected: keeping `pub fn allow_avx2` behind a public Cargo feature).
 

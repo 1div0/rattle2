@@ -13,7 +13,7 @@ Non-goals: deleting the Rust bootstrap path needed when editing the 6 `snek_runn
 
 ## Plan
 
-Decided 2026-12-28 (afk, /quest-afk):
+Decided 2026-12-28 (maintainer, `/quest-plan`, PR `#659`):
 - ✅ Delete `Host::without_images` silent skipping completely rather than logging louder warnings, and strip comments/strings plus check leading word boundaries in `snek/src/modules.rs` (keeping `rattle/snek_standing/src/foreign.rt`'s conservative over-approximation intact, fixing only its missing leading word-boundary check in `words.rt`) (rejected: leaving `without_images` as a warning; teaching `snek_standing` a full Rust lexer).
 - ✅ Limit `--unsafe-rust-runner` cache isolation and `--write`/`--upload` refusal strictly to x86-64 Linux (`is_native()`, where the proven native runner is authoritative), keeping ARM64 Linux's settled non-native Rust decider trusted for peer `just mir --upload` (per [`quest/m19/README.md`](/quest/m19/README.md) and [`docs/proving.md`](/docs/proving.md)) and replacing ambient `SNEK_RUNNER=<path>` with an explicit `--runner <PATH>` CLI flag across all scripts/gates (rejected: blocking ARM64 `just mir --upload`; removing runner-path selection needed by the ARM64 runner gate; leaving ambient `SNEK_RUNNER=rust` able to silently bypass the proven runner on x86-64).
 - ✅ Verify `stdlib` contents on disk via a `stdlib.manifest.sha256` embedded in the pinned `.tar.zst` bundle (hash-verified against `snek.toml`'s stdlib digest) instead of trusting unpacked files by directory suffix `/stdlib-<hash>`.
@@ -51,7 +51,7 @@ Implementation steps:
 
 ## Related
 
-- [Permanent crate confinement & Guarantee.antt locks](/quest/m12/allows-and-guarantee-permanent-crates.md) - locks confinement on `snek_runner` and the 6 kernel crates
+- [Lock confinement and panic-freedom with Allows.antt and Guarantee.antt on permanent crates](/quest/m12/allows-and-guarantee-permanent-crates.md) - adds `Allows.antt` to the 6 kernel crates and `Guarantee.antt` to four of their binaries (`snek_ledger`, `snek_plan`, `snek_schedule`, `snek_standing`)
 
 ## Hosts
 
