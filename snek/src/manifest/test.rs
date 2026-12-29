@@ -604,3 +604,24 @@ fn both_dispatch_modes_run_on_cpus_missing_a_feature() {
     );
     assert!(toml::from_str::<Rs>("exports = []\navx2 = \"leaf\"").is_err());
 }
+
+#[test]
+fn driver_facades_need_both_a_local_manifest_and_imports() {
+    let valid = r#"
+[ffi]
+exports = ["a::queue"]
+[c]
+drivers = ["rattle/a/Cargo.toml"]
+exports = {}
+imports = { "raw::new" = "new_driver" }
+"#;
+    assert!(of(&[("a", valid)]).is_ok());
+    for bad in [
+        valid.replace("rattle/a", "../a"),
+        valid.replace("\"rattle/a/Cargo.toml\"", ""),
+        valid.replace("\"raw::new\" = \"new_driver\"", ""),
+        valid.replace("exports = {}", "exports = { \"a::queue\" = \"queue\" }"),
+    ] {
+        assert!(of(&[("a", &bad)]).is_err(), "{bad}");
+    }
+}

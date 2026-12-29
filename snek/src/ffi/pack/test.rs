@@ -592,3 +592,24 @@ fn xcframework_describes_the_slices_it_contains() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn static_sdk_dependencies_are_ordered_names() -> Tested {
+    let mut files = Entries::new();
+    let key = "mac-arm64/native-libs".to_owned();
+    files.insert(
+        key.clone(),
+        b"-lSystem -framework Security -liconv".to_vec(),
+    );
+    let libs = native::dependencies(&files, "mac-arm64")?;
+    assert_eq!(
+        libs.iter().map(|it| it.name).collect::<Vec<_>>(),
+        ["System", "Security", "iconv"]
+    );
+    assert!(libs[1].framework);
+    for invalid in ["-framework", "-L/tmp", "-l../path", "-lSystem;message"] {
+        files.insert(key.clone(), invalid.as_bytes().to_vec());
+        assert!(native::dependencies(&files, "mac-arm64").is_err());
+    }
+    Ok(())
+}

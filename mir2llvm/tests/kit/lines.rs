@@ -613,6 +613,7 @@ fn spike(root: &Path, folder: &Path, options: &Options) -> Result<Code> {
         root,
         modules: vec![own.module(&exports, options)?],
         sources: Vec::new(),
+        drivers: Default::default(),
         exports: exports.iter().map(|it| mir2llvm::symbol(it)).collect(),
         host: BTreeSet::new(),
         may_take: BTreeSet::new(),

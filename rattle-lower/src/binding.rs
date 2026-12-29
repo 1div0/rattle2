@@ -84,6 +84,17 @@ pub fn check_axioms(folder: &Path, binding: &Binding, interface: &Interface) -> 
 }
 
 impl Binding {
+    /// Every declaration of a driver facade must be audited, even if the same edit
+    /// removed both the import mapping and its entry in imports.axioms.
+    pub fn check_facade(&self, interface: &Interface) -> Result<()> {
+        for path in interface.imports.keys() {
+            if !self.imports.contains_key(path) {
+                return Err(format!("{path} is missing from [c.imports] and {AXIOMS}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses a name that C can't have, or has already, and a path of the wrong kind.
     pub fn check(&self, interface: Option<&Interface>) -> Result<()> {
         let mut names = BTreeSet::new();

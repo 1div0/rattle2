@@ -32,7 +32,7 @@ Decided 2026-12-25: ✅ extend `snek ffi` with async task/cancellation and fork 
 - [Async Python asyncio bindings and post-fork safety in snek ffi](/quest/m18/ffi-async-python-and-fork.md) - downstream parallel Python async + fork quest
 - [Async Go and Swift bindings with cancellation in snek ffi](/quest/m18/ffi-async-go-and-swift.md) - downstream parallel Go/Swift async quest
 - [Async Kotlin coroutines and Node Promise bindings in snek ffi](/quest/m18/ffi-async-kotlin-and-node.md) - downstream parallel Kotlin/Node async quest
-- [Link foreign Rust staticlib drivers behind Rattle FFI facades in snek ffi](/quest/m18/ffi-foreign-drivers.md) - companion foreign-driver seam for `moq-ffi`
+- [Foreign drivers](/docs/snek-ffi.md#foreign-drivers) - companion foreign-driver seam for `moq-ffi`
 - [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - informs downstream per-language glue strategy
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover waiting on `snek ffi` v2
 

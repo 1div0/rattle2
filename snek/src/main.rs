@@ -1437,6 +1437,11 @@ impl Host {
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
                 if let Some(c) = c {
                     let binding = binding::of(c);
+                    if !c.drivers.is_empty() {
+                        binding
+                            .check_facade(&package.interface)
+                            .map_err(|it| anyhow::anyhow!("{folder}: {it}"))?;
+                    }
                     rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
                         .map_err(|it| anyhow::anyhow!(it))?;
                 }

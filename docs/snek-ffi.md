@@ -16,7 +16,7 @@
 
 **Contents:** [Borrowed values](#values-that-borrow-another) · [Packing releases](#packing-a-release) · [Multi-crate libraries](#a-library-of-several-crates) · [Go](#go) · [Swift](../snek-ffi/swift/README.md) · [Python](#python) · [Kotlin/JVM & Android](#kotlinjvm-and-android) · [Node](#node) · [Leaf calls](#leaf-calls)
 
-`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift/README.md), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [Node](#node) binding of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). So no such library has Rust in it. [One library may hold several crates](#a-library-of-several-crates), as `snek-moq`'s does for C, C++, Go, Python and Kotlin. Browser TypeScript uses [`snek js`](mir2llvm.md#for-the-web), while `ffi/` still keeps a legacy [rust2](rust2.md#other-languages) TypeScript harness. Node's binding [refuses two of `snek-moq`'s functions](#node).
+`snek ffi` writes the C, the C++, the [Go](#go), the [Swift](../snek-ffi/swift/README.md), the [Python](#python), the [Kotlin](#kotlinjvm-and-android) or the [Node](#node) binding of a proven crate from [its package](proving.md#the-package-of-a-crate), with no `rustc` and no rust2. **What crosses is Rattle too**, a crate of small functions over the proven one and [its runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), which Rattle proves too and [LLVM builds](../rattle/c_abi/README.md#a-library-that-c-calls). A pure library contains no Rust. A [driver facade](#foreign-drivers) adds an explicitly declared Rust static library. [One library may hold several crates](#a-library-of-several-crates), as `snek-moq`'s does for C, C++, Go, Python and Kotlin. Browser TypeScript uses [`snek js`](mir2llvm.md#for-the-web), while `ffi/` still keeps a legacy [rust2](rust2.md#other-languages) TypeScript harness. Node's binding [refuses two of `snek-moq`'s functions](#node).
 
 ```bash
 rattle/snek.sh ffi slab --lang c     # slab.h and snek/std.h in .tmp/ffi/slab, and the functions under them as Rattle in rattle/slab_c
@@ -169,6 +169,12 @@ Only what a program can do to a lender by hand differs:
 - **Whoever calls the native functions without the API** has no such reference. If the engine collects the lender then, its borrowers are refused with a `TypeError` that says that the borrow expired, and disposing of the last one frees what the lender left.
 
 The runtime's part is **proven**: [who has the value and its lender](../rattle/ffi_runtime/README.md#who-may-use-a-handle), and that a value which a call uses isn't disposed of. What the engines, `native.mjs` and the compiled addon do is only **tested**, [in detail](#node).
+
+## Foreign drivers
+
+Use a [facade like courier](../rattle/courier/README.md) to keep an OS resource behind a linear Rattle handle. Its [manifest](../rattle/courier/snek.toml) supplies the public methods in `[ffi].exports`, repository-relative Cargo manifests in `[c].drivers`, opaque handle types in `[c].opaque` and Rust C ABI symbols in `[c.imports]`. Only the facade and generated glue MIR are proven, conditional on the declared foreign contracts. The driver, its thread and the linked code are tested only.
+
+Without drivers the same LLVM tools can link all targets on one host without an SDK. With drivers, install the Rust target and its SDK for each requested `--target`. Cargo builds each locked static library in release mode. Linux uses Clang with a target sysroot, Android the NDK's API 26 Clang, Apple the corresponding Xcode SDK through `xcrun`, and Windows `lld-link` with the MSVC and Windows SDK libraries on `LIB`. Linux, Android and Windows honor Cargo's `CARGO_TARGET_<TRIPLE>_LINKER`. Windows also needs rustc's bitcode to match the LLVM tools. Each archive hides the driver definitions, and the shared library's actual exports must match the generated list. Static consumers inherit the SDK libraries Cargo reports. Use identical Rust toolchains and SDKs when comparing releases.
 
 ## Packing a release
 

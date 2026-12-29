@@ -372,6 +372,9 @@ pub struct Rs {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct C {
+    /// Repository-relative Cargo manifests of the static libraries implementing imports.
+    #[serde(default)]
+    pub drivers: Vec<String>,
     /// Emit JNI entry points calling the MIR directly, using a per-thread result buffer.
     #[serde(default)]
     pub jni: bool,
@@ -500,6 +503,9 @@ pub struct Ported<'a> {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Ffi {
+    /// The public Rattle functions of a driver facade, instead of a Rust translation.
+    #[serde(default)]
+    pub exports: Vec<String>,
     /// Reader poll and wake queue, as paths from the crate root.
     pub poll: Option<[String; 2]>,
     /// The exports that `snek-ffi` has no binding for, in any language. Its tests say why.
@@ -573,6 +579,8 @@ pub enum Error {
     BadAvx2(String, String),
     /// This crate's `[c]` stands beside another table that leaves no room for it.
     OtherThanC(String, &'static str),
+    /// A driver must name its imports and a facade needs drivers.
+    BadDriver(String),
     /// A web test crate needs exports of its own and no other target.
     BadJs(String),
     /// The root's `[external]` has a crate of this name, about which it says this.
@@ -617,6 +625,10 @@ impl fmt::Display for Error {
                     "`{it}` has a stand-in for `{name}`, which it doesn't use"
                 )
             }
+            Error::BadDriver(it) => write!(
+                f,
+                "`{it}` needs [c] drivers and imports for [ffi] exports, or [c] exports for generated glue"
+            ),
             Error::BadPath(it, path) => {
                 write!(
                     f,
@@ -906,8 +918,16 @@ impl Manifest {
                         return Err(Error::OtherThanC(folder.clone(), other));
                     }
                 }
-                let mut sources = c.sources.iter();
+                let mut sources = c.sources.iter().chain(&c.drivers);
                 sources.try_for_each(|it| check_path(folder, it))?;
+            }
+            let facade = entry.ffi.as_ref().is_some_and(|it| !it.exports.is_empty());
+            let drivers = entry.c.as_ref().filter(|it| !it.drivers.is_empty());
+            if (facade && drivers.is_none())
+                || drivers
+                    .is_some_and(|it| it.imports.is_empty() || facade != it.exports.is_empty())
+            {
+                return Err(Error::BadDriver(folder.clone()));
             }
             if let Some(js) = &entry.js
                 && (js.exports.is_empty()
@@ -1168,7 +1188,10 @@ impl Manifest {
         if let Some(it) = self.c(folder) {
             return Some(Wanted {
                 shown: it.shown.clone(),
-                exports: it.exports.keys().cloned().collect(),
+                exports: match self.crates.get(folder)?.ffi.as_ref() {
+                    Some(ffi) if !ffi.exports.is_empty() => ffi.exports.clone(),
+                    _ => it.exports.keys().cloned().collect(),
+                },
                 interpreted: it.interpreted.clone(),
                 calls: it.calls.clone(),
             });

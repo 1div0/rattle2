@@ -87,7 +87,7 @@ pub fn refused(folder: &Path, caller: Caller) -> Result<Vec<String>> {
 pub fn read_with(folder: &Path, caller: Caller, put_back: Option<&str>) -> Result<Library> {
     from_source(
         folder,
-        rattle_lower::library::Library::read(folder)?,
+        rattle_lower::library::Library::read_ffi(folder)?,
         caller,
         put_back,
     )
@@ -126,6 +126,7 @@ pub fn from_source(
             }
             (all.parts, all.poll, all.may_panic)
         };
+        sources.drivers = crate::glue::Drivers::read(&source)?;
         sources.parts = parts;
         sources.poll = poll;
         api.of_rattle(matches!(caller, Caller::C | Caller::JavaScript));

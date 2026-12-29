@@ -60,9 +60,18 @@ pub struct Library {
 impl Library {
     /// The library of this folder, which has a `library.toml` or is a proven crate's. [`proof::package`] has its package.
     pub fn read(folder: &Path) -> Result<Library> {
+        Self::load(folder, false)
+    }
+
+    /// Collect signatures for native glue. Only that glue can replace a model with a C ABI driver.
+    pub fn read_ffi(folder: &Path) -> Result<Library> {
+        Self::load(folder, true)
+    }
+
+    fn load(folder: &Path, ffi: bool) -> Result<Library> {
         let read = || match folder.join(MANIFEST).exists() {
-            true => Library::of_several(folder, &proof::package),
-            false => Library::of_crate(folder, proof::package(folder)?, None),
+            true => Library::several(folder, &proof::package, ffi),
+            false => Library::one(folder, proof::package(folder)?, None, ffi),
         };
         read().map_err(|error| format!("{}: {error}", folder.display()))
     }
@@ -73,7 +82,17 @@ impl Library {
         package: Package,
         exports: Option<&[String]>,
     ) -> Result<Library> {
-        let own = config::of(folder)?.ok_or("its snek.toml has no [rs]")?;
+        Self::one(folder, package, exports, false)
+    }
+
+    fn one(
+        folder: &Path,
+        package: Package,
+        exports: Option<&[String]>,
+        ffi: bool,
+    ) -> Result<Library> {
+        let (own, facade) = config::read_for(folder, ffi)?;
+        let own = own.ok_or("its snek.toml has no [rs]")?;
         let exports = exports.unwrap_or(&own.exports);
         let first = exports.first().ok_or("the config has no exports")?;
         let (name, _) = first
@@ -86,7 +105,7 @@ impl Library {
                 interface.name
             ));
         }
-        if let Some(path) = interface.imports.keys().next() {
+        if !facade && let Some(path) = interface.imports.keys().next() {
             return Err(format!(
                 "no translation for {path}, which its crate only declares in an `unsafe extern \"Rattle\"`: `snek c` puts a function of C's in its place"
             ));
@@ -115,6 +134,14 @@ impl Library {
         folder: &Path,
         package: &dyn Fn(&Path) -> Result<Package>,
     ) -> Result<Library> {
+        Self::several(folder, package, false)
+    }
+
+    fn several(
+        folder: &Path,
+        package: &dyn Fn(&Path) -> Result<Package>,
+        ffi: bool,
+    ) -> Result<Library> {
         let manifest: Manifest = toml::from_str(&read(&folder.join(MANIFEST))?)
             .map_err(|error| format!("{MANIFEST}: {error}"))?;
         let here = folder.canonicalize().map_err(|error| error.to_string())?;
@@ -125,10 +152,10 @@ impl Library {
         for it in &manifest.crates {
             let folder = config::named(&rattle, &it.of)?;
             crate_folders.insert(it.of.clone(), folder.clone());
-            let own = config::of(&folder)?;
+            let (own, _) = config::read_for(&folder, ffi)?;
             if folder.join(HASH).exists() {
                 let failed = |error| format!("{}: {error}", it.of);
-                let one = Library::of_crate(&folder, package(&folder)?, None).map_err(failed)?;
+                let one = Library::one(&folder, package(&folder)?, None, ffi).map_err(failed)?;
                 library = Some(match library {
                     None => one,
                     Some(all) => all.join(one).map_err(failed)?,
@@ -387,9 +414,15 @@ pub mod config {
     #[derive(Debug, Deserialize)]
     struct Manifest {
         rs: Option<Config>,
+        ffi: Option<Facade>,
     }
 
     #[derive(Debug, Deserialize)]
+    struct Facade {
+        exports: Option<Vec<String>>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
     #[serde(rename_all = "kebab-case")]
     pub struct Config {
         /// The name of its package, if that isn't its folder's.
@@ -431,11 +464,25 @@ pub mod config {
 
     /// The `[rs]` of the crate in this folder.
     pub fn of(folder: &Path) -> Result<Option<Config>> {
-        let rs = parse_config(&folder.join("snek.toml"))?.rs;
+        Ok(read_for(folder, false)?.0)
+    }
+
+    pub(super) fn read_for(folder: &Path, ffi: bool) -> Result<(Option<Config>, bool)> {
+        let manifest = parse_config(&folder.join("snek.toml"))?;
+        if ffi && let Some(exports) = manifest.ffi.and_then(|it| it.exports) {
+            return Ok((
+                Some(Config {
+                    exports,
+                    ..Config::default()
+                }),
+                true,
+            ));
+        }
+        let rs = manifest.rs;
         if let Some(it) = &rs {
             it.avx2.check(&it.avx2_roots)?;
         }
-        Ok(rs)
+        Ok((rs, false))
     }
 
     /// The folders of all crates that have a `snek.toml`.
