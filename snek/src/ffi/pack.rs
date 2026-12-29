@@ -526,8 +526,33 @@ fn kinds(language: Language) -> &'static [Kind] {
     }
 }
 
+fn has_tool(shell: &[(OsString, OsString)], tool: &str) -> bool {
+    let Some((_, path)) = shell.iter().find(|(name, _)| name == "PATH") else {
+        return false;
+    };
+    std::env::split_paths(path).any(|dir| {
+        let Ok(file) = dir.join(tool).metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if file.permissions().mode() & 0o111 == 0 {
+                return false;
+            }
+        }
+        file.is_file()
+    })
+}
+
 /// What the LLVM shell sets. Each `nix develop` evaluates it again, and the daemon refuses many at once.
 fn llvm_shell(root: &Path) -> Result<Vec<(OsString, OsString)>> {
+    let shell: Vec<_> = std::env::vars_os().collect();
+    if std::env::var_os("MIR2LLVM_CLANG").is_some_and(|it| !it.is_empty())
+        && has_tool(&shell, "llc")
+    {
+        return Ok(shell);
+    }
     let output = Command::new("nix")
         .args(["develop", ".#llvm", "--command", "env", "-0"])
         .current_dir(root)
@@ -691,16 +716,23 @@ fn build_web(
     out: &Path,
 ) -> Result<()> {
     let executable = std::env::current_exe().context("find snek executable")?;
-    let mut command = Command::new("nix");
+    let mut command = if has_tool(shell, "wasm-opt") {
+        Command::new(executable)
+    } else {
+        let mut nix = Command::new("nix");
+        nix.args([
+            "shell",
+            "--inputs-from",
+            ".",
+            "nixpkgs#binaryen",
+            "--command",
+        ])
+        .arg(executable);
+        nix
+    };
     command
         .env_clear()
         .envs(shell.iter().map(|(name, value)| (name, value)))
-        .arg("shell")
-        .arg("--inputs-from")
-        .arg(".")
-        .arg("nixpkgs#binaryen")
-        .arg("--command")
-        .arg(&executable)
         .arg("js")
         .args(crates)
         .arg("--out")

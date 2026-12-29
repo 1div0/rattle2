@@ -173,7 +173,13 @@ fn check() -> Result<()> {
     jobs.retain(|it| seen.insert(it.name.clone()));
     // The last crates are the largest. What takes longest starts first, so that no lane waits for it at the end.
     jobs.reverse();
-    run_all(&folder, jobs)
+    run_all(&folder, jobs)?;
+    // Platform builds and failed runs keep their artifacts for inspection.
+    let variants = folder.join("variants");
+    if std::env::var("KEEP").as_deref() != Ok("1") && variants.is_dir() {
+        std::fs::remove_dir_all(&variants).map_err(|it| format!("{}: {it}", variants.display()))?;
+    }
+    Ok(())
 }
 
 /// Makes the programs for the systems with these names, such as `windows-x64@HOST:/d/src` for one that another host runs in a folder

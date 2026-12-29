@@ -43,8 +43,8 @@ if XDG_CACHE_HOME=$work/cache rattle/snek.sh status snek_plan >"$work/missing" 2
 grep -qF 'the runner or its states changed' "$work/missing"
 if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan >"$work/failed" 2>&1; then exit 1; fi
 if [ -z "${SNEK_BIN:-}" ]; then
-	cargo build -q -p snek --bin snek
-	SNEK_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/snek"
+	cargo build -q --target-dir "${CARGO_TARGET_DIR:-$PWD/.tmp/targets/setup}" -p snek --bin snek
+	SNEK_BIN="${CARGO_TARGET_DIR:-$PWD/.tmp/targets/setup}/debug/snek"
 fi
-SNEK_WORKER="$(realpath "$SNEK_BIN")" cargo test -q -p snek --bin snek runner:: -- --ignored
+SNEK_WORKER="$(realpath "$SNEK_BIN")" cargo test -q --target-dir "${CARGO_TARGET_DIR:-$PWD/.tmp/targets/setup}" -p snek --bin snek runner:: -- --ignored
 for it in "$@"; do "$it"; done
