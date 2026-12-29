@@ -1683,6 +1683,40 @@ fn only_some_of_128_bits_calls_wide() {
     }
 }
 
+/// LLVM calls a function for a shift of 128 bits in a small function, and native helpers have none. `shifts` in `check.rs` looks at
+/// the objects.
+#[test]
+fn only_wasm32_can_be_small() {
+    let request = Request {
+        exports: &["t::f".to_string()],
+        ..Request::default()
+    };
+    let small = |target| {
+        let options = Options {
+            target,
+            is_small: true,
+            ..Options::default()
+        };
+        let mir = "fn t::f(_0: u32) -> u32 { return _0 }";
+        let own = kit::translate(mir, &request, &options);
+        let wide = mir2llvm::wide(&options).map(|it| it.text);
+        [own, wide]
+    };
+    for target in Target::ALL {
+        for made in small(target) {
+            let error = made.expect_err(target.name());
+            assert!(
+                error.contains(&format!("{} takes no `is_small`", target.name()))
+                    && error.contains("only wasm32"),
+                "{error}"
+            );
+        }
+    }
+    for made in small(Target::Wasm32) {
+        made.expect("wasm32 can be small");
+    }
+}
+
 /// `rint` rounds as the thread does. Where a processor lacks the instruction, a library brings what LLVM calls.
 #[test]
 fn a_half_goes_to_the_even_one() {

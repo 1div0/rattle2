@@ -446,6 +446,10 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         name: "helpers".into(),
         run: Box::new(helpers),
     });
+    jobs.push(Job {
+        name: "shifts".into(),
+        run: Box::new(shifts),
+    });
     for variant in [
         tested(),
         Variant::new("all", 2, Facts::ALL),
@@ -1604,6 +1608,50 @@ fn shuffles(folder: &Path) -> Result<String> {
         let module = folder.join(format!("module{index}.ll"));
         std::fs::write(&module, text).map_err(|it| it.to_string())?;
         tools::object(&module, 3, &options)?;
+    }
+    Ok(" (only compiled)".into())
+}
+
+/// No target's shifts of 128 bits call a function, which would be the host's `libgcc` or nobody's.
+fn shifts(folder: &Path) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let mut mir = String::new();
+    let mut exports = Vec::new();
+    for (name, ty, operator) in [
+        ("shl", "u128", "shl"),
+        ("lshr", "u128", "shr"),
+        ("ashr", "i128", "shr"),
+    ] {
+        mir += &format!(
+            "fn t::{name}(_0: {ty}, _1: u32) -> {ty} {{ let _2: {ty} _2 = {operator}.wrapping {ty} _0, _1 return _2 }}\n"
+        );
+        exports.push(format!("t::{name}"));
+    }
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    for target in Target::ALL {
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let text = kit::translate(&mir, &request, &options)?;
+        for it in [" = shl i128 ", " = lshr i128 ", " = ashr i128 "] {
+            if !text.contains(it) {
+                return Err(format!("no `{it}` for {}: {text}", target.name()));
+            }
+        }
+        for level in [0, 3] {
+            let module = tools::save(folder.join(format!("{}-{level}.ll", target.name())), &text)?;
+            let object = tools::object(&module, level, &options)?;
+            let mut nm = Command::new("llvm-nm");
+            nm.args(["--undefined-only", "--format=just-symbols"]);
+            let called = tools::run(nm.arg(&object))?;
+            if !called.trim().is_empty() {
+                return Err(format!("{} calls {called}", module.display()));
+            }
+        }
     }
     Ok(" (only compiled)".into())
 }

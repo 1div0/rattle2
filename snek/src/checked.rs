@@ -28,24 +28,25 @@ pub const FOLDER: &str = "checked";
 /// otherwise, by days, and finds what a disk lost.
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A build may replace the executable during a proof. Only Linux keeps a path to the running image.
+/// A build may replace the executable during a proof, and only Linux keeps a path to the running image. So this has its hash from the
+/// start, and no open file, whose offset all threads would share.
 #[cfg(target_os = "macos")]
-static OWN: std::sync::OnceLock<File> = std::sync::OnceLock::new();
+static OWN: std::sync::OnceLock<Digest> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "macos")]
 pub fn open_own() -> Result<()> {
     let path = std::env::current_exe().context("can't locate the running snek")?;
     let file = File::open(path).context("can't read the running snek")?;
-    OWN.get_or_init(|| file);
+    let digest = hash(&file).context("can't read the running snek")?;
+    OWN.get_or_init(|| digest);
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
 fn own() -> Result<Digest> {
-    use std::io::Seek;
-    let mut file = OWN.get().context("the running snek was not opened")?;
-    file.rewind()?;
-    hash(file)
+    OWN.get()
+        .copied()
+        .context("the running snek was not hashed")
 }
 
 #[cfg(not(target_os = "macos"))]

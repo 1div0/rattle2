@@ -114,7 +114,7 @@ pub struct Options {
     /// Writes what debuggers and crash reports ask for, and the tables that go up the stack where a system needs them. The code is the
     /// same.
     pub has_debug: bool,
-    /// Has LLVM make each function small before it makes it fast.
+    /// Has LLVM make each function small before it makes it fast. Only wasm32 takes it.
     pub is_small: bool,
     /// For runtime helpers, prevent LLVM from folding a body to a call to itself.
     /// Keep explicit inline requests even when optimizing these helpers for size.
