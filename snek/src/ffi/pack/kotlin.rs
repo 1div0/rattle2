@@ -2,6 +2,7 @@
 use super::{DESKTOP, Entries, Language, Pack, archive, run_tool};
 use anyhow::{Context, Result, ensure};
 use std::env;
+use std::ffi::OsString;
 use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
@@ -44,11 +45,13 @@ pub(super) fn group<'a>(
 pub(super) struct Tools {
     compiler: PathBuf,
     stdlib: PathBuf,
-    coroutines: PathBuf,
+    /// Only the wrappers that await a poll method use it.
+    coroutines: Option<PathBuf>,
 }
 
 impl Tools {
-    pub(super) fn discover() -> Result<Self> {
+    /// What these bindings need, before anything is built.
+    pub(super) fn discover(bindings: &Path) -> Result<Self> {
         let program = if cfg!(windows) {
             "kotlinc.bat"
         } else {
@@ -59,8 +62,21 @@ impl Tools {
             .find(|path| path.is_file())
             .context("cannot find kotlinc on PATH")?
             .canonicalize()?;
+        let tools = Self::installed(compiler, bindings, |it| env::var_os(it))?;
+        for tool in ["javac", "jar"] {
+            run_tool(Command::new(tool).arg("--version"))?;
+        }
+        Ok(tools)
+    }
+
+    /// The libraries beside this compiler, or where the environment has them.
+    pub(super) fn installed(
+        compiler: PathBuf,
+        bindings: &Path,
+        variables: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self> {
         let jar = |variable: &str, file: &str| -> Result<PathBuf> {
-            let path = match env::var_os(variable) {
+            let path = match variables(variable) {
                 Some(path) => PathBuf::from(path),
                 None => compiler
                     .parent()
@@ -77,10 +93,11 @@ impl Tools {
             Ok(path)
         };
         let stdlib = jar("KOTLIN_STDLIB", "kotlin-stdlib.jar")?;
-        let coroutines = jar("COROUTINES", "kotlinx-coroutines-core-jvm.jar")?;
-        for tool in ["javac", "jar"] {
-            run_tool(Command::new(tool).arg("--version"))?;
-        }
+        let coroutines = bindings
+            .join("kotlin/Readers.kt")
+            .is_file()
+            .then(|| jar("COROUTINES", "kotlinx-coroutines-core-jvm.jar"))
+            .transpose()?;
         Ok(Self {
             compiler,
             stdlib,
@@ -171,14 +188,10 @@ impl Pack<'_> {
             .lines()
             .find_map(|line| line.strip_prefix("Implementation-Version: "))
             .context("kotlin-stdlib.jar has no Implementation-Version")?;
-        let readers = self.bindings("kotlin/Readers.kt").is_file();
-        let coroutine_version = readers
-            .then(|| {
-                member(
-                    &tools.coroutines,
-                    "META-INF/kotlinx_coroutines_core.version",
-                )
-            })
+        let coroutine_version = tools
+            .coroutines
+            .as_deref()
+            .map(|it| member(it, "META-INF/kotlinx_coroutines_core.version"))
             .transpose()?;
         let pom = self.pom(kotlin, coroutine_version.as_deref())?;
         let temp = tempfile::tempdir_in(self.root)?;
@@ -203,7 +216,9 @@ impl Pack<'_> {
         run_tool(
             Command::new(&tools.compiler)
                 .args(["-module-name", name, "-classpath"])
-                .arg(env::join_paths([&stub, &tools.coroutines])?)
+                .arg(env::join_paths(
+                    [&stub].into_iter().chain(&tools.coroutines),
+                )?)
                 .args(sources)
                 .arg("-d")
                 .arg(&compiled),
@@ -230,7 +245,7 @@ impl Pack<'_> {
         }
         if !targets.is_empty() {
             // Normalize even the nested JAR, irrespective of the dates kotlinc wrote.
-            let path = self.root.join("libraries/kotlin/classes.jar");
+            let path = temp.path().join("classes.jar");
             archive::zip(&path, &classes)?;
             android.insert("classes.jar".into(), fs::read(path)?);
             let manifest = format!(
