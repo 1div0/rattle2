@@ -996,6 +996,7 @@ dependencies = [
  "kio",
  "rand",
  "rand_pcg",
+ "rattle-ir",
  "snek",
  "snek_ledger",
  "snek_plan",

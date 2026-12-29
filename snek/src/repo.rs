@@ -1,13 +1,13 @@
 //! This checkout: its crates, its pins, and what a run leaves in it.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use rattle_ir::modules::{declares_foreign, of_program};
 use snek::Digest;
 use snek::answers::Wanted;
 use snek::cases::{self, Case};
 use snek::explain::Record;
 use snek::ledger::Target;
 use snek::manifest::{self, Entry, Host, Manifest, Root};
-use snek::modules::{declares_foreign, of_program};
 use snek::plan::{Crate, Foreign, Logic, Tools};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};

@@ -3,11 +3,13 @@
 use crate::emit::Goal;
 use crate::modules::Module;
 use crate::{DOC_LINTS, LINTS, runtime};
+use rattle_ir::modules;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
 use rattle_lower::library::Library;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -198,10 +200,15 @@ fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
     // is on disk now so adding a module or proof invalidates the build.
     let local = local_chain(folder, &repository)?;
     for crate_folder in local {
+        let of_program = if crate_folder == folder {
+            BTreeSet::new()
+        } else {
+            program_sources(&crate_folder)?
+        };
         for part in ["src", "specs", "lemmas", "proofs"] {
             let dir = crate_folder.join(part);
             if dir.try_exists().map_err(|error| error.to_string())? {
-                check_new_sources(&dir, &paths)?;
+                check_new_sources(&dir, &paths, &of_program)?;
                 paths.push(dir);
             }
         }
@@ -227,17 +234,50 @@ fn local_chain(folder: &Path, repository: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-fn check_new_sources(dir: &Path, listed: &[PathBuf]) -> Result<()> {
+/// The files of a dependency that only its own program has, which the ledger leaves out as `snek` does.
+fn program_sources(folder: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut sources = BTreeMap::new();
+    let src = folder.join("src");
+    if src.try_exists().map_err(|error| error.to_string())? {
+        read_sources(&src, "src", &mut sources)?;
+    }
+    let of_program = modules::of_program(&sources);
+    Ok(of_program.iter().map(|it| folder.join(it)).collect())
+}
+
+fn read_sources(dir: &Path, name: &str, found: &mut BTreeMap<String, Vec<u8>>) -> Result<()> {
+    let failed = |error| format!("can't read {}: {error}", dir.display());
+    for entry in fs::read_dir(dir).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let path = entry.path();
+        let own = entry.file_name();
+        let own = own
+            .to_str()
+            .ok_or_else(|| format!("{} isn't UTF-8", path.display()))?;
+        let name = format!("{name}/{own}");
+        if entry.file_type().map_err(failed)?.is_dir() {
+            read_sources(&path, &name, found)?;
+        } else if name.ends_with(".rt") {
+            let bytes = fs::read(&path)
+                .map_err(|error| format!("can't read {}: {error}", path.display()))?;
+            found.insert(name, bytes);
+        }
+    }
+    Ok(())
+}
+
+fn check_new_sources(dir: &Path, listed: &[PathBuf], of_program: &BTreeSet<PathBuf>) -> Result<()> {
     let failed = |error| format!("can't read {}: {error}", dir.display());
     for entry in fs::read_dir(dir).map_err(failed)? {
         let entry = entry.map_err(failed)?;
         let path = entry.path();
         if entry.file_type().map_err(failed)?.is_dir() {
-            check_new_sources(&path, listed)?;
+            check_new_sources(&path, listed, of_program)?;
         } else if matches!(
             path.extension().and_then(|it| it.to_str()),
             Some("rt" | "antt")
         ) && !listed.contains(&path)
+            && !of_program.contains(&path)
         {
             return Err(format!(
                 "{} changed since its MIR was proved (unlisted source)",
@@ -384,11 +424,8 @@ fn string(table: &toml::Table, name: &str) -> Result<String> {
         .ok_or_else(|| format!("missing text `{name}`"))
 }
 
-fn crate_paths(
-    root: &Path,
-    repository: &Path,
-) -> Result<std::collections::BTreeMap<String, PathBuf>> {
-    let mut found = std::collections::BTreeMap::new();
+fn crate_paths(root: &Path, repository: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    let mut found = BTreeMap::new();
     collect_crates(root, root, repository, &mut found)?;
     Ok(found)
 }
@@ -397,7 +434,7 @@ fn collect_crates(
     folder: &Path,
     crates_root: &Path,
     repository: &Path,
-    found: &mut std::collections::BTreeMap<String, PathBuf>,
+    found: &mut BTreeMap<String, PathBuf>,
 ) -> Result<()> {
     if !folder.is_dir() {
         return Ok(());
@@ -461,7 +498,7 @@ fn manifest_deps(folder: &Path, include_program: bool) -> Result<Vec<String>> {
 fn chain(
     folder: &Path,
     crates_root: &Path,
-    crates: &std::collections::BTreeMap<String, PathBuf>,
+    crates: &BTreeMap<String, PathBuf>,
     external: Option<&toml::Table>,
     repository: &Path,
     include_program: bool,
@@ -482,7 +519,7 @@ fn chain(
 fn walk_chain(
     folder: &Path,
     crates_root: &Path,
-    crates: &std::collections::BTreeMap<String, PathBuf>,
+    crates: &BTreeMap<String, PathBuf>,
     external: Option<&toml::Table>,
     repository: &Path,
     include_program: bool,
@@ -520,7 +557,7 @@ fn walk_chain(
 fn library_chain(
     folder: &Path,
     crates_root: &Path,
-    crates: &std::collections::BTreeMap<String, PathBuf>,
+    crates: &BTreeMap<String, PathBuf>,
     external: Option<&toml::Table>,
     repository: &Path,
 ) -> Result<Vec<String>> {

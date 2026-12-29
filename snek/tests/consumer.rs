@@ -530,6 +530,12 @@ fn every_translation_and_publish_command_refuses_stale_mir() {
         }
     };
     build(None, "before edits");
+    // No crate above reads what only a dependency's program has, so neither `snek` nor Cargo may call it stale.
+    let program = it.root().join("rattle/slab_store/src/main.rt");
+    fs::write(&program, "fn main() {}\n").unwrap();
+    build(None, "a dependency's program");
+    it.snek(&["rs", "emit"], true);
+    fs::remove_file(program).unwrap();
     // Commit each mutation so that ffi pack sees a clean checkout.
     it.snek(&["rs", "emit"], true);
     for file in [
