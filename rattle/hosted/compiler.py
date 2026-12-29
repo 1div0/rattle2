@@ -3,8 +3,8 @@
 The first time, /tools has x86-64 join and hosted_mir. Their own packages let ARM do the same job thereafter.
 """
 
-import shutil
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +39,8 @@ def marked_source(folder):
     file.write_text(text.replace(lines.BEFORE, lines.MARK + lines.BEFORE))
     return folder / "src/lib.rt"
 
+steps.STDLIB = Path(os.environ.get("RATTLE_STDLIB", "/stdlib"))
+steps.RATTLE = steps.STDLIB / "rattle"
 LIBRARY = ",".join(steps.standard_library(Path("library")))
 
 
@@ -72,11 +74,10 @@ def export_compiler(export, compiler=None):
     generated table-listings, logic-hash and source-hash crates. AnTT is deliberately not run
     here because the stdlib bundle already attests the generated listings source.
     """
-    stdlib = Path(os.environ.get("RATTLE_STDLIB", "/stdlib"))
     source_root = Path(os.environ.get("RATTLE_SOURCE", "/rattle"))
-    compiler = compiler or stdlib / "rattle"
+    compiler = compiler or steps.RATTLE
     checkout = source_root / "rattle"
-    listings = stdlib / "listings.rt"
+    listings = steps.STDLIB / "listings.rt"
     if not checkout.is_dir():
         raise RuntimeError(f"no pinned Rattle checkout at {checkout}")
     if not listings.is_file():
@@ -97,30 +98,31 @@ def export_compiler(export, compiler=None):
         (generated / "cli/source-hash/src").mkdir(parents=True)
         shutil.copyfile(listings, generated / "backend/abi/tables/listings/src/lib.rt")
 
-        script = f"""
+        script = """
 set -euo pipefail
+compiler=$1
+export_dir=$2
 source bootstrap/steps.sh
 hash_logic | compiler/proving/logic-hashes/quote.sh > build/compiler/proving/logic-hashes/src/lib.rt
 hash_compiler | compiler/cli/source-hash/quote.sh > build/compiler/cli/source-hash/src/lib.rt
-mkdir -p {export}
+mkdir -p "$export_dir"
 for crate in $(crates compiler/cli/rattle); do
     echo "$(name "$crate") $(root "$crate")" $(for dependency in $(dependencies "$crate"); do name "$dependency"; done)
-done > {export}/crates
+done > "$export_dir"/crates
 for crate in $(crates compiler/cli/rattle); do
-    source_step {compiler} {export} "$crate" interface
-    source_step {compiler} {export} "$crate" codegen-interface
-    source_step {compiler} {export} "$crate" mir
+    source_step "$compiler" "$export_dir" "$crate" interface
+    source_step "$compiler" "$export_dir" "$crate" codegen-interface
+    source_step "$compiler" "$export_dir" "$crate" mir
 done
-source_step {compiler} {export} compiler/antt shims
-(cd {export} && sha256sum crates *.mir antt.shims > SHA256SUMS)
+source_step "$compiler" "$export_dir" compiler/antt shims
+(cd "$export_dir" && sha256sum crates *.mir antt.shims > SHA256SUMS)
 """
-        subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=source / "rattle", check=True)
+        subprocess.run(["bash", "-euo", "pipefail", "-c", script, "bash", compiler, export], cwd=source / "rattle", check=True)
     finally:
         shutil.rmtree(source, ignore_errors=True)
 
 
 def main(export=None, out=None, join=None, hosted_mir=None):
-    stdlib = Path(os.environ.get("RATTLE_STDLIB", "/stdlib"))
     tools = Path(os.environ.get("RATTLE_TOOLS", "/tools"))
     export = export or Path(os.environ.get("RATTLE_EXPORT", "/export"))
     out = out or Path(os.environ.get("RATTLE_OUT", "/out"))

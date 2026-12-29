@@ -2,7 +2,7 @@
 # stdlib.sh OUTPUT [COMPILER SHA256]
 #
 # Builds the bundle that `snek toolchain` downloads, from the pinned source: the compiler, the logic, and the standard
-# library with its proofs. Two builds give the same bytes. OUTPUT is a .tar.zst file, which this replaces.
+# library with its proofs. OUTPUT is a .tar.zst file, which this replaces.
 #
 # On ARM64 it also has the tools that x86-64 hosts compile themselves, and `helpers.sha256` with the hash of each one's sources.
 # Linux makes static executables in `nix develop .#bootstrap`. macOS makes native Mach-O executables in the LLVM shell, with what
@@ -44,7 +44,7 @@ mkdir -p "$work/bundle/stdlib"
 if [ "$native" = 1 ]; then
 	# Each native step gets the same cleared environment and a private writable directory. This is the macOS counterpart of the
 	# trusted Linux staged runner, without pretending that a mount namespace exists.
-	mkdir -p "$work"/{home,tmp,proofs,call-table}
+	mkdir -p "$work"/{home,tmp,call-table}
 	cargo_home="$work/home/cargo"
 	rustup_home="$work/home/rustup"
 	mkdir -p "$cargo_home" "$rustup_home"
@@ -56,6 +56,10 @@ if [ "$native" = 1 ]; then
 		sdk_path=$(xcrun --sdk macosx --show-sdk-path)
 	fi
 	[ -z "$sdk_path" ] || sdk_env=("SDKROOT=$sdk_path" "LIBRARY_PATH=$sdk_path/usr/lib")
+	# Nix supplies libiconv separately from its SDK. Pass just that directory to the AnTT build.
+	if [ -n "${SNEK_ICONV_LIB:-}" ]; then
+		sdk_env+=("RUSTFLAGS=-Lnative=$SNEK_ICONV_LIB")
+	fi
 	native_exec() {
 		local folder=$1
 		shift
@@ -65,7 +69,7 @@ if [ "$native" = 1 ]; then
 				PATH="$PATH" HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" \
 				LANG=C.UTF-8 TERM=dumb RATTLE_COMMIT="$RATTLE_COMMIT" \
 				"${sdk_env[@]}" \
-				RATTLE_STDLIB="$work/bundle/stdlib" RATTLE_PROOFS="$work/proofs" \
+				RATTLE_STDLIB="$work/bundle/stdlib" \
 				RATTLE_CALL_TABLE="$work/call-table" "$@"
 		)
 	}
@@ -112,7 +116,7 @@ listings &
 antt=$!
 status=0
 if [ "$native" = 1 ]; then
-	native_exec "$RATTLE_CACHE/src/rattle" python3 -I "$repo/rattle/steps.py" stdlib || status=$?
+	native_exec "$RATTLE_CACHE/src/rattle" python3 -I "$repo/rattle/native-stdlib.py" stdlib || status=$?
 else
 	rattle/sandbox.sh --offline --empty-home --bind "$work/bundle/stdlib" /stdlib python3 -I /ours/steps.py stdlib || status=$?
 fi

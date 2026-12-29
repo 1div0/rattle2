@@ -3,7 +3,7 @@
 #
 # Writes what an ARM64 bundle is bootstrapped from to this folder: the MIR of the pinned compiler and of our tools, as packages for
 # `mir2llvm`, the source of the compiler's Rust shims, and the hashes of the tools' sources. No proof covers any of it. It takes the
-# pinned bundle of this host, and every host gives the same bytes.
+# pinned bundle of this host. Byte-identical re-export on macOS remains unverified.
 set -euo pipefail
 
 [ $# = 1 ] || {
@@ -31,9 +31,11 @@ if [ "$(uname -s):$(uname -m)" = Darwin:arm64 ]; then
 	# macOS has no bwrap. The compiler export still stages every generated file under this run's work directory,
 	# and the pinned Rattle source and tools are read-only inputs.
 	(
-		cd "$RATTLE_CACHE/src/rattle"
+		# Rattle embeds source names in panic messages. Keep them independent of the checkout.
+		cd "$work"
+		ln -s "$repo/rattle" ours
 		RATTLE_STDLIB="$STDLIB" RATTLE_TOOLS="$work/tools" RATTLE_EXPORT="$work/export" RATTLE_OUT="$output" \
-			RATTLE_SOURCE="$RATTLE_CACHE/src" RATTLE_OURS="$repo/rattle" RATTLE_TMP="$work/tmp" \
+			RATTLE_SOURCE="$RATTLE_CACHE/src" RATTLE_OURS=ours RATTLE_TMP=tmp \
 			HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$work/home/cargo" \
 			python3 -I "$repo/rattle/hosted/compiler.py"
 	)

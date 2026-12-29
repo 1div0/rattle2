@@ -13,6 +13,8 @@ pub(crate) fn run(
     check: bool,
     executable: bool,
     o3: bool,
+    notes: bool,
+    no_fallback: bool,
     tests: bool,
     unproved: bool,
     foreign: bool,
@@ -23,6 +25,11 @@ pub(crate) fn run(
     limits: Limits,
 ) -> Result<ExitCode> {
     let mut host = Host::open()?;
+    if (notes || no_fallback) && host.uses_hosted() {
+        bail!(
+            "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend, not hosted mir2llvm"
+        );
+    }
     let has_out = out.is_some();
     host.out = out;
     let level = match o3 {
@@ -103,7 +110,13 @@ pub(crate) fn run(
     } else {
         Policy::Reuse
     };
-    let mut ran = host.run(&chains, &mode, policy, answers);
+    let mut ran = host.run(
+        &chains,
+        &mode,
+        policy,
+        answers,
+        O3Options { notes, no_fallback },
+    );
     tidy(&host.store, limits);
     if let Ok((outcome, _)) = &mut ran {
         outcome.notes.extend(left_out);

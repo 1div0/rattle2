@@ -24,7 +24,13 @@ pub(crate) fn run(
     } else {
         host.crates().chains(&chosen.crates, Folders::Each)?
     };
-    let mut ran = host.run(&chains, &Mode::Trial { only }, Policy::Reuse, Answers::Skip);
+    let mut ran = host.run(
+        &chains,
+        &Mode::Trial { only },
+        Policy::Reuse,
+        Answers::Skip,
+        O3Options::default(),
+    );
     if let Ok((outcome, _)) = &mut ran {
         misses::explain(&host, &chains, outcome);
     }

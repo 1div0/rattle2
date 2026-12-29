@@ -90,5 +90,7 @@ in
       pkgs.wasmtime
       rust2.packages.${system}.ffi
     ];
+  # The cleared macOS bootstrap environment needs the library absent from the Nix SDK.
+  shell.SNEK_ICONV_LIB = lib.optionalString (!isLinux) "${lib.getLib pkgs.libiconv}/lib";
   shell.MIR2LLVM_CLANG = "${lib.getBin llvm.clang-unwrapped}/bin/clang";
 }

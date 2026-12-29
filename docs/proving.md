@@ -20,8 +20,11 @@ just prove --write moq_wire        # and keep its MIR, and rewrite the MIR's has
 just prove path/to/lib path/to/bin # other folders, first to last. src/, specs/ and proofs/, with no Bazel and no sudo
 just prove --tests path/to/lib     # prove its #[test] functions with it, and run them
 just prove --o3 path/to/bin        # prove it, and compile it as fast as Rattle can, to .tmp/proofs/NAME
+just prove --o3 --notes path/to/bin # print functions that Rattle's O3 optimizer declines
+just prove --o3 --no-fallback path/to/bin # fail instead of retrying O3 with a fallback
 just prove --unproved path/to/bin  # only compile it, to .tmp/proofs/NAME-unproved
 just bench moq_wire --base main     # count its instructions in Rattle's own binary, beside another commit's
+just bench --notes                  # print O3 optimizer notes while building benchmarks
 just bench --compare-rs            # count all of them beside the same programs from `snek rs` and rustc
 just rs-bench                      # count each port's Rust through LLVM, beside what it was ported from
 just rs-bench moq_wire --base main # beside another commit's port, and --wall takes CPU time
@@ -32,6 +35,8 @@ just prune --dry-run               # say what is old in the cache of proofs, or 
 just migrate path/to/rust path/to/new --off feature=lab --dep path/to/lib # each --dep is a crate of native Rattle that it uses
 just migrate path/to/rust path/to/new --rust # keep it in Rattle's dialect of Rust, and prove only that it is memory-safe
 ```
+
+`--notes` and `--no-fallback` apply to Rattle's native x86-64 `-O3` backend. `snek prove --o3` and `snek bench` refuse these flags on hosted ARM64 backends, where `mir2llvm` builds the executable.
 
 A failed `just check` prints each open goal. The first few have what is known there and the lines that would answer them, cut short for a whole crate and in full with `--only`, and the log that it names has the rest. A prefix that no function has gets those that someone may have meant, from the crate's compiled bodies.
 
@@ -102,11 +107,11 @@ These are single runs. The MIR had the same bytes each time.
 
 ARM64 Linux and ARM64 macOS prove as x86-64 does: `snek toolchain` gets one bundle, and `prove`, `check` and `mir --upload` need no Nix, `bwrap` or LLVM. AnTT checks the same obligations about the same MIR there, for Rattle's [one model of a host](https://github.com/kixel-ai/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/logic/linux/host/src/Host.antt), x86-64 Linux. What runs that check differs, and **no proof covers it**:
 
-- **The compiler** uses MIR from the pinned source, but [`mir2llvm`](mir2llvm.md) compiled that MIR, as Rattle has no backend for ARM64. Rust's compiler made AnTT, as on x86-64. [`bootstrap-arm64.sh`](../rattle/bootstrap-arm64.sh) links both into one executable. It takes only AnTT and its build script from fork commit [`3956803f0f04276b4a9d2f5acd49ad5a40f0605e`](https://github.com/kixel-ai/rattle/commit/3956803f0f04276b4a9d2f5acd49ad5a40f0605e), which adds the Darwin Mach-O bootstrap and `LC_UUID`, changes how AnTT identifies builds for its cache, and differs under `rattle/compiler` and `rattle/library` from pinned `3237c149`. Those fork-side compiler and library trees are not compiled into this bundle. Rattle's proof claim still covers only the pinned MIR, so the fork-side AnTT and linker properties are tested, not proven. Linux links a static musl executable and mimalloc. macOS links a native Mach-O executable against `/usr/lib/libSystem.B.dylib`, with fixed path remapping and an `LC_UUID`. New rebuilds derive that UUID from the stripped executable's content, but the currently pinned Darwin bundle predates this change. Its codesign identifier remains `rattle-darwin`.
+- **The compiler** uses MIR from the pinned source, but [`mir2llvm`](mir2llvm.md) compiled that MIR, as Rattle has no backend for ARM64. Rust's compiler made AnTT, as on x86-64. [`bootstrap-arm64.sh`](../rattle/bootstrap-arm64.sh) links both into one executable. For the [pinned Rattle source](../snek.toml), the bootstrap takes AnTT and its build scripts from fork commit [`3956803f`](https://github.com/kixel-ai/rattle/commit/3956803f0f04276b4a9d2f5acd49ad5a40f0605e). The compiler MIR and standard library come from the pinned source. Linux links a static musl executable and mimalloc. macOS links a native Mach-O executable against `/usr/lib/libSystem.B.dylib`, with fixed path remapping and an `LC_UUID`. New rebuilds derive that UUID from the stripped executable's content, but the currently pinned Darwin bundle predates this change. Its codesign identifier remains `rattle-darwin`.
 - **Our tools** `mirtext`, `interpret` and `lines` are in that bundle too, compiled the same way, with `helpers.sha256`, which has the hash of each one's sources. After an edit of those sources, `snek` compiles them again with `nix develop .#llvm`; the downloaded helpers make ordinary proving independent of LLVM.
 - **The standard library** was proven again on ARM64 Linux and ARM64 macOS, by the corresponding compiler. Linux stages it with `bwrap`. macOS stages each step in a private temporary directory with a cleared environment, which provides no mount namespace. That Darwin isolation and the byte-parity checks are tested, not proven.
 
-**Tested**, not proven: `just ci` on either host fails if a crate gives other MIR, answers, sources or lines than Git has. So a host that proves everything has compared all of them with the other's. [`snek.toml`](../snek.toml) pins the compiler and the bundle of each host. Each `sources.sha256` attests all of these, so both write the same bytes. What a host has proven is kept under the hashes of its own compiler and bundle alone, and never counts on another.
+**Tested** on each proving host, `just ci` compares the MIR, answers, sources and lines of each program with Git. [`snek.toml`](../snek.toml) pins the compiler and the bundle of each host. Each `sources.sha256` attests all of these, so all three write the same bytes. What a host has proven is kept under the hashes of its own compiler and bundle alone, and never counts on another.
 
 **A program with a `[foreign]`** in its `snek.toml` has its theorem and types proved on ARM64 too, but not the verdict about its executable, which is x86-64 code. So only x86-64 Linux checks the axioms that Git has for that image, and runs it. On ARM64, `just prove` says so of each that it proves, where [the runner](../rattle/snek_runner/README.md#the-runner-in-rattle) would refuse them. After an edit of one, also run `just ci` on x86-64 Linux. A program with an [`asm fn`](../.agents/skills/rattle/references/features.md) and no `[foreign]` gets no such note: Rattle can't write its MIR to a file, so `just prove` [fails on it](../rattle/loudness/README.md) on either host.
 
@@ -114,7 +119,7 @@ ARM64 Linux and ARM64 macOS prove as x86-64 does: `snek toolchain` gets one bund
 
 **Executables** of `just prove --executable`, `--unproved` and `--tests` and of `just bench` come from `mir2llvm` on ARM64, are only **tested**, and need `nix develop .#llvm`. `snek` compiles one as proven only if the MIR of its `main` has the bytes of the one that the verdict is about. It refuses a program that calls Linux in a way that [the hosted runtime](../mir2llvm/tests/hosted/README.md) lacks, such as the lockdown of `native_relay`.
 
-To make the bundle again, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit.
+To build a bundle, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit. Native export and bootstrap also completed on ARM64 macOS, but the hosted package hashes and rebuilt compiler hash differed from the reference build. Byte-identical self-hosting remains [unverified](../quest/m19/macos-arm64-proving.md).
 
 ## How fast a crate is
 
@@ -279,8 +284,8 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 | --- | --- | --- |
 | x86-64 Linux | The flake or [release archive](https://github.com/kixel-ai/snek/releases), with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
 | ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `ld.lld` for ThinLTO |
-| ARM64 macOS | The flake or release archive | The same fetch and translation tools. A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `llvm-lto2` for ThinLTO |
-| Other hosts | The flake on Unix, or a release archive for ARM64 macOS or x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
+| ARM64 macOS | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `llvm-lto2` for ThinLTO |
+| Other hosts | The flake on Unix, or a release archive for x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
 
 `snek toolchain --can-prove` exits with 0 where it proves, and needs no repository.
 

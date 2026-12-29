@@ -768,7 +768,7 @@ nix/with-llvm.sh cargo test -p mir2llvm --test web
 """
 
 # That every function that `mir2llvm` writes for these crates means what its MIR does, by Z3 and Bitwuzla, but for those that
-# `coverage.toml` lists. And that this sees eight kinds of mistakes in small modules, each with numbers for which it goes wrong.
+# `coverage.toml` lists. The three large cores and the solver controls have their own key below.
 [tests.mir2llvm-tv]
 tier = "gate"
 paths = [
@@ -779,15 +779,22 @@ paths = [
   "generated/*/Cargo.toml",
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
-  "mir2llvm/tests/*.mir",
+  "mir2llvm/tests/local.mir",
+  "mir2llvm/tests/pointers.mir",
+  "mir2llvm/tests/small.mir",
+  "mir2llvm/tests/wide.mir",
   "mir2llvm/web.mjs",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
+  "rattle/flate/mir/**",
+  "rattle/flate/snek.toml",
   "rattle/h264_transform/mir/**",
   "rattle/h264_transform/snek.toml",
+  "rattle/kodecs_h264/mir/**",
+  "rattle/kodecs_h264/snek.toml",
   "rattle/kuic_wire/mir/**",
   "rattle/kuic_wire/snek.toml",
   "rattle/moq_auth/mir/**",
@@ -811,8 +818,63 @@ paths = [
 after = ["mir"]
 run = """
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-tv"
+cargo build -p mir2llvm-tv
+nix develop .#tv --command "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --fast
+"""
+
+# The bit-operation controls alone took 31s on Azure x64. Run all validator tests
+# here so a change to a small crate's MIR need only run the fast walk above.
+[tests.mir2llvm-tv-heavy]
+tier = "gate"
+paths = [
+  "*/Cargo.toml",
+  "Cargo.*",
+  "nix/shells/tv.nix",
+  "flake.lock",
+  "generated/*/Cargo.toml",
+  "mir2llvm-tv/**",
+  "mir2llvm/src/**",
+  "mir2llvm/tests/bits.mir",
+  "mir2llvm/web.mjs",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "snek-ts/**",
+  "rattle/kuic_connection/mir/**",
+  "rattle/kuic_connection/snek.toml",
+  "rattle/moq_model/mir/**",
+  "rattle/moq_model/snek.toml",
+  "rattle/moq_route/mir/**",
+  "rattle/moq_route/snek.toml",
+  "rust-toolchain.toml",
+]
+after = ["mir"]
+run = """
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-tv"
 cargo test -p mir2llvm-tv --no-run
-nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv"'
+nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --heavy'
+"""
+
+# Exercise the optional CLI in an isolated consumer with spike's committed MIR.
+# Setup via mir already keys the snek binary sources and bundled inputs.
+[tests.snek-tv]
+tier = "gate"
+paths = [
+  "*/Cargo.toml",
+  "Cargo.*",
+  "generated/*/Cargo.toml",
+  "nix/shells/tv.nix",
+  "mir2llvm-tv/src/**",
+  "rattle/spike/mir/**",
+  "rattle/spike/snek.toml",
+  "snek/src/main.rs",
+  "snek/src/tv.rs",
+  "snek/tests/tv.rs",
+]
+after = ["mir"]
+run = """
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-tv"
+cargo test -p snek --no-default-features --features tv --test tv --no-run
+nix develop .#tv --command cargo test -p snek --no-default-features --features tv --test tv
 """
 
 # Repo::manifest validates every snek.toml. The committed glue test also walks every library's modules.

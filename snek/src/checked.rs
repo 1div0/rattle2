@@ -28,16 +28,29 @@ pub const FOLDER: &str = "checked";
 /// otherwise, by days, and finds what a disk lost.
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The program that runs, also if a build replaced its file since it started.
-#[cfg(target_os = "linux")]
-const OWN: &str = "/proc/self/exe";
+/// A build may replace the executable during a proof. Only Linux keeps a path to the running image.
+#[cfg(target_os = "macos")]
+static OWN: std::sync::OnceLock<File> = std::sync::OnceLock::new();
 
-fn own() -> Result<Digest> {
-    #[cfg(target_os = "linux")]
-    let path = PathBuf::from(OWN);
-    #[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn open_own() -> Result<()> {
     let path = std::env::current_exe().context("can't locate the running snek")?;
-    hash(&File::open(path).context("can't read the running snek")?)
+    let file = File::open(path).context("can't read the running snek")?;
+    OWN.get_or_init(|| file);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn own() -> Result<Digest> {
+    use std::io::Seek;
+    let mut file = OWN.get().context("the running snek was not opened")?;
+    file.rewind()?;
+    hash(file)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn own() -> Result<Digest> {
+    hash(&File::open("/proc/self/exe").context("can't read the running snek")?)
 }
 
 /// Only reusable steps that passed or were reused, across both halves of a split proof.

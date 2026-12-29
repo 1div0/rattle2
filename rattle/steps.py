@@ -24,20 +24,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-def configured_path(name, default):
-    """Use the sandbox's absolute default, or a path supplied by a staged native runner."""
-    return Path(os.environ.get(name, default))
-
-
-STDLIB = configured_path("RATTLE_STDLIB", "/stdlib")
-PROOFS = configured_path("RATTLE_PROOFS", "/proofs")
+STDLIB = Path("/stdlib")
+PROOFS = Path("/proofs")
 RATTLE = STDLIB / "rattle"
 # The environment and the threads that Rattle's Bazel rules give a proof.
 TUNING = "glibc.malloc.top_pad=67108864:glibc.malloc.hugetlb=1:glibc.malloc.tcache_count=1000"
 THREADS = "12"
 # How many steps may run at once. The standard library's largest theorem takes 8 GB.
 STEPS = 5
-CALL_TABLE = configured_path("RATTLE_CALL_TABLE", "/tmp/call-table")
+CALL_TABLE = Path("/tmp/call-table")
 
 
 @dataclass(eq=False)
