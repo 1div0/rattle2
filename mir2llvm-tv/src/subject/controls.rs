@@ -331,7 +331,14 @@ fn rejects_other_effects_and_a_consistently_wrong_import() {
     let wrong = module.replace("@c_abi_is_odd(i8 signext", "@c_abi_is_odd(i8 zeroext");
     c_fails_reason(&subject, &wrong, "wrong scalar extension");
     let wrong = module.replace("call i32 @c_abi_first", "call i32 @c_abi_is_odd");
-    c_fails_reason(&subject, &wrong, "unsupported boundary instruction");
+    let error = walk_c(
+        &subject.program,
+        &wrong,
+        subject.interface.as_ref().unwrap(),
+        subject.binding.as_ref().unwrap(),
+    )
+    .unwrap_err();
+    assert!(error.contains("declaration of @c_abi_is_odd"), "{error}");
 }
 
 #[test]
