@@ -8,6 +8,8 @@
 | [`collections`](../rattle/collections), scripts on `BTreeMap` and `Arc`, never panics | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
 
+**Contents:** [ARM64 bundle](#the-arm64-bundle) · [Benchmarks](#how-fast-a-crate-is) · [`snek.toml`](#a-crates-snektoml) · [Packages (`.rpkg`)](#the-package-of-a-crate) · [crates.io](#a-proven-crate-on-cratesio) · [MIR distribution](#mir-for-hosts-without-rattle) · [External repos](#in-another-repository) · [Rattle compiler](#the-rattle-compiler) · [Cargo releases](#releases-of-cargo-crates) · [32-bit stdlib](#the-standard-library-at-32-bits)
+
 [`snek`](../snek) checks and proves crates. Each command has a short answer that starts with what failed, and `--json`:
 
 ```bash
@@ -117,7 +119,7 @@ To make the bundle again, run `just packages` on x86-64 Linux, copy `.tmp/packag
 - **`--base COMMIT`** builds that commit's sources the same way, with the Rattle that it pins, and shows each change.
 - **`--compare-rs`** also builds the same programs with `snek rs` and rustc, at `-O3` with fat LTO. It prints a table for each compiler, and one line with the geometric mean of what native costs over what LLVM costs. Without it, no Rust is made or compiled.
 
-With `--compare-rs`, Rattle's compiler runs 0.77 times the instructions of LLVM, over 131 functions of 33 crates. **That isn't 0.77 times the CPU time.** By `--wall`, the six of `varint` and `slab` take the same CPU time, where they run 0.81 times the instructions. All of this was counted before [`mir2rs` told LLVM](https://github.com/kixel-ai/rattle2/pull/192) that a pointer in a field isn't null, and not again since. The functions are those that test a port, so some of their work is to read a script and hash what came of it, and no user waits for that. A speed is measured, and never proven.
+With `--compare-rs`, Rattle's compiler runs 0.77 times the instructions of LLVM, over 131 functions of 33 crates. **That isn't 0.77 times the CPU time.** By `--wall`, the six of `varint` and `slab` take the same CPU time, where they run 0.81 times the instructions. All of this was counted before [`mir2rs` told LLVM](https://github.com/kixel-ai/snek/pull/192) that a pointer in a field isn't null, and not again since. The functions are those that test a port, so some of their work is to read a script and hash what came of it, and no user waits for that. A speed is measured, and never proven.
 
 Rattle's binary finds the end of its stack with a system call that Valgrind doesn't know how to answer. So what is counted is a copy that first [writes to its stack](../snek/src/bench.rs), which the run with no pass also does.
 
@@ -142,9 +144,11 @@ If a count rises and `memset` or `memcpy` is why, look at `--wall` too.
 
 List the crates a library uses in `deps`. A crate with `src/main.rt` can also set `program-deps = ["record"]` for dependencies used only by its program. The program sees both lists. Its library tests and other crates using the library follow only `deps` at every level. Each dependency belongs in just one list.
 
-`snek` finds the crates by these files, so a new one edits no shared list. A port also pins its commit in the [root's](../snek.toml), unless it is there already. The file has what the crate uses, and `[rs]` if Rust is made of its MIR: [what Rust can call, what Rattle's interpreter runs, and where that Rust is tested](../rattle/worker/snek.toml), and whether it [picks AVX2 as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64). An unknown key is an error, and so are proofs without the file. The root's pins Rattle, its standard library and each commit that we ported from. A crate sees only what it names and what those use in turn, so an edit to any other makes no proof of it stale. Of one that is a program too, it sees only the library: a file that `lib.rt` doesn't reach is that program's own. `snek` doesn't complain if a crate uses one that it only has through another.
+`snek` finds the crates by these files, so a new one edits no shared list. A port also pins its commit in the [root's](../snek.toml), unless it is there already. The file has what the crate uses, and `[rs]` if Rust is made of its MIR: [what Rust can call, what Rattle's interpreter runs, and where that Rust is tested](../rattle/worker/snek.toml), whether its tests execute on 32-bit targets (`test-32bit = true`), and whether it [picks AVX2 as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64) (`avx2` and `avx2_roots`). An unknown key is an error, and so are proofs without the file. The root's pins Rattle, its standard library and each commit that we ported from. A crate sees only what it names and what those use in turn, so an edit to any other makes no proof of it stale. Of one that is a program too, it sees only the library: a file that `lib.rt` doesn't reach is that program's own. `snek` doesn't complain if a crate uses one that it only has through another.
 
-**`[c]` is for a program of which `just c` makes [a library that C calls](../rattle/c_abi/README.md#a-library-that-c-calls)**, [such as `c_abi_models`](../rattle/c_abi_models/snek.toml). It has the functions that C can call, what a crate below declares, each with its name in C, the C files that are part of the library, the names that [only its host has](../rattle/cpython_bytes/README.md#cpythons-rules-as-types), and the types that only C knows what is in. A program has only one of `[c]`, `[rs]` and `[foreign]`. Its MIR is kept, uploaded and fetched like that of `[rs]`.
+**`[c]` is for a program of which `just c` makes [a library that C calls](../rattle/c_abi/README.md#a-library-that-c-calls)**, [such as `c_abi_models`](../rattle/c_abi_models/snek.toml). It has the functions that C can call, what a crate below declares, each with its name in C, the C files that are part of the library, the names that [only its host has](../rattle/cpython_bytes/README.md#cpythons-rules-as-types), the types that only C knows what is in, and optional `[c.python]`, `[c.node]`, or `jni = true` sections for CPython, Node-API, and JNI entry points. A program has only one of `[c]`, `[rs]` and `[foreign]`. Its MIR is kept, uploaded and fetched like that of `[rs]`.
+
+**`[ffi]` and `generated`** configure [`snek ffi`](snek-ffi.md#other-languages-without-rust2): `[ffi]` records refused exports (`refused`, `refused-by-python`), `parts` for types borrowing slices in private fields, `poll` pairs, and `may-panic`; `generated = { from = "CRATE", lang = "c"|"python"|"node"|"kotlin" }` marks large glue crates whose `.rt` sources `snek` regenerates on demand into `.tmp/ffi-glue/`.
 
 **`[js]` is for a crate that is only a test of [`mir2llvm`](mir2llvm.md#for-the-web)**, and [`collections`](../rattle/collections/snek.toml) is the one there is. It has no `[rs]`, `[c]` or `[foreign]` beside it. Its `exports` have a function each, with its name in JavaScript, and `calls` names the function that prints a line for each call in `mir/calls.txt`. The exports of any other crate are those of its `[rs]`.
 
@@ -278,7 +282,7 @@ What it bundles is an input of each step that sees it, so another `snek` proves 
 
 ## The Rattle compiler
 
-Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). Proofs here use the compiler and standard library pinned in `snek.toml`, currently built from `3237c149`. The earlier performance experiment with 13 patches did not speed up proofs and was dropped.
+Upstream Rattle is frozen at `3237c149`. We maintain the compatible compiler and standard-library fork at [kixel-ai/rattle](https://github.com/kixel-ai/rattle), tracked in [m19](../quest/m19/README.md). Proofs here use the compiler and standard library pinned in [`snek.toml`](../snek.toml). The earlier performance experiment with 13 patches did not speed up proofs and was dropped.
 
 ## Releases of Cargo crates
 
@@ -337,7 +341,7 @@ What was published is kept in `~/.cache/snek/release`, which `snek cache prune` 
 
 ## The standard library at 32 bits
 
-**The pinned `core` can't be proved for pointers of 32 bits,** so `mir2rs` keeps its overflow checks on wasm32 and armv7. [A concluded spike](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md) patched the compiler and found 31 functions of `core` and 14 of `std` that only hold at 64 bits, none of `alloc`, and that Rattle has no 32-bit host or build target. This was **tested**, and nothing repeats it.
+**The pinned `core` can't be proved for pointers of 32 bits,** so `mir2rs` keeps its overflow checks on wasm32 and armv7. [A concluded spike](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md) patched the compiler and found 31 functions of `core` and 14 of `std` that only hold at 64 bits, none of `alloc`, and that Rattle has no 32-bit host or build target. This was **tested**, and nothing repeats it.
 
 - `snek inspect wide CRATE` lists the functions of a program that are proved only for 64 bits, from its MIR and [what the spike found of the library](../snek/src/wide_catalog.txt). A new Rattle needs that file made again, by the spike's own script.
 - **No error shows a use of `usize::BITS` or `usize::to_le_bytes`,** which `core` fixes at 64 bits and 8 bytes. A program that takes either for the width of its pointers is wrong at 32.

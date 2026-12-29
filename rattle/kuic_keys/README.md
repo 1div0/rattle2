@@ -30,7 +30,7 @@ keys.retire();
 | **We start one only as [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001#section-6.1) allows** ([`may_start`](specs/State.antt)): the handshake is confirmed, the keys of the phase before are gone, and the peer acknowledged a packet at or after one that this phase's key sealed on that path ([`Answers`](specs/State.antt)) | **Proven**, given that the caller passes on only ACKs of packets that it sent |
 | No panic, overflow or read out of bounds, and every call ends | **Proven** |
 | **Two endpoints keep reading each other** while both start key phases, over a network that loses, repeats and reorders packets, and neither takes the other's update for an error | **Tested** by [`klaw`](../../generated/kuic_recovery/tests/keys.rs) within its bounds, below |
-| The same packets, answers, key phases and timers as `kuic`'s own functions | **Tested** by [`key_cases`](../kuic_recovery/src/script.rt), [as below](../kuic_recovery/README.md#quic-recovery) |
+| The same packets, answers, key phases and timers as `kuic`'s own functions | **Tested** by [`key_cases`](../kuic_recovery/src/script.rt) in [`kuic_recovery`](../kuic_recovery/README.md#quic-recovery) |
 | The limits are right for the cipher, [`OpenKey`](src/open.rt) opens only what the peer sealed, and each new key has a secret of its own | Trusted to the crypto provider |
 
 **`klaw` runs the translated keyring itself,** in five scenes of 64,348 to 205,657 states: up to three packets and two key phases from each side, on one path or two, where packets come twice, or later than the three probe timeouts after which the old keys go. It finds two planted mistakes: an update without an ACK, and old keys that are forgotten while their packets are under way.
