@@ -317,7 +317,7 @@ pub fn all(host: &Host) -> Vec<Target> {
             ..Target::new("release", "host", Runner::Host)
         },
         vectors("scalar", "--cfg mir2rs_scalar"),
-        vectors("avx2", "-Ctarget-feature=+avx2"),
+        vectors("avx2", "-Ctarget-feature=+avx2,+fma"),
         // What a CPU without AVX2 does with a build that also has code for it, and one with AVX2 but not FMA. Only these stop at an
         // instruction that they lack, and none of our hosts is one.
         old("no-avx2", "qemu64"),
