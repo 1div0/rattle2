@@ -1991,7 +1991,7 @@ fn wide_helpers_are_what_llvm_calls() {
             let (own, shown): (Vec<&str>, Vec<&str>) =
                 defined.partition(|it| it.starts_with("define internal fastcc "));
             assert!(
-                own.len() >= 15 && own.iter().all(|it| it.contains(" #0")),
+                own.len() >= 10 && own.iter().all(|it| it.contains(" #0")),
                 "{own:?}"
             );
             let names: Vec<_> = shown.iter().filter_map(|it| named(it)).collect();
@@ -2006,11 +2006,6 @@ fn wide_helpers_are_what_llvm_calls() {
                 "__floattisf",
                 "roundeven",
                 "roundevenf",
-                "__multi3",
-                "__muloti4",
-                "__ashlti3",
-                "__lshrti3",
-                "__ashrti3",
             ];
             assert_eq!(names, expected, "{}", target.name());
             for (it, name) in shown.iter().zip(expected) {
@@ -2022,9 +2017,9 @@ fn wide_helpers_are_what_llvm_calls() {
                 let by_address = target == Target::WindowsX64 && name.starts_with("__");
                 assert_eq!(it.contains("(ptr %a0"), by_address, "{it}");
             }
-            // Four conversions and three shifts take one wide integer by address. Six helpers take two.
+            // Four conversions take one wide integer by address, and four divisions or remainders take two.
             let loads = text.matches("load i128, ptr %a").count();
-            assert_eq!(loads, if target == Target::WindowsX64 { 19 } else { 0 });
+            assert_eq!(loads, if target == Target::WindowsX64 { 12 } else { 0 });
             let aligned = text.lines().filter(|it| it.contains("load i128, ptr %a"));
             assert!(aligned.clone().all(|it| it.contains(", align 8")), "{text}");
             if options.has_debug {

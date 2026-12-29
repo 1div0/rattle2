@@ -557,40 +557,40 @@ By the name of the construct, and of the function that has it:
 
 ### Beside `mir2rs`
 
-`just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. These are from x86-64 Linux with a load of 39 to 67 on 64 threads. The host was shared, so differences below a quarter say nothing.
+`just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. The two size tables use ARM64 Linux measurements for `mir2llvm` (with the Rattle runtime steps) and `mir2rs`. The timing tables and the former backend's sizes come from an earlier x86-64 Linux run with a load of 39 to 67 on 64 threads, when `mir2llvm` used the C runtime. On that shared host differences below a quarter say little.
 
 **Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. The former WebAssembly GC backend has one kind, which `wasm-opt -O3` made:
 
 | | Exports | the former WebAssembly GC backend | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
 |---|---:|---:|---:|---:|---:|
-| `moq_auth` | 41 | 55,153 / 65,466 | 37,163 / 50,467 | 48,797 / 62,101 | 23% |
-| `moq_wire` | 24, and 10 for the former | 129,748 / 145,483 | 84,889 / 102,963 | 113,770 / 131,844 | 29%, with 14 more exports |
-| `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,963 / 48,740 | 44,876 / 59,653 | 28% |
-| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,214 / 59,139 | 61,146 / 76,071 | 33% |
-| `moq_wire`, per-message read and write | 14 | — | 26,309 / 39,725 | 33,382 / 46,798 | — |
-| `moq_route` | 55 | 627,815 / 639,271 | 268,105 / 282,359 | 568,274 / 582,528 | 56% |
-| `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,523 | 146,919 / 160,547 | 36% |
-| `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,260 | 115,482 / 128,996 | 40% |
+| `moq_auth` | 41 | 55,153 / 65,466 | 37,218 / 50,526 | 48,693 / 62,001 | 23% |
+| `moq_wire` | 24, and 10 for the former | 129,748 / 145,483 | 84,995 / 103,073 | 113,683 / 131,761 | 29%, with 14 more exports |
+| `moq_wire`, read only | 1 | 55,354 / 67,693 | 34,078 / 48,859 | 44,783 / 59,564 | 28% |
+| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,332 / 59,261 | 61,041 / 75,970 | 33% |
+| `moq_wire`, per-message read and write | 14 | — | 26,486 / 39,906 | 33,360 / 46,780 | — |
+| `moq_route` | 55 | 627,815 / 639,271 | 268,173 / 282,431 | 568,184 / 582,442 | 56% |
+| `moq_track` | 73 | 165,355 / 176,014 | 99,048 / 112,680 | 146,918 / 160,550 | 36% |
+| `qmux` | 52 | 149,936 / 160,473 | 82,828 / 96,346 | 115,480 / 128,998 | 40% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,332 bytes of Wasm and 59,261 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,486 bytes of Wasm and 39,906 bytes with the four files. The generic exports remain for compatibility.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the JavaScript that lends a slice. That is 820 bytes, but the former backend's column was measured with an earlier 415. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
 | | `mir2rs` | the former WebAssembly GC backend | `mir2llvm` |
 |---|---:|---:|---:|
-| `varint` | 14,096 / 13,958 | 1,416 / 1,357 | 2,400 / 2,583 |
-| `comb` | 14,414 / 14,051 | 1,610 / 1,613 | 3,021 / 2,993 |
-| `moq_auth` | 46,137 / 56,211 | 55,364 / 51,658 | 36,663 / 46,595 |
-| `moq_wire` | 157,741 / 223,171 | 257,580 / 251,348 | 154,457 / 215,576 |
-| `moq_route` | 237,184 / 530,930 | 622,439 / 611,211 | 265,031 / 562,894 |
-| `moq_track` | 101,009 / 151,074 | 156,096 / 153,631 | 91,170 / 135,057 |
-| `qmux` | 96,498 / 139,904 | 163,659 / 160,207 | 90,331 / 124,158 |
-| `moq_mux_core` | 32,582 / 38,588 | 27,016 / 25,991 | 20,685 / 26,190 |
-| `slab` | 24,305 / 25,454 | 15,522 / 14,977 | 11,702 / 13,842 |
-| `moq_json` | 20,760 / 22,441 | 11,652 / 11,121 | 9,874 / 12,400 |
-| `moq_msf` | 33,509 / 39,413 | 34,359 / 30,677 | 22,443 / 28,257 |
+| `varint` | 14,155 / 13,969 | 1,416 / 1,357 | 2,519 / 2,500 |
+| `comb` | 14,435 / 14,140 | 1,610 / 1,613 | 3,135 / 2,906 |
+| `moq_auth` | 46,393 / 56,333 | 55,364 / 51,658 | 36,730 / 46,498 |
+| `moq_wire` | 169,800 / 231,776 | 257,580 / 251,348 | 154,575 / 215,513 |
+| `moq_route` | 243,482 / 534,540 | 622,439 / 611,211 | 265,105 / 562,785 |
+| `moq_track` | 104,825 / 150,108 | 156,096 / 153,631 | 91,304 / 135,037 |
+| `qmux` | 100,438 / 142,359 | 163,659 / 160,207 | 90,423 / 124,110 |
+| `moq_mux_core` | 33,310 / 38,923 | 27,016 / 25,991 | 20,828 / 26,173 |
+| `slab` | 24,665 / 25,491 | 15,522 / 14,977 | 11,761 / 13,764 |
+| `moq_json` | 20,882 / 22,472 | 11,652 / 11,121 | 9,918 / 12,281 |
+| `moq_msf` | 34,051 / 39,236 | 34,359 / 30,677 | 22,529 / 28,169 |
 
-`mir2rs -Oz` stays smaller on `moq_route` alone, by 11%, and takes 0.7 to 1.5 times as long as ours at `-Oz` on MoQ's cores.
+`mir2rs -Oz` stays smaller on `moq_route` alone, by 8%. In the earlier timing run it took 0.7 to 1.5 times as long as ours at `-Oz` on MoQ's cores.
 
 **The recorded cases**, every fifth, in ms, in Node / Bun / Chromium. The last column is the time of the former WebAssembly GC backend beside ours at `-Oz`, as the geometric mean over the functions:
 

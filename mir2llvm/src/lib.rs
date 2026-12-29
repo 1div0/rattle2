@@ -116,7 +116,8 @@ pub struct Options {
     pub has_debug: bool,
     /// Has LLVM make each function small before it makes it fast.
     pub is_small: bool,
-    /// Keep LLVM from replacing a helper's body with a call to the helper itself.
+    /// For runtime helpers, prevent LLVM from folding a body to a call to itself.
+    /// Keep explicit inline requests even when optimizing these helpers for size.
     pub no_builtins: bool,
     /// Lists in [`Module::scalarized`] each vector operation that goes lane by lane. The code is the same.
     pub has_simd_report: bool,

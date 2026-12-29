@@ -1593,13 +1593,6 @@ fn helpers(folder: &Path) -> Result<String> {
     let mut expected = BTreeSet::from(["roundeven", "roundevenf"]);
     expected.extend(["__udivti3", "__umodti3", "__divti3", "__modti3"]);
     expected.extend([
-        "__multi3",
-        "__muloti4",
-        "__ashlti3",
-        "__lshrti3",
-        "__ashrti3",
-    ]);
-    expected.extend([
         "__floatuntidf",
         "__floatuntisf",
         "__floattidf",

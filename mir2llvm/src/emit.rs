@@ -431,7 +431,12 @@ impl<'t> Emitter<'t> {
             }
             None => "",
             // For the smallest module LLVM may refuse, as many callers would each have a copy. `mir2rs` does the same.
-            Some(Inline::Always) if !self.options.is_small => " alwaysinline",
+            // Keep the runtime's explicit inline requests even at -Oz. Inlining
+            // the word loads in compare shrinks the slab benchmark and avoids
+            // an out-of-line call for every eight bytes.
+            Some(Inline::Always) if !self.options.is_small || self.options.no_builtins => {
+                " alwaysinline"
+            }
             Some(Inline::Always | Inline::Hint) => " inlinehint",
             Some(Inline::Never) => " noinline",
         };
