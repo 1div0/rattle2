@@ -25,7 +25,7 @@ for name in "${names[@]}"; do
 	esac
 	made=$out/$name
 	"$SNEK_BIN" ffi "${given#rattle/}" --lang kotlin --check --out "$made" >/dev/null
-	nix develop .#llvm --command "$SNEK_BIN" c "${name}_kt" "${target[@]}" --out "$made/lib" --level 1 >"$made/build.log" 2>&1 || {
+	nix/with-llvm.sh "$SNEK_BIN" c "${name}_kt" "${target[@]}" --out "$made/lib" --level 1 >"$made/build.log" 2>&1 || {
 		cat "$made/build.log" >&2
 		exit 1
 	}
