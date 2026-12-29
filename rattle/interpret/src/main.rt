@@ -1,5 +1,5 @@
 //! Runs a function from `mirtext slice`. A positional seed selects case replay as in interpret.sh.
-//! Named options also work for functions that take no arguments and print.
+//! Named options replay cases when a seed is given, and work for functions that take no arguments and print otherwise.
 //!
 //! It is a program of its own so that an edit of `mirtext` doesn't run every function again.
 
@@ -72,7 +72,7 @@ fn execute(words: &[String]) -> Result<String, String> {
     let Ok((limits, unit)) = encoding::from_bytes::<(CompilationConfig, Unit)>(&bytes) else {
         return Err(format!("{path} isn't what `mirtext slice` writes"));
     };
-    if positional.len() == 2 {
+    if positional.len() == 2 && !seeded {
         return run::printed(&unit, limits, name, &options);
     }
     let mut cases = String::new();

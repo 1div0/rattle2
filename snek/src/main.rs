@@ -1090,7 +1090,14 @@ impl Host {
         let older = take_outputs(&plan, &out)?;
 
         let toolchain = self.toolchain.clone();
-        let session = Session::weighted(&plan, toolchain, policy, self.budget(), drive::weight);
+        let mut session = Session::weighted(&plan, toolchain, policy, self.budget(), drive::weight);
+        if o3.notes {
+            for (id, step) in plan.steps() {
+                if step.command.iter().any(|word| word == "--notes") {
+                    session.rerun(id);
+                }
+            }
+        }
         let action = Action::of(mode);
         let record = |aim: &Aim| {
             let target = ledger::target_of(&aim.claim).map(|target| {
@@ -1157,8 +1164,8 @@ impl Host {
                         continue;
                     }
                     // And what it says of its axioms is in their list.
-                    let is_known =
-                        is_known || step.outputs.iter().any(|it| it.ends_with(".axioms"));
+                    let is_known = is_known
+                        || (!o3.notes && step.outputs.iter().any(|it| it.ends_with(".axioms")));
                     if !is_known && !text.trim().is_empty() {
                         outcome.notes.push(Note {
                             step: step.name(),

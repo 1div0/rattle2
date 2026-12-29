@@ -105,7 +105,7 @@ pub(crate) fn run(
         );
         chains
     };
-    let policy = if no_cache || notes {
+    let policy = if no_cache {
         Policy::Afresh
     } else {
         Policy::Reuse

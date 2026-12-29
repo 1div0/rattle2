@@ -362,6 +362,12 @@ impl<'a> Session<'a> {
         self.budget
     }
 
+    /// Forces a reusable step to run while leaving all other cached steps alone.
+    pub fn rerun(&mut self, id: StepId) {
+        self.unseen.remove(&id);
+        self.miss(id, None);
+    }
+
     /// The plan.
     pub fn plan(&self) -> &'a Plan {
         self.plan
