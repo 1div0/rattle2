@@ -1,7 +1,8 @@
 # What the gate checks, and each function there that isn't validated. A function that fails, or that no solver settles, is never fine.
 #
-# Each path is checked for x86-64 Linux, by its own lists, and for wasm32, by those of its `wasm32`. A path without that has nothing to list
-# for wasm32. C bindings run on Linux x64, Linux arm64 and Windows x64 instead.
+# Native builds share the top-level lists. wasm32 has independent lists. `native` adds targets to Linux x64.
+# `simd` adds x86-64-v3 and wasm32 +simd128. `units` adds split Linux builds on x64 and ARM64.
+# C bindings run on Linux x64, Linux ARM64 and Windows x64 by default.
 # A web subject adds web wrappers to the plain wasm32 roots. Its exports list selects
 # JavaScript paths independently of untranslated, which only excludes plain wrappers.
 #
@@ -45,6 +46,8 @@ c = true
 unreached = ["LEDGER", "core::mem::swapping::swap_bytes"]
 
 ["rattle/boundary"]
+native = ["linux-arm64"]
+units = 4
 untranslated = [
   "boundary::aliases::asked",
   "boundary::cases::count_if",
@@ -110,6 +113,8 @@ unreached = [
 ]
 
 ["rattle/h264_transform"]
+native = ["linux-arm64"]
+simd = true
 unreached = [
   "core::slice::views::empty_mut",
   "core::slice::views::to_mut_array",
@@ -159,6 +164,8 @@ unreached = ["LEDGER"]
 unreached = ["LEDGER", "core::num::overflow::impl-Overflow-for-usize::overflow"]
 
 ["rattle/moq_wire"]
+native = ["linux-arm64"]
+units = 4
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -174,10 +181,13 @@ unreached = [
 ]
 
 ["rattle/spike"]
+native = ["linux-arm64", "mac-x64", "mac-arm64", "ios-arm64", "ios-simulator-arm64", "android-x64", "android-arm64", "windows-x64", "windows-arm64"]
 
 ["rattle/varint"]
 
 ["rattle/wire_simd"]
+native = ["linux-arm64"]
+simd = true
 unreached = [
   "core::process::abort",
   "core::slice::views::empty_mut",

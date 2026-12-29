@@ -1,6 +1,6 @@
-//! Checks what `mir2llvm` writes for the crates of `coverage.toml`, for x86-64 Linux and for wasm32. The file has to list each function that
+//! Checks what `mir2llvm` writes for the crates of `coverage.toml`, with representative native and wasm32 configurations. The file has to list each function that
 //! isn't validated:
-//! `nix develop .#tv --command cargo run -p mir2llvm-tv -- [--report FILE] [--dump-smt FOLDER] [CRATE]...`
+//! `nix develop .#tv --command cargo run -p mir2llvm-tv -- [--all-targets] [--report FILE] [--dump-smt FOLDER] [CRATE]...`
 //!
 //! `--report` writes a line for each function that is fine, and one for each thing that is wrong with another: what it is, the crate,
 //! the target, LLVM's name, MIR's path, why, where, and its file in the folder of `--dump-smt`, with tabs between them. `--dump-smt` writes each
@@ -24,9 +24,11 @@ fn run() -> Result<bool, String> {
     let root = root.ok_or_else(|| format!("no folder above this has {COVERAGE}"))?;
     let (mut report, mut folder, mut wanted) = (None, None, BTreeSet::new());
     let mut heavy = None;
+    let mut all_targets = false;
     let mut arguments = std::env::args().skip(1);
     while let Some(it) = arguments.next() {
         match it.as_str() {
+            "--all-targets" => all_targets = true,
             "--fast" | "--heavy" if heavy.is_none() => heavy = Some(it == "--heavy"),
             "--report" => {
                 report = Some(PathBuf::from(
@@ -42,7 +44,7 @@ fn run() -> Result<bool, String> {
     }
     let run = Run {
         root,
-        targets: &TARGETS,
+        targets: if all_targets { &[] } else { &TARGETS },
         coverage: Some(&root.join(COVERAGE)),
         report: report.as_deref(),
         dump_smt: folder.as_deref(),

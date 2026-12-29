@@ -918,7 +918,7 @@ impl<'p> Walk<'_, 'p> {
             "x86" if name == "x86.sse2.pause" => return Ok(true),
             "aarch64"
                 if full == "llvm.aarch64.isb"
-                    && self.m.llvm.target == crate::llvm::Target::Arm64
+                    && self.m.llvm.target.is_arm()
                     && *result == Ty::Void
                     && matches!(
                         arguments,
@@ -1094,19 +1094,85 @@ impl<'p> Walk<'_, 'p> {
             self.give(line, Reg::Lanes(words.into_iter().map(Reg::Term).collect()))?;
             return Ok(true);
         }
-        if name.starts_with("x86.ssse3.pshuf.b.128") {
-            let table = self.lanes_of(state, ty, operands[0])?;
+        if matches!(
+            full,
+            "llvm.x86.ssse3.pshuf.b.128"
+                | "llvm.aarch64.neon.tbl1.v8i8"
+                | "llvm.aarch64.neon.tbl1.v16i8"
+                | "llvm.wasm.swizzle"
+        ) {
+            let module = self.m.llvm;
+            let pshuf = full == "llvm.x86.ssse3.pshuf.b.128";
+            let enabled = module
+                .features
+                .split(',')
+                .fold(module.cpu == "x86-64-v3", |on, flag| match flag {
+                    "+ssse3" => true,
+                    "-ssse3" | "-sse3" | "-sse2" | "-sse" => false,
+                    _ => on,
+                });
+            let supported = match full {
+                "llvm.x86.ssse3.pshuf.b.128" => {
+                    (module.target.is_sysv() || module.target == crate::llvm::Target::WindowsX64)
+                        && enabled
+                }
+                "llvm.wasm.swizzle" => {
+                    module.target == crate::llvm::Target::Wasm32
+                        && module
+                            .features
+                            .split(',')
+                            .rfind(|f| matches!(*f, "+simd128" | "-simd128"))
+                            == Some("+simd128")
+                }
+                _ => {
+                    module.target.is_arm()
+                        && !module
+                            .features
+                            .split(',')
+                            .any(|f| matches!(f, "-neon" | "-fp-armv8"))
+                }
+            };
+            let count = if full == "llvm.aarch64.neon.tbl1.v8i8" {
+                8
+            } else {
+                16
+            };
+            let bytes = |n| Ty::Vector(n, Box::new(Ty::Int(8)));
+            let [table, indices] = arguments else {
+                return Err(format!("wrong operands for {full}").into());
+            };
+            if !supported
+                || table.value.0 != bytes(16)
+                || indices.value.0 != bytes(count)
+                || *result != bytes(count)
+            {
+                return Err(format!("unsupported target, features or signature for {full}").into());
+            }
+            let table = self.lanes_of(state, ty, &table.value.1)?;
+            let indices = self.lanes_of(state, result, &indices.value.1)?;
+            if table.len() != 16 || indices.len() != count as usize {
+                return Err(format!("wrong number of lanes for {full}").into());
+            }
+            let terms = &mut self.m.terms;
+            let zero = terms.constant(0, 8);
+            let end = terms.constant(16, 8);
             let mut lanes = Vec::new();
-            for index in self.lanes_of(state, ty, operands[1])? {
-                let low = self.m.terms.extract(index, 0, 4);
-                let found = self
-                    .m
-                    .terms
-                    .look_up(&table, low)
-                    .ok_or("a vector without lanes")?;
-                let is_off = self.m.terms.extract(index, 7, 1);
-                let zero = self.m.terms.constant(0, 8);
-                lanes.push(Reg::Term(self.m.terms.pick(is_off, zero, found)));
+            for index in indices {
+                // PSHUFB ignores bits 4..6. TBL and wasm use the full unsigned byte.
+                let at = if pshuf {
+                    terms.extract(index, 0, 4)
+                } else {
+                    index
+                };
+                let found = terms.look_up(&table, at).ok_or("a vector without lanes")?;
+                let byte = if pshuf {
+                    let off = terms.extract(index, 7, 1);
+                    terms.pick(off, zero, found)
+                } else {
+                    let inside = terms.less(false, index, end);
+                    terms.pick(inside, found, zero)
+                };
+                lanes.push(Reg::Term(byte));
             }
             self.give(line, Reg::Lanes(lanes))?;
             return Ok(true);

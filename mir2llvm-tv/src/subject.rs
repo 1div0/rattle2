@@ -9,16 +9,26 @@ use rattle_ir::pkg::Package;
 use rattle_ir::syntax::Program;
 use rattle_ir::types::Types;
 use rattle_lower::lines::Lines;
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 mod description;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Build {
+    #[default]
+    Plain,
+    X86V3,
+    Simd128,
+    Units(NonZeroUsize),
+}
 
 pub struct Subject {
     program: Program,
     interface: Option<Interface>,
     stand_ins: Vec<String>,
     exports: Vec<String>,
-    target: Target,
+    options: Options,
     /// Where each statement is written, for messages. Most crates have none.
     lines: Option<Lines>,
     binding: Option<Binding>,
@@ -110,7 +120,7 @@ impl Subject {
                 .map(|it| it.0.clone())
                 .collect(),
             exports,
-            target,
+            options: Self::options(target),
             // Nothing that is checked depends on them.
             lines: Lines::read(folder).ok(),
             binding,
@@ -135,7 +145,7 @@ impl Subject {
             interface: None,
             stand_ins: Vec::new(),
             exports,
-            target,
+            options: Self::options(target),
             lines: None,
             binding: None,
             web: None,
@@ -143,51 +153,93 @@ impl Subject {
         })
     }
 
-    /// The module as `snek` ships it, with every fact on. For wasm32 it has none, as Rattle proves each for 64 bits alone.
-    fn translate(&self, exports: &[String]) -> Result<String, String> {
-        let request = Request {
+    fn options(target: Target) -> Options {
+        Options {
+            target,
+            facts: if target == Target::Wasm32 {
+                Facts::default()
+            } else {
+                Facts::ALL
+            },
+            ..Options::default()
+        }
+    }
+
+    fn request<'a>(&'a self, exports: &'a [String]) -> Request<'a> {
+        Request {
             exports: if self.binding.is_some() { &[] } else { exports },
             binding: self.binding.as_ref(),
             interface: self.interface.as_ref(),
             stand_ins: &self.stand_ins,
             ..Request::default()
-        };
-        let options = Options {
-            target: self.target,
-            facts: match self.target {
-                Target::Wasm32 => Facts::default(),
-                _ => Facts::ALL,
-            },
-            ..Options::default()
-        };
-        mir2llvm::translate(&self.program, &request, &options).map(|it| it.text)
+        }
     }
 
-    /// Translates it, and goes through all of both.
-    pub fn walk(&self) -> Result<Vec<Report>, String> {
+    fn translate(&self, exports: &[String]) -> Result<String, String> {
+        mir2llvm::translate(&self.program, &self.request(exports), &self.options).map(|it| it.text)
+    }
+
+    fn check_target(&self, module: &llvm::Module) -> Result<(), String> {
+        if !module.target.matches(self.options.target)
+            || module.cpu != self.options.cpu
+            || module.features != self.options.features
+        {
+            return Err(format!(
+                "wrong target or features for {}",
+                self.options.target.name()
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn walk(mut self, build: Build) -> Result<Vec<Report>, String> {
+        match build {
+            Build::X86V3 => self.options.cpu = "x86-64-v3".into(),
+            Build::Simd128 => self.options.features = "+simd128".into(),
+            Build::Plain | Build::Units(_) => {}
+        }
         if let Some(source) = &self.web {
-            let options = Options {
-                target: self.target,
-                facts: Facts::default(),
-                ..Options::default()
-            };
-            let web = mir2llvm::web::emit(source, &options, &self.plain)?;
-            return walk_web(self, &web.module.text, &web.description);
+            let web = mir2llvm::web::emit(source, &self.options, &self.plain)?;
+            return walk_web(&self, &web.module.text, &web.description);
         }
-        let module = self.translate(&self.exports).map_err(|why| {
-            let is_wrong = |it: &&String| self.translate(std::slice::from_ref(it)).is_err();
-            let wrong: Vec<&String> = self.exports.iter().filter(is_wrong).collect();
-            format!("{why}\nthese exports have no translation: {wrong:?}")
-        })?;
-        if self.binding.is_some() {
-            return walk_c(
+        let module = if let Build::Units(count) = build {
+            let units = mir2llvm::translate_units(
                 &self.program,
+                &self.request(&self.exports),
+                &self.options,
+                count,
+            )?;
+            if units.len() != count.get() {
+                return Err(format!(
+                    "expected {count} codegen units, got {}",
+                    units.len()
+                ));
+            }
+            let texts: Vec<_> = units.into_iter().map(|unit| unit.text).collect();
+            llvm::parse_units(&texts)?
+        } else {
+            let module = self.translate(&self.exports).map_err(|why| {
+                let is_wrong = |it: &&String| self.translate(std::slice::from_ref(it)).is_err();
+                let wrong: Vec<&String> = self.exports.iter().filter(is_wrong).collect();
+                format!("{why}\nthese exports have no translation: {wrong:?}")
+            })?;
+            llvm::parse_imports(
                 &module,
+                self.binding
+                    .iter()
+                    .flat_map(|binding| binding.imports.values()),
+            )?
+        };
+        self.check_target(&module)?;
+        let mut checker = Module::new(Types::new(&self.program), &module);
+        let mut reports = if let Some(binding) = &self.binding {
+            checker.check_c(
+                binding,
                 self.interface.as_ref().ok_or("missing C interface")?,
-                self.binding.as_ref().ok_or("C subject has no Binding")?,
-            );
-        }
-        let mut reports = walk(&self.program, &module, &self.exports)?;
+            )
+        } else {
+            checker.check(&self.exports)
+        };
         if let Some(lines) = &self.lines {
             reports.iter_mut().for_each(|it| it.add_lines(lines));
         }
@@ -276,6 +328,17 @@ pub fn walk(program: &Program, module: &str, exports: &[String]) -> Result<Vec<R
     Ok(Module::new(Types::new(program), &module).check(exports))
 }
 
+/// Check a plain split program against its MIR, then settle the reports as for a single module.
+pub fn walk_units(
+    program: &Program,
+    modules: &[String],
+    exports: &[String],
+) -> Result<Vec<Report>, String> {
+    let module = llvm::parse_units(modules)?;
+    Ok(Module::new(Types::new(program), &module).check(exports))
+}
+
+#[cfg(test)]
 fn walk_c(
     program: &Program,
     module: &str,
@@ -293,9 +356,7 @@ fn walk_web(
 ) -> Result<Vec<Report>, String> {
     let drops = description::validate(subject, description)?;
     let parsed = llvm::parse(module)?;
-    if parsed.target != llvm::Target::Wasm32 {
-        return Err("web wrapper target is not wasm32".into());
-    }
+    subject.check_target(&parsed)?;
     Ok(
         Module::new(Types::new(&subject.program), &parsed).check_web(
             description,

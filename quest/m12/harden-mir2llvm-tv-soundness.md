@@ -9,7 +9,7 @@ Close four verified false-pass soundness bugs inside [`mir2llvm-tv`](/mir2llvm-t
 3. **Eliminate `coverage.toml` `unreached` key collisions and `[rs]`-only blind spots:** key `unreached` functions by monomorphized symbol/signature instead of generic-stripped `; path` comments (and globals by full symbol name), and allow `[c]` and `[js]` subjects in [`mir2llvm-tv/src/subject.rs`](/mir2llvm-tv/src/subject.rs).
 4. **Distinguish pointer provenance from raw integers:** separate pointer-bearing values from plain bitvectors in [`mir2llvm-tv/src/target.rs`](/mir2llvm-tv/src/target.rs) so `ptrtoaddr`, `ptrtoint`, `inttoptr`, and `WithAddr` are not modeled as identical bit-preserving no-ops.
 
-Non-goals: expanding 64-bit target triple coverage or `units.rs` CGU validation (owned by [`mir2llvm-tv-arm64-features-and-units.md`](/quest/m12/mir2llvm-tv-arm64-features-and-units.md)), validating `crossing.rs`/`web.rs` shims (owned by [the boundary validator](/docs/mir2llvm.md)), adding `QF_FP` float SMT encoding (explicit non-goal in [`quest/m12/README.md`](/quest/m12/README.md)), or replacing `llvm.rs` with a typed AST (spiked in [`spike-typed-mir2llvm-ir.md`](/quest/m21/spike-typed-mir2llvm-ir.md)).
+Non-goals: expanding 64-bit target triple coverage or `units.rs` CGU validation (owned by `mir2llvm-tv-arm64-features-and-units.md`), validating `crossing.rs`/`web.rs` shims (owned by [the boundary validator](/docs/mir2llvm.md)), adding `QF_FP` float SMT encoding (explicit non-goal in [`quest/m12/README.md`](/quest/m12/README.md)), or replacing `llvm.rs` with a typed AST (spiked in [`spike-typed-mir2llvm-ir.md`](/quest/m21/spike-typed-mir2llvm-ir.md)).
 
 ## Plan
 
@@ -46,7 +46,6 @@ Implementation steps:
 
 ## Related
 
-- [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - expands ARM64 and feature-gated vector validation atop these target/feature checks
 - the boundary validator is now integrated
 - [Spike pure-Rust typed mir2llvm-ir AST shared with mir2llvm-tv and precompiled runtime.bc](/quest/m21/spike-typed-mir2llvm-ir.md) - future typed IR AST must preserve all module-contract and intrinsic-gating checks
 

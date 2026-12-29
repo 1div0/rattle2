@@ -1,6 +1,15 @@
 //! The extra vocabulary for C shims must never weaken ordinary exports or runtime declarations.
 use mir2llvm_tv::llvm;
 
+fn parse(body: &str) -> llvm::Result<llvm::Module> {
+    let target = mir2llvm::Target::LinuxX64;
+    llvm::parse(&format!(
+        "target datalayout = {:?}\ntarget triple = {:?}\nattributes #0 = {{ nounwind }}\n{body}",
+        target.data_layout(),
+        target.triple()
+    ))
+}
+
 #[test]
 fn unknown_attributes_and_unbound_declarations_are_named() {
     for (line, why) in [
@@ -15,7 +24,7 @@ fn unknown_attributes_and_unbound_declarations_are_named() {
         ),
         ("declare void @outside(ptr) nounwind", "outside"),
     ] {
-        let error = llvm::parse(line).unwrap_err();
+        let error = parse(line).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
 }
@@ -28,7 +37,7 @@ fn no_import_attributes_on_fast_calls_or_runtime_calls() {
         "call void @llvm.assume(i1 zeroext true)",
     ] {
         let text = format!("define void @f(ptr %a) #0 {{\nentry:\n  {bad}\n  ret void\n}}");
-        let error = llvm::parse(&text).unwrap_err();
+        let error = parse(&text).unwrap_err();
         assert!(error.contains("attribute"), "{error}");
     }
 }
