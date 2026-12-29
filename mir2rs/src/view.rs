@@ -339,7 +339,7 @@ impl Emitter<'_, '_> {
         let item = self.ty(own)?;
         let (ty, value) = self.seen(element, own, "at")?;
         let items = format!(
-            "rt::Items::new({at}.cast::<{item}>(), {len}, |at| unsafe {{ let at = at.cast::<{item}>(); {value} }})"
+            "rt::Items::new({at}.cast::<{item}>(), {len}, |at| {{\n            // SAFETY: `Items` gives the address of one of MIR's, which is there for the whole lifetime.\n            unsafe {{ let at = at.cast::<{item}>(); {value} }}\n        }})"
         );
         Ok((format!("rt::Items<{VIEW}, {ty}>"), items))
     }
