@@ -1,16 +1,28 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Hold, Text, missing, refused};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
+
+pub unsafe fn kept_Bytes_ref_hold(c_self: kept_Bytes_ref, c_held: &mut Hold) -> i32
+    requires { ⊤ }
+{
+    c_held.borrow(c_self.lent)
+}
+
+pub unsafe fn kept_Bytes_mut_hold(c_self: kept_Bytes_mut, c_held: &mut Hold) -> i32
+    requires { ⊤ }
+{
+    c_held.loan(c_self.lent)
+}
 
 pub unsafe fn kept_Bytes_free(c_self: Option<kept_Bytes>)
     requires { ⊤ }

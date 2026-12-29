@@ -10,6 +10,14 @@ pub struct lent_Tally_add_then_data {
     _at: (),
 }
 
+pub struct lent_handed_then {
+    _at: (),
+}
+
+pub struct lent_handed_then_data {
+    _at: (),
+}
+
 pub struct lent_sum_after_then {
     _at: (),
 }
@@ -20,5 +28,6 @@ pub struct lent_sum_after_then_data {
 
 unsafe extern "Rattle" {
     pub safe fn lent_Tally_add_then_call(function: &lent_Tally_add_then, data: Option<&lent_Tally_add_then_data>);
+    pub safe fn lent_handed_then_call(function: &lent_handed_then, data: Option<&lent_handed_then_data>, p0: lent_Tally, ok: &mut Option<lent_Tally>, err: &mut lent_Refused) -> bool;
     pub safe fn lent_sum_after_then_call(function: &lent_sum_after_then, data: Option<&lent_sum_after_then_data>);
 }
