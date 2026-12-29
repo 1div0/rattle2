@@ -5,7 +5,7 @@ use clap::Subcommand;
 pub enum Cache {
     /// Delete what is older than --cache-days or over --cache-gb, but nothing that a run uses right now.
     ///
-    /// A deleted step runs again when something needs it. Runs that add to the cache do the same at their end.
+    /// A deleted step runs again when needed. This bypasses the hourly automatic cleanup interval.
     Prune {
         /// Only say what it would delete.
         #[arg(long)]

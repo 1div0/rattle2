@@ -49,7 +49,22 @@ Rattle's own compiler calls the checker of its proofs, which is Rust, through 13
 - **What crosses:** `bool`, `char`, numbers of up to 64 bits, addresses, references, a type of Rust's own as the address of its `Box`, and `&str`, `&[T]` and `&mut [T]` as an address and a length. Any other type is refused by name, and so are a result with a length for Windows, and a shim that doesn't fit its function's MIR.
 - **A panic in a shim ends the process.** Nothing unwinds into our code.
 
-**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way, and `units::objects` runs `opt` and `llc` on some at a time, or `hosted::objects` for an executable, with the runtime. A name that another module uses is `hidden`, so no other library sees it. Each module also has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline. `translate` still writes one, and the same text as before.
+**Several modules.** [`translate_units`](../mir2llvm/src/units.rs) splits a program into as many modules as asked for, always the same way. At `-O2` and above, `units::objects` and `hosted::objects` emit optimized bitcode and use LLVM 23's `ld.lld` ThinLTO path on ELF, or `llvm-lto2` on Apple and Windows targets, across multiple units. `-O0`, sanitizers and an explicit `Lto::None` keep independent `opt` and `llc` objects. A name that another module uses is `hidden`, so no other library sees it. Each module still has copies of the functions of up to 64 statements that it calls in others, for LLVM to inline before ThinLTO. `translate` still writes one, and the same text as before.
+
+ThinLTO is **tested**, together with its linker and code generation. It does not change Rattle's proof boundary. The runtime bitcode is compiled through [`whole::runtime`](../mir2llvm/src/whole.rs) and [`whole::settle`](../mir2llvm/src/whole.rs), whose `no-builtin-malloc`, `no-builtin-calloc`, `no-builtin-realloc` and `no-builtin-free` attributes keep libc allocator calls opaque. `allockind` and `alloc-family` remain refused. `fallible_allocations`, over-aligned and zeroed allocations, and `realloc` growth and shrink cases are runtime tests, not MIR proofs.
+
+Standalone hosted executables may opt into a mimalloc object or a Rattle
+`library/heap` object with `Allocator`. Shared FFI libraries made by
+[`mir2llvm::library`](../mir2llvm/src/library.rs) have no allocator option and
+continue to use the host `malloc` ABI. A custom allocator cannot be combined
+with `--asan`. The allocator choice and ThinLTO mode are part of `snek`'s
+hosted executable cache key.
+
+The **proven** claim remains Rattle's unchanged 64-bit MIR. If a
+`library/heap` crate is compiled, Rattle proves that crate's MIR as well.
+`mir2llvm-tv` **validates** the pre-`opt` translation where its coverage says
+so. ThinLTO, allocator objects, runtime behavior, linking, benchmarks and
+cross-target builds are **tested only**.
 
 | | One module | 4 modules | 64 modules | 64 without copies |
 |---|---|---|---|---|
@@ -255,6 +270,89 @@ On ARM64 Linux:
 | `!range`, `!nonnull`, `llvm.assume` | -0.6%, -0.3% | -0.2%, -0.1% | +0.0%, +0.1% | -6.8%, -4.0% |
 | All three | -0.7%, -0.6% | -0.3%, -0.2% | +0.0%, +0.0% | -9.3%, -1.4% |
 | All, and an untrue `noalias` | – | -0.2%, +0.4% | – | -9.3%, -1.5% |
+
+ThinLTO hosted builds, pinned LLVM 23.1.6 and Rust 1.100.1, on ARM64 Linux
+(Neoverse-V3). Each value is the minimum of three runs, except the wall-time
+range, which gives the minimum and maximum. Peak RSS is the measured process
+maximum in KiB. System allocator rows are:
+The 1-CGU row uses the existing whole-module path. The 4- and 64-CGU rows use
+`ld.lld --thinlto-jobs=<jobs>` on ARM64 Linux.
+
+| Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `moq_wire` | 1 | 511,324 | 587,840 | 423,026,957 | 145,231,825 | 46,294,597–47,327,480 | 3,948 |
+| `moq_wire` | 4 | 940,540 | 1,392,504 | 444,439,159 | 151,408,252 | 47,801,960–49,943,841 | 4,572 |
+| `moq_wire` | 64 | 1,042,428 | 1,545,128 | 444,218,985 | 152,543,858 | 47,486,914–49,559,868 | 4,448 |
+| `moq_track` | 1 | 191,676 | 223,784 | 162,335,836 | 48,306,888 | 15,246,831–16,564,810 | 1,040 |
+| `moq_track` | 4 | 479,676 | 700,944 | 163,507,142 | 48,741,222 | 15,361,349–15,374,891 | 1,040 |
+| `moq_track` | 64 | 524,092 | 773,560 | 171,624,793 | 51,612,472 | 16,247,356–16,277,619 | 1,040 |
+
+The same three-run harness with the pinned ARM64 mimalloc object produced the
+following rows. The object increased RSS and binary size while reducing the
+allocation-heavy instruction and cycle counts:
+
+| Crate | CGUs | LLVM text bytes | Binary bytes | Instructions | Cycles | ns | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `moq_wire` | 1 | 692,988 | 856,672 | 368,524,339 | 137,973,496 | 45,543,810–47,001,661 | 13,540 |
+| `moq_wire` | 4 | 1,122,172 | 1,661,336 | 389,450,542 | 144,257,034 | 47,218,429–48,045,911 | 14,568 |
+| `moq_wire` | 64 | 1,224,092 | 1,814,000 | 389,230,372 | 145,092,103 | 47,737,485–48,022,584 | 14,612 |
+| `moq_track` | 1 | 373,340 | 492,648 | 149,751,484 | 46,049,477 | 14,477,310–15,875,197 | 7,448 |
+| `moq_track` | 4 | 661,340 | 969,808 | 150,979,475 | 46,429,229 | 14,625,579–14,981,226 | 7,384 |
+| `moq_track` | 64 | 705,756 | 1,042,400 | 159,097,122 | 49,620,209 | 15,601,539–15,923,913 | 7,388 |
+
+`just llvm-bench compile --runs 1 --cgus 1,4,64 moq_track` measured hosted
+system builds at 3,574, 7,964 and 13,213 ms for 1, 4 and 64 CGUs, with
+123,656, 154,324 and 109,616 KiB peak RSS. The corresponding mimalloc builds
+took 3,602, 8,048 and 13,550 ms, with 123,660, 154,324 and 113,292 KiB.
+These are single-run compile smoke measurements, while the runtime table uses
+three runs.
+
+The matched LTO control is now part of `bench.py`. A one-run ARM64 check of
+`moq_track` at this head gave the following system rows, with the same source,
+allocator and CGU count in each pair:
+
+| CGUs | LTO | Instructions | Cycles | ns | Peak RSS KiB | Binary bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 4 | none | 169,594,822 | 50,824,054 | 15,994,447 | 1,040 | 538,160 |
+| 4 | thin | 163,507,142 | 48,761,832 | 15,318,352 | 1,040 | 700,944 |
+| 64 | none | 179,904,672 | 54,289,161 | 17,032,542 | 1,040 | 565,744 |
+| 64 | thin | 171,624,793 | 51,668,201 | 16,248,655 | 1,040 | 773,560 |
+
+The corresponding one-run ARM64 `moq_wire` control gave these rows:
+
+| CGUs | LTO | Instructions | Cycles | ns | Peak RSS KiB | Binary bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | none | 423,026,969 | 146,127,657 | 47,323,411 | 3,956 | 587,840 |
+| 4 | none | 458,251,339 | 154,767,582 | 50,319,997 | 4,648 | 1,174,576 |
+| 4 | thin | 444,439,171 | 151,916,675 | 48,704,652 | 4,580 | 1,392,504 |
+| 64 | none | 459,978,588 | 156,326,135 | 49,798,675 | 4,572 | 1,282,144 |
+| 64 | thin | 444,218,993 | 152,754,915 | 51,540,284 | 4,456 | 1,545,128 |
+
+The same one-run compile control for `moq_wire` measured 5,470 ms and
+162,296 KiB for 4 CGUs without LTO, 7,030 ms and 483,608 KiB with ThinLTO,
+1,840 ms and 388,076 KiB for 64 CGUs without LTO, and 2,020 ms and 784,664
+KiB with ThinLTO. These compile values are wall time and peak RSS for the
+hosted link step.
+
+These are directional smoke measurements rather than a release benchmark.
+The x86-64 run was attempted on the requested Azure and Fedora hosts. Azure
+reported unavailable PMU counters, and Fedora's perf workload was not visible
+inside the benchmark sandbox, so no x86-64 numbers are claimed here. No
+`library/heap` object or hosted self-compilation and wasm binary-size run was
+available in this checkout. The one-CGU system allocator remains the default.
+
+No pinned `library/heap` object was available in this checkout, so heap rows
+and heap runtime claims are intentionally absent. The x86-64 benchmark lane,
+hosted Rattle self-compilation, and wasm binary-size comparison remain
+follow-up measurements. The implementation keeps the safe one-CGU system
+allocator default until those lanes provide comparable data.
+
+The direct ThinLTO copy control supports keeping the `available_externally`
+cross-unit copies (`SMALL = 64`). With `SMALL = 0`, 64-CGU `moq_track` on the
+same ARM64 host used 188,705,079 instructions and 56,385,461
+cycles, with a 632,232-byte binary. The matched `SMALL = 64` row used
+171,624,793 instructions and 51,668,201 cycles, with a 773,560-byte binary.
+These are one-run controls with the benchmark's zero-round startup subtracted.
 
 - **All facts together gain about 1%** on the large crates, and 1% to 4% of the size. `mir2rs` already tells `rustc` what can't overflow.
 - On `wire_simd` they help ARM64 and hurt x86-64: fewer instructions, but 10% more cycles.

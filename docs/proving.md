@@ -37,7 +37,7 @@ A failed `just check` prints each open goal. The first few have what is known th
 
 `just lookup` reads the libraries that proofs get, without AnTT. It prints an import only for what a proof can name, so through modules that are all `pub`, and names the sections whose parameters a lemma takes first. `just test-prove` has AnTT take each import that it can print.
 
-A program's proven MIR goes to `.tmp/proofs/NAME.mir`. `proven` is only ever Rattle's verdict on its own MIR: a trial says `trial`, Rattle's own binary passing its tests says `tested`, and what an edit made old says `stale`. What rests on contracts of [foreign code](../rattle/native_ffi/README.md#foreign-calls), or of functions that [a library only declares](../rattle/snek_standing/README.md#the-standing-in-rattle), says `conditional`, with the names of a program's axioms or of the crates that declare a library's, and never `proven`.
+A program's proven MIR goes to `.tmp/proofs/NAME.mir`. A fresh `prove --check` invalidates old outputs and compares the MIR from the cache. Use `--check --out DIR` to also export a copy. `proven` is only ever Rattle's verdict on its own MIR: a trial says `trial`, Rattle's own binary passing its tests says `tested`, and what an edit made old says `stale`. What rests on contracts of [foreign code](../rattle/native_ffi/README.md#foreign-calls), or of functions that [a library only declares](../rattle/snek_standing/README.md#the-standing-in-rattle), says `conditional`, with the names of a program's axioms or of the crates that declare a library's, and never `proven`.
 
 **A step runs once for all checkouts.** The cache in `~/.cache/snek` keys each step by the compiler, standard library, staging implementation, command and declared inputs. Worker steps add the worker binary, and image steps add the host compiler versions. Rattle checks the files named in earlier contracts, theorems and typings again. Even a comment in one of those files can therefore rerun a dependent step. Each run checks the files it uses against their hashes. Steps can start as soon as the contracts below them are ready. A proof requires all the proofs below it.
 
@@ -56,7 +56,7 @@ What is left are the sources that a run reads, and its notes for `just status`. 
 - **Ruled out, and tested**: a copy with another byte, or one that was cut off, by a crash for example, is never used. It is made again, or its step runs again if the compressed file is damaged too. A copy that someone deletes or replaces after a run's check changes nothing for that run, whose link is to the file that it checked.
 - **Trusted**: that nobody writes into that file itself after the check. Steps get read-only copies. The owner of the shared file and other processes running as that user can still change it.
 
-**`snek prove --check` of everything takes the last pass of the same files.** It keeps what a run said that passed in `~/.cache/snek/checked`, for a day, by the hash of all that decides it: the running `snek`, the toolchain and the sandbox, each file in `rattle/`, and what foreign code is built from. It reads all of those again each time, and never takes another host's pass. `--recheck` or `SNEK_NO_CACHE=1` checks each file in the cache again, as any edit does. A pass that is taken leaves `.tmp/proofs` as it was. The key includes the runner executable. Even on a hit, the native runner hashes the compiler and checks the sandbox before `snek` prints the old result. Wall time, as the median of three runs in turn on a busy host with 32 threads, before and after:
+**`snek prove --check` of everything takes the last pass of the same files.** It keeps what a run said that passed in `~/.cache/snek/checked`, for a day, by the hash of all that decides it: the running `snek`, the toolchain and the sandbox, each file in `rattle/`, and what foreign code is built from. It reads those inputs again each time and never takes another host's pass. Each pass lists just the step keys and object hashes it used. Up to 16 workers check the sealed receipts, check that the packed objects are present and read any object whose file stamp changed. A missing or damaged dependency, or an older marker without a list, forces a normal check. Evicting an unrelated step leaves the pass intact. `--recheck` or `SNEK_NO_CACHE=1` bypasses the pass, as any edit does. A pass that is taken leaves `.tmp/proofs` as it was. The key includes the runner executable. Even on a hit, the native runner hashes the compiler and checks the sandbox before `snek` prints the old result. Wall time, as the median of three runs in turn on a busy host with 32 threads, before and after:
 
 
 | | Before | After |
@@ -69,7 +69,7 @@ What is left are the sources that a run reads, and its notes for `just status`. 
 **`snek status` checks file stamps.** After [runner setup](../rattle/snek_runner/README.md), it runs no proof steps. It can reuse a previous hash if the file's device, inode, size, `mtime`, `ctime` and mode are as they were then. `~/.cache/snek/seen` has those of the objects in the cache, and `.tmp/snek/seen` those of the compiler and of a checkout's files. `just fetch` does the same with the MIR in `~/.cache/snek/mir`, whose bytes each use of it still checks.
 
 - **Ruled out, and tested**: any write to a file, a chmod, or another file in its place has it read again, also if its size and `mtime` stay the same.
-- **Trusted, by `status` alone**: that a file whose times didn't change has the bytes that it had. A disk that loses a bit shows only when a run reads that file, or in `rattle/snek.sh cache verify`, which reads all that the cache has. No proof goes by times: `just prove` and all that writes MIR check the hash.
+- **File stamps** let `status` and the whole-tree shortcut reuse a hash for an unchanged file. A disk that loses a bit shows only when a run reads that file, or in `rattle/snek.sh cache verify`, which reads all that the cache has. No proof goes by times: `just prove` and all that writes MIR check the hash.
 
 | `snek status`, nothing changed, medians on a 32-core desktop, busy with other work | Before | Now |
 |---|---|---|
@@ -78,7 +78,11 @@ What is left are the sources that a run reads, and its notes for `just status`. 
 
 **Light steps don't wait for heavy ones.** As many steps run at once as fit into the memory and the cores of five of the largest theorems, by [weights](../snek/src/drive.rs) that we measured. With nothing proven yet, `moq_session` and `moq_mux_core` took 75 s before and 58 s with that, in two runs of each.
 
-**The cache stays small.** A run that added to it deletes, at its end, what no run used for 30 days, and then, while more than 20 GB are left, first unpacked copies and then steps, from what was used longest ago. `SNEK_CACHE_DAYS` and `SNEK_CACHE_GB` change that, or `--cache-days` and `--cache-gb`. A day of heavy work adds about 1 GB, and copies of what later runs use of that, which are about 5 times as large. All that our tree needs today is 0.6 GB of copies, beside 3.7 GB of compressed files from some days of work. A run pins what it looks up or makes until it ends, however it does, so another run never deletes that, and the cache can be larger until then. What was deleted is only a miss: its step runs again. We **tested** this with runs and deletions side by side, and with a run that is killed.
+**Cache limits.** By default, cleanup removes steps unused for 30 days. Above 20 GB it removes unpacked copies first, then steps in order of last use. Change those limits with `SNEK_CACHE_DAYS` and `SNEK_CACHE_GB` or `--cache-days` and `--cache-gb`. On a shared host with room for many agents' working sets, set `SNEK_CACHE_GB=100` to keep more results across checkouts.
+
+Runs that add to the cache share an hourly cleanup interval. A tighter limit takes effect on the next write. The Rust cache has its own interval. Run `snek cache prune --dry-run` to preview cleanup or `snek cache prune` to run it immediately. Scans leave the cache open to readers and writers. Live runs pin their steps and objects, so usage can temporarily exceed the limit. If receipts change during the scan, object deletion can wait for the next pass. A deleted step runs again when needed.
+
+Toolchains and remote staging directories expire by age, outside the size limit. Cleanup spares the current checkout's compiler, live pins, borrowed toolchain trees and locked remote directories. A toolchain installed before `snek` recorded last use gets a full age interval from its first cleanup. These rules are **tested** in the Rust host, including concurrent use, interrupted runs and damaged receipts.
 
 | `moq_wire` and the 6 crates below it, on NixOS with 64 cores, busy with other work | |
 |---|---|
@@ -273,10 +277,17 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 | Where | How to get it | What it does |
 | --- | --- | --- |
 | x86-64 Linux | The flake or [release archive](https://github.com/kixel-ai/snek/releases), with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
-| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). An executable needs LLVM's `clang`, `opt`, `llvm-link` and `llc` on `PATH` |
+| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `ld.lld` for ThinLTO |
+| ARM64 macOS | The flake or release archive | The same fetch and translation tools. A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `llvm-lto2` for ThinLTO |
 | Other hosts | The flake on Unix, or a release archive for ARM64 macOS or x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
 
 `snek toolchain --can-prove` exits with 0 where it proves, and needs no repository.
+
+Hosted builds on ARM64 Linux use `ld.lld --thinlto-jobs=<jobs>` for optimized
+multi-CGU programs. Apple and Windows targets use LLVM 23's `llvm-lto2` with
+parallel ThinLTO backend threads. The linker and LTO tool must come from the
+same pinned shell as `clang`, `opt`, `llvm-link` and `llc`. ThinLTO, linking and allocator selection are tested after Rattle has
+proved the MIR. They do not extend the proof claim beyond that MIR.
 
 What it bundles is an input of each step that sees it, so another `snek` proves a crate again only if that changed. [`standalone.sh`](../snek/tests/standalone.sh) tests all this in a new repository, and `just ci` runs it. [`release.yml`](../.github/workflows/release.yml) runs it with each archive on its own platform before it publishes any, but without the proofs, which take more memory than those hosts have.
 
