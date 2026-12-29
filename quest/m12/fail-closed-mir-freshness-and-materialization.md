@@ -27,7 +27,7 @@ Implementation steps:
 2. **Enforce `ensure_fresh` across all `snek` commands and `mir2rs::build()`:**
    - Wire full `affected::is_stale` / `ensure_fresh` (checking `.rt`, `specs/`, `lemmas/`, `proofs/`, `snek.toml`, transitive dependencies, and the active resolved `[rattle]` pin against `mir/sources.sha256`) into:
      - Unconditionally (no bypass): `snek rs materialize`, `snek rs verify-package`, `snek ffi pack` (both input crate(s) AND generated glue crates + `snek.toml` inside `sources.sha256`), and `snek upload --check`.
-     - Fail-closed by default (opt-out only via explicit `--allow-stale-mir` for local debugging): `snek rs emit`, `snek c`, `snek js`, `snek ffi`, and `snek test`.
+   - Fail-closed by default (opt-out only via explicit `--allow-stale-mir` for local debugging): `snek rs emit`, `snek c`, `snek js`, `snek ffi`, and `snek test`. The test opt-out uses a private Cargo workspace with translated Rust staged into it, leaving proof files untouched and generated Cargo source verification unconditional.
    - Fix [`snek/src/js.rs`](/snek/src/js.rs) `texts()` to use full `ensure_fresh` rather than hashing only `.rt` entries listed in `sources.sha256` (which misses `specs/`, `proofs/`, `snek.toml`, new `.rt` files, and `[rattle]` pin bumps).
    - Fix [`snek/src/affected.rs`](/snek/src/affected.rs) non-proving external-dep staleness check to reject extra/removed external dependency lines instead of matching only a single suffix line and blindly stripping `bundle::CRATES`.
    - Make `snek rs emit --out DIR` write atomically and clean stale files in `DIR` (matching `mir2rs::build()` and `materialize()`).

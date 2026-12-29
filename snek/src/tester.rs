@@ -26,7 +26,7 @@ use process::Processes;
 use scratch::Scratch;
 use snek::testing::targets::choose;
 use snek::testing::workspace::TRANSLATOR;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -79,36 +79,27 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         return cli::run_cargo(words);
     }
     let mut environment = inherited();
-    if words.allow_stale_mir {
-        environment.insert("SNEK_ALLOW_STALE_MIR".into(), "1".into());
-    }
     let (host, rustc) = cli::host(&environment, words.wants_armv7())?;
     let chosen = choose(&host, &words.targets)?;
     let repo = Repo::find()?;
-    let manifest = repo.manifest()?;
-    let freshness_repo = Repo::at(repo.root.clone())?;
-    let names: Vec<String> = if words.crates.is_empty() {
-        manifest.kept().map(|(name, _)| name.to_owned()).collect()
-    } else {
-        words
-            .crates
-            .iter()
-            .filter(|name| manifest.folder(name).is_ok())
-            .cloned()
-            .collect()
-    };
-    if !names.is_empty() {
-        crate::glue::stage_for_names(&freshness_repo, &manifest, &names)?;
-    }
     let cpus = crate::jobs::workers(thread::available_parallelism()?.get())?;
     let scratch = Scratch::new(&repo.root, cpus)?;
     scratch.join(&mut environment);
     let folder: PathBuf = scratch.folder.clone();
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
-    let checkout = Checkout::open(repo, &processes)?;
+    let debug = words
+        .allow_stale_mir
+        .then(|| scratch.folder.join("workspace"));
+    let checkout = Checkout::open(&repo, &processes, debug)?;
+    let packages = deciding::packages(&checkout, &words.crates)?;
+    let programs = checkout.programs(&packages)?;
+    if !words.allow_stale_mir {
+        crate::glue::stage_for_names(&repo, &checkout.manifest, &programs)?;
+        crate::ensure_named_fresh(&repo, &checkout.manifest, &programs)?;
+    }
     let passes = Passes::new(
         caches.join("snek/tests"),
-        words.no_cache,
+        words.no_cache || words.allow_stale_mir,
         &checkout,
         &processes,
         &rustc,
@@ -134,44 +125,6 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
             chosen.skipped.len().saturating_add(chosen.targets.len()),
             skipped.collect::<String>()
         );
-    }
-    let packages = deciding::packages(&checkout, &words.crates)?;
-    if !words.allow_stale_mir {
-        let seeds: Vec<_> = if words.crates.is_empty() {
-            names.clone()
-        } else {
-            packages.iter().cloned().collect()
-        };
-        let members = checkout.workspace.members();
-        let mut freshness = BTreeSet::new();
-        for seed in seeds {
-            if manifest.folder(&seed).is_ok() {
-                freshness.insert(seed.clone());
-            }
-            let package = if members.contains(&seed) {
-                Some(seed)
-            } else {
-                manifest
-                    .folder(&seed)
-                    .ok()
-                    .and_then(|folder| manifest.program_in(folder).map(str::to_owned))
-            };
-            if let Some(package) = package.filter(|it| members.contains(it)) {
-                freshness.extend(
-                    checkout
-                        .workspace
-                        .closure(&package)?
-                        .own
-                        .into_iter()
-                        .filter(|name| manifest.folder(name).is_ok()),
-                );
-            }
-        }
-        let freshness: Vec<_> = freshness.into_iter().collect();
-        if !freshness.is_empty() {
-            crate::glue::stage_for_names(&freshness_repo, &manifest, &freshness)?;
-            crate::ensure_named_fresh(&freshness_repo, &manifest, &freshness)?;
-        }
     }
     let mut jobs = Vec::new();
     for it in &chosen.targets {
@@ -203,7 +156,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         if jobs.iter().any(|it| it.0.is_for_size() == is_for_size) {
             written.insert(
                 is_for_size,
-                checkout.translate(is_for_size, translators, &packages, limits)?,
+                checkout.translate(is_for_size, translators, &programs, limits)?,
             );
         }
     }

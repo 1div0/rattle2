@@ -86,9 +86,7 @@ pub fn build() -> ExitCode {
                 println!("cargo::rerun-if-changed={}", path.display());
             }
         }
-        println!("cargo::rerun-if-env-changed=SNEK_ALLOW_STALE_MIR");
-        let verify_sources = std::env::var_os("SNEK_ALLOW_STALE_MIR").is_none();
-        for input in source_paths(&folder, verify_sources)? {
+        for input in source_paths(&folder)? {
             println!("cargo::rerun-if-changed={}", input.display());
         }
         // The package isn't one of them: its hash is in `HASH`, and `snek` gives it a new time whenever it is used.
@@ -153,16 +151,14 @@ fn find(here: &Path, package: &str) -> Result<PathBuf> {
 /// the package. External `COMMIT:path` entries are checked by `snek fetch` or
 /// the caller that resolved them. The two bundled build-digest markers are
 /// metadata, not filesystem paths.
-fn source_paths(folder: &Path, verify: bool) -> Result<Vec<PathBuf>> {
+fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
     let path = folder.join("mir/sources.sha256");
     let text = read(&path)?;
     let repository = repository_root(folder)?;
     if text.trim().is_empty() {
         return Err(format!("{} is empty", path.display()));
     }
-    if verify {
-        verify_settings(folder, &repository, &text)?;
-    }
+    verify_settings(folder, &repository, &text)?;
     let mut paths = Vec::new();
     for line in text.lines() {
         let (expected, name) = line
@@ -192,7 +188,7 @@ fn source_paths(folder: &Path, verify: bool) -> Result<Vec<PathBuf>> {
                 ));
             }
         };
-        if verify && proof::hash_of(&bytes) != expected {
+        if proof::hash_of(&bytes) != expected {
             return Err(format!("{name} changed since its MIR was proved"));
         }
         paths.push(file);
@@ -508,7 +504,7 @@ fn write_crate(
     exports: Option<&[String]>,
 ) -> Result<[&'static str; 6]> {
     proof::committed(folder)?;
-    source_paths(folder, std::env::var_os("SNEK_ALLOW_STALE_MIR").is_none())?;
+    source_paths(folder)?;
     let files = proof::package(folder).and_then(|it| generate(folder, it, goal, exports));
     let files = files.map_err(|error| format!("{}: {error}", folder.display()))?;
     let names = files.each_ref().map(|(name, _)| *name);
