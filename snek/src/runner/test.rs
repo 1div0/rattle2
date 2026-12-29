@@ -309,7 +309,9 @@ fn confirmation_checks_the_saved_states_and_the_pin() {
 #[test]
 #[ignore = "it needs the toolchain and the runner: rattle/test_runner.sh"]
 fn what_ran_has_to_come_from_a_verdict() {
-    let world = World::new(&format!("{TWO}\n#[test]\nfn is_two() {{ let _ = two(); }}\n"));
+    let world = World::new(&format!(
+        "{TWO}\n#[test]\nfn is_two() {{ let _ = two(); }}\n"
+    ));
     let told = world.crates(2);
     let printing = snek::plan::Printing {
         wanted: snek::answers::Wanted {
