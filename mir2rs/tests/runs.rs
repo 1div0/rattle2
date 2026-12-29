@@ -255,6 +255,26 @@ path = "main.rs"
             path,
         );
     }
+    let zero = nonzero_fixture();
+    std::fs::copy(path.join("Cargo.toml"), zero.path().join("Cargo.toml")).unwrap();
+    for (target, is_wide) in [
+        ("x86_64-unknown-linux-gnu", true),
+        ("i686-unknown-linux-gnu", false),
+    ] {
+        for export in ["one", "two"] {
+            let mut run = Command::new("cargo");
+            run.current_dir(zero.path()).args([
+                "miri",
+                "run",
+                "--offline",
+                "--target",
+                target,
+                "--",
+                export,
+            ]);
+            gives_no_zero(&mut run, is_wide);
+        }
+    }
     let (offsets, _) = offset_fixture();
     std::fs::copy(path.join("Cargo.toml"), offsets.path().join("Cargo.toml")).unwrap();
     let mut run = Command::new("cargo");
@@ -1308,6 +1328,106 @@ fn narrow_unreachable_aborts_even_without_debug_checks() {
         !output.status.success() && errors.contains("proved unreachable only for 64-bit"),
         "{errors}"
     );
+}
+
+/// The square of 2^16 is 2^32, which is zero in 32 bits.
+fn nonzero_fixture() -> tempfile::TempDir {
+    let mir = r#"
+        fn c::one(_0: usize) -> t2 {
+            term t0 = usize term t1 = impl "core::num::nonzero::impl-Integer-for-usize"
+            term t2 = core::num::nonzero::NonZero<t0, t1> term t3 = core::num::nonzero::InnerUsize
+            let _1: usize let _2: t3 let _3: t2
+            _1 = mul.wrapping usize _0, _0
+            _2 = construct t3.0(_1)
+            _3 = construct t2.0(_2)
+            return _3
+        }
+        fn c::two(_0: usize) -> t3 {
+            term t0 = usize term t1 = impl "core::num::nonzero::impl-Integer-for-usize"
+            term t2 = core::num::nonzero::NonZero<t0, t1> term t3 = generated_pair<t2, t0>
+            let _1: t2 let _2: t3
+            _1 = call c::one(_0)
+            _2 = construct t3.0(_1, _0)
+            return _2
+        }
+        type generated_pair<t0, t1> { variant(t0, t1) }
+        type core::num::nonzero::NonZero<t0, t1> { term t2 = part t1.1 variant(t2) }
+        type core::num::nonzero::InnerUsize { variant(usize) valid 1 18446744073709551615 }
+        impl "core::num::nonzero::impl-Integer-for-usize" { trait core::num::nonzero::Integer
+            term t0 = usize term t1 = core::num::nonzero::InnerUsize part t0 part t1 }"#;
+    let path = "\"core::num::nonzero::NonZero\"";
+    let interface = format!(
+        "public_fn c::one {{\nparameter side \"usize\"\nresult \"NonZero<usize>\" {path}\n}}\n\
+         public_fn c::two {{\nparameter side \"usize\"\nresult \"(NonZero<usize>, usize)\" {path}\n}}\n"
+    );
+    let folder = tempfile::tempdir().expect("a folder");
+    let write = |name: &str, text: &str| {
+        std::fs::write(folder.path().join(name), text).expect("a file");
+    };
+    write("snek.toml", "[rs]\nexports = [\"c::one\", \"c::two\"]\n");
+    let package = rattle_fixtures::package("c", &interface, mir).expect("a package");
+    let files = mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None);
+    for (name, text) in files.expect("a translation") {
+        match name {
+            "lib.rs" => {
+                let main = "
+fn main() {
+    assert_eq!((one(3).get(), two(3).0.get()), (9, 9));
+    println!(\"fits\");
+    match std::env::args().nth(1).as_deref() {
+        Some(\"one\") => println!(\"{}\", one(1 << 16)),
+        _ => println!(\"{}\", two(1 << 16).0),
+    }
+}
+";
+                write("main.rs", &(text + main));
+            }
+            _ => write(name, &text),
+        }
+    }
+    folder
+}
+
+/// Rust may take a `NonZero` to have no zero, so 32 bits have to stop before there is one.
+#[track_caller]
+fn gives_no_zero(run: &mut Command, is_wide: bool) {
+    let output = run.output().expect("it starts");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let printed = String::from_utf8_lossy(&output.stdout);
+    if is_wide {
+        assert!(output.status.success(), "{errors}");
+        assert_eq!(printed, "fits\n4294967296\n");
+        return;
+    }
+    assert!(!output.status.success(), "{printed}");
+    assert_eq!(printed, "fits\n", "{errors}");
+    assert!(
+        errors.contains("proved unreachable only for 64-bit")
+            && !errors.contains("Undefined Behavior"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_nonzero_that_wraps_to_zero_aborts_on_32_bits() {
+    let folder = nonzero_fixture();
+    let path = folder.path();
+    let rustc = |arguments: &[&str]| {
+        let mut rustc = Command::new("rustc");
+        succeeds(
+            rustc
+                .args(["--edition=2024", "-Cdebug-assertions=no", "main.rs"])
+                .args(arguments),
+            path,
+        );
+    };
+    rustc(&["-o", "main"]);
+    rustc(&["--target=wasm32-wasip1"]);
+    for export in ["one", "two"] {
+        gives_no_zero(Command::new(path.join("main")).arg(export), true);
+        let mut narrow = Command::new("wasmtime");
+        gives_no_zero(narrow.args(["main.wasm", export]).current_dir(path), false);
+    }
 }
 
 #[test]

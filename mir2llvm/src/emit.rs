@@ -219,9 +219,9 @@ pub fn translate_text(
     request: &Request,
     options: &Options,
 ) -> Result<Module> {
-    options.check()?;
+    let options = crate::check(request, options)?;
     let unit = lowered(Types::new(program), request, None)?;
-    let mut emitter = Emitter::new(&unit, request, options, false);
+    let mut emitter = Emitter::new(&unit, request, &options, false);
     emitter.allow_typed = false;
     let exports = emitter.exports(request)?;
     emitter.whole(&exports)
@@ -1137,6 +1137,10 @@ fn typed_mir_function(
         _ => return Ok(None),
     };
     own.scope.check_terms()?;
+    let returns = |emitter: &Emitter<'_>, ty| {
+        let signature = own.signature.as_ref();
+        signature.is_ok_and(|it| emitter.are_same(ty, it.result))
+    };
     if statements.len() == 1
         && let Statement::Return(Operand::Copy(parameter)) = &statements[0]
         && !signature.is_result_in_memory
@@ -1149,6 +1153,10 @@ fn typed_mir_function(
         else {
             return Ok(None);
         };
+        // The text path names what is wrong with ill-typed MIR.
+        if !returns(emitter, *parameter_id) {
+            return Ok(None);
+        }
         let Ok(parameter_form) = emitter.form(*parameter_id) else {
             return Ok(None);
         };
@@ -1223,7 +1231,7 @@ fn typed_mir_function(
         else {
             return Ok(None);
         };
-        if !emitter.are_same(field_type, local_type) {
+        if !emitter.are_same(field_type, local_type) || !returns(emitter, local_type) {
             return Ok(None);
         }
         let Ok(form) = emitter.form(local_type) else {
@@ -1344,7 +1352,7 @@ fn typed_mir_function(
     else {
         return Ok(None);
     };
-    if !emitter.are_same(current, local_type) {
+    if !emitter.are_same(current, local_type) || !returns(emitter, local_type) {
         return Ok(None);
     }
     let Ok(form) = emitter.form(local_type) else {

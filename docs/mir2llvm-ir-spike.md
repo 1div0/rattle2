@@ -58,6 +58,10 @@ sends a well-typed wrong module through the adapter: the other field's load for
 'width' and the synthetic fixture, and a constant return for 'id'. The checker
 refutes each on that function.
 
+The adapter holds a typed module to the text parser's module contract: the same
+attribute set, processor features, target-gated intrinsics and declared calls. A
+test breaks each rule and requires both paths to refuse it.
+
 The focused checks were:
 
 - 'cargo test -p mir2llvm-ir'

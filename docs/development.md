@@ -2,7 +2,7 @@
 
 ## Toolchain and staging
 
-- **Pinned compiler and stdlib:** Rattle is [pinned](../snek.toml) to one commit. `just toolchain` downloads the prebuilt compiler and proven standard library bundle into `~/.cache/snek/rattle` (building from source took 2h 10m on 24 cores; [others reproduced it byte for byte](https://github.com/anthropics/rattle/issues/13)). On ARM64 Linux, [`mir2llvm` builds the compiler](proving.md#the-arm64-bundle).
+- **Pinned compiler and stdlib:** Rattle is [pinned](../snek.toml) to one commit. `just toolchain` downloads the prebuilt compiler and proven standard library bundle into `~/.cache/snek/rattle` (building from source took 2h 10m on 24 cores; [others reproduced it byte for byte](https://github.com/anthropics/rattle/issues/13)). On ARM64 Linux and ARM64 macOS, [`mir2llvm` builds the compiler](proving.md#the-arm64-bundle).
 - **Staging:** For trusted proof steps, [`snek`](../snek/src/sandbox.rs) runs the pinned compiler in a fresh relative staging directory with read-only declared inputs and a cleared environment. This catches missing relative dependencies and prevents store mutation; it is not an OS mount namespace (deliberate absolute host reads and network access stay outside this boundary). [`rattle/sandbox.sh`](../rattle/sandbox.sh) keeps networkless `bwrap` for untrusted third-party corpora and a separate Nix root for compiler/stdlib builds.
 - **Lowering:** `mirtext` extracts MIR plus compiler-resolved signatures into a `.rpkg.zst` package, [`rattle-lower`](../rattle-lower) monomorphizes generics and tables once, and `mir2rs`, `mir2llvm`, and `snek ffi` emit target code from that lowered IR.
 
@@ -13,7 +13,7 @@ Run `just` with no arguments to list all recipes with full descriptions (defined
 ### Core and proving
 
 ```bash
-nix develop --command just ci   # run all gate checks in quest.toml (proves changed crates on x86-64/ARM64 Linux)
+nix develop --command just ci   # run all gate checks in quest.toml (proves changed crates on x86-64/ARM64 Linux and ARM64 macOS)
 just fix                        # format all files checked by `just ci`
 just fmt-check                  # check formatting without modifying files
 just docs                       # regenerate docs/catalog.md and root README index, check all links
@@ -30,7 +30,7 @@ just explain moq_wire           # explain why each step of a crate ran or was re
 just prune --dry-run            # inspect or prune old entries in ~/.cache/snek
 just migrate FROM TO            # mechanically migrate Rust crate FROM to native Rattle TO (`--rust` for Rust dialect)
 just mir [CRATE]                # prove translated programs, update mir/ hashes and answers (`--upload` also uploads)
-just lines c_abi_models         # generate source line maps for `just c --debug` (x86-64/ARM64 Linux)
+just lines c_abi_models         # generate source line maps for `just c --debug` (x86-64/ARM64 Linux and ARM64 macOS)
 just upload [CRATE]             # upload proved MIR and line maps to mir_url (`SNEK_R2_*`)
 just fetch [CRATE]              # download missing MIR for hosts without Rattle (proves nothing)
 just on azure-x64 bootstrap     # run any recipe on a synced copy on another host
