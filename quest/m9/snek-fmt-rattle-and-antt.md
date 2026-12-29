@@ -8,6 +8,9 @@ Non-goals: bulk-reformatting the ~300 frozen shadow `.rt`/`.antt` crates in `rat
 
 ## Plan
 
+Decided 2026-12-29 (maintainer, `/quest-plan` 24h PR audit):
+- ✅ Defer `snek fmt` `stdlib` bundling until the next real `[rattle].commit` pin bump that already rebuilds all three platform `stdlib` tarballs, avoiding standalone 3-platform tarball churn and backlog congestion for an opt-in formatter in an LLM-first repo (rejected: rebuilding all 3 `stdlib` tarballs solely for `snek fmt` now).
+
 Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 review):
 - ✅ Bundle static `rattle_format` and `antt` binaries inside the `stdlib` tarball and expose opt-in / changed-files-only `snek fmt [--check] [PATH...]` (rejected: building `rattle_format` on demand on every repo and skipping `antt fmt`; bulk-reformatting frozen shadow crates).
 
@@ -28,6 +31,10 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
    - Add integration tests in `snek` covering `.rt` formatting, `.rt` `--check` pass/fail, `.rt` `WouldChangeProgram`/syntax refusal, `.antt` formatting and `--check`, idempotency (formatting twice is a no-op), skipping generated `snek ffi` files in both modes, and running on permanent crates (`rattle/snek_key`, `rattle/sha256`, `rattle/mir2llvm_wide`).
    - Document `snek fmt` in [`docs/proving.md`](/docs/proving.md) and [`docs/development.md`](/docs/development.md), keeping [`just/format.sh`](/just/format.sh) free of legacy shadow-port churn (optionally adding a `just fmt-rattle` helper recipe).
    - **Proven vs tested:** the bundled `rattle_format` binary is compiled `--unproved` (via `make_on_compiler` on x86-64 and `mir2llvm` on ARM64) and is **unproved and tested only** in `snek` (upstream `kixel-ai/rattle` maintains `tools/format/specs/Formatting.antt`, which `snek`'s `--unproved` build does not re-check). `snek fmt` CLI orchestration, `--check` diffing, `antt fmt`, static bundling, and skip rules are **tested only**.
+
+## Waiting
+
+- kixel-ai/rattle: next `[rattle].commit` pin bump in [`snek.toml`](/snek.toml) that rebuilds the `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` `stdlib` tarballs (folding `rattle_format` and `antt` bundling into that rebuild instead of triggering standalone 3-platform tarball churn). Check [`snek.toml`](/snek.toml) `[rattle].commit` against `02de178b9799f273b1f11f84d6f565fd8d326263`.
 
 ## Hosts
 
