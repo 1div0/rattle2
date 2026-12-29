@@ -32,8 +32,8 @@
 			<div>
 				<p><a href="https://github.com/anthropics/rattle">Rattle</a> proves what your code does, but only compiles it for <span class="whole">x86-64</span> Linux. snek takes the same proven code everywhere else.</p>
 				<div class="actions">
-					<button class="primary" type="button" data-prompt="Read https://snek.kixel.me/llms.txt, then pick the small, pure, security-critical function in this repository that would gain the most from a proof. Write it in Rattle with a contract, prove it with `snek prove`, and call it from our code through `snek ffi`. Say exactly what is proven, what is only tested, and what you left out.">Copy agent prompt</button>
-					<a href="https://github.com/kixel-ai/snek#quickstart">Quickstart</a>
+					<button class="primary" type="button" data-prompt="Read https://snek.kixel.me/llms.txt, then pick the small, pure, security-critical function in this repository that would gain the most from a proof. Write it in Rattle with a contract, prove it with `snek prove`, and call it from our code through `snek ffi`, or `snek rs` from Rust and `snek js` in a browser. Say exactly what is proven, what is only tested, and what you left out.">Copy agent prompt</button>
+					<a href="https://github.com/kixel-ai/snek/blob/main/README.md#quickstart">Quickstart</a>
 				</div>
 			</div>
 		</main>
@@ -100,7 +100,7 @@ pub fn sum(bytes: &amp;[u8]) -&gt; u64
 						<tr><th scope="row">macOS</th><td class="runs">runs</td><td class="runs">runs</td></tr>
 						<tr><th scope="row">Windows</th><td class="runs">runs</td><td class="builds">builds, never run</td></tr>
 						<tr><th scope="row">iOS</th><td class="none">n/a</td><td class="runs">runs</td></tr>
-						<tr><th scope="row">Android</th><td class="runs">runs</td><td class="runs">runs</td></tr>
+						<tr><th scope="row">Android</th><td class="runs">runs, on Linux’s kernel</td><td class="runs">runs</td></tr>
 						<tr><th scope="row">Web</th><td class="runs" colspan="2">runs, as wasm32</td></tr>
 					</tbody>
 				</table>
@@ -155,7 +155,7 @@ _ = try frame.withUnsafeBufferPointer {
 
 <i>// a borrow, not a copy</i>
 let chunk = try cache.asRef().chunk(group, 0)!</code></pre>
-				<pre class="kotlin" tabindex="0"><code>B.Cache_new(65536, 64, 1 shl 20).use { cache -&gt;
+				<pre class="kotlin" tabindex="0"><code>B.Cache_new(65536, 64, 1L shl 20).use { cache -&gt;
     val track = B.Cache_open(cache)!!
     val group = B.Cache_begin(cache, track)!!
 
@@ -201,9 +201,10 @@ auto chunk = cache.as_ref().chunk(group, 0).value();</code></pre>
 			<div id="web">
 				<h2>In the browser.</h2>
 				<p><code>snek js</code> links your crates into one WebAssembly module, with TypeScript declarations. Fill its memory straight from a stream and lend it to a call.</p>
-				<pre tabindex="0"><code>const region = api.reserve(1500);
+				<pre tabindex="0"><code>const region = api.reserve(packet.byteLength);
 region.bytes.set(packet);
-Cache.push(cache, api.duplicate(group), region);</code></pre>
+Cache.push(cache, api.duplicate(group), region);
+api.release(region);</code></pre>
 				<a class="more" href="https://github.com/kixel-ai/snek/blob/main/docs/mir2llvm.md#for-the-web">About the web package</a>
 			</div>
 			<div id="rust">
@@ -220,37 +221,37 @@ let chunk = cache.chunk(group, 0)?;</code></pre>
 	<section class="additions" id="additions">
 		<div class="wrap">
 			<h2>Rattle, plus a bit.</h2>
-			<p class="lead">Upstream is a frozen research preview, so we keep <a href="https://github.com/kixel-ai/rattle">a fork</a> and add what shipping code needs.</p>
+			<p class="lead">Upstream is a frozen research preview, so we keep <a href="https://github.com/kixel-ai/rattle">a fork</a> and add what shipping code needs. snek moves to a new version of it now and then, so some of this isn’t in snek yet.</p>
 			<ul>
-				<li>
-					<h3>Fallible collections</h3>
-					<p><code>try_push_back</code>, <code>try_insert</code> and <code>try_zeroed</code> for the standard collections, so a full heap doesn’t have to abort.</p>
-					<a href="https://github.com/kixel-ai/rattle/pull/5">Proven in #5</a>
-				</li>
 				<li>
 					<h3>Bits and SHA-256</h3>
 					<p><code>carryless_mul</code>, <code>bit_deposit</code>, <span class="whole">SHA-256</span> rounds and <code>prefetch</code> in <code>core</code>, with contracts that say exactly what each one gives.</p>
-					<a href="https://github.com/kixel-ai/rattle/pull/6">Proven in #6</a>
-				</li>
-				<li>
-					<h3>Linux control messages</h3>
-					<p>Set the ToS or segment size of each datagram, or pass a file descriptor, with <code>send_message_with</code>. No C shim.</p>
-					<a href="https://github.com/kixel-ai/rattle/pull/25">Proven in #25</a>
-				</li>
-				<li>
-					<h3>Assembly beside C</h3>
-					<p>One program can use verified <code>asm fn</code> routines and foreign imports. Only the imports are axioms.</p>
-					<a href="https://github.com/kixel-ai/rattle/pull/51">Proven in #51</a>
-				</li>
-				<li>
-					<h3>Bigger programs</h3>
-					<p>A program with 3,200 <code>asm fn</code>s used to run out of proof steps. Its verdict now takes 2.2 seconds.</p>
-					<a href="https://github.com/kixel-ai/rattle/pull/20">Measured in #20</a>
+					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/6">Proven in #6</a>, in snek now</p>
 				</li>
 				<li>
 					<h3>ARM64 hosts</h3>
 					<p>The compiler builds for ARM64 Linux through LLVM, so you can write and prove Rattle there too.</p>
-					<a href="https://github.com/kixel-ai/rattle/pull/4">Tested in #4</a>
+					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/4">Tested in #4</a>, and <a href="https://github.com/kixel-ai/snek/blob/main/docs/proving.md#the-arm64-bundle">snek ships its own build</a></p>
+				</li>
+				<li>
+					<h3>Fallible collections</h3>
+					<p><code>try_push_back</code>, <code>try_insert</code> and <code>try_zeroed</code> for the standard collections, so a full heap doesn’t have to abort.</p>
+					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/5">Proven in #5</a>, not in snek yet</p>
+				</li>
+				<li>
+					<h3>Linux control messages</h3>
+					<p>Set the ToS or segment size of each datagram, or pass a file descriptor, with <code>send_message_with</code>. No C shim.</p>
+					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/25">Proven in #25</a>, not in snek yet</p>
+				</li>
+				<li>
+					<h3>Assembly beside C</h3>
+					<p>One program can use verified <code>asm fn</code> routines and foreign imports. Only the imports are axioms.</p>
+					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/51">Proven in #51</a>, not in snek yet</p>
+				</li>
+				<li>
+					<h3>Bigger programs</h3>
+					<p>A program with 3,200 <code>asm fn</code>s used to run out of proof steps. Its verdict now takes 2.2 seconds.</p>
+					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/20">Measured in #20</a>, not in snek yet</p>
 				</li>
 			</ul>
 			<a class="more" href="https://github.com/kixel-ai/rattle/pulls">See what’s in review</a>
@@ -299,7 +300,7 @@ let chunk = cache.chunk(group, 0)?;</code></pre>
 				<p>Rattle’s proof is about its 64-bit MIR. snek starts there, so what comes after is checked, but not proven.</p>
 			</div>
 			<dl>
-				<div><dt>Proven</dt><dd>The MIR does what its contracts say, for every input.</dd></div>
+				<div><dt>Proven</dt><dd>The MIR does what its contracts say, for every input. Where code calls out, such as to a cipher or to Python, the proof assumes that the other side keeps to a written contract.</dd></div>
 				<div><dt>Validated</dt><dd>The LLVM IR means the same as the MIR. SMT solvers check it for ten crates, on x86-64 Linux and wasm32.</dd></div>
 				<div><dt>Tested</dt><dd>Everything after that: LLVM, the runtime, the Rust and each binding, against recorded answers from Rattle’s own interpreter.</dd></div>
 				<div><dt>Refused</dt><dd>Whatever snek can’t translate, by name.<samp>error: `boundary::asked`: Go has no binding for a callback yet</samp></dd></div>

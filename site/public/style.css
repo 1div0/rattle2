@@ -49,6 +49,7 @@ main p { font-size: 1.25rem; line-height: 1.42; font-weight: 500 }
 .actions > :hover { background: #fff; color: var(--violet) }
 .actions .primary { background: var(--lime); border-color: var(--lime); color: var(--night) }
 .actions .primary:hover { background: #fff; border-color: #fff }
+.prompt { width: 100%; height: 9rem; margin-top: 1rem; border: none; border-radius: .6rem; padding: .8rem 1rem; font: .85rem/1.5 Jet, monospace }
 
 /* It slithers in once, and then flicks its tongue. */
 @media (prefers-reduced-motion: no-preference) {
@@ -118,7 +119,8 @@ tbody td { padding: .55rem 1rem; line-height: 1.35; border-radius: .5rem }
 .additions ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 clamp(2rem, 4vw, 3.5rem); margin-top: 3rem }
 .additions li { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: .6rem; border-top: 2px solid var(--night); padding-block: 1.1rem 2.5rem }
 .additions li p { font-size: 1.1rem; line-height: 1.45 }
-.additions li a { justify-self: start; font-weight: 600; font-size: 1.05rem }
+.additions .status { font-size: 1.05rem }
+.status a { font-weight: 600 }
 .additions .more { margin-top: 0 }
 
 dl > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1.5rem; padding-block: 1.05rem; border-top: 2px solid #ddd5f7 }

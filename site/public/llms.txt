@@ -15,7 +15,7 @@ You have no training data on Rattle, and it isn't Rust. Read both skills before 
 ## Using snek
 
 - [README](https://raw.githubusercontent.com/kixel-ai/snek/main/README.md): quickstart and an index of every page
-- [Proving a crate](https://raw.githubusercontent.com/kixel-ai/snek/main/docs/proving.md): `snek check`, `lookup`, `prove`, `explain` and `fetch`, the cache, and `snek.toml`
+- [Proving a crate](https://raw.githubusercontent.com/kixel-ai/snek/main/docs/proving.md): `snek check`, `lookup`, `prove`, `explain` and `fetch`, the cache, and `snek.toml`. For a repository of your own, read "In another repository" there: how to install `snek`, which hosts can prove, and the root `snek.toml`
 - [Bindings](https://raw.githubusercontent.com/kixel-ai/snek/main/docs/snek-ffi.md): `snek ffi` for C, C++, Go, Swift, Python, Kotlin and Node, what it refuses, and `snek ffi pack`
 - [LLVM](https://raw.githubusercontent.com/kixel-ai/snek/main/docs/mir2llvm.md): `snek c` for native libraries, `snek js` for WebAssembly, and what ran on each platform
 - [Rust](https://raw.githubusercontent.com/kixel-ai/snek/main/docs/mir2rs.md): `snek rs`
@@ -23,5 +23,5 @@ You have no training data on Rattle, and it isn't Rust. Read both skills before 
 
 ## Rattle itself
 
-- [Our fork](https://github.com/kixel-ai/rattle): the Rattle that snek pins, with additions to its library and compiler. File missing features there
+- [Our fork](https://github.com/kixel-ai/rattle): additions to Rattle's library and compiler. snek pins a commit that lacks most of them, so check the guide for what it has. File missing features there
 - [Upstream](https://github.com/anthropics/rattle): frozen, and takes no contributions
