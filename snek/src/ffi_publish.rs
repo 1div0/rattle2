@@ -262,7 +262,7 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         source_tag_check(&repo.root, &metadata.name, &metadata.version, &commit)?;
         source_reservation(&repo.root, &metadata.name, &metadata.version, &commit)?;
     }
-    dispatch(
+    if let Err(error) = dispatch(
         &repo,
         &metadata,
         &artifacts,
@@ -272,7 +272,18 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         request.maven_group.as_deref(),
         &commit,
         request.dry_run,
-    )?;
+    ) {
+        if !request.dry_run {
+            let reference = format!(
+                "refs/snek/ffi-pending/{}-v{}",
+                metadata.name, metadata.version
+            );
+            return Err(error.context(format!(
+                "release reservation {reference} remains. After confirming that no destination was published, clear it with `git push origin :{reference}` before retrying another commit"
+            )));
+        }
+        return Err(error);
+    }
     if !request.dry_run {
         source_tag(&repo.root, &metadata.name, &metadata.version, &commit)?;
         source_reservation_clear(&repo.root, &metadata.name, &metadata.version)?;
@@ -1110,7 +1121,7 @@ fn check_baseline(
     }
     ensure!(
         !c_required || lock.is_file(),
-        "C-family publishing requires the current api.json lock"
+        "C-family publishing requires the current api.json lock (or --baseline at a commit that contains it)"
     );
     if let Some(old) = &old_lock {
         let old = Lock::read(old).map_err(anyhow::Error::msg)?;
@@ -2602,9 +2613,26 @@ fn maven_credentials() -> Option<(String, String)> {
             .children()
             .find(|child| child.has_tag_name(name))
             .and_then(|child| child.text())
-            .map(str::to_owned)
+            .and_then(resolve_maven_setting)
     };
     Some((value("username")?, value("password")?))
+}
+
+fn resolve_maven_setting(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.starts_with('{') && value.ends_with('}') {
+        return None;
+    }
+    if let Some(name) = value
+        .strip_prefix("${env.")
+        .and_then(|it| it.strip_suffix('}'))
+    {
+        return std::env::var(name).ok().filter(|it| !it.is_empty());
+    }
+    if value.contains("${") || value.contains('}') {
+        return None;
+    }
+    Some(value.to_owned())
 }
 
 fn curl_config_escape(value: &str) -> String {
@@ -2893,7 +2921,7 @@ fn destination(
     run_required(
         "git",
         &["clone".into(), remote.into(), clone.display().to_string()],
-        None,
+        Some(&repo.root),
     )?;
     for entry in fs::read_dir(&clone)? {
         let entry = entry?;
@@ -3526,6 +3554,238 @@ mod test {
             "github.com/kixel-ai/video-go/v2"
         );
         assert!(go_module_path("./demo").is_err());
+    }
+
+    #[test]
+    fn phase_gates_refuse_interface_and_api_breaks() {
+        let root = tempfile::tempdir().expect("temporary root");
+        fs::write(
+            root.path().join("snek.toml"),
+            "[release.policy]\ndemo = \"fix\"\n",
+        )
+        .expect("policy");
+        let ceiling = active_ceiling(root.path(), "demo", None, None, false)
+            .expect("ceiling")
+            .expect("configured ceiling");
+        assert!(!ceiling.allows(Level::Additive));
+        assert!(!ceiling.allows(Level::Breaking));
+        assert!(ceiling.allows(Level::None));
+
+        fs::write(
+            root.path().join("snek.toml"),
+            "[release.policy]\ndemo = \"additive\"\n",
+        )
+        .expect("additive policy");
+        let ceiling = active_ceiling(root.path(), "demo", None, None, false)
+            .expect("ceiling")
+            .expect("configured ceiling");
+        assert!(ceiling.allows(Level::Additive));
+        assert!(!ceiling.allows(Level::Breaking));
+
+        let mut checkout = std::env::current_dir().expect("current directory");
+        while !checkout.join("rattle/boundary/mir/rpkg.sha256").is_file() {
+            checkout = checkout.parent().expect("repository root").to_owned();
+        }
+        let package =
+            rattle_ir::proof::package(&checkout.join("rattle/boundary")).expect("boundary package");
+        let exported = package
+            .interface
+            .functions
+            .keys()
+            .next()
+            .expect("exported function")
+            .clone();
+        let mut interface_break = package.clone();
+        interface_break
+            .interface
+            .functions
+            .remove(&exported)
+            .expect("remove exported function");
+        let report = snek_semver::diff_with_export_lists(
+            &package,
+            &interface_break,
+            std::slice::from_ref(&exported),
+            &[],
+            &[],
+            &[],
+        );
+        assert!(
+            !report.breaks.is_empty(),
+            "exported Interface break was missed"
+        );
+        assert!(!ceiling.allows(Level::Breaking));
+
+        let hidden = package
+            .interface
+            .functions
+            .keys()
+            .nth(1)
+            .expect("internal function")
+            .clone();
+        let mut internal_change = package.clone();
+        let signature = internal_change
+            .interface
+            .functions
+            .get_mut(&hidden)
+            .expect("internal signature");
+        signature.is_total = !signature.is_total;
+        let report = snek_semver::diff_with_export_lists(
+            &package,
+            &internal_change,
+            std::slice::from_ref(&exported),
+            std::slice::from_ref(&exported),
+            &[],
+            &[],
+        );
+        assert!(
+            report.breaks.is_empty(),
+            "unexported change gated the release"
+        );
+        assert!(!report.notes.is_empty(), "unexported change was not noted");
+
+        let old_text =
+            fs::read_to_string(checkout.join("rattle/slab/api.json")).expect("slab API lock");
+        let mut changed: Value = serde_json::from_str(&old_text).expect("API JSON");
+        changed["api"]["functions"]
+            .as_array_mut()
+            .expect("functions")
+            .pop()
+            .expect("API function");
+        let old = Lock::read(&old_text).expect("old API lock");
+        let new = Lock::read(&serde_json::to_string(&changed).expect("changed API lock"))
+            .expect("new API lock");
+        assert!(!old.changes(&new).expect("API diff").breaks.is_empty());
+        assert!(!ceiling.allows(Level::Breaking));
+    }
+
+    #[test]
+    fn stale_mir_digest_is_refused_before_publication() {
+        let root = tempfile::tempdir().expect("temporary root");
+        fs::write(root.path().join("snek.toml"), "[release]\n").expect("root manifest");
+        let mir = root.path().join("rattle/demo/mir");
+        fs::create_dir_all(&mir).expect("mir folder");
+        fs::write(mir.join("rpkg.sha256"), b"current").expect("mir digest");
+        let repo = Repo::at(root.path().to_owned()).expect("repo");
+        let manifest = repo.manifest().expect("manifest");
+        let metadata = Metadata {
+            schema: 1,
+            name: "demo".into(),
+            cargo_name: "demo".into(),
+            version: "1.0.0".into(),
+            source_commit: "commit".into(),
+            rattle_commit: "rattle".into(),
+            mir: BTreeMap::from([("demo".into(), snek::Digest::of(b"stale").to_string())]),
+            artifacts: Vec::new(),
+        };
+        let error = verify_mir(&repo, &manifest, &metadata).expect_err("stale MIR");
+        assert!(
+            error
+                .to_string()
+                .contains("differs from the current committed")
+        );
+    }
+
+    #[test]
+    fn maven_settings_placeholders_are_never_sent_as_credentials() {
+        assert_eq!(resolve_maven_setting("${env.MAVEN_TOKEN}"), None);
+        assert_eq!(resolve_maven_setting("{encrypted}"), None);
+        assert_eq!(resolve_maven_setting("${settings.token}"), None);
+        assert_eq!(resolve_maven_setting("token"), Some("token".into()));
+    }
+
+    #[test]
+    fn destinations_commit_and_tag_go_and_swift_packages() {
+        let root = tempfile::tempdir().expect("temporary root");
+        fs::write(
+            root.path().join("snek.toml"),
+            "repository = \"kixel-ai/snek\"\n[release]\n",
+        )
+        .expect("root manifest");
+        fs::create_dir(root.path().join("rattle")).expect("rattle folder");
+        git_test(root.path(), &["init", "-q"]);
+
+        let make_remote = |name: &str| {
+            let remote = tempfile::tempdir().expect("bare remote");
+            git_test(remote.path(), &["init", "--bare", "-q"]);
+            let import = root.path().join("github.com/kixel-ai");
+            fs::create_dir_all(&import).expect("import path");
+            std::os::unix::fs::symlink(remote.path(), import.join(format!("{name}.git")))
+                .expect("import symlink");
+            (remote, format!("github.com/kixel-ai/{name}.git"))
+        };
+        let (go_remote, go_url) = make_remote("demo-go");
+        let (swift_remote, swift_url) = make_remote("demo-swift");
+        let files = tempfile::tempdir().expect("artifacts");
+        let go_archive = files.path().join("demo-1.0.0-go.tar.gz");
+        let gzip = flate2::write::GzEncoder::new(
+            File::create(&go_archive).expect("go archive"),
+            flate2::Compression::best(),
+        );
+        let mut tar = tar::Builder::new(gzip);
+        let go_mod = b"module old.example/demo\n\ngo 1.22\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_size(go_mod.len() as u64);
+        tar.append_data(&mut header, "go.mod", &go_mod[..])
+            .expect("go.mod");
+        tar.into_inner().expect("go tar").finish().expect("go gzip");
+
+        let swift_archive = files.path().join("demo-1.0.0.xcframework.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&swift_archive).expect("swift archive"));
+        let options = zip::write::SimpleFileOptions::default();
+        let package = "// swift-tools-version: 5.9\n.binaryTarget(name: \"C_demo\", path: \"demo.xcframework\")\n";
+        zip.start_file("Package.swift", options)
+            .expect("Package.swift");
+        zip.write_all(package.as_bytes())
+            .expect("Package.swift body");
+        zip.finish().expect("swift zip");
+
+        let repo = Repo::at(root.path().to_owned()).expect("repo");
+        let metadata = Metadata {
+            schema: 1,
+            name: "demo".into(),
+            cargo_name: "demo".into(),
+            version: "1.0.0".into(),
+            source_commit: "commit".into(),
+            rattle_commit: "rattle".into(),
+            mir: BTreeMap::new(),
+            artifacts: Vec::new(),
+        };
+        destination(
+            &repo,
+            &metadata,
+            &[go_archive],
+            &go_url,
+            true,
+            "commit",
+            false,
+        )
+        .expect("publish Go destination");
+        let go_mod = git_test(
+            go_remote.path(),
+            &["--git-dir", ".", "show", "v1.0.0:go.mod"],
+        );
+        assert!(go_mod.starts_with("module github.com/kixel-ai/demo-go\n"));
+
+        destination(
+            &repo,
+            &metadata,
+            &[swift_archive],
+            &swift_url,
+            false,
+            "commit",
+            false,
+        )
+        .expect("publish Swift destination");
+        let swift = git_test(
+            swift_remote.path(),
+            &["--git-dir", ".", "show", "1.0.0:Package.swift"],
+        );
+        assert!(swift.contains("releases/download/demo-ffi-v1.0.0/demo-1.0.0.xcframework.zip"));
+        assert!(swift.contains(&hex(Sha256::digest(
+            fs::read(&files.path().join("demo-1.0.0.xcframework.zip")).expect("swift bytes")
+        ))));
     }
 
     #[test]

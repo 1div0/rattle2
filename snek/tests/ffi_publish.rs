@@ -195,7 +195,7 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
     executable(
         &stubs.path().join("git"),
         &format!(
-            "#!/bin/sh\nif [ \"$1\" = ls-remote ] && [ \"$3\" = origin ]; then exit 0; fi\nif [ \"$1\" = push ]; then printf 'git %s\\n' \"$*\" >> \"$FFI_LOG\"; exit 0; fi\nexec {real_git} \"$@\"\n"
+            "#!/bin/sh\nif [ \"$1\" = ls-remote ] && {{ [ \"$2\" = origin ] || [ \"$3\" = origin ]; }}; then exit 0; fi\nif [ \"$1\" = push ]; then printf 'git %s\\n' \"$*\" >> \"$FFI_LOG\"; exit 0; fi\nexec {real_git} \"$@\"\n"
         ),
     );
     executable(
