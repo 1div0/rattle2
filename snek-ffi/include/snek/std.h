@@ -28,8 +28,8 @@ extern "C" {
 
 /** A non-null, maximally aligned address for an empty caller-owned view. It is never dereferenced. */
 static inline const void *snek_empty_ptr(void) {
-    SNEK_ALIGNAS(max_align_t) static const unsigned char empty = 0;
-    return &empty;
+	SNEK_ALIGNAS(max_align_t) static const unsigned char empty = 0;
+	return &empty;
 }
 
 /** A u128, or an i128's bits: lo holds its low 64 bits and hi its high 64. */

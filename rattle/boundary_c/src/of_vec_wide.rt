@@ -35,12 +35,6 @@ pub unsafe fn boundary_Vec_Wide_as_ref(c_self: Option<&boundary_Vec_Wide>, c_sta
     boundary_Vec_Wide_ref { lent }
 }
 
-pub unsafe fn boundary_Vec_Wide_ref_hold(source: boundary_Vec_Wide_ref, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.borrow(source.lent)
-}
-
 pub unsafe fn boundary_Vec_Wide_new(c_room: usize) -> Option<boundary_Vec_Wide>
     requires { ⊤ }
 {

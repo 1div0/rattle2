@@ -110,3 +110,24 @@ pub fn sum_after(page: &Page, then: &mut (dyn FnMut() + Unconditional + Drop)) -
     }
     sum
 }
+
+/// Exchanges the bytes of two lists as far as both go. A call that lends it the same bytes twice is refused.
+pub fn exchange(one: &mut [u8], other: &mut [u8]) {
+    for (a, b) in one.iter_mut().zip(other.iter_mut()) {
+        let it = *a;
+        *a = *b;
+        *b = it;
+    }
+}
+
+/// Copies as many bytes as both have room for.
+pub fn copied(to: &mut [u8], from: &[u8]) {
+    for (a, b) in to.iter_mut().zip(from.iter()) {
+        *a = *b;
+    }
+}
+
+/// Lends the same bytes on. A caller that only shows its own can't have them back as a borrow, as nothing could check that.
+pub fn same(bytes: &[u8]) -> &[u8] {
+    bytes
+}

@@ -35,12 +35,6 @@ pub unsafe fn boundary_Vec_Acked_as_ref(c_self: Option<&boundary_Vec_Acked>, c_s
     boundary_Vec_Acked_ref { lent }
 }
 
-pub unsafe fn boundary_Vec_Acked_ref_hold(source: boundary_Vec_Acked_ref, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.borrow(source.lent)
-}
-
 pub unsafe fn boundary_Vec_Acked_new(c_room: usize) -> Option<boundary_Vec_Acked>
     requires { ⊤ }
 {

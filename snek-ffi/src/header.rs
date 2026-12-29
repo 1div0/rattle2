@@ -1,7 +1,7 @@
 //! The C header of an [`Abi`].
 
 use crate::abi::{Abi, Own, Sig, Ty};
-use crate::ir::{Field, Form, Function, Int, Object, Type};
+use crate::ir::{Field, Function, Int, Object, Type};
 use crate::name::{escape, join, member, parameter};
 use std::collections::BTreeSet;
 
@@ -167,7 +167,12 @@ const char *{library}_status_message(snek_status status);
  * known, or for a status but SNEK_STATUS_EXCLUSIVE and SNEK_STATUS_BORROWED. */
 const char *{library}_status_holder(void);
 
-/** A zero-initialized hold token. Only the typed *_hold functions may fill it. */
+/** What keeps a borrow open, to read it in place whatever other threads do. Start it as all zeros, which holds nothing. T_ref_hold and
+ * T_mut_hold fill it, and until {library}_hold_release a call that would end the borrow fails. The holder of a T_mut may write through
+ * the address, and is the only one. It allocates nothing. Copy it nowhere, and let one thread at a time use it.
+ *
+ * Filling one that holds something fails with SNEK_STATUS_BORROWED, and leaves it as it was. Releasing one that holds nothing fails
+ * with SNEK_STATUS_OUTLIVED and does nothing, so a second release is harmless. The address is NULL and the length 0 then. */
 typedef struct {library}_hold {{
 	uint64_t room[{HOLD_WORDS}];
 }} {library}_hold;
@@ -186,8 +191,9 @@ size_t {library}_hold_len(const {library}_hold *held);
  *
  * A `T_ref` is a borrow, `&T`: a value with nothing to free, of which a copy is the same borrow. T_as_ref makes one of a handle,
  * and functions lend them. Each use checks it, and fails with SNEK_STATUS_OUTLIVED once what lent it was changed, moved out or
- * freed. Borrow fields are private opaque tokens. Use the generated accessors for a view's address and length, and use a typed
- * hold function when a borrowed view must stay open across calls. A zero token is none only where the API says `Option`.
+ * freed. Its words are private: only the functions here make one or change it. Text and lists of numbers can be read in place, while a
+ * {library}_hold holds them. T_ref_len is how many items it has. Where a function takes or gives an `Option`, none is a T_ref that is
+ * all zeros, for which T_ref_is_some is false. None anywhere else ends the program, and so does a number that no variant of an enum has.
  *
  * Every other struct is a plain value, which is copied as C copies it.
  *
@@ -198,27 +204,26 @@ size_t {library}_hold_len(const {library}_hold *held);
             let name = abi.object(i);
             self.line(format!("typedef struct {name} {name};"));
             let form = &object.form;
-            let item = match (form, form.block()) {
-                (Form::String, _) => "char".to_string(),
-                (_, Some(item)) => declare(&abi.ty(item), "", abi),
-                _ => "void".into(),
-            };
-            let borrow = |name: String, ptr: String| {
-                format!(
-                    "typedef struct {name} {{\n\t/* Private token. Construct it with the generated view function. */\n\tuint64_t _snek_opaque[4];\n}} {name};\n\nstatic inline bool {name}_is_some({name} it) {{\n\treturn it._snek_opaque[0] || it._snek_opaque[1] || it._snek_opaque[2] || it._snek_opaque[3];\n}}\nstatic inline size_t {name}_len({name} it) {{ return (size_t)it._snek_opaque[1]; }}\nstatic inline {ptr} *{name}_ptr({name} it) {{ return ({ptr} *)(uintptr_t)it._snek_opaque[0]; }}\n"
-                )
+            let borrow = |name: &str| {
+                let mut text = format!(
+                    "typedef struct {name} {{\n\tuint64_t _snek_opaque[4];\n}} {name};\nstatic inline bool {name}_is_some({name} it) {{\n\treturn it._snek_opaque[0] != 0;\n}}"
+                );
+                if form.is_sliced() {
+                    text += &format!(
+                        "\nstatic inline size_t {name}_len({name} it) {{\n\treturn (size_t)it._snek_opaque[1];\n}}"
+                    );
+                }
+                if form.is_readable() {
+                    text +=
+                        &format!("\nsnek_status {name}_hold({name} self, {library}_hold *held);");
+                }
+                text + "\n"
             };
             self.out += &comment(alone(object), "");
-            let ref_name = join(&name, "ref");
-            self.line(borrow(ref_name.clone(), format!("const {item}")));
-            if form.is_sliced() {
-                self.line(format!("snek_status {name}_ref_hold({ref_name} value, {library}_hold *out);"));
-            }
+            self.line(borrow(&join(&name, "ref")));
             if form.is_bytes() {
                 self.line("/** `&mut [u8]`: a borrow whose bytes the caller may change, until it uses what lent it. */");
-                let mut_name = join(&name, "mut");
-                self.line(borrow(mut_name.clone(), item));
-                self.line(format!("snek_status {name}_mut_hold({mut_name} value, {library}_hold *out);"));
+                self.line(borrow(&join(&name, "mut")));
             }
         }
 
@@ -359,17 +364,10 @@ size_t {library}_hold_len(const {library}_hold *held);
     /// A function that an object has for its handle.
     fn own(&mut self, i: usize, own: Own, sig: &Sig, about: &str) {
         let name = self.abi.object(i);
-        let item = self.abi.api.objects[i].form.block();
-        let item = item.map_or(String::new(), |it| named(&self.abi.ty(it), self.abi));
         let (docs, body) = match own {
             Own::Free => (format!("{about}\n\nFree the handle, and drop its value if it still has one."), None),
-            Own::AsRef if sig.has_status() => (
-                "A borrow of all of it. Copies and allocates nothing.".to_string(),
-                None,
-            ),
             Own::AsRef => (
-                "A borrow of the handle's value, which is checked as the handle is, and lives as the handle does. Copies and allocates nothing."
-                    .to_string(),
+                "A borrow of all of it. Copies and allocates nothing.".to_string(),
                 None,
             ),
             Own::AsMut => (
@@ -382,11 +380,11 @@ size_t {library}_hold_len(const {library}_hold *held);
                     "A borrow of the caller's own, which nothing checks: it has to stay as it is for as long as anything borrows from it. Copies \
                      and allocates nothing. {name}_clone makes a handle of its own. A null ptr is an empty one if len is 0, and else a null one."
                 ),
-                Some(view(&join(&name, "ref"), &format!("const {item}"), &item)),
+                Some(VIEW),
             ),
             Own::ViewMut => (
                 format!("As {name}_view, for a function to change. Nothing else may use the bytes meanwhile."),
-                Some(view(&join(&name, "mut"), &item, &item)),
+                Some(VIEW),
             ),
             Own::ViewText => (
                 format!(
@@ -447,11 +445,10 @@ size_t {library}_hold_len(const {library}_hold *held);
     }
 }
 
-/// The borrow of C's own `ptr` and `len`, to which `pointee` is what `ptr` points at. An empty one gets an address that isn't null and is
-/// aligned, as Rattle's slices need. Any other null stays null, so that a call that needs it aborts.
-fn view(name: &str, _pointee: &str, _item: &str) -> String {
-    format!("(({name}){{ {{(uint64_t)(uintptr_t)(len ? (const void *)(ptr) : snek_empty_ptr()), (uint64_t)(len), 0, 0}} }})")
-}
+/// The borrow of C's own `ptr` and `len`. An empty one gets an address that isn't null and is aligned, as Rattle's slices need. Any other
+/// null stays null, so that a call that needs it aborts.
+const VIEW: &str =
+    "{ {(uint64_t)(uintptr_t)(len ? (const void *)ptr : snek_empty_ptr()), len, 0, 0} }";
 
 /// The declaration of a function, whose result a caller must use if it gives the library's name.
 fn prototype(sig: &Sig, library: Option<&str>, abi: &Abi) -> String {

@@ -13,6 +13,18 @@ use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
 
+pub unsafe fn boundary_Bytes_ref_hold(c_self: boundary_Bytes_ref, c_held: &mut Hold) -> i32
+    requires { ⊤ }
+{
+    c_held.borrow(c_self.lent)
+}
+
+pub unsafe fn boundary_Bytes_mut_hold(c_self: boundary_Bytes_mut, c_held: &mut Hold) -> i32
+    requires { ⊤ }
+{
+    c_held.loan(c_self.lent)
+}
+
 pub unsafe fn boundary_Bytes_free(c_self: Option<boundary_Bytes>)
     requires { ⊤ }
 {
@@ -47,18 +59,6 @@ pub unsafe fn boundary_Bytes_as_mut(c_self: Option<&boundary_Bytes>, c_status: O
         Ok(it) => it,
     };
     boundary_Bytes_mut { lent: call::lend_mut(own.own(), |it| it.as_mut_slice()) }
-}
-
-pub unsafe fn boundary_Bytes_ref_hold(source: boundary_Bytes_ref, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.borrow(source.lent)
-}
-
-pub unsafe fn boundary_Bytes_mut_hold(source: boundary_Bytes_mut, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.loan(source.lent)
 }
 
 pub unsafe fn boundary_Bytes_zeroed(c_len: usize) -> Option<boundary_Bytes>

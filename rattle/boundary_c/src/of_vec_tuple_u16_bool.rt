@@ -35,12 +35,6 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_as_ref(c_self: Option<&boundary_Vec_tu
     boundary_Vec_tuple_u16_bool_ref { lent }
 }
 
-pub unsafe fn boundary_Vec_tuple_u16_bool_ref_hold(source: boundary_Vec_tuple_u16_bool_ref, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.borrow(source.lent)
-}
-
 pub unsafe fn boundary_Vec_tuple_u16_bool_new(c_room: usize) -> Option<boundary_Vec_tuple_u16_bool>
     requires { ⊤ }
 {

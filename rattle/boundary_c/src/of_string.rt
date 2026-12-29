@@ -13,6 +13,12 @@ use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
 
+pub unsafe fn boundary_String_ref_hold(c_self: boundary_String_ref, c_held: &mut Hold) -> i32
+    requires { ⊤ }
+{
+    c_held.text(c_self.lent)
+}
+
 pub unsafe fn boundary_String_free(c_self: Option<boundary_String>)
     requires { ⊤ }
 {
@@ -45,12 +51,6 @@ pub unsafe fn boundary_String_view(c_text: &'static [u8], c_out: &mut Slot<bound
             true
         }
     }
-}
-
-pub unsafe fn boundary_String_ref_hold(source: boundary_String_ref, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.text(source.lent)
 }
 
 pub unsafe fn boundary_String_clone(c_self: boundary_String_ref, c_status: Option<&mut i32>) -> Option<boundary_String>

@@ -262,7 +262,7 @@ fn a_handle_alone() {
     ];
     has(
         proofs(vec![object(Form::Hidden, true, methods)], vec![]),
-        &["cross-Packed"]
+        &["cross-Packed"],
     );
 }
 

@@ -10,7 +10,7 @@
 //! Every C function gets its arguments and gives its results by value, so that Go has no memory to pin or to allocate for them.
 //! Only a borrow of Go's own memory has a pointer to it, as a parameter of its own, which cgo then doesn't look behind.
 
-use crate::abi::{Abi, Own, Sig, Ty};
+use crate::abi::{Abi, Own, Ty};
 use crate::header::{self, declare};
 use crate::ir::{Access, Arg, Field, Form, Function, Int, Mutability, Receiver, Type, Variant};
 use crate::name::{escape, join, snake};
@@ -43,24 +43,19 @@ pub fn files_without(library: &crate::Library, left_out: &[&str]) -> Result<crat
     let (package, library) = (package(&abi), &abi.prefix);
     let upper = library.to_uppercase();
     let crates = abi.api.crates.join(", ");
-    let hold_cases: String = abi
-        .api
-        .objects
-        .iter()
-        .enumerate()
-        .filter(|(_, it)| it.form.is_sliced())
-        .map(|(i, it)| {
-            let c = abi.object(i);
-            let kind = i + 1;
-            let mut case = format!(
-                "\tcase {kind}: status = is_mut ? C.go_{c}_mut_hold_words(C.uint64_t(a), C.uint64_t(b), C.uint64_t(c), C.uint64_t(d), held) : C.go_{c}_ref_hold_words(C.uint64_t(a), C.uint64_t(b), C.uint64_t(c), C.uint64_t(d), held); break;\n"
-            );
-            if !it.form.is_bytes() {
-                case = format!(
-                    "\tcase {kind}: status = C.go_{c}_ref_hold_words(C.uint64_t(a), C.uint64_t(b), C.uint64_t(c), C.uint64_t(d), held); break;\n"
-                );
-            }
-            case
+    // Go has one hold for all types, as a generic function can't pick among C's.
+    let holds: String = (abi.api.objects.iter().enumerate())
+        .filter(|(_, it)| it.form.is_readable())
+        .flat_map(|(i, it)| {
+            let suffixes: &[&str] = if it.form.is_bytes() { &["ref", "mut"] } else { &["ref"] };
+            suffixes.iter().map(move |suffix| (i, *suffix))
+        })
+        .map(|(i, suffix)| {
+            format!(
+                "\tcase {}:\n\t\tc = C.go_{}_{suffix}_hold(C.uint64_t(at[0]), C.uint64_t(at[1]), C.uint64_t(at[2]), C.uint64_t(at[3]), held)\n",
+                kind(i, suffix == "mut"),
+                abi.object(i)
+            )
         })
         .collect();
     let code = format!(
@@ -87,17 +82,19 @@ package {package}
 /*
 #include "{library}.h"
 
-// A borrow, with its opaque token copied into C's private representation. Go never constructs a token for a library value.
-typedef struct {{ uintptr_t at; size_t len; uint64_t a, b, c, d; }} go_ref;
-typedef struct {{ const uint8_t *own; uintptr_t at; size_t len; uint64_t a, b, c, d; }} go_span;
-#define GO_REF(type, it) (go_ref){{(uintptr_t)(it)._snek_opaque[0], (size_t)(it)._snek_opaque[1], (it)._snek_opaque[0], (it)._snek_opaque[1], (it)._snek_opaque[2], (it)._snek_opaque[3]}}
+// A borrow's own words, whose address may be none that Go's garbage collector allows in a pointer, and one of items that Go can read.
+typedef struct {{ uint64_t at[4]; }} go_ref;
+typedef struct {{ const uint8_t *own; uint64_t at[4]; }} go_span;
+#define GO_WORDS(it) {{(it)._snek_opaque[0], (it)._snek_opaque[1], (it)._snek_opaque[2], (it)._snek_opaque[3]}}
+#define GO_REF(it) (go_ref){{GO_WORDS(it)}}
 // Where a borrow of Go's own memory leads if it has no items, as its own address may be that of the memory behind, which Go's garbage
 // collector may refuse in a pointer. It is aligned for every item.
 static const uint64_t go_nothing = 0;
-#define GO_SPAN(type, it) (go_span){{{own}, (uintptr_t)(it)._snek_opaque[0], (size_t)(it)._snek_opaque[1], (it)._snek_opaque[0], (it)._snek_opaque[1], (it)._snek_opaque[2], (it)._snek_opaque[3]}}
+#define GO_SPAN(it) (go_span){{{own}, GO_WORDS(it)}}
 
 // Go gets a constant of 64 bits as a negative number from Apple's compiler.
 static inline bool go_is_right(void) {{ return {library}_contract() == {upper}_CONTRACT; }}
+typedef struct {{ snek_status status; const void *at; }} go_held;
 static inline void go_release({library}_hold *held) {{
 	(void){library}_hold_release(held);
 }}
@@ -121,26 +118,26 @@ func release_(held *held_) {{
 	C.go_release(held)
 }}
 
-func hold_kind_(kind uintptr, a, b, c, d uint64, is_mut bool, held *held_) (unsafe.Pointer, error) {{
-	var status C.snek_status
+// hold_ gives where the borrow leads as a pointer, which it is while the hold lasts. `kind` is the type of the borrow.
+func hold_(kind int, at words_, held *held_) (unsafe.Pointer, error) {{
+	var c C.go_held
 	switch kind {{
-{hold_cases}	default:
-		return nil, ErrOutlived
+{holds}	default:
+		panic("{package}: no such kind of borrow")
 	}}
-	if err := failed_(int32(status)); err != nil {{
-		return nil, err
-	}}
-	return unsafe.Pointer(C.{library}_hold_ptr(held)), nil
+	return c.at, failed_(int32(c.status))
 }}
 
-func lift_ref_(c C.go_ref, lender *handle_, kind uintptr) ref_ {{
-	return ref_{{at: uintptr(c.at), len: uintptr(c.len), a: uint64(c.a), b: uint64(c.b), c: uint64(c.c), d: uint64(c.d), lender: lender, kind: kind}}
+func lift_words_(c [4]C.uint64_t) words_ {{
+	return words_{{uint64(c[0]), uint64(c[1]), uint64(c[2]), uint64(c[3])}}
 }}
 
-func lift_span_[T any](c C.go_span, lender *handle_, kind uintptr) span_[T] {{
-	return span_[T]{{
-		own: (*T)(unsafe.Pointer(c.own)), at: uintptr(c.at), len: uintptr(c.len), a: uint64(c.a), b: uint64(c.b), c: uint64(c.c), d: uint64(c.d), lender: lender, kind: kind,
-	}}
+func lift_ref_(c C.go_ref, lender *handle_) ref_ {{
+	return ref_{{at: lift_words_(c.at), lender: lender}}
+}}
+
+func lift_span_[T any](c C.go_span, lender *handle_, kind int) span_[T] {{
+	return span_[T]{{own: (*T)(unsafe.Pointer(c.own)), at: lift_words_(c.at), lender: lender, kind: kind}}
 }}
 
 func lower_u128_(it U128) C.snek_u128 {{
@@ -160,7 +157,6 @@ func lift_i128_(c C.snek_u128) I128 {{
 }}
 
 {out}"#,
-        hold_cases = hold_cases,
         own = "(it)._snek_opaque[2] ? NULL : ((it)._snek_opaque[0] && !(it)._snek_opaque[1] ? (const uint8_t *)&go_nothing : (const uint8_t *)(uintptr_t)(it)._snek_opaque[0])",
     );
     let runtime = include_str!("go/runtime.go").replace("PACKAGE", &package);
@@ -355,11 +351,6 @@ pub fn variant(it: &Variant) -> String {
         "Tag" => "Tag_".into(),
         name => pascal(&[name.into()]),
     }
-}
-
-/// Whether Go can read the items of a borrow in place.
-fn is_span(form: &Form) -> bool {
-    *form == Form::String || form.block().is_some()
 }
 
 struct Writer<'a> {
@@ -657,22 +648,18 @@ impl Writer<'_> {
         self.claim(&format!("{name}.Free"), "Free")?;
         self.shims +=
             &format!("static inline void go_{c}_free(uintptr_t it) {{ {c}_free(({c} *)it); }}\n");
-        self.shims += &format!(
-            "static inline {c}_ref go_{c}_ref_token(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {{ {c}_ref out = {{{{a, b, c, d}}}}; return out; }}\n",
-            c = c,
-        );
-        if it.form.is_sliced() {
-            self.shims += &format!(
-                "static inline snek_status go_{c}_ref_hold_words(uint64_t a, uint64_t b, uint64_t c, uint64_t d, {lib}_hold *held) {{ return {c}_ref_hold(go_{c}_ref_token(a, b, c, d), held); }}\n",
-                c = c,
-                lib = abi.prefix,
-            );
-            if it.form.is_bytes() {
+        let suffixes: &[&str] = if it.form.is_bytes() {
+            &["ref", "mut"]
+        } else {
+            &["ref"]
+        };
+        for suffix in suffixes {
+            let name = format!("{c}_{suffix}");
+            self.shims += &format!("#define go_{name}(a, b, c, d) ({name}){{{{a, b, c, d}}}}\n");
+            if it.form.is_readable() {
                 self.shims += &format!(
-                    "static inline {c}_mut go_{c}_mut_token(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {{ {c}_mut out = {{{{a, b, c, d}}}}; return out; }}\n\
-                     static inline snek_status go_{c}_mut_hold_words(uint64_t a, uint64_t b, uint64_t c, uint64_t d, {lib}_hold *held) {{ return {c}_mut_hold(go_{c}_mut_token(a, b, c, d), held); }}\n",
-                    c = c,
-                    lib = abi.prefix,
+                    "static inline go_held go_{name}_hold(uint64_t a, uint64_t b, uint64_t c, uint64_t d, {}_hold *held) {{\n\tsnek_status status = {name}_hold(go_{name}(a, b, c, d), held);\n\treturn (go_held){{status, {}_hold_ptr(held)}};\n}}\n#cgo noescape go_{name}_hold\n#cgo nocallback go_{name}_hold\n",
+                    abi.prefix, abi.prefix
                 );
             }
         }
@@ -710,9 +697,9 @@ impl Writer<'_> {
                 "T"
             }
         ));
-        if it.form.is_sliced() && !is_span(&it.form) {
+        if it.form.is_sliced() && !it.form.is_readable() {
             self.line(format!(
-                "// Len is how many items it has.\nfunc (self {name}Ref) Len() int {{\n\treturn int(self.len)\n}}\n"
+                "// Len is how many items it has.\nfunc (self {name}Ref) Len() int {{\n\treturn int(self.at[1])\n}}\n"
             ));
             self.claim(&format!("{name}Ref.Len"), "Len")?;
         }
@@ -722,14 +709,14 @@ impl Writer<'_> {
                 "// {name}Mut is a `&mut [u8]`: bytes that the holder may change, until something else uses what lent them.\ntype {name}Mut struct{{ changing_ }}\n"
             ));
         }
-        for (own, sig) in abi.own(i) {
-            self.own(i, own, &sig)?;
+        for (own, _) in abi.own(i) {
+            self.own(i, own)?;
         }
         Ok(())
     }
 
     /// The functions that an object has for its handle.
-    fn own(&mut self, i: usize, own: Own, sig: &Sig) -> Result<()> {
+    fn own(&mut self, i: usize, own: Own) -> Result<()> {
         let go = self.go;
         let object = &go.abi.api.objects[i];
         let name = go.class(i);
@@ -758,16 +745,9 @@ impl Writer<'_> {
         };
         match own {
             Own::Free => {}
-            Own::AsRef if sig.has_status() => {
+            Own::AsRef => {
                 let docs = lent("AsRef is a borrow of all of it");
                 self.function(Some(&owner), &function(Mutability::Not, "as_ref"), &docs)?;
-            }
-            Own::AsRef => {
-                self.claim(&format!("{name}.AsRef"), "AsRef")?;
-                self.line(format!(
-                    "// {}\nfunc (self *{name}) AsRef() {name}Ref {{\n\treturn {name}Ref{{ref_{{at: self.h.raw, lender: &self.h}}}}\n}}\n",
-                    lent("AsRef is a borrow of it")
-                ));
             }
             Own::AsMut => {
                 let docs = lent(
@@ -786,7 +766,7 @@ impl Writer<'_> {
                         &format!("[]{item}"),
                         &format!("{made} borrows memory of Go's")
                     ),
-                    i + 1
+                    kind(i, false)
                 ));
             }
             Own::ViewMut => {
@@ -794,8 +774,8 @@ impl Writer<'_> {
                 self.claim(&made, "ViewMut")?;
                 self.line(format!(
                     "// {made} is as {name}_View, for a function to change. Nothing else may use the bytes meanwhile.\n\
-                     func {made}(own []byte) {name}Mut {{\n\treturn {name}Mut{{changing_{{view_(own, {})}}}}\n}}\n",
-                    i + 1
+                     func {made}(own []byte) {name}Mut {{\n\treturn {name}Mut{{changing_{{shared_[byte]{{view_(own, {})}}}}}}\n}}\n",
+                    kind(i, true)
                 ));
             }
             Own::ViewText => {
@@ -804,7 +784,7 @@ impl Writer<'_> {
                 self.line(format!(
                     "// {made} borrows a string of Go's, if that is UTF-8. Copies and allocates nothing.\n\
                      func {made}(own string) Option[{name}Ref] {{\n\tit, is_text := view_text_(own, {})\n\treturn Option[{name}Ref]{{is_text, {name}Ref{{it}}}}\n}}\n",
-                    i + 1
+                    kind(i, false)
                 ));
             }
         }
@@ -865,15 +845,21 @@ impl Writer<'_> {
                     "ref"
                 };
                 let c = join(&abi.object(*i), suffix);
-                for (part, ty) in [("a", "uint64_t"), ("b", "uint64_t"), ("c", "uint64_t"), ("d", "uint64_t")] {
-                    body.params.push(format!("{ty} p{n}_{part}"));
-                    body.passed.push(format!("C.{ty}({e}.{part})"));
+                for word in 0..4 {
+                    body.params.push(format!("uint64_t p{n}_{word}"));
+                    body.passed.push(format!("C.uint64_t({e}.at[{word}])"));
                 }
-                if is_span(&abi.api.objects[*i].form) {
+                let mut at = format!("p{n}_0");
+                if abi.api.objects[*i].form.is_readable() {
+                    // cgo looks for pointers beside what one points at, but not if that is a number. Go may have moved its own stack
+                    // since the view was made, so only the pointer says where that is now.
                     body.params.push(format!("const uint8_t *p{n}_own"));
-                    body.passed.push(format!("(*C.uint8_t)(unsafe.Pointer({e}.own))"));
+                    body.passed
+                        .push(format!("(*C.uint8_t)(unsafe.Pointer({e}.own))"));
+                    at = format!("p{n}_own ? (uint64_t)(uintptr_t)p{n}_own : p{n}_0");
                 }
-                body.args.push(format!("go_{c}_token(p{n}_a, p{n}_b, p{n}_c, p{n}_d)"));
+                body.args
+                    .push(format!("go_{c}({at}, p{n}_1, p{n}_2, p{n}_3)"));
             }
             Ty::InOut(it) => {
                 let own = ty.base();
@@ -898,7 +884,7 @@ impl Writer<'_> {
         let c = abi.ty(ty);
         let (own, made) = match &c {
             Ty::Handle { .. } => ("uintptr_t".into(), format!("(uintptr_t){name}")),
-            Ty::Ref(i) | Ty::Mut(i) => match is_span(&abi.api.objects[*i].form) {
+            Ty::Ref(i) | Ty::Mut(i) => match abi.api.objects[*i].form.is_readable() {
                 true => ("go_span".into(), format!("GO_SPAN({name})")),
                 false => ("go_ref".into(), format!("GO_REF({name})")),
             },
@@ -928,20 +914,29 @@ impl Writer<'_> {
                 let own = self.go.gives(ty.some());
                 let made = match form.block() {
                     _ if matches!(it, Ty::Mut(_)) => {
-                        format!("{own}{{changing_{{lift_span_[byte]({e}, {lender}, {})}}}}", i + 1)
+                        format!(
+                            "{own}{{changing_{{shared_[byte]{{lift_span_[byte]({e}, {lender}, {})}}}}}}",
+                            kind(i, true)
+                        )
                     }
                     _ if *form == Form::String => {
-                        format!("{own}{{text_{{lift_span_[byte]({e}, {lender}, {})}}}}", i + 1)
+                        format!(
+                            "{own}{{text_{{lift_span_[byte]({e}, {lender}, {})}}}}",
+                            kind(i, false)
+                        )
                     }
                     Some(item) => {
                         let item = self.go.gives(item);
-                        format!("{own}{{shared_[{item}]{{lift_span_[{item}]({e}, {lender}, {})}}}}", i + 1)
+                        format!(
+                            "{own}{{shared_[{item}]{{lift_span_[{item}]({e}, {lender}, {})}}}}",
+                            kind(i, false)
+                        )
                     }
-                    None => format!("{own}{{lift_ref_({e}, {lender}, {})}}", i + 1),
+                    None => format!("{own}{{lift_ref_({e}, {lender})}}"),
                 };
                 match ty.some() == ty {
                     true => made,
-                    false => format!("Option[{own}]{{{e}.at != 0, {made}}}"),
+                    false => format!("Option[{own}]{{{e}.at[0] != 0, {made}}}"),
                 }
             }
             _ => self.lift(ty, e),
@@ -972,8 +967,13 @@ impl Writer<'_> {
             } else {
                 name.clone()
             };
-            // What borrows lends no more than what it borrowed, which stays without it.
-            let is_borrowing = matches!(ty.base(), Type::Object(i) if self.is_borrowing(*i));
+            // What borrows lends no more than what it borrowed, which stays without it. But a borrow of all of it is its own.
+            let is_whole = matches!(
+                (function.ok.base(), ty.base()),
+                (Type::Slice(it) | Type::Object(it), Type::Object(own)) if function.ok.is_ref() && it == own
+            );
+            let is_borrowing =
+                !is_whole && matches!(ty.base(), Type::Object(i) if self.is_borrowing(*i));
             lenders.push(match c {
                 Ty::Handle { .. } if is_borrowing => format!("{e}.h.keeps_()"),
                 Ty::Ref(_) if is_borrowing => format!("{e}.lender.keeps_()"),
@@ -989,7 +989,7 @@ impl Writer<'_> {
                 (None, n) => Arg::Param(n),
             };
             let is_span =
-                matches!(c, Ty::Ref(i) | Ty::Mut(i) if is_span(&abi.api.objects[*i].form));
+                matches!(c, Ty::Ref(i) | Ty::Mut(i) if abi.api.objects[*i].form.is_readable());
             is_kept |= is_span
                 && function
                     .slots()
@@ -1252,4 +1252,9 @@ fn docs(docs: &str, indent: &str) -> String {
     (lines.iter())
         .map(|it| format!("{indent}// {it}").trim_end().to_string() + "\n")
         .collect()
+}
+
+/// The number by which Go's runtime knows the type of a borrow.
+fn kind(object: usize, is_mut: bool) -> usize {
+    2 * object + usize::from(is_mut)
 }

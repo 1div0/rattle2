@@ -36,12 +36,6 @@ pub unsafe fn lent_Vec_Mark_as_ref(c_self: Option<&lent_Vec_Mark>, c_status: Opt
     lent_Vec_Mark_ref { lent }
 }
 
-pub unsafe fn lent_Vec_Mark_ref_hold(source: lent_Vec_Mark_ref, out: &mut Hold) -> i32
-    requires { ⊤ }
-{
-    out.borrow(source.lent)
-}
-
 pub unsafe fn lent_Vec_Mark_new(c_room: usize) -> Option<lent_Vec_Mark>
     requires { ⊤ }
 {

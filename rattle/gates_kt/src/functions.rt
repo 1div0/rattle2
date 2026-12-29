@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Hold, Text, missing, refused};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -17,5 +17,82 @@ pub unsafe fn gates_waits_live() -> u64
 {
     let given = waits::gate::live();
     given
+}
+
+pub unsafe fn gates_lent_copied(c_to: gates_Bytes_mut, c_from: gates_Bytes_ref, c_status: Option<&mut i32>)
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsLoan c_to.lent)) ⊎ (¬ (IsSome c_from.lent)) }
+{
+    if ffi_runtime::cross::overlaps(c_from.lent.view_range(), c_to.lent.view_range(), std::mem::size_of::<u8>()) { refused(c_status, Status::Borrowed); return; }
+    if c_to.lent.is_none() { missing() }
+    let a0 = match c_to.lent.begin() {
+        Err(why) => {
+            refused(c_status, why);
+            return;
+        }
+        Ok(it) => it,
+    };
+    if c_from.lent.is_none() { missing() }
+    let a1 = match c_from.lent.begin() {
+        Err(why) => {
+            a0.end();
+            refused(c_status, why);
+            return;
+        }
+        Ok(it) => it,
+    };
+    let mut a0 = a0;
+    let given = lent::copied(a0.get_mut(), a1.get());
+    a0.end();
+    a1.end();
+    given
+}
+
+pub unsafe fn gates_lent_exchange(c_one: gates_Bytes_mut, c_other: gates_Bytes_mut, c_status: Option<&mut i32>)
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsLoan c_one.lent)) ⊎ (¬ (IsLoan c_other.lent)) }
+{
+    if ffi_runtime::cross::overlaps(c_one.lent.view_range(), c_other.lent.view_range(), std::mem::size_of::<u8>()) { refused(c_status, Status::Exclusive); return; }
+    if c_one.lent.is_none() { missing() }
+    let a0 = match c_one.lent.begin() {
+        Err(why) => {
+            refused(c_status, why);
+            return;
+        }
+        Ok(it) => it,
+    };
+    if c_other.lent.is_none() { missing() }
+    let a1 = match c_other.lent.begin() {
+        Err(why) => {
+            a0.end();
+            refused(c_status, why);
+            return;
+        }
+        Ok(it) => it,
+    };
+    let mut a0 = a0;
+    let mut a1 = a1;
+    let given = lent::exchange(a0.get_mut(), a1.get_mut());
+    a0.end();
+    a1.end();
+    given
+}
+
+pub unsafe fn gates_lent_same(c_bytes: gates_Bytes_ref, c_status: Option<&mut i32>) -> gates_Bytes_ref
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
+{
+    if c_bytes.lent.view_range().is_some() { refused(c_status, Status::Outlived); return gates_Bytes_ref { lent: Borrow::none() }; }
+    if c_bytes.lent.is_none() { missing() }
+    let a0 = match c_bytes.lent.begin() {
+        Err(why) => {
+            refused(c_status, why);
+            return gates_Bytes_ref { lent: Borrow::none() };
+        }
+        Ok(it) => it,
+    };
+    let (a0, lent) = a0.lend(move |it| lent::same(it));
+    a0.end();
+    gates_Bytes_ref { lent: lent }
 }
 

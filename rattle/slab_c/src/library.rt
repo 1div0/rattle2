@@ -12,7 +12,6 @@ use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
 
-use ffi_runtime::call::Hold;
 use std::mem::{align_of, size_of};
 use std::process::abort;
 
@@ -22,7 +21,7 @@ const _: () = if size_of::<Hold>() != 7 * 8 || align_of::<Hold>() != 8 { abort()
 pub unsafe fn slab_contract() -> u64
     requires { ⊤ }
 {
-    0x6cad570d1600355a
+    0xa31063daa0e0c424
 }
 
 pub unsafe fn slab_status_message(status: i32) -> *const u8

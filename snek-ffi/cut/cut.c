@@ -7,20 +7,35 @@
 uint64_t cut_contract(void) { return CUT_CONTRACT; }
 
 cut_Bytes_ref cut_after(cut_Bytes_ref bytes, size_t count, snek_status *status) {
-	if (count > bytes.len) abort();
+	if (count > cut_Bytes_ref_len(bytes)) abort();
 	*status = 0;
-	bytes.ptr += count;
-	bytes.len -= count;
+	bytes._snek_opaque[0] += count;
+	bytes._snek_opaque[1] -= count;
 	return bytes;
 }
 
-void cut_hold(const void *node, uint64_t epoch, bool is_mut, snek_status *status, cut_hold_room *held) {
-	(void)node, (void)epoch, (void)is_mut, (void)status, (void)held;
+snek_status cut_Bytes_ref_hold(cut_Bytes_ref self, cut_hold *held) {
+	(void)self, (void)held;
 	abort();
 }
 
-void cut_release(const void *node, uint64_t epoch, bool is_mut, cut_hold_room *held) {
-	(void)node, (void)epoch, (void)is_mut, (void)held;
+snek_status cut_Bytes_mut_hold(cut_Bytes_mut self, cut_hold *held) {
+	(void)self, (void)held;
+	abort();
+}
+
+const void *cut_hold_ptr(const cut_hold *held) {
+	(void)held;
+	abort();
+}
+
+size_t cut_hold_len(const cut_hold *held) {
+	(void)held;
+	abort();
+}
+
+snek_status cut_hold_release(cut_hold *held) {
+	(void)held;
 	abort();
 }
 

@@ -49,6 +49,7 @@ pub fn files(
 ) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names, may_panic);
     writer.library(contract);
+    (0..abi.api.objects.len()).for_each(|i| writer.holds(i));
     operations(writer, false)
 }
 
@@ -656,7 +657,11 @@ pub unsafe fn {lib}_hold_len(held: &Hold) -> usize
         let object = &self.abi.api.objects[i];
         // A !Sync value still has one exclusive gate. A second, shared gate keeps that
         // handle alive while a copied Near token is being used, including across free.
-        let held = if object.sync { held } else { format!("Handle<{held}>") };
+        let held = if object.sync {
+            held
+        } else {
+            format!("Handle<{held}>")
+        };
         let borrow = join(&name, "ref");
         if object.lifetimes > 0 {
             self.has_kept = true;
@@ -755,35 +760,43 @@ pub unsafe fn {lib}_hold_len(held: &Hold) -> usize
             };
             self.export(&module, &sig, clauses, &body)?;
         }
-        let hold_ref = match &object.form {
-            Form::String => Some("text"),
-            Form::List(_) => Some("borrow"),
-            _ => None,
-        };
-        if let Some(method) = hold_ref {
-            let symbol = format!("{name}_ref_hold");
-            let body = format!(
-                "pub unsafe fn {symbol}(source: {borrow}, out: &mut Hold) -> i32\n    requires {{ ⊤ }}\n{{\n    out.{method}(source.lent)\n}}\n",
-                symbol = symbol,
-                borrow = borrow,
-                method = method,
-            );
-            self.line(&module, body);
-            self.exports.insert(format!("{module}::{symbol}"), symbol);
-        }
-        if object.form.is_bytes() {
-            let symbol = format!("{name}_mut_hold");
-            self.line(&module, format!("pub unsafe fn {symbol}(source: {name}_mut, out: &mut Hold) -> i32\n    requires {{ ⊤ }}\n{{\n    out.loan(source.lent)\n}}\n"));
-            self.exports.insert(format!("{module}::{symbol}"), symbol);
-        }
         Ok(())
+    }
+
+    /// What fills C's `hold` with each kind of borrow of an object's that C can read in place.
+    fn holds(&mut self, i: usize) {
+        let object = &self.abi.api.objects[i];
+        // The items of other lists lie as only Rattle knows, so holding them gives C nothing.
+        let mut all = match &object.form {
+            Form::String => vec![("ref", "text")],
+            it if it.block().is_some() => vec![("ref", "borrow")],
+            _ => return,
+        };
+        if object.form.is_bytes() {
+            all.push(("mut", "loan"));
+        }
+        let name = self.abi.object(i);
+        let module = self.module(Some(&Type::Object(i)));
+        for (suffix, method) in all {
+            let borrow = join(&name, suffix);
+            let symbol = format!("{borrow}_hold");
+            self.line(
+                &module,
+                format!(
+                    "pub unsafe fn {symbol}(c_self: {borrow}, c_held: &mut Hold) -> i32\n    requires {{ ⊤ }}\n{{\n    c_held.{method}(c_self.lent)\n}}\n"
+                ),
+            );
+            self.exports.insert(format!("{module}::{symbol}"), symbol);
+        }
     }
 
     /// What gives up the `handle` of an object.
     fn freed(&self, i: usize) -> &'static str {
         match self.abi.api.objects[i].sync {
             true => "ffi_free::free(handle);",
-            false => "ffi_free::free_with(handle, |inner| panics_only_if { ⊥ } { ffi_free::free_alone(inner) });",
+            false => {
+                "ffi_free::free_with(handle, |inner| panics_only_if { ⊥ } { ffi_free::free_alone(inner) });"
+            }
         }
     }
 }

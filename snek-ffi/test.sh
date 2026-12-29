@@ -4,7 +4,7 @@
 # Calls every C function that `snek ffi` writes for `boundary`, `lent`, `moq_wire` and `slab` from C, and every C++ one from C++. It
 # makes each call that Rattle's interpreter recorded, in each form that the function has, and compares the answers. All of it runs with
 # AddressSanitizer, but for Go on a Mac. `go` makes the same calls of three of them with the package that `snek ffi --lang go`
-# writes, and also calls `cut`, which is written by hand. Swift replays moq_wire and slab, and tests the
+# writes, and also calls `lent`, and `cut`, which is written by hand. Swift replays moq_wire and slab, and tests the
 # lifetimes of handles and of what borrows from them, in `kept`, under AddressSanitizer and ThreadSanitizer. The full run checks that every C and C++ function is called.
 #
 # With arguments, it runs only the named tests and skips the C and C++ coverage checks.
@@ -33,9 +33,9 @@ trap 'rm -rf "$out"' EXIT
 
 needed=()
 ! wants boundary handles go || needed+=(boundary=boundary_c)
-! wants handles || needed+=(lent=lent_c)
+! wants handles go || needed+=(lent=lent_c)
 ! wants moq_wire messages go swift || needed+=(moq_wire=moq_wire_c)
-! wants slab go swift || needed+=(slab=slab_c)
+! wants slab handles go swift || needed+=(slab=slab_c)
 ! wants swift || needed+=(kept=kept_c)
 libraries "${needed[@]}"
 
@@ -54,6 +54,7 @@ go() {
 	# Its library is one file, which cgo compiles with the package.
 	snek-ffi/example.sh bind "$out/bind"
 	"$out/bind" snek-ffi/cut go "$out/go/by_hand"
+	"$out/bind" rattle/lent go "$out/go/by_hand"
 	cp snek-ffi/cut/cut.c "$out/go/by_hand/go/cut/"
 	go_agrees "${crates[@]/#/rattle/}"
 }

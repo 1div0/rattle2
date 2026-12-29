@@ -337,10 +337,10 @@ impl Kotlin<'_> {
             out,
             "\nclass {name} private constructor(word: Long): Handle.Owner(Lifetime(word, Native::{raw}_free)) {{\n    companion object {{ @JvmSynthetic internal fun take(word: Long) = {name}(word.also {{ check(it != 0L) }}) }}"
         );
-            let _ = writeln!(
-                out,
-                "    fun asRef() = call {{ b.putInt(32, 0); Native.{raw}_as_ref(base, owner(40, this@{name}), base + 32); checkStatus(32); {name}Ref.wrap(read(0, this@{name})) }}"
-            );
+        let _ = writeln!(
+            out,
+            "    fun asRef() = call {{ b.putInt(32, 0); Native.{raw}_as_ref(base, owner(40, this@{name}), base + 32); checkStatus(32); {name}Ref.wrap(read(0, this@{name})) }}"
+        );
         if form.is_bytes() {
             let _ = writeln!(
                 out,

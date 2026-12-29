@@ -35,9 +35,16 @@ slab_Cache *cache = slab_Cache_new(65536, 64, 1 << 20);
 slab_option_TrackId track = slab_Cache_open(cache, &status);
 slab_option_GroupId group = slab_Cache_begin(cache, track.value, &status);
 slab_Cache_push(cache, group.value, slab_Bytes_view(bytes, len), &status); // borrows C's bytes, which slab copies
-slab_Bytes_ref chunk = slab_Cache_chunk(slab_Cache_as_ref(cache), group.value, 0, &status); // a borrow, and no copy
+slab_Cache_ref lent = slab_Cache_as_ref(cache, &status);                    // refused if a call has the value alone
+slab_Bytes_ref chunk = slab_Cache_chunk(lent, group.value, 0, &status);     // a borrow, and no copy
 slab_Cache_push(other, newest, chunk, &status); // into another cache from where it lies
 slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
+
+slab_hold held = {0};
+if (slab_Bytes_ref_hold(chunk, &held) == 0) { // nothing changes or frees the bytes until the release
+	fwrite(slab_hold_ptr(&held), 1, slab_hold_len(&held), out);
+	slab_hold_release(&held);
+}
 ```
 
 **Git has the small crates of glue whole**, such as `slab_c`, `boundary_py` and `kept_node`, for a review to read what a change of `snek ffi` does. Of `moq_wire`'s, `snek_moq`'s and `sessions_c`, which have over 100,000 lines, it has only the `snek.toml`, the `imports.axioms` and the hashes in `mir/`:
@@ -64,18 +71,32 @@ slab_Bytes *copy = slab_Bytes_clone(chunk, &status);
 | A C function calls the crate's only where its `requires` holds, stays in bounds and never overflows. It panics only if the crate may, as `boundary` does. Else it ends the process where C broke a rule that it can see, such as a null handle | **Proven** by Rattle, about the MIR of [each crate that `snek ffi` writes](../rattle/slab_c). No contract says what a function gives back |
 | Who may use a value that has a handle, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), for any number of threads |
 | No function leaks what it takes, frees it twice or uses it after | **Checked by Rattle's compiler**, by types that are linear. No theorem states it. `unsafe` could get around it, so [a test](../snek-ffi/tests/committed.rs) looks for it in all that `snek ffi` writes: no body has any |
-| Each of the 1,483 C functions of `boundary`, `moq_wire`, `slab` and [a small library written by hand](../rattle/lent) does what Rattle's interpreter does, through LLVM | **Tested** by [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer in C and in the library: each call that the interpreter recorded. It fails if no test calls a function. The interpreter calls nothing of [`kept`](../rattle/kept), which only tests by hand do, in [Swift](../snek-ffi/swift/kept.swift) and [JavaScript](../snek-ffi/javascript/kept.mjs). That leaves out the `==`, hash and `zeroed` of its `Bytes` |
-| Each of the 1,641 C++ functions over them does too, and every value is freed once | **Tested** by the same calls [from C++](../snek-ffi/examples/replay/cpp.rs), also with AddressSanitizer |
+| Each of the 1,656 C functions of `boundary`, `moq_wire`, `slab` and [a small library written by hand](../rattle/lent) does what Rattle's interpreter does, through LLVM | **Tested** by [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer in C and in the library: each call that the interpreter recorded. It fails if no test calls a function. The interpreter calls nothing of [`kept`](../rattle/kept), which only tests by hand do, in [Swift](../snek-ffi/swift/kept.swift) and [JavaScript](../snek-ffi/javascript/kept.mjs). That leaves out the `==`, hash and `zeroed` of its `Bytes` |
+| Each of the 1,880 C++ functions over them does too, and every value is freed once | **Tested** by the same calls [from C++](../snek-ffi/examples/replay/cpp.rs), also with AddressSanitizer |
 | Enum values and tags match Rattle's `#[repr(i32)]` with `-fshort-enums` | **Tested** by compiling the generated headers and replaying [`boundary`'s recorded calls](../rattle/boundary/src/calls.rt) in C11, C23 and C++23 |
 | A string, a list, a message and bytes go from one call into another with no copy | **Tested** in [C](../snek-ffi/replay/handles.c), [C++](../snek-ffi/replay/handles.cpp) and [Go](../snek-ffi/go/uses_test.go), by counting copies and allocations |
-| A handle that moved, and a borrow whose value was changed, moved or freed since a function lent it, are refused, and not read | **Tested** there too, also from several threads |
+| A handle that moved, and a borrow whose value was changed, moved or freed since `as_ref` or a function lent it, are refused, and not read | **Tested** there too, also from several threads. That the runtime under them refuses it is **proven** |
+| A call never gets a `&mut` of the caller's own bytes that overlap another view of the call, or a `&str` that isn't UTF-8 when it begins, and lends none of the caller's bytes back | **Tested** in [C](../snek-ffi/replay/handles.c), [C++](../snek-ffi/replay/handles.cpp), [Go](../snek-ffi/go/uses_test.go) and [Kotlin](../snek-ffi/kotlin/views.kt), on `lent`'s `exchange`, `copied` and `same`. The glue that checks it has a proof that it stays in bounds, but none that says what it refuses |
+| Releasing a hold twice, or one that is all zeros, is refused, and so is holding with one that is in use | **Tested** in C, with AddressSanitizer |
+| C++ code that makes a handle of a pointer, a view or a borrow of a temporary, or a copy of a `Bytes_mut` doesn't compile | **Tested** by [`static_assert`](../snek-ffi/replay/handles.cpp) |
 
 **What C has to see to itself**, as nothing checks it:
 
-- Each handle is freed once, also one whose value moved out, which stays as an empty shell. No thread uses a handle while another frees it, and no `T_ref` that `T_as_ref` made is used after that. A second free, and a use after one, are only seen with AddressSanitizer.
-- Each `slab_hold` is released. A handle may be freed during one: nothing new may use its value then, and whatever ends the last use drops it, on its thread: a `slab_release`, a call through a borrow, or the free itself if both happen at once.
-- `ptr` and `len` of a borrowed text or list are read before anything changes what lent it. If another thread may do that, `slab_hold` keeps the borrow until `slab_release`, and such a call fails meanwhile. A hold allocates nothing: the caller gives it room.
-- What `view` borrows stays as it is for as long as anything borrows from it.
+- Each handle is freed once, also one whose value moved out, which stays as an empty shell. No thread uses a handle while another frees it. A second free, and a use of the handle after one, are only seen with AddressSanitizer. A `T_ref` or `T_mut` may outlive the handle: using it then is refused.
+- The words of a `T_ref`, a `T_mut` and a `slab_hold` are the library's. `_snek_opaque` only gives them a size, and C that writes to it, or copies a hold, breaks the library.
+- Each hold starts as zeros, `slab_hold held = {0}`, and is released. A handle may be freed during one: nothing new may use its value then, and whatever ends the last use drops it, on its thread: a `slab_hold_release`, a call through a borrow, or the free itself if both happen at once.
+- What `slab_hold_ptr` gives is read only until `slab_hold_release`, and written only if a `T_mut` was held.
+- What `view` borrows stays there and as it is during each call that gets it, on every thread.
+
+**What C has of a borrow**: `T_ref_is_some`, and for a list or text `T_ref_len`. There is no pointer to read, as nothing could check when. Text, bytes and lists of numbers are read through `T_ref_hold`, or `slab_Bytes_mut_hold` to write, which allocate nothing. A call that would change what is held gets `SNEK_STATUS_BORROWED` meanwhile. The items of other lists lie as only Rattle knows, so functions such as `Vec_T_get` lend those.
+
+**`T_as_ref` can fail**, with `SNEK_STATUS_MOVED` or `SNEK_STATUS_EXCLUSIVE`, and then gives a borrow of nothing. A call that gets one ends the process, as for a null handle. So look at the status before the next call wherever that may happen. If the value borrows another, as a `Reader` does, `as_ref` succeeds even when it moved or its lender is gone, and the call that uses the borrow says so.
+
+**Views of the caller's own memory** are checked by each call that gets them:
+
+- A `&mut [u8]` that overlaps another `&mut [u8]` of the call is refused with `SNEK_STATUS_EXCLUSIVE`, and one that overlaps a `&[T]` or a `&str` with `SNEK_STATUS_BORROWED`. What only touches or is empty is fine.
+- Text is checked to be UTF-8 again, as the bytes may have changed since `String_view`. Else it is `SNEK_STATUS_OUTLIVED`.
+- A function that would lend such memory back is refused with `SNEK_STATUS_OUTLIVED`, as nothing could check that borrow later. `clone` the view first, and lend from that.
 
 **Any thread may use a handle**, and many at once may read one. If its type isn't `Sync`, only one call at a time may use it, and another fails with a status, also one within the first. Each call then ends what the value lent before, also one that changes nothing. The header says so at each such type.
 
@@ -91,12 +112,16 @@ cache.push(group, slab::Bytes::view(bytes));
 slab::Bytes_ref chunk = cache.as_ref().chunk(group, 0).value(); // a borrow, and no copy
 other.push(newest, chunk); // into another cache from where it lies
 slab::Bytes copy = chunk.clone();
+chunk.with_bytes([&](std::span<const uint8_t> it) { out.write(it); }); // where they lie, held until it returns
+const auto held = chunk.hold(); // or until the guard goes: held.span()
 ```
 
 - A handle is a class that moves, never copies, and frees itself. A `T &&` parameter takes the value out of one. Plain values are C's own structs.
 - What Rust's borrow checker would refuse throws a `snek::error`, and takes nothing from the caller.
 - The methods that only borrow a value are those of its `T_ref`, and the others are the class's.
-- Reads through `ptr` and `len` are as unchecked as in C, and so is a `T_ref` of `x.as_ref()` that outlives `x`.
+- **A `T_ref` has `size()` and no pointer.** `hold()` gives a `snek::hold_guard`, which never copies or moves, and `with_bytes` calls a function with the `std::span`. A span that is kept for longer isn't checked. A `T_ref` that outlives its value is: each use throws.
+- **Mistakes that don't compile:** a handle made of a raw pointer, `as_ref()` or `as_mut()` of a temporary, `view` of a temporary string or container, and a copy of a `Bytes_mut`, which only moves. Clang also warns of an `as_ref()` that outlives its value.
+- **A callback may throw.** The library then finishes its call without calling it again, and the caller gets a `snek::error` with `SNEK_STATUS_CALLBACK`, or with the status of the `snek::error` that was thrown. The exception itself doesn't come through. So does a callback that returns a handle that moved or is still lent. Unlike other errors, the call ran by then, and what it took is gone.
 
 [All that `boundary` gives C++](../snek-ffi/surface/boundary.hpp) is there for a review to read.
 
@@ -236,7 +261,7 @@ exports = ["slab::cache::*"]  # all of `[rs] exports` but the `interpreted` ones
 snek_moq_mux_to_length_prefixed(unit, &payload, &nal_error, &status);
 datagram = snek_moq_wire_Datagram_from_fields(3, none, 4, payload, &status);            // moves mux's bytes into wire's message
 snek_moq_slab_Cache_push(cache, group, snek_moq_Bytes_as_ref(bytes, &status), &status); // slab copies what wire wrote, once
-chunk = snek_moq_slab_Cache_chunk(snek_moq_slab_Cache_as_ref(cache), group, 0, &status);
+chunk = snek_moq_slab_Cache_chunk(snek_moq_slab_Cache_as_ref(cache, &status), group, 0, &status);
 snek_moq_wire_read(version, kind, chunk, &read, &read_error, &status);                 // wire reads it where slab has it
 ```
 
@@ -253,7 +278,7 @@ snek_moq_wire_read(version, kind, chunk, &read, &read_error, &status);          
 | Claim | How we know |
 |---|---|
 | Each of the four crates' MIR has what its section says | **Proven** by Rattle, and so are the library's C functions over them, as [those of one crate](#other-languages-without-rust2) |
-| Each of the 960 C, 979 C++ and 916 Go functions of `ffi`'s does what Rattle's interpreter does | **Tested** by [`snek-ffi/libraries.sh`](../snek-ffi/libraries.sh), with AddressSanitizer, on the 409 calls that the interpreter recorded of them. [Tests by hand](../ffi/test.c) write and read a message of four kinds. It fails if no test calls a function |
+| Each of the 1,007 C, 1,054 C++ and 916 Go functions of `ffi`'s does what Rattle's interpreter does | **Tested** by [`snek-ffi/libraries.sh`](../snek-ffi/libraries.sh), with AddressSanitizer, on the 409 calls that the interpreter recorded of them. [Tests by hand](../ffi/test.c) write and read a message of four kinds. It fails if no test calls a function |
 | Bytes of `moq_mux_core` move into a message of `moq_wire` and stay where they are. `slab` copies what `moq_wire` wrote only into its slab, and `moq_wire` reads it there | **Tested** there in C, C++ and Go, by the address, and in C and C++ by counting allocations |
 | A stream of `moq_session` is one of `moq_ietf_session` too | **Tested** in [C](../snek-ffi/replay/sessions/test.c) and [C++](../snek-ffi/replay/sessions/test.cpp). These are the only two crates whose exports share a type |
 
@@ -272,8 +297,10 @@ track, err := cache.Open() // an Option[TrackId], a plain value
 group, err := cache.Begin(track.Value)
 kept, err := cache.Push(group.Value, slab.Bytes_View(payload)) // borrows Go's bytes, which slab copies
 
-chunk, err := cache.AsRef().Chunk(group.Value, 0) // an Option[BytesRef]: a borrow, and no copy
-err = chunk.Value.Read(func(bytes []byte) { hash.Write(bytes) }) // where they lie
+lent, err := cache.AsRef()
+chunk, err := lent.Chunk(group.Value, 0) // an Option[BytesRef]: a borrow, and no copy
+n, err := chunk.Value.CopyInto(buffer) // allocates nothing
+first, err := chunk.Value.At(0) // one of them
 kept, err = other.Push(newest.Value, chunk.Value) // into another cache from there
 bytes, err := chunk.Value.Copy() // Go's own
 
@@ -282,17 +309,18 @@ parts, err := read.Value.IntoFields() // moves the message out
 sent, err := moqwire.Write(moqwire.Version_Lite07, parts.V0) // and into the next call
 ```
 
-- **A `*T` owns a value.** `Free` ends it, or else the garbage collector does, which may take minutes. `Free` may be called again, and one during a call or a `Read` returns at once: the last user frees the value.
-- **A `TRef` is a borrow**, which needs no `Free`, and keeps its lender from the garbage collector. It blocks nothing: a call that changes the lender ends it, and each later use returns `ErrOutlived`. Such a call only returns `ErrBorrowed` during a `Read`, or while a `*T` that borrows the lender lives. `Free` that one or move it into a call, and don't leave it to the garbage collector.
+- **A `*T` owns a value.** `Free` ends it, or else the garbage collector does, which may take minutes. `Free` may be called again, and one during a call returns at once: the last user frees the value.
+- **A `TRef` is a borrow**, which needs no `Free`, and keeps its lender from the garbage collector. It blocks nothing: a call that changes the lender ends it, and each later use returns `ErrOutlived`. Such a call only returns `ErrBorrowed` during a `Copy`, or while a `*T` that borrows the lender lives. `Free` that one or move it into a call, and don't leave it to the garbage collector.
 - **An `error` is only a call that Rattle's borrow checker would refuse**, and which did nothing: `ErrFreed`, `ErrExclusive`, `ErrBorrowed` or `ErrOutlived`. It never waits. What the crate itself returns as an error is in the `Result[T, E]`, a value.
-- **`Copy`** makes a value of Go's own of text, bytes and lists of numbers, and `Read` looks at them where they lie. Only the function given to it may use the bytes, and only those of a `BytesMut` may be written to. Go can't check either, nor that what `Bytes_View` borrows stays as it is.
+- **Only copies come out.** `Copy` makes a value of Go's own of text, bytes and lists of numbers. `CopyInto` fills as much of a slice as there is and allocates nothing, and `At` copies one item, and panics out of range as a slice does. `CopyFrom` writes over the first bytes of a `BytesMut`. None gives a slice of the library's memory, since Go can't keep a caller from writing to one or keeping it.
+- **`Bytes_View` borrows Go's own memory**, and only a call that gets it looks there. [Each call checks](#other-languages-without-rust2) that no `&mut` overlaps another view. Go can't check that no other goroutine writes there meanwhile.
 - **Go's `==`** only compiles where it is Rattle's too. Others, such as the ids of `slab`, have `Equal`, and `Hash` unless their crate has its own, and can't be the key of a `map`.
 - **Left out**, and refused by name: callbacks, and what every language refuses. So `fanout` and `wait` don't cross.
 
 **None of the Go is proven**, only [the C functions that it calls](#other-languages-without-rust2). [The tests](../snek-ffi/go) are part of [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer and Go's own check of pointers:
 
-- Go makes each call that Rattle's interpreter recorded of `boundary`, `moq_wire` and `slab`, and gets the same, through 1,439 functions. One that no test calls fails them.
-- [Others](../snek-ffi/go/uses_test.go) use values and borrows after and while another goroutine frees them, take them twice, panic in a `Read`, and leave them to the garbage collector.
+- Go makes each call that Rattle's interpreter recorded of `boundary`, `moq_wire` and `slab`, and gets the same, through 1,514 functions. One that no test calls fails them.
+- [Others](../snek-ffi/go/uses_test.go) use values and borrows after and while another goroutine frees them, take them twice, overlap them, move the stack that they view, and leave them to the garbage collector.
 - [One](../snek-ffi/go/cut_test.go) has [a library written by hand](../snek-ffi/cut/cut.c) cut a borrow of nothing from the end of Go's own bytes, as no proven crate has such a function yet. Go gets the address of a constant for it, as its garbage collector stops the program for one behind the bytes.
 - On a Mac, where Go has no AddressSanitizer, they run without it. So nothing there finds a leak or a use after free.
 
@@ -388,9 +416,9 @@ These are medians of nine rounds of CPU time on a shared and busy host, with CPy
 
 `snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. JNI entry points take flat `Long` words and addresses into a per-thread direct `ByteBuffer` in native byte order. A `u64` keeps its bits in a signed `Long`. The wrapper checks the range of narrower integers and rejects negative sizes. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps each thread’s last 64 returned handles in a nursery. Close owned handles explicitly with Kotlin’s `use` or Java’s try-with-resources. A phantom reference handles eventual cleanup after eviction. Opaque ids compare and hash through Rattle, so a copy can look up the original key in a map.
 
-Generated bindings give each parameter a name and document copies and loans in KDoc. `BytesRef.view` lends the remaining bytes in a direct buffer. Keep those bytes unchanged during every call that uses the view. Give `BytesMut.view` exclusive access for the duration of each call. Use `copyOf` for an independent snapshot. A thread reuses a direct scratch buffer for `copy` and `write` up to the largest transfer so far.
+Generated bindings give each parameter a name and document copies and loans in KDoc. `BytesRef.view` lends the remaining bytes in a direct buffer. Keep those bytes unchanged during every call that uses the view. Give `BytesMut.view` exclusive access for the duration of each call: a call throws a `BindingError` if it overlaps another view of the same call, but can't see other threads. A function that would lend a view back throws too. Use `copyOf` for an independent snapshot. A thread reuses a direct scratch buffer for `copy` and `write` up to the largest transfer so far.
 
-Rattle proves the MIR of each generated crate assuming the [contract for `jni_raw::address`](../rattle/slab_kt/imports.axioms). The generated LLVM `Java_*` JNI entry points, Kotlin wrappers, JVM and ART layers are tested by [replay](../snek-ffi/examples/replay), [HotSpot race tests](../snek-ffi/kotlin/race.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
+Rattle proves the MIR of each generated crate assuming the [contract for `jni_raw::address`](../rattle/slab_kt/imports.axioms). The generated LLVM `Java_*` JNI entry points, Kotlin wrappers, JVM and ART layers are tested by [replay](../snek-ffi/examples/replay), [HotSpot race tests](../snek-ffi/kotlin/race.kt), [tests of views that overlap](../snek-ffi/kotlin/views.kt), and the `moq_track` `suspend`/`Flow` reader pump. `@FastNative` is generated only for leaf functions with no blocking, allocation, callback, loop or handle effect. Android ART uses an opt-in emulator recipe because the system image is large.
 
 ```bash
 rattle/snek.sh ffi slab --lang kotlin

@@ -102,10 +102,12 @@ fn shapes_that_one_caller_does_not_get() {
 #[test]
 fn shapes_that_go_refuses() {
     let library = boundary(Caller::C, None).unwrap_or_else(|error| panic!("{error}"));
-    let refused = by_language::refused_by("go");
-    let error = go::files_without(&library, refused).err();
+    let refused: Vec<&str> = (by_language::refused_by("go").iter().copied())
+        .filter(|it| it.starts_with("boundary::"))
+        .collect();
+    let error = go::files_without(&library, &refused).err();
     assert!(error.is_none(), "{error:?}");
-    for path in refused {
+    for path in &refused {
         let others: Vec<&str> = refused.iter().copied().filter(|it| it != path).collect();
         let error = go::files_without(&library, &others).err();
         let error = error.unwrap_or_else(|| panic!("{path} isn't refused in Go"));

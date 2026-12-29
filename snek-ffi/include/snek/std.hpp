@@ -37,8 +37,8 @@ namespace snek {
 
 namespace detail {
 struct factory {
-    template<class Owner, class Raw>
-    static Owner adopt(Raw *raw) noexcept { return Owner(raw); }
+	template<class Owner, class Raw>
+	static Owner adopt(Raw *raw) noexcept { return Owner(raw); }
 };
 }
 
@@ -82,19 +82,19 @@ public:
 /** Pins the lender until scope exit, including on exception. A caller view still needs its backing storage. */
 template<class T, class Hold, auto Release, auto Pointer, auto Length>
 class hold_guard {
-    Hold held_{};
+	Hold held_{};
 public:
-    template<class Token, class Acquire>
-    hold_guard(Token token, Acquire acquire) {
-        if (auto status = acquire(token, &held_)) throw error(status, "cannot hold borrow");
-    }
-    hold_guard(const hold_guard &) = delete;
-    hold_guard &operator=(const hold_guard &) = delete;
-    ~hold_guard() { (void)Release(&held_); }
-    ::std::span<T> span() const & SNEK_LIFETIMEBOUND {
-        return {static_cast<T *>(const_cast<void *>(Pointer(&held_))), Length(&held_)};
-    }
-    ::std::span<T> span() const && = delete;
+	template<class Token, class Acquire>
+	hold_guard(Token token, Acquire acquire) {
+		if (auto status = acquire(token, &held_)) throw error(status, "cannot hold borrow");
+	}
+	hold_guard(const hold_guard &) = delete;
+	hold_guard &operator=(const hold_guard &) = delete;
+	~hold_guard() { (void)Release(&held_); }
+	::std::span<T> span() const & SNEK_LIFETIMEBOUND {
+		return {static_cast<T *>(const_cast<void *>(Pointer(&held_))), Length(&held_)};
+	}
+	::std::span<T> span() const && = delete;
 };
 
 /** What owns a value that the library compares. It compares as a borrow of it does. */
@@ -136,25 +136,25 @@ namespace detail {
 // Each invocation has its own status, even when callers share a callback.
 template<class F>
 struct invocation {
-    const F &function;
-    ::snek_status status = 0;
-    template<class... Args>
-    decltype(auto) invoke(Args... args) {
-        if (status) throw status;
-        return function(::std::move(args)...);
-    }
-    void failed() noexcept {
-        if (status) return;
-        try { throw; }
-        catch (const error &e) { status = e.status() ? e.status() : SNEK_STATUS_CALLBACK; }
-        catch (...) { status = SNEK_STATUS_CALLBACK; }
-    }
+	const F &function;
+	::snek_status status = 0;
+	template<class... Args>
+	decltype(auto) invoke(Args... args) {
+		if (status) throw status;
+		return function(::std::move(args)...);
+	}
+	void failed() noexcept {
+		if (status) return;
+		try { throw; }
+		catch (const error &e) { status = e.status() ? e.status() : SNEK_STATUS_CALLBACK; }
+		catch (...) { status = SNEK_STATUS_CALLBACK; }
+	}
 };
 
 template<class Owner, class Check>
 auto transfer(Owner &owner, Check check) {
-    if (auto status = check(owner.c_raw())) throw error(status, "invalid callback return");
-    return owner.c_release();
+	if (auto status = check(owner.c_raw())) throw error(status, "invalid callback return");
+	return owner.c_release();
 }
 
 /** Throws if a check of the call failed. */

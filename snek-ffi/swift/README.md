@@ -19,11 +19,16 @@ if pushed, let chunk = try cache.asRef().chunk(group, 0) {
 }
 ```
 
-- A handle is a noncopyable struct. A call that moves a value empties its handle.
-  A thrown binding error leaves the arguments available to retry. An enum's
-  `into_*` method empties the handle only on a match. A later use of an empty
-  handle throws. Multi-part moves return structs with fields `v0`, `v1`, etc.
-- `asRef()` and returned borrows retain the handle. Each use checks that it still
+- A handle is a noncopyable struct. A call that always moves one value consumes
+  its handle, so Swift refuses a later use. If the library refuses that call, it
+  throws a `MoveFailure<T>`, whose `recover()` gives the handle back once. A call
+  that moves several values, or moves one only on a match as an enum's `into_*`
+  does, borrows the handles and empties them. A later use of an empty one throws,
+  and a refused call leaves all of them to retry. Multi-part moves return structs with fields `v0`, `v1`, etc.
+- A handle and its borrow are `Sendable` only if Rust's type is `Sync`. A
+  `BytesMut` is noncopyable and stays with one holder.
+- `asRef()` throws if the value moved or a call has it alone. It and returned
+  borrows retain the handle. Each use checks that it still
   lends the same value. A failed check throws `BindingError.status`. A result
   from the crate itself has cases `.ok` and `.err`.
 - A value that borrows another, such as the [`Reader`](../../rattle/kept/src/cases.rt)
@@ -31,8 +36,9 @@ if pushed, let chunk = try cache.asRef().chunk(group, 0) {
   that would change or move the lender throw. The lender may go out of scope
   first. The last of them to go frees it. A clone retains the same lender.
 - `BytesRef` borrows Swift's span or the library's storage. `withSpan` and
-  `withMutableSpan` hold foreign storage for the closure. A hold allocates a small
-  block. The bytes stay in place. Call `clone()` to copy into an owned handle.
+  `withMutableSpan` hold foreign storage for the closure, which allocates nothing.
+  The bytes stay in place. A function that would lend Swift's own span back is refused
+  when `snek ffi` runs. Call `clone()` to copy into an owned handle.
   `SnekStringRef` takes UTF-8 bytes, checked when passed to the library.
   On macOS 26 and iOS 26 or later, the example can use `BytesRef(payload.span)` directly.
 

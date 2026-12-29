@@ -25,13 +25,19 @@ pub fn files(library: &Library) -> Result<Files, String> {
     let abi = Abi::new(&library.api, &library.name)?;
     for (_, function) in abi.api.all() {
         for param in &function.params {
-            let Type::Closure(closure) = param.ty.base() else { continue };
+            let Type::Closure(closure) = param.ty.base() else {
+                continue;
+            };
             let fallback = closure.err.as_ref().unwrap_or(&closure.ok);
             if let Type::Object(i) = fallback
                 && !abi.api.objects[*i].form.is_bytes()
                 && abi.api.objects[*i].form != Form::String
             {
-                return Err(format!("{}: no valid C++ callback failure result for {}", function.path.join("::"), abi.object(*i)));
+                return Err(format!(
+                    "{}: no valid C++ callback failure result for {}",
+                    function.path.join("::"),
+                    abi.object(*i)
+                ));
             }
         }
     }
@@ -251,10 +257,15 @@ impl Cpp<'_> {
         let it = self.gives(ty.some());
         match self.0.ty(ty) {
             Ty::Handle { .. } if is_optional => {
-                format!("{name} ? ::std::optional(::snek::detail::factory::adopt<{it}>({name})) : ::std::nullopt")
+                format!(
+                    "{name} ? ::std::optional(::snek::detail::factory::adopt<{it}>({name})) : ::std::nullopt"
+                )
             }
             raw @ (Ty::Ref(_) | Ty::Mut(_)) if is_optional => {
-                format!("{}_is_some({name}) ? ::std::optional({it}({name})) : ::std::nullopt", self.c(&raw))
+                format!(
+                    "{}_is_some({name}) ? ::std::optional({it}({name})) : ::std::nullopt",
+                    self.c(&raw)
+                )
             }
             Ty::Handle { .. } => format!("::snek::detail::factory::adopt<{it}>({name})"),
             Ty::Ref(_) | Ty::Mut(_) => format!("{it}({name})"),
@@ -278,8 +289,13 @@ impl Cpp<'_> {
         let gives = |ty: &Type, it: &str| match ty.some() {
             Type::Object(i) => {
                 let c = self.0.object(*i);
-                let transfer = |e: &str| format!("::snek::detail::transfer({e}, ::{c}_callback_check)");
-                if ty.some() == ty { transfer(it) } else { format!("{it} ? {} : nullptr", transfer(&format!("*{it}"))) }
+                let transfer =
+                    |e: &str| format!("::snek::detail::transfer({e}, ::{c}_callback_check)");
+                if ty.some() == ty {
+                    transfer(it)
+                } else {
+                    format!("{it} ? {} : nullptr", transfer(&format!("*{it}")))
+                }
             }
             _ => it.to_string(),
         };
@@ -306,10 +322,14 @@ impl Cpp<'_> {
         // An infallible native callback must still produce a valid value so the
         // native stack can unwind normally. The wrapper discards its result.
         let empty = |ty: &Type| match ty {
-            Type::Object(i) if self.0.api.objects[*i].form.is_bytes() => format!("::{}_zeroed(0)", self.0.object(*i)),
+            Type::Object(i) if self.0.api.objects[*i].form.is_bytes() => {
+                format!("::{}_zeroed(0)", self.0.object(*i))
+            }
             Type::Object(i) => {
                 let c = self.0.object(*i);
-                format!("[] {{ ::{c}_ref text{{}}; ::snek_status status = 0; [[maybe_unused]] bool valid = ::{c}_view(\"\", 0, &text); return ::{c}_clone(text, &status); }}()")
+                format!(
+                    "[&] {{ ::{c}_ref text{{}}; ::snek_status status = 0; [[maybe_unused]] bool valid = ::{c}_view(\"\", 0, &text); return ::{c}_clone(text, &status); }}()"
+                )
             }
             _ => "{}".into(),
         };
@@ -324,7 +344,8 @@ impl Cpp<'_> {
         };
         format!(
             "[](void *c_data{}) noexcept -> {ret} {{\n\t\tauto &c_state = *static_cast<::snek::detail::invocation<{}> *>(c_data);\n\t\ttry {{ {body} }} catch (...) {{ c_state.failed(); {fallback} }}\n\t}}",
-            params.concat(), self.callback(closure)
+            params.concat(),
+            self.callback(closure)
         )
     }
 }
@@ -349,9 +370,14 @@ impl<'a> Writer<'a> {
             for param in &f.params {
                 if let Type::Closure(closure) = param.ty.base() {
                     for ty in [&closure.ok].into_iter().chain(&closure.err) {
-                        if let Type::Object(i) = ty.some() && checked.insert(*i) {
+                        if let Type::Object(i) = ty.some()
+                            && checked.insert(*i)
+                        {
                             let c = abi.object(*i);
-                            it.declared = format!("extern \"C\" ::snek_status {c}_callback_check(const {c} *);\n{}", it.declared);
+                            it.declared = format!(
+                                "extern \"C\" ::snek_status {c}_callback_check(const {c} *);\n{}",
+                                it.declared
+                            );
                         }
                     }
                 }
@@ -393,12 +419,20 @@ impl<'a> Writer<'a> {
             comment(&format!("A borrow of a `{class}`."), "")
         );
         if object.form.is_sliced() {
-            self.declared += &format!("\t::std::size_t size() const noexcept {{ return {c}_ref_len(*this); }}\n");
+            self.declared += &format!(
+                "\t::std::size_t size() const noexcept {{ return {c}_ref_len(*this); }}\n"
+            );
         }
         let lib = &abi.prefix;
-        let hold = |suffix: &str, item: &str| format!(
-            "\tusing guard = ::snek::hold_guard<{item}, ::{lib}_hold, ::{lib}_hold_release, ::{lib}_hold_ptr, ::{lib}_hold_len>;\n\tguard hold() const {{ return guard(static_cast<const {c}_{suffix} &>(*this), {c}_{suffix}_hold); }}\n\ttemplate<class F> decltype(auto) with_bytes(F &&body) const {{ auto held = hold(); return ::std::invoke(::std::forward<F>(body), held.span()); }}\n"
-        );
+        let hold = |suffix: &str, item: &str| {
+            let mut text = format!(
+                "\tusing guard = ::snek::hold_guard<{item}, ::{lib}_hold, ::{lib}_hold_release, ::{lib}_hold_ptr, ::{lib}_hold_len>;\n\t/** Keeps it open until the guard goes, to read it in place. */\n\tguard hold() const {{ return guard(static_cast<const {c}_{suffix} &>(*this), {c}_{suffix}_hold); }}\n"
+            );
+            if object.form.is_bytes() || object.form == Form::String {
+                text += "\t/** Calls `body` with a `std::span` of them, which it must not keep. */\n\ttemplate <class F>\n\tdecltype(auto) with_bytes(F &&body) const {\n\t\tconst guard held = hold();\n\t\treturn ::std::invoke(::std::forward<F>(body), held.span());\n\t}\n";
+            }
+            text
+        };
         if object.form == Form::String {
             self.declared += &hold("ref", "const char");
         } else if let Some(item) = object.form.block() {
@@ -562,7 +596,10 @@ impl<'a> Writer<'a> {
         for param in &function.params {
             if let Type::Closure(closure) = param.ty.base() {
                 let id = Cpp::apart(parameter(&param.name));
-                body += &format!("\t::snek::detail::invocation<{}> c_invoke_{id}{{{id}}};\n", cpp.callback(closure));
+                body += &format!(
+                    "\t::snek::detail::invocation<{}> c_invoke_{id}{{{id}}};\n",
+                    cpp.callback(closure)
+                );
                 callbacks.push(id);
             }
         }
@@ -600,14 +637,20 @@ impl<'a> Writer<'a> {
             body += &format!("\tif (c_invoke_{id}.status) {{\n");
             for (n, ty) in oks.iter().enumerate() {
                 if let Type::Object(i) = ty.some() {
-                    let slot = if is_alone { "c_ok".into() } else { format!("c_out{n}") };
+                    let slot = if is_alone {
+                        "c_ok".into()
+                    } else {
+                        format!("c_out{n}")
+                    };
                     body += &format!("\t\t::{}_free({slot});\n", abi.object(*i));
                 }
             }
             if let Some(Type::Object(i)) = err.map(Type::some) {
                 body += &format!("\t\t::{}_free(c_err);\n", abi.object(*i));
             }
-            body += &format!("\t\tthrow ::snek::error(c_invoke_{id}.status, \"{scope}{name}: callback failed\");\n\t}}\n");
+            body += &format!(
+                "\t\tthrow ::snek::error(c_invoke_{id}.status, \"{scope}{name}: callback failed\");\n\t}}\n"
+            );
         }
         if function.is_group() {
             body += "\tif (!c_ok) return ::std::nullopt;\n";

@@ -13,7 +13,10 @@ exports = [
   "lent::cases::impl-Tally::new",
   "lent::cases::impl-Tally::page",
   "lent::cases::impl-Tally::renewed",
+  "lent::cases::copied",
+  "lent::cases::exchange",
   "lent::cases::marked",
+  "lent::cases::same",
   "lent::cases::sum_after",
   "lent::cases::taken",
 ]

@@ -2,218 +2,227 @@ const char *boundary_status_message(snek_status status);
 
 const char *boundary_status_holder(void);
 
-typedef struct boundary_hold_room {
-	uint64_t room[4];
-} boundary_hold_room;
+typedef struct boundary_hold {
+	uint64_t room[7];
+} boundary_hold;
 
-void boundary_hold(const void *node, uint64_t epoch, bool is_mut, snek_status *status, boundary_hold_room *held);
+snek_status boundary_hold_release(boundary_hold *held);
 
-void boundary_release(const void *node, uint64_t epoch, bool is_mut, boundary_hold_room *held);
+const void *boundary_hold_ptr(const boundary_hold *held);
+
+size_t boundary_hold_len(const boundary_hold *held);
 
 typedef struct boundary_Journal boundary_Journal;
 
 typedef struct boundary_Journal_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Journal_ref;
+
+static inline bool boundary_Journal_ref_is_some(boundary_Journal_ref it);
 
 typedef struct boundary_Route boundary_Route;
 
 typedef struct boundary_Route_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Route_ref;
+
+static inline bool boundary_Route_ref_is_some(boundary_Route_ref it);
 
 typedef struct boundary_Event boundary_Event;
 
 typedef struct boundary_Event_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Event_ref;
+
+static inline bool boundary_Event_ref_is_some(boundary_Event_ref it);
 
 typedef struct boundary_Counter boundary_Counter;
 
 typedef struct boundary_Counter_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Counter_ref;
+
+static inline bool boundary_Counter_ref_is_some(boundary_Counter_ref it);
 
 typedef struct boundary_Reader boundary_Reader;
 
 typedef struct boundary_Reader_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Reader_ref;
+
+static inline bool boundary_Reader_ref_is_some(boundary_Reader_ref it);
 
 typedef struct boundary_Vault boundary_Vault;
 
 typedef struct boundary_Vault_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vault_ref;
+
+static inline bool boundary_Vault_ref_is_some(boundary_Vault_ref it);
 
 typedef struct boundary_Bag boundary_Bag;
 
 typedef struct boundary_Bag_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Bag_ref;
+
+static inline bool boundary_Bag_ref_is_some(boundary_Bag_ref it);
 
 typedef struct boundary_Slip boundary_Slip;
 
 typedef struct boundary_Slip_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Slip_ref;
+
+static inline bool boundary_Slip_ref_is_some(boundary_Slip_ref it);
 
 typedef struct boundary_Shelf boundary_Shelf;
 
 typedef struct boundary_Shelf_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Shelf_ref;
+
+static inline bool boundary_Shelf_ref_is_some(boundary_Shelf_ref it);
 
 typedef struct boundary_Message boundary_Message;
 
 typedef struct boundary_Message_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Message_ref;
+
+static inline bool boundary_Message_ref_is_some(boundary_Message_ref it);
 
 typedef struct boundary_Kind boundary_Kind;
 
 typedef struct boundary_Kind_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Kind_ref;
+
+static inline bool boundary_Kind_ref_is_some(boundary_Kind_ref it);
 
 typedef struct boundary_Noisy boundary_Noisy;
 
 typedef struct boundary_Noisy_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Noisy_ref;
+
+static inline bool boundary_Noisy_ref_is_some(boundary_Noisy_ref it);
 
 typedef struct boundary_Vec_tuple_u16_bool boundary_Vec_tuple_u16_bool;
 
 typedef struct boundary_Vec_tuple_u16_bool_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_tuple_u16_bool_ref;
+
+static inline bool boundary_Vec_tuple_u16_bool_ref_is_some(boundary_Vec_tuple_u16_bool_ref it);
+
+static inline size_t boundary_Vec_tuple_u16_bool_ref_len(boundary_Vec_tuple_u16_bool_ref it);
 
 typedef struct boundary_Bytes boundary_Bytes;
 
 typedef struct boundary_Bytes_ref {
-	const uint8_t *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Bytes_ref;
 
+static inline bool boundary_Bytes_ref_is_some(boundary_Bytes_ref it);
+
+static inline size_t boundary_Bytes_ref_len(boundary_Bytes_ref it);
+
+snek_status boundary_Bytes_ref_hold(boundary_Bytes_ref self, boundary_hold *held);
+
 typedef struct boundary_Bytes_mut {
-	uint8_t *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Bytes_mut;
+
+static inline bool boundary_Bytes_mut_is_some(boundary_Bytes_mut it);
+
+static inline size_t boundary_Bytes_mut_len(boundary_Bytes_mut it);
+
+snek_status boundary_Bytes_mut_hold(boundary_Bytes_mut self, boundary_hold *held);
 
 typedef struct boundary_String boundary_String;
 
 typedef struct boundary_String_ref {
-	const char *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_String_ref;
+
+static inline bool boundary_String_ref_is_some(boundary_String_ref it);
+
+static inline size_t boundary_String_ref_len(boundary_String_ref it);
+
+snek_status boundary_String_ref_hold(boundary_String_ref self, boundary_hold *held);
 
 typedef struct boundary_Vec_Sample boundary_Vec_Sample;
 
 typedef struct boundary_Vec_Sample_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_Sample_ref;
+
+static inline bool boundary_Vec_Sample_ref_is_some(boundary_Vec_Sample_ref it);
+
+static inline size_t boundary_Vec_Sample_ref_len(boundary_Vec_Sample_ref it);
 
 typedef struct boundary_Vec_u32 boundary_Vec_u32;
 
 typedef struct boundary_Vec_u32_ref {
-	const uint32_t *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_u32_ref;
+
+static inline bool boundary_Vec_u32_ref_is_some(boundary_Vec_u32_ref it);
+
+static inline size_t boundary_Vec_u32_ref_len(boundary_Vec_u32_ref it);
+
+snek_status boundary_Vec_u32_ref_hold(boundary_Vec_u32_ref self, boundary_hold *held);
 
 typedef struct boundary_Vec_Acked boundary_Vec_Acked;
 
 typedef struct boundary_Vec_Acked_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_Acked_ref;
+
+static inline bool boundary_Vec_Acked_ref_is_some(boundary_Vec_Acked_ref it);
+
+static inline size_t boundary_Vec_Acked_ref_len(boundary_Vec_Acked_ref it);
 
 typedef struct boundary_Vec_Stamp boundary_Vec_Stamp;
 
 typedef struct boundary_Vec_Stamp_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_Stamp_ref;
+
+static inline bool boundary_Vec_Stamp_ref_is_some(boundary_Vec_Stamp_ref it);
+
+static inline size_t boundary_Vec_Stamp_ref_len(boundary_Vec_Stamp_ref it);
 
 typedef struct boundary_Vec_Shelf boundary_Vec_Shelf;
 
 typedef struct boundary_Vec_Shelf_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_Shelf_ref;
+
+static inline bool boundary_Vec_Shelf_ref_is_some(boundary_Vec_Shelf_ref it);
+
+static inline size_t boundary_Vec_Shelf_ref_len(boundary_Vec_Shelf_ref it);
 
 typedef struct boundary_Vec_String boundary_Vec_String;
 
 typedef struct boundary_Vec_String_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_String_ref;
+
+static inline bool boundary_Vec_String_ref_is_some(boundary_Vec_String_ref it);
+
+static inline size_t boundary_Vec_String_ref_len(boundary_Vec_String_ref it);
 
 typedef struct boundary_Vec_Wide boundary_Vec_Wide;
 
 typedef struct boundary_Vec_Wide_ref {
-	const void *ptr;
-	size_t len;
-	const void *node;
-	uint64_t epoch;
+	uint64_t _snek_opaque[4];
 } boundary_Vec_Wide_ref;
+
+static inline bool boundary_Vec_Wide_ref_is_some(boundary_Vec_Wide_ref it);
+
+static inline size_t boundary_Vec_Wide_ref_len(boundary_Vec_Wide_ref it);
 
 typedef int32_t boundary_Signal_tag;
 enum {
@@ -477,7 +486,7 @@ typedef struct boundary_NoCode {
 
 void boundary_Journal_free(boundary_Journal *self);
 
-static inline boundary_Journal_ref boundary_Journal_as_ref(const boundary_Journal *self);
+BOUNDARY_MUST_USE boundary_Journal_ref boundary_Journal_as_ref(const boundary_Journal *self, snek_status *status);
 
 void boundary_Journal_append(boundary_Journal *self, boundary_Journal *other, snek_status *status);
 
@@ -497,7 +506,7 @@ BOUNDARY_MUST_USE boundary_Journal *boundary_Journal_take(boundary_Journal *self
 
 void boundary_Route_free(boundary_Route *self);
 
-static inline boundary_Route_ref boundary_Route_as_ref(const boundary_Route *self);
+BOUNDARY_MUST_USE boundary_Route_ref boundary_Route_as_ref(const boundary_Route *self, snek_status *status);
 
 BOUNDARY_MUST_USE boundary_String *boundary_Route_debug(boundary_Route_ref self, snek_status *status);
 
@@ -515,7 +524,7 @@ BOUNDARY_MUST_USE boundary_Route *boundary_Route_clone(boundary_Route_ref self, 
 
 void boundary_Event_free(boundary_Event *self);
 
-static inline boundary_Event_ref boundary_Event_as_ref(const boundary_Event *self);
+BOUNDARY_MUST_USE boundary_Event_ref boundary_Event_as_ref(const boundary_Event *self, snek_status *status);
 
 boundary_Event_Kind boundary_Event_which(boundary_Event_ref self, snek_status *status);
 
@@ -537,7 +546,7 @@ bool boundary_Event_into_noted(boundary_Event *self, boundary_Journal **out0, bo
 
 void boundary_Counter_free(boundary_Counter *self);
 
-static inline boundary_Counter_ref boundary_Counter_as_ref(const boundary_Counter *self);
+BOUNDARY_MUST_USE boundary_Counter_ref boundary_Counter_as_ref(const boundary_Counter *self, snek_status *status);
 
 uint32_t boundary_Counter_add(boundary_Counter_ref self, uint32_t amount, snek_status *status);
 
@@ -545,7 +554,7 @@ BOUNDARY_MUST_USE boundary_Counter *boundary_Counter_new(void);
 
 void boundary_Reader_free(boundary_Reader *self);
 
-static inline boundary_Reader_ref boundary_Reader_as_ref(const boundary_Reader *self);
+BOUNDARY_MUST_USE boundary_Reader_ref boundary_Reader_as_ref(const boundary_Reader *self, snek_status *status);
 
 boundary_option_u8 boundary_Reader_next(boundary_Reader *self, snek_status *status);
 
@@ -553,7 +562,7 @@ boundary_Bytes_ref boundary_Reader_rest(boundary_Reader_ref self, snek_status *s
 
 void boundary_Vault_free(boundary_Vault *self);
 
-static inline boundary_Vault_ref boundary_Vault_as_ref(const boundary_Vault *self);
+BOUNDARY_MUST_USE boundary_Vault_ref boundary_Vault_as_ref(const boundary_Vault *self, snek_status *status);
 
 uint64_t boundary_Vault_deposit(boundary_Vault_ref self, uint64_t amount, snek_status *status);
 
@@ -561,11 +570,11 @@ BOUNDARY_MUST_USE boundary_Vault *boundary_Vault_new(void);
 
 void boundary_Bag_free(boundary_Bag *self);
 
-static inline boundary_Bag_ref boundary_Bag_as_ref(const boundary_Bag *self);
+BOUNDARY_MUST_USE boundary_Bag_ref boundary_Bag_as_ref(const boundary_Bag *self, snek_status *status);
 
 void boundary_Slip_free(boundary_Slip *self);
 
-static inline boundary_Slip_ref boundary_Slip_as_ref(const boundary_Slip *self);
+BOUNDARY_MUST_USE boundary_Slip_ref boundary_Slip_as_ref(const boundary_Slip *self, snek_status *status);
 
 BOUNDARY_MUST_USE boundary_String *boundary_Slip_debug(boundary_Slip_ref self, snek_status *status);
 
@@ -583,7 +592,7 @@ BOUNDARY_MUST_USE boundary_Slip *boundary_Slip_clone(boundary_Slip_ref self, sne
 
 void boundary_Shelf_free(boundary_Shelf *self);
 
-static inline boundary_Shelf_ref boundary_Shelf_as_ref(const boundary_Shelf *self);
+BOUNDARY_MUST_USE boundary_Shelf_ref boundary_Shelf_as_ref(const boundary_Shelf *self, snek_status *status);
 
 BOUNDARY_MUST_USE boundary_Shelf *boundary_Shelf_from_fields(boundary_Journal *journal, boundary_Column column, snek_status *status);
 
@@ -595,7 +604,7 @@ void boundary_Shelf_into_fields(boundary_Shelf *self, boundary_Journal **out0, b
 
 void boundary_Message_free(boundary_Message *self);
 
-static inline boundary_Message_ref boundary_Message_as_ref(const boundary_Message *self);
+BOUNDARY_MUST_USE boundary_Message_ref boundary_Message_as_ref(const boundary_Message *self, snek_status *status);
 
 void boundary_Message_into_parts(boundary_Message *self, boundary_String **out0, boundary_Bytes **out1, boundary_Kind **out2, snek_status *status);
 
@@ -625,7 +634,7 @@ BOUNDARY_MUST_USE boundary_Message *boundary_Message_clone(boundary_Message_ref 
 
 void boundary_Kind_free(boundary_Kind *self);
 
-static inline boundary_Kind_ref boundary_Kind_as_ref(const boundary_Kind *self);
+BOUNDARY_MUST_USE boundary_Kind_ref boundary_Kind_as_ref(const boundary_Kind *self, snek_status *status);
 
 BOUNDARY_MUST_USE boundary_String *boundary_Kind_debug(boundary_Kind_ref self, snek_status *status);
 
@@ -651,7 +660,7 @@ BOUNDARY_MUST_USE boundary_Kind *boundary_Kind_clone(boundary_Kind_ref self, sne
 
 void boundary_Noisy_free(boundary_Noisy *self);
 
-static inline boundary_Noisy_ref boundary_Noisy_as_ref(const boundary_Noisy *self);
+BOUNDARY_MUST_USE boundary_Noisy_ref boundary_Noisy_as_ref(const boundary_Noisy *self, snek_status *status);
 
 uint64_t boundary_Noisy_amount(boundary_Noisy_ref self, snek_status *status);
 

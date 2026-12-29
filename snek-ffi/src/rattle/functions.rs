@@ -307,17 +307,27 @@ impl Writer<'_> {
         // Inspect raw extents before acquiring any exclusive use, reserving a handle or reading text.
         let mut views = Vec::new();
         for (arg, ty) in &args {
-            let Type::Ref(m, inner) = ty.some() else { continue };
+            let Type::Ref(m, inner) = ty.some() else {
+                continue;
+            };
             let Type::Slice(i) = **inner else { continue };
-            if function.keeps() == Some(*arg) { continue; }
+            if function.keeps() == Some(*arg) {
+                continue;
+            }
             let name = match arg {
                 Arg::Param(n) => raw(&parameter(&function.params[*n].name)),
                 Arg::Receiver => raw("self"),
                 Arg::Static => continue,
             };
             let view = format!("{name}.lent.view_range()");
-            if function.slots().any(|(ty, lender)| ty.some().is_ref() && lender == Some(*arg)) {
-                let _ = writeln!(checks, "    if {view}.is_some() {{ refused(c_status, Status::Outlived); return{zero}; }}");
+            if function
+                .slots()
+                .any(|(ty, lender)| ty.some().is_ref() && lender == Some(*arg))
+            {
+                let _ = writeln!(
+                    checks,
+                    "    if {view}.is_some() {{ refused(c_status, Status::Outlived); return{zero}; }}"
+                );
             }
             let width = match &self.abi.api.objects[i].form {
                 Form::String => "1".to_string(),
@@ -334,7 +344,11 @@ impl Writer<'_> {
                     (false, true) => (left, right, "Borrowed"),
                     (true, false) => (right, left, "Borrowed"),
                 };
-                let _ = writeln!(checks, "    if ffi_runtime::cross::overlaps({}, {}, {}) {{ refused(c_status, Status::{status}); return{zero}; }}", other.1, mutable.1, other.2);
+                let _ = writeln!(
+                    checks,
+                    "    if ffi_runtime::cross::overlaps({}, {}, {}) {{ refused(c_status, Status::{status}); return{zero}; }}",
+                    other.1, mutable.1, other.2
+                );
             }
         }
         for (arg, ty) in &args {
@@ -478,30 +492,51 @@ impl Writer<'_> {
             && !api.objects[*i].sync
         {
             if is_option || matches!(function.access, Access::Take(Some(_))) {
-                return Err(format!("optional or variant access to non-Sync {}", api.objects[*i].path.join("::")));
+                return Err(format!(
+                    "optional or variant access to non-Sync {}",
+                    api.objects[*i].path.join("::")
+                ));
             }
             let guard = format!("guard_{name}");
-            let generics: &'static [&'static str] = if matches!(some, Type::Ref(Mutability::Not, _)) {
+            let generics: &'static [&'static str] = if matches!(some, Type::Ref(Mutability::Not, _))
+            {
                 panics.push(format!("(¬ (IsThere {c}.old.lent))"));
-                let _ = writeln!(checks, "    if {c}.lent.is_none() {{ missing() }}\n    let {guard} = match {c}.lent.pass() {{\n        {fail}\n        Ok(it) => it,\n    }};");
+                let _ = writeln!(
+                    checks,
+                    "    if {c}.lent.is_none() {{ missing() }}\n    let {guard} = match {c}.lent.pass() {{\n        {fail}\n        Ok(it) => it,\n    }};"
+                );
                 &[SINGLE]
             } else {
                 panics.push(format!("({c} ≡ None)"));
-                let _ = writeln!(checks, "    let {guard} = match {c} {{ None => missing(), Some(it) => match call::share(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }} }};");
+                let _ = writeln!(
+                    checks,
+                    "    let {guard} = match {c} {{ None => missing(), Some(it) => match call::share(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }} }};"
+                );
                 &NEARBY
             };
-            let inner_fail = fail.replacen("Err(why) => {", &format!("Err(why) => {{\n            {guard}.end();"), 1);
-            let _ = writeln!(checks, "    let {name} = match call::take({guard}.get()) {{\n        {inner_fail}\n        Ok(it) => it,\n    }};");
+            let inner_fail = fail.replacen(
+                "Err(why) => {",
+                &format!("Err(why) => {{\n            {guard}.end();"),
+                1,
+            );
+            let _ = writeln!(
+                checks,
+                "    let {name} = match call::take({guard}.get()) {{\n        {inner_fail}\n        Ok(it) => it,\n    }};"
+            );
             let undo = Some(format!("{name}.undo(); {guard}.end();"));
             if matches!(some, Type::Object(_)) {
                 return Ok(Pass {
-                    undo, generics,
-                    ready: Some(format!("let {name} = {name}.into_value().into_inner(); {guard}.end();")),
+                    undo,
+                    generics,
+                    ready: Some(format!(
+                        "let {name} = {name}.into_value().into_inner(); {guard}.end();"
+                    )),
                     ..Pass::plain(name)
                 });
             }
             return Ok(Pass {
-                undo, generics,
+                undo,
+                generics,
                 ready: Some(format!("let mut {name} = {name}.own();")),
                 end: Some(format!("call::put_back({name}); {guard}.end();")),
                 lender: Lender::Owned { is_exclusive: true },
@@ -1035,8 +1070,16 @@ impl Writer<'_> {
             false => one(&call),
         };
         out += &lend(args, passes, at, &closure, is_text, *m == Mutability::Mut)?;
-        if matches!(passes[at].lender, Lender::Owned { is_exclusive: true }) && passes[at].end.as_ref().is_some_and(|end| end.contains("guard_")) {
-            let name = match args[at].0 { Arg::Param(n) => format!("a{n}"), _ => "own".into() };
+        if matches!(passes[at].lender, Lender::Owned { is_exclusive: true })
+            && passes[at]
+                .end
+                .as_ref()
+                .is_some_and(|end| end.contains("guard_"))
+        {
+            let name = match args[at].0 {
+                Arg::Param(n) => format!("a{n}"),
+                _ => "own".into(),
+            };
             let _ = writeln!(out, "    guard_{name}.end();");
         }
         Ok(Some(made(out, "lent".into(), false)))
@@ -1090,7 +1133,9 @@ impl Writer<'_> {
         let name = self.abi.object(i);
         match self.abi.api.objects[i].sync {
             true => format!("{name} {{ handle: call::handle({value}) }}"),
-            false => format!("{name} {{ handle: call::handle(call::handle(Exclusive::new({value}))) }}"),
+            false => {
+                format!("{name} {{ handle: call::handle(call::handle(Exclusive::new({value}))) }}")
+            }
         }
     }
 

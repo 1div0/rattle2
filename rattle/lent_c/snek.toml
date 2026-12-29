@@ -31,7 +31,10 @@ borrows = [
 "lent_raw::calls::lent_sum_after_then_call" = "*"
 
 [c.exports]
+"lent_c::functions::lent_copied" = "lent_copied"
+"lent_c::functions::lent_exchange" = "lent_exchange"
 "lent_c::functions::lent_marked" = "lent_marked"
+"lent_c::functions::lent_same" = "lent_same"
 "lent_c::functions::lent_sum_after" = "lent_sum_after"
 "lent_c::functions::lent_taken" = "lent_taken"
 "lent_c::library::lent_contract" = "lent_contract"
@@ -69,4 +72,3 @@ borrows = [
 "lent_c::of_vec_mark::lent_Vec_Mark_new" = "lent_Vec_Mark_new"
 "lent_c::of_vec_mark::lent_Vec_Mark_pop" = "lent_Vec_Mark_pop"
 "lent_c::of_vec_mark::lent_Vec_Mark_push" = "lent_Vec_Mark_push"
-"lent_c::of_vec_mark::lent_Vec_Mark_ref_hold" = "lent_Vec_Mark_ref_hold"

@@ -39,7 +39,7 @@ func bytes(_ hex: String) -> [UInt8] {
 func same(_ value: BytesRef, _ expected: [UInt8]) -> Bool {
     try! value.withSpan { $0.withUnsafeBufferPointer { $0.elementsEqual(expected) } }
 }
-func same(_ value: BytesMut, _ expected: [UInt8]) -> Bool {
+func same(_ value: borrowing BytesMut, _ expected: [UInt8]) -> Bool {
     try! value.withMutableSpan { $0.span.withUnsafeBufferPointer { $0.elementsEqual(expected) } }
 }
 
@@ -229,7 +229,7 @@ impl Language for Swift<'_> {
     fn len(&self, got: &str) -> String {
         format!("{got}.count")
     }
-    fn number(&self, got: &str, at: usize) -> String {
+    fn number(&self, _: usize, got: &str, at: usize) -> String {
         format!("(try! {got}.withSpan {{ $0[{at}] }})")
     }
     fn call(

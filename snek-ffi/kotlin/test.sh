@@ -66,8 +66,8 @@ for name in "${names[@]}"; do
 	sources+=("$made"/kotlin/*.kt)
 	case $name in
 	gates)
-		sources+=(snek-ffi/kotlin/race.kt)
-		tests+=(org.kixel.rattle.gates.RaceKt)
+		sources+=(snek-ffi/kotlin/{race,views}.kt)
+		tests+=(org.kixel.rattle.gates.{RaceKt,ViewsKt})
 		;;
 	*)
 		if [ "$name" = moq_track ]; then

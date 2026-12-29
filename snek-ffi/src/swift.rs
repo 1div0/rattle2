@@ -70,8 +70,7 @@ impl Names<'_> {
     }
 
     fn span(self, i: usize) -> bool {
-        let form = &self.0.api.objects[i].form;
-        *form == Form::String || form.block().is_some()
+        self.0.api.objects[i].form.is_readable()
     }
 
     pub fn ty(self, t: &Type) -> Result<String> {
@@ -333,7 +332,11 @@ impl Names<'_> {
             true => (", keeps: Handle?", ", keeps: keeps"),
             false => ("", ""),
         };
-        let send = if self.0.api.objects[i].sync { ", Sendable" } else { "" };
+        let send = if self.0.api.objects[i].sync {
+            ", Sendable"
+        } else {
+            ""
+        };
         *out += &format!(
             "
 public struct {name}: ~Copyable{send} {{
@@ -402,13 +405,19 @@ public struct {name}: ~Copyable{send} {{
                     .replace("PREFIX", p);
             }
         } else {
+            // As `&T` is `Send` only if `T` is `Sync`. The library checks each use of it.
+            let shared = if self.0.api.objects[i].sync {
+                ": @unchecked Sendable"
+            } else {
+                ""
+            };
             let count = if form.is_sliced() {
                 format!("    public var count: Int {{ {c}_ref_len(raw) }}\n")
             } else {
                 String::new()
             };
             *out += &format!(
-                "public struct {name}Ref {{
+                "public struct {name}Ref{shared} {{
     fileprivate let raw: {c}_ref
     fileprivate let owner: Handle
     fileprivate init(_ raw: {c}_ref, _ owner: Handle) {{ self.raw = raw; self.owner = owner }}
@@ -439,7 +448,9 @@ public struct {name}: ~Copyable{send} {{
         // Conditional extraction and multi-owner moves must remain retryable as a group.
         let mut moves = all.iter().filter(|(_, _, t)| t.is_object());
         let moved = match (moves.next(), moves.next()) {
-            (Some((v, _, t)), None) if !matches!(f.access, Access::Take(Some(_))) => Some((v, self.ty(t)?)),
+            (Some((v, _, t)), None) if !matches!(f.access, Access::Take(Some(_))) => {
+                Some((v, self.ty(t)?))
+            }
             _ => None,
         };
         for ((v, at, t), (_, c)) in all.iter().zip(&sig.params) {
@@ -472,7 +483,9 @@ public struct {name}: ~Copyable{send} {{
                 }
                 Ty::Handle { .. } => {
                     let h = format!("owner{}", args.len());
-                    keep += &format!("    let {h} = {v}.owner\n    defer {{ withExtendedLifetime({h}) {{}} }}\n");
+                    keep += &format!(
+                        "    let {h} = {v}.owner\n    defer {{ withExtendedLifetime({h}) {{}} }}\n"
+                    );
                     format!("{h}.ptr")
                 }
                 Ty::Ref(i) if self.span(*i) => {
@@ -490,7 +503,9 @@ public struct {name}: ~Copyable{send} {{
                     format!("{v}.raw")
                 }
                 Ty::Mut(_) => {
-                    if t.some() != *t { return Err("optional mutable slice parameter".into()); }
+                    if t.some() != *t {
+                        return Err("optional mutable slice parameter".into());
+                    }
                     keep += &format!("    defer {{ withExtendedLifetime({v}.owner) {{}} }}\n");
                     format!("{v}.raw")
                 }
@@ -585,7 +600,15 @@ public struct {name}: ~Copyable{send} {{
                         format!("{name}Ref({v}, {lender})")
                     };
                     if optional {
-                        format!("{}_{}_is_some({v}) ? {made} : nil", abi.object(i), if matches!(c, Ty::Mut(_)) { "mut" } else { "ref" })
+                        format!(
+                            "{}_{}_is_some({v}) ? {made} : nil",
+                            abi.object(i),
+                            if matches!(c, Ty::Mut(_)) {
+                                "mut"
+                            } else {
+                                "ref"
+                            }
+                        )
                     } else {
                         made
                     }
@@ -611,7 +634,9 @@ public struct {name}: ~Copyable{send} {{
         body += &format!("    {assign}{call}\n");
         if status {
             if let Some((v, ty)) = &moved {
-                body += &format!("    if status != 0 {{ throw MoveFailure<{ty}>(status, consume {v}) }}\n");
+                body += &format!(
+                    "    if status != 0 {{ throw MoveFailure<{ty}>(status, consume {v}) }}\n"
+                );
             } else {
                 body += "    try check(status)\n";
             }
@@ -639,7 +664,9 @@ public struct {name}: ~Copyable{send} {{
             *out += &format!("\nextension {ty} {{\n");
             if f.receiver.is_none() {
                 mode = "static ";
-            } else if f.receiver == Some(Receiver::Owned) && moved.as_ref().is_some_and(|(v, _)| *v == "self") {
+            } else if f.receiver == Some(Receiver::Owned)
+                && moved.as_ref().is_some_and(|(v, _)| *v == "self")
+            {
                 mode = "consuming ";
             }
         }

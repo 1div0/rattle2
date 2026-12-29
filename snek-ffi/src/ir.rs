@@ -368,6 +368,11 @@ impl Form {
         matches!(self, Self::String | Self::List(_))
     }
 
+    /// Whether other languages can read the items of a borrow in place: text, and numbers.
+    pub fn is_readable(&self) -> bool {
+        *self == Self::String || self.block().is_some()
+    }
+
     /// The item of a list of numbers that every language reads where they lie.
     pub fn block(&self) -> Option<&Type> {
         match self {
