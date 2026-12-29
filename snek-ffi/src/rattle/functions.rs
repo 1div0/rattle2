@@ -191,7 +191,7 @@ impl Writer<'_> {
                 let inner = if self.abi.api.objects[*i].sync {
                     "it"
                 } else {
-                    "it.into_inner()"
+                    "match call::into_value(it) { Some(value) => value.into_inner(), None => missing() }"
                 };
                 let it = format!(
                     "{{ let {object} {{ handle }} = it; match call::into_value(handle) {{ None => missing(), Some(it) => {inner} }} }}"
@@ -460,6 +460,40 @@ impl Writer<'_> {
                 ..pass
             });
         }
+        if let Type::Object(i) = some.base()
+            && !api.objects[*i].sync
+        {
+            if is_option || matches!(function.access, Access::Take(Some(_))) {
+                return Err(format!("optional or variant access to non-Sync {}", api.objects[*i].path.join("::")));
+            }
+            let guard = format!("guard_{name}");
+            let generics: &'static [&'static str] = if matches!(some, Type::Ref(Mutability::Not, _)) {
+                panics.push(format!("(¬ (IsThere {c}.old.lent))"));
+                let _ = writeln!(checks, "    if {c}.lent.is_none() {{ missing() }}\n    let {guard} = match {c}.lent.pass() {{\n        {fail}\n        Ok(it) => it,\n    }};");
+                &[SINGLE]
+            } else {
+                panics.push(format!("({c} ≡ None)"));
+                let _ = writeln!(checks, "    let {guard} = match {c} {{ None => missing(), Some(it) => match call::share(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }} }};");
+                &NEARBY
+            };
+            let inner_fail = fail.replacen("Err(why) => {", &format!("Err(why) => {{\n            {guard}.end();"), 1);
+            let _ = writeln!(checks, "    let {name} = match call::take({guard}.get()) {{\n        {inner_fail}\n        Ok(it) => it,\n    }};");
+            let undo = Some(format!("{name}.undo(); {guard}.end();"));
+            if matches!(some, Type::Object(_)) {
+                return Ok(Pass {
+                    undo, generics,
+                    ready: Some(format!("let {name} = {name}.into_value().into_inner(); {guard}.end();")),
+                    ..Pass::plain(name)
+                });
+            }
+            return Ok(Pass {
+                undo, generics,
+                ready: Some(format!("let mut {name} = {name}.own();")),
+                end: Some(format!("call::put_back({name}); {guard}.end();")),
+                lender: Lender::Owned { is_exclusive: true },
+                ..Pass::plain(format!("{name}.get_mut().get_mut()"))
+            });
+        }
         match some {
             it if it.is_plain() => Ok(Pass::plain(self.lift(it, &c))),
             Type::Ref(Mutability::Not, it) if it.is_plain() => {
@@ -566,23 +600,6 @@ impl Writer<'_> {
                 _ => Err("it takes a callback".into()),
             },
             Type::Ref(Mutability::Not, it) => match &**it {
-                Type::Object(i) if !api.objects[*i].sync => {
-                    if is_option {
-                        return Err("it takes an optional borrow of what isn't `Sync`".into());
-                    }
-                    panics.push(format!("(¬ (IsWhole {c}.old.lent))"));
-                    let _ = writeln!(
-                        checks,
-                        "    let {name} = match {c}.lent.whole() {{ None => missing(), Some(it) => match call::take(it) {{\n        {fail}\n        Ok(it) => it,\n    }} }};"
-                    );
-                    Ok(Pass {
-                        undo: Some(format!("{name}.undo();")),
-                        ready: Some(format!("let mut {name} = {name}.own();")),
-                        end: Some(format!("call::put_back({name});")),
-                        lender: Lender::Owned { is_exclusive: true },
-                        ..Pass::plain(format!("{name}.get_mut().get_mut()"))
-                    })
-                }
                 Type::Object(_) => {
                     // A use that lends nothing ends with its call, and takes no lock unless something else has the value.
                     let lends = function
@@ -1004,6 +1021,10 @@ impl Writer<'_> {
             false => one(&call),
         };
         out += &lend(args, passes, at, &closure, is_text, *m == Mutability::Mut)?;
+        if matches!(passes[at].lender, Lender::Owned { is_exclusive: true }) && passes[at].end.as_ref().is_some_and(|end| end.contains("guard_")) {
+            let name = match args[at].0 { Arg::Param(n) => format!("a{n}"), _ => "own".into() };
+            let _ = writeln!(out, "    guard_{name}.end();");
+        }
         Ok(Some(made(out, "lent".into(), false)))
     }
 
@@ -1055,7 +1076,7 @@ impl Writer<'_> {
         let name = self.abi.object(i);
         match self.abi.api.objects[i].sync {
             true => format!("{name} {{ handle: call::handle({value}) }}"),
-            false => format!("{name} {{ handle: call::handle(Exclusive::new({value})) }}"),
+            false => format!("{name} {{ handle: call::handle(call::handle(Exclusive::new({value}))) }}"),
         }
     }
 

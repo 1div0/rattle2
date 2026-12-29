@@ -671,6 +671,9 @@ pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
     fn object(&mut self, i: usize) -> Result<()> {
         let (name, held) = (self.abi.object(i), self.held(i)?);
         let object = &self.abi.api.objects[i];
+        // A !Sync value still has one exclusive gate. A second, shared gate keeps that
+        // handle alive while a copied Near token is being used, including across free.
+        let held = if object.sync { held } else { format!("Handle<{held}>") };
         let borrow = join(&name, "ref");
         if object.lifetimes > 0 {
             self.has_kept = true;
@@ -776,7 +779,7 @@ pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
     fn freed(&self, i: usize) -> &'static str {
         match self.abi.api.objects[i].sync {
             true => "ffi_free::free(handle);",
-            false => "ffi_free::free_alone(handle);",
+            false => "ffi_free::free_with(handle, |inner| ffi_free::free_alone(inner));",
         }
     }
 }
