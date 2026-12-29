@@ -43,8 +43,10 @@ template <class Raw, void (*Free)(Raw *)>
 class handle {
 	Raw *raw_;
 
-public:
+	protected:
 	explicit handle(Raw *raw) noexcept : raw_(raw) {}
+
+	public:
 	handle(handle &&other) noexcept : raw_(::std::exchange(other.raw_, nullptr)) {}
 	handle &operator=(handle other) noexcept {
 		::std::swap(raw_, other.raw_);

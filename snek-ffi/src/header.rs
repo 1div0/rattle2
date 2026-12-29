@@ -18,7 +18,7 @@ pub struct Header {
 pub const STD: &str = include_str!("../include/snek/std.h");
 
 /// How many words of 8 bytes C has as room for a hold. The crate with the C functions doesn't build if the runtime needs another number.
-pub const HOLD_WORDS: usize = 5;
+pub const HOLD_WORDS: usize = 4;
 
 pub fn header(abi: &Abi) -> Header {
     let mut writer = Writer {
