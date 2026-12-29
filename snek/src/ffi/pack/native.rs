@@ -34,7 +34,8 @@ pub(super) fn files(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
                 && (matches!(
                     file.path().extension().and_then(|it| it.to_str()),
                     Some("a" | "so" | "dylib" | "dll" | "lib" | "node" | "pyd")
-                ) || (root.ends_with("c") && file.file_name() == "native-libs"))
+                ) || (file.file_name() == "native-libs"
+                    && ["c", "abi3", "abi3t"].iter().any(|dir| root.ends_with(dir))))
             {
                 let relative = format!(
                     "{}/{}",

@@ -106,7 +106,11 @@ Repository = {}
                 targets.push(target);
                 source.insert(format!("{root}/lib/{abi}/{file}"), extension.clone());
 
-                let platform = if target.starts_with("linux-") {
+                // Only driver builds have native-libs and versioned SDK imports.
+                // Pure wheels still need just the standalone tool set.
+                let platform = if target.starts_with("linux-")
+                    && native.contains_key(&format!("{target}/native-libs"))
+                {
                     let path = self.root.join("libraries/python").join(abi).join(file);
                     let info = super::run_tool(
                         Command::new("llvm-readobj").arg("--version-info").arg(path),
