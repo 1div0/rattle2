@@ -103,7 +103,7 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
     let text = std::fs::read_to_string(file).map_err(|it| format!("{file:?}: {it}"))?;
     let all: toml::Table = text.parse().map_err(|it| format!("{file:?}: {it}"))?;
     let mut entries = Vec::new();
-    let repository_defaults = targets == TARGETS;
+    let repository_defaults = targets == TARGETS.as_slice();
     for (path, own) in all {
         let toml::Value::Table(mut own) = own else {
             return Err(format!("{path} is no table"));
