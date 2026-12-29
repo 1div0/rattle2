@@ -1540,14 +1540,63 @@ fn typed_instruction(
     registers: &mut HashMap<String, usize>,
 ) -> Result<(Option<usize>, Instruction)> {
     let line = match instruction {
-        TypedInstruction::Alloca { .. } => {
-            return Err("typed IR alloca is not supported by the direct adapter".into());
+        TypedInstruction::Alloca { result, ty, align } => {
+            let ty = typed_type(ty)?;
+            let (bytes, bits) = match ty {
+                Ty::Bytes(bytes) => (bytes, None),
+                Ty::Int(bits) => (u64::from(bits.div_ceil(8)), (bits % 8 != 0).then_some(bits)),
+                other => return Err(format!("typed IR alloca type {other:?} has no tv layout")),
+            };
+            let result = register(result, registers);
+            (Some(result), Instruction::Alloca(bytes, *align, bits))
         }
-        TypedInstruction::GetElementPtr { .. } => {
-            return Err("typed IR getelementptr is not supported by the direct adapter".into());
+        TypedInstruction::GetElementPtr {
+            result,
+            element_type,
+            pointer,
+            indices,
+        } => {
+            let size = match typed_type(element_type)? {
+                Ty::Int(8) => 1,
+                Ty::Bytes(size) => size,
+                other => return Err(format!("typed IR GEP element {other:?} has no tv stride")),
+            };
+            let result = register(result, registers);
+            let (_, pointer) = typed_value(pointer, registers)?;
+            let [index] = indices.as_slice() else {
+                return Err("typed IR GEP needs exactly one index".into());
+            };
+            let (index_ty, index) = typed_value(index, registers)?;
+            (
+                Some(result),
+                Instruction::Step(size, pointer, (index_ty, index)),
+            )
         }
-        TypedInstruction::Icmp { .. } => {
-            return Err("typed IR icmp is not supported by the direct adapter".into());
+        TypedInstruction::Icmp {
+            result,
+            predicate,
+            ty,
+            lhs,
+            rhs,
+        } => {
+            let predicate = match predicate.as_str() {
+                "eq" => Compare::Eq,
+                "ne" => Compare::Ne,
+                "ult" => Compare::Ult,
+                "ule" => Compare::Ule,
+                "ugt" => Compare::Ugt,
+                "uge" => Compare::Uge,
+                "slt" => Compare::Slt,
+                "sle" => Compare::Sle,
+                "sgt" => Compare::Sgt,
+                "sge" => Compare::Sge,
+                other => return Err(format!("typed IR icmp predicate `{other}` has no tv rule")),
+            };
+            let ty = typed_type(ty)?;
+            let (_, lhs) = typed_value(lhs, registers)?;
+            let (_, rhs) = typed_value(rhs, registers)?;
+            let result = register(result, registers);
+            (Some(result), Instruction::Compare(predicate, ty, lhs, rhs))
         }
         TypedInstruction::Binary {
             result,
@@ -2208,6 +2257,75 @@ mod typed_tests {
     }
 
     #[test]
+    fn typed_adapter_matches_text_parser_for_moq_wire_return_slice() {
+        let program_result =
+            rattle_ir::parse::parse(include_str!("../tests/fixtures/moq_wire_hop_id.mir"));
+        assert!(
+            program_result.is_ok(),
+            "moq_wire fixture MIR: {:?}",
+            program_result.as_ref().err()
+        );
+        let Ok(program) = program_result else { return };
+        let options = mir2llvm::Options {
+            target: mir2llvm::Target::LinuxX64,
+            facts: mir2llvm::Facts::ALL,
+            ..mir2llvm::Options::default()
+        };
+        let path = "moq_coding::hop::impl-Hop::id";
+        let typed_result = mir2llvm::typed_vertical_slice(&program, path, &options);
+        assert!(
+            typed_result.is_ok(),
+            "typed moq_wire slice: {:?}",
+            typed_result.as_ref().err()
+        );
+        let Ok(typed) = typed_result else { return };
+        let direct_result = from_ir(&typed);
+        assert!(
+            direct_result.is_ok(),
+            "direct moq_wire adapter: {:?}",
+            direct_result.as_ref().err()
+        );
+        let Ok(direct) = direct_result else { return };
+        let request = mir2llvm::Request {
+            exports: &[path.to_owned()],
+            ..mir2llvm::Request::default()
+        };
+        let text_result = mir2llvm::translate(&program, &request, &options);
+        assert!(
+            text_result.is_ok(),
+            "text moq_wire slice: {:?}",
+            text_result.as_ref().err()
+        );
+        let Ok(text) = text_result else { return };
+        let parsed_result = parse(&text.text);
+        assert!(
+            parsed_result.is_ok(),
+            "parsed moq_wire slice: {:?}",
+            parsed_result.as_ref().err()
+        );
+        let Ok(parsed) = parsed_result else { return };
+        let name = &typed.functions[0].name;
+        let direct_result = direct
+            .functions
+            .iter()
+            .find(|function| &function.name == name);
+        assert!(direct_result.is_some(), "direct moq_wire function missing");
+        let Some(direct) = direct_result else { return };
+        let parsed_result = parsed
+            .functions
+            .iter()
+            .find(|function| &function.name == name);
+        assert!(parsed_result.is_some(), "parsed moq_wire function missing");
+        let Some(parsed) = parsed_result else { return };
+        assert_eq!(direct.parameters, parsed.parameters);
+        assert_eq!(direct.result, parsed.result);
+        assert_eq!(direct.blocks[0].len(), parsed.blocks[0].len());
+        for (direct, parsed) in direct.blocks[0].iter().zip(&parsed.blocks[0]) {
+            assert_eq!(direct.does, parsed.does);
+        }
+    }
+
+    #[test]
     fn typed_adapter_matches_text_parser_for_production_spike_width() {
         let program_result =
             rattle_ir::parse::parse(include_str!("../../rattle/spike/mir/shown.mir"));
@@ -2274,8 +2392,12 @@ mod typed_tests {
             return;
         };
         assert_eq!(direct.target, parsed.target);
+        assert_eq!(direct.has_bmi2, parsed.has_bmi2);
         assert_eq!(direct_function.parameters, parsed_function.parameters);
         assert_eq!(direct_function.result, parsed_function.result);
+        assert_eq!(direct_function.is_internal, parsed_function.is_internal);
+        assert_eq!(direct_function.is_fast, parsed_function.is_fast);
+        assert_eq!(direct_function.attributes, parsed_function.attributes);
         assert_eq!(
             direct_function.blocks[0].len(),
             parsed_function.blocks[0].len()
@@ -2287,7 +2409,7 @@ mod typed_tests {
             assert_eq!(direct.does, parsed.does);
         }
 
-        let mut negative = typed;
+        let mut negative = typed.clone();
         negative.functions[0].return_type = TypedType::Named("unsupported".into());
         let error_result = from_ir(&negative);
         assert!(
@@ -2296,5 +2418,27 @@ mod typed_tests {
         );
         let Err(error) = error_result else { return };
         assert!(error.contains("typed IR type"), "{error}");
+
+        let mut wrong_operand = typed;
+        let wrong = wrong_operand.functions[0].blocks[0].instructions.last_mut();
+        if let Some(Instruction::Return(Some(Value::Register { name, .. }))) = wrong {
+            *name = "a0".into();
+        }
+        let wrong_direct_result = from_ir(&wrong_operand);
+        assert!(
+            wrong_direct_result.is_ok(),
+            "wrong operand should remain well-typed: {:?}",
+            wrong_direct_result.as_ref().err()
+        );
+        let Ok(wrong_direct) = wrong_direct_result else {
+            return;
+        };
+        assert_ne!(
+            wrong_direct.functions[0].blocks[0]
+                .last()
+                .map(|line| &line.does),
+            parsed_function.blocks[0].last().map(|line| &line.does),
+            "the wrong-operand control was not observable"
+        );
     }
 }

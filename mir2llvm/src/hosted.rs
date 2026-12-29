@@ -185,7 +185,7 @@ pub fn objects_with_lto(
         for (index, it) in modules.iter().enumerate() {
             parts.push(save(folder.join(format!("unit{index}.ll")), &it.text)?);
         }
-        parts.push(runtime);
+        parts.push(runtime_bc.clone());
         let module = whole::link(&parts, ENTRIES.into_iter(), level, folder, limit)?;
         let object = folder.join("program.o");
         run_within(&mut tools::llc(&module, level, &object), limit)?;
@@ -194,20 +194,27 @@ pub fn objects_with_lto(
     let mut objects =
         crate::units::objects_with_lto(&modules, folder, level, options, jobs, limit, Lto::None)?;
     let object = folder.join("runtime.o");
-    run_within(&mut tools::llc(&runtime, level, &object), limit)?;
+    run_within(&mut tools::llc(&runtime_bc, level, &object), limit)?;
     objects.push(object);
     Ok(objects)
 }
 
 fn runtime_cache(folder: &Path) -> Result<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|path| !path.is_empty())
+                .map(|home| PathBuf::from(home).join(".cache"))
+        });
     let Some(base) = base else {
         return Ok(folder.join(".mir2llvm-runtime"));
     };
     let cache = base.join("snek/mir2llvm-runtime");
-    std::fs::create_dir_all(&cache).map_err(|error| format!("{}: {error}", cache.display()))?;
+    if std::fs::create_dir_all(&cache).is_err() {
+        return Ok(folder.join(".mir2llvm-runtime"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

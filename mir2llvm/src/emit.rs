@@ -8,6 +8,7 @@ use crate::body;
 use crate::code::{Code, Kind, Scalar, literal, narrowed, word};
 use crate::debug::{Debug, quoted};
 use crate::form::Form;
+use crate::form::Valid;
 use crate::value::{self, Value};
 use crate::{Module, Options, Request, Scalarized, symbol};
 use mir2llvm_ir::{
@@ -188,9 +189,22 @@ pub fn typed_vertical_slice(
     let function = typed_mir_function(&mut emitter, name, own, &signature)?
         .ok_or_else(|| format!("`{path}` is outside the typed vertical slice"))?;
     let mut module = IrModule::new(options.target.data_layout(), options.target.triple());
-    module
-        .attributes
-        .push((0, AttributeSet::new([Attribute::bare("nounwind")])));
+    let mut attributes = AttributeSet::new([Attribute::bare("nounwind")]);
+    if options.no_builtins {
+        attributes.push(Attribute::bare("no-builtins"));
+    }
+    if !options.target.is_wasm() {
+        for name in crate::whole::OPAQUE {
+            attributes.push(Attribute::bare(format!("no-builtin-{name}")));
+        }
+    }
+    if !options.cpu.is_empty() {
+        attributes.push(Attribute::valued("target-cpu", &options.cpu));
+    }
+    if !options.features.is_empty() {
+        attributes.push(Attribute::valued("target-features", &options.features));
+    }
+    module.attributes.push((0, attributes));
     module.functions.push(function);
     Ok(module)
 }
@@ -1102,15 +1116,31 @@ fn typed_mir_function(
         Ok(statements) if !statements.is_empty() => statements,
         _ => return Ok(None),
     };
+    own.scope.check_terms()?;
     if statements.len() == 1
         && let Statement::Return(Operand::Copy(parameter)) = &statements[0]
         && !signature.is_result_in_memory
     {
-        let Some(parameter_text) = signature.parameters.get(*parameter) else {
+        let Some(parameter_id) = own
+            .signature
+            .as_ref()
+            .ok()
+            .and_then(|signature| signature.parameters.get(*parameter))
+        else {
+            return Ok(None);
+        };
+        let Ok(parameter_form) = emitter.form(*parameter_id) else {
+            return Ok(None);
+        };
+        let Some(parameter_text) = parameter_form
+            .registers()
+            .filter(|types| types.len() == 1)
+            .and_then(|types| types.into_iter().next())
+        else {
             return Ok(None);
         };
         let (Some(parameter_type), Some(result_type)) =
-            (typed_type(parameter_text), typed_type(&signature.result))
+            (typed_type(&parameter_text), typed_type(&signature.result))
         else {
             return Ok(None);
         };
@@ -1121,8 +1151,90 @@ fn typed_mir_function(
             return Ok(None);
         };
         let mut entry = BasicBlock::new("entry");
+        let Some(parameter_register) = typed_parameter_register(emitter, own, *parameter) else {
+            return Ok(None);
+        };
         entry.push(IrInstruction::Return(Some(IrValue::register(
-            format!("a{parameter}"),
+            format!("a{parameter_register}"),
+            result_type,
+        ))));
+        function.blocks.push(entry);
+        return Ok(Some(function));
+    }
+    if statements.len() == 2
+        && let Statement::Assign(
+            result_local,
+            Rvalue::Extract(Operand::Copy(parameter), variant, index),
+        ) = &statements[0]
+        && let Statement::Return(Operand::Copy(return_local)) = &statements[1]
+        && result_local == return_local
+        && !signature.is_result_in_memory
+    {
+        let Some(parameter_id) = own
+            .signature
+            .as_ref()
+            .ok()
+            .and_then(|signature| signature.parameters.get(*parameter))
+        else {
+            return Ok(None);
+        };
+        let source_type = *parameter_id;
+        let Ok(parts) = emitter.parts(source_type, *variant) else {
+            return Ok(None);
+        };
+        let Some((field_type, field_offset)) = parts.get(*index) else {
+            return Ok(None);
+        };
+        let Ok(source_form) = emitter.form(source_type) else {
+            return Ok(None);
+        };
+        let Some(field_register) = source_form
+            .leaves
+            .as_ref()
+            .and_then(|leaves| leaves.iter().position(|leaf| leaf.offset == field_offset))
+        else {
+            return Ok(None);
+        };
+        let Some(local_type) = own
+            .scope
+            .locals
+            .get(*result_local)
+            .and_then(|type_id| type_id.clone().ok())
+        else {
+            return Ok(None);
+        };
+        if !emitter.are_same(field_type, local_type) {
+            return Ok(None);
+        }
+        let Ok(form) = emitter.form(local_type) else {
+            return Ok(None);
+        };
+        if form
+            .leaves
+            .as_ref()
+            .is_some_and(|leaves| leaves.iter().any(|leaf| leaf.valid != Valid::Any))
+        {
+            return Ok(None);
+        }
+        let Some(field_text) = form
+            .registers()
+            .filter(|types| types.len() == 1)
+            .and_then(|types| types.into_iter().next())
+        else {
+            return Ok(None);
+        };
+        let Some(result_type) = typed_type(&field_text) else {
+            return Ok(None);
+        };
+        let Ok(mut function) = typed_function_header(name, result_type.clone(), signature) else {
+            return Ok(None);
+        };
+        let Some(parameter_register) = typed_parameter_register(emitter, own, *parameter) else {
+            return Ok(None);
+        };
+        let mut entry = BasicBlock::new("entry");
+        entry.push(IrInstruction::Return(Some(IrValue::register(
+            format!("a{}", parameter_register + field_register),
             result_type,
         ))));
         function.blocks.push(entry);
@@ -1153,10 +1265,25 @@ fn typed_mir_function(
     let Operand::Copy(parameter) = place.pointer else {
         return Ok(None);
     };
-    let Some(pointer_text) = signature.parameters.get(parameter) else {
+    let Some(pointer_id) = own
+        .signature
+        .as_ref()
+        .ok()
+        .and_then(|signature| signature.parameters.get(parameter))
+    else {
         return Ok(None);
     };
-    let Some(pointer_type) = typed_type(pointer_text) else {
+    let Ok(pointer_form) = emitter.form(*pointer_id) else {
+        return Ok(None);
+    };
+    let Some(pointer_text) = pointer_form
+        .registers()
+        .filter(|types| types.len() == 1)
+        .and_then(|types| types.into_iter().next())
+    else {
+        return Ok(None);
+    };
+    let Some(pointer_type) = typed_type(&pointer_text) else {
         return Ok(None);
     };
     if pointer_type != IrType::Pointer {
@@ -1191,9 +1318,19 @@ fn typed_mir_function(
     else {
         return Ok(None);
     };
+    if !emitter.are_same(current, local_type) {
+        return Ok(None);
+    }
     let Ok(form) = emitter.form(local_type) else {
         return Ok(None);
     };
+    if form
+        .leaves
+        .as_ref()
+        .is_some_and(|leaves| leaves.iter().any(|leaf| leaf.valid != Valid::Any))
+    {
+        return Ok(None);
+    }
     let Some(local_text) = form
         .registers()
         .and_then(|types| (types.len() == 1).then(|| types[0].clone()))
@@ -1214,7 +1351,10 @@ fn typed_mir_function(
         return Ok(None);
     };
     let mut entry = BasicBlock::new("entry");
-    let pointer = IrValue::register(format!("a{parameter}"), IrType::Pointer);
+    let Some(parameter_register) = typed_parameter_register(emitter, own, parameter) else {
+        return Ok(None);
+    };
+    let pointer = IrValue::register(format!("a{parameter_register}"), IrType::Pointer);
     let pointer = if offset == 0 {
         pointer
     } else {
@@ -1261,10 +1401,30 @@ fn typed_function_header(
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| "typed MIR parameter has an unsupported LLVM type".to_string())?;
     let mut function = IrFunction::new(name, result_type);
+    function.linkage = mir2llvm_ir::Linkage::Internal;
     function.parameters = parameters;
     function.is_fast = true;
     function.attributes.push("#0".into());
     Ok(function)
+}
+
+/// Returns the first LLVM register occupied by a MIR parameter. MIR local
+/// numbers count source locals, while LLVM flattens register-passed aggregates
+/// and gives memory-passed values one pointer register. A large result pointer
+/// occupies the first register before all parameters.
+fn typed_parameter_register(
+    emitter: &mut Emitter<'_>,
+    own: &mono::MonoFunc<'_>,
+    parameter: usize,
+) -> Option<usize> {
+    let signature = own.signature.as_ref().ok()?;
+    let mut next = usize::from(emitter.form(signature.result).ok()?.registers().is_none());
+    for index in 0..parameter {
+        let ty = signature.parameters.get(index)?;
+        let count = emitter.form(*ty).ok()?.registers().map_or(1, |it| it.len());
+        next += count;
+    }
+    Some(next)
 }
 
 fn typed_type(text: &str) -> Option<IrType> {

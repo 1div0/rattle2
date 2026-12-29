@@ -18,9 +18,10 @@ the cache's performance on every crate.
   'without_processor'. 'emit.rs' constructs the function attribute set through
   the same API. A direct MIR-to-AST constructor emits the one-load production
   function 'spike::impl-Rect::width' from its `Rvalue::Load` place and return
-  operand. Return-only bodies such as 'moq_coding::hop::impl-Hop::id' also use
-  their MIR operands directly. Node callback wrappers use the typed AST for
-  their alloca, load, comparison, branch and call instructions.
+  operand. Return-only bodies such as 'moq_coding::hop::impl-Hop::id' are also
+  accepted when their MIR operands have a one-register scalar ABI. Node callback
+  wrappers use the typed AST for their alloca, load, comparison, branch and call
+  instructions.
 - 'mir2llvm-tv::llvm::from_ir' converts the typed AST directly to the existing
   validator representation. It does not call the text parser. The validator's
   target semantics and lockstep checker remain separate.
@@ -45,10 +46,12 @@ lines. The adapter is additive until every instruction family has parity.
 ## Verifier and adapter checks
 
 The typed 'add' module was formatted to canonical '.ll', accepted by
-'opt -passes=verify', and converted to bitcode. A production
-'spike::impl-Rect::width' test compares the direct adapter representation with
-the independent text parser representation. Replacing its return type with a
-named type is a negative control and is rejected by the direct adapter.
+'opt -passes=verify', and converted to bitcode. Production tests compare the
+direct adapter representation with the independent text parser representation
+for 'spike::impl-Rect::width' and the real
+'moq_coding::hop::impl-Hop::id' fixture. Replacing the spike return type with a
+named type and changing an operand in the production fixture are negative
+controls rejected by the direct adapter.
 
 The focused checks were:
 
@@ -69,9 +72,9 @@ The focused checks were:
 The crate-level TV subjects use the existing independent text parser. The direct
 AST adapter remains a vertical-slice test, so the real-subject runs establish
 current SMT validation but do not claim that those subjects have migrated to
-the adapter. The new alloca, getelementptr and icmp printer instructions are
-currently refused by the adapter by name until their target semantics are
-implemented there.
+the adapter. The adapter now accepts the typed 'alloca', 'getelementptr' and
+'icmp' instructions used by the migrated slice, while unsupported target
+semantics still fail by construct name.
 
 ## Build measurements
 
@@ -117,11 +120,11 @@ parallel process startup from optimization is unavailable on this host.
 ## Decisions
 
 1. **Full 'mir2llvm' plus 'mir2llvm-tv' migration: NO-GO for this PR.**
-   The typed syntax boundary now emits a real return-only `moq_wire` function and
-   Node callback wrappers, but the direct adapter still refuses their new memory
-   instructions and the remaining globals, metadata, atomics, aggregate
-   operations, Python and web helper templates remain raw. Retiring the text
-   parser now would widen the unvalidated surface. Continue with incremental
+   The typed syntax boundary now emits the selected production slice and Node
+   callback wrappers, while the direct adapter and text parser have parity tests
+   for the accepted instruction families. The remaining globals, metadata,
+   atomics, aggregate operations, Python and web helper templates remain raw.
+   Retiring the text parser now would widen the unvalidated surface. Continue with incremental
    instruction-family migrations after each family has direct-adapter parity and
    an LLVM verifier check.
 2. **In-process 'libLLVM': NO-GO for this PR.** The direct parse/runtime portion
