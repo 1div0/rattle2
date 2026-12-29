@@ -4,7 +4,8 @@
 
 Record the remaining pinned cross-host measurements for the ThinLTO and
 standalone hosted-allocator work delivered by PR [#631](https://github.com/kixel-ai/snek/pull/631).
-The available wasm-size lane is recorded in the current follow-up. The x86-64
+The available wasm-size lane is recorded in the current follow-up at
+[`docs/mir2llvm.md#beside-mir2rs`](/docs/mir2llvm.md#beside-mir2rs). The x86-64
 and Rattle's `library/heap` lanes remain open until their outside prerequisites
 are available. The hosted Rattle self-compilation timing remains to be run.
 
