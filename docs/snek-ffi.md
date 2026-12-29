@@ -16,7 +16,8 @@
 
 | Claim | How we know |
 |---|---|
-| Covered generated C `Binding` wrappers and import shims, and wasm32 web wrappers agree with MIR before optimization | **Validated** structurally by [`mir2llvm-tv`](../mir2llvm-tv) for the covered crates. It checks Binding symbol mappings, LLVM ABI attributes, wrapper calls, guards and marshaling. Its independent 32-bit layout calculator checks every web `Description` size, alignment, field offset, variant tag and memory stride. The reached MIR-to-LLVM function bodies are SMT-validated separately. clang's platform ABI agreement, the runtime, `web.mjs` and language engines remain **tested** |
+| C and web wrappers agree with MIR before optimization | [`mir2llvm-tv`](mir2llvm.md#each-function-against-its-mir) **SMT-validates** reached bodies and C guard paths. It checks symbolic argument and result bytes, the ABI attributes and import symbols for `c_abi_models` and `slab_c` on Linux x64, Linux ARM64 and Windows x64. It checks wasm32 wrappers and independently computes layouts, tags, offsets and strides for `moq_auth`, `moq_wire` and selected `boundary` exports |
+| Platform and language integration | **Tested only** against clang and real language engines, including the CPython and Node-API registration tables, `web.mjs`, runtimes and the output of `opt`, `llc`, linkers and `wasm-opt`. Rattle's proof covers 64-bit MIR |
 
 **Contents:** [Borrowed values](#values-that-borrow-another) · [Packing releases](#packing-a-release) · [Multi-crate libraries](#a-library-of-several-crates) · [Go](#go) · [Swift](../snek-ffi/swift/README.md) · [Python](#python) · [Kotlin/JVM & Android](#kotlinjvm-and-android) · [Node & React Native](#node-and-react-native) · [Leaf calls](#leaf-calls)
 

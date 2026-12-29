@@ -911,6 +911,20 @@ impl<'p> Walk<'_, 'p> {
             "lifetime" => return Ok(false),
             // It only says that a loop waits.
             "x86" if name == "x86.sse2.pause" => return Ok(true),
+            "aarch64"
+                if full == "llvm.aarch64.isb"
+                    && self.m.llvm.target == crate::llvm::Target::Arm64
+                    && *result == Ty::Void
+                    && matches!(
+                        arguments,
+                        [Argument {
+                            value: (Ty::Int(32), crate::llvm::Operand::Number(15)),
+                            ..
+                        }]
+                    ) =>
+            {
+                return Ok(true);
+            }
             "assume" => {
                 let it = self.number(state, &Ty::Int(1), &arguments[0].value.1)?;
                 self.must(state, it, &|| "`llvm.assume` of what holds".into());

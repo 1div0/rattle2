@@ -34,7 +34,7 @@ Spike plan (time-boxed):
 
 ## Related
 
-- [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) - active `mir2llvm-tv` work that would avoid expanding `mir2llvm-tv/src/llvm.rs` once `mir2llvm-ir` lands
+- [C and web wrapper validation](/docs/mir2llvm.md#each-function-against-its-mir)
 - [Add ThinLTO across mir2llvm CGUs and opt-in allocator for standalone hosted binaries](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md) - sibling `m21` quest optimizing multi-CGU `mir2llvm` builds
 
 ## Hosts

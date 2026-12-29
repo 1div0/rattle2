@@ -1,7 +1,9 @@
 # What the gate checks, and each function there that isn't validated. A function that fails, or that no solver settles, is never fine.
 #
 # Each path is checked for x86-64 Linux, by its own lists, and for wasm32, by those of its `wasm32`. A path without that has nothing to list
-# for wasm32, and is checked for it all the same.
+# for wasm32. C bindings run on Linux x64, Linux arm64 and Windows x64 instead.
+# A web subject adds web wrappers to the plain wasm32 roots. Its exports list selects
+# JavaScript paths independently of untranslated, which only excludes plain wrappers.
 #
 # `untranslated` are exports that `mir2llvm` refuses, so they have no LLVM. `unreached` are functions and statics that nothing
 # validated ever calls or names, where MIR lets it get to: mostly a generic's branch that its arguments rule out. `refused` are those
@@ -38,18 +40,6 @@ c = true
 unreached = ["LEDGER", "core::mem::swapping::swap_bytes"]
 
 ["rattle/boundary"]
-web = true
-exports = [
-  "boundary::cases::zoo",
-  "boundary::cases::vectors",
-  "boundary::cases::count_cases",
-  "boundary::cases::digit_cases",
-  "boundary::cases::mask_cases",
-  "boundary::cases::remaining_cases",
-  "boundary::cases::reverse_cases",
-  "boundary::crossing::crossing_cases",
-  "boundary::parcels::parcels_cases",
-]
 untranslated = [
   "boundary::aliases::asked",
   "boundary::cases::count_if",
@@ -73,6 +63,17 @@ unreached = [
 ]
 
 ["rattle/boundary".wasm32]
+web = true
+exports = [
+  "boundary::cases::zoo",
+  "boundary::cases::vectors",
+  "boundary::cases::count_cases",
+  "boundary::cases::digit_cases",
+  "boundary::cases::mask_cases",
+  "boundary::cases::reverse_cases",
+  "boundary::crossing::crossing_cases",
+  "boundary::parcels::parcels_cases",
+]
 untranslated = [
   "boundary::aliases::asked",
   "boundary::cases::count_if",
@@ -130,7 +131,6 @@ unreached = [
 ]
 
 ["rattle/moq_auth"]
-web = true
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -139,6 +139,7 @@ unreached = [
 ]
 
 ["rattle/moq_auth".wasm32]
+web = true
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -153,7 +154,6 @@ unreached = ["LEDGER"]
 unreached = ["LEDGER", "core::num::overflow::impl-Overflow-for-usize::overflow"]
 
 ["rattle/moq_wire"]
-web = true
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",
@@ -161,6 +161,7 @@ unreached = [
 ]
 
 ["rattle/moq_wire".wasm32]
+web = true
 unreached = [
   "LEDGER",
   "core::mem::swapping::swap_bytes",

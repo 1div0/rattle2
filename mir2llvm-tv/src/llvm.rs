@@ -11,16 +11,25 @@ pub enum Target {
     #[default]
     X64,
     Arm64,
+    Win64,
     Wasm32,
 }
 
 impl Target {
-    const ALL: [Target; 3] = [Target::X64, Target::Arm64, Target::Wasm32];
+    const ALL: [Target; 4] = [Target::X64, Target::Arm64, Target::Win64, Target::Wasm32];
+
+    pub fn extends(self, ty: &Ty) -> bool {
+        match self {
+            Target::Arm64 => false,
+            Target::Win64 => *ty == Ty::Int(1),
+            _ => matches!(ty, Ty::Int(1 | 8 | 16)),
+        }
+    }
 
     /// The bits of an address, and of a `usize`.
     pub fn pointer_bits(self) -> u32 {
         match self {
-            Target::X64 | Target::Arm64 => 64,
+            Target::X64 | Target::Arm64 | Target::Win64 => 64,
             Target::Wasm32 => 32,
         }
     }
@@ -39,13 +48,14 @@ impl Target {
         match self {
             Target::X64 => X64,
             Target::Arm64 => ARM64,
+            Target::Win64 => WIN64,
             Target::Wasm32 => WASM32,
         }
     }
 
     fn declarations(self) -> &'static [&'static str] {
         match self {
-            Target::X64 | Target::Arm64 => &DECLARATIONS,
+            Target::X64 | Target::Arm64 | Target::Win64 => &DECLARATIONS,
             Target::Wasm32 => &WASM32_DECLARATIONS,
         }
     }
@@ -61,6 +71,7 @@ pub enum Ty {
     Vector(u32, Box<Ty>),
     /// `[n x i8]`
     Bytes(u64),
+    Array(u64, Box<Ty>),
     Struct(Vec<Ty>),
 }
 
@@ -366,7 +377,6 @@ pub struct Declaration {
     pub result: Ty,
     pub result_attributes: Vec<Attribute>,
     pub parameters: Vec<Parameter>,
-    pub attributes: Vec<String>,
 }
 
 /// A part of a global's first bytes.
@@ -632,9 +642,16 @@ impl Reader<'_> {
         if self.takes("[") {
             let count = self.count()?;
             self.wants("x")?;
-            self.wants("i8")?;
+            let element = self.ty()?;
             self.wants("]")?;
-            return Ok(Ty::Bytes(count));
+            return match element {
+                Ty::Int(8) => Ok(Ty::Bytes(count)),
+                Ty::Float | Ty::Double if (1..=4).contains(&count) => {
+                    Ok(Ty::Array(count, Box::new(element)))
+                }
+                Ty::Pointer | Ty::Int(64) if count == 2 => Ok(Ty::Array(count, Box::new(element))),
+                _ => Err(format!("no rule for [{count} x {element:?}]")),
+            };
         }
         if self.takes("{") {
             return Ok(Ty::Struct(self.types("}")?));
@@ -1128,6 +1145,7 @@ impl Reader<'_> {
             }
             // The runtime is C's, and reads more than the bit.
             if is_of_c
+                && self.target.extends(&ty)
                 && ty == Ty::Int(1)
                 && !attributes.iter().any(|it| matches!(it, Attribute::ZeroExt))
             {
@@ -1217,6 +1235,7 @@ impl Reader<'_> {
 pub fn stored_bytes(ty: &Ty, target: Target) -> Result<u64> {
     Ok(match ty {
         Ty::Bytes(count) => *count,
+        Ty::Array(count, element) => count * stored_bytes(element, target)?,
         _ => (u64::from(ty.lane_bits(target)?) * u64::from(ty.lanes().unwrap_or(1))).div_ceil(8),
     })
 }
@@ -1229,6 +1248,7 @@ pub fn own_align(ty: &Ty, target: Target) -> Result<u64> {
     };
     Ok(match ty {
         Ty::Bytes(_) => 1,
+        Ty::Array(_, element) => own_align(element, target)?,
         // At least that: LLVM packs lanes of single bits.
         Ty::Vector(count, own) => (lane(own)? * u64::from(*count)).next_power_of_two(),
         _ => lane(ty)?,
@@ -1238,6 +1258,11 @@ pub fn own_align(ty: &Ty, target: Target) -> Result<u64> {
 const X64: [&str; 2] = [
     r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
     r#"target triple = "x86_64-unknown-linux-gnu""#,
+];
+
+const WIN64: [&str; 2] = [
+    r#"target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
+    r#"target triple = "x86_64-pc-windows-msvc""#,
 ];
 
 const ARM64: [&str; 2] = [
@@ -1251,6 +1276,15 @@ const WASM32: [&str; 2] = [
 ];
 
 pub fn parse(text: &str) -> Result<Module> {
+    parse_imports(text, std::iter::empty())
+}
+
+/// Only names explicitly provided by the C binding can declare an external function.
+pub(crate) fn parse_imports<'a>(
+    text: &str,
+    imports: impl Iterator<Item = &'a String>,
+) -> Result<Module> {
+    let imports: std::collections::HashSet<_> = imports.map(String::as_str).collect();
     // Any other triple has no rule, as no target's header has it.
     let is_for = |it: &Target| text.lines().any(|line| line == it.header()[1]);
     let target = Target::ALL.into_iter().find(is_for).unwrap_or_default();
@@ -1279,24 +1313,11 @@ pub fn parse(text: &str) -> Result<Module> {
                 return Err(format!("two functions are called {name}"));
             }
         } else if line.starts_with("declare ") {
-            let declaration = declaration(line, target).map_err(place)?;
-            if matches!(
-                declaration.name.as_str(),
-                "mir2llvm_allocate"
-                    | "mir2llvm_allocate_zeroed"
-                    | "mir2llvm_reallocate"
-                    | "mir2llvm_deallocate"
-                    | "mir2llvm_abort"
-                    | "mir2llvm_holds"
-                    | "mir2llvm_wait"
-                    | "mir2llvm_wake"
-                    | "mir2llvm_write"
-                    | "mir2llvm_compare_bytes"
-                    | "memcmp"
-            ) && !target.declarations().contains(&line)
-            {
+            let declaration = declaration(line, target)
+                .map_err(|e| place(format!("no rule for the line ({e})")))?;
+            if !imports.contains(declaration.name.as_str()) {
                 return Err(place(format!(
-                    "no rule for the line: runtime declaration {} differs from mir2llvm's declaration",
+                    "no rule for the line (unbound declaration {})",
                     declaration.name
                 )));
             }
@@ -1340,6 +1361,39 @@ pub fn parse(text: &str) -> Result<Module> {
             }
         } else {
             return Err(place("no rule for the line".into()));
+        }
+    }
+    for function in &module.functions {
+        for line in function.blocks.iter().flatten() {
+            let Instruction::Call {
+                callee,
+                result_attributes,
+                arguments,
+                ..
+            } = &line.does
+            else {
+                continue;
+            };
+            let name = match callee {
+                Operand::Global(name, 0) if imports.contains(name.as_str()) => continue,
+                Operand::Global(name, 0) => name.as_str(),
+                _ => "",
+            };
+            if !result_attributes.is_empty() {
+                return Err(format!("unexpected return attribute in {}", line.text));
+            }
+            for arg in arguments {
+                let expected = match (name, &arg.value.0) {
+                    ("mir2llvm_wait" | "mir2llvm_holds", Ty::Int(1)) => vec![Attribute::ZeroExt],
+                    (n, Ty::Pointer) if n.starts_with("llvm.mem") && !arg.attributes.is_empty() => {
+                        vec![Attribute::Align(arg.align)]
+                    }
+                    _ => vec![],
+                };
+                if arg.attributes != expected {
+                    return Err(format!("unexpected call attribute in {}", line.text));
+                }
+            }
         }
     }
     Ok(module)
@@ -1453,10 +1507,6 @@ fn declaration(line: &str, target: Target) -> Result<Declaration> {
         at: 1,
         registers: &mut registers,
     };
-    // `noalias` is a result attribute on the allocator declarations.  It has
-    // no boundary payload, so the independent reader only records the ABI
-    // attributes that affect the type or call.
-    reader.takes("noalias");
     let result_attributes = reader.attributes()?;
     let result = reader.ty()?;
     let Token::Global(name) = reader.next()? else {
@@ -1466,59 +1516,28 @@ fn declaration(line: &str, target: Target) -> Result<Declaration> {
     let mut parameters = Vec::new();
     while !reader.takes(")") {
         let ty = reader.ty()?;
-        let noalias = reader.takes("noalias");
-        reader.takes("allocalign");
         let attributes = reader.attributes()?;
-        let extension = extension(&attributes);
-        let register = parameters.len();
         parameters.push(Parameter {
             ty,
-            register,
-            noalias,
-            extension,
+            register: parameters.len(),
+            noalias: false,
+            extension: extension(&attributes),
             attributes,
         });
         if !reader.takes(",") && !matches!(reader.peek(), Some(Token::Mark(')'))) {
             return Err(format!(
-                "no rule for a declaration parameter attribute {:?}",
+                "no rule for declaration parameter attribute {:?}",
                 reader.peek()
             ));
         }
     }
-    let mut trailing = Vec::new();
-    while let Some(token) = reader.peek().cloned() {
-        match token {
-            Token::Word(word) if word == "allocsize" => {
-                reader.at += 1;
-                reader.wants("(")?;
-                reader.count()?;
-                while reader.takes(",") {
-                    reader.count()?;
-                }
-                reader.wants(")")?;
-                trailing.push(word);
-            }
-            Token::Word(word)
-                if matches!(
-                    word.as_str(),
-                    "nounwind" | "noreturn" | "cold" | "nofree" | "willreturn" | "allocalign"
-                ) =>
-            {
-                reader.at += 1;
-                trailing.push(word);
-            }
-            Token::Word(word) => {
-                return Err(format!("no rule for declaration attribute `{word}`"));
-            }
-            _ => return Err(format!("no rule after declaration {name}: {token:?}")),
-        }
-    }
+    reader.wants("nounwind")?;
+    reader.ends()?;
     Ok(Declaration {
         name,
         result,
         result_attributes,
         parameters,
-        attributes: trailing,
     })
 }
 

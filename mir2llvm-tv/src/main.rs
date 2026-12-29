@@ -24,7 +24,7 @@ const SECONDS: u64 = 20;
 struct Entry {
     path: String,
     target: Target,
-    /// Only for a file.
+    /// Roots for a file or the selected JavaScript exports of a package.
     exports: Vec<String>,
     /// Exports that `mir2llvm` refuses.
     untranslated: Vec<String>,
@@ -109,41 +109,20 @@ fn entries(root: &Path) -> Result<Vec<Entry>> {
             Some(toml::Value::Table(it)) => it,
             Some(_) => return Err(format!("{path}: wasm32 is no table")),
         };
-        if let Some(marker) = own.get("web").or_else(|| own.get("c")) {
-            wasm.insert(
-                if own.contains_key("web") { "web" } else { "c" }.into(),
-                marker.clone(),
-            );
-        }
-        // A file has the same for each.
         if let Some(it) = own.get("exports")
             && wasm.insert("exports".into(), it.clone()).is_some()
         {
             return Err(format!("{path}: wasm32 has the same exports"));
         }
-        let x64 = Entry::read(&path, Target::LinuxX64, &own)?;
-        let wasm_entry = Entry::read(&path, Target::Wasm32, &wasm)?;
-        let is_web = own
-            .get("web")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false);
-        let is_c = own.get("c").and_then(toml::Value::as_bool).unwrap_or(false);
-        if is_web {
-            // Web packages still retain the ordinary native and wasm32 MIR
-            // coverage.  The web shell is an additional subject over the same
-            // wasm32 package, rather than a replacement for it.
-            let mut plain = own.clone();
-            plain.remove("web");
-            let mut plain_wasm = wasm.clone();
-            plain_wasm.remove("web");
-            entries.push(Entry::read(&path, Target::LinuxX64, &plain)?);
-            entries.push(Entry::read(&path, Target::Wasm32, &plain_wasm)?);
-            entries.push(wasm_entry);
-        } else {
-            entries.push(x64);
-            if !is_c {
-                entries.push(wasm_entry);
+        let native = Entry::read(&path, Target::LinuxX64, &own)?;
+        let is_c = native.mode == Mode::C;
+        entries.push(native);
+        if is_c {
+            for target in [Target::LinuxArm64, Target::WindowsX64] {
+                entries.push(Entry::read(&path, target, &own)?);
             }
+        } else {
+            entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
         }
     }
     Ok(entries)
@@ -259,9 +238,7 @@ fn run() -> Result<bool> {
         let path = root.join(&entry.path);
         let subject = match path.is_dir() {
             true => match entry.mode {
-                Mode::Web => {
-                    Subject::of_web_crate_exports(&path, &entry.untranslated, &entry.exports)?
-                }
+                Mode::Web => Subject::of_web_crate(&path, &entry.untranslated, &entry.exports)?,
                 Mode::Plain | Mode::C => {
                     Subject::of_crate(&path, entry.target, &entry.untranslated)?
                 }

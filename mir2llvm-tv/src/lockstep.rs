@@ -1405,51 +1405,17 @@ impl<'m, 'p> Walk<'m, 'p> {
         }
         let line = self.next(state)?;
         let Instruction::Call {
-            is_fast,
-            result_attributes,
+            is_fast: true,
             result: ty,
             callee: own,
             arguments,
+            ..
         } = &line.does
         else {
             return self.differs(line, "a call");
         };
-        let external = match own {
-            Llvm::Global(name, 0)
-                if !*is_fast && self.m.is_runtime(name) && self.m.is_declaration(name) =>
-            {
-                if let Some(declaration) = self.m.declaration(name) {
-                    if declaration.result != *ty
-                        || declaration.result_attributes != *result_attributes
-                        || declaration.parameters.len() != arguments.len()
-                    {
-                        return failed("an external call has another declaration");
-                    }
-                    for (parameter, argument) in declaration.parameters.iter().zip(arguments) {
-                        if parameter.ty != argument.value.0
-                            || parameter.attributes != argument.attributes
-                        {
-                            return failed("an external call has another parameter type");
-                        }
-                    }
-                }
-                true
-            }
-            _ => false,
-        };
-        if !*is_fast && !external {
-            return self.differs(line, "a fastcc call");
-        }
-        if external {
-            state.regions.clear();
-            self.changes(state);
-            let value = self.any_value(state, result, "the result of an external call".into())?;
-            state.at.1 += 1;
-            return Ok(value);
-        }
         match (callee, own) {
-            (Err(symbol), Llvm::Global(name, 0)) if !external => self.m.bind(&symbol, name)?,
-            (Err(_), Llvm::Global(_, 0)) if external => {}
+            (Err(symbol), Llvm::Global(name, 0)) => self.m.bind(&symbol, name)?,
             (Err(symbol), _) => {
                 let own = self.number(state, &Type_::Pointer, own)?;
                 let it = self.symbol(symbol);
