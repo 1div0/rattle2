@@ -53,7 +53,6 @@ Implementation steps:
 
 ## Related
 
-- [Add snek ffi publish over platform CLIs](/quest/m20/snek-ffi-publish.md) - consumes expanded multi-target `api.json` locks
 - [Bump rpkg schema v2 to fix From/TryFrom UB, callback silent aborts, and interface blind spots](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md) - adds `derives`/`is_derived_drop`/`#[repr(C)]` private fields to `snek-semver`
 
 ## Hosts
