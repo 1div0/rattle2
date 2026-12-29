@@ -48,6 +48,5 @@ Decided 2026-12-28 (maintainer, `/quest-import` [#647](https://github.com/kixel-
 ## Related
 
 - [Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts](/quest/m9/narrow-gate-blast-radius-and-ffi-parallelism.md) - reuses `.tmp/targets/setup` (not a new `setup-ffi` dir) for feature-scoped `[setup.snek-ffi]`
-- [Add SNEK_JOBS / QUEST_WORKERS caps, flock heavy-step pool, and hard-link staging](/quest/m9/snek-concurrency-governor-and-hardlink-staging.md) - companion multi-agent concurrency governor in `snek` and `quest.toml`
 - [Remove React Native target from snek ffi, snek c, and docs](/quest/m13/remove-react-native.md) - concurrent PR editing `quest.toml`
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR simplifying `quest.toml` `[tests.ffi]`
