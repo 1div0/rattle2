@@ -1,4 +1,4 @@
--- What `proven` comes to: for each file that the crates have now, a process finished that read it as it is and proved.
+-- What `proven` comes to: for each file visible to its role, except a ForTests file in production, a process finished that read it as it is and proved.
 from Prim.Native.Nat use ℕ, suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
 from Rattle.snek_key.types use request-Entry as Entry
@@ -114,7 +114,7 @@ IsLast steps needs of made =
     ⊎ ((of.as_program ≡ true) × (suc (length made) ≡ length of.chain)
       × ((one : Crate) × (at of.chain (length made) ≡ Some one) × (id : ℕ) × Is steps needs id (theorem_of_program one of.logic made)))
 
--- Each file of a crate, under src/, specs/, lemmas/ and proofs/, is one that the plan reads for the crate's proof. What only a
+-- Each file of a crate, under src/, specs/, lemmas/ and proofs/, is one that the plan reads for the crate's proof, except a ForTests file in production. What only a
 -- library's program has is no part of the library.
 pub is_an_input : {steps : List Step} {needs : List ℕ} (of : Subject) (made : List Planned)
     → AreLibraries steps needs of.logic of.chain made → IsLast steps needs of made
@@ -169,7 +169,7 @@ pub record IsRead (h : List Run) (it : Ledger) (aim : Aim) (logics : Logic) (mad
   pub command : verdict.step.command ≡ wanted.command
   pub read : Has verdict.files (entry one file)
 
--- If `settle` says `proven` of these crates, then every file of each, under src/, specs/, lemmas/ and proofs/, was read as it is now by a
+-- If `settle` says `proven` of these crates, then every file visible to its role, under src/, specs/, lemmas/ and proofs/, was read as it is now by a
 -- process that finished and proved. What only a library's program has is no part of the library.
 pub nothing_is_stale : (h : List Run) (it : Ledger) (aim : Aim) (of : Subject) (mir : Option Text) (covers : Covers it.steps aim of)
     → IsProven h it aim mir
