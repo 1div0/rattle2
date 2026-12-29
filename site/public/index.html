@@ -244,7 +244,7 @@ _2 = rt::Int::add(_2, _7);</code></pre>
 				</li>
 				<li>
 					<h3>ARM64 hosts</h3>
-					<p>The compiler builds for ARM64 Linux and macOS through LLVM, so you can write and prove Rattle there too.</p>
+					<p>The compiler builds for ARM64 Linux and Apple Silicon Macs through LLVM, so you can write and prove Rattle there too.</p>
 					<p class="status"><a href="https://github.com/kixel-ai/rattle/pull/4">Tested in #4</a>, and <a href="https://github.com/kixel-ai/snek/blob/main/docs/proving.md#the-arm64-bundle">snek ships its own build</a></p>
 				</li>
 				<li>
@@ -277,7 +277,7 @@ _2 = rt::Int::add(_2, _7);</code></pre>
 			<div>
 				<h2>Prove it once.</h2>
 				<p>Every proof step is cached by the hash of what went in, and shared by all your checkouts.</p>
-				<p>Teammates and CI fetch the proven MIR by its hash, so a machine that can’t run Rattle, such as one with Windows, still builds.</p>
+				<p>Teammates and CI fetch the proven MIR by its hash, so an Intel Mac or Windows machine can build without a prover.</p>
 				<a class="more" href="https://github.com/kixel-ai/snek/blob/main/docs/proving.md">Proving a crate</a>
 			</div>
 			<dl>
@@ -315,7 +315,7 @@ _2 = rt::Int::add(_2, _7);</code></pre>
 			</div>
 			<dl>
 				<div><dt>Proven</dt><dd>The MIR does what its contracts say, for every input. Where code calls out, such as to a cipher or to Python, the proof assumes that the other side keeps to a written contract.</dd></div>
-				<div><dt>Validated</dt><dd>The LLVM IR means the same as the MIR. SMT solvers check it for sixteen crates, on x86-64 Linux and wasm32.</dd></div>
+				<div><dt>Validated</dt><dd>The LLVM IR means the same as the MIR. SMT solvers check it before LLVM optimizes, for sixteen crates, on x86-64 Linux and wasm32.</dd></div>
 				<div><dt>Tested</dt><dd>Everything after that: LLVM, the runtime, the Rust and each binding, against recorded answers from Rattle’s own interpreter.</dd></div>
 				<div><dt>Refused</dt><dd>Whatever snek can’t translate, by name.<samp>error: `boundary::asked`: Go has no binding for a callback yet</samp></dd></div>
 			</dl>
