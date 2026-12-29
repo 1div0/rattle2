@@ -97,3 +97,29 @@ pub unsafe fn kept_Page_reader(c_self: Option<&kept_Page>, c_status: Option<&mut
     Some(kept_Reader { handle: call::handle(retained::Kept::new(made)) })
 }
 
+pub unsafe fn kept_Page_titled(c_self: Option<&kept_Page>, c_title: kept_String_ref, c_status: Option<&mut i32>) -> Option<kept_Page>
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (c_self ≡ None) ⊎ (¬ (IsSome c_title.lent.lent)) }
+{
+    let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    if c_title.lent.is_none() { missing() }
+    let a0 = match c_title.lent.begin() {
+        Err(why) => {
+            own.undo();
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    };
+    let own = own.into_value();
+    let given = kept::Page::titled(own, a0.get());
+    a0.end();
+    Some(kept_Page { handle: call::handle(given) })
+}
+

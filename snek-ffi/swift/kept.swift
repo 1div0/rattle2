@@ -90,6 +90,20 @@ final class Box<T: ~Copyable & Sendable>: Sendable {
         try page.push(1)
     }
 
+    // A call that never began gives back what it was to take.
+    static func refuses() throws {
+        var kept: Page? = try page([1])
+        do {
+            _ = try kept.take()!.titled(SnekStringRef([0xff].span))
+            fatalError("text that isn't UTF-8")
+        } catch let failure as MoveFailure<Page> {
+            guard case BindingError.invalidUTF8 = failure.reason else { fatalError("\(failure.reason)") }
+            kept = failure.recover()
+        }
+        let titled = try kept.take()!.titled(SnekStringRef([2, 3].span))
+        expect(try sum(titled.reader()) == 6)
+    }
+
     static func outlives() throws {
         // No other reference is left to the page, nor then to the reader.
         let reader = try page([1, 2, 3]).reader()
@@ -177,6 +191,7 @@ final class Box<T: ~Copyable & Sendable>: Sendable {
 
     static func main() throws {
         try reads()
+        try refuses()
         try outlives()
         try clones()
         for _ in 0..<200 {

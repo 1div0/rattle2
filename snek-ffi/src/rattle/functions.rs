@@ -144,9 +144,16 @@ impl Writer<'_> {
                 let object = self.abi.object(*i);
                 let symbol = format!("{object}_callback_check");
                 let key = format!("functions::{symbol}");
+                // What isn't `Sync` has a handle within its handle, which says who has the value.
+                let check = match self.abi.api.objects[*i].sync {
+                    true => "call::put_back(it.own()); 0",
+                    false => {
+                        "let mut own = it.own();\n            let status = match call::take(own.get_mut()) {\n                Err(why) => call::code(why),\n                Ok(it) => { call::put_back(it.own()); 0 }\n            };\n            call::put_back(own);\n            status"
+                    }
+                };
                 if self.exports.insert(key, symbol.clone()).is_none() {
                     self.line("functions", format!(
-                        "pub unsafe fn {symbol}(source: Option<&{object}>) -> i32\n    requires {{ ⊤ }}\n{{\n    let Some(source) = source else {{ return 1 }};\n    match call::take(&source.handle) {{\n        Err(why) => call::code(why),\n        Ok(it) => {{ call::put_back(it.own()); 0 }}\n    }}\n}}\n"
+                        "pub unsafe fn {symbol}(source: Option<&{object}>) -> i32\n    requires {{ ⊤ }}\n{{\n    let Some(source) = source else {{ return 1 }};\n    match call::take(&source.handle) {{\n        Err(why) => call::code(why),\n        Ok(it) => {{ {check} }}\n    }}\n}}\n"
                     ));
                 }
             }
@@ -491,13 +498,31 @@ impl Writer<'_> {
         if let Type::Object(i) = some.base()
             && !api.objects[*i].sync
         {
-            if is_option || matches!(function.access, Access::Take(Some(_))) {
-                return Err(format!(
-                    "optional or variant access to non-Sync {}",
-                    api.objects[*i].path.join("::")
-                ));
-            }
             let guard = format!("guard_{name}");
+            if is_option {
+                if some.is_ref() {
+                    return Err("it takes an optional borrow of what isn't `Sync`".into());
+                }
+                let end = format!("if let Some(it) = {guard} {{ it.end(); }}");
+                let inner_fail = fail.replacen(
+                    "Err(why) => {",
+                    &format!("Err(why) => {{\n            {end}"),
+                    1,
+                );
+                let _ = writeln!(
+                    checks,
+                    "    let {guard} = match {c} {{ None => None, Some(it) => Some(match call::share(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }}) }};\n    \
+                     let {name} = match &{guard} {{ None => None, Some(it) => Some(match call::take(it.get()) {{\n        {inner_fail}\n        Ok(it) => it,\n    }}) }};"
+                );
+                return Ok(Pass {
+                    undo: Some(format!("if let Some(it) = {name} {{ it.undo(); }} {end}")),
+                    generics: &NEARBY,
+                    ready: Some(format!(
+                        "let {name} = match {name} {{ None => None, Some(it) => Some(it.into_value().into_inner()) }}; {end}"
+                    )),
+                    ..Pass::plain(name)
+                });
+            }
             let generics: &'static [&'static str] = if matches!(some, Type::Ref(Mutability::Not, _))
             {
                 panics.push(format!("(¬ (IsThere {c}.old.lent))"));
@@ -563,12 +588,7 @@ impl Writer<'_> {
                     ..Pass::plain(format!("&mut {name}"))
                 })
             }
-            Type::Object(i) => {
-                let inner = if api.objects[*i].sync {
-                    ""
-                } else {
-                    ".into_inner()"
-                };
+            Type::Object(_) => {
                 let begin = format!(
                     "match call::take(&it.handle) {{\n        {fail}\n        Ok(it) => it,\n    }}"
                 );
@@ -581,7 +601,7 @@ impl Writer<'_> {
                         Ok(Pass {
                             undo: Some(format!("if let Some(it) = {name} {{ it.undo(); }}")),
                             ready: Some(format!(
-                                "let {name} = match {name} {{ None => None, Some(it) => Some(it.into_value(){inner}) }};"
+                                "let {name} = match {name} {{ None => None, Some(it) => Some(it.into_value()) }};"
                             )),
                             ..Pass::plain(name)
                         })
@@ -599,7 +619,7 @@ impl Writer<'_> {
                                 (Access::Take(Some(_)), Arg::Receiver) => {
                                     format!("let mut {name} = {name}.own();")
                                 }
-                                _ => format!("let {name} = {name}.into_value(){inner};"),
+                                _ => format!("let {name} = {name}.into_value();"),
                             }),
                             ..Pass::plain(name)
                         })
@@ -1112,17 +1132,17 @@ impl Writer<'_> {
             [it] if !is_group => it.clone(),
             _ => format!("({},)", names.join(", ")),
         };
-        let (get, inner) = match object.sync {
-            true => ("get_mut()", ""),
-            false => ("get_mut().get_mut()", ".into_inner()"),
-        };
+        // Each variant has a getter too, and none may lend what isn't `Sync`.
+        if !object.sync {
+            return Err("it takes a variant of what isn't `Sync`".into());
+        }
         let other = match all.len() {
             1 => "",
             _ => ", _other => unreachable!()",
         };
         Ok(format!(
-            "    let is_it = match own.{get} {{ {path} {{ .. }} => true{} }};\n    if !is_it {{\n        call::put_back(own);\n        {nothing}\n    }}\n    \
-             let given = match call::move_out(own){inner} {{ {path} {{ {} }} => Some({whole}){other} }};\n",
+            "    let is_it = match own.get_mut() {{ {path} {{ .. }} => true{} }};\n    if !is_it {{\n        call::put_back(own);\n        {nothing}\n    }}\n    \
+             let given = match call::move_out(own) {{ {path} {{ {} }} => Some({whole}){other} }};\n",
             if all.len() == 1 { "" } else { ", _ => false" },
             fields.join(", ")
         ))

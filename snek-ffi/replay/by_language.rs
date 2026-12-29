@@ -11,6 +11,7 @@ pub fn refused_by(language: &str) -> &'static [&'static str] {
             "boundary::piped",
             "boundary::sent",
             "lent::Tally::add",
+            "lent::handed",
             "lent::sum_after",
         ],
         _ => &[],

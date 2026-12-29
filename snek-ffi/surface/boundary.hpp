@@ -1,6 +1,6 @@
 extern "C" ::snek_status boundary_String_callback_check(const boundary_String *);
-extern "C" ::snek_status boundary_Message_callback_check(const boundary_Message *);
 extern "C" ::snek_status boundary_Bytes_callback_check(const boundary_Bytes *);
+extern "C" ::snek_status boundary_Message_callback_check(const boundary_Message *);
 namespace boundary {
 class Journal;
 struct Journal_ref;
@@ -354,7 +354,7 @@ public:
 	}
 	Bytes_ref as_ref() const && = delete;
 	static Bytes_ref view(::std::span<const uint8_t> own) noexcept { return Bytes_ref(::boundary_Bytes_view(own.data(), own.size())); }
-	template<class R> requires (!::std::ranges::borrowed_range<R>) static Bytes_ref view(R &&) = delete;
+	template<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static Bytes_ref view(R &&) = delete;
 	Bytes_mut as_mut() & SNEK_LIFETIMEBOUND {
 		::snek_status c_status = 0;
 		auto c_ok = ::boundary_Bytes_as_mut(this->c_raw(), &c_status);
@@ -363,7 +363,7 @@ public:
 	}
 	Bytes_mut as_mut() && = delete;
 	static Bytes_mut view_mut(::std::span<uint8_t> own) noexcept { return Bytes_mut(::boundary_Bytes_view_mut(own.data(), own.size())); }
-	template<class R> requires (!::std::ranges::borrowed_range<R>) static Bytes_mut view_mut(R &&) = delete;
+	template<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static Bytes_mut view_mut(R &&) = delete;
 	[[nodiscard]] static ::boundary::Bytes zeroed(size_t len);
 };
 struct String_ref : ::boundary_String_ref {
@@ -393,7 +393,7 @@ public:
 		::boundary_String_ref c_out;
 		return ::boundary_String_view(own.data(), own.size(), &c_out) ? ::std::optional(String_ref(c_out)) : ::std::nullopt;
 	}
-	template<class R> requires (!::std::ranges::borrowed_range<R>) static ::std::optional<String_ref> view(R &&) = delete;
+	template<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static ::std::optional<String_ref> view(R &&) = delete;
 };
 struct Vec_Sample_ref : ::boundary_Vec_Sample_ref {
 	explicit Vec_Sample_ref(const ::boundary_Vec_Sample_ref &raw) noexcept : ::boundary_Vec_Sample_ref(raw) {}
@@ -435,7 +435,7 @@ public:
 	}
 	Vec_u32_ref as_ref() const && = delete;
 	static Vec_u32_ref view(::std::span<const uint32_t> own) noexcept { return Vec_u32_ref(::boundary_Vec_u32_view(own.data(), own.size())); }
-	template<class R> requires (!::std::ranges::borrowed_range<R>) static Vec_u32_ref view(R &&) = delete;
+	template<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static Vec_u32_ref view(R &&) = delete;
 	[[nodiscard]] static ::boundary::Vec_u32 zeroed(size_t len);
 };
 struct Vec_Acked_ref : ::boundary_Vec_Acked_ref {

@@ -52,6 +52,7 @@ static_assert(can_lend_mut<Bytes &> && !can_lend_mut<Bytes> && !can_lend_mut<con
 template <class Owner, class T>
 concept can_view = requires(T &&it) { Owner::view(std::forward<T>(it)); };
 static_assert(can_view<String, std::string &> && can_view<String, std::string_view> && can_view<String, const char (&)[5]>);
+static_assert(can_view<String, const char *> && can_view<String, const char *&>);
 static_assert(!can_view<String, std::string> && !can_view<Bytes, std::vector<uint8_t>> && can_view<Bytes, std::vector<uint8_t> &>);
 static_assert(!can_view<boundary::Vec_u32, std::vector<uint32_t>> && can_view<boundary::Vec_u32, std::span<const uint32_t>>);
 template <class T>
@@ -376,6 +377,20 @@ static void callbacks() {
 	}), SNEK_STATUS_BORROWED);
 	CHECK(open->span().size() > 0);
 	open.reset();
+	// An error that has no variant for 0 crosses too, and what isn't `Sync` is checked as anything else is.
+	using lent::Tally;
+	using Given = std::expected<Tally, lent_Refused>;
+	const auto tally = [] { return Tally::new_(lent::Page::new_(BYTES(lent, "ab"))); };
+	CHECK(lent::handed(tally(), [](Tally it) -> Given { return it; }).value() == 2);
+	CHECK(lent::handed(tally(), [](Tally) -> Given { return std::unexpected(LENT_REFUSED_UNKNOWN); }).error() == LENT_REFUSED_UNKNOWN);
+	THROWS(lent::handed(tally(), [](Tally) -> Given { throw 7; }), SNEK_STATUS_CALLBACK);
+	THROWS(lent::handed(tally(), [](Tally it) -> Given {
+		// It stays an empty shell, as C's functions leave the handle.
+		snek_status status = 0;
+		CHECK(lent_ended(it.c_raw(), &status) == 2 && status == 0);
+		return it;
+	}), SNEK_STATUS_MOVED);
+	CHECK(lent::ended(std::nullopt) == 0 && lent::ended(tally()) == 2);
 	// The same function still works.
 	CHECK(boundary::count_if(BYTES(boundary, "\1\2\4"), is_even) == 2);
 }

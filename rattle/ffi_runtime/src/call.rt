@@ -483,6 +483,7 @@ pub fn message(status: i32) -> &'static [u8] {
         2 => b"a handle is borrowed exclusively\0",
         3 => b"a handle is already borrowed\0",
         6 => b"a borrow is invalid, as what lent it was borrowed exclusively, moved out, or freed since: get it again\0",
+        8 => b"a callback failed after the call began\0",
         _ => b"an unknown status\0",
     }
 }

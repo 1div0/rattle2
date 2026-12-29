@@ -36,14 +36,14 @@ public enum Outcome<Value: ~Copyable, Failure>: ~Copyable {
     case err(Failure)
 }
 
-
 // A failed consuming call returns ownership exactly once, even if the error is shared.
 public final class MoveFailure<Value: ~Copyable>: Swift.Error, @unchecked Sendable {
-    public let status: Int32
+    /// A `BindingError`, as any other call throws.
+    public let reason: any Swift.Error
     private let lock = NSLock()
     private var value: Value?
-    fileprivate init(_ status: Int32, _ value: consuming Value) {
-        self.status = status
+    fileprivate init(_ reason: any Swift.Error, _ value: consuming Value) {
+        self.reason = reason
         self.value = consume value
     }
     public func recover() -> Value? {

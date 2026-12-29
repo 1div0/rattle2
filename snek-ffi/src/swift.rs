@@ -621,8 +621,18 @@ public struct {name}: ~Copyable{send} {{
             args.push("&status".into());
         }
         let mut call = format!("{}({})", sig.name, args.join(", "));
+        let has_views = !views.is_empty();
         for v in views.into_iter().rev() {
             call = format!("try {v}.withRaw {{ {v}Raw in {call} }}");
+        }
+        // Text that isn't UTF-8 throws before the call, which then took nothing.
+        if let Some((v, ty)) = &moved
+            && has_views
+        {
+            body += &format!(
+                "    let made = Swift.Result {{ {call} }}\n    if case .failure(let why) = made {{ throw MoveFailure<{ty}>(why, consume {v}) }}\n"
+            );
+            call = "try made.get()".into();
         }
         let assign = if sig.ret == Ty::Void {
             ""
@@ -635,7 +645,7 @@ public struct {name}: ~Copyable{send} {{
         if status {
             if let Some((v, ty)) = &moved {
                 body += &format!(
-                    "    if status != 0 {{ throw MoveFailure<{ty}>(status, consume {v}) }}\n"
+                    "    if status != 0 {{ throw MoveFailure<{ty}>(BindingError.status(status), consume {v}) }}\n"
                 );
             } else {
                 body += "    try check(status)\n";

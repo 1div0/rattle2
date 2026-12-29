@@ -558,6 +558,50 @@ static void lists(void) {
 	lent_Bytes_free(bytes);
 }
 
+snek_status lent_Tally_callback_check(const lent_Tally *);
+static bool gives_back(void *data, lent_Tally *tally, lent_Tally **out, lent_Refused *err) {
+	if (data) {
+		lent_Tally_free(tally);
+		*err = LENT_REFUSED_UNKNOWN;
+		return false;
+	}
+	*out = tally;
+	return true;
+}
+static lent_Tally *tally_of(lent_Bytes_ref bytes) {
+	lent_Page *page = lent_Page_new(bytes, &status);
+	lent_Tally *made = lent_Tally_new(page, &status);
+	lent_Page_free(page);
+	CHECK(status == 0);
+	return made;
+}
+// What isn't `Sync` and may not be there, or goes through a callback.
+static void maybe(void) {
+	CHECK(lent_ended(NULL, &status) == 0 && status == 0);
+	lent_Tally *tally = tally_of(BYTES(lent, "abc"));
+	CHECK(status == 0 && lent_Tally_callback_check(tally) == 0);
+	// What it lends stands in the way until C is done with it, and it keeps the value then.
+	lent_hold held = {0};
+	const lent_Page_ref page = lent_Tally_page(lent_Tally_as_ref(tally, &status), &status);
+	CHECK(lent_Bytes_ref_hold(lent_Page_bytes(page, &status), &held) == 0 && status == 0);
+	FAILS(lent_ended(tally, &status), SNEK_STATUS_BORROWED);
+	CHECK(lent_Tally_callback_check(tally) == SNEK_STATUS_BORROWED);
+	CHECK(lent_hold_release(&held) == 0);
+	CHECK(lent_ended(tally, &status) == 3 && status == 0);
+	FAILS(lent_ended(tally, &status), SNEK_STATUS_MOVED);
+	CHECK(lent_Tally_callback_check(tally) == SNEK_STATUS_MOVED && lent_Tally_callback_check(NULL) == SNEK_STATUS_MOVED);
+	lent_Tally_free(tally);
+
+	size_t count = 0;
+	lent_Refused why = 0;
+	tally = tally_of(BYTES(lent, "ab"));
+	CHECK(lent_handed(tally, gives_back, NULL, &count, &why, &status) && count == 2 && status == 0);
+	lent_Tally_free(tally);
+	tally = tally_of(BYTES(lent, "ab"));
+	CHECK(!lent_handed(tally, gives_back, &count, &count, &why, &status) && why == LENT_REFUSED_UNKNOWN && status == 0);
+	lent_Tally_free(tally);
+}
+
 // Only the header of C++ declares these, which asks them whether the library may take what a callback returns.
 snek_status boundary_Bytes_callback_check(const boundary_Bytes *);
 snek_status boundary_Message_callback_check(const boundary_Message *);
@@ -942,6 +986,7 @@ int main(void) {
 	at = "refuses", refuses();
 	at = "lists", lists();
 	at = "returned", returned();
+	at = "maybe", maybe();
 	at = "misuse", misuse();
 	at = "threads", threads();
 	at = "races", races();

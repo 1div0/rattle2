@@ -75,6 +75,23 @@ pub fn lift_lent_Scale(it: lent_Scale) -> lent::Scale {
     lent::Scale { count: it.count, factor: it.factor }
 }
 
+#[derive(Drop)]
+#[repr(i32)]
+pub enum lent_Refused {
+    Short = 3,
+    Unknown = 7,
+}
+
+#[inline]
+pub fn lower_lent_Refused(it: lent::Refused) -> lent_Refused {
+    match it { lent::Refused::Short => lent_Refused::Short, lent::Refused::Unknown => lent_Refused::Unknown, }
+}
+
+#[inline]
+pub fn lift_lent_Refused(it: lent_Refused) -> lent::Refused {
+    match it { lent_Refused::Short => lent::Refused::Short, lent_Refused::Unknown => lent::Refused::Unknown, }
+}
+
 pub struct lent_Page {
     pub handle: Handle<lent::Page>,
 }

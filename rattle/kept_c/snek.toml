@@ -8,6 +8,7 @@ pointers = [
   "kept_c::types::kept_Label",
   "kept_c::types::kept_Page",
   "kept_c::types::kept_Reader",
+  "kept_c::types::kept_String",
 ]
 borrows = [
   "kept_c::types::kept_Bytes_mut",
@@ -15,6 +16,7 @@ borrows = [
   "kept_c::types::kept_Label_ref",
   "kept_c::types::kept_Page_ref",
   "kept_c::types::kept_Reader_ref",
+  "kept_c::types::kept_String_ref",
 ]
 
 [c.values]
@@ -50,8 +52,16 @@ borrows = [
 "kept_c::of_page::kept_Page_new" = "kept_Page_new"
 "kept_c::of_page::kept_Page_push" = "kept_Page_push"
 "kept_c::of_page::kept_Page_reader" = "kept_Page_reader"
+"kept_c::of_page::kept_Page_titled" = "kept_Page_titled"
 "kept_c::of_reader::kept_Reader_as_ref" = "kept_Reader_as_ref"
 "kept_c::of_reader::kept_Reader_free" = "kept_Reader_free"
 "kept_c::of_reader::kept_Reader_next" = "kept_Reader_next"
 "kept_c::of_reader::kept_Reader_over" = "kept_Reader_over"
 "kept_c::of_reader::kept_Reader_rest" = "kept_Reader_rest"
+"kept_c::of_string::kept_String_as_ref" = "kept_String_as_ref"
+"kept_c::of_string::kept_String_clone" = "kept_String_clone"
+"kept_c::of_string::kept_String_eq" = "kept_String_eq"
+"kept_c::of_string::kept_String_free" = "kept_String_free"
+"kept_c::of_string::kept_String_hash" = "kept_String_hash"
+"kept_c::of_string::kept_String_ref_hold" = "kept_String_ref_hold"
+"kept_c::of_string::kept_String_view" = "kept_String_view"

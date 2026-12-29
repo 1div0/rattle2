@@ -131,3 +131,29 @@ pub fn copied(to: &mut [u8], from: &[u8]) {
 pub fn same(bytes: &[u8]) -> &[u8] {
     bytes
 }
+
+/// Why a `Tally` doesn't come back. No variant is 0.
+#[derive(Clone, Copy)]
+#[repr(i32)]
+pub enum Refused {
+    Short = 3,
+    Unknown = 7,
+}
+
+/// The bytes in the page of a tally, if there is one.
+pub fn ended(tally: Option<Tally>) -> usize {
+    match tally {
+        None => 0,
+        Some(tally) => tally.page.bytes.len(),
+    }
+}
+
+/// The bytes in the page of what `then` gives for a tally.
+pub fn handed(tally: Tally, then: &mut (dyn FnMut(Tally) -> Result<Tally, Refused> + Unconditional + Drop)) -> Result<usize, Refused>
+    panics_only_if { ⊤ }
+{
+    match then(tally) {
+        Ok(tally) => Ok(tally.page.bytes.len()),
+        Err(why) => Err(why),
+    }
+}

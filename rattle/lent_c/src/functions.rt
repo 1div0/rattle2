@@ -42,6 +42,30 @@ pub unsafe fn lent_copied(c_to: lent_Bytes_mut, c_from: lent_Bytes_ref, c_status
     given
 }
 
+pub unsafe fn lent_ended(c_tally: Option<&lent_Tally>, c_status: Option<&mut i32>) -> usize
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) }
+{
+    let guard_a0 = match c_tally { None => None, Some(it) => Some(match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return 0;
+        }
+        Ok(it) => it,
+    }) };
+    let a0 = match &guard_a0 { None => None, Some(it) => Some(match call::take(it.get()) {
+        Err(why) => {
+            if let Some(it) = guard_a0 { it.end(); }
+            refused(c_status, why);
+            return 0;
+        }
+        Ok(it) => it,
+    }) };
+    let a0 = match a0 { None => None, Some(it) => Some(it.into_value().into_inner()) }; if let Some(it) = guard_a0 { it.end(); }
+    let given = lent::ended(a0);
+    given
+}
+
 pub unsafe fn lent_exchange(c_one: lent_Bytes_mut, c_other: lent_Bytes_mut, c_status: Option<&mut i32>)
     requires { ⊤ }
     panics_only_if { (c_status ≡ None) ⊎ (¬ (IsLoan c_one.lent)) ⊎ (¬ (IsLoan c_other.lent)) }
@@ -70,6 +94,59 @@ pub unsafe fn lent_exchange(c_one: lent_Bytes_mut, c_other: lent_Bytes_mut, c_st
     a0.end();
     a1.end();
     given
+}
+
+pub unsafe fn lent_Tally_callback_check(source: Option<&lent_Tally>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { let mut own = it.own();
+            let status = match call::take(own.get_mut()) {
+                Err(why) => call::code(why),
+                Ok(it) => { call::put_back(it.own()); 0 }
+            };
+            call::put_back(own);
+            status }
+    }
+}
+
+pub unsafe fn lent_handed(c_tally: Option<&lent_Tally>, c_then: Option<&'static lent_handed_then>, c_then_data: Option<&'static lent_handed_then_data>, c_out: &mut Slot<usize>, c_err: &mut Slot<lent_Refused>, c_status: Option<&mut i32>) -> bool
+    requires { c_err.old ≡ None }
+    requires { c_out.old ≡ None }
+    panics_only_if { (c_status ≡ None) ⊎ (c_tally ≡ None) ⊎ ⊤ }
+{
+    let guard_a0 = match c_tally { None => missing(), Some(it) => match call::share(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return false;
+        }
+        Ok(it) => it,
+    } };
+    let a0 = match call::take(guard_a0.get()) {
+        Err(why) => {
+            guard_a0.end();
+            refused(c_status, why);
+            return false;
+        }
+        Ok(it) => it,
+    };
+    let a0 = a0.into_value().into_inner(); guard_a0.end();
+    let function = match c_then { None => missing(), Some(it) => it };
+    let data = c_then_data;
+    let a1 = &mut |p0: lent::Tally| panics_only_if { ⊤ } { let mut ok: Option<lent_Tally> = None; let mut err: lent_Refused = lent_Refused::Short; if lent_handed_then_call(function, data, lent_Tally { handle: call::handle(call::handle(Exclusive::new(p0))) }, &mut ok, &mut err) { Ok(match ok { None => missing(), Some(it) => { let lent_Tally { handle } = it; match call::into_value(handle) { None => missing(), Some(it) => match call::into_value(it) { Some(value) => value.into_inner(), None => missing() } } } }) } else { match ok { None => {}, Some(it) => { let lent_Tally { handle } = it; ffi_free::free_with(handle, |inner| panics_only_if { ⊥ } { ffi_free::free_alone(inner) }); } } Err(lift_lent_Refused(err)) } };
+    let given = lent::handed(a0, a1);
+    match given {
+        Ok(r0) => {
+            c_out.put(r0);
+            true
+        }
+        Err(it) => {
+            c_err.put(lower_lent_Refused(it));
+            false
+        }
+    }
 }
 
 pub unsafe fn lent_marked(c_marks: lent_Vec_Mark_ref, c_status: Option<&mut i32>) -> u32

@@ -14,7 +14,7 @@
 use crate::abi::{Abi, Own, Ty};
 use crate::header::{alone, comment, declare};
 use crate::ir::{Access, Arg, Closure, Form, Function, Mutability, Receiver, Type};
-use crate::name::{escape, join, parameter};
+use crate::name::{escape, join, member, parameter};
 use crate::package::{Files, Library};
 
 #[cfg(test)]
@@ -273,6 +273,56 @@ impl Cpp<'_> {
         }
     }
 
+    /// A plain value that the library takes for a `ty`, for a callback that has none to give. Zeros are one, but for an enum.
+    fn first(&self, ty: &Type) -> String {
+        let mut sets = String::new();
+        self.settle(ty, "c_first", &mut sets);
+        match sets.is_empty() {
+            true => "{}".into(),
+            false => format!(
+                "[&] {{ {} c_first{{}}; {sets}return c_first; }}()",
+                self.c(&self.0.ty(ty))
+            ),
+        }
+    }
+
+    /// Sets each enum that `place` has to its first variant, as the glue does of what it gives.
+    fn settle(&self, ty: &Type, place: &str, sets: &mut String) {
+        let api = self.0.api;
+        match ty {
+            Type::Enum(i) => {
+                let first = &api.enums[*i].variants[0];
+                let constant = self.0.constant(*i, &first.name);
+                if api.enums[*i].is_bare() {
+                    *sets += &format!("{place} = {constant}; ");
+                    return;
+                }
+                *sets += &format!("{place}.tag = {constant}; ");
+                for it in &first.fields {
+                    let of = format!("{place}.{}.{}", member(&first.name), escape(&it.name));
+                    self.settle(&it.ty, &of, sets);
+                }
+            }
+            Type::Record(i) => {
+                for it in &api.records[*i].fields {
+                    self.settle(&it.ty, &format!("{place}.{}", escape(&it.name)), sets);
+                }
+            }
+            Type::Tuple(all) => {
+                for (n, it) in all.iter().enumerate() {
+                    self.settle(it, &format!("{place}._{n}"), sets);
+                }
+            }
+            Type::Array(count, it) => {
+                for n in 0..*count {
+                    self.settle(it, &format!("{place}.items[{n}]"), sets);
+                }
+            }
+            Type::Result(_, err) => self.settle(err, &format!("{place}.error"), sets),
+            _ => {}
+        }
+    }
+
     /// The C function that calls a callback, which its data points at.
     fn trampoline(&self, closure: &Closure) -> String {
         let Ty::Fn(types, ret) = self.0.ty(&Type::Closure(Box::new(closure.clone()))) else {
@@ -331,7 +381,7 @@ impl Cpp<'_> {
                     "[&] {{ ::{c}_ref text{{}}; ::snek_status status = 0; [[maybe_unused]] bool valid = ::{c}_view(\"\", 0, &text); return ::{c}_clone(text, &status); }}()"
                 )
             }
-            _ => "{}".into(),
+            ty => self.first(ty),
         };
         let fallback = match &closure.err {
             Some(Type::Unit) => "return false;".into(),
@@ -365,23 +415,11 @@ impl<'a> Writer<'a> {
             declared: format!("namespace {} {{\n\n", abi.prefix),
             defined: String::new(),
         };
-        let mut checked = std::collections::BTreeSet::new();
-        for (_, f) in api.all() {
-            for param in &f.params {
-                if let Type::Closure(closure) = param.ty.base() {
-                    for ty in [&closure.ok].into_iter().chain(&closure.err) {
-                        if let Type::Object(i) = ty.some()
-                            && checked.insert(*i)
-                        {
-                            let c = abi.object(*i);
-                            it.declared = format!(
-                                "extern \"C\" ::snek_status {c}_callback_check(const {c} *);\n{}",
-                                it.declared
-                            );
-                        }
-                    }
-                }
-            }
+        for c in abi.returned().into_iter().map(|i| abi.object(i)) {
+            it.declared = format!(
+                "extern \"C\" ::snek_status {c}_callback_check(const {c} *);\n{}",
+                it.declared
+            );
         }
         let bare: Vec<String> = (0..api.objects.len())
             .map(|i| it.cpp.bare(&abi.object(i)))
@@ -507,13 +545,13 @@ impl<'a> Writer<'a> {
             Own::View => (
                 "A borrow of the caller's own, which nothing checks: it has to stay as it is for as long as anything borrows from it.",
                 format!(
-                    "static {class}_ref view(::std::span<const {item}> own) noexcept {{ return {class}_ref({c}_view(own.data(), own.size())); }}\n\ttemplate<class R> requires (!::std::ranges::borrowed_range<R>) static {class}_ref view(R &&) = delete;"
+                    "static {class}_ref view(::std::span<const {item}> own) noexcept {{ return {class}_ref({c}_view(own.data(), own.size())); }}\n\ttemplate<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static {class}_ref view(R &&) = delete;"
                 ),
             ),
             Own::ViewMut => (
                 "As `view`, for a function to change. Nothing else may use the bytes meanwhile.",
                 format!(
-                    "static {class}_mut view_mut(::std::span<{item}> own) noexcept {{ return {class}_mut({c}_view_mut(own.data(), own.size())); }}\n\ttemplate<class R> requires (!::std::ranges::borrowed_range<R>) static {class}_mut view_mut(R &&) = delete;"
+                    "static {class}_mut view_mut(::std::span<{item}> own) noexcept {{ return {class}_mut({c}_view_mut(own.data(), own.size())); }}\n\ttemplate<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static {class}_mut view_mut(R &&) = delete;"
                 ),
             ),
             Own::ViewText => (
@@ -521,7 +559,7 @@ impl<'a> Writer<'a> {
                  from it.",
                 format!(
                     "static ::std::optional<{class}_ref> view(::std::string_view own) noexcept {{\n\t\t{c}_ref c_out;\n\t\treturn {c}_view(own.data(), \
-                     own.size(), &c_out) ? ::std::optional({class}_ref(c_out)) : ::std::nullopt;\n\t}}\n\ttemplate<class R> requires (!::std::ranges::borrowed_range<R>) static ::std::optional<{class}_ref> view(R &&) = delete;"
+                     own.size(), &c_out) ? ::std::optional({class}_ref(c_out)) : ::std::nullopt;\n\t}}\n\ttemplate<class R> requires (::std::ranges::range<R> && !::std::ranges::borrowed_range<R>) static ::std::optional<{class}_ref> view(R &&) = delete;"
                 ),
             ),
         };
