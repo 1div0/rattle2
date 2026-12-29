@@ -209,6 +209,33 @@ pub fn typed_vertical_slice(
     Ok(module)
 }
 
+/// Builds the same vertical slice through the established text emitter. This
+/// is a test seam for comparing the typed handoff with the independent body
+/// lowering without allowing `typed_mir_function` to select the body.
+pub fn text_vertical_slice(
+    program: &rattle_ir::syntax::Program,
+    path: &str,
+    options: &Options,
+) -> Result<String> {
+    options.check()?;
+    let exports = [path.to_owned()];
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    let unit = lowered(Types::new(program), &request, None)?;
+    let mut emitter = Emitter::new(&unit, &request, options, false);
+    let (id, _) = unit
+        .program
+        .functions()
+        .find(|(_, function)| function.path == path)
+        .ok_or_else(|| format!("lowering did not retain `{path}`"))?;
+    let definition = emitter
+        .function_text_with_typed(id, false)?
+        .linked("internal");
+    Ok(emitter.module(["", "", &definition]).text)
+}
+
 /// What `runtime.c` has. Its own attributes are facts about that file. Those of the allocator say that a block is new,
 /// and how large and how aligned it is. They leave out `allockind` and `alloc-family`, which `malloc` has: with those, LLVM takes an
 /// allocation that nothing needs as one that worked and drops it, so a size that no system has would be `Ok`, and not the error that
@@ -472,6 +499,14 @@ impl<'t> Emitter<'t> {
     }
 
     fn function_text(&mut self, id: MonoFuncId) -> Result<Definition> {
+        self.function_text_with_typed(id, true)
+    }
+
+    fn function_text_with_typed(
+        &mut self,
+        id: MonoFuncId,
+        allow_typed: bool,
+    ) -> Result<Definition> {
         let own = &self.unit.program[id];
         let path = own.path;
         self.check_width(path, own.source)?;
@@ -518,7 +553,7 @@ impl<'t> Emitter<'t> {
             FuncKind::Body => self.lines.and_then(|it| it.0.get(path)),
             _ => None,
         };
-        let typed_body = matches!(own.kind, FuncKind::Body)
+        let typed_body = (allow_typed && matches!(own.kind, FuncKind::Body))
             .then(|| typed_mir_function(self, self.internal(id), own, &signature))
             .transpose()?
             .flatten();
@@ -1226,6 +1261,12 @@ fn typed_mir_function(
         let Some(result_type) = typed_type(&field_text) else {
             return Ok(None);
         };
+        let Some(signature_type) = typed_type(&signature.result) else {
+            return Ok(None);
+        };
+        if signature_type != result_type {
+            return Ok(None);
+        }
         let Ok(mut function) = typed_function_header(name, result_type.clone(), signature) else {
             return Ok(None);
         };

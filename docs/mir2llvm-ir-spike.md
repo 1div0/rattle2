@@ -21,7 +21,8 @@ the cache's performance on every crate.
   operand. Return-only bodies such as 'moq_coding::hop::impl-Hop::id' are also
   accepted when their MIR operands have a one-register scalar ABI. Node callback
   wrappers use the typed AST for their alloca, load, comparison, branch and call
-  instructions.
+  instructions. Those pointer-array wrappers remain outside the direct adapter
+  slice because its validator layout currently covers byte-sized allocations.
 - 'mir2llvm-tv::llvm::from_ir' converts the typed AST directly to the existing
   validator representation. It does not call the text parser. The validator's
   target semantics and lockstep checker remain separate.
@@ -49,9 +50,11 @@ The typed 'add' module was formatted to canonical '.ll', accepted by
 'opt -passes=verify', and converted to bitcode. Production tests compare the
 direct adapter representation with the independent text parser representation
 for 'spike::impl-Rect::width' and the real
-'moq_coding::hop::impl-Hop::id' fixture. Replacing the spike return type with a
-named type and changing an operand in the production fixture are negative
-controls rejected by the direct adapter.
+'moq_coding::hop::impl-Hop::id' fixture, including the nonzero-offset load
+fixture. Each real parity test runs the independent checker and solver on both
+modules and compares the verdicts. Replacing the spike return type is rejected
+by the direct adapter. Changing its return operand remains well-typed syntax,
+then the checker refutes it as a negative control.
 
 The focused checks were:
 
@@ -59,7 +62,8 @@ The focused checks were:
 - 'cargo test -p mir2llvm --lib'
 - 'cargo test -p mir2llvm --test translate'
 - 'cargo check -p mir2llvm-tv'
-- the direct-adapter unit test in 'mir2llvm-tv/src/llvm.rs'
+- the four direct-adapter parity tests in 'mir2llvm-tv/src/llvm.rs', including
+  checker verdict comparisons and a wrong-operand refutation
 - 'opt -passes=verify -disable-output' on the typed vertical slice and linked
   artifacts
 - 'just tv rattle/mir2llvm_wide' (73 x86-64 and 74 wasm32 functions validated)
@@ -72,9 +76,11 @@ The focused checks were:
 The crate-level TV subjects use the existing independent text parser. The direct
 AST adapter remains a vertical-slice test, so the real-subject runs establish
 current SMT validation but do not claim that those subjects have migrated to
-the adapter. The adapter now accepts the typed 'alloca', 'getelementptr' and
-'icmp' instructions used by the migrated slice, while unsupported target
-semantics still fail by construct name.
+the adapter. The adapter accepts the typed 'alloca', 'getelementptr' and 'icmp'
+instructions used by the migrated scalar load slice, including a nonzero-offset
+GEP fixture. Node callback wrappers use pointer-array allocation and remain
+outside this direct-adapter slice. Unsupported target semantics still fail by
+construct name.
 
 ## Build measurements
 

@@ -2155,6 +2155,21 @@ mod typed_tests {
         Module as TypedModule, Parameter, Type, Value,
     };
 
+    fn settled_kinds(
+        program: &rattle_ir::syntax::Program,
+        module: &Module,
+        path: &str,
+    ) -> Result<Vec<crate::verdict::Kind>> {
+        let reports = crate::module::Module::new(rattle_ir::types::Types::new(program), module)
+            .check(&[path.to_owned()]);
+        let (verdicts, _) = crate::verdict::settle(&[reports], 20, None)?;
+        Ok(verdicts
+            .into_iter()
+            .flatten()
+            .map(|verdict| verdict.kind)
+            .collect())
+    }
+
     fn typed_add() -> TypedModule {
         let mut module = TypedModule::new(
             "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
@@ -2285,44 +2300,153 @@ mod typed_tests {
             "direct moq_wire adapter: {:?}",
             direct_result.as_ref().err()
         );
-        let Ok(direct) = direct_result else { return };
-        let request = mir2llvm::Request {
-            exports: &[path.to_owned()],
-            ..mir2llvm::Request::default()
+        let Ok(direct_module) = direct_result else {
+            return;
         };
-        let text_result = mir2llvm::translate(&program, &request, &options);
+        let text_result = mir2llvm::text_vertical_slice(&program, path, &options);
         assert!(
             text_result.is_ok(),
             "text moq_wire slice: {:?}",
             text_result.as_ref().err()
         );
         let Ok(text) = text_result else { return };
-        let parsed_result = parse(&text.text);
+        let parsed_result = parse(&text);
         assert!(
             parsed_result.is_ok(),
             "parsed moq_wire slice: {:?}",
             parsed_result.as_ref().err()
         );
-        let Ok(parsed) = parsed_result else { return };
+        let Ok(parsed_module) = parsed_result else {
+            return;
+        };
         let name = &typed.functions[0].name;
-        let direct_result = direct
+        let direct_result = direct_module
             .functions
             .iter()
             .find(|function| &function.name == name);
         assert!(direct_result.is_some(), "direct moq_wire function missing");
-        let Some(direct) = direct_result else { return };
-        let parsed_result = parsed
+        let Some(direct_function) = direct_result else {
+            return;
+        };
+        let parsed_result = parsed_module
             .functions
             .iter()
             .find(|function| &function.name == name);
         assert!(parsed_result.is_some(), "parsed moq_wire function missing");
-        let Some(parsed) = parsed_result else { return };
-        assert_eq!(direct.parameters, parsed.parameters);
-        assert_eq!(direct.result, parsed.result);
-        assert_eq!(direct.blocks[0].len(), parsed.blocks[0].len());
-        for (direct, parsed) in direct.blocks[0].iter().zip(&parsed.blocks[0]) {
+        let Some(parsed_function) = parsed_result else {
+            return;
+        };
+        assert_eq!(direct_function.parameters, parsed_function.parameters);
+        assert_eq!(direct_function.result, parsed_function.result);
+        assert_eq!(
+            direct_function.blocks[0].len(),
+            parsed_function.blocks[0].len()
+        );
+        for (direct, parsed) in direct_function.blocks[0]
+            .iter()
+            .zip(&parsed_function.blocks[0])
+        {
             assert_eq!(direct.does, parsed.does);
         }
+        let direct_kinds = settled_kinds(&program, &direct_module, path);
+        assert!(
+            direct_kinds.is_ok(),
+            "direct moq_wire verdicts: {:?}",
+            direct_kinds.as_ref().err()
+        );
+        let Ok(direct_kinds) = direct_kinds else {
+            return;
+        };
+        let parsed_kinds = settled_kinds(&program, &parsed_module, path);
+        assert!(
+            parsed_kinds.is_ok(),
+            "text moq_wire verdicts: {:?}",
+            parsed_kinds.as_ref().err()
+        );
+        let Ok(parsed_kinds) = parsed_kinds else {
+            return;
+        };
+        assert_eq!(direct_kinds, parsed_kinds);
+    }
+
+    #[test]
+    fn typed_adapter_matches_text_parser_for_moq_wire_nonzero_field_slice() {
+        let program_result =
+            rattle_ir::parse::parse(include_str!("../tests/fixtures/moq_wire_hop_id.mir"));
+        assert!(
+            program_result.is_ok(),
+            "moq_wire fixture MIR: {:?}",
+            program_result.as_ref().err()
+        );
+        let Ok(program) = program_result else { return };
+        let options = mir2llvm::Options {
+            target: mir2llvm::Target::LinuxX64,
+            facts: mir2llvm::Facts::ALL,
+            ..mir2llvm::Options::default()
+        };
+        let path = "moq_coding::hop::impl-Hop::second";
+        let typed_result = mir2llvm::typed_vertical_slice(&program, path, &options);
+        assert!(
+            typed_result.is_ok(),
+            "typed nonzero moq_wire slice: {:?}",
+            typed_result.as_ref().err()
+        );
+        let Ok(typed) = typed_result else { return };
+        assert!(
+            typed.to_ll().contains("getelementptr"),
+            "nonzero field did not produce GEP"
+        );
+        let direct_result = from_ir(&typed);
+        assert!(
+            direct_result.is_ok(),
+            "direct nonzero moq_wire adapter: {:?}",
+            direct_result.as_ref().err()
+        );
+        let Ok(direct) = direct_result else { return };
+        let text_result = mir2llvm::text_vertical_slice(&program, path, &options);
+        assert!(
+            text_result.is_ok(),
+            "text nonzero moq_wire slice: {:?}",
+            text_result.as_ref().err()
+        );
+        let Ok(text) = text_result else { return };
+        let parsed_result = parse(&text);
+        assert!(
+            parsed_result.is_ok(),
+            "parsed nonzero moq_wire slice: {:?}",
+            parsed_result.as_ref().err()
+        );
+        let Ok(parsed) = parsed_result else { return };
+        let direct_function = direct
+            .functions
+            .iter()
+            .find(|function| function.name.ends_with("second"));
+        let parsed_function = parsed
+            .functions
+            .iter()
+            .find(|function| function.name.ends_with("second"));
+        assert!(direct_function.is_some(), "direct nonzero function missing");
+        assert!(parsed_function.is_some(), "parsed nonzero function missing");
+        let Some(direct_function) = direct_function else {
+            return;
+        };
+        let Some(parsed_function) = parsed_function else {
+            return;
+        };
+        assert_eq!(
+            direct_function.blocks[0].len(),
+            parsed_function.blocks[0].len()
+        );
+        for (direct, parsed) in direct_function.blocks[0]
+            .iter()
+            .zip(&parsed_function.blocks[0])
+        {
+            assert_eq!(direct.does, parsed.does);
+        }
+        assert_eq!(
+            settled_kinds(&program, &direct, path),
+            settled_kinds(&program, &parsed, path)
+        );
     }
 
     #[test]
@@ -2354,20 +2478,17 @@ mod typed_tests {
             "direct adapter: {:?}",
             direct_result.as_ref().err()
         );
-        let Ok(direct) = direct_result else { return };
-        let request = mir2llvm::Request {
-            exports: &[path.to_owned()],
-            ..mir2llvm::Request::default()
+        let Ok(direct_module) = direct_result else {
+            return;
         };
-        let text_result = mir2llvm::translate(&program, &request, &options);
+        let text_result = mir2llvm::text_vertical_slice(&program, path, &options);
         assert!(
             text_result.is_ok(),
             "text production slice: {:?}",
             text_result.as_ref().err()
         );
         let Ok(module) = text_result else { return };
-        let text = module.text;
-        let parsed_result = parse(&text);
+        let parsed_result = parse(&module);
         assert!(
             parsed_result.is_ok(),
             "independent text parser: {:?}",
@@ -2375,7 +2496,7 @@ mod typed_tests {
         );
         let Ok(parsed) = parsed_result else { return };
         let name = &typed.functions[0].name;
-        let direct_result = direct
+        let direct_result = direct_module
             .functions
             .iter()
             .find(|function| &function.name == name);
@@ -2391,8 +2512,8 @@ mod typed_tests {
         let Some(parsed_function) = parsed_result else {
             return;
         };
-        assert_eq!(direct.target, parsed.target);
-        assert_eq!(direct.has_bmi2, parsed.has_bmi2);
+        assert_eq!(direct_module.target, parsed.target);
+        assert_eq!(direct_module.has_bmi2, parsed.has_bmi2);
         assert_eq!(direct_function.parameters, parsed_function.parameters);
         assert_eq!(direct_function.result, parsed_function.result);
         assert_eq!(direct_function.is_internal, parsed_function.is_internal);
@@ -2408,6 +2529,25 @@ mod typed_tests {
         {
             assert_eq!(direct.does, parsed.does);
         }
+        let direct_kinds = settled_kinds(&program, &direct_module, path);
+        assert!(
+            direct_kinds.is_ok(),
+            "direct spike verdicts: {:?}",
+            direct_kinds.as_ref().err()
+        );
+        let Ok(direct_kinds) = direct_kinds else {
+            return;
+        };
+        let parsed_kinds = settled_kinds(&program, &parsed, path);
+        assert!(
+            parsed_kinds.is_ok(),
+            "text spike verdicts: {:?}",
+            parsed_kinds.as_ref().err()
+        );
+        let Ok(parsed_kinds) = parsed_kinds else {
+            return;
+        };
+        assert_eq!(direct_kinds, parsed_kinds);
 
         let mut negative = typed.clone();
         negative.functions[0].return_type = TypedType::Named("unsupported".into());
@@ -2433,6 +2573,17 @@ mod typed_tests {
         let Ok(wrong_direct) = wrong_direct_result else {
             return;
         };
+        let wrong_kinds = settled_kinds(&program, &wrong_direct, path);
+        assert!(
+            wrong_kinds.is_ok(),
+            "wrong-operand verdicts: {:?}",
+            wrong_kinds.as_ref().err()
+        );
+        let Ok(wrong_kinds) = wrong_kinds else { return };
+        assert!(
+            wrong_kinds.contains(&crate::verdict::Kind::Failed),
+            "wrong operand was not refuted: {wrong_kinds:?}"
+        );
         assert_ne!(
             wrong_direct.functions[0].blocks[0]
                 .last()
