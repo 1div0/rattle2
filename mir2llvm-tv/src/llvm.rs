@@ -2226,6 +2226,19 @@ mod typed_tests {
         );
     }
 
+    /// A well-typed but wrong typed module must pass the adapter, and then fail
+    /// in the ordinary checker.
+    fn assert_refuted(
+        program: &rattle_ir::syntax::Program,
+        path: &str,
+        options: &mir2llvm::Options,
+        wrong: &TypedModule,
+    ) {
+        let (direct, _) = full_pair(program, path, options, wrong).expect("adapted wrong module");
+        let kinds = settled_kinds(program, &direct, &[path]).expect("negative verdicts");
+        assert_failed(&kinds, path);
+    }
+
     fn assert_function_parity(direct: &Module, text: &Module, name: &str) {
         let direct_function = direct
             .functions
@@ -2351,18 +2364,12 @@ mod typed_tests {
         assert_validated(&text_kinds, path);
         assert_eq!(direct_kinds, text_kinds);
 
-        let mut wrong = full_pair(&program, path, &options, &typed)
-            .expect("negative moq_wire pair")
-            .0;
-        let function = wrong
-            .functions
-            .iter_mut()
-            .find(|function| function.name == name)
-            .expect("negative moq_wire function");
-        let line = function.blocks[0].last_mut().expect("return line");
-        line.does = super::Instruction::Return(Some((Ty::Int(64), Operand::Number(1))));
-        let wrong_kinds = settled_kinds(&program, &wrong, &[path]).expect("negative verdicts");
-        assert_failed(&wrong_kinds, path);
+        let mut wrong = typed;
+        let last = wrong.functions[0].blocks[0].instructions.last_mut();
+        *last.expect("typed return") = TypedInstruction::Return(Some(
+            Value::integer(Type::Integer(64), 1).expect("i64 constant"),
+        ));
+        assert_refuted(&program, path, &options, &wrong);
     }
 
     #[test]
@@ -2391,18 +2398,18 @@ mod typed_tests {
         assert_validated(&text_kinds, path);
         assert_eq!(direct_kinds, text_kinds);
 
-        let mut wrong = full_pair(&program, path, &options, &typed)
-            .expect("negative nonzero pair")
-            .0;
-        let function = wrong
-            .functions
+        // Load the first field instead of the second.
+        let mut wrong = typed;
+        let indices = wrong.functions[0].blocks[0]
+            .instructions
             .iter_mut()
-            .find(|function| function.name == name)
-            .expect("negative nonzero function");
-        let line = function.blocks[0].last_mut().expect("return line");
-        line.does = super::Instruction::Return(Some((Ty::Int(64), Operand::Number(1))));
-        let wrong_kinds = settled_kinds(&program, &wrong, &[path]).expect("negative verdicts");
-        assert_failed(&wrong_kinds, path);
+            .find_map(|instruction| match instruction {
+                TypedInstruction::GetElementPtr { indices, .. } => Some(indices),
+                _ => None,
+            })
+            .expect("typed field address");
+        *indices = vec![Value::integer(Type::Integer(64), 0).expect("i64 constant")];
+        assert_refuted(&program, path, &options, &wrong);
     }
 
     #[test]
@@ -2426,17 +2433,27 @@ mod typed_tests {
         assert_validated(&text_kinds, path);
         assert_eq!(direct_kinds, text_kinds);
 
-        let mut wrong = full_pair(&program, path, &options, &typed)
-            .expect("negative spike pair")
-            .0;
-        let function = wrong
-            .functions
-            .iter_mut()
-            .find(|function| function.name == name)
-            .expect("negative spike function");
-        let line = function.blocks[0].last_mut().expect("return line");
-        line.does = super::Instruction::Return(Some((Ty::Int(32), Operand::Number(1))));
-        let wrong_kinds = settled_kinds(&program, &wrong, &[path]).expect("negative verdicts");
-        assert_failed(&wrong_kinds, path);
+        // Load the height, which is the other `u32`, instead of the width.
+        let mut wrong = typed;
+        let instructions = &mut wrong.functions[0].blocks[0].instructions;
+        let load = instructions
+            .iter()
+            .position(|instruction| matches!(instruction, TypedInstruction::Load { .. }))
+            .expect("typed load");
+        let TypedInstruction::Load { pointer, .. } = &mut instructions[load] else {
+            unreachable!("found a load above");
+        };
+        let field = Value::register("height", Type::Pointer);
+        let base = std::mem::replace(pointer, field);
+        instructions.insert(
+            load,
+            TypedInstruction::GetElementPtr {
+                result: "height".into(),
+                element_type: Type::Integer(8),
+                pointer: base,
+                indices: vec![Value::integer(Type::Integer(64), 4).expect("i64 constant")],
+            },
+        );
+        assert_refuted(&program, path, &options, &wrong);
     }
 }

@@ -211,22 +211,6 @@ pub fn typed_vertical_slice(
     Ok(module)
 }
 
-/// Builds a complete module through the established text emitter, with the
-/// typed MIR handoff disabled. This is the independent baseline for the direct
-/// typed adapter.
-pub fn text_vertical_slice(
-    program: &rattle_ir::syntax::Program,
-    path: &str,
-    options: &Options,
-) -> Result<String> {
-    let exports = [path.to_owned()];
-    let request = Request {
-        exports: &exports,
-        ..Request::default()
-    };
-    translate_text(program, &request, options).map(|module| module.text)
-}
-
 /// Translates a module through the established text emitter while disabling
 /// the typed MIR body handoff. The output retains the ordinary export wrappers
 /// and all declarations, so consumers can run the normal module checks.

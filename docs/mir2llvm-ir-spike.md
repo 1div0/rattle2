@@ -53,9 +53,10 @@ for 'spike::impl-Rect::width' and the real
 'moq_coding::hop::impl-Hop::id' fixture. A separate synthetic typed fixture
 covers a nonzero-offset load. Each parity test runs the independent checker and
 solver on both modules and compares the verdicts. Replacing the spike return
-type is rejected by the direct adapter. Changing its return operand remains
-well-typed syntax, then the checker refutes it on that function as a negative
-control.
+type with an unsupported one is rejected by the direct adapter. Each test also
+sends a well-typed wrong module through the adapter: the other field's load for
+'width' and the synthetic fixture, and a constant return for 'id'. The checker
+refutes each on that function.
 
 The focused checks were:
 
@@ -64,7 +65,7 @@ The focused checks were:
 - 'cargo test -p mir2llvm --test translate'
 - 'cargo check -p mir2llvm-tv'
 - the four direct-adapter parity tests in 'mir2llvm-tv/src/llvm.rs', including
-  checker verdict comparisons and a wrong-operand refutation
+  checker verdict comparisons and wrong-operand refutations
 - 'opt -passes=verify -disable-output' on the typed vertical slice and linked
   artifacts
 - 'just tv rattle/mir2llvm_wide' (73 x86-64 and 74 wasm32 functions validated)
