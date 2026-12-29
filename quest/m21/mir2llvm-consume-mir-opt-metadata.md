@@ -47,16 +47,13 @@ Steps once `Waiting` clears (if `[rattle].commit` in [`snek.toml`](/snek.toml) d
 
 - kixel-ai/rattle: `quest/m2/mir-export-opt-metadata.md` ([`kixel-ai/rattle#54`](https://github.com/kixel-ai/rattle/pull/54)) lands on `kixel-ai/rattle` `main`. Check `gh pr view 54 --repo kixel-ai/rattle --json state,mergeCommit` (if `[rattle].commit` in [`snek.toml`](/snek.toml) does not yet contain that merge commit, bumping `snek.toml` and rebuilding per-arch `stdlib` bundles is part of this quest's Plan).
 
-## Required
-
-- [Add ThinLTO across mir2llvm CGUs and opt-in allocator for standalone hosted binaries](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md) - ensures issue #595 closes only once all three performance tracks have landed
-
 ## Closes
 
 - https://github.com/kixel-ai/rattle2/issues/595
 
 ## Related
 
+- [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; the remaining cross-host measurements are tracked separately in [`mir2llvm-thinlto-and-hosted-allocator`](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md)
 - [`kixel-ai/rattle#27`](https://github.com/kixel-ai/rattle/pull/27) - Rust-repo roadmap and LLVM-first backend reconciliation
 
 ## Hosts
