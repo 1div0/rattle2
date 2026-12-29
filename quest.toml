@@ -11,6 +11,7 @@
 task_cache = "public"
 # The gate checks the same things on a developer's host and in CI.
 ci = false
+decisions = "orchestrator"
 # mkFlake builds the dev shell's toolchain from it.
 shell = [
   "rust-toolchain.toml",
