@@ -27,13 +27,10 @@ struct local {
 static int once, key;
 
 static void destroy(void *head) {
-  struct local *it = head;
-  while (it) {
-    struct local *next = it->next;
-    free(it->value);
-    free(it);
-    it = next;
-  }
+  // Keep the key populated through Bionic's first destructor round. A host
+  // destructor can call back into the library during that round. These locals
+  // are non-dropping and the OS reclaims the thread's memory after exit.
+  if (head) pthread_setspecific(key, head);
 }
 
 static void init(void) {

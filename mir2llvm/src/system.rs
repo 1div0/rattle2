@@ -57,15 +57,6 @@ impl Target {
             ],
             Target::AndroidX64 | Target::AndroidArm64 => &[
                 ("libc.so", UNIX),
-                (
-                    "libc.so",
-                    &[
-                        "pthread_getspecific",
-                        "pthread_key_create",
-                        "pthread_once",
-                        "pthread_setspecific",
-                    ],
-                ),
                 ("libc.so", &["syscall"]),
                 ("libm.so", MATH),
             ],

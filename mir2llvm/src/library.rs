@@ -212,7 +212,7 @@ impl Library<'_> {
             run(&mut tools::compile(&source, target, false, &support))?;
             undefined.extend(names(&support, "--undefined-only")?);
         }
-        self.check_calls(options, &undefined)?;
+        self.check_calls(options, &undefined, emulated)?;
 
         let shared = self.link(
             options,
@@ -277,7 +277,12 @@ impl Library<'_> {
         let work = folder.join("work");
         let mut linker = linker(options);
         linker.current_dir(folder).arg("work/whole.o");
-        for it in stand_ins(target, &system(options), &work, self.limit)? {
+        for it in stand_ins(
+            target,
+            &system(options, target.is_android() && has_tls),
+            &work,
+            self.limit,
+        )? {
             linker.arg(it.strip_prefix(folder).unwrap_or(&it));
         }
         if !self.dlls.is_empty() {
@@ -358,7 +363,12 @@ impl Library<'_> {
     }
 
     /// Refuses what neither the system nor the process that loads the library has, and a name of the latter's that nothing calls.
-    fn check_calls(&self, options: &Options, undefined: &BTreeSet<String>) -> Result<()> {
+    fn check_calls(
+        &self,
+        options: &Options,
+        undefined: &BTreeSet<String>,
+        emulated: bool,
+    ) -> Result<()> {
         let target = options.target;
         if let Some(it) = self.host.difference(undefined).next() {
             return Err(format!(
@@ -383,7 +393,7 @@ impl Library<'_> {
                 dll.functions.contains(it) || variable.is_some_and(|it| dll.data.contains(it))
             })
         };
-        let system = system(options);
+        let system = system(options, emulated);
         let system: BTreeSet<&str> = system.iter().flat_map(|it| it.1).copied().collect();
         let is_there = |it: &&String| {
             system.contains(it.as_str())
@@ -427,8 +437,19 @@ impl Library<'_> {
 }
 
 /// What a library may take of its target's system.
-fn system(options: &Options) -> Vec<Part> {
+fn system(options: &Options, emulated: bool) -> Vec<Part> {
     let mut all = options.target.system().to_vec();
+    if emulated {
+        all.push((
+            "libc.so",
+            &[
+                "pthread_getspecific",
+                "pthread_key_create",
+                "pthread_once",
+                "pthread_setspecific",
+            ],
+        ));
+    }
     if options.is_sanitized && options.target.is_apple() {
         // AddressSanitizer forgets the library's variables with it.
         all.push(("/usr/lib/libSystem.B.dylib", &["__cxa_atexit"]));
