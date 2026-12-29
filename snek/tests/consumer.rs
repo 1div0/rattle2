@@ -363,6 +363,9 @@ fn a_build_takes_only_rust_that_is_not_stale() {
         let mut command = Command::new(&script);
         command
             .env("PATH", &bin)
+            // The old implementation used this as an internal bypass. A
+            // generated crate must still reject stale sources when it is set.
+            .env("SNEK_ALLOW_STALE_MIR", "1")
             .env("CARGO_MANIFEST_DIR", &package)
             .current_dir(&package);
         if snek.is_some() {
