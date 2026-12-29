@@ -37,7 +37,7 @@ pub use hosted::{HOSTED_VERSION, hosted};
 type Result<T> = std::result::Result<T, String>;
 
 /// The only version that this reads. `SCHEMA_VERSION` in `rattle/mirtext/src/main.rt` is the one that is written.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The MIR of a proven crate, and its public items.
 #[derive(Clone, Debug)]
@@ -61,25 +61,25 @@ impl Package {
     }
 }
 
-/// Reads the MIR of a package, or of what `mirtext program` wrote.
+/// Reads only what `mirtext program` wrote. Full packages require [`Package::read`].
 pub fn program(json: &[u8]) -> Result<Program> {
-    decode::program(&items(json)?)
+    decode::program(&parse::<Bare>(json)?.program)
 }
 
 /// The text of the MIR in either, as [`crate::parse`] reads it. With `functions`, it is only that of
 /// these, and of the types that they name.
 pub fn text(json: &[u8], functions: &[String]) -> Result<String> {
-    let items = items(json)?;
+    let header: Version = parse(json)?;
+    let items = if header.interface.is_some() {
+        parse::<Whole>(json)?.program
+    } else {
+        parse::<Bare>(json)?.program
+    };
     if functions.is_empty() {
         Ok(text::all(&items))
     } else {
         text::some(&items, functions)
     }
-}
-
-/// The items of either.
-pub(crate) fn items(json: &[u8]) -> Result<Vec<wire::Item<'_>>> {
-    Ok(parse::<Bare>(json)?.program)
 }
 
 #[derive(Deserialize)]
@@ -98,9 +98,11 @@ struct Whole<'a> {
 /// What only helps a reader of diagnostics, by names that this needn't know. No safety may rest on it.
 type Metadata = BTreeMap<String, IgnoredAny>;
 
-/// This leaves the other parts of a package unread.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Bare<'a> {
+    #[serde(rename = "schema_version")]
+    _version: u32,
     #[serde(borrow)]
     program: Vec<wire::Item<'a>>,
 }
@@ -108,6 +110,7 @@ struct Bare<'a> {
 #[derive(Deserialize)]
 struct Version {
     schema_version: u32,
+    interface: Option<IgnoredAny>,
 }
 
 fn parse<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T> {

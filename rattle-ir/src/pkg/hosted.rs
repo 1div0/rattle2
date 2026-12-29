@@ -53,7 +53,15 @@ pub fn hosted(json: &[u8]) -> Result<Program> {
             version.hosted_version
         ));
     }
-    let whole: Hosted = deserialize(json).map_err(damaged)?;
+    let mut whole: Hosted = deserialize(json).map_err(damaged)?;
+    // The independent hosted format uses an empty list for implicit numbering.
+    for item in &mut whole.program {
+        if let wire::Item::Type(ty) = item
+            && ty.discriminants.is_empty()
+        {
+            ty.discriminants = (0..ty.variants.len() as i64).collect();
+        }
+    }
     let mut program = decode::program(&whole.program)?;
     let mut symbols = BTreeSet::new();
     for it in whole.shims {

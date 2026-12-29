@@ -33,7 +33,7 @@ use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
 pub use package::{Level, Package as Built, linker};
-pub use source::{Source, check_text};
+pub use source::Source;
 
 /// The C that a module for wasm32 is linked with.
 pub const RUNTIME: &str = include_str!("wasm32.c");

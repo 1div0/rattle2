@@ -46,6 +46,18 @@ pub fn id_of(types: &mut Types, surface: &Surface) -> Result<Id> {
         }
         Surface::Range(it) => named(RANGE, vec![id_of(types, it)?]),
         Surface::Named { path, .. } => named(path, Vec::new()),
+        Surface::Unit => Type::Unit,
+        Surface::Str { .. } => named(interface::STR, vec![]),
+        Surface::Slice {
+            is_mut, element, ..
+        } => {
+            let path = if *is_mut {
+                interface::MUT_SLICE
+            } else {
+                interface::SLICE
+            };
+            named(path, vec![id_of(types, element)?])
+        }
         Surface::String => named(STRING, Vec::new()),
         Surface::Vec(element) => {
             let element = id_of(types, element)?;

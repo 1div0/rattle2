@@ -60,6 +60,8 @@ pub fn interface(name: &str, text: &str) -> Result<Interface> {
         }
     }
     let mut all = Interface {
+        fn_trait: "#439e1941fee4bcdf".into(),
+        fn_mut_trait: "#3021f60df3e50959".into(),
         name: name.to_owned(),
         ..Interface::default()
     };
@@ -79,7 +81,21 @@ pub fn interface(name: &str, text: &str) -> Result<Interface> {
                 else {
                     return Err(format!("`{bound}` is no trait"));
                 };
+                let (method_path, error) = match end {
+                    [method, "error", error] => (method.to_string(), Some(paths.read(error, &[])?)),
+                    [method] if *method != "where" => (method.to_string(), None),
+                    _ => {
+                        let method = if path == "TryFrom" {
+                            "try_from"
+                        } else {
+                            "from"
+                        };
+                        (format!("{module}::impl-{path}-for-{ty}::{method}"), None)
+                    }
+                };
                 all.impls.push(Impl {
+                    method_path,
+                    error,
                     arguments,
                     is_bounded: *end == ["where"],
                     module: module.to_owned(),
@@ -100,7 +116,12 @@ pub fn interface(name: &str, text: &str) -> Result<Interface> {
                 match kind {
                     "public_fn" => drop(all.functions.insert(path, signature(&paths, &body)?)),
                     "public_import" => drop(all.imports.insert(path, signature(&paths, &body)?)),
-                    "public_type" => drop(all.types.insert(path, shape(&paths, &body)?)),
+                    "public_type" => {
+                        let mut value = shape(&paths, &body)?;
+                        value.is_derived_drop =
+                            value.drop == Some(format!("{path}::impl-Drop::drop"));
+                        all.types.insert(path, value);
+                    }
                     _ => return Err(format!("no item is a `{kind}`")),
                 }
             }
@@ -216,6 +237,8 @@ fn shape(paths: &Paths, body: &[&Line]) -> Result<Shape> {
         derives: Vec::new(),
         docs: Vec::new(),
         drop: None,
+        is_derived_drop: false,
+        c_order: Vec::new(),
         exposed: Vec::new(),
         fields: Vec::new(),
         generics: Vec::new(),

@@ -1,0 +1,54 @@
+//! The compiler folds associated constants before MIR. Look at paths in its parsed items and bodies,
+//! including constant initializers. Receiver calls of to_*_bytes are resolved in print.rt.
+use crate::docs::{start, end};
+use syntax::{AnyNode, Form};
+
+fn source<'a>(text: &'a str, node: AnyNode<'_>) -> &'a str {
+    &text[start(node.span())..end(node.span())]
+}
+
+fn fixed(name: &str) -> bool {
+    matches!(name, "u8" | "u16" | "u32" | "u64" | "u128" | "i8" | "i16" | "i32" | "i64" | "i128" | "f32" | "f64" | "bool" | "char")
+}
+
+pub fn inspect(wide: &mut Vec<String>, module: &str, text: &str, root: AnyNode<'_>) -> Result<(), String> {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let children = node.children();
+        if let Some(body) = node.function_body() {
+            let body = body.as_str();
+            let parsed = syntax::parse_body(body).map_err(|_| format!("cannot parse a function body in {module}"))?;
+            inspect(wide, module, body, parsed.root())?;
+        }
+        if node.form() == Form::Item && children.get(6).is_some_and(|it| source(text, it) == "asm") {
+            wide.push(format!("{module}: asm fn"));
+            continue;
+        }
+        if node.form() == Form::Path && !children.is_empty() {
+            let last = children.get(children.len() - 1).unwrap();
+            let name = last.children().get(0).unwrap_or(last);
+            // A turbofish on an imported function has just one segment.
+            let owner = if children.len() > 1 { source(text, children.get(children.len() - 2).unwrap()) } else { "" };
+            let sensitive = match source(text, name) {
+                "BITS" => !fixed(owner) && !matches!(owner, "Ipv4Addr" | "Ipv6Addr"),
+                "size_of" | "align_of" => {
+                    let args = last.children().get(1);
+                    let ty = args.and_then(|it| it.children().get(0));
+                    ty.is_some_and(|it| matches!(source(text, it), "usize" | "isize") ||
+                        source(text, it).starts_with('&') || source(text, it).starts_with('*'))
+                }
+                "to_le_bytes" | "to_be_bytes" | "to_ne_bytes" => !fixed(owner),
+                _ => false,
+            };
+            if sensitive {
+                wide.push(format!("{module}: {}", source(text, node)));
+            }
+        }
+        let mut index = 0;
+        while let Some(child) = children.get(index) {
+            index += 1;
+            pending.push(child);
+        }
+    }
+    Ok(())
+}

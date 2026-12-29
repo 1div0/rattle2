@@ -12,10 +12,6 @@ use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// How the pinned Rattle names its closure traits in MIR.
-const FN: &str = "#439e1941fee4bcdf";
-const FN_MUT: &str = "#3021f60df3e50959";
-
 /// The crates that come with Rattle. It proves them for 64 bits.
 const LIBRARY: [&str; 7] = ["access", "alloc", "core", "global", "heap", "os", "std"];
 
@@ -131,17 +127,22 @@ impl Emitter<'_, '_> {
         ))
     }
 
-    /// The pin fixes these names, but a new pin could change them.
+    /// A closure in MIR must agree with the identities printed from the compiler’s ItemIds.
     fn check_closure_traits(&self) -> Result<()> {
+        if self.modules.all.is_empty() {
+            return Ok(());
+        }
+        let fn_trait = &self.interface.fn_trait;
+        let fn_mut_trait = &self.interface.fn_mut_trait;
         for (path, it) in &self.unit.program.source.impls {
             let expected = if path.ends_with("::FnMut") {
-                FN_MUT
+                fn_mut_trait
             } else if path.ends_with("::Fn") {
-                FN
+                fn_trait
             } else {
                 continue;
             };
-            if it.trait_name != expected {
+            if it.trait_name != *expected {
                 return Err(format!(
                     "the closure {path} has the trait {}, which isn't the one that mir2rs knows",
                     it.trait_name
@@ -622,7 +623,7 @@ impl Emitter<'_, '_> {
         let [parameter] = parameters[..] else {
             return Err("a conversion takes one argument".into());
         };
-        let names = it.arguments.iter().chain([&it.ty]);
+        let names = it.arguments.iter().chain([&it.ty]).chain(&it.error);
         let mut names: BTreeSet<&str> = names.flat_map(interface::Type::lifetimes).collect();
         names.retain(|it| !interface::is_elided(it) && *it != "'static");
         let generics = lifetimes(&names.into_iter().map(str::to_owned).collect::<Vec<_>>());
@@ -670,20 +671,41 @@ impl Emitter<'_, '_> {
         ))
     }
 
-    /// The arms of a dispatch that call Rust's closures. An impl that Rust's don't have gets none, and aborts. The library
-    /// has names for the crate's types, so what converts them is there.
+    /// Only direct calls of the closure trait can use Rust's external table.
+    /// Rattle's compound dyn witness stores its first bound at part 2.
     pub fn external_arms(&mut self, dispatch: &Dispatch) -> Result<String> {
         let mut arms = String::new();
         let Purpose::Call(method) = &dispatch.purpose else {
-            return Ok(arms);
+            return Err(format!(
+                "no translation for external callback {:?} dispatch",
+                dispatch.purpose
+            ));
         };
+        let closure = dispatch.trait_name == self.interface.fn_trait
+            || dispatch.trait_name == self.interface.fn_mut_trait;
+        if !closure || !matches!(dispatch.part, None | Some(2)) {
+            return Err(format!(
+                "no translation for external callback Drop or supertrait dispatch `{}`",
+                dispatch.trait_name
+            ));
+        }
+        if method.index != 0 || !method.more.is_empty() || method.parameters.len() != 2 {
+            return Err(format!(
+                "no translation for external callback method {} of `{}`",
+                method.index, dispatch.trait_name
+            ));
+        }
         for (index, (module, callback)) in self.modules.externals.clone().into_iter().enumerate() {
             self.modules.at = module;
-            let name = if callback.is_mut { FN_MUT } else { FN };
+            let name = if callback.is_mut {
+                &self.interface.fn_mut_trait
+            } else {
+                &self.interface.fn_trait
+            };
             let [_, tuple] = method.parameters[..] else {
                 continue;
             };
-            if dispatch.trait_name != name || method.index != 0 || !method.more.is_empty() {
+            if dispatch.trait_name != *name {
                 continue;
             }
             let fields = match self.types.get(tuple).clone() {
@@ -730,6 +752,12 @@ impl Emitter<'_, '_> {
                 "        {number} => {}::call{index}(a0, a1),",
                 self.modules.path(module)
             );
+        }
+        if arms.is_empty() {
+            return Err(format!(
+                "no matching external callback for dispatch of `{}`",
+                dispatch.trait_name
+            ));
         }
         Ok(arms)
     }
@@ -812,6 +840,16 @@ impl Emitter<'_, '_> {
             .collect();
         crates.extend(self.modules.all.iter().map(|module| module.of.as_str()));
         let mut text = String::new();
+        if !self.interface.needs_64bit.is_empty() {
+            let message = format!(
+                "Rattle recorded 64-bit layout-sensitive code: {}",
+                self.interface.needs_64bit.join(", ")
+            );
+            let _ = writeln!(
+                text,
+                "#[cfg(target_pointer_width = \"32\")]\ncompile_error!({message:?});\n"
+            );
+        }
         for name in crates {
             if LIBRARY.contains(&name) || self.stand_ins.contains_key(name) {
                 continue;

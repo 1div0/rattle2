@@ -679,7 +679,7 @@ impl Body<'_, '_, '_> {
             after = join(after, std::mem::replace(&mut self.assigned, entry.clone()));
         }
         self.assigned = after;
-        // One of Rust's closures, which has no code here.
+        // Only a table created by this program can reach here.
         self.line("_ => rt::abort(),");
         self.depth -= 1;
         self.line("}");

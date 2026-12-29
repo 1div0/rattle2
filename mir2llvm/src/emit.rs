@@ -38,7 +38,7 @@ const COUNTS_BYTES: [&str; 6] = [
     "from_be_bytes",
     "from_ne_bytes",
 ];
-/// The only function of Rattle's library that reads `usize::BITS`. `web::check_text` looks for it in the crates' own.
+/// The only function of Rattle's library that reads `usize::BITS`. The package records uses in application crates.
 const SHOWS_ADDRESS: &str = "std::fmt::pointers::show_address";
 /// The most bytes that a static may have, as each is written out.
 const MOST_STATIC: u64 = 1 << 26;

@@ -166,6 +166,7 @@ fn api_with(receiver: &str, params: &[&str], result: &str, effects: EffectFlags)
     let mut signature = interface.functions["c::f"].clone();
     signature.receiver = receiver.as_ref().map(|_| rattle_ir::interface::Type::Unit);
     let value = |name, written| ExportedValue {
+        callback_parts: Vec::new(),
         name,
         written: Ok(written),
         ty: unit.program.types.known.u64,

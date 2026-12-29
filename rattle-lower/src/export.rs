@@ -92,6 +92,8 @@ pub struct ExportedFunction<'p> {
 /// A parameter or a result.
 #[derive(Clone, Debug)]
 pub struct ExportedValue<'p> {
+    /// What can cross a callback boundary even if the program never calls the closure.
+    pub callback_parts: Vec<ExportedTypeId>,
     /// `self` for a receiver, and `_` for one without a name.
     pub name: &'p str,
     pub ty: MonoTypeId,
@@ -324,7 +326,17 @@ impl<'p> ExportSchema<'p> {
         }
         let mut own = Vec::new();
         for ((name, ty, written), id) in values.into_iter().zip(ids.into_iter().chain([result])) {
+            let mut callback_parts = Vec::new();
+            if library.is_some()
+                && let Ok(Surface::Callback(callback)) = &written
+            {
+                for surface in callback.parameters.iter().chain([&*callback.result]) {
+                    let part = id_of(types, surface)?;
+                    callback_parts.push(self.describe(types, surface, part)?);
+                }
+            }
             own.push(ExportedValue {
+                callback_parts,
                 name,
                 ty: id,
                 crossing: match (&written, ty) {
@@ -744,6 +756,9 @@ impl<'p> ExportSchema<'p> {
         let mut open = Vec::new();
         for it in own.parameters.iter().chain([&own.result]) {
             if library && it.crossing == Crossing::Callback {
+                for &part in &it.callback_parts {
+                    open.push((part, false));
+                }
                 continue;
             }
             open.push((it.described.clone()?, false));

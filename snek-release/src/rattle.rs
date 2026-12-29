@@ -93,7 +93,7 @@ pub fn check(
             let baseline = match load_hash_file(&baseline_hash_bytes, &cache, mir_url.as_deref())? {
                 Baseline::OlderSchema { version } => {
                     report.notes.push(format!(
-                        "{}: Rattle baseline uses older schema {version}, so the interface diff is skipped",
+                        "{}: Rattle baseline uses older unsupported schema {version}",
                         krate.name
                     ));
                     continue;
@@ -549,6 +549,11 @@ fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
         .context("MIR package has no schema_version")?
         .schema_version;
     if version < pkg::SCHEMA_VERSION {
+        if version == 1 {
+            return Ok(Baseline::Loaded(Box::new(
+                snek_semver::read_v1(bytes).map_err(|error| anyhow::anyhow!(error))?,
+            )));
+        }
         return Ok(Baseline::OlderSchema { version });
     }
     ensure!(

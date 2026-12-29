@@ -22,8 +22,10 @@ fn refused(it: &Value, why: &str) {
 
 #[test]
 fn another_version_is_refused_whatever_it_has() {
-    for version in [0, SCHEMA_VERSION + 1] {
-        let why = format!("this package has the schema version {version}, and this only reads 1");
+    for version in [0, 1, SCHEMA_VERSION + 1] {
+        let why = format!(
+            "this package has the schema version {version}, and this only reads {SCHEMA_VERSION}"
+        );
         refused(&json!({ "schema_version": version }), &why);
         let mut whole = value_of("slab");
         whole["schema_version"] = version.into();
@@ -50,7 +52,7 @@ fn json_that_is_cut_or_goes_on_is_refused() {
         Package::read(&whole[..len]).expect_err("only a part");
     }
     Package::read(&[&whole[..], b"{}"].concat()).expect_err("another after it");
-    let program = Package::read(br#"{"program":[],"schema_version":1}"#);
+    let program = Package::read(br#"{"program":[],"schema_version":2}"#);
     assert!(program.expect_err("only MIR").contains("missing field"));
 }
 
@@ -108,6 +110,9 @@ fn no_field_can_be_left_out_or_added() {
     small.insert(
         "interface".into(),
         json!({
+            "fn_trait": whole["interface"]["fn_trait"],
+            "fn_mut_trait": whole["interface"]["fn_mut_trait"],
+            "needs_64bit": [],
             "functions": of("functions", "boundary::owned::impl-Journal::push"),
             "impls": [whole["interface"]["impls"][0]],
             "imports": {},
@@ -166,12 +171,11 @@ fn only_metadata_has_keys_that_nobody_knows() {
         whole["metadata"] = metadata;
         let own = read(&whole).expect("a package with some");
         assert_eq!(format!("{own:?}"), format!("{before:?}"));
-        let program = pkg::program(whole.to_string().as_bytes()).expect("its MIR");
-        assert_eq!(format!("{program:?}"), format!("{:?}", before.program));
+        pkg::program(whole.to_string().as_bytes()).expect_err("a full package");
 
-        whole["schema_version"] = json!(2);
-        refused(&whole, "this package has the schema version 2");
         whole["schema_version"] = json!(1);
+        refused(&whole, "this package has the schema version 1");
+        whole["schema_version"] = json!(SCHEMA_VERSION);
         for path in ["", "/interface", &function] {
             let mut more = whole.clone();
             let at = more.pointer_mut(path).expect("an object");
@@ -196,7 +200,7 @@ fn the_text_of_a_package_is_the_same_program() {
     // The first has no translation for some of its functions, and says where in the text each is.
     for name in ["spike", "slab", "c_abi_models"] {
         let json = package_of(name);
-        let from_json = pkg::program(&json).expect("its MIR");
+        let from_json = Package::read(&json).expect("a package").program;
         let text = pkg::text(&json, &[]).expect("its text");
         let from_text = parse::parse(&text).expect("MIR");
         assert!(

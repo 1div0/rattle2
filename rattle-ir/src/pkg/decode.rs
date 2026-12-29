@@ -114,6 +114,13 @@ fn term(it: &wire::Term) -> Result<Term> {
 
 fn definition(it: &wire::Definition) -> Result<Definition> {
     let variants = each(&it.variants, |it| types(it))?;
+    if it.discriminants.len() != variants.len() {
+        return Err(damaged(format!(
+            "there are {} discriminants for {} variants",
+            it.discriminants.len(),
+            variants.len()
+        )));
+    }
     for (index, order) in it.orders.iter().enumerate() {
         let count = variants.get(index).map_or(0, Vec::len);
         let mut sorted = order.clone();
