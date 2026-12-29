@@ -45,7 +45,6 @@ Implementation steps:
 ## Related
 
 - [Wire antt/lib/solver into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - batched 3-platform `[rattle].commit` stdlib rebuild precedent
-- [Decouple non-semantic host pins and interpreter inputs from mir/sources.sha256](/quest/m9/decouple-sources-sha256-churn.md) - reduces `mir/sources.sha256` churn across 3-platform stdlib rebuilds
 - [`kixel-ai/rattle#147`](https://github.com/kixel-ai/rattle/issues/147) - upstream fork issue replacing `usize::MAX` in `faithful::next_one`
 - [`kixel-ai/rattle#11`](https://github.com/kixel-ai/rattle/issues/11) - broader 32-bit `core`/`alloc`/`std` proof tracking
 
