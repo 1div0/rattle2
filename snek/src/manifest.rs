@@ -156,8 +156,8 @@ fn host_only() -> Vec<Runner> {
 pub struct Rattle {
     /// The commit of its source.
     pub commit: String,
-    /// What each host that proves runs of it, in the order of their names. Every `sources.sha256` attests them all, so that it is the
-    /// same whichever of them wrote it.
+    /// What each host that proves runs of it, in the order of their names. The keys of a host's steps have its own, and no `sources.sha256`
+    /// has any, so that it is the same whichever of them wrote it.
     pub hosts: BTreeMap<Host, Binaries>,
 }
 
