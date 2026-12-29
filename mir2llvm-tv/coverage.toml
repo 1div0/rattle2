@@ -181,7 +181,17 @@ unreached = [
 ]
 
 ["rattle/spike"]
-native = ["linux-arm64", "mac-x64", "mac-arm64", "ios-arm64", "ios-simulator-arm64", "android-x64", "android-arm64", "windows-x64", "windows-arm64"]
+native = [
+  "linux-arm64",
+  "mac-x64",
+  "mac-arm64",
+  "ios-arm64",
+  "ios-simulator-arm64",
+  "android-x64",
+  "android-arm64",
+  "windows-x64",
+  "windows-arm64",
+]
 
 ["rattle/varint"]
 
