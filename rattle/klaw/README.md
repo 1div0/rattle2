@@ -1,12 +1,14 @@
-# `klaw` model checker
+# Model checking in Rattle
 
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| [`klaw`](.), the pure-Rattle safety and fair-liveness model checker, is memory-safe, arithmetic-safe, free of out-of-bounds accesses and free of panics | **Proven** by Rattle for its 64-bit MIR |
-| Safety searches, shortest counterexample traces, CSR graph construction, iterative Tarjan splitting and fair lasso extraction follow the contracts in the source | **Tested** by `klaw`'s unit tests and by the native `klaw` consumers |
+| [`klaw`](#model-checking-in-rattle) searches and replays traces without panics, arithmetic errors or out-of-bounds access, assuming the model, key and predicate methods never panic | **Proven** by Rattle for the library's 64-bit MIR, including memory safety |
+| The checker finds the expected shortest witnesses and fair cycles in the test machines | **Tested** by the [safety](src/test.rt) and [liveness](src/liveness/test.rt) tests and the bounded [handoff](../native_klaw_handoff/README.md) and [lifecycle](../native_klaw_lifecycle/README.md) models |
 <!-- /proven -->
 
-`klaw` checks deterministic machines. A machine supplies its states, events, transitions, safety rules and fairness predicates. The crate walks reachable states, keeps a concrete representative for each key, reports safety witnesses and searches fair strongly connected components for liveness lassos. It has no dependencies outside Rattle's standard library.
+Add `"klaw"` to a model's `deps` and implement [`Machine`](src/lib.rt) to enumerate events and step a deterministic machine. The [breadth-first search](src/search.rt) keeps the first state for each key. Cloning must preserve behavior, and states with the same key must agree on rules, properties and labelled successors. Implement [`Fair`](src/liveness.rt) to label transitions with weak or strong fairness. A liveness counterexample gives a path to a cycle and the cycle to replay.
 
-Rattle's verdict covers the 64-bit MIR. The tests cover the temporal semantics, verdicts, counts, trace order and replay behavior. Allocation failure may abort, and a machine with an infinite state graph may not terminate.
+Run `just prove --tests klaw` to exercise the checker. Search verdicts and agreement with the [Rust handoff transcript](../../generated/moq_relay/tests/handoff.txt) are tested only. An infinite graph can prevent termination, and allocation failure can abort.
+
+The core came from [`kixel-ai/klaw` at `c426da04`](https://github.com/kixel-ai/klaw/tree/c426da04064d32f3ae99ec5b961a7c1635bfc2ab/rattle/klaw). We maintain it here independently of the Rust crate.
