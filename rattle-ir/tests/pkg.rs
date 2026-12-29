@@ -4,6 +4,7 @@ use rattle_ir::interface::Type;
 use rattle_ir::pkg::{self, Package, SCHEMA_VERSION};
 use rattle_ir::{parse, proof};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 fn package_of(name: &str) -> Vec<u8> {
@@ -248,6 +249,11 @@ fn conversions_are_there() {
         all.any(|it| is_it(&it.ty) || it.arguments.iter().any(is_it))
     };
     assert!(of("From") && of("TryFrom"));
+    for it in &own.interface.impls {
+        let function = own.program.functions.get(&it.method_path);
+        assert!(function.is_some(), "no MIR for {}", it.method_path);
+        assert_eq!(it.error.is_some(), it.trait_name == "TryFrom");
+    }
 }
 
 #[test]
@@ -267,4 +273,41 @@ fn sha_vectors_keep_both_operands_and_lane_counts_in_text() {
     let parsed = parse::parse(&text).expect("parsed");
     assert!(program.functions["compress"].body.is_ok(), "{text}");
     assert_eq!(parsed.functions, program.functions);
+}
+
+/// Each variant has its own number, and none is taken from its place.
+#[test]
+fn discriminants_are_one_for_each_variant() {
+    let with = |discriminants: Value| {
+        json!({"schema_version": SCHEMA_VERSION, "program": [{"type": {
+            "name": "c::E", "align": 1, "discriminants": discriminants, "hides_niche": false,
+            "generics": {"parameters": 0, "terms": []}, "orders": [], "tag": null, "valid": null,
+            "variants": [[], []]
+        }}]})
+        .to_string()
+    };
+    pkg::program(with(json!([0, 7])).as_bytes()).expect("a number for each");
+    for (discriminants, count) in [(json!([]), 0), (json!([0]), 1), (json!([0, 1, 2]), 3)] {
+        let error = pkg::program(with(discriminants).as_bytes()).expect_err("another count");
+        let message = format!("there are {count} discriminants for 2 variants");
+        assert!(error.contains(&message), "{error}");
+    }
+}
+
+/// Rattle folds these to numbers before MIR, so only the interface still says that they were a width.
+#[test]
+fn widths_are_recorded_before_they_are_folded() {
+    let own = Package::read(&package_of("spike")).expect("a package");
+    let recorded: BTreeSet<&str> = own.interface.needs_64bit.iter().map(|it| &**it).collect();
+    let expected = [
+        "spike::width: ::BITS in a macro",
+        "spike::width: Word::BITS",
+        "spike::width: size_of::<[usize; 4]>",
+        "spike::width: t::BITS in a macro",
+        "spike::width: usize::BITS",
+        "spike: isize::BITS",
+    ];
+    assert_eq!(recorded, BTreeSet::from(expected));
+    let narrow = Package::read(&package_of("slab")).expect("a package");
+    assert!(narrow.interface.needs_64bit.is_empty());
 }

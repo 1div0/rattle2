@@ -5,6 +5,7 @@
 
 use rattle_ir::interface::{Impl, Shape, Signature, Type};
 use rattle_ir::pkg::Package;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -141,8 +142,12 @@ pub fn diff(old: &Package, new: &Package) -> Report {
 /// adapter. Fields introduced in v2 are marked unavailable with their neutral values, while the
 /// v1 program and all common interface fields still go through the strict v2 decoder.
 pub fn read_v1(json: &[u8]) -> Result<Package, String> {
-    let mut value: Value = serde_json::from_slice(json)
-        .map_err(|error| format!("this isn't a v1 mirtext package: {error}"))?;
+    let damaged = |error: serde_json::Error| format!("this isn't a v1 mirtext package: {error}");
+    let mut from = serde_json::Deserializer::from_slice(json);
+    // Statements are nested as deeply as their source.
+    from.disable_recursion_limit();
+    let mut value = Value::deserialize(&mut from).map_err(damaged)?;
+    from.end().map_err(damaged)?;
     if value.get("schema_version").and_then(Value::as_u64) != Some(1) {
         return Err("this isn't a schema v1 mirtext package".into());
     }
@@ -177,6 +182,8 @@ pub fn read_v1(json: &[u8]) -> Result<Package, String> {
         for item in program.iter_mut() {
             if let Some(definition) = item.get_mut("type").and_then(Value::as_object_mut)
                 && let Some(variants) = definition.get("variants").and_then(Value::as_array)
+                // v1 left out only the implicit numbering.
+                && definition.get("discriminants") == Some(&Value::Array(Vec::new()))
             {
                 let discriminants = (0..variants.len()).map(Value::from).collect();
                 definition.insert("discriminants".into(), Value::Array(discriminants));
@@ -185,6 +192,7 @@ pub fn read_v1(json: &[u8]) -> Result<Package, String> {
     }
     Package::read(&serde_json::to_vec(&value).map_err(|error| error.to_string())?)
 }
+
 /// Compare two snapshots, optionally restricting gates to reachable export roots.
 pub fn compare(old: &Package, new: &Package, filter: Option<&ExportFilter>) -> Report {
     let mut c = Comparator {
@@ -1154,6 +1162,119 @@ mod tests {
                 .any(|finding| finding.path == format!("function {removed}")),
             "{report:?}"
         );
+    }
+
+    #[test]
+    fn v1_baseline_keeps_explicit_discriminants_and_deep_bodies() {
+        let depth = 500;
+        let body = format!(
+            r#"{}{{"return":0}}{}"#,
+            r#"{"block":["#.repeat(depth),
+            "]}".repeat(depth)
+        );
+        let json = format!(
+            r#"{{"schema_version":1,"targets":{{}},"interface":{{"functions":{{}},"impls":[],"imports":{{}},"name":"demo","types":{{}}}},
+            "program":[{{"function":{{"body":[{body}],"entry":null,"generics":{{"parameters":0,"terms":[]}},"hint":[],"name":"demo::f","parameters":["u32"],"result":"u32","variables":[]}}}},
+            {{"type":{{"align":1,"discriminants":[4,9],"generics":{{"parameters":0,"terms":[]}},"hides_niche":false,"name":"demo::E","orders":[],"tag":null,"valid":null,"variants":[[],[]]}}}},
+            {{"type":{{"align":1,"discriminants":[],"generics":{{"parameters":0,"terms":[]}},"hides_niche":false,"name":"demo::I","orders":[],"tag":null,"valid":null,"variants":[[],[]]}}}}]}}"#
+        );
+        let old = read_v1(json.as_bytes()).expect("v1 baseline");
+        let numbers = |name: &str| &old.program.definitions[name].repr.discriminants;
+        assert_eq!(numbers("demo::E"), &[4, 9]);
+        assert_eq!(numbers("demo::I"), &[0, 1]);
+        assert!(old.program.functions["demo::f"].body.is_ok());
+        read_v1(
+            json.replace(r#""schema_version":1"#, r#""schema_version":2"#)
+                .as_bytes(),
+        )
+        .expect_err("only v1");
+    }
+
+    #[test]
+    fn v2_type_metadata_has_breaking_changes() {
+        let report = |old: Shape, new: Shape| {
+            let (mut a, mut b) = (package(), package());
+            a.interface.types.insert("T".into(), old);
+            b.interface.types.insert("T".into(), new);
+            diff(&a, &b)
+        };
+        let breaks = |report: &Report, reason: &str| {
+            report.breaks.iter().any(|it| it.reason.contains(reason))
+        };
+
+        let derived = Shape {
+            derives: vec!["PartialEq".into()],
+            implements: vec!["PartialEq".into()],
+            ..shape()
+        };
+        let manual = Shape {
+            derives: vec![],
+            ..derived.clone()
+        };
+        assert!(breaks(
+            &report(derived.clone(), manual.clone()),
+            "derived PartialEq became manual"
+        ));
+        assert!(report(manual, derived).breaks.is_empty());
+
+        let derived = Shape {
+            drop: Some("T::impl-Drop::drop".into()),
+            is_derived_drop: true,
+            ..shape()
+        };
+        // The path of a written impl can be the same.
+        let custom = Shape {
+            is_derived_drop: false,
+            ..derived.clone()
+        };
+        assert!(breaks(
+            &report(derived.clone(), custom.clone()),
+            "derived Drop became custom"
+        ));
+        assert!(report(custom, derived).breaks.is_empty());
+
+        let private = |name: &str, ty: Type| Field {
+            docs: vec![],
+            is_public: false,
+            name: name.into(),
+            ty,
+        };
+        let c = |fields: Vec<Field>, order: [&str; 2]| Shape {
+            reprs: vec!["C".into()],
+            c_order: order.map(String::from).to_vec(),
+            fields,
+            ..shape()
+        };
+        let number = || Type::Scalar("u32".into());
+        let old = c(
+            vec![private("a", number()), private("b", number())],
+            ["a", "b"],
+        );
+        let layout = "repr(C) field layout changed";
+        let moved = c(
+            vec![private("b", number()), private("a", number())],
+            ["b", "a"],
+        );
+        assert!(breaks(&report(old.clone(), moved), layout));
+        let retyped = c(
+            vec![private("a", number()), private("b", Type::Unit)],
+            ["a", "b"],
+        );
+        assert!(breaks(&report(old.clone(), retyped), layout));
+        // MIR has the public fields first, so only the source order shows that one moved past a private one.
+        let mut mixed = old.clone();
+        mixed.fields[0].is_public = true;
+        let past = Shape {
+            c_order: vec!["b".into(), "a".into()],
+            ..mixed.clone()
+        };
+        assert!(breaks(&report(mixed.clone(), past.clone()), layout));
+        // A v1 baseline has no source order.
+        let v1 = Shape {
+            c_order: vec![],
+            ..mixed
+        };
+        assert!(report(v1, past).breaks.is_empty());
     }
 
     #[test]

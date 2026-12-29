@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 
 mod calls;
+pub mod width;
 
 #[derive(Clone, Copy)]
 pub struct Rect {
