@@ -7,7 +7,11 @@ use rattle_lower::mono::MonoFuncId;
 
 /// The slot specified by the JNI NIO function table for `GetDirectBufferAddress`.
 const GET_DIRECT_BUFFER_ADDRESS_INDEX: i64 = 230;
-const _: () = assert!(GET_DIRECT_BUFFER_ADDRESS_INDEX == 230);
+const JNI_HEADER_DIRECT_BUFFER_ADDRESS_INDEX: usize =
+    std::mem::offset_of!(jni_sys::JNINativeInterface__1_4, GetDirectBufferAddress)
+        / std::mem::size_of::<*const ()>();
+const _: () =
+    assert!(GET_DIRECT_BUFFER_ADDRESS_INDEX as usize == JNI_HEADER_DIRECT_BUFFER_ADDRESS_INDEX);
 
 impl<'t> Emitter<'t> {
     pub(super) fn jni_import(
@@ -159,7 +163,7 @@ impl<'t> Emitter<'t> {
                 // Unique references are caller-owned output storage. It may be
                 // uninitialized until the callee writes it, so check the slot's
                 // address without loading its old contents.
-                let target = self.target_of(&arg.ty)?.unwrap_or(ty);
+                let target = self.output_target(&arg.ty)?.unwrap_or(ty);
                 self.check_entering_address(&mut code, target, &at, nullable)?;
             } else if is_borrow {
                 self.check_entering_address(&mut code, ty, &at, false)?;
@@ -170,6 +174,10 @@ impl<'t> Emitter<'t> {
             } else if lent.is_some() {
                 self.check_entering_address(&mut code, ty, &at, nullable)?;
             } else {
+                // Non-scalar JNI values are passed as addresses in a jlong.
+                // Validate that storage before any load, including values
+                // whose contents need no recursive bit-pattern check.
+                self.check_entering_address(&mut code, ty, &at, false)?;
                 self.check_entering(&mut code, ty, &at)?;
             }
             if lent.is_some()

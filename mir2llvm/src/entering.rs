@@ -90,7 +90,20 @@ impl Emitter<'_> {
                     None => Ok(false),
                 }
             }
-            Type::Named(..) if self.is_whole(ty) => Ok(false),
+            // C values are copied as raw numbers, so their contents still need
+            // recursive validation even though `is_whole` normally skips
+            // opaque, handle, pointer, and unknown types whose layout MIR
+            // cannot describe here.
+            Type::Named(path, _)
+                if self.is_whole(ty)
+                    && !self
+                        .unit
+                        .exports
+                        .binding
+                        .is_some_and(|binding| binding.values.contains_key(&path)) =>
+            {
+                Ok(false)
+            }
             Type::Named(..) => {
                 if !self.is_struct(ty)? {
                     return Ok(true);
@@ -106,7 +119,13 @@ impl Emitter<'_> {
         }
     }
 
-    fn check_pointer_value(&mut self, code: &mut Code, pointer: &str, align: u64, nullable: bool) {
+    pub(crate) fn check_pointer_value(
+        &mut self,
+        code: &mut Code,
+        pointer: &str,
+        align: u64,
+        nullable: bool,
+    ) {
         let is_null = code.value(format_args!("icmp eq ptr {pointer}, null"));
         let misaligned = if align > 1 {
             let address = code.value(format_args!("ptrtoint ptr {pointer} to i64"));
@@ -265,7 +284,11 @@ impl Emitter<'_> {
             }
             Type::NonNull => {
                 let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
-                self.check_pointer_value(code, &pointer, self.layout(ty)?.align, false);
+                // MIR has erased the pointee of `NonNull<T>`, so only its
+                // non-null invariant can be checked here. References and
+                // slices validate their concrete pointee alignment at the
+                // boundary where that type is still available.
+                self.check_pointer_value(code, &pointer, 1, false);
                 Ok(())
             }
             Type::Array(it, len) => {
@@ -282,7 +305,7 @@ impl Emitter<'_> {
                     || self.unit.exports.exposure(&path) == Exposure::Pointer =>
             {
                 let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
-                self.check_pointer_value(code, &pointer, 8, false);
+                self.check_pointer_value(code, &pointer, 1, false);
                 Ok(())
             }
             Type::Named(path, _arguments)
@@ -294,7 +317,6 @@ impl Emitter<'_> {
                 // performed with the concrete pointee type at the boundary.
                 Ok(())
             }
-            Type::Named(..) if self.is_whole(ty) => Ok(()),
             Type::Named(..) => {
                 let layout = self.layout(ty)?;
                 let variants = self.types.variants(ty)?;
@@ -338,14 +360,5 @@ impl Emitter<'_> {
             }
             _ => Ok(()),
         }
-    }
-
-    /// Compatibility names for the C crossing code. Both paths now use the complete entry check.
-    pub(crate) fn has_variant(&mut self, ty: Id) -> Result<bool> {
-        self.needs_entry_check(ty)
-    }
-
-    pub(crate) fn check_variants(&mut self, code: &mut Code, ty: Id, at: &str) -> Result<()> {
-        self.check_entering(code, ty, at)
     }
 }

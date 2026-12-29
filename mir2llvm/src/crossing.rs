@@ -35,6 +35,16 @@ struct Crossing {
     /// Whether the reference points at caller-owned output storage. Such
     /// storage may be uninitialized until the callee writes it.
     output: bool,
+    /// The concrete type whose storage an output reference points at.
+    storage: Option<Id>,
+}
+
+struct Written {
+    ty: Id,
+    at: String,
+    pointer: bool,
+    nullable: bool,
+    output: bool,
 }
 
 /// What ours gets a reference to, where C passes a value.
@@ -75,7 +85,7 @@ impl<'t> Emitter<'t> {
         }
         let (mut lent, mut targets, mut nullable, mut output) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (&ty, it) in parameters.iter().zip(written) {
+        for (&ty, it) in parameters.iter().zip(&written) {
             targets.push(self.target_of(it));
             lent.push(self.lent(it)?);
             nullable.push(option_of(it).is_some());
@@ -87,12 +97,24 @@ impl<'t> Emitter<'t> {
         }
         self.check_crossing_result(source, result, lent.iter().any(Option::is_some))?;
         let mut crossings = Vec::new();
-        for ((((&ty, lent), target), nullable), output) in parameters
+        let storage: Vec<_> = written
+            .iter()
+            .map(|it| {
+                let reference = option_of(it).unwrap_or(it);
+                if is_output(reference) {
+                    self.output_target(reference)
+                } else {
+                    Ok(None)
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (((((&ty, lent), target), nullable), output), storage) in parameters
             .iter()
             .zip(lent)
             .zip(targets)
             .zip(nullable)
             .zip(output)
+            .zip(storage)
         {
             crossings.push(match lent {
                 Some(Lent::Borrow) => Crossing {
@@ -103,12 +125,14 @@ impl<'t> Emitter<'t> {
                     target: None,
                     nullable: false,
                     output: false,
+                    storage: None,
                 },
                 _ => Crossing {
                     lent,
                     target: target?,
                     nullable,
                     output,
+                    storage,
                     ..self.crossing(ty)?
                 },
             });
@@ -153,6 +177,7 @@ impl<'t> Emitter<'t> {
                 target: None,
                 nullable: false,
                 output: false,
+                storage: None,
             });
         }
         let Some(element) = self.slice_of(ty) else {
@@ -164,6 +189,7 @@ impl<'t> Emitter<'t> {
                 target: None,
                 nullable: false,
                 output: false,
+                storage: None,
             });
         };
         let one = |scalar: Scalar| Value {
@@ -180,6 +206,7 @@ impl<'t> Emitter<'t> {
             target: None,
             nullable: false,
             output: false,
+            storage: None,
         })
     }
 
@@ -227,12 +254,8 @@ impl<'t> Emitter<'t> {
     }
 
     /// The type of the value that C has where this leads, if it is one that C can make.
-    fn target_of(&self, written: &interface::Type) -> Result<Option<Id>> {
-        let written = option_of(written).unwrap_or(written);
-        let interface::Type::Reference { target, .. } = written else {
-            return Ok(None);
-        };
-        let ty = match &**target {
+    fn interface_id(&mut self, written: &interface::Type) -> Result<Option<Id>> {
+        let ty = match written {
             interface::Type::Scalar(name) => match name.as_str() {
                 "bool" => Type::Bool,
                 "usize" => Type::Usize,
@@ -249,14 +272,55 @@ impl<'t> Emitter<'t> {
             },
             interface::Type::Float(format) => Type::Float(*format),
             interface::Type::MaybeNan(format) => Type::MaybeNan(*format),
-            _ => {
-                let Some(path) = plain(target) else {
+            interface::Type::Pointer { .. } => Type::RawPointer,
+            interface::Type::Reference { .. } => Type::NonNull,
+            interface::Type::MaybeUninit(inner) => {
+                let Some(inner) = self.interface_id(inner)? else {
                     return Ok(None);
                 };
-                Type::Named(path.into(), Vec::new())
+                Type::MaybeUninit(inner)
             }
+            interface::Type::Array(inner, len) => {
+                let interface::Type::Number(len) = &**len else {
+                    return Ok(None);
+                };
+                let Some(inner) = self.interface_id(inner)? else {
+                    return Ok(None);
+                };
+                Type::Array(inner, *len)
+            }
+            interface::Type::Named {
+                path,
+                arguments,
+                lifetimes,
+            } if lifetimes.is_empty() => {
+                let mut ids = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    let Some(argument) = self.interface_id(argument)? else {
+                        return Ok(None);
+                    };
+                    ids.push(argument);
+                }
+                Type::Named(path.clone(), ids)
+            }
+            _ => return Ok(None),
         };
-        self.types.find(&ty).map(Some)
+        Ok(self.types.find(&ty).ok())
+    }
+
+    fn target_of(&mut self, written: &interface::Type) -> Result<Option<Id>> {
+        let written = option_of(written).unwrap_or(written);
+        let interface::Type::Reference { target, .. } = written else {
+            return Ok(None);
+        };
+        self.interface_id(target)
+    }
+
+    fn output_target(&mut self, written: &interface::Type) -> Result<Option<Id>> {
+        let interface::Type::Reference { target, .. } = written else {
+            return Ok(None);
+        };
+        self.interface_id(target)
     }
 
     /// Whether C has one as the address in it.
@@ -400,12 +464,6 @@ impl<'t> Emitter<'t> {
         }
         if self.has_cell(ty)? {
             return Err(self.no_type(ty, "a [c.values] type may not contain UnsafeCell"));
-        }
-        if self.needs_entry_check(ty)? {
-            return Err(self.no_type(
-                ty,
-                "a [c.values] type has bit patterns that C cannot validate at the boundary",
-            ));
         }
         let (bits, count) = numbers(text)?;
         let bytes = u64::from(bits / 8);
@@ -929,6 +987,9 @@ impl<'t> Emitter<'t> {
         // A C value can contain the address of a referenced target. Keep the pointer check
         // separate from the bit-pattern check of the value that stores that address.
         let mut pointers: Vec<(Id, String, bool)> = Vec::new();
+        // Lent pointer values are already pointers, rather than addresses of
+        // pointer values. They only need their nullable invariant checked here.
+        let mut pointer_values: Vec<(String, bool)> = Vec::new();
         let mut slices: Vec<(Id, String, String)> = Vec::new();
         // Whether C gave a length for elements at null, for each slice and borrow.
         let mut missing: Vec<String> = Vec::new();
@@ -953,13 +1014,17 @@ impl<'t> Emitter<'t> {
             // can otherwise erase the invalid bits before the check runs.
             if it.lent.is_none() && it.slice.is_none() && !it.output {
                 let opaque_target = it.target.is_some_and(|target| self.is_opaque(target));
-                if !opaque_target && let Some((Way::Address(_), registers)) = c_values.first() {
+                if !opaque_target
+                    && it.target.is_none()
+                    && !it.output
+                    && let Some((Way::Address(_), registers)) = c_values.first()
+                {
                     self.check_entering_address(&mut code, it.ty, &registers[0], false)?;
                 }
                 let raw = match c_values.first() {
                     Some((Way::Address(_), registers)) => Some(registers[0].clone()),
                     Some((Way::Parts(parts), _)) => {
-                        let raw = room(&mut code, &form.layout, end(parts), 1);
+                        let raw = room(&mut code, &form.layout, end(parts), 8);
                         for (way, registers) in &c_values {
                             if let Way::Parts(parts) = way {
                                 put(&mut code, parts, registers, &raw);
@@ -977,11 +1042,8 @@ impl<'t> Emitter<'t> {
                 }
             }
             for (way, registers) in c_values {
-                if it.lent.is_some()
-                    && it.lent != Some(Lent::Borrow)
-                    && let Some(target) = it.target
-                {
-                    pointers.push((target, registers[0].clone(), it.nullable));
+                if matches!(it.lent, Some(Lent::Pointer | Lent::Maybe)) {
+                    pointer_values.push((registers[0].clone(), it.nullable));
                 }
                 if is_borrow || it.lent == Some(Lent::Borrow) {
                     // Validate the borrow struct before reading its fields. A
@@ -1031,9 +1093,8 @@ impl<'t> Emitter<'t> {
                     // A unique reference is caller-owned output storage. Check
                     // the storage address itself, without loading its possibly
                     // uninitialized contents.
-                    if let Some(target) = it.target {
-                        self.check_entering_address(&mut code, target, &registers[0], it.nullable)?;
-                    }
+                    let target = it.storage.or(it.target).unwrap_or(it.ty);
+                    self.check_entering_address(&mut code, target, &registers[0], it.nullable)?;
                     continue;
                 }
                 match it.target {
@@ -1073,6 +1134,9 @@ impl<'t> Emitter<'t> {
         }
         for (target, pointer, nullable) in pointers {
             self.check_entering_pointer(&mut code, target, &pointer, nullable)?;
+        }
+        for (pointer, nullable) in pointer_values {
+            self.check_pointer_value(&mut code, &pointer, 1, nullable);
         }
         if matches!(boundary.convention.result, Way::Address(_)) || signature.is_result_in_memory {
             self.check_entering_output(&mut code, result, &returned)?;
@@ -1181,14 +1245,20 @@ impl<'t> Emitter<'t> {
         next += usize::from(is_called);
         let mut ways = boundary.convention.parameters.iter();
         // Where C may have written a value.
-        let mut written: Vec<(Id, String)> = Vec::new();
+        let mut written = Vec::new();
         for it in boundary.parameters.iter().skip(usize::from(is_called)) {
             let form = self.form(it.ty)?;
             let count = form.registers().map_or(1, |it| it.len());
             let registers: Vec<_> = (next..next + count).map(|it| format!("%a{it}")).collect();
             next += count;
             if let Some(target) = it.target {
-                written.push((target, registers[0].clone()));
+                written.push(Written {
+                    ty: target,
+                    at: registers[0].clone(),
+                    pointer: true,
+                    nullable: it.nullable,
+                    output: it.output,
+                });
             }
             for (index, way) in ways.by_ref().take(it.values.len()).enumerate() {
                 let values = match it.slice {
@@ -1214,17 +1284,29 @@ impl<'t> Emitter<'t> {
                 let values = value::split(&mut code, &ty, parts.len(), value);
                 if signature.is_result_in_memory {
                     put(&mut code, parts, &values, &returned);
-                    written.push((result, returned));
+                    written.push(Written {
+                        ty: result,
+                        at: returned,
+                        pointer: false,
+                        nullable: false,
+                        output: false,
+                    });
                     self.check_written(&mut code, written)?;
                     code.line(format_args!("ret void"));
                 } else {
                     let typed = ours(&mut code, &form, way, &values);
-                    if self.has_variant(result)? {
+                    if self.needs_entry_check(result)? {
                         let bare =
                             |it: &String| it.rsplit(' ').next().unwrap_or_default().to_string();
                         let registers: Vec<String> = typed.iter().map(bare).collect();
                         let at = located(&mut code, &form, &registers);
-                        written.push((result, at));
+                        written.push(Written {
+                            ty: result,
+                            at,
+                            pointer: false,
+                            nullable: false,
+                            output: false,
+                        });
                     }
                     self.check_written(&mut code, written)?;
                     value::returns(&mut code, &typed);
@@ -1233,7 +1315,13 @@ impl<'t> Emitter<'t> {
             _ => {
                 code.line(format_args!("{call}"));
                 if matches!(way, Way::Address(_)) {
-                    written.push((result, returned.clone()));
+                    written.push(Written {
+                        ty: result,
+                        at: returned.clone(),
+                        pointer: false,
+                        nullable: false,
+                        output: false,
+                    });
                 }
                 self.check_written(&mut code, written)?;
                 let typed = match (way, signature.is_result_in_memory) {
@@ -1253,9 +1341,17 @@ impl<'t> Emitter<'t> {
         Ok(code)
     }
 
-    fn check_written(&mut self, code: &mut Code, written: Vec<(Id, String)>) -> Result<()> {
-        for (ty, at) in written {
-            self.check_variants(code, ty, &at)?;
+    fn check_written(&mut self, code: &mut Code, written: Vec<Written>) -> Result<()> {
+        for it in written {
+            if it.pointer {
+                if it.output {
+                    self.check_entering_output(code, it.ty, &it.at)?;
+                } else {
+                    self.check_entering_pointer(code, it.ty, &it.at, it.nullable)?;
+                }
+            } else {
+                self.check_entering(code, it.ty, &it.at)?;
+            }
         }
         Ok(())
     }

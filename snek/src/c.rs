@@ -85,6 +85,30 @@ pub fn run(task: Task) -> Result<()> {
             if c.jni {
                 bail!("{program} has c.jni, which conflicts with --python/--node");
             }
+            let expected = match (&task.python, task.node) {
+                (Some(_), false) => {
+                    let extension = c
+                        .python
+                        .as_ref()
+                        .with_context(|| format!("{program} has no [c.python]"))?;
+                    python_exports(extension)
+                }
+                (None, true) => {
+                    let addon = c
+                        .node
+                        .as_ref()
+                        .with_context(|| format!("{program} has no [c.node]"))?;
+                    addon_exports(addon)
+                }
+                _ => unreachable!(),
+            };
+            if let Some(path) = c
+                .exports
+                .keys()
+                .find(|path| !expected.contains(path.as_str()))
+            {
+                bail!("{program} has c.exports entry {path}, which --python/--node does not use");
+            }
         }
     }
     let out = match &task.out {
@@ -241,4 +265,31 @@ fn of<'t>(manifest: &'t Manifest, program: &str) -> Result<(&'t str, &'t C)> {
     let c = manifest.c(folder);
     let c = c.with_context(|| format!("{}/snek.toml has no [c]", manifest.path(folder)))?;
     Ok((folder, c))
+}
+
+fn python_exports(extension: &mir2llvm::python::Extension) -> BTreeSet<&str> {
+    let mut paths = BTreeSet::from(["cpython::init"]);
+    paths.extend(extension.execute.iter().map(String::as_str));
+    paths.extend(extension.end.iter().map(String::as_str));
+    paths.extend(extension.buffer.iter().map(String::as_str));
+    paths.extend(extension.release.iter().map(String::as_str));
+    paths.extend(extension.functions.iter().map(|it| it.path.as_str()));
+    paths.extend(extension.attached.iter().map(|it| it.path.as_str()));
+    for class in &extension.classes {
+        paths.extend(class.methods.iter().map(|it| it.path.as_str()));
+        paths.extend(class.repr.iter().map(String::as_str));
+        paths.extend(class.compare.iter().map(String::as_str));
+        paths.extend(class.hash.iter().map(String::as_str));
+        paths.extend(class.len.iter().map(String::as_str));
+    }
+    paths
+}
+
+fn addon_exports(addon: &mir2llvm::node::Addon) -> BTreeSet<&str> {
+    addon
+        .functions
+        .values()
+        .map(String::as_str)
+        .chain(addon.end.iter().map(String::as_str))
+        .collect()
 }

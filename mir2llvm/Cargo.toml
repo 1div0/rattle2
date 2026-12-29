@@ -12,6 +12,7 @@ autotests = false
 doctest = false
 
 [dependencies]
+jni-sys = "0.4"
 rattle-ir = { workspace = true }
 rattle-lower = { workspace = true }
 serde = { workspace = true }
