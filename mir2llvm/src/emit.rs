@@ -72,6 +72,8 @@ pub struct Emitter<'t> {
     pub uses: RefCell<BTreeSet<Symbol>>,
     /// What says which functions need 64 bits, for a target that has 32.
     wide: Option<Wide<'t>>,
+    /// Whether body lowering may use the typed MIR handoff.
+    allow_typed: bool,
 }
 
 /// Something of ours that code can name.
@@ -209,31 +211,36 @@ pub fn typed_vertical_slice(
     Ok(module)
 }
 
-/// Builds the same vertical slice through the established text emitter. This
-/// is a test seam for comparing the typed handoff with the independent body
-/// lowering without allowing `typed_mir_function` to select the body.
+/// Builds a complete module through the established text emitter, with the
+/// typed MIR handoff disabled. This is the independent baseline for the direct
+/// typed adapter.
 pub fn text_vertical_slice(
     program: &rattle_ir::syntax::Program,
     path: &str,
     options: &Options,
 ) -> Result<String> {
-    options.check()?;
     let exports = [path.to_owned()];
     let request = Request {
         exports: &exports,
         ..Request::default()
     };
-    let unit = lowered(Types::new(program), &request, None)?;
-    let mut emitter = Emitter::new(&unit, &request, options, false);
-    let (id, _) = unit
-        .program
-        .functions()
-        .find(|(_, function)| function.path == path)
-        .ok_or_else(|| format!("lowering did not retain `{path}`"))?;
-    let definition = emitter
-        .function_text_with_typed(id, false)?
-        .linked("internal");
-    Ok(emitter.module(["", "", &definition]).text)
+    translate_text(program, &request, options).map(|module| module.text)
+}
+
+/// Translates a module through the established text emitter while disabling
+/// the typed MIR body handoff. The output retains the ordinary export wrappers
+/// and all declarations, so consumers can run the normal module checks.
+pub fn translate_text(
+    program: &rattle_ir::syntax::Program,
+    request: &Request,
+    options: &Options,
+) -> Result<Module> {
+    options.check()?;
+    let unit = lowered(Types::new(program), request, None)?;
+    let mut emitter = Emitter::new(&unit, request, options, false);
+    emitter.allow_typed = false;
+    let exports = emitter.exports(request)?;
+    emitter.whole(&exports)
 }
 
 /// What `runtime.c` has. Its own attributes are facts about that file. Those of the allocator say that a block is new,
@@ -310,6 +317,7 @@ impl<'t> Emitter<'t> {
                 Width::Bits32 => Some(Wide::new(unit.program.source)),
                 Width::Bits64 => None,
             },
+            allow_typed: true,
         }
     }
 
@@ -499,14 +507,7 @@ impl<'t> Emitter<'t> {
     }
 
     fn function_text(&mut self, id: MonoFuncId) -> Result<Definition> {
-        self.function_text_with_typed(id, true)
-    }
-
-    fn function_text_with_typed(
-        &mut self,
-        id: MonoFuncId,
-        allow_typed: bool,
-    ) -> Result<Definition> {
+        let allow_typed = self.allow_typed;
         let own = &self.unit.program[id];
         let path = own.path;
         self.check_width(path, own.source)?;

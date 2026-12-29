@@ -359,7 +359,7 @@ pub enum Attribute {
     SignExt,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
     /// The path in the comment before it. It is only a hint.
@@ -2148,32 +2148,109 @@ fn global(line: &str, target: Target) -> Result<(String, Global)> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod typed_tests {
     use super::*;
     use mir2llvm_ir::{
-        Attribute, AttributeSet, BasicBlock, BinaryOp, Function as TypedFunction, Instruction,
-        Module as TypedModule, Parameter, Type, Value,
+        Attribute, AttributeSet, BasicBlock, BinaryOp, Function as TypedFunction,
+        Instruction as TypedInstruction, Module as TypedModule, Parameter, Type, Value,
     };
 
     fn settled_kinds(
         program: &rattle_ir::syntax::Program,
         module: &Module,
-        path: &str,
+        exports: &[&str],
     ) -> Result<Vec<(String, crate::verdict::Kind)>> {
-        let name = module
-            .functions
-            .first()
-            .ok_or("typed parity module has no function")?
-            .name
-            .clone();
+        let exports = exports
+            .iter()
+            .map(|path| (*path).to_owned())
+            .collect::<Vec<_>>();
         let reports = crate::module::Module::new(rattle_ir::types::Types::new(program), module)
-            .check_named(path, &name);
+            .check(&exports);
         let (verdicts, _) = crate::verdict::settle(&[reports], 20, None)?;
         Ok(verdicts
             .into_iter()
             .flatten()
             .map(|verdict| (verdict.path, verdict.kind))
             .collect())
+    }
+
+    /// Parses the complete independent text translation, then replaces its
+    /// internal function with the direct typed-adapter result. Both modules
+    /// retain the ordinary export wrapper and are checked through `Module::check`.
+    fn full_pair(
+        program: &rattle_ir::syntax::Program,
+        path: &str,
+        options: &mir2llvm::Options,
+        typed: &TypedModule,
+    ) -> Result<(Module, Module)> {
+        let exports = [path.to_owned()];
+        let request = mir2llvm::Request {
+            exports: &exports,
+            ..mir2llvm::Request::default()
+        };
+        let text = mir2llvm::translate_text(program, &request, options)?.text;
+        let mut direct = parse(&text)?;
+        let parsed = parse(&text)?;
+        let typed = from_ir(typed)?;
+        let function = typed
+            .functions
+            .into_iter()
+            .next()
+            .ok_or("typed module has no function")?;
+        let index = *direct
+            .names
+            .get(&function.name)
+            .ok_or_else(|| format!("text module has no internal {}", function.name))?;
+        direct.functions[index] = function;
+        Ok((direct, parsed))
+    }
+
+    fn assert_validated(kinds: &[(String, crate::verdict::Kind)], path: &str) {
+        assert!(
+            kinds
+                .iter()
+                .any(|(function_path, kind)| function_path == path
+                    && *kind == crate::verdict::Kind::Validated),
+            "{path} was not validated: {kinds:?}"
+        );
+    }
+
+    fn assert_failed(kinds: &[(String, crate::verdict::Kind)], path: &str) {
+        assert!(
+            kinds
+                .iter()
+                .any(|(function_path, kind)| function_path == path
+                    && *kind == crate::verdict::Kind::Failed),
+            "{path} was not refuted: {kinds:?}"
+        );
+    }
+
+    fn assert_function_parity(direct: &Module, text: &Module, name: &str) {
+        let direct_function = direct
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .unwrap_or_else(|| panic!("direct function {name} missing"));
+        let text_function = text
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .unwrap_or_else(|| panic!("text function {name} missing"));
+        assert_eq!(direct.target, text.target);
+        assert_eq!(direct.has_bmi2, text.has_bmi2);
+        assert_eq!(direct_function.parameters, text_function.parameters);
+        assert_eq!(direct_function.result, text_function.result);
+        assert_eq!(direct_function.is_internal, text_function.is_internal);
+        assert_eq!(direct_function.is_fast, text_function.is_fast);
+        assert_eq!(direct_function.attributes, text_function.attributes);
+        assert_eq!(direct_function.blocks.len(), text_function.blocks.len());
+        for (direct_block, text_block) in direct_function.blocks.iter().zip(&text_function.blocks) {
+            assert_eq!(direct_block.len(), text_block.len());
+            for (direct_line, text_line) in direct_block.iter().zip(text_block) {
+                assert_eq!(direct_line.does, text_line.does);
+            }
+        }
     }
 
     fn typed_add() -> TypedModule {
@@ -2199,7 +2276,7 @@ mod typed_tests {
             },
         ];
         let mut block = BasicBlock::new("entry");
-        block.push(Instruction::Binary {
+        block.push(TypedInstruction::Binary {
             result: "sum".into(),
             op: BinaryOp::Add,
             ty: Type::Integer(32),
@@ -2208,7 +2285,7 @@ mod typed_tests {
             nuw: false,
             nsw: false,
         });
-        block.push(Instruction::Return(Some(Value::register(
+        block.push(TypedInstruction::Return(Some(Value::register(
             "sum",
             Type::Integer(32),
         ))));
@@ -2220,26 +2297,8 @@ mod typed_tests {
     #[test]
     fn typed_adapter_matches_text_parser_for_a_vertical_slice() {
         let typed = typed_add();
-        let direct_result = from_ir(&typed);
-        assert!(
-            direct_result.is_ok(),
-            "typed adapter: {:?}",
-            direct_result.as_ref().err()
-        );
-        let direct = match direct_result {
-            Ok(value) => value,
-            Err(_) => return,
-        };
-        let parsed_result = parse(&typed.to_ll());
-        assert!(
-            parsed_result.is_ok(),
-            "canonical text parser: {:?}",
-            parsed_result.as_ref().err()
-        );
-        let parsed = match parsed_result {
-            Ok(value) => value,
-            Err(_) => return,
-        };
+        let direct = from_ir(&typed).expect("typed adapter");
+        let parsed = parse(&typed.to_ll()).expect("canonical text parser");
         assert_eq!(direct.target, parsed.target);
         assert_eq!(direct.functions.len(), parsed.functions.len());
         assert_eq!(direct.functions[0].name, parsed.functions[0].name);
@@ -2265,389 +2324,119 @@ mod typed_tests {
     fn typed_adapter_refuses_an_unsupported_construct() {
         let mut typed = typed_add();
         typed.functions[0].return_type = Type::Named("opaque".into());
-        let result = from_ir(&typed);
-        assert!(
-            result.is_err(),
-            "named return type was accepted: {result:?}"
-        );
-        let error = match result {
-            Err(error) => error,
-            Ok(_) => return,
-        };
+        let error = from_ir(&typed).expect_err("named return type was accepted");
         assert!(error.contains("typed IR type"), "{error}");
     }
 
     #[test]
     fn typed_adapter_matches_text_parser_for_moq_wire_return_slice() {
-        let program_result =
-            rattle_ir::parse::parse(include_str!("../tests/fixtures/moq_wire_hop_id.mir"));
-        assert!(
-            program_result.is_ok(),
-            "moq_wire fixture MIR: {:?}",
-            program_result.as_ref().err()
-        );
-        let Ok(program) = program_result else { return };
+        let program =
+            rattle_ir::parse::parse(include_str!("../tests/fixtures/moq_wire_hop_id.mir"))
+                .expect("moq_wire fixture MIR");
         let options = mir2llvm::Options {
             target: mir2llvm::Target::LinuxX64,
             facts: mir2llvm::Facts::ALL,
             ..mir2llvm::Options::default()
         };
         let path = "moq_coding::hop::impl-Hop::id";
-        let typed_result = mir2llvm::typed_vertical_slice(&program, path, &options);
-        assert!(
-            typed_result.is_ok(),
-            "typed moq_wire slice: {:?}",
-            typed_result.as_ref().err()
-        );
-        let Ok(typed) = typed_result else { return };
-        let direct_result = from_ir(&typed);
-        assert!(
-            direct_result.is_ok(),
-            "direct moq_wire adapter: {:?}",
-            direct_result.as_ref().err()
-        );
-        let Ok(direct_module) = direct_result else {
-            return;
-        };
-        let text_result = mir2llvm::text_vertical_slice(&program, path, &options);
-        assert!(
-            text_result.is_ok(),
-            "text moq_wire slice: {:?}",
-            text_result.as_ref().err()
-        );
-        let Ok(text) = text_result else { return };
-        let parsed_result = parse(&text);
-        assert!(
-            parsed_result.is_ok(),
-            "parsed moq_wire slice: {:?}",
-            parsed_result.as_ref().err()
-        );
-        let Ok(parsed_module) = parsed_result else {
-            return;
-        };
-        let name = &typed.functions[0].name;
-        let direct_result = direct_module
+        let typed =
+            mir2llvm::typed_vertical_slice(&program, path, &options).expect("typed moq_wire slice");
+        let name = typed.functions[0].name.clone();
+        let (direct, text) =
+            full_pair(&program, path, &options, &typed).expect("full moq_wire pair");
+        assert_function_parity(&direct, &text, &name);
+        let direct_kinds = settled_kinds(&program, &direct, &[path]).expect("direct verdicts");
+        let text_kinds = settled_kinds(&program, &text, &[path]).expect("text verdicts");
+        assert_validated(&direct_kinds, path);
+        assert_validated(&text_kinds, path);
+        assert_eq!(direct_kinds, text_kinds);
+
+        let mut wrong = full_pair(&program, path, &options, &typed)
+            .expect("negative moq_wire pair")
+            .0;
+        let function = wrong
             .functions
-            .iter()
-            .find(|function| &function.name == name);
-        assert!(direct_result.is_some(), "direct moq_wire function missing");
-        let Some(direct_function) = direct_result else {
-            return;
-        };
-        let parsed_result = parsed_module
-            .functions
-            .iter()
-            .find(|function| &function.name == name);
-        assert!(parsed_result.is_some(), "parsed moq_wire function missing");
-        let Some(parsed_function) = parsed_result else {
-            return;
-        };
-        assert_eq!(direct_function.parameters, parsed_function.parameters);
-        assert_eq!(direct_function.result, parsed_function.result);
-        assert_eq!(
-            direct_function.blocks[0].len(),
-            parsed_function.blocks[0].len()
-        );
-        for (direct, parsed) in direct_function.blocks[0]
-            .iter()
-            .zip(&parsed_function.blocks[0])
-        {
-            assert_eq!(direct.does, parsed.does);
-        }
-        let direct_kinds = settled_kinds(&program, &direct_module, path);
-        assert!(
-            direct_kinds.is_ok(),
-            "direct moq_wire verdicts: {:?}",
-            direct_kinds.as_ref().err()
-        );
-        let Ok(direct_kinds) = direct_kinds else {
-            return;
-        };
-        assert!(
-            direct_kinds
-                .iter()
-                .all(|(_, kind)| *kind == crate::verdict::Kind::Validated),
-            "direct moq_wire verdicts: {direct_kinds:?}"
-        );
-        let parsed_kinds = settled_kinds(&program, &parsed_module, path);
-        assert!(
-            parsed_kinds.is_ok(),
-            "text moq_wire verdicts: {:?}",
-            parsed_kinds.as_ref().err()
-        );
-        let Ok(parsed_kinds) = parsed_kinds else {
-            return;
-        };
-        assert!(
-            parsed_kinds
-                .iter()
-                .all(|(_, kind)| *kind == crate::verdict::Kind::Validated),
-            "text moq_wire verdicts: {parsed_kinds:?}"
-        );
-        assert_eq!(direct_kinds, parsed_kinds);
+            .iter_mut()
+            .find(|function| function.name == name)
+            .expect("negative moq_wire function");
+        let line = function.blocks[0].last_mut().expect("return line");
+        line.does = super::Instruction::Return(Some((Ty::Int(64), Operand::Number(1))));
+        let wrong_kinds = settled_kinds(&program, &wrong, &[path]).expect("negative verdicts");
+        assert_failed(&wrong_kinds, path);
     }
 
     #[test]
     fn typed_adapter_matches_text_parser_for_moq_wire_nonzero_field_slice() {
-        let program_result =
-            rattle_ir::parse::parse(include_str!("../tests/fixtures/nonzero_field.mir"));
-        assert!(
-            program_result.is_ok(),
-            "nonzero fixture MIR: {:?}",
-            program_result.as_ref().err()
-        );
-        let Ok(program) = program_result else { return };
+        let program = rattle_ir::parse::parse(include_str!("../tests/fixtures/nonzero_field.mir"))
+            .expect("nonzero fixture MIR");
         let options = mir2llvm::Options {
             target: mir2llvm::Target::LinuxX64,
             facts: mir2llvm::Facts::ALL,
             ..mir2llvm::Options::default()
         };
         let path = "typed_fixture::impl-Record::second";
-        let typed_result = mir2llvm::typed_vertical_slice(&program, path, &options);
-        assert!(
-            typed_result.is_ok(),
-            "typed nonzero fixture slice: {:?}",
-            typed_result.as_ref().err()
-        );
-        let Ok(typed) = typed_result else { return };
+        let typed = mir2llvm::typed_vertical_slice(&program, path, &options)
+            .expect("typed nonzero fixture slice");
         assert!(
             typed.to_ll().contains("getelementptr"),
             "nonzero field did not produce GEP"
         );
-        let direct_result = from_ir(&typed);
-        assert!(
-            direct_result.is_ok(),
-            "direct nonzero fixture adapter: {:?}",
-            direct_result.as_ref().err()
-        );
-        let Ok(direct) = direct_result else { return };
-        let text_result = mir2llvm::text_vertical_slice(&program, path, &options);
-        assert!(
-            text_result.is_ok(),
-            "text nonzero fixture slice: {:?}",
-            text_result.as_ref().err()
-        );
-        let Ok(text) = text_result else { return };
-        let parsed_result = parse(&text);
-        assert!(
-            parsed_result.is_ok(),
-            "parsed nonzero fixture slice: {:?}",
-            parsed_result.as_ref().err()
-        );
-        let Ok(parsed) = parsed_result else { return };
-        let direct_function = direct
+        let name = typed.functions[0].name.clone();
+        let (direct, text) =
+            full_pair(&program, path, &options, &typed).expect("full nonzero pair");
+        assert_function_parity(&direct, &text, &name);
+        let direct_kinds = settled_kinds(&program, &direct, &[path]).expect("direct verdicts");
+        let text_kinds = settled_kinds(&program, &text, &[path]).expect("text verdicts");
+        assert_validated(&direct_kinds, path);
+        assert_validated(&text_kinds, path);
+        assert_eq!(direct_kinds, text_kinds);
+
+        let mut wrong = full_pair(&program, path, &options, &typed)
+            .expect("negative nonzero pair")
+            .0;
+        let function = wrong
             .functions
-            .iter()
-            .find(|function| function.name.ends_with("second"));
-        let parsed_function = parsed
-            .functions
-            .iter()
-            .find(|function| function.name.ends_with("second"));
-        assert!(direct_function.is_some(), "direct nonzero function missing");
-        assert!(parsed_function.is_some(), "parsed nonzero function missing");
-        let Some(direct_function) = direct_function else {
-            return;
-        };
-        let Some(parsed_function) = parsed_function else {
-            return;
-        };
-        assert_eq!(
-            direct_function.blocks[0].len(),
-            parsed_function.blocks[0].len()
-        );
-        for (direct, parsed) in direct_function.blocks[0]
-            .iter()
-            .zip(&parsed_function.blocks[0])
-        {
-            assert_eq!(direct.does, parsed.does);
-        }
-        let direct_kinds = settled_kinds(&program, &direct, path);
-        assert!(
-            direct_kinds.is_ok(),
-            "direct nonzero verdicts: {direct_kinds:?}"
-        );
-        let Ok(direct_kinds) = direct_kinds else {
-            return;
-        };
-        assert!(
-            direct_kinds
-                .iter()
-                .all(|(_, kind)| *kind == crate::verdict::Kind::Validated),
-            "direct nonzero verdicts: {direct_kinds:?}"
-        );
-        let parsed_kinds = settled_kinds(&program, &parsed, path);
-        assert!(
-            parsed_kinds.is_ok(),
-            "text nonzero verdicts: {parsed_kinds:?}"
-        );
-        let Ok(parsed_kinds) = parsed_kinds else {
-            return;
-        };
-        assert!(
-            parsed_kinds
-                .iter()
-                .all(|(_, kind)| *kind == crate::verdict::Kind::Validated),
-            "text nonzero verdicts: {parsed_kinds:?}"
-        );
-        assert_eq!(direct_kinds, parsed_kinds);
+            .iter_mut()
+            .find(|function| function.name == name)
+            .expect("negative nonzero function");
+        let line = function.blocks[0].last_mut().expect("return line");
+        line.does = super::Instruction::Return(Some((Ty::Int(64), Operand::Number(1))));
+        let wrong_kinds = settled_kinds(&program, &wrong, &[path]).expect("negative verdicts");
+        assert_failed(&wrong_kinds, path);
     }
 
     #[test]
     fn typed_adapter_matches_text_parser_for_production_spike_width() {
-        let program_result =
-            rattle_ir::parse::parse(include_str!("../../rattle/spike/mir/shown.mir"));
-        assert!(
-            program_result.is_ok(),
-            "spike MIR: {:?}",
-            program_result.as_ref().err()
-        );
-        let Ok(program) = program_result else { return };
+        let program = rattle_ir::parse::parse(include_str!("../../rattle/spike/mir/shown.mir"))
+            .expect("spike MIR");
         let options = mir2llvm::Options {
             target: mir2llvm::Target::LinuxX64,
             facts: mir2llvm::Facts::ALL,
             ..mir2llvm::Options::default()
         };
         let path = "spike::impl-Rect::width";
-        let typed_result = mir2llvm::typed_vertical_slice(&program, path, &options);
-        assert!(
-            typed_result.is_ok(),
-            "typed production slice: {:?}",
-            typed_result.as_ref().err()
-        );
-        let Ok(typed) = typed_result else { return };
-        let direct_result = from_ir(&typed);
-        assert!(
-            direct_result.is_ok(),
-            "direct adapter: {:?}",
-            direct_result.as_ref().err()
-        );
-        let Ok(direct_module) = direct_result else {
-            return;
-        };
-        let text_result = mir2llvm::text_vertical_slice(&program, path, &options);
-        assert!(
-            text_result.is_ok(),
-            "text production slice: {:?}",
-            text_result.as_ref().err()
-        );
-        let Ok(module) = text_result else { return };
-        let parsed_result = parse(&module);
-        assert!(
-            parsed_result.is_ok(),
-            "independent text parser: {:?}",
-            parsed_result.as_ref().err()
-        );
-        let Ok(parsed) = parsed_result else { return };
-        let name = &typed.functions[0].name;
-        let direct_result = direct_module
-            .functions
-            .iter()
-            .find(|function| &function.name == name);
-        assert!(direct_result.is_some(), "direct function missing");
-        let Some(direct_function) = direct_result else {
-            return;
-        };
-        let parsed_result = parsed
-            .functions
-            .iter()
-            .find(|function| &function.name == name);
-        assert!(parsed_result.is_some(), "parsed function missing");
-        let Some(parsed_function) = parsed_result else {
-            return;
-        };
-        assert_eq!(direct_module.target, parsed.target);
-        assert_eq!(direct_module.has_bmi2, parsed.has_bmi2);
-        assert_eq!(direct_function.parameters, parsed_function.parameters);
-        assert_eq!(direct_function.result, parsed_function.result);
-        assert_eq!(direct_function.is_internal, parsed_function.is_internal);
-        assert_eq!(direct_function.is_fast, parsed_function.is_fast);
-        assert_eq!(direct_function.attributes, parsed_function.attributes);
-        assert_eq!(
-            direct_function.blocks[0].len(),
-            parsed_function.blocks[0].len()
-        );
-        for (direct, parsed) in direct_function.blocks[0]
-            .iter()
-            .zip(&parsed_function.blocks[0])
-        {
-            assert_eq!(direct.does, parsed.does);
-        }
-        let direct_kinds = settled_kinds(&program, &direct_module, path);
-        assert!(
-            direct_kinds.is_ok(),
-            "direct spike verdicts: {:?}",
-            direct_kinds.as_ref().err()
-        );
-        let Ok(direct_kinds) = direct_kinds else {
-            return;
-        };
-        assert!(
-            direct_kinds
-                .iter()
-                .all(|(_, kind)| *kind == crate::verdict::Kind::Validated),
-            "direct spike verdicts: {direct_kinds:?}"
-        );
-        let parsed_kinds = settled_kinds(&program, &parsed, path);
-        assert!(
-            parsed_kinds.is_ok(),
-            "text spike verdicts: {:?}",
-            parsed_kinds.as_ref().err()
-        );
-        let Ok(parsed_kinds) = parsed_kinds else {
-            return;
-        };
-        assert!(
-            parsed_kinds
-                .iter()
-                .all(|(_, kind)| *kind == crate::verdict::Kind::Validated),
-            "text spike verdicts: {parsed_kinds:?}"
-        );
-        assert_eq!(direct_kinds, parsed_kinds);
+        let typed = mir2llvm::typed_vertical_slice(&program, path, &options)
+            .expect("typed production slice");
+        let name = typed.functions[0].name.clone();
+        let (direct, text) = full_pair(&program, path, &options, &typed).expect("full spike pair");
+        assert_function_parity(&direct, &text, &name);
+        let direct_kinds = settled_kinds(&program, &direct, &[path]).expect("direct verdicts");
+        let text_kinds = settled_kinds(&program, &text, &[path]).expect("text verdicts");
+        assert_validated(&direct_kinds, path);
+        assert_validated(&text_kinds, path);
+        assert_eq!(direct_kinds, text_kinds);
 
-        let mut negative = typed.clone();
-        negative.functions[0].return_type = TypedType::Named("unsupported".into());
-        let error_result = from_ir(&negative);
-        assert!(
-            error_result.is_err(),
-            "unsupported production type accepted"
-        );
-        let Err(error) = error_result else { return };
-        assert!(error.contains("typed IR type"), "{error}");
-
-        let mut wrong_operand = typed;
-        let wrong = wrong_operand.functions[0].blocks[0].instructions.last_mut();
-        if let Some(Instruction::Return(Some(Value::Register { name, .. }))) = wrong {
-            *name = "a0".into();
-        }
-        let wrong_direct_result = from_ir(&wrong_operand);
-        assert!(
-            wrong_direct_result.is_ok(),
-            "wrong operand should remain well-typed: {:?}",
-            wrong_direct_result.as_ref().err()
-        );
-        let Ok(wrong_direct) = wrong_direct_result else {
-            return;
-        };
-        let wrong_kinds = settled_kinds(&program, &wrong_direct, path);
-        assert!(
-            wrong_kinds.is_ok(),
-            "wrong-operand verdicts: {:?}",
-            wrong_kinds.as_ref().err()
-        );
-        let Ok(wrong_kinds) = wrong_kinds else { return };
-        assert!(
-            wrong_kinds
-                .iter()
-                .any(|(function_path, kind)| function_path == path
-                    && *kind == crate::verdict::Kind::Failed),
-            "wrong operand was not refuted on {path}: {wrong_kinds:?}"
-        );
-        assert_ne!(
-            wrong_direct.functions[0].blocks[0]
-                .last()
-                .map(|line| &line.does),
-            parsed_function.blocks[0].last().map(|line| &line.does),
-            "the wrong-operand control was not observable"
-        );
+        let mut wrong = full_pair(&program, path, &options, &typed)
+            .expect("negative spike pair")
+            .0;
+        let function = wrong
+            .functions
+            .iter_mut()
+            .find(|function| function.name == name)
+            .expect("negative spike function");
+        let line = function.blocks[0].last_mut().expect("return line");
+        line.does = super::Instruction::Return(Some((Ty::Int(32), Operand::Number(1))));
+        let wrong_kinds = settled_kinds(&program, &wrong, &[path]).expect("negative verdicts");
+        assert_failed(&wrong_kinds, path);
     }
 }

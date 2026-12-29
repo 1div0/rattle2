@@ -84,6 +84,7 @@ pub(crate) fn runtime_bitcode(
     source: &Path,
     options: &Options,
     image: Image,
+    key: &str,
     text_output: &Path,
     bitcode_output: &Path,
     limit: Duration,
@@ -97,7 +98,6 @@ pub(crate) fn runtime_bitcode(
             .map_err(|error| format!("{}: {error}", parent.display()))?;
     }
     let stamp = bitcode_output.with_extension("bc.stamp");
-    let key = runtime_key(options, image, limit)?;
     if let (Ok(stamp_text), true, true) = (
         std::fs::read_to_string(&stamp),
         text_output.is_file(),

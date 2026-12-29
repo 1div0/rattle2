@@ -161,6 +161,7 @@ pub fn objects_with_lto(
         &source,
         options,
         Image::Executable,
+        &key,
         &runtime,
         &runtime_bc,
         limit,
