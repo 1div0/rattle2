@@ -1,8 +1,8 @@
-# snek ffi: eight native languages without rust2
+# snek ffi: seven native languages without rust2
 
 ## Goal
 
-`snek ffi` writes the bindings of a proven crate for the eight native languages `moq` ships (C, C++, Python, Kotlin, Swift, Go, Node and React Native), and packs them for each language's registry. It reads what Rattle's compiler says of the crate, and needs no `rustc_private`. With [`snek js`](/quest/m14/README.md) for the web, nothing here needs [rust2](https://github.com/kixel-ai/rust2) any more.
+`snek ffi` writes the bindings of a proven crate for the seven native languages `moq` ships (C, C++, Python, Kotlin, Swift, Go and Node), and packs them for each language's registry. It reads what Rattle's compiler says of the crate, and needs no `rustc_private`. With [`snek js`](/quest/m14/README.md) for the web, nothing here needs [rust2](https://github.com/kixel-ai/rust2) any more.
 
 Non-goals: exporting a crate that is written in Rust, Dart/C# (deferred until requested), and publishing a package.
 
