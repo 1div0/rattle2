@@ -35,7 +35,6 @@ Implementation steps:
 ## Required
 
 - [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - adds 64-bit C-library triples, `units.rs` multi-CGU validation, and `--all-targets` (PR `#708`)
-- [Close mir2llvm-tv intrinsic target-gating, module-header, unreached-aliasing, and provenance soundness bugs](/quest/m12/harden-mir2llvm-tv-soundness.md) - fixes `Subject::of_crate` for `[c]`/`[js]` and monomorphized `unreached` keys (PR `#703`)
 
 ## Related
 
