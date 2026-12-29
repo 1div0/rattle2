@@ -91,7 +91,9 @@ impl<'t> Emitter<'t> {
                 path, arguments, ..
             } = slice
                 && ["core::slice::RefSlice", "core::slice::MutSlice"].contains(&path.as_str())
-                && arguments.first().is_some_and(contains_reference)
+                && arguments
+                    .first()
+                    .is_some_and(|it| self.has_unsupported_nested_reference(it))
             {
                 return Err("nested references are unsupported at a C boundary".into());
             }
@@ -283,7 +285,7 @@ impl<'t> Emitter<'t> {
             interface::Type::MaybeNan(format) => Type::MaybeNan(*format),
             interface::Type::Pointer { .. } => Type::RawPointer,
             interface::Type::Reference { target, .. } => {
-                if contains_reference(target) {
+                if self.has_unsupported_nested_reference(target) {
                     return Err("nested references are unsupported at a C boundary".into());
                 }
                 Type::NonNull
@@ -325,7 +327,7 @@ impl<'t> Emitter<'t> {
         let interface::Type::Reference { target, .. } = written else {
             return Ok(None);
         };
-        if contains_reference(target) {
+        if self.has_unsupported_nested_reference(target) {
             return Err("nested references are unsupported at a C boundary".into());
         }
         self.interface_id(target)
@@ -335,10 +337,32 @@ impl<'t> Emitter<'t> {
         let interface::Type::Reference { target, .. } = written else {
             return Ok(None);
         };
-        if contains_reference(target) {
+        if self.has_unsupported_nested_reference(target) {
             return Err("nested references are unsupported at a C boundary".into());
         }
         self.interface_id(target)
+    }
+
+    /// Whether a reference nested below a boundary value cannot be represented
+    /// safely by the existing pointer checks. References directly to an opaque
+    /// type are already just an address to this crate and are used by the
+    /// Python callback ABI, whose `&[&Object]` arguments still get scanned as
+    /// `NonNull` elements after lowering.
+    fn has_unsupported_nested_reference(&self, ty: &interface::Type) -> bool {
+        match ty {
+            interface::Type::Reference { target, .. } => {
+                let directly_opaque = plain(target)
+                    .is_some_and(|path| self.unit.exports.exposure(path) == Exposure::Opaque);
+                !directly_opaque || self.has_unsupported_nested_reference(target)
+            }
+            interface::Type::Array(inner, _) | interface::Type::MaybeUninit(inner) => {
+                self.has_unsupported_nested_reference(inner)
+            }
+            interface::Type::Named { arguments, .. } => arguments
+                .iter()
+                .any(|it| self.has_unsupported_nested_reference(it)),
+            _ => false,
+        }
     }
 
     /// Whether C has one as the address in it.
@@ -1445,17 +1469,6 @@ fn option_of(ty: &interface::Type) -> Option<&interface::Type> {
             path, arguments, ..
         } if path == OPTION => arguments.first(),
         _ => None,
-    }
-}
-
-fn contains_reference(ty: &interface::Type) -> bool {
-    match ty {
-        interface::Type::Reference { .. } => true,
-        interface::Type::Array(inner, _) | interface::Type::MaybeUninit(inner) => {
-            contains_reference(inner)
-        }
-        interface::Type::Named { arguments, .. } => arguments.iter().any(contains_reference),
-        _ => false,
     }
 }
 
