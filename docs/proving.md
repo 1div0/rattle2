@@ -41,9 +41,9 @@ A program's proven MIR goes to `.tmp/proofs/NAME.mir`. A fresh `prove --check` i
 
 **A step runs once for all checkouts.** The cache in `~/.cache/snek` keys each step by the compiler, standard library, staging implementation, command and declared inputs. Worker steps add the worker binary, and image steps add the host compiler versions. Rattle checks the files named in earlier contracts, theorems and typings again. Even a comment in one of those files can therefore rerun a dependent step. Each run checks the files it uses against their hashes. Steps can start as soon as the contracts below them are ready. A proof requires all the proofs below it.
 
-**Run only trusted projects.** Each step starts with a cleared environment in a fresh directory containing read-only copies of its declared files, fixed links to the read-only toolchain and writable scratch space. This keeps writes to inputs away from the shared store and catches missing relative dependencies. There is no mount namespace. A program can still open absolute host paths and use the network. [Third-party corpora](testing.md#programs-that-others-wrote) use networkless `bwrap` separately.
+**Run only trusted projects.** Each step starts with a cleared environment in a fresh directory containing read-only hard links to immutable cache files, fixed links to the read-only toolchain and writable scratch space. Hard links avoid copying the bytes. Staging falls back to a read-only copy across filesystems. This keeps writes to inputs away from the shared store and catches missing relative dependencies. There is no mount namespace. A program can still open absolute host paths and use the network. [Third-party corpora](testing.md#programs-that-others-wrote) use networkless `bwrap` separately.
 
-**Runs share what they unpack.** The first run that needs a compressed file unpacks it to `~/.cache/snek/unpacked`, read-only, and each run links that copy into a folder of its own and then checks the linked file's hash. MIR that a run would write again byte for byte to `.tmp/proofs` stays the same file. Medians of three runs on a busy host, of `snek` as it was and as it is:
+**Runs share what they unpack.** The first run that needs a compressed file unpacks it to `~/.cache/snek/unpacked`, read-only, and each run hard-links that file into a folder of its own and then checks the linked file's hash. MIR that a run would write again byte for byte to `.tmp/proofs` stays the same file. Medians of three runs on a busy host, of `snek` as it was and as it is:
 
 | | Bytes written | CPU time |
 |---|---|---|
@@ -53,8 +53,9 @@ A program's proven MIR goes to `.tmp/proofs/NAME.mir`. A fresh `prove --check` i
 
 What is left are the sources that a run reads, and its notes for `just status`. The very first run also writes the copies.
 
-- **Ruled out, and tested**: a copy with another byte, or one that was cut off, by a crash for example, is never used. It is made again, or its step runs again if the compressed file is damaged too. A copy that someone deletes or replaces after a run's check changes nothing for that run, whose link is to the file that it checked.
-- **Trusted**: that nobody writes into that file itself after the check. Steps get read-only copies. The owner of the shared file and other processes running as that user can still change it.
+- **Ruled out, and tested**: an object with another byte, or one that was cut off, by a crash for example, is never used. It is made again, or its step runs again if the compressed file is damaged too. A cache object that someone deletes or replaces after a run's check changes nothing for that run, whose hard link is to the inode that it checked.
+- **Trusted**: that nobody writes into that file itself after the check. Steps get read-only hard links. The owner of the shared file and other processes running as that user can still change it.
+- Direct runner staging thaws directory permissions only. It leaves the modes of hard-linked regular files unchanged, so a shared `0444` or `0555` cache inode remains immutable after the step.
 
 **`snek prove --check` of everything takes the last pass of the same files.** It keeps what a run said that passed in `~/.cache/snek/checked`, for a day, by the hash of all that decides it: the running `snek`, the toolchain and the sandbox, each file in `rattle/`, and what foreign code is built from. It reads those inputs again each time and never takes another host's pass. Each pass lists just the step keys and object hashes it used. Up to 16 workers check the sealed receipts, check that the packed objects are present and read any object whose file stamp changed. A missing or damaged dependency, or an older marker without a list, forces a normal check. Evicting an unrelated step leaves the pass intact. `--recheck` or `SNEK_NO_CACHE=1` bypasses the pass, as any edit does. A pass that is taken leaves `.tmp/proofs` as it was. The key includes the runner executable. Even on a hit, the native runner hashes the compiler and checks the sandbox before `snek` prints the old result. Wall time, as the median of three runs in turn on a busy host with 32 threads, before and after:
 
@@ -192,7 +193,7 @@ The same crate always gives the same bytes. The hash is of the JSON and not of t
 
 ## A proven crate on crates.io
 
-A crate of Rattle can be a package of Rust in the same folder: a `Cargo.toml` beside its `snek.toml`. Copy [`snek/tests/consumer`](../snek/tests/consumer), whose [`build.rs`](../snek/tests/consumer/build.rs) uses only `std` and needs no `[build-dependencies]`, and set the name. Have Git ignore `target/` and the Rust, with `**/src/generated/`, as `src/generated/` in the root's `.gitignore` would match only there.
+A crate of Rattle can be a package of Rust in the same folder: a `Cargo.toml` beside its `snek.toml`. Copy [`snek/tests/consumer`](../snek/tests/consumer), whose [`build.rs`](../snek/tests/consumer/build.rs) uses only `std` and needs no `[build-dependencies]`, and set the name. Have Git ignore `target/` and the Rust, with `**/src/generated/`, as `src/generated/` in the root's `.gitignore` would match only there. Its build script must declare `cargo::rustc-check-cfg=cfg(mir2rs_scalar)` and `cargo::rustc-check-cfg=cfg(mir2rs_test_sets)` before compiling generated Rust.
 
 | Where | What `build.rs` does | What it needs |
 |---|---|---|

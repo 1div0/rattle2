@@ -407,6 +407,19 @@ fn an_avx2_package_is_warning_free_without_workspace_cfgs() {
     let it = Consumer::new("wire_simd", &["kuic_varint", "record"], &[]);
     it.snek(&["rs", "materialize"], true);
     it.materialized_checks();
+    fs::write(
+        it.package().join("tests/access.rs"),
+        "use wire_simd::allow_avx2;",
+    )
+    .unwrap();
+    let said = it.run(
+        Command::new("cargo").args(["check", "--all-features", "--test", "access"]),
+        false,
+    );
+    assert!(
+        said.contains("unresolved import `wire_simd::allow_avx2`"),
+        "{said}"
+    );
 }
 
 /// None of these builds a package.

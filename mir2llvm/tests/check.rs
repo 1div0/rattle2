@@ -354,7 +354,8 @@ fn run_all(folder: &Path, jobs: Vec<Job>) -> Result<()> {
     let count = jobs.len();
     let next = Mutex::new(jobs.into_iter());
     let failed = Mutex::new(Vec::new());
-    let lanes = std::thread::available_parallelism().map_or(2, |it| (it.get() / 2).clamp(2, 24));
+    let default = std::thread::available_parallelism().map_or(2, |it| (it.get() / 2).clamp(2, 24));
+    let lanes = test_workers(default).min(count.max(1));
     std::thread::scope(|scope| {
         for _ in 0..lanes {
             scope.spawn(|| {
@@ -380,6 +381,23 @@ fn run_all(folder: &Path, jobs: Vec<Job>) -> Result<()> {
         true => Ok(()),
         false => Err(format!("failed: {}", failed.join(", "))),
     }
+}
+
+fn test_workers(default: usize) -> usize {
+    let value = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|it| it.parse::<usize>().ok())
+            .filter(|it| *it > 0)
+    };
+    if let Some(jobs) = value("SNEK_JOBS") {
+        return jobs;
+    }
+    ["QUEST_WORKERS", "CARGO_BUILD_JOBS"]
+        .into_iter()
+        .filter_map(value)
+        .fold(default, usize::min)
+        .max(1)
 }
 
 /// Makes a variant and runs the crate's tests with it.

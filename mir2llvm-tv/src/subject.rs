@@ -92,6 +92,9 @@ impl Subject {
         };
         let options = Options {
             target: self.target,
+            no_builtins: exports.iter().any(|path| {
+                path.starts_with("mir2llvm_wide::") || path.starts_with("mir2llvm_wasm_rt::")
+            }),
             facts: match self.target {
                 Target::Wasm32 => Facts::default(),
                 _ => Facts::ALL,
