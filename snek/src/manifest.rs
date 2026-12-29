@@ -223,6 +223,9 @@ pub struct Entry {
     /// Crates used only when this crate is the root program. They are not part of its library.
     #[serde(default, rename = "program-deps")]
     pub program_deps: Vec<String>,
+    /// Source-path aliases used by generated foreign-language names.
+    #[serde(default)]
+    pub aliases: BTreeMap<String, String>,
     /// What Rust is made of its MIR, if any is.
     pub rs: Option<Rs>,
     /// What C calls of it, and what it calls in C, if LLVM makes a library of its MIR.

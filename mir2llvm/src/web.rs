@@ -20,7 +20,6 @@ use crate::code::{Scalar, U32};
 use crate::emit::Emitter;
 use crate::value;
 use crate::{Module, Options, Request, Target};
-use rattle_ir::interface::Interface;
 use rattle_ir::layout::Width;
 use rattle_ir::surface::Surface;
 use rattle_ir::syntax::Format;
@@ -28,9 +27,11 @@ use rattle_ir::types::{Id, Result, Type, Types};
 use rattle_lower::export::{
     self, ExportId, ExportSchema, ExportedField, ExportedTypeId, Structure,
 };
+use rattle_lower::library::{self as lower_library, Avx2};
 use rattle_lower::mono::{self, Item, MonoSignature, RuntimeHook};
+use rattle_lower::safe;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 pub use package::{Level, Package as Built, linker, runtime};
 pub use source::{Source, check_text};
@@ -203,13 +204,6 @@ fn name_of(surface: &Surface) -> String {
     }
 }
 
-/// The names of foundation crates as their public JavaScript packages expose them.
-fn public_name(name: &str) -> String {
-    name.replace("slab_store::store::", "slab::store::")
-        .replace("kuic_varint::coding::", "kuic_base::coding::")
-        .replace("kuic_varint::varint::", "kuic_base::varint::")
-}
-
 fn is_borrowed(surface: &Surface) -> bool {
     match surface {
         Surface::Named { lifetimes, .. } => !lifetimes.is_empty(),
@@ -304,6 +298,27 @@ fn check_export(exports: &ExportSchema, id: ExportId) -> Result<()> {
     Ok(())
 }
 
+/// Gives the shared safe-boundary preparer the web package's proven program and manifest.
+fn web_library(source: &Source) -> lower_library::Library {
+    let name = source.package.interface.name.clone();
+    lower_library::Library {
+        name: name.clone(),
+        program: source.package.program.clone(),
+        interface: source.package.interface.clone(),
+        crates: vec![name.clone()],
+        crate_folders: BTreeMap::new(),
+        modules: vec![lower_library::Module {
+            name: None,
+            of: name,
+            exports: source.exports.clone(),
+            avx2: Avx2::Off,
+            avx2_roots: Vec::new(),
+        }],
+        stand_ins: BTreeMap::new(),
+        aliases: source.aliases.clone(),
+    }
+}
+
 /// Translates the exports of a program, and all that they call, for JavaScript.
 pub fn translate(source: &Source, options: &Options) -> Result<Web> {
     if options.target != Target::Wasm32 {
@@ -312,8 +327,9 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
             "JavaScript calls a module for wasm32, not for {name}"
         ));
     }
-    let program = &source.package.program;
-    let interface = &source.package.interface;
+    let library = web_library(source);
+    let program = &library.program;
+    let interface = &library.interface;
     let mut types = Types::new(program);
     if !types.has_own_heap() {
         return Err("no translation for a program with an allocator of its own".into());
@@ -331,17 +347,17 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
         interface,
     };
     let mut exports = ExportSchema::new(vec![own], None, &[]);
+    exports.aliases = source.aliases.clone();
+    let entries = safe::prepare_web(&library, &mut types, &mut exports)?;
     let mut ids = Vec::new();
     for path in &source.exports {
-        let id = exports.add(&mut types, path, &[]);
-        let id = id.and_then(|id| check_export(&exports, id).map(|()| id));
-        ids.push(id.map_err(|error| format!("can't export {path}: {error}"))?);
+        let id = exports
+            .functions()
+            .find_map(|(id, it)| (it.path == *path).then_some(id))
+            .ok_or_else(|| format!("can't export {path}: safe preparation omitted it"))?;
+        check_export(&exports, id).map_err(|error| format!("can't export {path}: {error}"))?;
+        ids.push(id);
     }
-    let drops: BTreeSet<&String> = exports
-        .types()
-        .filter_map(|(_, it)| it.shape?.drop.as_ref())
-        .collect();
-    let entries: Vec<_> = drops.iter().map(|it| ((*it).clone(), vec![])).collect();
     let lowered = mono::lower(
         types,
         exports,
@@ -355,7 +371,7 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
     let unit = &lowered;
     let mut emitter = Emitter::new(unit, &request, &options, false);
     let mut describer = Describer {
-        interface,
+        aliases: &library.aliases,
         known: HashMap::new(),
         numbers: HashMap::new(),
         drops: Vec::new(),
@@ -502,7 +518,7 @@ fn by_value(emitter: &Emitter, ty: Id) -> Option<(String, String)> {
 
 /// Gives each type that the exports have a number.
 struct Describer<'i> {
-    interface: &'i Interface,
+    aliases: &'i BTreeMap<String, String>,
     /// By the schema's own number, of which there may be several for one type, as each lifetime has a name.
     known: HashMap<ExportedTypeId, usize>,
     numbers: HashMap<(String, Id), usize>,
@@ -538,7 +554,7 @@ impl Describer<'_> {
         let owner = parts.next().and_then(|it| it.strip_prefix("impl-"));
         Ok(Function {
             call: owner.map_or(last.into(), |owner| format!("{owner}::{last}")),
-            export: public_name(&own.path),
+            export: rattle_lower::library::config::alias(self.aliases, &own.path)?,
             path: own.path.clone(),
             parameters,
             result: self.number(emitter, own.result.described.clone()?)?,
@@ -556,7 +572,9 @@ impl Describer<'_> {
             return Ok(it);
         }
         let number = self.description.types.len();
-        self.description.names.push(public_name(&key.0));
+        self.description
+            .names
+            .push(rattle_lower::library::config::alias(self.aliases, &key.0)?);
         self.known.insert(id, number);
         self.numbers.insert(key, number);
         self.description.types.push(Is::Hidden);
@@ -672,25 +690,27 @@ impl Describer<'_> {
     fn mark(&mut self, emitter: &Emitter, id: ExportedTypeId, number: usize) {
         let own = emitter.unit.exports.ty(id);
         let to = &mut self.description;
-        if let Surface::Named { path, .. } = &own.written {
-            let shape = self.interface.types.get(path);
-            let has_private =
-                |it: &rattle_ir::interface::Shape| it.fields.iter().any(|field| !field.is_public);
-            let has_ghosts = |it: &rattle_ir::interface::Shape| {
-                let mut all = it.variants.iter().flatten();
-                it.has_owns || !it.ghosts.is_empty() || all.any(|it| !it.ghosts.is_empty())
+        if matches!(&own.written, Surface::Named { .. })
+            && let Ok(named) = emitter.unit.exports.named_type(own.ty)
+        {
+            let has_private = named.shape.fields.iter().any(|field| !field.is_public);
+            let has_ghosts = {
+                let mut all = named.shape.variants.iter().flatten();
+                named.shape.has_owns
+                    || !named.shape.ghosts.is_empty()
+                    || all.any(|it| !it.ghosts.is_empty())
             };
-            if shape.is_none_or(|it| has_private(it) || has_ghosts(it)) {
+            let is_opaque = has_private || has_ghosts;
+            if is_opaque {
                 to.opaque.push(number);
             }
             // Its crate's own `drop` may do more than to drop each field.
-            let has_own_drop = |it: &rattle_ir::interface::Shape| {
-                it.drop.is_some() && !it.derives.iter().any(|it| it == "Drop")
-            };
-            if shape.is_none_or(|it| has_private(it) || has_own_drop(it)) {
+            let has_own_drop =
+                named.shape.drop.is_some() && !named.shape.derives.iter().any(|it| it == "Drop");
+            if is_opaque || has_own_drop {
                 to.private.push(number);
             }
-            if shape.is_some_and(|it| it.derives.iter().any(|it| it == "Copy")) {
+            if named.is_copy {
                 to.copy.push(number);
             }
         }

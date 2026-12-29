@@ -8,6 +8,7 @@ use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_lower::library::{Library, MANIFEST};
 use snek::manifest::Manifest;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -65,7 +66,7 @@ pub fn run(task: Task) -> Result<()> {
             program: library.program,
             interface: library.interface,
         };
-        Source::new(package, exports, &all)
+        Source::with_aliases(package, exports, &all, library.aliases.clone())
     } else {
         let mut sources = Vec::new();
         for folder in folders {
@@ -73,7 +74,13 @@ pub fn run(task: Task) -> Result<()> {
             let exports = exports(&manifest, &folder, task.include_tests)?;
             let texts = texts(&repo, &externals, &path)?;
             let package = proof::package(&path).map_err(|it| anyhow!(it))?;
-            sources.push(Source::new(package, exports, &texts).map_err(|it| anyhow!(it))?);
+            let aliases = rattle_lower::library::config::of(&path)
+                .map_err(|it| anyhow!(it))?
+                .map_or_else(BTreeMap::new, |config| config.aliases);
+            sources.push(
+                Source::with_aliases(package, exports, &texts, aliases)
+                    .map_err(|it| anyhow!(it))?,
+            );
         }
         Source::join(sources)
     };

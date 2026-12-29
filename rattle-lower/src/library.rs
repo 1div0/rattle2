@@ -55,6 +55,8 @@ pub struct Library {
     pub modules: Vec<Module>,
     /// The Rust module that takes the place of a Rattle crate.
     pub stand_ins: BTreeMap<String, String>,
+    /// Source-path aliases declared by the crates in this library.
+    pub aliases: BTreeMap<String, String>,
 }
 
 impl Library {
@@ -107,6 +109,7 @@ impl Library {
                 avx2_roots: own.avx2_roots,
             }],
             stand_ins: own.stand_ins,
+            aliases: own.aliases,
         })
     }
 
@@ -137,6 +140,9 @@ impl Library {
             configs.push(own);
         }
         let mut library = library.ok_or("none of its crates has a proof")?;
+        for config in configs.iter().flatten() {
+            config::merge_aliases(&mut library.aliases, config.aliases.clone())?;
+        }
         let paths = library
             .interface
             .functions
@@ -184,6 +190,7 @@ impl Library {
         self.interface.join(more.interface)?;
         self.crates.extend(more.crates);
         self.crate_folders.extend(more.crate_folders);
+        config::merge_aliases(&mut self.aliases, more.aliases)?;
         Ok(self)
     }
 
@@ -200,6 +207,7 @@ impl Library {
             })
             .collect();
         let mut exports = ExportSchema::new(modules, None, self.stand_ins.keys());
+        exports.aliases = self.aliases.clone();
         exports.has_own_heap = types.has_own_heap();
         let entries = crate::safe::prepare(self, &mut types, &mut exports)?;
         let request = mono::Request {
@@ -380,6 +388,37 @@ pub fn short(path: &str) -> String {
         .collect()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::config;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn no_alias_keeps_raw_mir_path() {
+        let aliases = BTreeMap::new();
+        assert_eq!(config::alias(&aliases, "raw::Type"), Ok("raw::Type".into()));
+    }
+
+    #[test]
+    fn an_alias_rewrites_paths_inside_type_names() {
+        let aliases = BTreeMap::from([("raw::module".into(), "public::module".into())]);
+        assert_eq!(
+            config::alias(&aliases, "Option<raw::module::Type>"),
+            Ok("Option<public::module::Type>".into())
+        );
+    }
+
+    #[test]
+    fn overlapping_aliases_are_refused() {
+        let aliases = BTreeMap::from([
+            ("raw".into(), "public".into()),
+            ("raw::module".into(), "other".into()),
+        ]);
+        let error = config::alias(&aliases, "raw::module::Type").unwrap_err();
+        assert!(error.contains("overlapping"), "{error}");
+    }
+}
+
 use config::Config;
 pub mod config {
     use super::{Avx2, BTreeMap, Deserialize, Path, PathBuf, Result, read};
@@ -387,6 +426,8 @@ pub mod config {
     #[derive(Debug, Deserialize)]
     struct Manifest {
         rs: Option<Config>,
+        #[serde(default)]
+        aliases: BTreeMap<String, String>,
     }
 
     #[derive(Debug, Deserialize)]
@@ -402,10 +443,77 @@ pub mod config {
         /// The Rust module that takes the place of a Rattle crate.
         #[serde(default)]
         pub stand_ins: BTreeMap<String, String>,
+        /// Source-path aliases used by generated foreign-language names.
+        #[serde(default)]
+        pub aliases: BTreeMap<String, String>,
         #[serde(default)]
         pub avx2: Avx2,
         #[serde(default, rename = "avx2_roots")]
         pub avx2_roots: Vec<String>,
+    }
+
+    /// Checks and combines source-path aliases from crate manifests.
+    pub fn merge_aliases(
+        all: &mut BTreeMap<String, String>,
+        more: BTreeMap<String, String>,
+    ) -> Result<()> {
+        for (from, to) in more {
+            if let Some(previous) = all.insert(from.clone(), to.clone())
+                && previous != to
+            {
+                return Err(format!(
+                    "conflicting aliases for `{from}`: `{previous}` and `{to}`"
+                ));
+            }
+        }
+        validate_aliases(all)
+    }
+
+    /// Applies one manifest alias to a MIR path.
+    pub fn alias(aliases: &BTreeMap<String, String>, path: &str) -> Result<String> {
+        validate_aliases(aliases)?;
+        let mut result = path.to_string();
+        for (from, to) in aliases {
+            let mut at = 0;
+            while let Some(found) = result[at..].find(from) {
+                let start = at + found;
+                let end = start + from.len();
+                let before = start == 0
+                    || !result.as_bytes()[start - 1].is_ascii_alphanumeric()
+                        && result.as_bytes()[start - 1] != b'_';
+                let after = end == result.len() || result[end..].starts_with("::");
+                if before && after {
+                    result.replace_range(start..end, to);
+                    at = start + to.len();
+                } else {
+                    at = end;
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn validate_aliases(aliases: &BTreeMap<String, String>) -> Result<()> {
+        for (from, to) in aliases {
+            let valid = |path: &str| {
+                !path.is_empty()
+                    && !path.starts_with("::")
+                    && !path.ends_with("::")
+                    && !path.split("::").any(|part| part.is_empty())
+            };
+            if !valid(from) || !valid(to) || from == to {
+                return Err(format!("invalid alias `{from}` = `{to}`"));
+            }
+        }
+        let all: Vec<_> = aliases.keys().collect();
+        for (at, one) in all.iter().enumerate() {
+            if all.iter().skip(at + 1).any(|two| {
+                two.starts_with(&format!("{one}::")) || one.starts_with(&format!("{two}::"))
+            }) {
+                return Err(format!("overlapping aliases include `{one}`"));
+            }
+        }
+        Ok(())
     }
 
     /// The `snek.toml` at a repository's root, of which `snek` has the rest.
@@ -431,7 +539,14 @@ pub mod config {
 
     /// The `[rs]` of the crate in this folder.
     pub fn of(folder: &Path) -> Result<Option<Config>> {
-        let rs = parse_config(&folder.join("snek.toml"))?.rs;
+        let mut manifest = parse_config(&folder.join("snek.toml"))?;
+        let mut rs = manifest.rs.take();
+        let aliases = manifest.aliases;
+        if let Some(config) = &mut rs {
+            merge_aliases(&mut config.aliases, aliases)?;
+        } else if !aliases.is_empty() {
+            return Err("snek.toml has `aliases` but no [rs]".into());
+        }
         if let Some(it) = &rs {
             it.avx2.check(&it.avx2_roots)?;
         }

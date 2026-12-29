@@ -9,6 +9,7 @@ use rattle_ir::interface::{self, Form, Impl, Interface, NON_ZERO, RANGE, Shape, 
 use rattle_ir::layout::{Abi, Layout};
 use rattle_ir::surface::{STRING, Surface, VEC};
 use rattle_ir::types::{Id, Result, Type, Types};
+use rattle_ir::written::check;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -173,7 +174,7 @@ fn check_name(index: usize, name: &str) -> Result<()> {
     })
 }
 
-pub(crate) fn prepare<'p>(
+pub fn prepare<'p>(
     source: &'p Library,
     types: &mut Types<'p>,
     exports: &mut ExportSchema<'p>,
@@ -219,6 +220,79 @@ pub(crate) fn prepare<'p>(
             .map_err(|error| format!("can't export {}: {error}", it.path))?;
     }
     Ok(builder.entries)
+}
+
+/// Selects the same named export schema for a caller that inspects MIR layouts directly, such as
+/// the WebAssembly backend. It keeps the source names and drop roots without imposing Rust's
+/// reference and representation restrictions on that caller.
+pub fn prepare_web<'p>(
+    source: &'p Library,
+    types: &mut Types<'p>,
+    exports: &mut ExportSchema<'p>,
+) -> Result<Vec<Instance>> {
+    exports.for_rust = false;
+    let mut drops = BTreeSet::new();
+    for module in &source.modules {
+        for path in &module.exports {
+            let failed = |error| format!("can't export {path}: {error}");
+            let signature = exports
+                .signature(path)
+                .ok_or_else(|| failed("it isn't a public function of the crate".into()))?;
+            check(signature, false).map_err(failed)?;
+            signature.check_elided().map_err(failed)?;
+            for (index, parameter) in signature.parameters.iter().enumerate() {
+                check_name(index, &parameter.name).map_err(failed)?;
+            }
+            exports
+                .add_in(types, path, &[], Some(module))
+                .map_err(failed)?;
+        }
+    }
+    let named: Vec<_> = exports
+        .types()
+        .filter_map(|(_, it)| match &it.written {
+            Surface::Named { path, .. } => Some((it.ty, path.clone())),
+            _ => None,
+        })
+        .collect();
+    for (ty, path) in named {
+        let Some(shape) = source.interface.types.get(&path) else {
+            continue;
+        };
+        if let Some(drop) = &shape.drop {
+            drops.insert(drop.clone());
+        }
+        if exports.named.iter().any(|named| named.ty == ty) {
+            continue;
+        }
+        let name = path.rsplit("::").next().unwrap_or(&path).to_string();
+        let module = source
+            .modules
+            .iter()
+            .find(|module| module.of == crate_of(&path))
+            .and_then(|module| module.name.clone());
+        let numbers = &types
+            .program
+            .definitions
+            .get(&path)
+            .ok_or_else(|| format!("the type {path} isn't in the input"))?
+            .repr
+            .discriminants;
+        exports.named.push(Named {
+            ty,
+            path,
+            module,
+            name,
+            shape,
+            kind: Rc::new(Kind::Opaque(None)),
+            numbers,
+            is_copy: shape.derives.iter().any(|it| it == "Copy"),
+            is_eq: false,
+            is_hash: false,
+            compared: Vec::new(),
+        });
+    }
+    Ok(drops.into_iter().map(|path| (path, Vec::new())).collect())
 }
 
 impl<'p> Builder<'_, 'p> {

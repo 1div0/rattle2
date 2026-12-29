@@ -3,6 +3,7 @@
 use rattle_ir::pkg::Package;
 use rattle_ir::proof;
 use rattle_ir::types::{Result, Types};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The file with the hash of each source of a proof, by its path from the root of the repository.
@@ -19,6 +20,8 @@ pub struct Source {
     pub(super) package: Package,
     /// The paths of the functions that JavaScript calls.
     pub(super) exports: Vec<String>,
+    /// Declarative source-path aliases from the crate manifest.
+    pub(super) aliases: BTreeMap<String, String>,
 }
 
 impl Source {
@@ -42,7 +45,9 @@ impl Source {
             }
             texts.push((path.to_string(), text));
         }
-        Source::new(proof::package(&folder)?, exports, &texts)
+        let aliases = rattle_lower::library::config::of(&folder)?
+            .map_or_else(BTreeMap::new, |config| config.aliases);
+        Source::with_aliases(proof::package(&folder)?, exports, &texts, aliases)
     }
 
     /// The same from a package and the path and the text of each `.rt` file that it was made of, but the standard library's.
@@ -54,7 +59,28 @@ impl Source {
         for (path, text) in texts {
             check_text(path, text)?;
         }
-        Ok(Source { package, exports })
+        Ok(Source {
+            package,
+            exports,
+            aliases: BTreeMap::new(),
+        })
+    }
+
+    /// The same as [`Source::new`] with the crate manifest's source-path aliases.
+    pub fn with_aliases(
+        package: Package,
+        exports: Vec<String>,
+        texts: &[(String, String)],
+        aliases: BTreeMap<String, String>,
+    ) -> Result<Source> {
+        for (path, text) in texts {
+            check_text(path, text)?;
+        }
+        Ok(Source {
+            package,
+            exports,
+            aliases,
+        })
     }
 
     /// One of several, whose types and functions are then the same ones.
@@ -70,6 +96,7 @@ impl Source {
         let mut all = all.into_iter();
         let mut first = all.next().ok_or("no crate for a web package")?;
         for it in all {
+            rattle_lower::library::config::merge_aliases(&mut first.aliases, it.aliases)?;
             first.package.program.join(it.package.program)?;
             first.package.interface.join(it.package.interface)?;
             first.exports.extend(it.exports);

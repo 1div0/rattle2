@@ -26,13 +26,6 @@ mod test;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// The names of foundation crates as their public JavaScript packages expose them.
-fn public_name(name: &str) -> String {
-    name.replace("slab_store::store::", "slab::store::")
-        .replace("kuic_varint::coding::", "kuic_base::coding::")
-        .replace("kuic_varint::varint::", "kuic_base::varint::")
-}
-
 /// The crates of Rattle with the functions of a Node-API addon, for the folder of all crates.
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
     let abi = Abi::for_names(&library.api, &library.name)?;
@@ -249,7 +242,10 @@ impl<'a> Native<'a> {
 
     fn call(&mut self, owner: Option<&Type>, function: &Function) -> Result<Call> {
         let source = self.sources.functions.get(&function.path);
-        let export = public_name(source.ok_or("no source has it")?);
+        let export = rattle_lower::library::config::alias(
+            &self.sources.aliases,
+            source.ok_or("no source has it")?,
+        )?;
         let call = match (export.rsplit_once("::impl-"), owner) {
             // Rattle names the lifetimes of an `impl` too, and JavaScript has its type without any.
             (Some((_, it)), Some(owner)) if self.keeps(owner) => {
@@ -413,9 +409,10 @@ impl<'a> Native<'a> {
     fn path(&self, ty: &Type) -> Result<String> {
         let path = self.api.path(ty).ok_or("it has no name")?;
         let source = self.sources.types.get(path);
-        Ok(public_name(source.ok_or_else(|| {
-            format!("no source has the type {}", path.join("::"))
-        })?))
+        rattle_lower::library::config::alias(
+            &self.sources.aliases,
+            source.ok_or_else(|| format!("no source has the type {}", path.join("::")))?,
+        )
     }
 
     fn shape(&mut self, name: &str, fields: &[Field]) -> Result<Shape> {
