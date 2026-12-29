@@ -4,11 +4,11 @@ deps = ["cpython_bytes", "record"]
 [c]
 # It prints a line for each call in `mir/calls.txt`.
 calls = "cpython_models::recorded"
-# Only the interpreter driver asks for the token. Keep its constructor for the translator refusal test.
+# The C replay calls two functions outside the Python table. The refusal tests need the token constructor.
 shown = [
+  "cpython_bytes::is_kept",
+  "cpython_bytes::length_or",
   "cpython_raw::model::python",
-  "cpython_raw::model::free",
-  "cpython_raw::model::clear",
 ]
 # Only CPython knows what is in one. The proven crates have its address, and code that needs more is refused.
 opaque = [
