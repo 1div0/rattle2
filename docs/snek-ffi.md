@@ -484,3 +484,14 @@ Python's GIL or a garbage collector may wait for a call that never waits itself.
 **These facts are about the crate's code, and not about the glue around it.** C's allocates a handle for each value with memory that a call returns, and takes the locks of the allocator, of its own pools and of each handle that it uses. No thread runs any code of the crate's while it holds one of those, but a getter that lends a field reads that under the handle's lock. A call or a release that ends the last use of a value whose handle C freed meanwhile drops that value too, whatever these facts say, which Go rules out as its `Free` waits for each use. A check of a borrow fails instead of waiting for whoever has the value. So a caller may hold the GIL meanwhile, but each language has to see to the same for its own glue. [Python's](../rattle/cpython_glue/src/lib.rt) allocates and frees while it has the GIL, and lets go of it to drop a value whose type, or that of a part, hides its fields or borrows, as only such a drop may run code of the crate's.
 
 This is **tested**, and not proven. [Its tests](../rattle-lower/src/mono/effects/test.rs) have a small program for each rule, and [others](../snek-ffi/tests/committed.rs) check functions of `boundary`. 20 of `slab`'s 37 functions have both facts, and 5 of `moq_wire`'s 44, as most of its functions allocate or call through a pointer.
+
+**Keeping the GIL makes a small call 1.2 to 1.5 times as fast.** We built `slab`'s extension twice, as it is and with `is_leaf` in [its generator](../snek-ffi/src/rattle/python.rs) always false, so that each call lets go of the GIL:
+
+| Median of 40 rounds in turn | 3.15, keeps it | 3.15, lets go | 3.11, keeps it | 3.11, lets go |
+|---|---:|---:|---:|---:|
+| `Cache.contains` | 74 ns | 110 ns | 73 ns | 94 ns |
+| `Cache.used` | 82 ns | 113 ns | 75 ns | 98 ns |
+| `Cache.frame` | 100 ns | 133 ns | 89 ns | 110 ns |
+| `Cache.chunk` | 104 ns | 136 ns | 94 ns | 116 ns |
+
+That is the thread's CPU time on one thread of a busy x86-64 host. It says nothing of what other threads gain by getting the GIL.
