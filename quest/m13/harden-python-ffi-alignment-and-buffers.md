@@ -8,9 +8,9 @@ Eliminate five concrete memory-safety, data-race, and proof-contract flaws in Py
 2. **Fix `Exporter` buffer protocol data races and leaked locks (`cpython_glue/src/view.rt`, `mir2llvm/src/python.rs`):** implement `bf_releasebuffer`, track an atomic export count on `Exporter`, reject concurrent writable `memoryview` exports (`mv1 = m.write(); mv2 = memoryview(mv1.obj)`), and release `Hold` immediately when the last `memoryview` calls `release()` instead of waiting for `Exporter` GC.
 3. **Fix broken `Kept.free()` after lender retirement:** add `Kept::dispose()` in `cpython_glue::kept` and use it in generated Python `free` (matching Node's `rattle/node.rs:762`) so freeing a `Kept` handle after its lender retired succeeds instead of raising `BorrowError`.
 4. **Emit `#![never_panics]` in generated Python glue:** emit `#![never_panics]` in `CRATE_py/src/main.rt` whenever `!may_panic` (matching C/JNI and Node glue) so Rattle actually proves panic-freedom of generated Python glue.
-5. **Prevent user subclassing of `TRef` classes:** clear `Py_TPFLAGS_BASETYPE` on concrete `TRef` classes after base construction (or enforce an exact `Py_TYPE` allowlist) so `class Evil(BytesRef): pass` cannot bypass single-hop `tp_base` assumptions in `DATA_T`.
+5. **Prevent user subclassing of `TRef` classes using only the stable ABI:** add a `__init_subclass__` classmethod on generated `TRef` classes that raises `TypeError` for any subclass other than the generated concrete owning `T` class (keeping 100% limited-API compatibility on `abi3`/`abi3t` without mutating opaque `tp_flags`).
 
-Non-goals: rewriting Python FFI away from generated `.rt` glue (PR `#643` concluded no-go), changing the free-threaded Python watchdog stall investigation (owned by [`fix-python-abi3t-watchdog.md`](/quest/m9/fix-python-abi3t-watchdog.md)), or changing C/Go/Kotlin/Swift/Node bindings.
+Non-goals: rewriting Python FFI away from generated `.rt` glue (evaluated separately by [`spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md)), changing the free-threaded Python watchdog stall investigation (owned by [`fix-python-abi3t-watchdog.md`](/quest/m9/fix-python-abi3t-watchdog.md)), or changing C/Go/Kotlin/Swift/Node bindings.
 
 ## Plan
 
@@ -33,7 +33,7 @@ Implementation steps:
 3. **Fix `Kept.free()`, emit `#![never_panics]`, and lock down `TRef` subclassing ([`rattle/cpython_glue`](/rattle/cpython_glue), [`snek-ffi/src/rattle/python.rs`](/snek-ffi/src/rattle/python.rs), [`mir2llvm/src/python.rs`](/mir2llvm/src/python.rs)):**
    - Add `Kept::dispose()` in `cpython_glue` (matching `rattle/ffi_runtime/src/retained.rt` / `rattle/node.rs:762`) and call it from generated Python `free` on `lifetimes > 0` types.
    - Emit `#![never_panics]` in [`snek-ffi/src/rattle/python.rs:1244-1246`](/snek-ffi/src/rattle/python.rs#L1244-L1246) whenever `!may_panic` (fixing any panicking helper paths in generated Python glue so Rattle proves panic-freedom).
-   - Clear `Py_TPFLAGS_BASETYPE` on concrete `TRef` types once the owning `T` subclass has been created (or check exact allowed `PyTypeObject` pointers in `DATA_T`) so user Python code cannot define `class Evil(BytesRef): pass`.
+   - Define a stable-ABI `__init_subclass__` classmethod on generated `TRef` types (via `PyType_FromSpecWithBases` methods) that permits only the generated owning `T` class (or marks `TRef` sealed once `T` is built) and raises `TypeError` on any user subclass such as `class Evil(BytesRef): pass` — never mutating opaque `tp_flags` outside the CPython limited API.
 
 4. **Verification (proven vs tested):**
    - **Proven:** Re-prove `rattle/cpython_glue` and generated `*_py` glue crates under `#![never_panics]` (`just mir --upload`). CPython C-API tables and Python runtime behavior remain **tested only**.

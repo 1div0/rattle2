@@ -41,7 +41,7 @@ Implementation steps:
 
 4. **Verification (proven vs tested):**
    - **Proven:** Re-prove affected glue crates if C glue signatures change (`just mir --upload`). Rattle proves the glue MIR; C/C++/Kotlin/Node wrappers and handshakes are **tested only**.
-   - **Tested only:** Add regression tests across `snek-ffi` suites covering: (a) C/C++ link failure when header contract hash differs from library, (b) Kotlin `Native.init` throwing on contract mismatch and unknown/32-bit `os.arch`, (c) Node `bindNative` throwing on contract/export skew, wrong `argc`, eager `SharedArrayBuffer`, `f(copy, copy)` reuse, and atomic composite disposal, (d) C checked calls always returning `SNEK_STATUS_OK (0)` and failing cleanly on null `out`, and (e) Kotlin `ReaderPump` methods inaccessible outside the package. Run `just ci`.
+   - **Tested only:** Add regression tests across `snek-ffi` suites covering: (a) C/C++ link failure when header contract hash differs from library, (b) Kotlin `Native.init` throwing on contract mismatch and unknown/32-bit `os.arch`, (c) Node `bindNative` throwing on contract/export skew, wrong `argc`, eager `SharedArrayBuffer`, `f(copy, copy)` reuse, and atomic composite disposal, (d) C checked calls always returning `SNEK_STATUS_OK (0)` and failing cleanly on null `out`, and (e) Kotlin `ReaderPump` methods inaccessible outside the package. Update [`docs/snek-ffi.md`](/docs/snek-ffi.md) for the direct `snek_status` return signature, removed `{lib}_status_holder()`, and link/load-time contract checks, file downstream migration issues in affected repos (`moq-dev/moq`, `moq-dev/kodecs`, `moq-dev/metrics`) per [`AGENTS.md`](/AGENTS.md), and run `just ci`.
 
 ## Related
 

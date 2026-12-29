@@ -9,7 +9,7 @@ Eliminate four P0 memory-safety / UB classes in [`rattle/ffi_runtime`](/rattle/f
 3. **Eliminate safe-Go shared-memory mutation & slice-escape UAF:** remove `shared_[T].Read(func([]T))` and `changing_.Write(func([]byte))` from the safe Go API (replacing with `Copy()`, `CopyInto(dst)`, `At(i)`), since Go's type system cannot prevent writing through `[]T` or escaping slices past `defer release_()`.
 4. **Harden C++ & Swift ownership ergonomics:** make `handle(Raw *)` private in C++, delete rvalue `view(...)` overloads, annotate `as_ref()` with `[[clang::lifetimebound]]` + `&& = delete`, make `Bytes_mut` move-only (C++) / `~Copyable` (Swift), propagate C++ callback exceptions/invalid-handle returns through an error status instead of `std::terminate()`/`abort()`, and omit `Sendable` on `!Sync` Swift types.
 
-Non-goals: eliminating C's inherent ability to pass arbitrary garbage integers via casts outside the generated API, changing Python's `Exporter`/`abi3` runtime (owned by [`harden-python-ffi-alignment-and-buffers.md`](/quest/m13/harden-python-ffi-alignment-and-buffers.md)), or rewriting `ffi_runtime` into direct LLVM trampolines (PR `#643` concluded no-go, keeping generated `.rt` glue over proven `ffi_runtime`).
+Non-goals: eliminating C's inherent ability to pass arbitrary garbage integers via casts outside the generated API, changing Python's `Exporter`/`abi3` runtime (owned by [`harden-python-ffi-alignment-and-buffers.md`](/quest/m13/harden-python-ffi-alignment-and-buffers.md)), or rewriting `ffi_runtime` into direct LLVM trampolines (evaluated separately by [`spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md)).
 
 ## Plan
 
@@ -38,13 +38,13 @@ Implementation steps:
 
 4. **Verification (proven vs tested):**
    - **Proven:** Re-prove `rattle/ffi_runtime` and generated FFI glue crates (`just mir --upload`). Rattle proves `ffi_runtime`'s MIR; C/C++/Go/Kotlin/Swift wrappers are **tested only**.
-   - **Tested only:** Add ASan and negative misuse tests across C, C++, Go, Kotlin, and Swift suites confirming: (a) `T_as_ref` used after `T_free` fails with status error (zero ASan UAF), (b) overlapping `(Bytes_view_mut, Bytes_view_mut)` and `(Bytes_view_mut, Bytes_view)` fail with `SNEK_STATUS_EXCLUSIVE`/`BORROWED` in C, C++, Go, and Kotlin, (c) double-release or uninitialized release of a hold fails safely without UB, (d) C++ compile-fail tests rejecting `Foo(raw_ptr)`, `String::view(std::string("tmp"))`, copying `Bytes_mut`, and calling `as_ref()` on temporaries, (e) C++ callback throwing `snek::error` propagates cleanly without `std::terminate()`, and (f) Go bindings expose no mutable/escaping `Read`/`Write` slice callbacks. Run `just ci`.
+   - **Tested only:** Add ASan and negative misuse tests across C, C++, Go, Kotlin, and Swift suites confirming: (a) `T_as_ref` used after `T_free` fails with status error (zero ASan UAF), (b) overlapping `(Bytes_view_mut, Bytes_view_mut)` and `(Bytes_view_mut, Bytes_view)` fail with `SNEK_STATUS_EXCLUSIVE`/`BORROWED` in C, C++, Go, and Kotlin, (c) double-release or uninitialized release of a hold fails safely without UB, (d) C++ compile-fail tests rejecting `Foo(raw_ptr)`, `String::view(std::string("tmp"))`, copying `Bytes_mut`, and calling `as_ref()` on temporaries, (e) C++ callback throwing `snek::error` propagates cleanly without `std::terminate()`, and (f) Go bindings expose no mutable/escaping `Read`/`Write` slice callbacks. Update [`docs/snek-ffi.md`](/docs/snek-ffi.md) to replace the removed raw hold and Go `Read`/`Write` examples with the new typed hold, C++ `hold_guard`, and Go `Copy`/`CopyInto` APIs, file downstream migration issues in affected repos (`moq-dev/moq`, `moq-dev/kodecs`, `moq-dev/metrics`) per [`AGENTS.md`](/AGENTS.md), and run `just ci`.
 
 ## Related
 
 - [Enforce link/load-time ABI handshakes, nodiscard C status returns, and Node/Kotlin contract checks](/quest/m13/ffi-abi-handshakes-and-status-contracts.md) - companion C/C++/Kotlin/Node ABI contract hardening
 - [Harden mir2llvm C and JNI boundary validation under Facts::ALL](/quest/m13/harden-c-and-jni-boundary-validation.md) - hardens the LLVM crossing layer beneath these bindings
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - concluded no-go, keeping generated `.rt` glue over `ffi_runtime`
+- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - separate spike evaluating direct LLVM FFI trampolines over `ffi_runtime`
 
 ## Hosts
 
