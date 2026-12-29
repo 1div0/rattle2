@@ -163,6 +163,12 @@ struct Keep {
     cache_gb: u32,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct O3Options {
+    pub(crate) notes: bool,
+    pub(crate) no_fallback: bool,
+}
+
 impl Keep {
     fn limits(&self) -> Limits {
         Limits {
@@ -220,6 +226,12 @@ enum Task {
         /// The same, and as fast as Rattle can make it
         #[arg(long, group = "mode")]
         o3: bool,
+        /// Print functions that Rattle's O3 optimizer declines
+        #[arg(long, requires = "o3")]
+        notes: bool,
+        /// Refuse Rattle's O3 fallback path
+        #[arg(long, requires = "o3")]
+        no_fallback: bool,
         /// Prove the last crate, a library, with its #[test] functions, and run them
         #[arg(long, group = "mode")]
         tests: bool,
@@ -931,6 +943,7 @@ impl Host {
         mode: &Mode,
         policy: Policy,
         answers: Answers,
+        o3: O3Options,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let generated = self.generated(chains);
         let (after, first): (Vec<_>, Vec<_>) =
@@ -944,9 +957,9 @@ impl Host {
             };
         if is_one {
             glue::write_all(&self.repo, &self.manifest, &generated)?;
-            return self.run_at_once(chains, mode, policy, answers);
+            return self.run_at_once(chains, mode, policy, answers, o3);
         }
-        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers)?;
+        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers, o3)?;
         let written = match outcome.ok {
             true => glue::write_all(&self.repo, &self.manifest, &generated),
             false => Err(anyhow::anyhow!("they may depend on what failed")),
@@ -962,7 +975,7 @@ impl Host {
             });
             return Ok((outcome, folders));
         }
-        let (then, own) = self.run_at_once(&after, mode, policy, answers)?;
+        let (then, own) = self.run_at_once(&after, mode, policy, answers, o3)?;
         outcome.extend(then);
         folders.extend(own);
         Ok((outcome, folders))
@@ -974,17 +987,17 @@ impl Host {
         mode: &Mode,
         policy: Policy,
         answers: Answers,
+        o3: O3Options,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let (mut known, mut plan, mut folders) = (
             BTreeMap::new(),
             {
                 let (allocator, allocator_digest, cgus) =
                     hosted_codegen_config(self.uses_hosted())?;
-                Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
-                    allocator,
-                    allocator_digest,
-                    cgus,
-                )
+                Plan::new()
+                    .for_hosted(self.uses_hosted())
+                    .hosted_codegen(allocator, allocator_digest, cgus)
+                    .o3_options(o3.notes, o3.no_fallback)
             },
             BTreeMap::new(),
         );
@@ -1129,10 +1142,11 @@ impl Host {
                 State::Passed(_) => {
                     outcome.ran.push(step.name());
                     // A build always notes that it proves nothing, which its result says too, and Cargo what it compiles.
-                    let is_known = matches!(
-                        step.kind,
-                        Kind::Build | Kind::Object | Kind::Link | Kind::Image
-                    );
+                    let is_known = !o3.notes
+                        && matches!(
+                            step.kind,
+                            Kind::Build | Kind::Object | Kind::Link | Kind::Image
+                        );
                     if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD)
                         && !text.trim().is_empty()
                     {
@@ -1709,7 +1723,13 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     let chains = folders.iter().map(|it| host.chain(it));
     let chains = chains.collect::<Result<Vec<_>>>()?;
     let mode = Mode::Prove { executable: None };
-    let ran = host.run(&chains, &mode, Policy::Reuse, Answers::Check)?;
+    let ran = host.run(
+        &chains,
+        &mode,
+        Policy::Reuse,
+        Answers::Check,
+        O3Options::default(),
+    )?;
     if !ran.0.ok {
         return finish(ran, false, false);
     }
@@ -1840,7 +1860,7 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
         Policy::Reuse
     };
     let mode = Mode::Prove { executable: None };
-    let ran = host.run(&chains, &mode, policy, Answers::Check);
+    let ran = host.run(&chains, &mode, policy, Answers::Check, O3Options::default());
     tidy(&host.store, limits);
     finish(ran?, false, false)
 }
@@ -1860,6 +1880,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             check,
             executable,
             o3,
+            notes,
+            no_fallback,
             tests,
             unproved,
             foreign,
@@ -1868,8 +1890,25 @@ fn run(cli: Cli) -> Result<ExitCode> {
             out,
             raw,
         } => cmd::prove::run(
-            chosen, no_cache, recheck, write, affected, upload, check, executable, o3, tests,
-            unproved, foreign, image, axiom, out, raw, limits,
+            chosen,
+            no_cache,
+            recheck,
+            write,
+            affected,
+            upload,
+            check,
+            executable,
+            o3,
+            notes,
+            no_fallback,
+            tests,
+            unproved,
+            foreign,
+            image,
+            axiom,
+            out,
+            raw,
+            limits,
         ),
         Task::Lookup(it) => lookup::run(&it),
         Task::Status { chosen, target } => cmd::status::run(chosen, target),

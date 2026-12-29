@@ -191,7 +191,13 @@ stack = 4096
     let mode = Mode::Prove { executable: None };
     let noted = |chains: &[Chain]| -> Result<Vec<String>> {
         // No step can run, as what a run says of its crates doesn't need one.
-        let (outcome, _) = host.run(chains, &mode, Policy::OnlyLook, Answers::Skip)?;
+        let (outcome, _) = host.run(
+            chains,
+            &mode,
+            Policy::OnlyLook,
+            Answers::Skip,
+            O3Options::default(),
+        )?;
         let notes = outcome.notes.into_iter();
         Ok(notes
             .filter(|it| it.text.starts_with("its axioms aren't checked here"))
