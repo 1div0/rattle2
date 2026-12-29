@@ -245,9 +245,14 @@ struct Built {
 
 /// Compiles each program with our `main`, and gives the MIR of what that runs too.
 fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
+    let (allocator, allocator_digest, cgus) = crate::hosted_codegen_config(host.uses_hosted())?;
     let (mut known, mut plan, mut names) = (
         BTreeMap::new(),
-        Plan::new().for_hosted(host.uses_hosted()),
+        Plan::new().for_hosted(host.uses_hosted()).hosted_codegen(
+            allocator,
+            allocator_digest,
+            cgus,
+        ),
         BTreeMap::new(),
     );
     for (folder, entries) in wanted {
