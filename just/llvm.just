@@ -42,7 +42,7 @@ tv-unit *args:
 [group('test')]
 [positional-arguments]
 fuzz-mir *args:
-    mir2llvm-fuzz/run.sh "$@"
+    quest gate mir2llvm-fuzz/run.sh "$@"
 
 # Make a shared and a static library that C calls of these crates, which have a `[c]` in their snek.toml, from their MIR and with no Rust. It goes to .tmp/c, and `just fetch` gets the MIR. `--target windows-x64` makes it for another system than this host's, and `--target all` for each.
 [group('ffi')]

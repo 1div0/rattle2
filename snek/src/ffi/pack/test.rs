@@ -533,6 +533,88 @@ fn maven_coordinates_and_central_metadata() -> Tested {
     Ok(())
 }
 
+/// Stands in for `kotlinc`, which the ordinary shell doesn't have: it logs its arguments and gives one class.
+#[cfg(unix)]
+fn kotlin_tools(
+    folder: &Path,
+    bindings: &Path,
+    coroutines: Option<&Path>,
+) -> anyhow::Result<kotlin::Tools> {
+    let entry = |name: &str, text: &str| Entries::from([(name.into(), text.into())]);
+    fs::create_dir_all(folder.join("bin"))?;
+    fs::create_dir_all(folder.join("lib"))?;
+    archive::zip(
+        &folder.join("lib/kotlin-stdlib.jar"),
+        &entry("META-INF/MANIFEST.MF", "Implementation-Version: 2.5.0\n"),
+    )?;
+    archive::zip(&folder.join("class.jar"), &entry("Demo.class", "class"))?;
+    let compiler = folder.join("bin/kotlinc");
+    let script = "#!/bin/sh
+root=${0%/bin/kotlinc}
+echo \"$@\" >>\"$root/log\"
+while [ \"$1\" != -d ]; do shift; done
+cp \"$root/class.jar\" \"$2\"
+";
+    fs::write(&compiler, script)?;
+    crate::store::set_mode(&compiler, 0o755)?;
+    kotlin::Tools::installed(compiler, bindings, |it| {
+        (it == "COROUTINES").then_some(coroutines?.into())
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn kotlin_needs_coroutines_only_for_readers_and_leaves_no_jar() -> Tested {
+    let dir = tempfile::tempdir()?;
+    let root = &dir.path().join("packed");
+    let bindings = &root.join("bindings");
+    write(&bindings.join("compileOnly/FastNative.kt"), "")?;
+    write(&bindings.join("kotlin/Bindings.kt"), "")?;
+    let native = Entries::from([
+        ("linux-x64/libdemo_kt.so".into(), b"linux".to_vec()),
+        ("android-arm64/libdemo_kt.so".into(), b"android".to_vec()),
+    ]);
+    let facts = facts();
+    let mut pack = pack(root, &facts);
+    let installed = dir.path().join("kotlin");
+    let log = installed.join("log");
+    let pom = |files: &Entries| {
+        String::from_utf8_lossy(&files["META-INF/maven/ai.kixel/demo/pom.xml"]).into_owned()
+    };
+
+    // Neither the environment nor the installation has the coroutines.
+    pack.kotlin = Some(kotlin_tools(&installed, bindings, None)?);
+    let artifacts = pack.kotlin(&native)?;
+    assert_eq!(
+        artifacts,
+        ["demo-1.0.0-android.aar", "demo-1.0.0-maven.jar"]
+    );
+    let aar = unzip(&root.join(&artifacts[0]))?;
+    assert!(aar.contains_key("classes.jar") && aar.contains_key("jni/arm64-v8a/libdemo_kt.so"));
+    let manifest = String::from_utf8_lossy(&aar["AndroidManifest.xml"]);
+    assert!(manifest.contains("package=\"org.kixel.rattle.demo\""));
+    assert!(!pom(&unzip(&root.join(&artifacts[1]))?).contains("coroutines"));
+    assert!(!fs::read_to_string(&log)?.contains("coroutines"));
+    let mut left: Vec<_> = root
+        .read_dir()?
+        .map(|it| it.map(|it| it.file_name()))
+        .collect::<Result<_, _>>()?;
+    left.sort();
+    assert_eq!(left, ["bindings", &*artifacts[0], &*artifacts[1]]);
+
+    write(&bindings.join("kotlin/Readers.kt"), "")?;
+    let error = kotlin_tools(&installed, bindings, None).err().unwrap();
+    assert!(error.to_string().contains("set COROUTINES"), "{error}");
+    let jar = dir.path().join("coroutines.jar");
+    let version = "META-INF/kotlinx_coroutines_core.version";
+    archive::zip(&jar, &Entries::from([(version.into(), b"1.8.0".to_vec())]))?;
+    pack.kotlin = Some(kotlin_tools(&installed, bindings, Some(&jar))?);
+    let artifacts = pack.kotlin(&native)?;
+    assert!(pom(&unzip(&root.join(&artifacts[1]))?).contains("<version>1.8.0</version>"));
+    assert!(fs::read_to_string(&log)?.contains("coroutines.jar"));
+    Ok(())
+}
+
 #[test]
 fn xcframework_describes_the_slices_it_contains() -> Tested {
     let dir = tempfile::tempdir()?;

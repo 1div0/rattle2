@@ -34,7 +34,7 @@ pub struct Entry {
     exports: Vec<String>,
     /// Exports that `mir2llvm` refuses.
     untranslated: Vec<String>,
-    /// MIR's paths by what they are, if that isn't validated.
+    /// Unreached LLVM symbols and refused MIR paths.
     others: BTreeSet<(Kind, String)>,
     mode: Mode,
 }
@@ -167,7 +167,16 @@ fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -
         if it.kind == Kind::Validated || !listed && it.kind == Kind::Unreached {
             continue;
         }
-        let key = (it.kind, it.path.clone());
+        // Unreached functions are keyed by their complete LLVM symbol. The
+        // source comment can be shared by several generic instantiations.
+        let key = (
+            it.kind,
+            if it.kind == Kind::Unreached {
+                it.name.clone()
+            } else {
+                it.path.clone()
+            },
+        );
         if !entry.others.contains(&key) {
             is_fine = false;
             println!("  {:?}: {} {}", it.kind, it.name, it.path);
@@ -245,6 +254,9 @@ pub struct Run<'a> {
     /// Explicit job count only. Without one the solver race uses its own defaults.
     pub solver_jobs: Option<NonZeroUsize>,
 }
+
+#[cfg(test)]
+mod test;
 
 impl Run<'_> {
     pub fn select(&self, wanted: &BTreeSet<String>) -> Result<Vec<Entry>> {
