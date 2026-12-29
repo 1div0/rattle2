@@ -18,7 +18,7 @@ pub struct Header {
 pub const STD: &str = include_str!("../include/snek/std.h");
 
 /// How many words of 8 bytes C has as room for a hold. The crate with the C functions doesn't build if the runtime needs another number.
-pub const HOLD_WORDS: usize = 4;
+pub const HOLD_WORDS: usize = 5;
 
 pub fn header(abi: &Abi) -> Header {
     let mut writer = Writer {
@@ -208,9 +208,9 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
                 (_, Some(item)) => declare(&abi.ty(item), "", abi),
                 _ => "void".into(),
             };
-            let borrow = |name: String, ptr: String| {
+            let borrow = |name: String, _ptr: String| {
                 format!(
-                    "typedef struct {name} {{\n\t{ptr} *ptr;\n\tsize_t len;\n\tconst void *node;\n\tuint64_t epoch;\n}} {name};\n"
+                    "typedef struct {name} {{\n\t/* Private token. Construct it with the generated view function. */\n\tuint64_t _snek_opaque[4];\n}} {name};\n"
                 )
             };
             self.out += &comment(alone(object), "");
@@ -381,11 +381,11 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
                     "A borrow of the caller's own, which nothing checks: it has to stay as it is for as long as anything borrows from it. Copies \
                      and allocates nothing. {name}_clone makes a handle of its own. A null ptr is an empty one if len is 0, and else a null one."
                 ),
-                Some(view(&format!("const {item}"), &item)),
+                Some(view(&join(&name, "ref"), &format!("const {item}"), &item)),
             ),
             Own::ViewMut => (
                 format!("As {name}_view, for a function to change. Nothing else may use the bytes meanwhile."),
-                Some(view(&item, &item)),
+                Some(view(&join(&name, "mut"), &item, &item)),
             ),
             Own::ViewText => (
                 format!(
@@ -448,10 +448,8 @@ void {library}_release(const void *node, uint64_t epoch, bool is_mut, {library}_
 
 /// The borrow of C's own `ptr` and `len`, to which `pointee` is what `ptr` points at. An empty one gets an address that isn't null and is
 /// aligned, as Rattle's slices need. Any other null stays null, so that a call that needs it aborts.
-fn view(pointee: &str, item: &str) -> String {
-    format!(
-        "{{ ptr ? ptr : (len == 0 ? ({pointee} *)(uintptr_t)SNEK_ALIGNOF({item}) : NULL), len, NULL, 0 }}"
-    )
+fn view(name: &str, _pointee: &str, _item: &str) -> String {
+    format!("((({name}){{ {{(uint64_t)(uintptr_t)(ptr), (uint64_t)(len), 0, 0}} }}))")
 }
 
 /// The declaration of a function, whose result a caller must use if it gives the library's name.

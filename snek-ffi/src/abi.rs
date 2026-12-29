@@ -303,10 +303,7 @@ impl<'a> Abi<'a> {
             Own::Free,
             sig("free", vec![("self", handle(false))], Ty::Void),
         )];
-        let mut own = vec![("self", handle(true))];
-        if object.form.is_sliced() {
-            own.push(("status", status_out()));
-        }
+        let own = vec![("self", handle(true)), ("status", status_out())];
         all.push((Own::AsRef, sig("as_ref", own, Ty::Ref(i))));
         if let Some(item) = object.form.block() {
             let ptr = ("ptr", Ty::In(Box::new(self.ty(item))));

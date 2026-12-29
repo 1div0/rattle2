@@ -88,6 +88,15 @@ pub enum Reading<U: 'static> {
 impl<U: 'static> Borrow<U> {
     #[inline]
     #[total]
+    pub fn raw(&self) -> Option<(*const U, usize)> {
+        match self { Borrow::View(None) => None, Borrow::View(Some(items)) => Some((items.as_ptr(), items.len())), Borrow::Lent(_) => None }
+    }
+    #[inline]
+    #[total]
+    pub fn is_view(&self) -> bool { matches!(self, Borrow::View(_)) }
+
+    #[inline]
+    #[total]
     pub fn new(lent: Ref<U>) -> Borrow<U>
         ensures { (specs.cross.leads_to result ≡ Some lent.part.value) × (specs.cross.lender result ≡ Some lent.lend) }
     {
@@ -503,6 +512,15 @@ pub enum Writing {
 }
 
 impl Loan {
+    #[inline]
+    #[total]
+    pub fn raw(&self) -> Option<(*const u8, usize)> {
+        match self { Loan::View(None) => None, Loan::View(Some(bytes)) => Some((bytes.as_ptr(), bytes.len())), Loan::Lent(_) => None }
+    }
+    #[inline]
+    #[total]
+    pub fn is_view(&self) -> bool { matches!(self, Loan::View(_)) }
+
     /// Whoever keeps a loan copies it for each use.
     #[inline]
     #[total]
@@ -555,6 +573,14 @@ impl Loan {
             }
         }
     }
+}
+
+#[inline]
+#[total]
+pub fn ranges_overlap(a: Option<(*const u8, usize)>, b: Option<(*const u8, usize)>) -> Option<bool> {
+    let Some((a_at,a_len))=a else{return Some(false)}; let Some((b_at,b_len))=b else{return Some(false)};
+    if a_len==0 || b_len==0{return Some(false)}; let a=a_at as usize; let b=b_at as usize;
+    let Some(a_end)=a.checked_add(a_len) else{return None}; let Some(b_end)=b.checked_add(b_len) else{return None}; Some(a<b_end && b<a_end)
 }
 
 impl Writing {
