@@ -21,6 +21,7 @@ use crate::json::{list, object, optional, string, strings};
 use crate::private::Private;
 use crate::names::Names;
 use crate::tree::{arguments_of, id_of, other, path_of, tree};
+use crate::variance;
 use codegen::Unit;
 use std::fs;
 use syntax::{
@@ -168,17 +169,28 @@ fn conversions(crates: &Crates, roots: &mut Vec<String>) -> Result<String, Strin
 /// translation would lose the bound.
 struct Generics {
     lifetimes: Vec<String>,
+    /// The number of each of those among all lifetimes.
+    places: Vec<usize>,
     others: Vec<String>,
 }
 
 fn generics_of(generics: List<'_, Generic<'_>>) -> Generics {
-    let mut found = Generics { lifetimes: Vec::new(), others: Vec::new() };
+    let mut found = Generics { lifetimes: Vec::new(), places: Vec::new(), others: Vec::new() };
     let mut index = 0;
+    let mut place = 0;
     while let Some(it) = generics.get(index) {
         index += 1;
         let name = String::from(it.name().as_str());
         match it.kind() {
-            GenericKind::Lifetime { bounds } if bounds.is_empty() => found.lifetimes.push(name),
+            GenericKind::Lifetime { bounds } => {
+                if bounds.is_empty() {
+                    found.lifetimes.push(name);
+                    found.places.push(place);
+                } else {
+                    found.others.push(name);
+                }
+                place += 1;
+            }
             _ => found.others.push(name),
         }
     }
@@ -562,6 +574,7 @@ impl Reader<'_> {
                 Some((path, derived)) => (Some(path), derived),
                 None => (None, false),
             };
+            let variances = variance::of_lifetimes(&self.crates, self.private.units, ty, &generics.places);
             let order = if reprs.iter().any(|it| it == "C") { strings(&members.order) } else { String::from("[]") };
             let json = object(&[
                 field("c_order", order),
@@ -579,6 +592,7 @@ impl Reader<'_> {
                 field("is_sync", format!("{}", checked.has_marker(ty, "Sync"))),
                 field("lifetimes", strings(&generics.lifetimes)),
                 field("reprs", strings(&reprs)),
+                field("variances", strings(&variances)),
                 field("variants", optional(variants)),
             ])?;
             (json, drop)

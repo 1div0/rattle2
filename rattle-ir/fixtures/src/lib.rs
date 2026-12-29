@@ -27,7 +27,7 @@ mod test;
 mod types;
 
 use rattle_ir::interface::{
-    Field, Form, Impl, Interface, Owner, Parameter, Shape, Signature, Type, Variant,
+    Field, Form, Impl, Interface, Owner, Parameter, Shape, Signature, Type, Variance, Variant,
 };
 use rattle_ir::pkg::Package;
 use std::collections::BTreeMap;
@@ -250,6 +250,7 @@ fn shape(paths: &Paths, body: &[&Line]) -> Result<Shape> {
         is_sync: false,
         lifetimes: Vec::new(),
         reprs: Vec::new(),
+        variances: Vec::new(),
         variants: None,
     };
     let mut reader = Reader::new(paths);
@@ -267,7 +268,10 @@ fn shape(paths: &Paths, body: &[&Line]) -> Result<Shape> {
         let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
         match words[..] {
             [] => {}
-            ["lifetime", name] => it.lifetimes.push(name.to_owned()),
+            ["lifetime", name] => {
+                it.lifetimes.push(name.to_owned());
+                it.variances.push(Variance::Invariant);
+            }
             ["generic", name] => {
                 reader.generics.push(name.to_owned());
                 it.generics.push(name.to_owned());

@@ -314,6 +314,59 @@ fn widths_are_recorded_before_they_are_folded() {
     assert!(narrow.interface.needs_64bit.is_empty());
 }
 
+/// A type that may have a function pointer has only invariant lifetimes, and MIR has a private reference as the same address.
+#[test]
+fn lifetimes_vary_only_as_the_logic_allows() {
+    use rattle_ir::interface::Variance::{self, Contravariant, Covariant, Invariant};
+    let own = Package::read(&package_of("loudness")).expect("a package");
+    let expected: &[(&str, &[Variance])] = &[
+        ("Slice", &[Covariant]),
+        ("Listed", &[Covariant]),
+        ("Shown", &[Covariant]),
+        ("Outer", &[Covariant]),
+        ("Lent", &[Covariant, Invariant]),
+        ("Owner", &[Covariant]),
+        ("Taker", &[Contravariant]),
+        ("OwnerIn", &[Covariant]),
+        ("TakerIn", &[Contravariant]),
+        ("Celled", &[Invariant]),
+        ("Hidden", &[Invariant]),
+        ("Code", &[Invariant]),
+        ("HiddenCode", &[Invariant]),
+        ("Gives", &[Invariant]),
+        ("CodeIn", &[Invariant]),
+        ("CodeListed", &[Invariant]),
+        ("Hashed", &[Invariant]),
+        ("Nested", &[Invariant]),
+    ];
+    for (name, variances) in expected {
+        let it = &own.interface.types[&format!("loudness::vary::{name}")];
+        assert_eq!(it.variances, *variances, "{name}");
+    }
+    let count = |it: &&String| it.starts_with("loudness::vary::");
+    let count = own.interface.types.keys().filter(count).count();
+    assert_eq!(count, expected.len());
+    let reader = Package::read(&package_of("boundary")).expect("a package");
+    let reader = &reader.interface.types["boundary::owned::Reader"];
+    assert_eq!(reader.variances, [Covariant]);
+}
+
+#[test]
+fn variances_are_one_for_each_lifetime() {
+    let with = |variances: Value| {
+        let mut whole: Value = serde_json::from_slice(&package_of("boundary")).expect("JSON");
+        whole["interface"]["types"]["boundary::owned::Reader"]["variances"] = variances;
+        Package::read(&serde_json::to_vec(&whole).expect("JSON")).map(|_| ())
+    };
+    with(json!(["covariant"])).expect("one for its lifetime");
+    for (variances, count) in [(json!([]), 0), (json!(["covariant", "invariant"]), 2)] {
+        let error = with(variances).expect_err("another count");
+        let message = format!("Reader has {count} variances for 1 lifetimes");
+        assert!(error.contains(&message), "{error}");
+    }
+    with(json!(["bivariant"])).expect_err("no such variance");
+}
+
 /// `kuic_connection` only calls these, and a Rust function stands in for each.
 #[test]
 fn what_a_used_crate_promises_is_there() {

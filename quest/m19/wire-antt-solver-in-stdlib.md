@@ -14,7 +14,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 1. **Wire `solver` in `rattle/steps.py` and bump pin:**
    - Add `"antt:solver": "antt/lib/solver"` to `places` in [`rattle/steps.py`](/rattle/steps.py#L204) so `libraries("logic")` resolves `"//antt:solver": "solver"` from `bazel/BUILD.bazel` cleanly.
    - Bump `[rattle].commit` in [`snek.toml`](/snek.toml) to a `kixel-ai/rattle` commit containing [`kixel-ai/rattle#89`](https://github.com/kixel-ai/rattle/issues/89) (note: if `kixel-ai/rattle#56` is already an ancestor of that commit and [`/quest/m21/lower-relaxed-atomics-and-fences.md`](/quest/m21/lower-relaxed-atomics-and-fences.md) has not yet landed, coordinate or land `lower-relaxed-atomics-and-fences.md` first).
-   - Rebuild and upload the `x86_64-linux` and `aarch64-linux` (and `aarch64-darwin` if already pinned in `snek.toml`) `stdlib` bundles, confirming `checked_logic` includes `solver` with zero axioms.
+   - Rebuild and upload the `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` `stdlib` bundles, confirming `checked_logic` includes `solver` with zero axioms.
 
 2. **Verify `solver` end-to-end and update skills:**
    - Verify `snek lookup ring` / `snek lookup linarith` returns `from solver.Ring use ...` and `from solver.Linarith use ...` automatically via `logic.hashes`.
@@ -35,5 +35,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 ## Hosts
 
 - linux
+- macos - builds/uploads the `aarch64-darwin` `stdlib` bundle
 - x86_64 - builds/uploads x86-64 `stdlib` bundle and runs `just ci`
 - aarch64 - builds/uploads ARM64 `stdlib` bundle and runs `just ci`

@@ -3,7 +3,7 @@
 //! Rattle proves the MIR that produced these snapshots. This crate is a tested
 //! input-side check of the snapshot interface and makes no proof claim.
 
-use rattle_ir::interface::{Impl, Shape, Signature, Type};
+use rattle_ir::interface::{Impl, Shape, Signature, Type, Variance};
 use rattle_ir::pkg::Package;
 use serde::Deserialize;
 use serde_json::Value;
@@ -172,6 +172,10 @@ pub fn read_v1(json: &[u8]) -> Result<Package, String> {
             let derives = shape.get("derives").and_then(Value::as_array);
             let is_derived = derives.is_some_and(|all| all.iter().any(|it| it == "Drop"));
             shape.insert("is_derived_drop".into(), Value::Bool(is_derived));
+            // As `mir2rs` had them for each v1 package.
+            let lifetimes = shape.get("lifetimes").and_then(Value::as_array);
+            let variances = vec![Value::from("invariant"); lifetimes.map_or(0, Vec::len)];
+            shape.insert("variances".into(), Value::Array(variances));
             // v1 did not record private fields, so its C layout is unavailable.
             shape.insert("c_order".into(), Value::Array(Vec::new()));
         }
@@ -438,6 +442,17 @@ impl<'a> Comparator<'a> {
                     Finding::new(&p, format!("{name} changed")),
                     true,
                 );
+            }
+        }
+        if old.lifetimes == new.lifetimes {
+            let pairs = old.variances.iter().zip(&new.variances);
+            for (name, (was, is)) in new.lifetimes.iter().zip(pairs) {
+                if was != is {
+                    // Whoever has an invariant lifetime may use it for no other.
+                    let is_break = *was != Variance::Invariant;
+                    let reason = format!("lifetime {name} was {was} and is {is}");
+                    self.gate(path, is_break, Finding::new(&p, reason), is_break);
+                }
             }
         }
         for tr in ["Clone", "Debug", "PartialEq", "Eq", "Hash"] {
@@ -1076,6 +1091,7 @@ mod tests {
             is_sync: true,
             lifetimes: vec![],
             reprs: vec![],
+            variances: vec![],
             variants: None,
         }
     }
@@ -1128,6 +1144,7 @@ mod tests {
         {
             shape.remove("is_derived_drop");
             shape.remove("c_order");
+            shape.remove("variances");
         }
         for item in interface["impls"].as_array_mut().expect("impls") {
             let item = item.as_object_mut().expect("impl");
@@ -1149,7 +1166,11 @@ mod tests {
         }
         let old = read_v1(&serde_json::to_vec(&old).expect("v1 JSON")).expect("v1 baseline");
         let same = diff(&old, &current);
-        assert_eq!(same.level, Level::None, "{same:?}");
+        assert!(same.breaks.is_empty(), "{same:?}");
+        // What v1 took for invariant.
+        let mut additions = same.additions.iter();
+        assert!(additions.any(|it| it.path == "type boundary::owned::Reader"));
+        assert!(additions.all(|it| it.reason.contains("was invariant and is ")));
 
         let mut changed = current.clone();
         let removed = changed
@@ -1282,6 +1303,33 @@ mod tests {
             ..mixed
         };
         assert!(report(v1, past).breaks.is_empty());
+    }
+
+    #[test]
+    fn a_lifetime_that_varies_less_is_breaking() {
+        use Variance::{Contravariant, Covariant, Invariant};
+        let level = |old, new| {
+            let (mut a, mut b) = (package(), package());
+            for (package, variance) in [(&mut a, old), (&mut b, new)] {
+                let shape = Shape {
+                    lifetimes: vec!["'a".into(), "'b".into()],
+                    variances: vec![Covariant, variance],
+                    ..shape()
+                };
+                package.interface.types.insert("T".into(), shape);
+            }
+            let report = diff(&a, &b);
+            let all: Vec<_> = report.breaks.iter().chain(&report.additions).collect();
+            assert!(all.iter().all(|it| it.reason.contains("lifetime 'b was")));
+            (report.breaks.len(), report.additions.len())
+        };
+        for it in [Covariant, Contravariant] {
+            assert_eq!(level(Invariant, it), (0, 1));
+            assert_eq!(level(it, Invariant), (1, 0));
+            assert_eq!(level(it, it), (0, 0));
+        }
+        assert_eq!(level(Covariant, Contravariant), (1, 0));
+        assert_eq!(level(Contravariant, Covariant), (1, 0));
     }
 
     #[test]

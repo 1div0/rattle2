@@ -165,6 +165,28 @@ pub struct Field {
     pub ty: Type,
 }
 
+impl Display for Variance {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Variance::Covariant => "covariant",
+            Variance::Contravariant => "contravariant",
+            Variance::Invariant => "invariant",
+        })
+    }
+}
+
+/// How a type may be used for the same one with another lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Variance {
+    /// With a shorter one.
+    Covariant,
+    /// With a longer one.
+    Contravariant,
+    /// With no other. A lifetime that no field has is this too, and one of a type that may have a function pointer.
+    Invariant,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shape {
@@ -192,6 +214,8 @@ pub struct Shape {
     pub is_send: bool,
     pub is_sync: bool,
     pub lifetimes: Vec<String>,
+    /// How each of its lifetimes may vary.
+    pub variances: Vec<Variance>,
     /// What its `repr` says, such as `C` or `u8`. Without one, C can't know its layout.
     pub reprs: Vec<String>,
     /// `None` for a struct.

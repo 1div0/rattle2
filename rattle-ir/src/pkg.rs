@@ -54,6 +54,15 @@ impl Package {
             targets: whole.targets,
             ..whole.interface
         };
+        for (path, it) in &interface.types {
+            if it.variances.len() != it.lifetimes.len() {
+                return Err(format!(
+                    "this package is damaged: {path} has {} variances for {} lifetimes",
+                    it.variances.len(),
+                    it.lifetimes.len()
+                ));
+            }
+        }
         Ok(Package {
             program: decode::program(&whole.program)?,
             interface,

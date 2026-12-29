@@ -15,6 +15,7 @@ mod names;
 mod print;
 mod private;
 mod tree;
+mod variance;
 
 use base::{IdVec, ItemId};
 use codegen::Unit;

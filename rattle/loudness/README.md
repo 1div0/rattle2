@@ -28,4 +28,4 @@ Instructions, and the median time of five runs, on a shared Xeon 6973P-C:
 
 [The guide](../GUIDE.md#cores-low-level-helpers) says which of the other helpers are worth it. `just rs-bench loudness --wall` repeats the last two columns, but for picking the registers.
 
-[`width`](src/width.rt) has nothing to do with sound. Nothing calls it: it has each way to write a width that Rattle folds to 64 bits, for a **test** that [the package records them](../../docs/proving.md#the-package-of-a-crate).
+[`width`](src/width.rt) has nothing to do with sound. Nothing calls it: it has each way to write a width that Rattle folds to 64 bits, for a **test** that [the package records them](../../docs/proving.md#the-package-of-a-crate). [`vary`](src/vary.rt) has types whose lifetimes vary in each way, for a **test** of what the package says of them.
