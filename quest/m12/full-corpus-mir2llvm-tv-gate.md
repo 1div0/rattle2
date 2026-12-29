@@ -32,10 +32,13 @@ Implementation steps:
    - **SMT-validated:** Every permanent covered `[rs]`, `[c]`, and `[js]` crate's pre-`opt` LLVM IR across all 64-bit targets, `wasm32`, and multi-CGU `units.rs` splits against MIR (still pre-`opt`, operator-congruence floats).
    - **Tested only:** Coverage-completeness enforcement, negative controls confirming an uncovered permanent crate fails CI, solver orchestration, `opt`/`llc`/linkers, and `just ci`.
 
+## Required
+
+- [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - adds 64-bit C-library triples, `units.rs` multi-CGU validation, and `--all-targets` (PR `#708`)
+- [Close mir2llvm-tv intrinsic target-gating, module-header, unreached-aliasing, and provenance soundness bugs](/quest/m12/harden-mir2llvm-tv-soundness.md) - fixes `Subject::of_crate` for `[c]`/`[js]` and monomorphized `unreached` keys (PR `#703`)
+
 ## Related
 
-- [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - adds 64-bit triples, `units.rs` validation, and `--all-targets` (PR `#708`)
-- [Close mir2llvm-tv intrinsic target-gating, module-header, unreached-aliasing, and provenance soundness bugs](/quest/m12/harden-mir2llvm-tv-soundness.md) - fixes `Subject::of_crate` for `[c]`/`[js]` and monomorphized `unreached` keys (PR `#703`)
 - [Cross-check docs/catalog.py claims against snek status and mir2llvm-tv coverage](/quest/m9/verify-catalog-with-snek-status.md) - verifies docs match `coverage.toml`
 
 ## Hosts

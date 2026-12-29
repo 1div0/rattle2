@@ -20,6 +20,7 @@ Steps once native-Rattle `rs/qmux` lands on `moq-dev/moq` `main`:
 
 ## Required
 
+- [Retire moq_auth shadow port after moq graduation](/quest/m14/retire-moq-auth.md) - replaces local `rattle/kio` with `[external.kio]` first so `qmux_{order,streams}`'s transitive `kio` dependency does not hit `Error::Clash`
 - [Retire moq_mux_core and moq_jitter shadow ports after moq graduation](/quest/m14/retire-wave1/retire-moq-mux.md) - moves `rangemap` into `moq-dev/moq` first so `qmux_half` and `kuic_base` reuse one canonical external copy
 
 ## Related

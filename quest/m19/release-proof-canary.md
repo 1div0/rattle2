@@ -12,7 +12,7 @@ Decided 2026-12-29 (maintainer, `/quest-plan` vision/agents audit):
 - ✅ Gate `release.yml`'s `publish` job behind a `main`-only self-hosted proof canary (`public-async` for `x86_64-linux` + `public-async-arm64` for `aarch64-linux`, with `SNEK_STANDALONE_PROVE=1` and a pinned external consumer smoke check) once [`kixel-ai/dotfiles#2035`](https://github.com/kixel-ai/dotfiles/issues/2035) allowlists `snek/.github/workflows/release.yml@refs/heads/main` (rejected: continuing to promote `snek` releases to `--latest` with `SNEK_STANDALONE_PROVE=0`; paying for larger hosted runners without Nix/mbx cache).
 
 Verified baseline on `main`:
-- [`.github/workflows/release.yml`](/.github/workflows/release.yml) lines 84–96 run `snek/tests/standalone.sh` with `SNEK_STANDALONE_PROVE: "0"` on all four hosted runners, and `publish` depends only on `needs: build`.
+- [`.github/workflows/release.yml`](/.github/workflows/release.yml) lines 72–91 run `snek/tests/standalone.sh` with `SNEK_STANDALONE_PROVE: "0"` on all four hosted runners, and `publish` depends only on `needs: build`.
 - `HOSTS.md` allows `main`-only self-hosted runner jobs for allowlisted `kixel-ai` workflows; non-`main` `workflow_dispatch` dry runs must not target `public-async` / `public-async-arm64`.
 
 Implementation steps:
