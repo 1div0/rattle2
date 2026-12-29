@@ -622,7 +622,7 @@ fn build_native(
     }
     let next = AtomicUsize::new(0);
     let failed = Mutex::new(Vec::new());
-    let workers = std::thread::available_parallelism()?.get().min(jobs.len());
+    let workers = crate::jobs::bounded(jobs.len())?.min(jobs.len().max(1));
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
