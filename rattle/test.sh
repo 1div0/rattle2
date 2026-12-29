@@ -187,6 +187,9 @@ cp "$mir" "$work/mir"
 
 # `--write` plans the real print and interpreter steps. Their helper binaries are inputs to the
 # sandbox, not public proof exports, so recover the freshly recorded object by its output path.
+# The print step runs the program, which has to end well.
+cp "$program" "$work/main.rt"
+sed -i 's/result ≡ 6/result ≡ 0/; s/double(3) as u8/(double(3) - 6) as u8/' "$program"
 prove --write || fail "write answers"
 says 'rattle/test_program: proven'
 helper() {
@@ -250,6 +253,7 @@ done
 # The fixture manifest above only exists to make Snek build its real interpreter helper. Return to
 # the ordinary proof-only fixture before the rest of this script exercises release and fetch flows.
 echo 'deps = ["test_double"]' >rattle/test_program/snek.toml
+cp "$work/main.rt" "$program"
 
 # The write-only pass intentionally removes executable exports. Restore this output before the
 # cache-hit check below, so that the check compares two identical executable plans.

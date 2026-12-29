@@ -8,29 +8,30 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+compare=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/snek-compare.XXXXXX")
+trap 'rm -rf "$work" "$compare"' EXIT
 
 cc -std=c23 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	-o "$work/process_test" rattle/snek_runner/process_test.c
 "$work/process_test"
 
 rattle/snek.sh toolchain
-# Compare like-for-like snapshots. The bootstrap must never write to the native store.
-mkdir -p "$work/compare/snek"
-cp -a --reflink=auto "${XDG_CACHE_HOME:-$HOME/.cache}/snek/steps" "$work/compare/snek/steps"
+# Compare like-for-like snapshots, on the file system of the cache, whose files are linked. The bootstrap must never write to the native store.
+mkdir -p "$compare/snek"
+cp -a --reflink=auto "${XDG_CACHE_HOME:-$HOME/.cache}/snek/steps" "$compare/snek/steps"
 for dir in rattle git runners objects unpacked; do
-	ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/$dir" "$work/compare/snek/$dir"
+	ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/$dir" "$compare/snek/$dir"
 done
-mkdir "$work/compare/snek/unsafe-rust-runner"
-cp -a --reflink=auto "$work/compare/snek/steps" "$work/compare/snek/unsafe-rust-runner/steps"
-for dir in objects unpacked; do ln -s "../$dir" "$work/compare/snek/unsafe-rust-runner/$dir"; done
-XDG_CACHE_HOME=$work/compare rattle/snek.sh status --unsafe-rust-runner --json >"$work/marked.json"
+mkdir "$compare/snek/unsafe-rust-runner"
+cp -a --reflink=auto "$compare/snek/steps" "$compare/snek/unsafe-rust-runner/steps"
+for dir in objects unpacked; do ln -s "../$dir" "$compare/snek/unsafe-rust-runner/$dir"; done
+XDG_CACHE_HOME=$compare rattle/snek.sh status --unsafe-rust-runner --json >"$work/marked.json"
 jq -e '.runner_warning == "unverified (x86-64 rust override)" and (.crates | type == "array")' "$work/marked.json" >/dev/null
 jq -S .crates "$work/marked.json" >"$work/rust.json"
-XDG_CACHE_HOME=$work/compare rattle/snek.sh status --json | jq -S . >"$work/rattle.json"
+XDG_CACHE_HOME=$compare rattle/snek.sh status --json | jq -S . >"$work/rattle.json"
 diff "$work/rust.json" "$work/rattle.json"
 # The same answer with each receipt checked again.
-XDG_CACHE_HOME=$work/compare rattle/snek.sh status --json | jq -S . | diff "$work/rust.json" -
+XDG_CACHE_HOME=$compare rattle/snek.sh status --json | jq -S . | diff "$work/rust.json" -
 # Missing setup must never pick the Rust silently. A manually named program must actually run.
 mkdir -p "$work/cache/snek"
 # External pins are read-only Git checkouts. Share them so the missing-setup
@@ -54,10 +55,12 @@ if rattle/snek.sh status --runner "$(type -P false)" snek_plan >"$work/failed" 2
 # Neither the Rust nor another program publishes what it decided here, and an old variable picks nothing.
 mkdir -p "$work/own/snek"
 for dir in git rattle runners; do ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/$dir" "$work/own/snek/$dir"; done
-for publish in --write --upload; do
-	if XDG_CACHE_HOME=$work/own rattle/snek.sh prove "$publish" --unsafe-rust-runner snek_ledger >"$work/refused" 2>&1; then exit 1; fi
+for publish in "--write" "--write --upload"; do
+	# shellcheck disable=SC2086 # These are two flags.
+	if XDG_CACHE_HOME=$work/own rattle/snek.sh prove $publish --unsafe-rust-runner snek_ledger >"$work/refused" 2>&1; then exit 1; fi
 	grep -qF 'refuses --write and --upload' "$work/refused"
-	if XDG_CACHE_HOME=$work/own rattle/snek.sh prove "$publish" --runner "$(type -P false)" snek_ledger >"$work/refused" 2>&1; then exit 1; fi
+	# shellcheck disable=SC2086
+	if XDG_CACHE_HOME=$work/own rattle/snek.sh prove $publish --runner "$(type -P false)" snek_ledger >"$work/refused" 2>&1; then exit 1; fi
 	grep -qF 'refusing --write and --upload' "$work/refused"
 done
 SNEK_RUNNER=$(type -P false) XDG_CACHE_HOME=$work/own rattle/snek.sh status snek_key >/dev/null
