@@ -220,7 +220,9 @@ pub(super) fn dependencies<'a>(native: &'a Entries, target: &str) -> Result<Vec<
         let name = if framework {
             flags.next()
         } else if target.starts_with("windows-") {
-            flag.strip_suffix(".lib")
+            // MSVC's CRT is reported as /defaultlib:msvcrt by rustc.
+            flag.strip_prefix("/defaultlib:")
+                .or_else(|| flag.strip_suffix(".lib"))
         } else {
             flag.strip_prefix("-l")
         };

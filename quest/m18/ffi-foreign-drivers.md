@@ -1,0 +1,16 @@
+# [S] Verify Courier SDK links on Apple, Windows and Android
+
+## Goal
+
+Finish native SDK validation of the [foreign-driver implementation](/docs/snek-ffi.md#foreign-drivers) in [snek#693](https://github.com/kixel-ai/snek/pull/693). Linux x64 ran the packed C, Go and Python consumers under sanitizers. Linux ARM64 passed the cross-link and export checks. The other SDKs were unavailable on that Linux host.
+
+## Plan
+
+- On a Mac with Xcode and the four Rust targets installed, run `snek-ffi/drivers/test.sh mac-x64,mac-arm64,ios-arm64,ios-simulator-arm64` and the host consumer `snek-ffi/drivers/test.sh`.
+- With MSVC and the matching Windows SDK libraries on `LIB`, run `snek-ffi/drivers/test.sh windows-x64` and repeat for `windows-arm64` with that SDK environment. Check that a static client resolves the native dependencies reported by rustc.
+- With both NDK API 26 Clang drivers on `PATH` and the Rust targets installed, run `snek-ffi/drivers/test.sh android-x64,android-arm64`.
+- Fix any link or export mismatch on the relevant platform. Record the toolchains and results. These are tests of the SDK links and packaging. Only the 64-bit Rattle MIR is proven, conditional on [the driver contracts](/rattle/courier/imports.axioms).
+
+## Related
+
+- [The thread and channel fixture](/rattle/courier/README.md)

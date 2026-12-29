@@ -607,9 +607,26 @@ fn static_sdk_dependencies_are_ordered_names() -> Tested {
         ["System", "Security", "iconv"]
     );
     assert!(libs[1].framework);
+    files.insert("windows-x64/native-libs".into(), b"kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib /defaultlib:msvcrt".to_vec());
+    let windows = native::dependencies(&files, "windows-x64")?;
+    assert_eq!(windows.last().unwrap().name, "msvcrt");
+    assert!(windows.iter().any(|it| it.name == "synchronization"));
     for invalid in ["-framework", "-L/tmp", "-l../path", "-lSystem;message"] {
         files.insert(key.clone(), invalid.as_bytes().to_vec());
         assert!(native::dependencies(&files, "mac-arm64").is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn wheels_require_the_glibc_versions_they_import() -> Tested {
+    let old = "manylinux_2_28_aarch64";
+    assert_eq!(super::python::linux_tag(old, "")?, old);
+    let read = "Name: GLIBC_2.2.5\n    Name: GLIBC_2.34\nName: GLIBC_2.17\n";
+    assert_eq!(
+        super::python::linux_tag(old, read)?,
+        "manylinux_2_34_aarch64"
+    );
+    assert!(super::python::linux_tag(old, "Name: GLIBC_PRIVATE").is_err());
     Ok(())
 }

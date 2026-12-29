@@ -202,7 +202,13 @@ impl Library<'_> {
             // has no such name.
             let is_constant = |it: &str| {
                 let kinds = ["__real@", "__xmm@", "__ymm@", "__zmm@"];
-                target.is_windows() && kinds.iter().any(|kind| it.starts_with(kind))
+                // Rust std's ARM64 feature detector lives in .CRT$XCT.
+                // Link.exe needs the /INCLUDE symbol in the COFF object.
+                // It is never allowed in the DLL export table.
+                let lse = target == Target::WindowsArm64
+                    && it.starts_with("_RNvNtNtCs")
+                    && it.ends_with("_3std3sys18configure_builtins13RUST_LSE_INIT");
+                lse || (target.is_windows() && kinds.iter().any(|kind| it.starts_with(kind)))
             };
             let all = printed.lines().map(str::trim);
             Ok(all.filter(|it| !is_constant(it)).map(name).collect())
@@ -210,7 +216,7 @@ impl Library<'_> {
         self.check_names(names(&object, "--defined-only")?)?;
         let mut undefined = names(&object, "--undefined-only")?;
         if !self.drivers.is_empty() {
-            let drivers = self.compile_drivers(target, &work)?;
+            let drivers = self.compile_drivers(target)?;
             let mut supplied = BTreeSet::new();
             for archive in &drivers.archives {
                 supplied.extend(names(archive, "--defined-only")?);
@@ -223,6 +229,12 @@ impl Library<'_> {
             self.check_calls(options, &undefined, false)?;
             let filtered = self.combine(options, &work, &drivers)?;
             self.check_names(names(&filtered, "--defined-only")?)?;
+            let filtered = if target.is_windows() {
+                let references = names(&filtered, "--undefined-only")?;
+                self.coff_archive(&work, &drivers, !references.is_disjoint(&supplied))?
+            } else {
+                filtered
+            };
             let shared = self.link_sdk(options, folder, &drivers)?;
             self.check_shared(target, &shared)?;
             return self.finish(options, folder, shared, &filtered);
@@ -266,16 +278,20 @@ impl Library<'_> {
             // Otherwise it would keep what an older one had.
             std::fs::remove_file(&archive).map_err(|it| format!("{}: {it}", archive.display()))?;
         }
-        // Windows' format has the name of the object as it is given here.
-        run_within(
-            Command::new("llvm-ar")
-                .current_dir(&work)
-                // Without the time and the user, so that the same input gives the same file.
-                .arg("rcsD")
-                .arg(&archive)
-                .arg(object.file_name().ok_or("no object name")?),
-            self.limit,
-        )?;
+        if object.ends_with("linked.lib") {
+            std::fs::copy(object, &archive).map_err(|e| e.to_string())?;
+        } else {
+            // Windows' format has the name of the object as it is given here.
+            run_within(
+                Command::new("llvm-ar")
+                    .current_dir(&work)
+                    // Without the time and the user, so that the same input gives the same file.
+                    .arg("rcsD")
+                    .arg(&archive)
+                    .arg(object.file_name().ok_or("no object name")?),
+                self.limit,
+            )?;
+        }
         Ok(Built {
             import: target.is_windows().then(|| import(&shared)),
             shared,

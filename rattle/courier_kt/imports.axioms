@@ -11,7 +11,7 @@ axiom courier_raw::exchange, of the symbol `courier_driver_exchange`
         ensures { reply.new ≡ bytes.now };
 
 axiom courier_raw::open, of the symbol `courier_driver_open`
-    // Why: spawn failure returns null. Success transfers one fresh Rust allocation, which only close frees.
+    // Why: spawn failure returns null. The fresh worker can move between threads. Only exclusive borrows reach it and only close frees it.
     pub safe fn open() -> Option<Box<Worker>>;
 
 axiom jni_raw::address, of the symbol `GetDirectBufferAddress`

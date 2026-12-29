@@ -12,6 +12,7 @@ pub(super) struct Drivers {
     pub archives: Vec<PathBuf>,
     bitcode: Vec<PathBuf>,
     flags: Vec<String>,
+    search: Vec<String>,
 }
 
 impl Target {
@@ -73,9 +74,9 @@ impl Target {
 }
 
 impl Library<'_> {
-    pub(super) fn compile_drivers(&self, target: Target, work: &Path) -> Result<Drivers> {
+    pub(super) fn compile_drivers(&self, target: Target) -> Result<Drivers> {
         let mut drivers = Drivers::default();
-        for (index, relative) in self.drivers.iter().enumerate() {
+        for relative in &self.drivers {
             let manifest = self
                 .root
                 .join(relative)
@@ -114,7 +115,9 @@ impl Library<'_> {
             if target.is_windows() {
                 // MSVC has no relocatable link. Have the very same rustc invocation
                 // emit the single LTO unit of its staticlib for the COFF archive.
-                let bc = work.join(format!("driver{index}.bc"));
+                // Cargo can reuse a fresh build after the caller has removed
+                // its output folder. Keep the side output with the Cargo cache.
+                let bc = dir.join(target.rust()?).join("driver.bc");
                 cargo
                     .env("CARGO_PROFILE_RELEASE_LTO", "fat")
                     .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
@@ -127,6 +130,22 @@ impl Library<'_> {
             for line in output.lines() {
                 let message: Value =
                     serde_json::from_str(line).map_err(|e| format!("Cargo output: {e}"))?;
+                if message["reason"] == "build-script-executed" {
+                    // Include transitive -sys crates. These are build-host paths,
+                    // never part of the flags shipped with the static library.
+                    for value in message["linked_paths"].as_array().into_iter().flatten() {
+                        let path = value.as_str().ok_or("invalid Cargo linked_path")?;
+                        let (kind, path) = path.split_once('=').unwrap_or(("all", path));
+                        let flag = match kind {
+                            "framework" => "-F",
+                            "native" | "all" if target.is_windows() => "/libpath:",
+                            "native" | "all" => "-L",
+                            "dependency" | "crate" => continue,
+                            _ => return Err(format!("unsupported Cargo link search kind {kind}")),
+                        };
+                        drivers.search.push(format!("{flag}{path}"));
+                    }
+                }
                 if message["manifest_path"].as_str().map(Path::new) != Some(&manifest) {
                     continue;
                 }
@@ -240,6 +259,50 @@ impl Library<'_> {
         Ok(output)
     }
 
+    /// Replace only each staticlib's Rust LTO object. Keep any native
+    /// dependencies still referenced by the combined object, including
+    /// raw-dylib import records, compiler builtins and bundled C objects.
+    pub(super) fn coff_archive(
+        &self,
+        work: &Path,
+        drivers: &Drivers,
+        needs_native: bool,
+    ) -> Result<PathBuf> {
+        let archive = work.join("linked.lib");
+        if archive.exists() {
+            std::fs::remove_file(&archive).map_err(|e| e.to_string())?;
+        }
+        let ar = |op: &str, paths: &[&Path]| {
+            run_within(
+                Command::new("llvm-ar")
+                    .current_dir(work)
+                    .arg(op)
+                    .args(paths),
+                self.limit,
+            )
+        };
+        ar("rcsD", &[&archive, Path::new("filtered.o")])?;
+        if needs_native {
+            for lib in &drivers.archives {
+                let list = ar("t", &[lib])?;
+                let name = lib
+                    .file_stem()
+                    .and_then(|it| it.to_str())
+                    .ok_or("invalid Cargo library name")?;
+                let prefix = format!("{name}-");
+                let mut rust = list
+                    .lines()
+                    .filter(|it| it.starts_with(&prefix) && it.ends_with(".rcgu.o"));
+                let (Some(object), None) = (rust.next(), rust.next()) else {
+                    return Err(format!("expected one Rust LTO object in {}", lib.display()));
+                };
+                ar("qLD", &[&archive, lib])?;
+                ar("dsD", &[&archive, Path::new(object)])?;
+            }
+        }
+        Ok(archive)
+    }
+
     pub(super) fn link_sdk(
         &self,
         options: &Options,
@@ -248,10 +311,12 @@ impl Library<'_> {
     ) -> Result<PathBuf> {
         let (target, name) = (options.target, self.name);
         let mut link = target.sdk_linker()?;
-        link.current_dir(folder);
+        link.current_dir(folder).args(&drivers.search);
         let file = if target.is_windows() {
             let file = format!("{name}.dll");
-            link.arg("work/whole.o").args(&drivers.archives);
+            // Link the very archive that static consumers get. MSVC must
+            // resolve all of it with only its SDK dependencies and host DLLs.
+            link.arg("work/linked.lib");
             self.add_dlls(&mut link, target, folder)?;
             link.args(self.exports.iter().map(|it| format!("/export:{it}")));
             link.arg(format!("/out:{file}"))
@@ -300,7 +365,11 @@ impl Library<'_> {
                 link.arg("-Wl,-z,defs");
             }
             if target.is_android() {
-                link.arg("-Wl,-z,max-page-size=16384");
+                // An emulated TLS destructor may outlive dlclose.
+                link.args(["-Wl,-z,max-page-size=16384", "-Wl,-z,nodelete"]);
+            }
+            if options.has_debug {
+                link.arg("-Wl,--build-id=sha1");
             }
             // Let the SDK linker select archive members and COMDAT groups
             // itself, including constructor pairs from sanitizer runtimes.
