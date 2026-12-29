@@ -11,7 +11,7 @@ Non-goals: modifying [`rattle/ffi_runtime`](/rattle/ffi_runtime)'s core task sta
 
 ## Plan
 
-Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Kotlin + Node async bindings into their own parallel `[S]` quest gated on [`ffi_runtime::task`](/rattle/ffi_runtime/src/task.rt) and [`/quest/m13/spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md) (rejected: bundling Kotlin/Node with Python/Go/Swift in one `[L]` quest).
+Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Kotlin + Node async bindings into their own parallel `[S]` quest gated on [`ffi_runtime::task`](/rattle/ffi_runtime/src/task.rt) and [the direct trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) (rejected: bundling Kotlin/Node with Python/Go/Swift in one `[L]` quest).
 
 1. **Kotlin `suspend` coroutines & JNI keep-alive (`snek-ffi/src/kotlin.rs`):**
    - Emit `suspend` functions using `suspendCancellableCoroutine` backed by the native task handle and callback-once JNI bridge, cancelling the native handle on `invokeOnCancellation`, preserving `Reference.reachabilityFence` / Android API 26+ handle keep-alive semantics, and releasing global JNI references cleanly on every completion/cancellation path.
@@ -23,12 +23,9 @@ Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Kotlin + Node async bi
    - **Proven:** 64-bit Rattle MIR of `rattle/ffi_runtime`'s task state machine (already proved by [`ffi_runtime::task`](/rattle/ffi_runtime/src/task.rt)).
    - **Tested only:** Kotlin `java -Xcheck:jni` coroutine cancel-vs-complete and keep-alive race tests, Node/Bun/Deno `Promise` + `AbortSignal` race and ASan/TSan tests, and `just ci`.
 
-## Required
-
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - settles whether Kotlin and Node bindings use generated `.rt` glue crates or direct `mir2llvm` trampolines
-
 ## Related
 
+- [Direct mir2llvm FFI trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) - settled as no-go for a cutover, so bindings stay on generated `.rt` glue
 - [Node](/docs/snek-ffi.md#node) - documents the Node addon generator extended here
 - [Async Python asyncio bindings and post-fork safety in snek ffi](/quest/m18/ffi-async-python-and-fork.md) - parallel sibling `m18` async quest
 - [Async Go and Swift bindings with cancellation in snek ffi](/quest/m18/ffi-async-go-and-swift.md) - parallel sibling `m18` async quest

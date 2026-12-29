@@ -12,7 +12,7 @@ use crate::ir::{
     Api, Arg, AsyncFunction, Closure, Enum, Form, Function, Int, Mutability, Param, Type, each,
 };
 use crate::name::{escape, join, member, parameter, single, snake};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A C type, as a parameter, field or return value takes it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -338,10 +338,7 @@ impl<'a> Abi<'a> {
             Own::Free,
             sig("free", vec![("self", handle(false))], Ty::Void),
         )];
-        let mut own = vec![("self", handle(true))];
-        if object.form.is_sliced() {
-            own.push(("status", status_out()));
-        }
+        let own = vec![("self", handle(true)), ("status", status_out())];
         all.push((Own::AsRef, sig("as_ref", own, Ty::Ref(i))));
         if let Some(item) = object.form.block() {
             let ptr = ("ptr", Ty::In(Box::new(self.ty(item))));
@@ -432,13 +429,28 @@ impl<'a> Abi<'a> {
         for (i, it) in api.objects.iter().enumerate() {
             let what = format!("the type {}", it.path.join("::"));
             self.claim(self.object(i), what.clone())?;
-            self.claim(join(&self.object(i), "ref"), what.clone())?;
+            let mut borrows = vec!["ref"];
             if it.form.is_bytes() {
-                self.claim(join(&self.object(i), "mut"), what.clone())?;
+                borrows.push("mut");
+            }
+            for borrow in borrows {
+                let borrow = join(&self.object(i), borrow);
+                self.claim(borrow.clone(), what.clone())?;
+                self.claim(format!("{borrow}_is_some"), what.clone())?;
+                if it.form.is_sliced() {
+                    self.claim(format!("{borrow}_len"), what.clone())?;
+                }
+                if it.form.is_readable() {
+                    self.claim(format!("{borrow}_hold"), what.clone())?;
+                }
             }
             for (_, sig) in self.own(i) {
                 self.claim(sig.name, what.clone())?;
             }
+        }
+        for i in self.returned() {
+            let what = format!("the type {}", api.objects[i].path.join("::"));
+            self.claim(format!("{}_callback_check", self.object(i)), what)?;
         }
         for (owner, it) in api.all() {
             let what = format!("the function {}", it.path.join("::"));
@@ -457,6 +469,21 @@ impl<'a> Abi<'a> {
             self.claim_type(&ty)?;
         }
         Ok(())
+    }
+
+    /// The types with a handle that a callback returns, which C++ checks before the library takes one.
+    pub fn returned(&self) -> BTreeSet<usize> {
+        let mut all = BTreeSet::new();
+        for param in self.api.all().flat_map(|(_, it)| &it.params) {
+            if let Type::Closure(closure) = param.ty.base() {
+                for ty in [&closure.ok].into_iter().chain(&closure.err) {
+                    if let Type::Object(i) = ty.some() {
+                        all.insert(*i);
+                    }
+                }
+            }
+        }
+        all
     }
 
     fn claim_enum(&mut self, i: usize, it: &Enum, what: &str) -> Result<(), String> {
@@ -493,14 +520,15 @@ impl<'a> Abi<'a> {
 }
 
 /// What each library has of its own.
-const RUNTIME: [&str; 7] = [
+const RUNTIME: [&str; 8] = [
     "contract",
     "status_message",
     "status_holder",
     "must_use",
     "hold",
-    "hold_room",
-    "release",
+    "hold_release",
+    "hold_ptr",
+    "hold_len",
 ];
 
 const ASYNC_RUNTIME: [&str; 9] = [

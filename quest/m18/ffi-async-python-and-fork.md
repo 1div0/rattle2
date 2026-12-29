@@ -8,7 +8,7 @@ Non-goals: modifying [`rattle/ffi_runtime`](/rattle/ffi_runtime)'s core task sta
 
 ## Plan
 
-Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Python async + post-`fork` safety into its own parallel `[S]` quest gated on [`ffi_runtime::task`](/rattle/ffi_runtime/src/task.rt) and [`/quest/m13/spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md) so Python codegen builds directly on the settled `m13` glue architecture without rework (rejected: implementing Python async glue ahead of PR #643's glue spike).
+Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Python async + post-`fork` safety into its own parallel `[S]` quest gated on [`ffi_runtime::task`](/rattle/ffi_runtime/src/task.rt) and [the direct trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) so Python codegen builds directly on the settled `m13` glue architecture without rework (rejected: implementing Python async glue ahead of PR #643's glue spike).
 
 1. **`asyncio` integration & cancellation (`snek-ffi/src/python.rs`):**
    - Emit async Python methods that prefer the running `asyncio` event loop, schedule callback-once resolution back onto that loop safely across threads (`call_soon_threadsafe`), and cancel the native task handle when the Python coroutine/future is cancelled (destroying any racing completed result or error without leaking Python references or native handles).
@@ -22,12 +22,9 @@ Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Python async + post-`f
    - **Proven:** 64-bit Rattle MIR of `rattle/ffi_runtime`'s task state machine and lifecycle hooks (already proved by [`ffi_runtime::task`](/rattle/ffi_runtime/src/task.rt)).
    - **Tested only:** Python `asyncio` completion, concurrent cancel-vs-complete races, `atexit` drain, and `os.fork()` child `RuntimeError` + clean-exit tests under ASan/TSan on `cp311-abi3`, `cp315-abi3`, and free-threaded `cp315-abi3t` via `just ci`.
 
-## Required
-
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - settles whether Python bindings use generated `.rt` glue crates or direct `mir2llvm` trampolines
-
 ## Related
 
+- [Direct mir2llvm FFI trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) - settled as no-go for a cutover, so bindings stay on generated `.rt` glue
 - [Async Go and Swift bindings with cancellation in snek ffi](/quest/m18/ffi-async-go-and-swift.md) - parallel sibling `m18` async quest
 - [Async Kotlin coroutines and Node Promise bindings in snek ffi](/quest/m18/ffi-async-kotlin-and-node.md) - parallel sibling `m18` async quest
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover

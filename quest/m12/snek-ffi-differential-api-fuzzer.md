@@ -38,7 +38,7 @@ Implementation steps:
 
 - [Add scheduled deep differential fuzzing across MIR, Rattle, ThinLTO, and allocators](/quest/m12/scheduled-deep-differential-fuzzing.md) - runs deep nightly campaigns of this fuzzer on `public-async`
 - [Harden mir2llvm C and JNI boundary validation under Facts::ALL](/quest/m13/harden-c-and-jni-boundary-validation.md) - closes C/JNI entry validation bugs that adversarial fuzzing targets
-- [Replace forgeable FFI borrow handles and close unchecked View aliasing across C, C++, Go, and Kotlin](/quest/m13/ffi-opaque-borrows-and-view-aliasing.md) - sibling borrow/aliasing hardening
+- [Replace forgeable FFI borrow handles and close unchecked View aliasing across C, C++, Go, and Kotlin](https://github.com/kixel-ai/snek/pull/692) - sibling borrow/aliasing hardening
 
 ## Hosts
 
