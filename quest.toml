@@ -30,20 +30,39 @@ shell = [
   "nix/shells/tv.nix",
 ]
 
-# Only tasks that run these programs depend on their sources. Independent Cargo tasks keep their own target
-# directories so they can build in parallel, even when they use the same profile.
-[setup.snek]
+# Both builds share Cargo's intermediate files and lock. Only the final executables go in separate folders.
+# Fetch needs the FFI generator but no Rust translator. Keep it and its consumers independent of mir2rs.
+[setup.ffi-tools]
 inputs = [
   "*/Cargo.toml",
   "Cargo.*",
   "generated/*/Cargo.toml",
   "mir2llvm/**",
-  "mir2rs/**",
-  "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
-  "rattle/snek.sh",
+  "rattle/corpus/join/**",
+  "rattle/cpython/**",
+  "rattle/cpython_glue/**",
+  "rattle/cpython_raw/**",
+  "rattle/cpython_values/**",
+  "rattle/ffi_free/**",
+  "rattle/ffi_parked/**",
+  "rattle/ffi_runtime/**",
+  "rattle/history/**",
+  "rattle/hosted/compiler.py",
+  "rattle/hosted/make.py",
+  "rattle/hosted/pack.py",
+  "rattle/hosted/src/**",
+  "rattle/interpret.sh",
+  "rattle/interpret/**",
+  "rattle/jni_raw/**",
+  "rattle/lines/**",
+  "rattle/mirtext/**",
+  "rattle/napi_raw/**",
+  "rattle/napi_values/**",
+  "rattle/record/**",
   "rattle/sha256/**",
+  "rattle/snek.sh",
   "rattle/snek_builds/**",
   "rattle/snek_key/**",
   "rattle/snek_ledger/**",
@@ -51,20 +70,28 @@ inputs = [
   "rattle/snek_runner/**",
   "rattle/snek_schedule/**",
   "rattle/snek_standing/**",
+  "rattle/steps.py",
   "record/marks/Cargo.toml",
   "rust-toolchain.toml",
   "snek-ffi/**",
-  "snek-release/**",
   "snek-ts/**",
+  "snek.toml",
   "snek/**",
-  "snek-semver/**",
 ]
-run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-semver --lib -p snek-ffi --example replay --example bind"
+run = """
+CARGO_BUILD_BUILD_DIR="$PWD/.tmp/targets/setup" cargo build -q --target-dir .tmp/targets/setup/ffi \
+  -p snek --no-default-features --features ffi,llvm --bin snek -p snek-ffi --example replay --example bind
+"""
+
+[setup.snek]
+after = ["ffi-tools"]
+inputs = ["mir2rs/**", "mir2rs-rt/**", "snek-release/**", "snek-semver/**"]
+run = "cargo build -q --target-dir .tmp/targets/setup -p snek --bin snek -p snek-semver --lib"
 
 # The MIR that this host lacks, from the releases of this repository. It fails if a crate was edited since its MIR was made.
 [setup.mir]
-after = ["snek"]
-run = ".tmp/targets/setup/debug/snek fetch"
+after = ["ffi-tools"]
+run = ".tmp/targets/setup/ffi/debug/snek fetch"
 
 [tests.remote-sync]
 tier = "gate"
@@ -126,6 +153,13 @@ python3 docs/catalog_test.py
 tier = "gate"
 phase = "fast"
 after = ["snek", "mir"]
+# The setup inputs cover the executable. Upload checks the objects named by these files.
+paths = [
+  "snek.toml",
+  "rattle/**/mir/**",
+  "rattle/**/snek.toml",
+  "rattle/**/lines.sha256",
+]
 # The releases aren't in Git.
 cache = false
 run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --check'
@@ -212,6 +246,25 @@ fi
 tier = "gate"
 # It has no LLVM, so on ARM64 it takes the tools that the proofs compiled again after an edit.
 after = ["mir", "prove", "snek"]
+# In addition to the full build and proof inputs, what standalone.sh copies into its own repositories.
+paths = [
+  "snek/tests/**",
+  "snek.toml",
+  "flake.lock",
+  "flake.nix",
+  "nix/shells/default.nix",
+  "rattle/c_abi/**",
+  "rattle/c_abi_models/**",
+  "rattle/c_abi_raw/**",
+  "rattle/slab/**",
+  "rattle/slab_c/**",
+  "rattle/slab_node/**",
+  "rattle/slab_node_raw/**",
+  "rattle/slab_py/**",
+  "rattle/slab_pyraw/**",
+  "rattle/slab_store/**",
+  "rattle/spike/**",
+]
 # As above, and other hosts translate what the releases have.
 cache = false
 run = """
@@ -699,7 +752,7 @@ paths = [
 after = ["mir"]
 run = """
 # The translator reads the sources of a web package, and `moq_mux_core` has some of another repository.
-.tmp/targets/setup/debug/snek fetch --sources moq_mux_core
+.tmp/targets/setup/ffi/debug/snek fetch --sources moq_mux_core
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-web"
 nix/with-llvm.sh cargo test -p mir2llvm --test web
 """
@@ -750,6 +803,8 @@ cargo test -p mir2llvm-tv --no-run
 nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv"'
 """
 
+# Repo::manifest validates every snek.toml. The committed glue test also walks every library's modules.
+# The native suites below only read source modules of the libraries they bind and their dependencies.
 # That each `api.json` is of its crate's MIR and the glue in rattle/, or what Git has the hashes of, is what `snek ffi` writes now, what a leaf call is, and the runtime of Python's glue.
 [tests.snek-ffi]
 tier = "gate"
@@ -760,8 +815,7 @@ paths = [
   "ffi/api.json",
   "ffi/library.toml",
   "generated/*/Cargo.toml",
-  "mir2rs/**",
-  "mir2rs-rt/**",
+  "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/api.json",
@@ -782,7 +836,45 @@ paths = [
   "stand-ins/**",
 ]
 after = ["mir"]
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi'
+run = '''
+# Use snek's own dependency walk, including the library-only crates of multi-crate bindings.
+python3 - <<'PYTHON'
+import subprocess, tomllib
+from functools import cache
+from pathlib import Path
+
+@cache
+def dependencies(crate):
+    return subprocess.check_output([".tmp/targets/setup/ffi/debug/snek", "list", crate], text=True).splitlines()
+
+tests = tomllib.loads(Path("quest.toml").read_text())["tests"]
+suites = {
+    "snek-ffi-c": "boundary kept lent moq_wire slab",
+    "snek-ffi-libraries": "ffi snek-ffi/replay/sessions",
+    "snek-ffi-python": "boundary moq_wire slab waits ffi",
+    "snek-ffi-kotlin": "slab moq_auth moq_wire moq_track snek-ffi/kotlin/gates ffi",
+    "snek-ffi-javascript": "kept moq_wire slab",
+    "ffi-release-reproduce": "slab",
+    "ffi-release-consume": "moq_wire",
+    "ffi": "ffi",
+}
+for name, libraries in suites.items():
+    paths = tests[name]["paths"]
+    for library in libraries.split():
+        manifest = Path(library, "library.toml")
+        crates = [library]
+        if manifest.exists():
+            crates = [it["crate"] for it in tomllib.loads(manifest.read_text())["crates"]]
+        for crate in crates:
+            for folder in dependencies(crate):
+                if folder.startswith("external/"):
+                    continue
+                source = f"rattle/{folder}/src/**"
+                if source not in paths and f"rattle/{folder}/**" not in paths:
+                    raise SystemExit(f"[tests.{name}] lacks {source} for {library}")
+PYTHON
+CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi
+'''
 
 # Every C function of four crates, called from C, C++ and Go, with AddressSanitizer. LLVM makes the libraries of proven MIR.
 [tests.snek-ffi-c]
@@ -793,12 +885,27 @@ paths = [
   "Cargo.*",
   "flake.lock",
   "mir2llvm/**",
-  "mir2rs/**",
-  "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
+  "rattle/boundary/src/**",
+  "rattle/clock/src/**",
+  "rattle/codec/src/**",
+  "rattle/kept/src/**",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/lent/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/parcel/src/**",
+  "rattle/paths/src/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/moq_wire/api.json",
+  "rattle/slab/api.json",
   "rattle/boundary/mir/**",
   "rattle/boundary_c/**",
   "rattle/kept/mir/**",
@@ -853,11 +960,11 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
-export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/debug/examples/bind"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
+export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/test.sh
 '''
 
@@ -874,12 +981,74 @@ paths = [
   "ffi/test.cpp",
   "flake.lock",
   "mir2llvm/**",
-  "mir2rs/**",
-  "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
+  "rattle/flate/flate_blocks/src/**",
+  "rattle/flate/flate_deflate/src/**",
+  "rattle/flate/flate_flush/src/**",
+  "rattle/flate/flate_inflate/src/**",
+  "rattle/ietf_namespaces/src/**",
+  "rattle/ietf_publish/src/**",
+  "rattle/ietf_requests/src/**",
+  "rattle/ietf_setup/src/**",
+  "rattle/ietf_tracks/src/**",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/kixel_node/src/**",
+  "rattle/kixel_relay/src/**",
+  "rattle/kixel_route/src/**",
+  "rattle/lite_parts/src/**",
+  "rattle/moq_auth/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_data/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_ietf_session/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_mux_core/src/**",
+  "rattle/moq_net/src/**",
+  "rattle/moq_session/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/origin_index/src/**",
+  "rattle/origin_route/src/**",
+  "rattle/paths/src/**",
+  "rattle/range_checks/src/**",
+  "rattle/rangemap/src/**",
+  "rattle/session_answer/src/**",
+  "rattle/session_asks/src/**",
+  "rattle/session_checks/src/**",
+  "rattle/session_control/src/**",
+  "rattle/session_datagrams/src/**",
+  "rattle/session_edge/src/**",
+  "rattle/session_feed/src/**",
+  "rattle/session_frames/src/**",
+  "rattle/session_lists/src/**",
+  "rattle/session_owed/src/**",
+  "rattle/session_parts/src/**",
+  "rattle/session_ranges/src/**",
+  "rattle/session_routes/src/**",
+  "rattle/session_serve/src/**",
+  "rattle/session_streams/src/**",
+  "rattle/session_tracks/src/**",
+  "rattle/session_wants/src/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/track_datagrams/src/**",
+  "rattle/track_demand/src/**",
+  "rattle/track_engine/src/**",
+  "rattle/track_late/src/**",
+  "rattle/track_ledger/src/**",
+  "rattle/track_parts/src/**",
+  "rattle/wants_checks/src/**",
+  "rattle/zlib/bytes/src/**",
+  "rattle/zlib/common/src/**",
+  "rattle/zlib/format/src/**",
+  "rattle/zlib/inflate/src/**",
+  "rattle/zlib/lemmas/src/**",
+  "rattle/moq_wire/api.json",
+  "rattle/slab/api.json",
+  "ffi/api.json",
   "rattle/moq_auth/mir/**",
   "rattle/moq_ietf_session/mir/**",
   "rattle/moq_mux_core/mir/**",
@@ -932,11 +1101,11 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
-export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/debug/examples/bind"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
+export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/libraries.sh
 '''
 
@@ -1134,12 +1303,30 @@ paths = [
   "generated/slab/**",
   "generated/spike/**",
   "mir2llvm/**",
-  "mir2rs/**",
-  "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
+  "rattle/boundary/src/**",
+  "rattle/clock/src/**",
+  "rattle/codec/src/**",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/moq_auth/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_mux_core/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/parcel/src/**",
+  "rattle/paths/src/**",
+  "rattle/rangemap/src/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/waits/src/**",
+  "rattle/moq_wire/api.json",
+  "rattle/slab/api.json",
+  "ffi/api.json",
   "rattle/*_py/**",
   "rattle/*_pyraw/**",
   "rattle/boundary/mir/**",
@@ -1193,10 +1380,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 snek-ffi/python/test.sh
 '''
 
@@ -1216,12 +1403,34 @@ paths = [
   "generated/slab/**",
   "generated/spike/**",
   "mir2llvm/**",
-  "mir2rs/**",
-  "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/moq_auth/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_mux_core/src/**",
+  "rattle/moq_track/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/paths/src/**",
+  "rattle/rangemap/src/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/track_datagrams/src/**",
+  "rattle/track_demand/src/**",
+  "rattle/track_engine/src/**",
+  "rattle/track_late/src/**",
+  "rattle/track_ledger/src/**",
+  "rattle/track_parts/src/**",
+  "rattle/track_subscriber/src/**",
+  "rattle/waits/src/**",
+  "rattle/moq_wire/api.json",
+  "rattle/slab/api.json",
+  "ffi/api.json",
   "rattle/*_kt/**",
   "rattle/moq_auth/mir/**",
   "ffi/library.toml",
@@ -1273,10 +1482,10 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 nix develop .#kotlin --command snek-ffi/kotlin/test.sh
 '''
 
@@ -1295,12 +1504,22 @@ paths = [
   "generated/moq_wire/**",
   "generated/slab/**",
   "mir2llvm/**",
-  "mir2rs/**",
-  "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
+  "rattle/kept/src/**",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/paths/src/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/moq_wire/api.json",
+  "rattle/slab/api.json",
   "rattle/*_node/**",
   "rattle/*_node_raw/**",
   "rattle/kept/mir/**",
@@ -1348,9 +1567,9 @@ paths = [
   "flake.nix",
   "nix/shells/default.nix",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
 snek-ffi/javascript/test.sh
 '''
 
@@ -1373,11 +1592,8 @@ paths = [
   "generated/*/Cargo.toml",
   "generated/build.rs",
   "generated/lib.rs",
-  "generated/moq_wire/**",
   "generated/slab/**",
   "mir2llvm/**",
-  "mir2rs-rt/**",
-  "mir2rs/**",
   "nix/pythons.nix",
   "nix/shells/default.nix",
   "nix/shells/go.nix",
@@ -1386,9 +1602,9 @@ paths = [
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
-  "rattle/*_node/**",
-  "rattle/*_node_raw/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/slab/api.json",
   "rattle/corpus/join/**",
   "rattle/cpython/**",
   "rattle/cpython_glue/**",
@@ -1408,8 +1624,6 @@ paths = [
   "rattle/lines/**",
   "rattle/lines/make.py",
   "rattle/mirtext/**",
-  "rattle/moq_wire/mir/**",
-  "rattle/moq_wire_*/**",
   "rattle/napi_raw/**",
   "rattle/napi_values/**",
   "rattle/record/**",
@@ -1432,13 +1646,13 @@ paths = [
   "snek/**",
   "stand-ins/**",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
 ffi/release/reproduce.sh slab --lang python,swift,kotlin,c,cpp,go,node,web
 '''
 
-# The same of `moq_wire` for this host, and that each package works where it is installed, with nothing of this checkout.
+# Install each package of `moq_wire` for this host, and use it with nothing of this checkout.
 [tests.ffi-release-consume]
 tier = "gate"
 paths = [
@@ -1451,10 +1665,7 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "generated/moq_wire/**",
-  "generated/slab/**",
   "mir2llvm/**",
-  "mir2rs-rt/**",
-  "mir2rs/**",
   "nix/pythons.nix",
   "nix/shells/default.nix",
   "nix/shells/go.nix",
@@ -1463,9 +1674,15 @@ paths = [
   "rattle-ir/**",
   "rattle-lower/**",
   "rattle/**/snek.toml",
-  "rattle/**/src/lib.rt",
-  "rattle/*_node/**",
-  "rattle/*_node_raw/**",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/paths/src/**",
+  "rattle/moq_wire/api.json",
   "rattle/corpus/join/**",
   "rattle/cpython/**",
   "rattle/cpython_glue/**",
@@ -1491,8 +1708,6 @@ paths = [
   "rattle/napi_values/**",
   "rattle/record/**",
   "rattle/sha256/**",
-  "rattle/slab/mir/**",
-  "rattle/slab_*/**",
   "rattle/snek.sh",
   "rattle/snek_builds/**",
   "rattle/snek_key/**",
@@ -1509,10 +1724,10 @@ paths = [
   "snek/**",
   "stand-ins/**",
 ]
-after = ["snek", "mir"]
+after = ["mir"]
 run = '''
-export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 ffi/release/consume.sh
 '''
 
@@ -1535,7 +1750,21 @@ paths = [
   "mir2llvm/**",
   "mir2rs/**",
   "rattle-lower/**",
-  "rattle/**/src/lib.rt",
+  "rattle/kio/src/**",
+  "rattle/kixel_net/src/**",
+  "rattle/moq_auth/src/**",
+  "rattle/moq_coding/src/**",
+  "rattle/moq_framing/src/**",
+  "rattle/moq_ietf/src/**",
+  "rattle/moq_lite/src/**",
+  "rattle/moq_mux_core/src/**",
+  "rattle/moq_wire/src/**",
+  "rattle/paths/src/**",
+  "rattle/rangemap/src/**",
+  "rattle/slab/src/**",
+  "rattle/slab_store/src/**",
+  "rattle/moq_wire/api.json",
+  "rattle/slab/api.json",
   "rattle/**/snek.toml",
   "flake.lock",
   "mir2rs-rt/**",
