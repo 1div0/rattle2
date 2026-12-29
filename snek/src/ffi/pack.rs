@@ -175,7 +175,7 @@ pub(super) fn run(request: Request) -> Result<()> {
 
     let kotlin = languages
         .contains(&Language::Kotlin)
-        .then(kotlin::Tools::discover)
+        .then(|| kotlin::Tools::discover(&bindings))
         .transpose()?;
     for tool in ["opt", "llvm-link", "llc"] {
         check_llvm(tool)?;
