@@ -57,7 +57,11 @@ impl Entry {
 
     fn read(path: &str, target: Target, own: &toml::Table) -> Result<Entry> {
         let mut entry = Self::new(path, target);
-        entry.mode = if own.get("web").and_then(toml::Value::as_bool).unwrap_or(false) {
+        entry.mode = if own
+            .get("web")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false)
+        {
             Mode::Web
         } else if own.get("c").and_then(toml::Value::as_bool).unwrap_or(false) {
             Mode::C
@@ -257,7 +261,9 @@ impl Run<'_> {
         if let Some(folder) = self.dump_smt
             && std::fs::read_dir(folder).is_ok_and(|mut it| it.next().is_some())
         {
-            return Err(format!("--dump-smt needs a new or an empty folder, not {folder:?}"));
+            return Err(format!(
+                "--dump-smt needs a new or an empty folder, not {folder:?}"
+            ));
         }
         let start = Instant::now();
         let walk = |entry: &Entry| {
@@ -268,12 +274,9 @@ impl Run<'_> {
                 }
                 let pkg = package(&entry.path)?;
                 match entry.mode {
-                    Mode::Web => Subject::of_web_crate(
-                        &path,
-                        pkg,
-                        &entry.untranslated,
-                        &entry.exports,
-                    )?,
+                    Mode::Web => {
+                        Subject::of_web_crate(&path, pkg, &entry.untranslated, &entry.exports)?
+                    }
                     Mode::Plain | Mode::C => {
                         Subject::of_crate(&path, pkg, entry.target, &entry.untranslated)?
                     }
@@ -310,7 +313,10 @@ impl Run<'_> {
         for (entry, own) in entries.iter().zip(&verdicts) {
             is_fine &= compare(entry, own, self.dump_smt.is_some(), self.coverage.is_some());
             if self.report.is_some() {
-                text.extend(own.iter().map(|it| rows(entry, it, self.dump_smt.is_some())));
+                text.extend(
+                    own.iter()
+                        .map(|it| rows(entry, it, self.dump_smt.is_some())),
+                );
             }
         }
         if let Some(folder) = self.dump_smt {

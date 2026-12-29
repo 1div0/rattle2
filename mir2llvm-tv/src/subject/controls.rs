@@ -6,8 +6,13 @@ fn root() -> std::path::PathBuf {
 }
 
 fn c_module() -> (Subject, String) {
-    let subject =
-        Subject::of_crate(&root().join("rattle/c_abi_models"), rattle_ir::proof::package(&root().join("rattle/c_abi_models")).unwrap(), Target::LinuxX64, &[]).unwrap();
+    let subject = Subject::of_crate(
+        &root().join("rattle/c_abi_models"),
+        rattle_ir::proof::package(&root().join("rattle/c_abi_models")).unwrap(),
+        Target::LinuxX64,
+        &[],
+    )
+    .unwrap();
     let module = subject.translate(&subject.exports).unwrap();
     (subject, module)
 }
@@ -128,11 +133,23 @@ fn catches_mispacked_aggregate_offset() {
 }
 
 fn web_subject() -> Subject {
-    Subject::of_web_crate(&root().join("rattle/moq_auth"), rattle_ir::proof::package(&root().join("rattle/moq_auth")).unwrap(), &[], &[]).unwrap()
+    Subject::of_web_crate(
+        &root().join("rattle/moq_auth"),
+        rattle_ir::proof::package(&root().join("rattle/moq_auth")).unwrap(),
+        &[],
+        &[],
+    )
+    .unwrap()
 }
 
 fn wire_web_subject() -> Subject {
-    Subject::of_web_crate(&root().join("rattle/moq_wire"), rattle_ir::proof::package(&root().join("rattle/moq_wire")).unwrap(), &[], &[]).unwrap()
+    Subject::of_web_crate(
+        &root().join("rattle/moq_wire"),
+        rattle_ir::proof::package(&root().join("rattle/moq_wire")).unwrap(),
+        &[],
+        &[],
+    )
+    .unwrap()
 }
 
 fn web_parts(subject: &Subject) -> mir2llvm::web::Web {
@@ -319,7 +336,13 @@ fn rejects_other_effects_and_a_consistently_wrong_import() {
 
 #[test]
 fn catches_wrong_lent_pointer_and_borrow_length() {
-    let subject = Subject::of_crate(&root().join("rattle/slab_c"), rattle_ir::proof::package(&root().join("rattle/slab_c")).unwrap(), Target::LinuxX64, &[]).unwrap();
+    let subject = Subject::of_crate(
+        &root().join("rattle/slab_c"),
+        rattle_ir::proof::package(&root().join("rattle/slab_c")).unwrap(),
+        Target::LinuxX64,
+        &[],
+    )
+    .unwrap();
     let module = subject.translate(&subject.exports).unwrap();
     let mutate = |name: &str, from: &str, to: &str| {
         let at = module.find(&format!("@{name}(")).unwrap();
