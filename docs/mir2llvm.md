@@ -590,7 +590,7 @@ By the name of the construct, and of the function that has it:
 
 ### Beside `mir2rs`
 
-`just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. The two size tables use ARM64 Linux measurements for `mir2llvm` (with the Rattle runtime steps) and `mir2rs`. The timing tables and the former backend's sizes come from an earlier x86-64 Linux run with a load of 39 to 67 on 64 threads, when `mir2llvm` used the C runtime. On that shared host differences below a quarter say little.
+`just web-bench` measures all of this, and stops if an answer isn't Rattle's interpreter's. The main size table below uses ARM64 Linux measurements for `mir2llvm` (with the Rattle runtime steps) and `mir2rs`. The pinned x86-64 Linux size measurements from the follow-up run are retained in the table immediately after it. The timing tables and the former backend's sizes come from an earlier x86-64 Linux run with a load of 39 to 67 on 64 threads, when `mir2llvm` used the C runtime. On that shared host differences below a quarter say little.
 
 **Whole packages of the exports that `snek js` gives by default**, `gzip -9` of the Wasm, and of all four files that a page loads. The former WebAssembly GC backend has one kind, which `wasm-opt -O3` made:
 
@@ -606,6 +606,21 @@ By the name of the construct, and of the function that has it:
 | `qmux` | 52 | 149,936 / 160,473 | 82,828 / 96,346 | 115,480 / 128,998 | 40% |
 
 The `moq_wire` package with only its generic `read` and `write` exports is 44,332 bytes of Wasm and 59,261 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,486 bytes of Wasm and 39,906 bytes with the four files. The generic exports remain for compatibility.
+
+**Pinned x86-64 Linux measurements from the follow-up run**, with the same columns and gzip inputs:
+
+| | Exports | the former WebAssembly GC backend | `mir2llvm -Oz` | `mir2llvm -O3` | Smaller at `-Oz` |
+|---|---:|---:|---:|---:|---:|
+| `moq_auth` | 41 | 55,153 / 65,466 | 37,163 / 50,471 | 48,797 / 62,105 | 23% |
+| `moq_wire` | 24, and 10 for the former | 129,748 / 145,483 | 84,889 / 102,967 | 113,770 / 131,848 | 29%, with 14 more exports |
+| `moq_wire`, read only | 1 | 55,354 / 67,693 | 33,963 / 48,744 | 44,876 / 59,657 | 28% |
+| `moq_wire`, read and write only | 2 | 75,490 / 88,009 | 44,214 / 59,143 | 61,146 / 76,075 | 33% |
+| `moq_wire`, per-message read and write | 14 | — | 26,309 / 39,729 | 33,382 / 46,802 | — |
+| `moq_route` | 55 | 627,815 / 639,271 | 268,105 / 282,363 | 568,274 / 582,532 | 56% |
+| `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,527 | 146,919 / 160,551 | 36% |
+| `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,264 | 115,482 / 129,000 | 40% |
+
+The x86-64 `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,143 bytes with the four files that a page loads, gzipped at `-Oz`. Its fourteen per-message exports measure 26,309 bytes of Wasm and 39,729 bytes with the four files.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the JavaScript that lends a slice. That is 820 bytes, but the former backend's column was measured with an earlier 415. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
