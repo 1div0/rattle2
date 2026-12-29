@@ -130,7 +130,7 @@ exec "$REAL_CURL" "${@:1:$#-1}" --noproxy '*' --proto =http "$LOOPBACK/${url#htt
     # A host that can prove takes its own compiler and stdlib bundle.
     config.write_text(base + f'[rattle]\ncommit = "{commit}"\n' + "".join(
         f'[rattle.hosts.{host}]\ncompiler = "{sha(b"tool")}"\nstdlib = "{sha(bundle)}"\n'
-        for host in ["aarch64-linux", "x86_64-linux"]))
+        for host in ["aarch64-darwin", "aarch64-linux", "x86_64-linux"]))
     (root / "snek/rattle" / commit / "src").mkdir(parents=True)
     stdlib = f"/public/stdlib-{sha(bundle)}.tar.zst"
     objects[stdlib] = b"wrong"
