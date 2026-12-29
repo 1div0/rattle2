@@ -70,7 +70,7 @@ Implementation steps:
 
 ## Closes
 
-- https://github.com/kixel-ai/snek/issues/649
+- [#649](https://github.com/kixel-ai/snek/issues/649)
 
 ## Related
 
