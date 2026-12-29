@@ -112,8 +112,8 @@ static struct callback_data *data(struct observation *observation) {
 
 static lent_task *routed(bool success, struct observation *observation) {
 	lent_Vec_Mark *given = marks();
-	lent_task *task = lent_routed_async(given, success, observe, data(observation));
-	CHECK(task != NULL);
+	lent_task *task = lent_routed_async(given, success, observe, data(observation), &status);
+	CHECK(task != NULL && status == 0);
 	lent_Vec_Mark_free(given);
 	return task;
 }
@@ -169,6 +169,18 @@ int main(void) {
 		CHECK(got(&it, true, false, false) || got(&it, false, !success, success));
 	}
 
+	// A handle whose value moved starts nothing, and the caller keeps what the callback would free.
+	struct observation refused = {0};
+	struct callback_data *kept = data(&refused);
+	lent_Vec_Mark *moved = marks(), *out = NULL, *err = NULL;
+	CHECK(lent_routed(moved, true, &out, &err, &status));
+	lent_Vec_Mark_free(out);
+	CHECK(lent_routed_async(moved, true, observe, kept, &status) == NULL && status == SNEK_STATUS_MOVED);
+	status = 0;
+	CHECK(atomic_load(&refused.calls) == 0);
+	free(kept);
+	lent_Vec_Mark_free(moved);
+
 	// Cancelled before it runs.
 	struct observation early = {0};
 	lent_task *task = routed(true, &early);
@@ -202,8 +214,8 @@ int main(void) {
 	// A plain result, and shutdown while its work is still in the dispatcher's hands.
 	struct observation last = {.delay = 1000};
 	lent_Vec_Mark *given = marks();
-	task = lent_taken_async(given, observe_taken, data(&last));
-	CHECK(task != NULL);
+	task = lent_taken_async(given, observe_taken, data(&last), &status);
+	CHECK(task != NULL && status == 0);
 	lent_Vec_Mark_free(given);
 	hold(&run);
 	release(&run);
@@ -212,6 +224,13 @@ int main(void) {
 	lent_task_free(task);
 	lent_shutdown();
 	CHECK(lent_started());
+
+	// Too late to start. The callback still runs, and before the call returns.
+	struct observation late = {0};
+	task = routed(true, &late);
+	CHECK(got(&late, true, false, false));
+	lent_task_cancel(task);
+	lent_task_free(task);
 
 	pthread_mutex_lock(&queue.lock);
 	queue.stop = true;

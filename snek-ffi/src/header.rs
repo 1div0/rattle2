@@ -314,9 +314,16 @@ bool {library}_started(void);
             .map(|(name, ty)| declare(ty, name, abi))
             .collect::<Vec<_>>();
         params.extend([format!("{callback} callback"), "void *user_data".into()]);
+        let refused = match sig.has_status {
+            false => "",
+            true => {
+                params.push(declare(&crate::abi::status_out(), "status", abi));
+                " If a handle is refused, `status` says why. Then this returns NULL, takes nothing, and never calls back, so user_data stays the caller's."
+            }
+        };
         self.out += &comment(
             &format!(
-                "Dispatch `{}` with owned arguments. Returns a non-null task. The callback runs exactly once, owns any handles it receives and releases user_data. Cancellation delivers neither error nor value. A unit slot is true when present. A callback may run before this returns. It ends the process if an argument already moved or is on loan, no dispatcher is set, or shutdown began.",
+                "Dispatch `{}` with owned arguments. Returns a non-null task.{refused} The callback runs exactly once, owns any handles it receives and releases user_data. Cancellation delivers neither error nor value. A unit slot is true when present. A callback may run before this returns. Once shutdown began it does so, cancelled. With no dispatcher this ends the process.",
                 async_function.function.path.join("::")
             ),
             "",

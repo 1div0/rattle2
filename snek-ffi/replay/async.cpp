@@ -141,6 +141,21 @@ int main() {
 		CHECK(it.got(true, false, false) || it.got(false, !success, success));
 	}
 
+	// A handle whose value moved throws and starts nothing, and the caller keeps what the callback would free.
+	{
+		observation it;
+		callback_data kept{&it};
+		lent::Vec_Mark moved = marks();
+		CHECK(lent::routed(std::move(moved), true).has_value());
+		bool threw = false;
+		try {
+			lent::task task = lent::routed_async(std::move(moved), true, observe, &kept);
+		} catch (const snek::error &) {
+			threw = true;
+		}
+		CHECK(threw && it.calls == 0);
+	}
+
 	// Cancelled before it runs, through a task that was moved.
 	{
 		observation it;
@@ -191,6 +206,13 @@ int main() {
 	}
 	lent::shutdown();
 	CHECK(lent::started());
+
+	// Too late to start. The callback still runs, and before the call returns.
+	{
+		observation it;
+		lent::task task = routed(true, it);
+		CHECK(it.got(true, false, false));
+	}
 
 	{
 		std::lock_guard lock(queue.lock);

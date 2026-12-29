@@ -68,6 +68,8 @@ pub struct AsyncSig {
     pub name: String,
     pub params: Vec<(String, Ty)>,
     pub callback: Vec<(String, Ty)>,
+    /// Whether it takes a `status` after the callback and its data, as it does if it takes a handle.
+    pub has_status: bool,
 }
 
 impl Sig {
@@ -296,7 +298,8 @@ impl<'a> Abi<'a> {
             .params
             .iter()
             .map(|p| (parameter(&p.name), self.ty(&p.ty)))
-            .collect();
+            .collect::<Vec<_>>();
+        let has_status = params.iter().any(|it| matches!(it.1, Ty::Handle { .. }));
         let callback = ["cancelled", "error", "value"]
             .into_iter()
             .zip(&it.callback.params)
@@ -306,6 +309,7 @@ impl<'a> Abi<'a> {
             name: join(&self.name(&f.path), "async"),
             params,
             callback,
+            has_status,
         }
     }
 
@@ -393,10 +397,11 @@ impl<'a> Abi<'a> {
             }
             let sig = self.async_sig(it);
             apart(
-                sig.params
-                    .into_iter()
-                    .map(|it| it.0)
-                    .chain(["callback".into(), "user_data".into()]),
+                sig.params.into_iter().map(|it| it.0).chain([
+                    "callback".into(),
+                    "user_data".into(),
+                    "status".into(),
+                ]),
                 &what,
             )?;
             self.claim(join(&sig.name, "callback"), what.clone())?;

@@ -380,19 +380,38 @@ impl<'a> Writer<'a> {
         params.push("void *user_data".into());
         args.push("callback".into());
         args.push("user_data".into());
+        // A refused handle throws, as in the call itself.
+        let (noexcept, body) = match sig.has_status {
+            false => (
+                " noexcept",
+                format!(
+                    "return ::{}::task(::{}({}));",
+                    abi.prefix,
+                    sig.name,
+                    args.join(", ")
+                ),
+            ),
+            true => (
+                "",
+                format!(
+                    "::snek_status c_status = 0; auto c_ok = ::{}({}, &c_status); {} return ::{}::task(c_ok);",
+                    sig.name,
+                    args.join(", "),
+                    checked(abi, &format!("{}::{name}", abi.prefix)),
+                    abi.prefix
+                ),
+            ),
+        };
         self.declared += &format!(
-            "[[nodiscard]] inline task {name}({}) noexcept;\n",
+            "[[nodiscard]] inline task {name}({}){noexcept};\n",
             params.join(", ")
         );
         self.defined += &format!(
-            "inline auto ::{}::{}({}) noexcept -> ::{}::task {{ return ::{}::task(::{}({})); }}\n\n",
+            "inline auto ::{}::{}({}){noexcept} -> ::{}::task {{ {body} }}\n\n",
             abi.prefix,
             name,
             params.join(", "),
             abi.prefix,
-            abi.prefix,
-            sig.name,
-            args.join(", ")
         );
     }
 

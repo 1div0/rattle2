@@ -118,7 +118,7 @@ pub unsafe fn {lib}_started() -> bool
                 f,
                 Arg::Param(n),
                 &param.ty,
-                "Err(_) => missing(),",
+                "Err(why) => {\n            refused(c_status, why);\n            return None;\n        }",
                 &mut checks,
                 &mut Vec::new(),
             )?;
@@ -131,24 +131,39 @@ pub unsafe fn {lib}_started() -> bool
         let _ = writeln!(self.work, "    Call{index}({}),", fields.join(", "));
         params.push(format!("function: &'static {callback}"));
         params.push(format!("data: Option<&'static {callback}_data>"));
+        let (result, some) = match sig.has_status {
+            true => {
+                params.push("c_status: Option<&mut i32>".into());
+                ("Option<Box<Task>>", "Some")
+            }
+            false => ("Box<Task>", ""),
+        };
+        let empty = |ty: &Type| if *ty == Type::Unit { "false" } else { "None" };
+        let err = f.err.as_ref().unwrap_or(&Type::Unit);
         let dispatcher = self.abi.rt("dispatcher");
         let packed = values.iter().map(|v| format!(", {v}")).collect::<String>();
         self.line(
             "tasks",
             format!(
-                r#"pub unsafe fn {name}({}) -> Box<Task>
+                r#"pub unsafe fn {name}({}) -> {result}
     requires {{ ⊤ }}
     panics_only_if {{ ⊤ }}
 {{
     let Some(dispatcher) = DISPATCH.get() else {{ missing() }};
-{checks}{ready}    let Some((handle, dispatch, completion)) = task::start() else {{ missing() }};
+{checks}{ready}    let Some((handle, dispatch, completion)) = task::start() else {{
+        let send = {deliver};
+        send(true, {}, {});
+        return {some}(Box::new(Task::cancelled()));
+    }};
     let work = Work::Call{index}(completion, function, data{packed});
     {dispatcher}_call(dispatcher.function, dispatcher.data, Box::new(work));
     dispatch.returned();
-    Box::new(handle)
+    {some}(Box::new(handle))
 }}
 "#,
-                params.join(", ")
+                params.join(", "),
+                empty(err),
+                empty(&f.ok)
             ),
         );
         self.exports.insert(format!("tasks::{name}"), name.clone());
@@ -161,8 +176,6 @@ pub unsafe fn {lib}_started() -> bool
                 "Some(it)"
             }
         };
-        let empty = |ty: &Type| if *ty == Type::Unit { "false" } else { "None" };
-        let err = f.err.as_ref().unwrap_or(&Type::Unit);
         let yes = format!("send(false, {}, {})", empty(err), present(&f.ok));
         let no = format!("send(false, {}, {})", present(err), empty(&f.ok));
         let absent = format!("send(cancelled, {}, {})", empty(err), empty(&f.ok));

@@ -4,6 +4,11 @@
 # the library calls of libc, but not the library's own accesses.
 set -euo pipefail
 
+if [ "$(uname)" = Darwin ]; then
+	echo "skipped on a Mac: tasks with ThreadSanitizer. \`test.sh\` runs them with AddressSanitizer there"
+	exit 0
+fi
+
 cd "$(dirname "$0")/.."
 mkdir -p .tmp
 out=$(mktemp -d "$PWD/.tmp/snek-ffi-async.XXXXXX")

@@ -118,20 +118,21 @@ pub fn from_source(
         let (mut api, mut sources) = collect(&source.name, &unit, caller)?;
         api.crates.clone_from(&source.crates);
         let all = manifest(folder)?;
-        if caller == Caller::C {
-            crate::collect::asynchronous(&mut api, &sources, &all.async_functions)?;
-        }
-        let (parts, poll, may_panic) = if folder.join(rattle_lower::library::MANIFEST).exists() {
-            let (parts, may_panic) = library_ffi(&source, &api, &sources)?;
-            (parts, all.poll, may_panic)
-        } else {
-            for path in all.parts.keys() {
-                if !sources.types.values().any(|it| it == path) {
-                    return Err(format!("`parts` has {path}, which no export has"));
+        let (parts, poll, may_panic, tasks) =
+            if folder.join(rattle_lower::library::MANIFEST).exists() {
+                let (parts, may_panic, tasks) = library_ffi(&source, &api, &sources)?;
+                (parts, all.poll, may_panic, tasks)
+            } else {
+                for path in all.parts.keys() {
+                    if !sources.types.values().any(|it| it == path) {
+                        return Err(format!("`parts` has {path}, which no export has"));
+                    }
                 }
-            }
-            (all.parts, all.poll, all.may_panic)
-        };
+                (all.parts, all.poll, all.may_panic, all.async_functions)
+            };
+        if caller == Caller::C {
+            crate::collect::asynchronous(&mut api, &sources, &tasks)?;
+        }
         if may_panic && !api.async_functions.is_empty() {
             return Err("async functions require a library that never panics".into());
         }
@@ -167,10 +168,10 @@ fn library_ffi(
     source: &rattle_lower::library::Library,
     api: &Api,
     sources: &Sources,
-) -> Result<(BTreeMap<String, String>, bool)> {
+) -> Result<(BTreeMap<String, String>, bool, Vec<String>)> {
     let mut all = BTreeMap::new();
     let mut owners: BTreeMap<String, (String, PathBuf)> = BTreeMap::new();
-    let mut may_panic = false;
+    let (mut may_panic, mut tasks) = (false, Vec::new());
     let listed: BTreeSet<&str> = source.modules.iter().map(|it| it.of.as_str()).collect();
     for (crate_name, crate_folder) in &source.crate_folders {
         if !listed.contains(crate_name.as_str()) {
@@ -179,6 +180,7 @@ fn library_ffi(
         let path = crate_folder.join("snek.toml");
         let ffi = manifest(crate_folder)?;
         may_panic |= ffi.may_panic;
+        tasks.extend(ffi.async_functions);
         merge_parts(&mut all, &mut owners, crate_name, &path, ffi.parts)?;
     }
 
@@ -216,9 +218,10 @@ fn library_ffi(
     }
 
     // A library may intentionally export only part of a crate. Keep declarations for exported
-    // types and ignore declarations for omitted types. Single-crate mode remains strict above.
+    // types and calls, and ignore declarations for omitted ones. Single-crate mode remains strict above.
     all.retain(|path, _| sources.types.values().any(|it| it == path));
-    Ok((all, may_panic))
+    tasks.retain(|path| sources.functions.values().any(|it| it == path));
+    Ok((all, may_panic, tasks))
 }
 
 fn merge_parts(

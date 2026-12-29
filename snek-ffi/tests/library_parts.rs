@@ -180,6 +180,26 @@ exports = ["boundary::cases::mask"]
     assert!(library.may_panic);
 }
 
+/// A crate's calls that a task can run are the library's, but for those that it doesn't export.
+#[test]
+fn listed_async_functions_that_the_library_exports() {
+    let fixture = Fixture::new();
+    fixture.crate_from("lent", "lent", "");
+    let folder = fixture.library(
+        r#"
+name = "tasks"
+[[crates]]
+crate = "lent"
+exports = ["lent::cases::taken"]
+"#,
+    );
+    let library = read(&folder, Caller::C).expect("a library");
+    let paths: Vec<_> = (library.api.async_functions.iter())
+        .map(|it| it.function.path.join("::"))
+        .collect();
+    assert_eq!(paths, ["tasks::lent::taken"]);
+}
+
 #[test]
 fn single_crate_unknown_parts_still_refuses() {
     let fixture = Fixture::new();
