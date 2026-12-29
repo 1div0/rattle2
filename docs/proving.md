@@ -119,7 +119,7 @@ ARM64 Linux and ARM64 macOS prove as x86-64 does: `snek toolchain` gets one bund
 
 **Executables** of `just prove --executable`, `--unproved` and `--tests` and of `just bench` come from `mir2llvm` on ARM64, are only **tested**, and need `nix develop .#llvm`. `snek` compiles one as proven only if the MIR of its `main` has the bytes of the one that the verdict is about. It refuses a program that calls Linux in a way that [the hosted runtime](../mir2llvm/tests/hosted/README.md) lacks, such as the lockdown of `native_relay`.
 
-To build a bundle, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit. Native export and bootstrap also completed on ARM64 macOS, but the hosted package hashes and rebuilt compiler hash differed from the reference build. Byte-identical self-hosting remains [unverified](../quest/m19/macos-arm64-proving.md).
+To build a bundle, run `just packages` on x86-64 Linux, copy `.tmp/packages` to an ARM64 host, and run `just stdlib-arm64` there, from the same commit. Native export and bootstrap also completed on ARM64 macOS, but the hosted package hashes and rebuilt compiler hash differed from the reference build; byte-identical Darwin self-hosting remains unverified ([dropped as low ROI](../quest/m19/README.md) once MIR outputs match Linux byte-for-byte).
 
 ## How fast a crate is
 
