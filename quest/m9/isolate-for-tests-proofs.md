@@ -50,7 +50,7 @@ Implementation steps:
 
 ## Related
 
-- [Spike --sliced library proving in snek](/quest/m9/spike-sliced-library-proving.md) - originally deferred `ForTests.antt` plumbing before `moq-dev/kodecs` and `moq-dev/metrics` supplied consumers
+- [Other languages, and upkeep of what is proven](/quest/m9/README.md) - records PR `#660`'s original `ForTests.antt` deferral and this reversal for `moq-dev/kodecs` and `moq-dev/metrics`
 - [Update Rattle/AnTT skills and GUIDE with undocumented features and add snek lookup --rulesets](/quest/m9/llm-skills-guide-and-lookup-rulesets.md) - documents `ForTests.antt` and defers native x86-64 `tools/stack-depth`
 - [`kixel-ai/rattle#90`](https://github.com/kixel-ai/rattle/issues/90) - upstream issue for `antt report` / `antt info` on crate `proofs/`
 
