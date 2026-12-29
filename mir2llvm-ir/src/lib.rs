@@ -222,6 +222,24 @@ impl fmt::Display for BinaryOp {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
+    Alloca {
+        result: String,
+        ty: Type,
+        align: u64,
+    },
+    GetElementPtr {
+        result: String,
+        element_type: Type,
+        pointer: Value,
+        indices: Vec<Value>,
+    },
+    Icmp {
+        result: String,
+        predicate: String,
+        ty: Type,
+        lhs: Value,
+        rhs: Value,
+    },
     Binary {
         result: String,
         op: BinaryOp,
@@ -262,6 +280,35 @@ pub enum Instruction {
 impl Instruction {
     fn print(&self, f: &mut impl Write) -> fmt::Result {
         match self {
+            Self::Alloca { result, ty, align } => {
+                write!(f, "%{result} = alloca {ty}, align {align}")
+            }
+            Self::GetElementPtr {
+                result,
+                element_type,
+                pointer,
+                indices,
+            } => {
+                write!(f, "%{result} = getelementptr {element_type}, ")?;
+                pointer.print_with_type(f)?;
+                for index in indices {
+                    f.write_str(", ")?;
+                    index.print_with_type(f)?;
+                }
+                Ok(())
+            }
+            Self::Icmp {
+                result,
+                predicate,
+                ty,
+                lhs,
+                rhs,
+            } => {
+                write!(f, "%{result} = icmp {predicate} {ty} ")?;
+                lhs.print(f)?;
+                f.write_str(", ")?;
+                rhs.print(f)
+            }
             Self::Binary {
                 result,
                 op,
@@ -408,6 +455,60 @@ impl Function {
             attributes: Vec::new(),
             blocks: Vec::new(),
         }
+    }
+
+    /// Prints only this function, without a module header or declarations.
+    pub fn to_ll(&self) -> String {
+        let mut output = String::new();
+        let _ = write!(
+            output,
+            "define {}{}{}{} @{}(",
+            self.linkage,
+            if self.is_fast { "fastcc " } else { "" },
+            self.return_attributes
+                .iter()
+                .map(|attribute| format!("{attribute} "))
+                .collect::<String>(),
+            self.return_type,
+            self.name
+        );
+        for (index, parameter) in self.parameters.iter().enumerate() {
+            if index != 0 {
+                output.push_str(", ");
+            }
+            write!(output, "{}", parameter.ty).expect("String formatting cannot fail");
+            for attribute in &parameter.attributes {
+                output.push(' ');
+                output.push_str(attribute);
+            }
+            let _ = write!(output, " %{}", parameter.name);
+        }
+        output.push(')');
+        for attribute in &self.attributes {
+            output.push(' ');
+            output.push_str(attribute);
+        }
+        output.push(' ');
+        output.push_str(&self.body_to_ll());
+        output
+    }
+
+    /// Prints the function body, including braces, for embedding in another
+    /// emitter's definition while keeping the instructions typed here.
+    pub fn body_to_ll(&self) -> String {
+        let mut output = String::from("{\n");
+        for block in &self.blocks {
+            let _ = writeln!(output, "{}:", block.label);
+            for instruction in &block.instructions {
+                output.push_str("  ");
+                instruction
+                    .print(&mut output)
+                    .expect("String formatting cannot fail");
+                output.push('\n');
+            }
+        }
+        output.push_str("}\n");
+        output
     }
 }
 

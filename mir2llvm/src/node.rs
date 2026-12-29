@@ -11,6 +11,9 @@ use crate::abi::{self, Value, Way};
 use crate::code::{Kind, POINTER, U64};
 use crate::crossing::result_text;
 use crate::{Binding, Module, Target};
+use mir2llvm_ir::{
+    BasicBlock, Function, Instruction, Linkage, Parameter, Type as IrType, Value as IrValue,
+};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -228,21 +231,7 @@ impl Addon {
                 return Err(format!("invalid Node-API function name {name:?}"));
             }
             let (symbol, count) = own.function(path)?;
-            let text = CALL.replace("SYMBOL", symbol);
-            let loads: String = (0..count)
-                .map(|n| {
-                    format!(
-                        "  %at.{n} = getelementptr ptr, ptr %args, i64 {n}\n  %a.{n} = load ptr, ptr %at.{n}, align 8\n"
-                    )
-                })
-                .collect();
-            let passed: String = (0..count).map(|n| format!(", ptr %a.{n}")).collect();
-            let text = text
-                .replace("NUMBER", &n.to_string())
-                .replace("ROOM", &count.max(1).to_string())
-                .replace("COUNT", &count.to_string())
-                .replace("LOADS\n", &loads)
-                .replace("PASSED", &passed);
+            let text = call_text(n, symbol, count);
             let _ = write!(
                 own.out,
                 "@node.name.{n} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"\n{text}",
@@ -334,23 +323,118 @@ fn bytes(target: Target) -> Result<String> {
 }
 
 /// Node-API fills in `undefined` for each argument that JavaScript didn't give. The environment has no scope of its own in the call.
-const CALL: &str = "\
-define internal ptr @node.call.NUMBER(ptr %env, ptr %info) {
-  %args = alloca [ROOM x ptr], align 8
-  %count = alloca i64, align 8
-  store i64 COUNT, ptr %count, align 8
-  %status = call i32 @napi_get_cb_info(ptr %env, ptr %info, ptr %count, ptr %args, ptr null, ptr null)
-  %is_ok = icmp eq i32 %status, 0
-  br i1 %is_ok, label %go, label %no
-go:
-LOADS
-  %r = call ptr @SYMBOL(ptr %envPASSED)
-  ret ptr %r
-no:
-  call void @node.failed(ptr %env)
-  ret ptr null
+fn call_text(number: usize, symbol: &str, count: usize) -> String {
+    let ptr = IrType::Pointer;
+    let i1 = IrType::Integer(1);
+    let i32 = IrType::Integer(32);
+    let i64 = IrType::Integer(64);
+    let mut function = Function::new(format!("node.call.{number}"), ptr.clone());
+    function.linkage = Linkage::Internal;
+    function.parameters = vec![
+        Parameter {
+            ty: ptr.clone(),
+            name: "env".into(),
+            attributes: Vec::new(),
+        },
+        Parameter {
+            ty: ptr.clone(),
+            name: "info".into(),
+            attributes: Vec::new(),
+        },
+    ];
+    let mut entry = BasicBlock::new("entry");
+    entry.push(Instruction::Alloca {
+        result: "args".into(),
+        ty: IrType::array(count.max(1) as u64, ptr.clone()),
+        align: 8,
+    });
+    entry.push(Instruction::Alloca {
+        result: "count".into(),
+        ty: i64.clone(),
+        align: 8,
+    });
+    entry.push(Instruction::Store {
+        value: IrValue::Integer {
+            ty: i64.clone(),
+            value: count as u128,
+        },
+        pointer: IrValue::register("count", ptr.clone()),
+        align: 8,
+    });
+    entry.push(Instruction::Call {
+        result: Some("status".into()),
+        return_type: i32.clone(),
+        callee: IrValue::global("napi_get_cb_info", ptr.clone()),
+        arguments: vec![
+            IrValue::register("env", ptr.clone()),
+            IrValue::register("info", ptr.clone()),
+            IrValue::register("count", ptr.clone()),
+            IrValue::register("args", ptr.clone()),
+            IrValue::Null(ptr.clone()),
+            IrValue::Null(ptr.clone()),
+        ],
+        is_fast: false,
+    });
+    entry.push(Instruction::Icmp {
+        result: "is_ok".into(),
+        predicate: "eq".into(),
+        ty: i32.clone(),
+        lhs: IrValue::register("status", i32.clone()),
+        rhs: IrValue::Integer {
+            ty: i32.clone(),
+            value: 0,
+        },
+    });
+    entry.push(Instruction::Branch {
+        condition: IrValue::register("is_ok", i1),
+        yes: "go".into(),
+        no: "no".into(),
+    });
+    let mut go = BasicBlock::new("go");
+    let mut arguments = vec![IrValue::register("env", ptr.clone())];
+    for index in 0..count {
+        let at = format!("at.{index}");
+        let argument = format!("a.{index}");
+        go.push(Instruction::GetElementPtr {
+            result: at.clone(),
+            element_type: ptr.clone(),
+            pointer: IrValue::register("args", ptr.clone()),
+            indices: vec![IrValue::Integer {
+                ty: i64.clone(),
+                value: index as u128,
+            }],
+        });
+        go.push(Instruction::Load {
+            result: argument.clone(),
+            ty: ptr.clone(),
+            pointer: IrValue::register(at, ptr.clone()),
+            align: 8,
+        });
+        arguments.push(IrValue::register(argument, ptr.clone()));
+    }
+    go.push(Instruction::Call {
+        result: Some("r".into()),
+        return_type: ptr.clone(),
+        callee: IrValue::global(symbol, ptr.clone()),
+        arguments,
+        is_fast: false,
+    });
+    go.push(Instruction::Return(Some(IrValue::register(
+        "r",
+        ptr.clone(),
+    ))));
+    let mut no = BasicBlock::new("no");
+    no.push(Instruction::Call {
+        result: None,
+        return_type: IrType::Void,
+        callee: IrValue::global("node.failed", ptr.clone()),
+        arguments: vec![IrValue::register("env", ptr)],
+        is_fast: false,
+    });
+    no.push(Instruction::Return(Some(IrValue::Null(IrType::Pointer))));
+    function.blocks = vec![entry, go, no];
+    function.to_ll()
 }
-";
 
 /// Version 8 has all that this calls: type tags, `bigint` and externals.
 const REGISTER: &str = "\

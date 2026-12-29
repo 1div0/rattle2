@@ -1359,6 +1359,15 @@ fn typed_instruction(
     registers: &mut HashMap<String, usize>,
 ) -> Result<(Option<usize>, Instruction)> {
     let line = match instruction {
+        TypedInstruction::Alloca { .. } => {
+            return Err("typed IR alloca is not supported by the direct adapter".into());
+        }
+        TypedInstruction::GetElementPtr { .. } => {
+            return Err("typed IR getelementptr is not supported by the direct adapter".into());
+        }
+        TypedInstruction::Icmp { .. } => {
+            return Err("typed IR icmp is not supported by the direct adapter".into());
+        }
         TypedInstruction::Binary {
             result,
             op,

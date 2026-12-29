@@ -10,7 +10,10 @@ use crate::debug::{Debug, quoted};
 use crate::form::Form;
 use crate::value::{self, Value};
 use crate::{Module, Options, Request, Scalarized, symbol};
-use mir2llvm_ir::{Attribute, AttributeSet};
+use mir2llvm_ir::{
+    Attribute, AttributeSet, BasicBlock, Function as IrFunction, Instruction as IrInstruction,
+    Type as IrType, Value as IrValue,
+};
 use rattle_ir::interface;
 use rattle_ir::layout::Width;
 use rattle_ir::syntax::{Constant, Function, Inline};
@@ -491,9 +494,16 @@ impl<'t> Emitter<'t> {
             }
             FuncKind::Body => body::text(self, code, own, written, parameters, result)?,
         };
+        let typed_body = matches!(own.kind, FuncKind::Body)
+            .then(|| typed_return_body(&signature, &code))
+            .flatten();
+        let after = match typed_body {
+            Some(body) => format!("{head} {body}"),
+            None => self.defined(&head, code),
+        };
         Ok(Definition {
             before: format!("\n; {path}\ndefine "),
-            after: self.defined(&head, code),
+            after,
         })
     }
 
@@ -1031,6 +1041,64 @@ impl<'t> Emitter<'t> {
             }
             _ => Err(format!("{} has no variant {variant}", self.types.name(ty))),
         }
+    }
+}
+
+/// Emits the smallest real MIR functions through the typed AST. Keeping this
+/// deliberately narrow lets larger bodies stay on the established emitter
+/// until every instruction family has an adapter and verifier parity test.
+fn typed_return_body(signature: &Signature, code: &Code<'_>) -> Option<String> {
+    if code.scope.is_some()
+        || !code.text.starts_with("  ret ")
+        || code.text.matches('\n').count() > 1
+    {
+        return None;
+    }
+    let line = code.text.trim().strip_prefix("ret ")?;
+    let (ty, value) = line.split_once(' ')?;
+    let ty = typed_type(ty)?;
+    let value = if let Some(name) = value.strip_prefix('%') {
+        let index = name.strip_prefix('a')?.parse::<usize>().ok()?;
+        typed_value(signature.parameters.get(index)?, name, &ty)?
+    } else {
+        IrValue::integer(ty.clone(), value.parse().ok()?).ok()?
+    };
+    if value.ty() != &ty || signature.result != ty.to_string() {
+        return None;
+    }
+    let mut function = IrFunction::new("typed", ty.clone());
+    function.parameters = signature
+        .parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| {
+            Some(mir2llvm_ir::Parameter {
+                ty: typed_type(parameter)?,
+                name: format!("a{index}"),
+                attributes: Vec::new(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut entry = BasicBlock::new("entry");
+    entry.push(IrInstruction::Return(Some(value)));
+    function.blocks.push(entry);
+    Some(function.body_to_ll())
+}
+
+fn typed_value(parameter: &str, name: &str, ty: &IrType) -> Option<IrValue> {
+    (parameter == ty.to_string()).then(|| IrValue::register(name, ty.clone()))
+}
+
+fn typed_type(text: &str) -> Option<IrType> {
+    match text {
+        "void" => Some(IrType::Void),
+        "ptr" => Some(IrType::Pointer),
+        "float" => Some(IrType::Float),
+        "double" => Some(IrType::Double),
+        text => text
+            .strip_prefix('i')
+            .and_then(|bits| bits.parse().ok())
+            .and_then(|bits| IrType::integer(bits).ok()),
     }
 }
 

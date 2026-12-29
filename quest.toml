@@ -838,6 +838,7 @@ paths = [
   "generated/*/Cargo.toml",
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/tests/bits.mir",
   "mir2llvm/web.mjs",
   "rattle-ir/**",

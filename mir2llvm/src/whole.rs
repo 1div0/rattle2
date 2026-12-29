@@ -15,6 +15,8 @@ use std::time::Duration;
 /// `nobuiltin`, which it stays where LLVM inlines it. LLVM inlines such a function only into one with the same attributes, so ours have
 /// them too.
 pub(crate) const OPAQUE: [&str; 4] = ["malloc", "calloc", "realloc", "free"];
+const RUNTIME_CACHE_VERSION: &[u8] =
+    b"mir2llvm-runtime-v2; clang=c23,-O2,-Wall,-Wextra,-Werror,-nostdlibinc,-fPIC; settle=attributes-balanced-v1";
 
 /// Writes the runtime here, and gives what compiles it to IR, as text for [`settle`].
 pub(crate) fn runtime(
@@ -44,6 +46,11 @@ pub(crate) fn runtime_key(
 ) -> Result<String, String> {
     let mut hash = Sha256::new();
     hash.update(RUNTIME.as_bytes());
+    hash.update(RUNTIME_CACHE_VERSION);
+    for name in OPAQUE {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+    }
     hash.update(options.target.triple().as_bytes());
     hash.update(options.cpu.as_bytes());
     hash.update(options.features.as_bytes());
@@ -96,7 +103,9 @@ pub(crate) fn runtime_bitcode(
         text_output.is_file(),
         bitcode_output.is_file(),
     ) {
-        settle(text_output)?;
+        let text = std::fs::read_to_string(text_output)
+            .map_err(|error| format!("{}: {error}", text_output.display()))?;
+        check_opaque(&text)?;
         let expected = format!(
             "{key}\n{}\n{}\n",
             file_hash(text_output)?,
@@ -114,12 +123,13 @@ pub(crate) fn runtime_bitcode(
             .map_err(|error| error.to_string())?
             .as_nanos()
     );
+    let temporary_source = source.with_extension(format!("c.tmp-{token}"));
     let temporary_text = text_output.with_extension(format!("ll.tmp-{token}"));
     let temporary_bitcode = bitcode_output.with_extension(format!("bc.tmp-{token}"));
     let temporary_stamp = stamp.with_extension(format!("stamp.tmp-{token}"));
     let result = (|| {
         tools::run_within(
-            &mut runtime(source, options, image, &temporary_text)?,
+            &mut runtime(&temporary_source, options, image, &temporary_text)?,
             limit,
         )?;
         settle(&temporary_text)?;
@@ -136,13 +146,20 @@ pub(crate) fn runtime_bitcode(
             .map_err(|error| format!("{}: {error}", text_output.display()))?;
         std::fs::rename(&temporary_bitcode, bitcode_output)
             .map_err(|error| format!("{}: {error}", bitcode_output.display()))?;
+        std::fs::rename(&temporary_source, source)
+            .map_err(|error| format!("{}: {error}", source.display()))?;
         std::fs::write(&temporary_stamp, expected)
             .map_err(|error| format!("{}: {error}", temporary_stamp.display()))?;
         std::fs::rename(&temporary_stamp, &stamp)
             .map_err(|error| format!("{}: {error}", stamp.display()))?;
         Ok(())
     })();
-    for path in [&temporary_text, &temporary_bitcode, &temporary_stamp] {
+    for path in [
+        &temporary_source,
+        &temporary_text,
+        &temporary_bitcode,
+        &temporary_stamp,
+    ] {
         let _ = std::fs::remove_file(path);
     }
     result

@@ -149,9 +149,10 @@ pub fn objects_with_lto(
     if units.iter().any(|it| it.needs_wide) {
         modules.push(crate::wide(options)?);
     }
-    // `folder` is a per-build directory. Keep the checked runtime beside its
-    // parent so repeated hosted builds share one artifact per target/options.
-    let runtime_cache = folder.parent().unwrap_or(folder).join(".mir2llvm-runtime");
+    // `folder` is a per-build directory. Keep the checked runtime in a private
+    // per-user cache so a temporary build folder cannot expose a shared object
+    // to another user of the host.
+    let runtime_cache = runtime_cache(folder)?;
     let key = whole::runtime_key(options, Image::Executable, limit)?;
     let source = runtime_cache.join(format!("{key}.c"));
     let runtime = runtime_cache.join(format!("{key}.ll"));
@@ -196,6 +197,37 @@ pub fn objects_with_lto(
     run_within(&mut tools::llc(&runtime, level, &object), limit)?;
     objects.push(object);
     Ok(objects)
+}
+
+fn runtime_cache(folder: &Path) -> Result<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
+    let Some(base) = base else {
+        return Ok(folder.join(".mir2llvm-runtime"));
+    };
+    let cache = base.join("snek/mir2llvm-runtime");
+    std::fs::create_dir_all(&cache).map_err(|error| format!("{}: {error}", cache.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&cache)
+            .map_err(|error| format!("{}: {error}", cache.display()))?
+            .permissions();
+        if permissions.mode() & 0o077 != 0 {
+            permissions.set_mode(0o700);
+            std::fs::set_permissions(&cache, permissions)
+                .map_err(|error| format!("{}: {error}", cache.display()))?;
+        }
+        let mode = std::fs::metadata(&cache)
+            .map_err(|error| format!("{}: {error}", cache.display()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(format!("runtime cache {} is not private", cache.display()));
+        }
+    }
+    Ok(cache)
 }
 
 /// The same hosted translation with explicit interface and foreign-function metadata.
