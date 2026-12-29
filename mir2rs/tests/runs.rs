@@ -1366,7 +1366,15 @@ fn nonzero_fixture() -> tempfile::TempDir {
     };
     write("snek.toml", "[rs]\nexports = [\"c::one\", \"c::two\"]\n");
     let package = rattle_fixtures::package("c", &interface, mir).expect("a package");
-    let files = mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None);
+    let files = mir2rs::files(
+        &rattle_lower::library::Library::for_testing(
+            folder.path(),
+            rattle_ir::pkg::UnverifiedPackage::for_testing(package),
+            None,
+        )
+        .expect("a test library"),
+        mir2rs::Goal::Speed,
+    );
     for (name, text) in files.expect("a translation") {
         match name {
             "lib.rs" => {
