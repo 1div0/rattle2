@@ -1,5 +1,4 @@
-//! Shared coverage gate for the repository fixtures and `snek tv`. Walk all
-//! selected modules before asking the solvers, so they share identical goals.
+//! Shared coverage gate for repository fixtures and `snek tv`.
 
 use crate::subject::Subject;
 use crate::verdict::{self, Kind, Verdict};
@@ -12,8 +11,20 @@ use std::time::Instant;
 
 type Result<T> = std::result::Result<T, String>;
 
-pub const TARGETS: [Target; 2] = [Target::LinuxX64, Target::Wasm32];
+pub const TARGETS: [Target; 4] = [
+    Target::LinuxX64,
+    Target::LinuxArm64,
+    Target::WindowsX64,
+    Target::Wasm32,
+];
 pub const SECONDS: u64 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Plain,
+    C,
+    Web,
+}
 
 /// What the list says of a crate, or of a file of MIR, for one target.
 pub struct Entry {
@@ -25,6 +36,7 @@ pub struct Entry {
     untranslated: Vec<String>,
     /// MIR's paths by what they are, if that isn't validated.
     others: BTreeSet<(Kind, String)>,
+    mode: Mode,
 }
 
 impl Entry {
@@ -39,13 +51,31 @@ impl Entry {
             exports: Vec::new(),
             untranslated: Vec::new(),
             others: BTreeSet::new(),
+            mode: Mode::Plain,
         }
     }
 
     fn read(path: &str, target: Target, own: &toml::Table) -> Result<Entry> {
         let mut entry = Self::new(path, target);
-        for (key, names) in own {
-            let names: Option<Vec<String>> = names
+        entry.mode = if own
+            .get("web")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false)
+        {
+            Mode::Web
+        } else if own.get("c").and_then(toml::Value::as_bool).unwrap_or(false) {
+            Mode::C
+        } else {
+            Mode::Plain
+        };
+        for (key, value) in own {
+            if key == "web" || key == "c" {
+                if value.as_bool() != Some(true) {
+                    return Err(format!("{path}: {key} must be true"));
+                }
+                continue;
+            }
+            let names: Option<Vec<String>> = value
                 .as_array()
                 .and_then(|it| it.iter().map(|it| it.as_str().map(String::from)).collect());
             let names = names.ok_or_else(|| format!("{path}: {key} isn't a list of paths"))?;
@@ -68,43 +98,60 @@ impl Entry {
     }
 }
 
-/// The manifest's top level is for linux-x64. Other targets have independent
-/// lists, empty unless specified. Only handwritten MIR has explicit exports.
+/// The manifest's top level is for linux-x64. Other targets have independent lists.
 fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
     let text = std::fs::read_to_string(file).map_err(|it| format!("{file:?}: {it}"))?;
     let all: toml::Table = text.parse().map_err(|it| format!("{file:?}: {it}"))?;
     let mut entries = Vec::new();
+    let repository_defaults = targets == TARGETS.as_slice();
     for (path, own) in all {
         let toml::Value::Table(mut own) = own else {
             return Err(format!("{path} is no table"));
         };
-        let mut other = |target: Target| {
-            let mut table = match own.remove(target.name()) {
-                None => toml::Table::new(),
-                Some(toml::Value::Table(it)) => it,
-                Some(_) => return Err(format!("{path}: {} is no table", target.name())),
-            };
-            if table.contains_key("exports") {
-                return Err(format!("{path}: all targets have the same exports"));
-            }
-            if let Some(exports) = own.get("exports") {
-                table.insert("exports".into(), exports.clone());
-            }
-            Entry::read(&path, target, &table)
+        let mut wasm = match own.remove("wasm32") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(it)) => it,
+            Some(_) => return Err(format!("{path}: wasm32 is no table")),
         };
-        let arm = other(Target::LinuxArm64)?;
-        let wasm = other(Target::Wasm32)?;
-        let x64 = Entry::read(&path, Target::LinuxX64, &own)?;
-        entries.extend(
-            [x64, arm, wasm]
-                .into_iter()
-                .filter(|it| targets.contains(&it.target)),
-        );
+        let mut arm = match own.remove("linux-arm64") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(it)) => it,
+            Some(_) => return Err(format!("{path}: linux-arm64 is no table")),
+        };
+        if let Some(exports) = own.get("exports")
+            && wasm.insert("exports".into(), exports.clone()).is_some()
+        {
+            return Err(format!("{path}: wasm32 has the same exports"));
+        }
+        if let Some(exports) = own.get("exports")
+            && arm.insert("exports".into(), exports.clone()).is_some()
+        {
+            return Err(format!("{path}: linux-arm64 has the same exports"));
+        }
+        let native = Entry::read(&path, Target::LinuxX64, &own)?;
+        let is_c = native.mode == Mode::C;
+        let selected = |target: Target| targets.is_empty() || targets.contains(&target);
+        if selected(Target::LinuxX64) {
+            entries.push(native);
+        }
+        if is_c {
+            for target in [Target::LinuxArm64, Target::WindowsX64] {
+                if selected(target) {
+                    entries.push(Entry::read(&path, target, &own)?);
+                }
+            }
+        } else {
+            if selected(Target::LinuxArm64) && !repository_defaults {
+                entries.push(Entry::read(&path, Target::LinuxArm64, &arm)?);
+            }
+            if selected(Target::Wasm32) {
+                entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
+            }
+        }
     }
     Ok(entries)
 }
 
-/// Whether all that isn't validated is on the list, and nothing else is.
 fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -> bool {
     let mut is_fine = true;
     let mut found = BTreeSet::new();
@@ -124,12 +171,12 @@ fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -
         if !entry.others.contains(&key) {
             is_fine = false;
             println!("  {:?}: {} {}", it.kind, it.name, it.path);
-            for it in &it.findings {
-                println!("    {:?}: {}", it.kind, it.why);
-                if let Some(place) = &it.place {
+            for finding in &it.findings {
+                println!("    {:?}: {}", finding.kind, finding.why);
+                if let Some(place) = &finding.place {
                     println!("      at {place}");
                 }
-                if let Some(goal) = it.goal.as_ref().filter(|_| has_files) {
+                if let Some(goal) = finding.goal.as_ref().filter(|_| has_files) {
                     println!("      in {}", goal.file());
                 }
             }
@@ -153,11 +200,9 @@ fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -
     is_fine
 }
 
-/// The lines of the report for a function.
 fn rows(entry: &Entry, verdict: &Verdict, has_files: bool) -> String {
     let row = |kind: Kind, why: &str, place: &str, file: &str| {
         let kind = format!("{kind:?}").to_lowercase();
-        // A solver's own words may have several lines.
         let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
         let (name, path) = (&verdict.name, &verdict.path);
         format!(
@@ -169,24 +214,26 @@ fn rows(entry: &Entry, verdict: &Verdict, has_files: bool) -> String {
     if verdict.findings.is_empty() {
         return row(verdict.kind, "", "", "");
     }
-    let rows = verdict.findings.iter().map(|it| {
-        let place = it
-            .place
-            .as_ref()
-            .map_or_else(String::new, |it| it.to_string());
-        let goal = it.goal.as_ref().filter(|_| has_files);
-        row(
-            it.kind,
-            &it.why,
-            &place,
-            &goal.map_or_else(String::new, |it| it.file()),
-        )
-    });
-    rows.collect()
+    verdict
+        .findings
+        .iter()
+        .map(|finding| {
+            let place = finding
+                .place
+                .as_ref()
+                .map_or_else(String::new, |it| it.to_string());
+            let goal = finding.goal.as_ref().filter(|_| has_files);
+            row(
+                finding.kind,
+                &finding.why,
+                &place,
+                &goal.map_or_else(String::new, |it| it.file()),
+            )
+        })
+        .collect()
 }
 
-/// Inputs shared by a single invocation. Paths in the coverage file are relative
-/// to the repository root. Output paths are relative to the caller.
+/// Inputs shared by a single invocation. Paths in the coverage file are relative to the repository root.
 pub struct Run<'a> {
     pub root: &'a Path,
     pub targets: &'a [Target],
@@ -220,7 +267,6 @@ impl Run<'_> {
         Ok(selected)
     }
 
-    /// Checks the selected modules. The caller resolves the hash-checked package of each crate.
     pub fn check(
         &self,
         entries: &[Entry],
@@ -229,7 +275,6 @@ impl Run<'_> {
         if entries.is_empty() {
             return Err("no crates or MIR files to validate".into());
         }
-        // Files of an earlier run would look like this one's.
         if let Some(folder) = self.dump_smt
             && std::fs::read_dir(folder).is_ok_and(|mut it| it.next().is_some())
         {
@@ -241,15 +286,18 @@ impl Run<'_> {
         let walk = |entry: &Entry| {
             let path = self.root.join(&entry.path);
             let subject = if path.is_dir() {
-                if !entry.exports.is_empty() {
+                if !entry.exports.is_empty() && entry.mode != Mode::Web {
                     return Err("only MIR files may set exports in the coverage manifest".into());
                 }
-                Subject::of_crate(
-                    &path,
-                    package(&entry.path)?,
-                    entry.target,
-                    &entry.untranslated,
-                )?
+                let pkg = package(&entry.path)?;
+                match entry.mode {
+                    Mode::Web => {
+                        Subject::of_web_crate(&path, pkg, &entry.untranslated, &entry.exports)?
+                    }
+                    Mode::Plain | Mode::C => {
+                        Subject::of_crate(&path, pkg, entry.target, &entry.untranslated)?
+                    }
+                }
             } else {
                 if entry.exports.is_empty() || !entry.untranslated.is_empty() {
                     return Err(format!(

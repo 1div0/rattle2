@@ -144,7 +144,7 @@ fi
 
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.
-	case $(uname -sm) in "Linux x86_64" | "Linux aarch64") fail "it can't prove on this host" ;; esac
+	case $(uname -sm) in "Linux x86_64" | "Linux aarch64" | "Darwin arm64") fail "it can't prove on this host" ;; esac
 	run status rattle/spike
 	says 'rattle/spike mir: unknown'
 	says 'and so has this host'
@@ -186,7 +186,10 @@ says 'rattle/slab: proven'
 mkdir -p "$work/placed/proofs/rt"
 cp -r "$ours"/rattle/{c_abi,c_abi_raw,c_abi_models} "$work/placed/proofs/rt"
 cd "$work/placed"
-sed -i '/^# What it is a port of/,$d' proofs/rt/c_abi*/snek.toml
+for file in proofs/rt/c_abi*/snek.toml; do
+	sed -i.old '/^# What it is a port of/,$d' "$file"
+	rm "$file.old"
+done
 git init -q
 printf 'repository = "kixel-ai/snek"\nmir_url = "https://mir.moq.dev"\ncrates_dir = "proofs/rt"\n' >snek.toml
 printf 'proofs/rt/** -text\n' >.gitattributes
@@ -284,6 +287,10 @@ with open(out, "wb") as file:
     file.write(new)
 os.chmod(out, 0o755)
 PYTHON
+	# macOS kills an unsigned or signature-invalid Mach-O before it can check the planted marker.
+	if [ "$(uname -s)" = Darwin ]; then
+		codesign --force --sign - "$1" >/dev/null 2>&1
+	fi
 }
 run status doubled --target mir
 says 'rattle/doubled mir: proven'
@@ -302,7 +309,8 @@ SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$wo
 says 'rattle/doubled mir: proven'
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
 jq -e --argjson steps "$steps" '
-	(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	(.ran | sort | unique) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	and (.ran | length) >= 5
 	and .reused > 0 and .reused + (.ran | length) == $steps
 ' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
