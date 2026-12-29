@@ -136,14 +136,7 @@ fn build(
             let tables = c.python.as_ref();
             let tables = tables.with_context(|| format!("{program} has no [c.python]"))?;
             let package = proof::package(&folder).map_err(|it| anyhow!(it))?;
-            let entry = tables.add(
-                &mut module,
-                target,
-                &binding,
-                &package.interface,
-                &c.host,
-                abi,
-            );
+            let entry = tables.add(&mut module, target, &binding, &package, &c.host, abi);
             library.extend(entry.map_err(|it| anyhow!("{program}: {it}"))?);
             library.modules.push(module);
             continue;
