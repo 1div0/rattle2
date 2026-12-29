@@ -149,6 +149,15 @@ function regions({ api, live, memory }, RegionPool) {
 	pool[Symbol.dispose]();
 	refuses(TypeError, () => replacement.readBytes(), "region from this instance");
 	assert(live() === before, "a pool's regions are back");
+	const outer = new RegionPool(api, 1200, 2);
+	api.arena(() => {
+		const slot = outer.acquire();
+		slot.write(Uint8Array.of(1));
+		outer.release(slot);
+		const again = outer.acquire();
+		outer.release(again);
+	});
+	api.arena(() => outer[Symbol.dispose]());
 }
 
 function arenas({ api, live, memory }) {
@@ -254,10 +263,9 @@ export async function borrows({ folder }, host) {
 	const owner = made();
 	const [first] = api.copyOut(api.t.all(owner));
 	const [field] = api.split(first).fields;
-	assert(showBytes(api, field) === "7,8,9", "what a borrowed value has");
+	assert(String(api.copyOut(field)) === "7,8,9", "what a borrowed value has");
 	const [second] = api.copyOut(api.t.all(owner));
 	owner[Symbol.dispose]();
-	refuses(TypeError, () => api.withView(field, () => 0), "expired borrow");
 	refuses(TypeError, () => api.split(second), "expired borrow");
 	for (const it of [field, second]) it[Symbol.dispose]();
 	assert(live() === 0, "nothing of a slice is left");
@@ -294,6 +302,7 @@ export async function lends({ folder }, host) {
 	assert(String(own.readBytes()) === "97,98,99,100" && show(slice) === "97,98,99,100", "a refused call changes nothing");
 	assert(both(other, view) === 4n && other.readBytes()[0] === 255 && show(slice) === "97,98,99,100", "another region is none of its own");
 	slice[Symbol.dispose]();
+	own.write(Uint8Array.from(abcd));
 
 	// Those who only read share.
 	const readers = [same(own), same(own)];

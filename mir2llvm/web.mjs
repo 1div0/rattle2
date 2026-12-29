@@ -281,10 +281,11 @@ export async function instantiate(wasm, json) {
 				return;
 			}
 			if (item.arena !== arena) throw new TypeError("a handle from outside of the arena");
+			const invalid = item.loans.some((it) => it.ended);
 			ends(item);
 			removeHandle(this);
 			// What it borrowed may be gone, so its own code can't run any more.
-			if (!item.readOnly && item.loans.length === 0) drop(item.of, item.at, item.isOwn);
+			if (!item.readOnly && !invalid) drop(item.of, item.at, item.isOwn);
 			free(item.at, layouts[item.of].size, layouts[item.of].align);
 		},
 	});
@@ -517,7 +518,10 @@ export async function instantiate(wasm, json) {
 			const blocks = allocateAll(needed);
 			for (const [token, { item, access }] of uses) {
 				if (item.loan && (access !== "shared" || item.loan.unique)) item.loan.ended = true;
-				if (access === "move") removeHandle(token);
+				if (access === "move") {
+					releaseLoans(item.loans);
+					removeHandle(token);
+				}
 				else {
 					if (!item.loan || item.loan.ended) item.loan = { ended: false, unique: access === "unique" };
 					loans.add(item.loan);
@@ -712,6 +716,7 @@ export async function instantiate(wasm, json) {
 		const item = get(token);
 		const t = types[item.of];
 		const list = listOf(t);
+		if (item.readOnly) throw new TypeError("read-only list view");
 		if (!list || t.string || t.text) throw new TypeError("no numeric list view");
 		const memory = memories[list.memory];
 		const element = types[memory.of];
@@ -827,10 +832,14 @@ export async function instantiate(wasm, json) {
 	});
 	const pool = {
 		check() { if (scoped) throw new TypeError("re-entrant Wasm call"); },
+		checkArena(item) {
+			if (item.arena !== null && item.arena !== arena) throw new TypeError("a region from outside of the arena");
+		},
+		checkToken(token) { this.checkArena(range(token)); },
 		checkout(base) {
 			this.check();
 			const current = range(base);
-			if (current.arena !== arena) throw new TypeError("a region from outside of the arena");
+			this.checkArena(current);
 			if (!current.poolReservation || current.pool.disposed) throw new TypeError("pool is disposed");
 			const lease = region(current.at, current.length, { loans: current.loans, arena: current.arena, pool: current.pool, isOwn: true });
 			current.pool.leases.add(lease);
@@ -839,7 +848,7 @@ export async function instantiate(wasm, json) {
 		release(lease) {
 			this.check();
 			const current = range(lease);
-			if (current.arena !== arena) throw new TypeError("a region from outside of the arena");
+			this.checkArena(current);
 			if (!current.pool || !current.pool.leases.has(lease)) throw new TypeError("not a pooled region");
 			current.pool.leases.delete(lease);
 			revokeLoans(current.loans.readers.values());
@@ -852,7 +861,7 @@ export async function instantiate(wasm, json) {
 			this.check();
 			const current = range(base);
 			if (!current.isOwn || !current.poolReservation) throw new TypeError("not a pool reservation");
-			if (current.arena !== arena) throw new TypeError("a region from outside of the arena");
+			this.checkArena(current);
 			for (const lease of current.pool.leases) {
 				const item = ranges.get(lease);
 				if (item) {
@@ -909,8 +918,9 @@ export class RegionPool {
 	acquire() {
 		if (this.#disposed) throw new TypeError("pool is disposed");
 		if (!this.#free.length) throw new RangeError("region pool exhausted");
-		const base = this.#free.pop();
+		const base = this.#free[this.#free.length - 1];
 		const lease = this.#pool.checkout(base);
+		this.#free.pop();
 		this.#leased.set(lease, base);
 		return lease;
 	}
@@ -927,8 +937,9 @@ export class RegionPool {
 	[Symbol.dispose]() {
 		if (this.#disposed) return;
 		this.#pool.check();
-		this.#disposed = true;
+		for (const slot of this.#slots) this.#pool.checkToken(slot);
 		for (const slot of this.#slots) this.#pool.free(slot);
+		this.#disposed = true;
 		this.#slots.clear();
 		this.#free.length = 0;
 		this.#leased.clear();

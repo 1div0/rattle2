@@ -668,6 +668,7 @@ function shared(api, description) {
 	refuses(() => api.copyInto(tail, [9]), "expired borrow");
 	const data = api.split(slab("get", store, piece)).fields[0];
 	refuses(() => api.copyInto(data, [9]), "not a mutable");
+	refuses(() => api.withView(data, () => 0), "read-only list view");
 	assert(hexOf(api.copyOut(data)) === "0708", "published bytes");
 	slab("release", store, piece);
 	refuses(() => slab("get", store, piece), "moved handle");
