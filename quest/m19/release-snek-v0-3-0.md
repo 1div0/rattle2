@@ -20,7 +20,6 @@ Steps after native macOS proving lands on `main`:
 
 ## Related
 
-- [Fix macOS fuzzer gate break, fuzzer CI overhead, checked::OWN race, and stale docs](/quest/m9/fix-macos-fuzzer-gate-and-checked-race.md) - recommended to land before cutting `snek-v0.3.0` so the macOS binary ships without the `checked::OWN` race
-- [Guard 32-bit mir2rs NonZero, native minsize i128 shifts, and Kotlin pack outputs](/quest/m9/fix-32bit-nonzero-minsize-i128-and-kotlin-pack.md) - recommended to land before cutting `snek-v0.3.0` so standalone `snek ffi pack --lang kotlin` ships clean
+- [Guard 32-bit mir2rs NonZero, native minsize i128 shifts, and Kotlin pack outputs](/quest/m9/fix-32bit-nonzero-minsize-i128-and-kotlin-pack.md) - recommended to land before cutting `snek-v0.3.0` so standalone `snek ffi pack --lang kotlin` ships without the leaked `classes.jar` or mandatory `COROUTINES`
 - [snek-v0.2.0 release](https://github.com/kixel-ai/rattle2/releases/tag/snek-v0.2.0) - shipped bwrap-free ARM64 Linux proving
 - [`kixel-ai/rattle#8`](https://github.com/kixel-ai/rattle/issues/8) - low-priority standalone non-`snek` GitHub Releases on `kixel-ai/rattle`
