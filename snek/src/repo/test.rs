@@ -309,6 +309,32 @@ fn the_sources_are_all_that_the_mir_comes_from() {
 }
 
 #[test]
+fn for_tests_proofs_are_not_sources() {
+    let (_folder, repo) = program();
+    let before = sources_of_p(&repo);
+    for path in [
+        "rattle/a/proofs/ForTests.antt",
+        "rattle/a/proofs/ForTests/Sub.antt",
+        "rattle/a/specs/ForTests.antt",
+        "rattle/a/lemmas/ForTests/L.antt",
+        "rattle/p/proofs/ForTests.antt",
+        "rattle/p/specs/sub/ForTests.antt",
+        "rattle/p/lemmas/ForTests/L.antt",
+        "rattle/mirtext/src/ForTests/Helper.antt",
+    ] {
+        write(&repo.root.join(path), b"test-only").unwrap();
+    }
+    assert_eq!(sources_of_p(&repo), before);
+
+    write(
+        &repo.root.join("rattle/a/proofs/ForTestsExtra.antt"),
+        b"production",
+    )
+    .unwrap();
+    assert_ne!(sources_of_p(&repo), before);
+}
+
+#[test]
 fn a_crate_without_a_manifest_is_noticed() {
     let (_folder, repo) = program();
     fs::create_dir_all(repo.root.join("rattle/new/proofs")).unwrap();

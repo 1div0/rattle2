@@ -17,7 +17,14 @@ pub struct Subject {
 pub fn full(mut one: Crate) -> Crate {
     let paths = [
         "README.md",
+        "lemmas/ForTests/L.antt",
+        "proofs/ForTests.antt",
+        "proofs/ForTests/Sub.antt",
+        "proofs/ForTestsExtra.antt",
+        "proofs/Impls/ForTests.antt",
         "proofs/Impls.antt",
+        "specs/ForTests.antt",
+        "specs/MyForTests.antt",
         "proofs/Impls/It.antt",
         "proofs/Implsx.antt",
         "proofs/lib.antt",

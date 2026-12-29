@@ -8,7 +8,7 @@ use snek::explain::Record;
 use snek::ledger::Target;
 use snek::manifest::{self, Entry, Host, Manifest, Root};
 use snek::modules::{declares_foreign, of_program};
-use snek::plan::{Crate, Foreign, Logic, Tools};
+use snek::plan::{Crate, Foreign, Logic, Tools, is_for_tests};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -689,6 +689,9 @@ impl Sources<'_> {
         let outside = all.iter().filter_map(|it| manifest.outside(it));
         let outside: BTreeMap<_, _> = outside.flat_map(|it| &it.files).collect();
         for (file, digest) in outside {
+            if is_for_tests(file) {
+                continue;
+            }
             text.push_str(&format!("{digest}  {file}\n"));
         }
         Ok(text)
@@ -720,7 +723,9 @@ impl Sources<'_> {
             for file in self.files.iter().chain(self.brought.keys()) {
                 // Printing tools keep their bundled names even when crates_dir differs.
                 if file.strip_prefix("rattle/").is_some_and(is_printing) {
-                    owned.entry(None).or_default().push(file.clone());
+                    if !is_for_tests(file) {
+                        owned.entry(None).or_default().push(file.clone());
+                    }
                     continue;
                 }
                 let Some(inside) = self.repo.inside(file) else {
@@ -745,7 +750,7 @@ impl Sources<'_> {
                 .strip_prefix(own)
                 .unwrap_or(inside)
                 .trim_start_matches('/');
-            if is_of_cargo(part) {
+            if is_of_cargo(part) || is_for_tests(part) {
                 return false;
             }
             // Of a crate below, only what a step sees of a library.

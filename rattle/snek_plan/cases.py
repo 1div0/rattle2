@@ -31,6 +31,15 @@ def each(option, them):
     return [word for it in them for word in (option, it)]
 
 
+def is_for_tests(path):
+    components = path.split("/")
+    final = components[-1]
+    if final.endswith(".antt"):
+        final = final[:-5]
+    components[-1] = final
+    return "ForTests" in components
+
+
 class Crate:
     def __init__(self, name, paths, below, of_program=()):
         self.name, self.below, self.is_foreign = name, below, False
@@ -57,7 +66,8 @@ class Plan:
 
     def add(self, one, as_program):
         def files(*folders):
-            return [it for folder in folders for it in one.files if it[0].startswith(folder) and (as_program or not it[2])]
+            return [it for folder in folders for it in one.files
+                    if it[0].startswith(folder) and (as_program or not it[2]) and not is_for_tests(it[0])]
 
         def named(option, folder, name):
             called = [(name(it[0]), it[0]) for it in files(folder) if it[0].endswith(".antt")]
