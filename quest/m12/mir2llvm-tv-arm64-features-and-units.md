@@ -42,7 +42,7 @@ Implementation steps:
 
 ## Related
 
-- [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; the parked quest retains only unavailable cross-host measurements
+- [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; [`mir2llvm-thinlto-and-hosted-allocator`](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md) retains the unavailable cross-host measurements
 
 ## Hosts
 
