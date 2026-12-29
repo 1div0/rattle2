@@ -18,6 +18,7 @@ Implementation steps:
 
 1. **Remove snek-repo-only tool/config assumptions in `snek/src/ffi/pack.rs`:**
    - Replace `llvm_shell` (`nix develop .#llvm`), `build_kotlin` (`nix develop .#kotlin`), and `build_web` (`nix shell --inputs-from . nixpkgs#binaryen`) with direct tool discovery on `PATH` (resolving `clang`/`opt`/`llc`/`lld`/`wasm-ld`, `javac`/`kotlinc`/`jar`, and `wasm-opt` from the active environment — checking required versions and failing loud with the exact missing tool name, while optionally falling back to `.#llvm`/`.#kotlin` only when running inside a flake that explicitly defines them or via a clear flag).
+   - For Kotlin packaging ([`snek/src/ffi/pack.rs:728-733`](/snek/src/ffi/pack.rs#L728-L733)), resolve the Kotlin stdlib and coroutines jars from `$KOTLIN_STDLIB` / `$COROUTINES` when set or from the `kotlinc` installation's `lib/` directory (failing loud with the exact missing jar name instead of failing on an unset shell variable under `set -u`).
    - Replace `root_rattle_commit` ([`snek/src/ffi/pack.rs:393`](/snek/src/ffi/pack.rs#L393)) with `Repo::pins` / `Repo::settings`'s resolved Rattle commit so external repositories that rely on `snek`'s bundled `[rattle]` default (without repeating `[rattle] commit = ...` in root `snek.toml`) pack cleanly.
 
 2. **Pure-Rust deterministic archive & package builders inside `snek`:**

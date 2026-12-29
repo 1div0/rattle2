@@ -30,6 +30,6 @@ Implementation steps:
 
 ## Related
 
-- [Rewrite snek ffi pack in pure Rust and delete ffi/release/package.py](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling cleanup removing Python packaging script
+- [Rewrite snek ffi pack in pure Rust and make it standalone in external repos](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling cleanup removing Python packaging script
 - [Add snek ffi publish over platform CLIs](/quest/m20/snek-ffi-publish.md) - drops `react-native` from publish targets
 - [Async tasks, cancellation dispatch, and fork safety in snek ffi](/quest/m18/ffi-async-and-fork.md) - drops `react-native` from `m18` scope

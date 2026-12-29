@@ -42,4 +42,4 @@ Implementation steps:
 
 ## Related
 
-- [Move mir2llvm::web onto ExportSchema and remove hardcoded crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - aligns `mir2llvm::web` with `rattle-lower`'s existing `ExportSchema`
+- [Move mir2llvm::web onto ExportSchema and replace hardcoded JS crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - aligns `mir2llvm::web` with `rattle-lower`'s existing `ExportSchema`

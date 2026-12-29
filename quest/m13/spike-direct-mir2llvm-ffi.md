@@ -44,7 +44,7 @@ Spike plan (time-boxed, bounded to `slab`):
 ## Related
 
 - [Validate C Binding (crossing.rs) and web (web.rs) export shims in mir2llvm-tv](/quest/m12/mir2llvm-tv-crossing-and-web-shims.md) - establishes `mir2llvm-tv` validation patterns for boundary shims
-- [Move mir2llvm::web onto ExportSchema and remove hardcoded crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - shares `ExportSchema` / `LoweredUnit` across FFI and web backends
+- [Move mir2llvm::web onto ExportSchema and replace hardcoded JS crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - shares `ExportSchema` / `LoweredUnit` across FFI and web backends
 - [Link foreign Rust staticlib drivers behind Rattle FFI facades in snek ffi](/quest/m18/ffi-foreign-drivers.md) - major `m18` consumer that benefits if generated glue crates are eliminated
 - [Async tasks, cancellation dispatch, and fork safety in snek ffi](/quest/m18/ffi-async-and-fork.md) - major `m18` consumer at risk of AnTT's 3,000-function crate ceiling
 
