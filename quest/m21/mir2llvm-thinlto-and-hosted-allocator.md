@@ -32,8 +32,6 @@ results in PR #631. Leave x86-64, `library/heap`, hosted self-compilation, and
 wasm binary-size lanes explicitly unclaimed until the required hosts and
 artifacts are available.
 
-Parked: parked/m21/mir2llvm-thinlto-and-hosted-allocator @ e0700ad50aab5221273464c8a0f6fc0520406422 (https://github.com/kixel-ai/snek/pull/631)
-
 ## Related
 
 - [mir2llvm: close 8%-39% runtime gap vs Rattle O3](https://github.com/kixel-ai/rattle2/issues/595) - parent tracking issue
