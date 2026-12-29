@@ -209,9 +209,6 @@ function invoke(name: string, args: Record<string, unknown>, wanted?: unknown): 
 function wantedMarker(fn: FunctionDescription, id: number): unknown {
 	const described = description.types[fn.result];
 	const ok = isRecord(described) ? described.enum?.find((variant) => variant.name === "Ok") : undefined;
-	if (ok?.members.length === 1 && isOption(description.types[ok.members[0].of])) {
-		return { Ok: { Some: { object: String(id) } } };
-	}
 	if (ok) return { Ok: { object: String(id) } };
 	return { object: String(id) };
 }
@@ -220,7 +217,6 @@ function unwrapWanted(wanted: unknown): unknown {
 	if (!isRecord(wanted)) return wanted;
 	if ("object" in wanted) return wanted;
 	if ("Ok" in wanted) return unwrapWanted(wanted.Ok);
-	if ("Some" in wanted) return unwrapWanted(wanted.Some);
 	return wanted;
 }
 
