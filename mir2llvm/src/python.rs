@@ -347,113 +347,97 @@ pub struct Entry {
     pub dll: Option<&'static str>,
 }
 
-trait ExtensionMethods {
-    fn add(
-        &self,
-        module: &mut Module,
-        target: Target,
-        binding: &Binding,
-        package: &Package,
-        host: &BTreeSet<String>,
-        abi: Abi,
-    ) -> Result<Entry>;
-    fn classes(&self, own: &mut Writer) -> Result<()>;
-}
-
-impl ExtensionMethods for Extension {
-    /// Adds the tables to a module that was translated for this target, and all that it imports as `mir2llvm_py_NAME`. `host` names
-    /// what else it imports.
-    fn add(
-        &self,
-        module: &mut Module,
-        target: Target,
-        binding: &Binding,
-        package: &Package,
-        host: &BTreeSet<String>,
-        abi: Abi,
-    ) -> Result<Entry> {
-        let interface = &package.interface;
-        binding.check(Some(interface))?;
-        // Nothing finds a wrong name later, as the linker leaves each to CPython, which only sees it as it loads the library.
-        let mut imports = binding.imports.iter();
-        if let Some((path, it)) =
-            imports.find(|it| !it.1.starts_with(PREFIX) && !host.contains(it.1))
-        {
-            return Err(format!(
-                "nothing has {it}, which {path} is: `host` doesn't say that CPython does"
-            ));
+/// Adds the tables to a module that was translated for this target, and all that it imports as `mir2llvm_py_NAME`. `host` names
+/// what else it imports.
+pub fn add(
+    extension: &Extension,
+    module: &mut Module,
+    target: Target,
+    binding: &Binding,
+    package: &Package,
+    host: &BTreeSet<String>,
+    abi: Abi,
+) -> Result<Entry> {
+    let interface = &package.interface;
+    binding.check(Some(interface))?;
+    // Nothing finds a wrong name later, as the linker leaves each to CPython, which only sees it as it loads the library.
+    let mut imports = binding.imports.iter();
+    if let Some((path, it)) = imports.find(|it| !it.1.starts_with(PREFIX) && !host.contains(it.1)) {
+        return Err(format!(
+            "nothing has {it}, which {path} is: `host` doesn't say that CPython does"
+        ));
+    }
+    if let Some(it) = host
+        .iter()
+        .find(|it| !binding.imports.values().any(|own| own == *it))
+    {
+        return Err(format!("`host` has {it}, which no import is"));
+    }
+    let name = &extension.name;
+    if !is_name(name) {
+        return Err(format!("invalid CPython module name {name:?}"));
+    }
+    let export = match abi {
+        Abi::Abi3 => format!("PyInit_{name}"),
+        Abi::Abi3t => format!("PyModExport_{name}"),
+    };
+    let mut taken = binding.exports.values().chain(binding.imports.values());
+    if taken.any(|it| *it == export) {
+        return Err(format!("duplicate CPython entry point for {name}"));
+    }
+    let mut own = Writer {
+        binding,
+        interface,
+        abi,
+        out: TYPES.into(),
+        count: 0,
+        host: BTreeSet::new(),
+    };
+    let (title, docs) = (own.text(name)?, own.text(&extension.docs)?);
+    own.table("py.functions", &extension.functions, None)?;
+    let execute = match &extension.execute {
+        Some(it) => {
+            let it = own.symbol(it, &[Want::Python, Want::Object], Want::I32)?;
+            Some(it.to_string())
         }
-        if let Some(it) = host
-            .iter()
-            .find(|it| !binding.imports.values().any(|own| own == *it))
-        {
-            return Err(format!("`host` has {it}, which no import is"));
-        }
-        let name = &self.name;
-        if !is_name(name) {
-            return Err(format!("invalid CPython module name {name:?}"));
-        }
-        let export = match abi {
-            Abi::Abi3 => format!("PyInit_{name}"),
-            Abi::Abi3t => format!("PyModExport_{name}"),
-        };
-        let mut taken = binding.exports.values().chain(binding.imports.values());
-        if taken.any(|it| *it == export) {
-            return Err(format!("duplicate CPython entry point for {name}"));
-        }
-        let mut own = Writer {
-            binding,
-            interface,
-            abi,
-            out: TYPES.into(),
-            count: 0,
-            host: BTreeSet::new(),
-        };
-        let (title, docs) = (own.text(name)?, own.text(&self.docs)?);
-        own.table("py.functions", &self.functions, None)?;
-        let execute = match &self.execute {
-            Some(it) => {
-                let it = own.symbol(it, &[Want::Python, Want::Object], Want::I32)?;
-                Some(it.to_string())
-            }
-            None => None,
-        };
-        match abi {
-            Abi::Abi3 => {
-                let init = own.symbol(
-                    "cpython::init",
-                    &[Want::Python, Want::Definition],
-                    Want::MaybeStatic,
-                )?;
-                let init = init.to_string();
-                let slots = match &execute {
-                    Some(it) => format!(
-                        "[2 x %py.slot] [%py.slot {{ i32 2, ptr @{it} }}, %py.slot zeroinitializer]"
-                    ),
-                    None => "[1 x %py.slot] zeroinitializer".into(),
-                };
-                let _ = writeln!(
-                    own.out,
-                    "@py.slots = private global {slots}
+        None => None,
+    };
+    match abi {
+        Abi::Abi3 => {
+            let init = own.symbol(
+                "cpython::init",
+                &[Want::Python, Want::Definition],
+                Want::MaybeStatic,
+            )?;
+            let init = init.to_string();
+            let slots = match &execute {
+                Some(it) => format!(
+                    "[2 x %py.slot] [%py.slot {{ i32 2, ptr @{it} }}, %py.slot zeroinitializer]"
+                ),
+                None => "[1 x %py.slot] zeroinitializer".into(),
+            };
+            let _ = writeln!(
+                own.out,
+                "@py.slots = private global {slots}
 %py.def = type {{ i64, ptr, ptr, i64, ptr, ptr, ptr, i64, ptr, ptr, ptr, ptr, ptr }}
 @py.def = private global %py.def {{ i64 1, ptr null, ptr null, i64 0, ptr null, ptr {title}, ptr {docs}, i64 0, ptr @py.functions, ptr @py.slots, ptr null, ptr null, ptr null }}
 define ptr @{export}() {{
   %r = call ptr @{init}(ptr @py.def)
   ret ptr %r
 }}"
-                );
-            }
-            // STATIC_DATA for the ABI, the name, the documentation and the functions, and DATA for the rest. The flags of the ABI say
-            // that it is the stable one, with a GIL or without.
-            Abi::Abi3t => {
-                let execute = execute.map_or(String::new(), |it| {
-                    format!("  %py.wide {{ i16 85, i16 0, i32 0, ptr @{it} }},\n")
-                });
-                let count = 7 + usize::from(!execute.is_empty());
-                let version = 0x030f_0000;
-                let _ = writeln!(
-                    own.out,
-                    "%py.abi = type {{ i8, i8, i16, i32, i32 }}
+            );
+        }
+        // STATIC_DATA for the ABI, the name, the documentation and the functions, and DATA for the rest. The flags of the ABI say
+        // that it is the stable one, with a GIL or without.
+        Abi::Abi3t => {
+            let execute = execute.map_or(String::new(), |it| {
+                format!("  %py.wide {{ i16 85, i16 0, i32 0, ptr @{it} }},\n")
+            });
+            let count = 7 + usize::from(!execute.is_empty());
+            let version = 0x030f_0000;
+            let _ = writeln!(
+                own.out,
+                "%py.abi = type {{ i8, i8, i16, i32, i32 }}
 @py.abi = private global %py.abi {{ i8 1, i8 0, i16 7, i32 {version}, i32 {version} }}
 %py.wide = type {{ i16, i16, i32, ptr }}
 @py.slots = private global [{count} x %py.wide] [
@@ -466,194 +450,181 @@ define ptr @{export}() {{
   %py.wide zeroinitializer
 ]
 define ptr @{export}() {{ ret ptr @py.slots }}"
-                );
-            }
+            );
         }
-        self.classes(&mut own)?;
-        let methods = own.methods(&self.attached, true)?;
-        let _ = writeln!(
-            own.out,
-            "@py.attached = private global [{} x %py.method] [\n{methods}  %py.method zeroinitializer\n]",
-            self.attached.len() + 1
-        );
-        let mut exceptions = String::new();
-        for it in &self.exceptions {
-            let (name, docs) = (own.text(&it.name)?, own.text(&it.docs)?);
-            let _ = writeln!(exceptions, "  %py.exception {{ ptr {name}, ptr {docs} }},");
+    }
+    classes(extension, &mut own)?;
+    let methods = own.methods(&extension.attached, true)?;
+    let _ = writeln!(
+        own.out,
+        "@py.attached = private global [{} x %py.method] [\n{methods}  %py.method zeroinitializer\n]",
+        extension.attached.len() + 1
+    );
+    let mut exceptions = String::new();
+    for it in &extension.exceptions {
+        let (name, docs) = (own.text(&it.name)?, own.text(&it.docs)?);
+        let _ = writeln!(exceptions, "  %py.exception {{ ptr {name}, ptr {docs} }},");
+    }
+    let _ = writeln!(
+        own.out,
+        "@py.exceptions = private constant [{} x %py.exception] [\n{exceptions}  %py.exception zeroinitializer\n]",
+        extension.exceptions.len() + 1
+    );
+    let bool = format!("{} i1", abi::extension(target, Kind::Bool));
+    for (symbol, ours) in OWN {
+        if own.imports(symbol) {
+            own.out += &ours.replace("BOOL", bool.trim_start());
         }
-        let _ = writeln!(
-            own.out,
-            "@py.exceptions = private constant [{} x %py.exception] [\n{exceptions}  %py.exception zeroinitializer\n]",
-            self.exceptions.len() + 1
-        );
-        let bool = format!("{} i1", abi::extension(target, Kind::Bool));
-        for (symbol, ours) in OWN {
-            if own.imports(symbol) {
-                own.out += &ours.replace("BOOL", bool.trim_start());
-            }
+    }
+    if own.imports("mir2llvm_py_type_flags") {
+        own.out += match target.is_windows() {
+            true => FLAGS_WINDOWS,
+            false => FLAGS,
+        };
+    }
+    let slice = Slice::new(target)?;
+    if own.imports("mir2llvm_py_text") {
+        own.out += &slice.fill(TEXT);
+    }
+    for (ty, bytes) in NUMBERS {
+        let symbol = format!("{PREFIX}items_{ty}");
+        if own.imports(&symbol) {
+            let text = slice.fill(ITEMS).replace("SYMBOL", &symbol);
+            own.out += &text.replace("BYTES", &bytes.to_string());
         }
-        if own.imports("mir2llvm_py_type_flags") {
-            own.out += match target.is_windows() {
-                true => FLAGS_WINDOWS,
-                false => FLAGS,
-            };
-        }
-        let slice = Slice::new(target)?;
-        if own.imports("mir2llvm_py_text") {
-            own.out += &slice.fill(TEXT);
-        }
-        for (ty, bytes) in NUMBERS {
-            let symbol = format!("{PREFIX}items_{ty}");
-            if own.imports(&symbol) {
-                let text = slice.fill(ITEMS).replace("SYMBOL", &symbol);
-                own.out += &text.replace("BYTES", &bytes.to_string());
-            }
-        }
-        if !self.classes.is_empty()
-            || own.imports("mir2llvm_py_value")
-            || own.imports("mir2llvm_py_store")
-        {
-            let path = value_path(binding)?;
-            for (import, symbol) in &binding.imports {
-                let signature = &interface.imports[import];
-                let compatible = match symbol.as_str() {
-                    "mir2llvm_py_store" => {
-                        matches!(&signature.parameters[..], [_, _, slot] if room_for(&slot.ty, path))
-                    }
-                    "mir2llvm_py_value" => {
-                        matches!(&signature.result, Type::Named { path: option, arguments, .. }
-                        if option == OPTION && matches!(&arguments[..], [it] if shared(it, path, false)))
-                    }
-                    "mir2llvm_py_class" => signature.parameters.len() == 3,
-                    _ => true,
-                };
-                if !compatible {
-                    return Err(format!("unsupported CPython {symbol} signature for {path}"));
+    }
+    if !extension.classes.is_empty()
+        || own.imports("mir2llvm_py_value")
+        || own.imports("mir2llvm_py_store")
+    {
+        let path = value_path(binding)?;
+        for (import, symbol) in &binding.imports {
+            let signature = &interface.imports[import];
+            let compatible = match symbol.as_str() {
+                "mir2llvm_py_store" => {
+                    matches!(&signature.parameters[..], [_, _, slot] if room_for(&slot.ty, path))
                 }
-            }
-            let mut types = Types::new(&package.program);
-            for opaque in &binding.opaque {
-                types.hide(opaque);
-            }
-            let value = types.intern(MirType::Named(path.to_owned(), vec![]));
-            let layout = types.layout(value, target.width())?;
-            let room = instance_size(layout.size, layout.align)?;
-            let data = match abi {
-                Abi::Abi3 => DATA,
-                Abi::Abi3t => DATA_T,
+                "mir2llvm_py_value" => {
+                    matches!(&signature.result, Type::Named { path: option, arguments, .. }
+                    if option == OPTION && matches!(&arguments[..], [it] if shared(it, path, false)))
+                }
+                "mir2llvm_py_class" => signature.parameters.len() == 3,
+                _ => true,
             };
-            let aligned = if layout.align <= 8 {
-                "  ret ptr %at".into()
-            } else {
-                format!(
-                    "  %address = ptrtoint ptr %at to i64
+            if !compatible {
+                return Err(format!("unsupported CPython {symbol} signature for {path}"));
+            }
+        }
+        let mut types = Types::new(&package.program);
+        for opaque in &binding.opaque {
+            types.hide(opaque);
+        }
+        let value = types.intern(MirType::Named(path.to_owned(), vec![]));
+        let layout = types.layout(value, target.width())?;
+        let room = instance_size(layout.size, layout.align)?;
+        let data = match abi {
+            Abi::Abi3 => DATA,
+            Abi::Abi3t => DATA_T,
+        };
+        let aligned = if layout.align <= 8 {
+            "  ret ptr %at".into()
+        } else {
+            format!(
+                "  %address = ptrtoint ptr %at to i64
   %rounded = add i64 %address, {}
   %aligned = and i64 %rounded, -{}
   %result = inttoptr i64 %aligned to ptr
   ret ptr %result",
-                    layout.align - 1,
-                    layout.align
-                )
+                layout.align - 1,
+                layout.align
+            )
+        };
+        own.out += &data.replace("ALIGNED", &aligned);
+        if own.imports("mir2llvm_py_class") {
+            let size = match abi {
+                Abi::Abi3 => room + 16,
+                Abi::Abi3t => -room,
             };
-            own.out += &data.replace("ALIGNED", &aligned);
-            if own.imports("mir2llvm_py_class") {
-                let size = match abi {
-                    Abi::Abi3 => room + 16,
-                    Abi::Abi3t => -room,
-                };
-                own.out += &CLASS.replace("SIZE", &size.to_string());
-            }
-            if own.imports("mir2llvm_py_store") {
-                own.out += &STORE.replace("SIZE", &layout.size.to_string());
-            }
+            own.out += &CLASS.replace("SIZE", &size.to_string());
         }
-        if own.imports("mir2llvm_py_type") || own.out.contains("@mir2llvm_py_type(") {
-            own.out += match abi {
-                Abi::Abi3 => TYPE,
-                Abi::Abi3t => TYPE_T,
-            };
+        if own.imports("mir2llvm_py_store") {
+            own.out += &STORE.replace("SIZE", &layout.size.to_string());
         }
-        let known = binding.imports.values();
-        let mut unknown =
-            known.filter(|it| it.starts_with(PREFIX) && !own.out.contains(&format!("@{it}(")));
-        if let Some(it) = unknown.next() {
-            return Err(format!("nothing is known as {it}"));
-        }
-        let data = join(&mut module.text, &own.out, target, &mut own.host);
-        let theirs = binding.imports.values();
-        own.host
-            .extend(theirs.filter(|it| !it.starts_with(PREFIX)).cloned());
-        Ok(Entry {
-            export,
-            functions: own.host,
-            data,
-            dll: target.is_windows().then(|| abi.dll()),
-        })
     }
+    if own.imports("mir2llvm_py_type") || own.out.contains("@mir2llvm_py_type(") {
+        own.out += match abi {
+            Abi::Abi3 => TYPE,
+            Abi::Abi3t => TYPE_T,
+        };
+    }
+    let known = binding.imports.values();
+    let mut unknown =
+        known.filter(|it| it.starts_with(PREFIX) && !own.out.contains(&format!("@{it}(")));
+    if let Some(it) = unknown.next() {
+        return Err(format!("nothing is known as {it}"));
+    }
+    let data = join(&mut module.text, &own.out, target, &mut own.host);
+    let theirs = binding.imports.values();
+    own.host
+        .extend(theirs.filter(|it| !it.starts_with(PREFIX)).cloned());
+    Ok(Entry {
+        export,
+        functions: own.host,
+        data,
+        dll: target.is_windows().then(|| abi.dll()),
+    })
+}
 
-    fn classes(&self, own: &mut Writer) -> Result<()> {
-        let mut table = String::new();
-        for (n, it) in self.classes.iter().enumerate() {
-            table += &own.class(n, it, self)?;
-        }
+fn classes(extension: &Extension, own: &mut Writer) -> Result<()> {
+    let mut table = String::new();
+    for (n, it) in extension.classes.iter().enumerate() {
+        table += &own.class(n, it, extension)?;
+    }
+    let _ = writeln!(
+        own.out,
+        "@py.classes = private global [{} x %py.class] [\n{table}  %py.class zeroinitializer\n]",
+        extension.classes.len() + 1
+    );
+    if extension.classes.is_empty() {
+        return Ok(());
+    }
+    if extension.classes.iter().any(|it| it.is_base) {
+        let message = own.text("cannot subclass a reference type")?;
         let _ = writeln!(
             own.out,
-            "@py.classes = private global [{} x %py.class] [\n{table}  %py.class zeroinitializer\n]",
-            self.classes.len() + 1
-        );
-        if self.classes.is_empty() {
-            return Ok(());
-        }
-        if self.classes.iter().any(|it| it.is_base) {
-            let message = own.text("cannot subclass a reference type")?;
-            let _ = writeln!(
-                own.out,
-                "define internal ptr @py.sealed(ptr %cls, ptr %unused) {{
+            "define internal ptr @py.sealed(ptr %cls, ptr %unused) {{
   %error = load ptr, ptr @PyExc_TypeError, align 8
   call void @PyErr_SetString(ptr %error, ptr {message})
   ret ptr null
 }}"
-            );
-        }
-        if self.classes.iter().any(|it| it.has_buffer) {
-            let path = self
-                .release
-                .as_deref()
-                .ok_or("missing CPython bf_releasebuffer")?;
-            let release = own
-                .symbol(path, &[Want::Python, Want::Object], Want::Nothing)?
-                .to_string();
-            let _ = writeln!(
-                own.out,
-                "define internal void @py.release(ptr %it, ptr %buffer) {{
+        );
+    }
+    if extension.classes.iter().any(|it| it.has_buffer) {
+        let path = extension
+            .release
+            .as_deref()
+            .ok_or("missing CPython bf_releasebuffer")?;
+        let release = own
+            .symbol(path, &[Want::Python, Want::Object], Want::Nothing)?
+            .to_string();
+        let _ = writeln!(
+            own.out,
+            "define internal void @py.release(ptr %it, ptr %buffer) {{
   call void @{release}(ptr %it)
   ret void
 }}"
-            );
-        }
-        let end =
-            (self.end.as_deref()).ok_or("nothing drops what the instances of the classes have")?;
-        let end = own.symbol(
-            end,
-            &[Want::Python, Want::Room(value_path(own.binding)?)],
-            Want::Nothing,
-        )?;
-        let end = DEALLOC.replace("END", end);
-        own.out += &end;
-        Ok(())
+        );
     }
-}
-
-pub fn add(
-    extension: &Extension,
-    module: &mut Module,
-    target: Target,
-    binding: &Binding,
-    package: &Package,
-    host: &BTreeSet<String>,
-    abi: Abi,
-) -> Result<Entry> {
-    ExtensionMethods::add(extension, module, target, binding, package, host, abi)
+    let end =
+        (extension.end.as_deref()).ok_or("nothing drops what the instances of the classes have")?;
+    let end = own.symbol(
+        end,
+        &[Want::Python, Want::Room(value_path(own.binding)?)],
+        Want::Nothing,
+    )?;
+    let end = DEALLOC.replace("END", end);
+    own.out += &end;
+    Ok(())
 }
 
 /// Space after the header, including the largest possible bump from an eight-byte boundary.

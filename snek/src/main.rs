@@ -1470,7 +1470,7 @@ impl Host {
                 let package = Package::read(&json)
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
                 if let Some(c) = c {
-                    let binding = mir2llvm::Binding::from(c);
+                    let binding = rattle_lower::binding::Binding::from(c);
                     rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
                         .map_err(|it| anyhow::anyhow!(it))?;
                 }

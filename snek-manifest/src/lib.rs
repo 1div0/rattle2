@@ -590,7 +590,7 @@ pub struct Release {
     pub policy: BTreeMap<String, Ceiling>,
     /// What `snek ffi publish` will read. Nothing here does.
     #[serde(default, rename = "ffi")]
-    pub ffi: BTreeMap<String, ReleaseFfi>,
+    pub ffi: BTreeMap<String, LibraryRelease>,
 }
 
 /// The highest level a crate may release at, in a policy or `plan --max`.
@@ -630,12 +630,6 @@ impl std::str::FromStr for Ceiling {
 #[serde(deny_unknown_fields)]
 pub struct LibraryRelease {
     pub maven_group: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
-pub enum ReleaseFfi {
-    Library(LibraryRelease),
-    Enabled(bool),
 }
 
 /// Classify a manifest found while walking ancestors. Both branches parse the entire schema.

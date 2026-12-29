@@ -186,105 +186,8 @@ impl Writer<'_> {
     }
 }
 
-trait AddonMethods {
-    fn add(
-        &self,
-        module: &mut Module,
-        target: Target,
-        binding: &Binding,
-        interface: &Interface,
-        host: Host,
-    ) -> Result<BTreeSet<String>>;
-}
-
-impl AddonMethods for Addon {
-    /// Adds the functions to a translated module, and all that it imports as `mir2llvm_node_NAME`. It gives what the addon calls of its
-    /// host.
-    fn add(
-        &self,
-        module: &mut Module,
-        target: Target,
-        binding: &Binding,
-        interface: &Interface,
-        host: Host,
-    ) -> Result<BTreeSet<String>> {
-        binding.check(Some(interface))?;
-        if let Some((path, it)) = (binding.imports.iter()).find(|it| !it.1.starts_with(PREFIX)) {
-            return Err(format!("no addon has {it}, which {path} is"));
-        }
-        let mut taken = binding.exports.values().chain(binding.imports.values());
-        let entries = host.entries();
-        if let Some(it) = taken.find(|it| entries.contains(it)) {
-            return Err(format!("duplicate Node-API entry point {it}"));
-        }
-        let mut own = Writer {
-            binding,
-            interface,
-            out: String::new(),
-        };
-        let mut table = String::new();
-        for (n, (name, path)) in self.functions.iter().enumerate() {
-            let is_name = |it: u8| it.is_ascii_alphanumeric() || b"_:".contains(&it);
-            if name.is_empty() || !name.bytes().all(is_name) {
-                return Err(format!("invalid Node-API function name {name:?}"));
-            }
-            let (symbol, count) = own.function(path)?;
-            let text = CALL.replace("SYMBOL", symbol);
-            let loads: String = (0..count)
-                .map(|n| {
-                    format!(
-                        "  %at.{n} = getelementptr ptr, ptr %args, i64 {n}\n  %a.{n} = load ptr, ptr %at.{n}, align 8\n"
-                    )
-                })
-                .collect();
-            let passed: String = (0..count).map(|n| format!(", ptr %a.{n}")).collect();
-            let text = text
-                .replace("NUMBER", &n.to_string())
-                .replace("ROOM", &count.max(1).to_string())
-                .replace("COUNT", &count.to_string())
-                .replace("LOADS\n", &loads)
-                .replace("PASSED", &passed);
-            let _ = write!(
-                own.out,
-                "@node.name.{n} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"\n{text}",
-                name.len() + 1
-            );
-            let _ = writeln!(
-                table,
-                "  %node.function {{ ptr @node.name.{n}, i64 {}, ptr @node.call.{n} }},",
-                name.len()
-            );
-        }
-        let count = self.functions.len();
-        let _ = writeln!(
-            own.out,
-            "%node.function = type {{ ptr, i64, ptr }}\n@node.functions = private constant [{} x %node.function] [\n{table}  %node.function zeroinitializer\n]",
-            count + 1
-        );
-        own.out += &REGISTER.replace("COUNT", &count.to_string());
-        let has_values = ["value", "store"]
-            .iter()
-            .any(|it| own.imports(&format!("{PREFIX}{it}")));
-        if has_values {
-            let end = (self.end.as_deref())
-                .ok_or("nothing drops what the values of JavaScript's have")?;
-            let end = own.end(end)?;
-            let text = VALUES.replace("END", end);
-            own.out += &text;
-        }
-        for (name, _) in OWN {
-            if own.imports(&format!("{PREFIX}{name}")) {
-                own.out += &helper(name, target)?;
-            }
-        }
-        let mut known = binding.imports.values();
-        if let Some(it) = known.find(|it| !own.out.contains(&format!("@{it}("))) {
-            return Err(format!("nothing is known as {it}"));
-        }
-        Ok(join(&mut module.text, own.out, target, host))
-    }
-}
-
+/// Adds the functions to a translated module, and all that it imports as `mir2llvm_node_NAME`. It gives what the addon calls of its
+/// host.
 pub fn add(
     addon: &Addon,
     module: &mut Module,
@@ -293,7 +196,80 @@ pub fn add(
     interface: &Interface,
     host: Host,
 ) -> Result<BTreeSet<String>> {
-    AddonMethods::add(addon, module, target, binding, interface, host)
+    binding.check(Some(interface))?;
+    if let Some((path, it)) = (binding.imports.iter()).find(|it| !it.1.starts_with(PREFIX)) {
+        return Err(format!("no addon has {it}, which {path} is"));
+    }
+    let mut taken = binding.exports.values().chain(binding.imports.values());
+    let entries = host.entries();
+    if let Some(it) = taken.find(|it| entries.contains(it)) {
+        return Err(format!("duplicate Node-API entry point {it}"));
+    }
+    let mut own = Writer {
+        binding,
+        interface,
+        out: String::new(),
+    };
+    let mut table = String::new();
+    for (n, (name, path)) in addon.functions.iter().enumerate() {
+        let is_name = |it: u8| it.is_ascii_alphanumeric() || b"_:".contains(&it);
+        if name.is_empty() || !name.bytes().all(is_name) {
+            return Err(format!("invalid Node-API function name {name:?}"));
+        }
+        let (symbol, count) = own.function(path)?;
+        let text = CALL.replace("SYMBOL", symbol);
+        let loads: String = (0..count)
+            .map(|n| {
+                format!(
+                    "  %at.{n} = getelementptr ptr, ptr %args, i64 {n}\n  %a.{n} = load ptr, ptr %at.{n}, align 8\n"
+                )
+            })
+            .collect();
+        let passed: String = (0..count).map(|n| format!(", ptr %a.{n}")).collect();
+        let text = text
+            .replace("NUMBER", &n.to_string())
+            .replace("ROOM", &count.max(1).to_string())
+            .replace("COUNT", &count.to_string())
+            .replace("LOADS\n", &loads)
+            .replace("PASSED", &passed);
+        let _ = write!(
+            own.out,
+            "@node.name.{n} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"\n{text}",
+            name.len() + 1
+        );
+        let _ = writeln!(
+            table,
+            "  %node.function {{ ptr @node.name.{n}, i64 {}, ptr @node.call.{n} }},",
+            name.len()
+        );
+    }
+    let count = addon.functions.len();
+    let _ = writeln!(
+        own.out,
+        "%node.function = type {{ ptr, i64, ptr }}\n@node.functions = private constant [{} x %node.function] [\n{table}  %node.function zeroinitializer\n]",
+        count + 1
+    );
+    own.out += &REGISTER.replace("COUNT", &count.to_string());
+    let has_values = ["value", "store"]
+        .iter()
+        .any(|it| own.imports(&format!("{PREFIX}{it}")));
+    if has_values {
+        let end =
+            (addon.end.as_deref()).ok_or("nothing drops what the values of JavaScript's have")?;
+        let end = own.end(end)?;
+        let text = VALUES.replace("END", end);
+        own.out += &text;
+    }
+    for (name, _) in OWN {
+        if own.imports(&format!("{PREFIX}{name}")) {
+            own.out += &helper(name, target)?;
+        }
+    }
+    let mut known = binding.imports.values();
+    if let Some(it) = known.find(|it| !own.out.contains(&format!("@{it}("))) {
+        return Err(format!("nothing is known as {it}"));
+    }
+    Ok(join(&mut module.text, own.out, target, host))
 }
 
 /// The Node-API helpers have C signatures, so their definitions must follow the same target ABI as the calls generated from MIR.

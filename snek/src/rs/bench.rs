@@ -247,11 +247,11 @@ impl<'a> Base<'a> {
                 tree
             }
         };
-        let root = tree.repo()?.root;
+        let repo = tree.repo()?;
+        let root = repo.root.clone();
         self.tree = Some(tree);
         let mut costs = Costs::new();
         if has(&root, package, target) {
-            let repo = Repo::at(root.clone())?;
             upstream::prepare(&root, &repo.manifest()?, harness)
                 .with_context(|| format!("can't build {}", self.commit))?;
             let there = Swole::new(&root, package, target, self.by_clock);

@@ -361,6 +361,25 @@ fn a_commit_from_before_the_key_skips_what_is_skipped_now() {
     assert!(tree.repo().unwrap().manifest().is_ok());
 }
 
+/// The older `mir2rs` that builds an older commit reads the key of then.
+#[test]
+fn an_older_commit_keeps_its_own_file() {
+    let now = "repository = \"o/r\"\ncrates-dir = \"cores\"\n";
+    let old = now.replace("crates-dir", "crates_dir");
+    let (_folder, repo) = another(now, &[("cores/p/snek.toml", "")]);
+    let file = repo.root.join("snek.toml");
+    let git = |words: &[&str]| output(Command::new("git").args(words).current_dir(&repo.root));
+    fs::write(&file, &old).unwrap();
+    git(&["add", "-A"]).unwrap();
+    let files = git(&["write-tree"]).unwrap().trim().to_owned();
+    fs::write(&file, now).unwrap();
+    let tree = Tree::of(&repo, files).unwrap();
+    let there = tree.repo().unwrap();
+    assert_eq!(there.manifest().unwrap().path("p"), "cores/p");
+    let kept = fs::read_to_string(there.root.join("snek.toml")).unwrap();
+    assert_eq!(kept, old);
+}
+
 /// So `--base` still compares with the commits from when only x86-64 Linux proved.
 #[test]
 fn an_older_commit_has_the_pins_of_x86_64_linux() {

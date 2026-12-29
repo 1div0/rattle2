@@ -31,6 +31,8 @@ pub struct Repo {
     pub root: PathBuf,
     /// The folder in it with the crates.
     pub crates_dir: String,
+    /// The root's `snek.toml` of an older commit with the keys of now. Its file stays as the commit has it, which its own build reads.
+    adapted: Option<toml::Table>,
     /// What Rattle sees of each crate that this run wrote again, by its folder. Git doesn't have those files.
     written: Mutex<BTreeMap<String, Arc<Written>>>,
 }
@@ -199,6 +201,7 @@ impl Repo {
         Ok(Repo {
             root,
             crates_dir,
+            adapted: None,
             written: Mutex::default(),
         })
     }
@@ -332,7 +335,10 @@ impl Repo {
     /// The root's `snek.toml`. One without a `[rattle]` gets the pinned Rattle of `snek`, which our programs in it compile with.
     pub fn settings(&self) -> Result<Root> {
         let file = self.root.join("snek.toml");
-        let mut own: toml::Table = read_toml(&file)?;
+        let mut own: toml::Table = match &self.adapted {
+            Some(it) => it.clone(),
+            None => read_toml(&file)?,
+        };
         if !own.contains_key("rattle") {
             let mut ours: toml::Table = toml::from_str(bundle::text("snek.toml")?)?;
             let rattle = ours.remove("rattle").context("ours has one")?;
@@ -595,6 +601,8 @@ impl Repo {
 pub struct Tree {
     pub commit: String,
     folder: tempfile::TempDir,
+    /// The root's `snek.toml` with the keys of now.
+    root: toml::Table,
 }
 
 impl Tree {
@@ -637,13 +645,22 @@ impl Tree {
         {
             skipped.retain(|it| it.as_str().is_some_and(|it| crates.join(it).is_dir()));
         }
-        fs::write(&file, root.to_string())?;
-        Ok(Tree { commit, folder })
+        Ok(Tree {
+            commit,
+            folder,
+            root,
+        })
     }
 
     /// The same as a checkout, though Git knows nothing of it.
     pub fn repo(&self) -> Result<Repo> {
-        Repo::at(self.folder.path().to_owned())
+        let root: snek_manifest::Root = self.root.clone().try_into()?;
+        Ok(Repo {
+            root: self.folder.path().to_owned(),
+            crates_dir: root.crates_dir,
+            adapted: Some(self.root.clone()),
+            written: Mutex::default(),
+        })
     }
 }
 

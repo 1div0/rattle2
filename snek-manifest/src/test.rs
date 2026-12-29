@@ -8,6 +8,8 @@ fn a_key_of_another_name_is_refused_at_every_level() {
         "crates_dir = \"rattle\"",
         "mir_url = \"https://a\"",
         "[release]\npost_bump = []",
+        "[release.ffi]\ndemo = true",
+        "[release.ffi.demo]\nmaven-group = \"dev.moq\"",
     ] {
         assert!(toml::from_str::<Root>(root).is_err(), "{root}");
         assert!(repository(root).is_err(), "{root}");
