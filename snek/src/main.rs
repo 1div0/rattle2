@@ -1437,7 +1437,9 @@ impl Host {
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
                 if let Some(c) = c {
                     let binding = binding::of(c);
-                    if !c.drivers.is_empty() {
+                    // The facade declares the complete driver boundary. Host
+                    // glue also declares functions used only by its models.
+                    if !c.drivers.is_empty() && c.exports.is_empty() {
                         binding
                             .check_facade(&package.interface)
                             .map_err(|it| anyhow::anyhow!("{folder}: {it}"))?;
