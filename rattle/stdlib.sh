@@ -45,8 +45,9 @@ if [ "$native" = 1 ]; then
 	# Each native step gets the same cleared environment and a private writable directory. This is the macOS counterpart of the
 	# trusted Linux staged runner, without pretending that a mount namespace exists.
 	mkdir -p "$work"/{home,tmp,proofs,call-table}
-	cargo_home=${CARGO_HOME:-$HOME/.cargo}
-	rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+	cargo_home="$work/home/cargo"
+	rustup_home="$work/home/rustup"
+	mkdir -p "$cargo_home" "$rustup_home"
 	sdk_env=()
 	sdk_path=""
 	if [ -n "${SDKROOT:-}" ]; then

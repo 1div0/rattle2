@@ -4,12 +4,14 @@ The first time, /tools has x86-64 join and hosted_mir. Their own packages let AR
 """
 
 import shutil
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, "/ours")
+OURS = Path(os.environ.get("RATTLE_OURS", "/ours"))
+sys.path.insert(0, str(OURS))
 import steps
 from hosted import make as hosted
 from lines import make as lines
@@ -34,15 +36,18 @@ def package(name, files, join, hosted_mir, out):
         subprocess.run([hosted_mir, whole, f"{name}::main", "os::thread_local::destroy_all"], stdout=file, check=True)
 
 
-def export_compiler(export, compiler=Path("/stdlib/rattle")):
+def export_compiler(export, compiler=None):
     """Export the pinned compiler's MIR without relying on a host-native compiler checkout.
 
     The checkout mounted at /rattle is read-only. A writable copy is therefore used for the
     generated table-listings, logic-hash and source-hash crates. AnTT is deliberately not run
     here because the stdlib bundle already attests the generated listings source.
     """
-    checkout = Path("/rattle/rattle")
-    listings = Path("/stdlib/listings.rt")
+    stdlib = Path(os.environ.get("RATTLE_STDLIB", "/stdlib"))
+    source_root = Path(os.environ.get("RATTLE_SOURCE", "/rattle"))
+    compiler = compiler or stdlib / "rattle"
+    checkout = source_root / "rattle"
+    listings = stdlib / "listings.rt"
     if not checkout.is_dir():
         raise RuntimeError(f"no pinned Rattle checkout at {checkout}")
     if not listings.is_file():
@@ -56,7 +61,7 @@ def export_compiler(export, compiler=Path("/stdlib/rattle")):
         subprocess.run(["chmod", "-R", "u+w", str(source / "rattle")], check=True)
         shutil.rmtree(source / "rattle/build", ignore_errors=True)
         for sibling in ("antt", "x86-model"):
-            (source / sibling).symlink_to(f"/rattle/{sibling}")
+            (source / sibling).symlink_to(source_root / sibling)
         generated = source / "rattle/build/compiler"
         (generated / "backend/abi/tables/listings/src").mkdir(parents=True)
         (generated / "proving/logic-hashes/src").mkdir(parents=True)
@@ -85,7 +90,13 @@ source_step {compiler} {export} compiler/antt shims
         shutil.rmtree(source, ignore_errors=True)
 
 
-def main(export=Path("/export"), out=Path("/out"), join=Path("/tools/join"), hosted_mir=Path("/tools/hosted_mir")):
+def main(export=None, out=None, join=None, hosted_mir=None):
+    stdlib = Path(os.environ.get("RATTLE_STDLIB", "/stdlib"))
+    tools = Path(os.environ.get("RATTLE_TOOLS", "/tools"))
+    export = export or Path(os.environ.get("RATTLE_EXPORT", "/export"))
+    out = out or Path(os.environ.get("RATTLE_OUT", "/out"))
+    join = join or tools / "join"
+    hosted_mir = hosted_mir or tools / "hosted_mir"
     if not (export / "SHA256SUMS").is_file():
         export_compiler(export)
     subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"], cwd=export, check=True)
@@ -100,11 +111,11 @@ def main(export=Path("/export"), out=Path("/out"), join=Path("/tools/join"), hos
     # The same direct dependencies as steps.make_on_compiler and lines/make.py.
     common = "core std codegen object base encoding interpreter limits mir resolve syntax types mir_library file_header"
     programs = {
-        "join": ("/ours/corpus/join/src/main.rt", common),
+        "join": (str(OURS / "corpus/join/src/main.rt"), common),
         "hosted_mir": (hosted.sources(), "core std foreign mir_library codegen object base encoding limits mir"),
-        "mirtext": ("/ours/mirtext/src/main.rt", common),
-        "interpret": ("/ours/interpret/src/main.rt", common),
-        "lines": ("/ours/lines/src/main.rt", "core std base codegen driver encoding engine files limits mir mir_library object pool resolve syntax"),
+        "mirtext": (str(OURS / "mirtext/src/main.rt"), common),
+        "interpret": (str(OURS / "interpret/src/main.rt"), common),
+        "lines": (str(OURS / "lines/src/main.rt"), "core std base codegen driver encoding engine files limits mir mir_library object pool resolve syntax"),
     }
     for name, (root, uses) in programs.items():
         deps = uses.split()
@@ -114,7 +125,7 @@ def main(export=Path("/export"), out=Path("/out"), join=Path("/tools/join"), hos
                 needed.update(crates[crate])
         inputs = {it: files[it] for it in crates if it in needed}
         if name == "lines":
-            inputs["lower"] = compile_mir("lower", lines.marked(Path("/tmp/lower")), crates["lower"], export)
+            inputs["lower"] = compile_mir("lower", lines.marked(Path(os.environ.get("RATTLE_TMP", "/tmp")) / "lower"), crates["lower"], export)
         package(name, [*inputs.values(), compile_mir(name, root, deps, export)], join, hosted_mir, out)
 
 
