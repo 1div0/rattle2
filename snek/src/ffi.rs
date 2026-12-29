@@ -78,6 +78,9 @@ pub struct Task {
     /// NAME-ffi-vVERSION tag
     #[arg(long, value_name = "COMMIT")]
     baseline: Option<String>,
+    /// For `pack`: override release.ffi.NAME.maven_group (defaults to ai.kixel)
+    #[arg(long)]
+    maven_group: Option<String>,
 }
 
 fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
@@ -100,11 +103,12 @@ pub fn run(task: Task) -> Result<()> {
             out: task.out,
             targets: task.targets,
             baseline: task.baseline,
+            maven_group: task.maven_group,
         });
     }
     ensure!(
-        task.targets.is_empty() && task.baseline.is_none(),
-        "only `snek ffi pack` takes --target and --baseline"
+        task.targets.is_empty() && task.baseline.is_none() && task.maven_group.is_none(),
+        "only `snek ffi pack` takes --target, --baseline and --maven-group"
     );
     let [program] = task.programs.as_slice() else {
         bail!("snek ffi CRATE --lang LANGUAGE");

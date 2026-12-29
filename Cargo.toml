@@ -44,6 +44,7 @@ repository = "https://github.com/kixel-ai/snek"
 unexpected_cfgs = { level = "warn", check-cfg = [
   "cfg(mir2rs_choosing)",
   "cfg(mir2rs_scalar)",
+  "cfg(mir2rs_test_sets)",
 ] }
 
 [workspace.lints.clippy]

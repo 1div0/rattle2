@@ -70,6 +70,35 @@ says 'none of these ports any file'
 if [ "${SNEK_STANDALONE_PROVE:-1}" = 0 ]; then
 	echo "Skipping snek js in the archive smoke test (requires LLVM 23 and Binaryen 133)"
 else
+	# A clean external repository with the bundled Rattle pin. Only Git and the requested target's
+	# tools are on PATH. Even the Python wheels must be built without running Python.
+	(
+		mkdir -p "$work/pack/rattle" "$work/tools"
+		cp -r rattle/{slab,slab_store,slab_c,slab_py,slab_pyraw} "$work/pack/rattle"
+		cp snek.toml .gitignore "$work/pack"
+		cd "$work/pack"
+		cat >rattle/slab/Cargo.toml <<'TOML'
+[package]
+name = "external-slab"
+version = "1.2.3"
+license = "MIT"
+repository = "https://example.org/project/slab"
+TOML
+		git init -q
+		git add .
+		git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false -c core.hooksPath=/dev/null commit -qm bindings
+		for tool in git opt llc llvm-ar llvm-link llvm-nm ld.lld wasm-ld wasm-opt; do
+			ln -s "$(command -v "$tool")" "$work/tools/$tool"
+		done
+		ln -s "${MIR2LLVM_CLANG:-$(command -v clang)}" "$work/tools/clang"
+		unset MIR2LLVM_CLANG
+		PATH="$work/tools" run ffi pack slab --lang c,python,web --target linux-arm64 --out "$work/dist"
+		jq -e --arg head "$(git rev-parse HEAD)" '
+			.source_commit == $head and .version == "1.2.3" and .cargo_name == "external-slab" and
+			(.rattle_commit | test("^[0-9a-f]{8,40}$")) and (.artifacts | length == 5)
+		' "$work/dist/metadata.json" >/dev/null || fail "wrong standalone metadata"
+		[ -s "$work/dist/slab-1.2.3-c.tar.gz" ] && [ -s "$work/dist/slab-web-1.2.3.tgz" ] || fail "missing standalone archive"
+	)
 	# Move this checkout's exact slab_store sources into a separate Git repository.
 	# slab still needs the bundled record crate, and its proof names the external files by commit.
 	(
