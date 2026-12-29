@@ -218,7 +218,7 @@ says 'rattle/doubled: proven'
 grep -qF '{"call":"double","args":[21],"result":"42"}' rattle/doubled/mir/calls.txt || fail "the interpreter recorded no call"
 grep -q '  rattle/record/src/lib.rt$' rattle/doubled/mir/sources.sha256 || fail "the sources lack those of snek"
 # Hosted and native builds have different helper steps. Count this host's fully cached plan.
-run prove --check --json doubled
+"$snek" prove --check --json doubled >"$work/log" || fail "checking the unchanged proof"
 steps=$(jq -e 'select(.ok and .ran == []) | .reused' "$work/log") || fail "the unchanged proof did not reuse every step"
 run rs emit doubled --out "$work/rust"
 grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
