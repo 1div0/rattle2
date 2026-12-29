@@ -99,7 +99,7 @@ An x86-64 build with SSSE3 can look up bytes in a register. SSE4.1 adds 32-bit i
 
 | Claim | How we know |
 |---|---|
-| Both copies give what Rattle's interpreter gives, bit for bit | **Tested** on the recorded inputs of all crates that opt in, with both copies in one build, in debug, release and AddressSanitizer. The tests switch by `allow_avx2`, which only their Cargo feature `sets` exports |
+| Both copies give what Rattle's interpreter gives, bit for bit | **Tested** on the recorded inputs of all crates that opt in, with both copies in one build, in debug, release and AddressSanitizer. The repository's SIMD test targets enable the internal `mir2rs_test_sets` cfg for their `allow_avx2` hook |
 | A CPU without AVX2, or with AVX2 and no FMA, never reaches the second copy | **Tested** on the same inputs with `qemu-x86_64` (`qemu64`) and as Haswell without FMA (`--target no-avx2,no-fma`), which stop at any such instruction |
 | The second copy has the instructions, and the first has none of them | **Tested** by [reading the assembly](../mir2rs/tests/sets.rs) of `wire_simd` and `loudness`, and checking for YMM registers in the AVX2 scanner of both parsers |
 

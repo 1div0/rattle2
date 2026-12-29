@@ -36,11 +36,24 @@ const fn overflow() -> ! {
 }
 
 /// # Safety
-/// Nothing may reach it.
+/// Nothing may reach it on a 64-bit target. Elsewhere this aborts if reached.
 #[inline(always)]
 pub const unsafe fn unreachable() -> ! {
+    #[cfg(target_pointer_width = "64")]
     // SAFETY: the caller promises it.
-    unsafe { core::hint::unreachable_unchecked() }
+    unsafe {
+        core::hint::unreachable_unchecked()
+    }
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        // As in overflow(), the panic cannot unwind into translated code.
+        #[cold]
+        #[inline(never)]
+        const extern "C" fn stop() -> ! {
+            panic!("reached an edge Rattle proved unreachable only for 64-bit targets")
+        }
+        stop()
+    }
 }
 
 /// A number that Rattle's `usize` has room for. One that the target's doesn't stops the build.

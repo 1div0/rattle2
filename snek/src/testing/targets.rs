@@ -303,7 +303,7 @@ pub fn all(host: &Host) -> Vec<Target> {
         .set("MIRIFLAGS", "-Zmiri-strict-provenance")
         .built_for(INTERPRETED)
     };
-    vec![
+    let mut targets = vec![
         Target {
             has_docs: true,
             // Rust has to be able to build them.
@@ -400,7 +400,23 @@ pub fn all(host: &Host) -> Vec<Target> {
             refuses: &["mir2rs_portability"],
             ..miri("miri-i586").built_for("i586-unknown-linux-gnu")
         },
-    ]
+    ];
+    // Only the integration tests that compare both copies need access to the runtime override.
+    if host.arch == "x86_64" {
+        for target in &mut targets {
+            if matches!(
+                target.name,
+                "debug" | "release" | "asan" | "avx2" | "no-avx2" | "no-fma"
+            ) {
+                let flags = target.environment.entry("RUSTFLAGS".into()).or_default();
+                if !flags.is_empty() {
+                    flags.push(' ');
+                }
+                flags.push_str("--cfg mir2rs_test_sets");
+            }
+        }
+    }
+    targets
 }
 
 /// Why this host can't run a target, if it can't.
