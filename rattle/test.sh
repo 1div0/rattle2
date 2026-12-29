@@ -25,9 +25,18 @@ fail() {
 	exit 1
 }
 
-# Rattle's own cache stays the same, and `snek` gets a new one.
+# A copy of the standard library in this folder, as nothing takes one through a link.
+library() {
+	cp -a --reflink=auto "$STDLIB" "$1/"
+	chmod -R u+w "$1/${STDLIB##*/}"
+}
+
+# Rattle's own cache stays the same, and `snek` gets a new one, with the pinned library and no other that this host has.
 mkdir -p "$work/cache/snek" "$work/one/rattle"
-ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle" "$work/cache/snek/rattle"
+eval "$("$snek" pins)"
+mkdir -p "$work/cache/snek/rattle/$RATTLE_COMMIT"
+for shared in roots "$RATTLE_COMMIT/src"; do ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle/$shared" "$work/cache/snek/rattle/$shared"; done
+library "$work/cache/snek/rattle/$RATTLE_COMMIT"
 # Keep the toolchain's runner but none of the receipts of other runs. Elsewhere the Rust decides, and there is none.
 if [ "$(uname -m)" = x86_64 ]; then
 	cp -r "${XDG_CACHE_HOME:-$HOME/.cache}/snek/runners" "$work/cache/snek/"
@@ -112,12 +121,6 @@ runs() {
 	local status=0
 	"$here/rattle/sandbox.sh" --offline --proofs-in "$PWD/.tmp/proofs" "/proofs/$1" 2>/dev/null || status=$?
 	[ "$status" = 6 ] || fail "$1 exits with $status"
-}
-
-# A copy of the standard library in this folder, as nothing takes one through a link.
-library() {
-	cp -a --reflink=auto "$STDLIB" "$1/"
-	chmod -R u+w "$1/${STDLIB##*/}"
 }
 
 # The sandbox asks Nix for its root once, also when many start together, and again when the root is gone.

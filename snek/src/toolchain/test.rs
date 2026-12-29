@@ -121,6 +121,9 @@ fn a_changed_library_is_damage() {
         fs::write(&path, was).unwrap();
         assert!(damage().is_empty());
     }
+    // Nothing reads what an unpacking left when it ended early.
+    fs::create_dir(stdlib.with_extension("tmp")).unwrap();
+    assert!(damage().is_empty());
     fs::write(stdlib.join("crates/more.theorem"), "").unwrap();
     assert_eq!(damage().len(), 1);
 }

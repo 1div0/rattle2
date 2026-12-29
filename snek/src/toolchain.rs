@@ -250,7 +250,8 @@ pub(crate) fn verify_cached(root: &Path, damaged: &mut Vec<String>) -> Result<()
             let Some(pin) = name.to_str().and_then(|it| it.strip_prefix("stdlib-")) else {
                 continue;
             };
-            if pin.ends_with(".tar.zst") && entry.file_type()?.is_file() {
+            // The archive beside a library, or what an unpacking left when it ended early, which nothing reads.
+            if pin.parse::<Digest>().is_err() {
                 continue;
             }
             if let Err(error) = verify_manifest(&entry.path(), pin) {
