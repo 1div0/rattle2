@@ -345,8 +345,9 @@ hosted Rattle self-compilation, and wasm binary-size comparison remain
 follow-up measurements. The implementation keeps the safe one-CGU system
 allocator default until those lanes provide comparable data.
 
-The direct ThinLTO copy control confirms that choice. With `SMALL = 0`, 64-CGU
-`moq_track` on the same ARM64 host used 188,705,079 instructions and 56,385,461
+The direct ThinLTO copy control supports keeping the `available_externally`
+cross-unit copies (`SMALL = 64`). With `SMALL = 0`, 64-CGU `moq_track` on the
+same ARM64 host used 188,705,079 instructions and 56,385,461
 cycles, with a 632,232-byte binary. The matched `SMALL = 64` row used
 171,624,793 instructions and 51,668,201 cycles, with a 773,560-byte binary.
 These are one-run controls with the benchmark's zero-round startup subtracted.
