@@ -177,7 +177,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         .contains(&Language::Kotlin)
         .then(kotlin::Tools::discover)
         .transpose()?;
-    for tool in ["opt", "llc"] {
+    for tool in ["opt", "llvm-link", "llc"] {
         check_llvm(tool)?;
     }
     check_llvm(&std::env::var("MIR2LLVM_CLANG").unwrap_or_else(|_| "clang".into()))?;
@@ -525,7 +525,7 @@ fn build_native(
     }
     let mut tools = BTreeSet::new();
     for (kind, _, target) in &jobs {
-        tools.extend(["llvm-link", "llvm-ar", "llvm-nm"]);
+        tools.extend(["llvm-ar", "llvm-nm"]);
         if target.starts_with("windows-") {
             tools.insert("lld-link");
             if kind.suffix == "c" {

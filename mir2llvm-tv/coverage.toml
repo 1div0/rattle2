@@ -30,6 +30,19 @@ exports = ["wide::floats", "wide::rounds", "wide::signed", "wide::unsigned"]
 
 ["rattle/mir2llvm_wide"]
 
+["rattle/mir2llvm_wasm_rt"]
+# copy_chunk_at reads eight bytes here. Only the zero-length branch uses these views.
+unreached = [
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
+["rattle/mir2llvm_wasm_rt".wasm32]
+unreached = [
+  "core::slice::views::empty_mut",
+  "core::slice::views::to_mut_array",
+]
+
 ["rattle/boundary"]
 untranslated = [
   "boundary::aliases::asked",
