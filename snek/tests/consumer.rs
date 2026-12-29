@@ -440,6 +440,64 @@ fn a_build_takes_only_rust_that_is_not_stale() {
 
 #[test]
 #[cfg(feature = "rs")]
+fn every_translation_and_publish_command_refuses_stale_mir() {
+    let it = Consumer::new("slab", &["slab_store", "record"], &[]);
+    // `snek test` asks Cargo for workspace metadata before reaching its
+    // freshness gate. Supply the smallest workspace manifest for this
+    // one-package checkout, and commit it so `ffi pack` still sees a clean
+    // checkout when it performs its own freshness check.
+    fs::write(
+        it.root().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"rattle/slab\"]\nexclude = []\ndependencies = {}\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    // Let Cargo write the exact lockfile shape this synthetic workspace
+    // expects. The command under test then uses `--locked`.
+    it.run(Command::new("cargo").arg("generate-lockfile"), true);
+    let source = it.package().join("src/lib.rt");
+    fs::write(&source, "// changed after the proof\n").unwrap();
+    it.run(
+        Command::new("git")
+            .arg("add")
+            .arg(it.root().join("Cargo.toml"))
+            .arg(it.root().join("Cargo.lock"))
+            .arg(&source),
+        true,
+    );
+    it.run(
+        Command::new("git").args([
+            "-c",
+            "user.name=consumer-test",
+            "-c",
+            "user.email=consumer-test@example.invalid",
+            "commit",
+            "-qm",
+            "edit-after-proof",
+        ]),
+        true,
+    );
+    let commands: &[&[&str]] = &[
+        &["ffi", "pack", "slab"],
+        &["rs", "emit", "slab"],
+        &["rs", "materialize", "slab"],
+        &["rs", "verify-package", "slab"],
+        &["c", "slab"],
+        &["js", "slab"],
+        &["ffi", "slab", "--lang", "c"],
+        &["test", "--no-cache"],
+        &["upload", "slab", "--check"],
+    ];
+    for words in commands {
+        let said = it.run(Command::new("snek").args(words.iter().copied()), false);
+        assert!(
+            said.contains("the MIR that Git has of slab is of other sources"),
+            "{words:?}: {said}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "rs")]
 /// It uses `rbsp`, which is of another repository, and needs none of its files.
 fn kodecs_h264_is_the_same_in_a_checkout_and_in_a_package() {
     Consumer::new("kodecs_h264", &[], &["stream_cases"]).both_ways();
