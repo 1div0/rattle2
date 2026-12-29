@@ -217,8 +217,9 @@ run prove --write doubled
 says 'rattle/doubled: proven'
 grep -qF '{"call":"double","args":[21],"result":"42"}' rattle/doubled/mir/calls.txt || fail "the interpreter recorded no call"
 grep -q '  rattle/record/src/lib.rt$' rattle/doubled/mir/sources.sha256 || fail "the sources lack those of snek"
-run prove --check doubled
-says '0 steps ran'
+# Hosted and native builds have different helper steps. Count this host's fully cached plan.
+"$snek" prove --check --json doubled >"$work/log" || fail "checking the unchanged proof"
+steps=$(jq -e 'select(.ok and .ran == []) | .reused' "$work/log") || fail "the unchanged proof did not reuse every step"
 run rs emit doubled --out "$work/rust"
 grep -q 'pub fn double' "$work/rust/api.rs" || fail "the Rust has no double"
 [ "$(git ls-files -co --exclude-standard | grep -cv '^rattle/doubled/')" = 2 ] || fail "it wrote more than the crate's own files"
@@ -257,7 +258,10 @@ planted "$work/print" 'SNEK_PRINT_DIGEST='
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$work/log" 2>&1 || fail "a status with another printer"
 says 'rattle/doubled mir: proven'
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
-jq -e '(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"] and .reused == 10' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
+jq -e --argjson steps "$steps" '
+	(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	and .reused > 0 and .reused + (.ran | length) == $steps
+' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"

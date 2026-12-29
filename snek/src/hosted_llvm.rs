@@ -25,7 +25,7 @@ pub(crate) const BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 const LIMIT: Duration = Duration::MAX;
 
 /// Joined bodies contain a forwarding function and an unresolved item ID
-/// for each C import. Give only the pinned runner's two calls the names
+/// for each C import. Give only the pinned runner's calls the names
 /// expected by the foreign import lowering. Their types come from the MIR.
 fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<()> {
     let name = declared(path);
@@ -66,90 +66,117 @@ fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<(
 /// Adds the C ABI declarations that `mirtext` intentionally leaves out of a package's
 /// `extern "Rattle"` imports. `mir2llvm` still needs their source signatures to lower
 /// calls, while `Request::foreign` supplies the symbols that the linker resolves.
-fn add_snek_runner_imports(program: &mut Program, interface: &mut Interface) -> Result<()> {
-    // The pinned compiler's unresolved C item IDs from the runner's joined bodies.
-    name_runner_import(program, "snek_runner::foreign::spawn", "#15d65fc119ea594f")?;
-    name_runner_import(program, "snek_runner::foreign::wait", "#b7e8b68afa995919")?;
-    let check_signature = |path: &str, parameters: &[&str], result: &str| -> Result<()> {
-        let mut types = Types::new(program);
-        let (found_parameters, found_result) = types
-            .signature(path, &[])
-            .map_err(|error| anyhow::anyhow!("can't read the {path} MIR signature: {error}"))?;
-        ensure!(
-            found_parameters.len() == parameters.len(),
-            "the {path} MIR signature has {} parameters, but the hosted C ABI has {}",
-            found_parameters.len(),
-            parameters.len()
-        );
-        for (at, (found, expected)) in found_parameters.iter().zip(parameters).enumerate() {
-            ensure!(
-                types.name(*found) == *expected,
-                "the {path} MIR parameter {at} has type {}, but the hosted C ABI has {expected}",
-                types.name(*found)
-            );
-        }
-        ensure!(
-            types.name(found_result) == result,
-            "the {path} MIR result has type {}, but the hosted C ABI has {result}",
-            types.name(found_result)
-        );
-        Ok(())
-    };
-    check_signature(
-        &declared("snek_runner::foreign::spawn"),
-        &["core::slice::RefSlice<u8>", "i32", "i32", "i32"],
-        "i32",
-    )?;
-    check_signature(&declared("snek_runner::foreign::wait"), &["i32"], "i32")?;
-    let words = Type::Named {
-        arguments: vec![Type::Scalar("u8".to_owned())],
-        lifetimes: vec!["'_0".to_owned()],
-        path: "core::slice::RefSlice".to_owned(),
-    };
-    let signature = |parameters: Vec<Parameter>| Signature {
-        clauses: Vec::new(),
-        docs: Vec::new(),
-        generics: Vec::new(),
-        is_total: false,
-        is_unsafe: false,
-        lifetimes: vec!["'_0".to_owned()],
-        owner: None,
-        parameters,
-        receiver: None,
-        result: Type::Scalar("i32".to_owned()),
-        source: Vec::new(),
-    };
+fn add_snek_runner_imports(
+    program: &mut Program,
+    interface: &mut Interface,
+) -> Result<Vec<(&'static str, &'static str)>> {
+    // process.c takes byte slices (pointer and length), then i32s, and returns i32.
+    // Check the pinned compiler's item IDs and MIR types before binding each symbol.
+    let descriptors: &[&str] = &["output", "errors", "cores"];
+    let words: &[&str] = &["words"];
     let imports = [
         (
             "snek_runner::foreign::spawn",
-            signature(vec![
-                Parameter {
-                    name: "words".to_owned(),
-                    ty: words,
-                },
-                Parameter {
-                    name: "output".to_owned(),
-                    ty: Type::Scalar("i32".to_owned()),
-                },
-                Parameter {
-                    name: "errors".to_owned(),
-                    ty: Type::Scalar("i32".to_owned()),
-                },
-                Parameter {
-                    name: "cores".to_owned(),
-                    ty: Type::Scalar("i32".to_owned()),
-                },
-            ]),
+            "#15d65fc119ea594f",
+            "snek_runner_spawn",
+            words,
+            descriptors,
         ),
         (
             "snek_runner::foreign::wait",
-            signature(vec![Parameter {
-                name: "process".to_owned(),
-                ty: Type::Scalar("i32".to_owned()),
-            }]),
+            "#b7e8b68afa995919",
+            "snek_runner_wait",
+            &[],
+            &["process"],
+        ),
+        (
+            "snek_runner::foreign::spawn_at",
+            "#2010d9442e58e40d",
+            "snek_runner_spawn_at",
+            &["words", "cwd"],
+            descriptors,
+        ),
+        (
+            "snek_runner::foreign::wait_at",
+            "#751afd0782b2bf9f",
+            "snek_runner_wait_at",
+            &[],
+            &["process"],
+        ),
+        (
+            "snek_runner::foreign::link",
+            "#b4800ec154c93d90",
+            "snek_runner_link",
+            &["from", "to"],
+            &[],
+        ),
+        (
+            "snek_runner::foreign::thaw",
+            "#d550ec30fcf660",
+            "snek_runner_thaw",
+            &["cwd"],
+            &[],
         ),
     ];
-    for (path, expected) in imports {
+    let mut foreign = Vec::new();
+    for (path, item, symbol, slices, ints) in imports {
+        name_runner_import(program, path, item)?;
+        let import = declared(path);
+        let mut types = Types::new(program);
+        let (found, result) = types
+            .signature(&import, &[])
+            .map_err(|error| anyhow::anyhow!("can't read the {import} MIR signature: {error}"))?;
+        let names = slices.iter().chain(ints);
+        ensure!(
+            found.len() == names.clone().count(),
+            "wrong parameter count in {import} for the hosted snek_runner ABI"
+        );
+        ensure!(
+            types.name(result) == "i32",
+            "the {import} MIR result has type {}, but the hosted C ABI has i32",
+            types.name(result)
+        );
+
+        let mut parameters = Vec::new();
+        let mut lifetimes = Vec::new();
+        for (at, (&name, ty)) in names.zip(found).enumerate() {
+            let (expected, parameter) = if at < slices.len() {
+                let lifetime = format!("'_{at}");
+                lifetimes.push(lifetime.clone());
+                (
+                    "core::slice::RefSlice<u8>",
+                    Type::Named {
+                        arguments: vec![Type::Scalar("u8".to_owned())],
+                        lifetimes: vec![lifetime],
+                        path: rattle_ir::interface::SLICE.to_owned(),
+                    },
+                )
+            } else {
+                ("i32", Type::Scalar("i32".to_owned()))
+            };
+            ensure!(
+                types.name(ty) == expected,
+                "the {import} MIR parameter {at} has type {}, but the hosted C ABI has {expected}",
+                types.name(ty)
+            );
+            parameters.push(Parameter {
+                name: name.to_owned(),
+                ty: parameter,
+            });
+        }
+        let expected = Signature {
+            clauses: Vec::new(),
+            docs: Vec::new(),
+            generics: Vec::new(),
+            is_total: false,
+            is_unsafe: false,
+            lifetimes,
+            owner: None,
+            parameters,
+            receiver: None,
+            result: Type::Scalar("i32".to_owned()),
+            source: Vec::new(),
+        };
         if let Some(found) = interface.imports.get(path) {
             ensure!(
                 found == &expected,
@@ -158,8 +185,9 @@ fn add_snek_runner_imports(program: &mut Program, interface: &mut Interface) -> 
         } else {
             interface.imports.insert(path.to_owned(), expected);
         }
+        foreign.push((path, symbol));
     }
-    Ok(())
+    Ok(foreign)
 }
 
 /// The target for which this process can execute a hosted Rattle program.
@@ -319,25 +347,19 @@ impl Builder {
                 None,
             ),
         };
-        if entry.starts_with("snek_runner::") {
+        let foreign = if entry.starts_with("snek_runner::") {
             add_snek_runner_imports(
                 &mut program,
                 interface
                     .as_mut()
                     .context("snek_runner hosted package has no interface")?,
-            )?;
-        }
-        let foreign = if entry.starts_with("snek_runner::") {
-            &[
-                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
-                ("snek_runner::foreign::wait", "snek_runner_wait"),
-            ][..]
+            )?
         } else {
-            &[][..]
+            Vec::new()
         };
         let request = mir2llvm::Request {
             interface: interface.as_ref(),
-            foreign,
+            foreign: &foreign,
             ..mir2llvm::Request::default()
         };
         let options = Options {
@@ -509,10 +531,8 @@ mod test {
         assert!(program.functions.contains_key("fixture::main"));
     }
 
-    #[test]
-    fn snek_runner_imports_supply_mir2llvm_signatures() {
-        let mut interface = Interface::default();
-        let mut program = rattle_ir::parse::parse(
+    fn runner_fixture() -> Program {
+        rattle_ir::parse::parse(
             r##"type core::slice::RefSlice<t0> { variant(non_null, usize) }
             fn snek_runner::main() -> u8 {
                 term t0 = u8
@@ -520,8 +540,16 @@ mod test {
                 let _0: t1
                 let _1: i32
                 let _2: i32
+                let _3: i32
+                let _4: i32
+                let _5: i32
+                let _6: i32
                 _1 = call "snek_runner::foreign::spawn"(_0, 1:i32, 2:i32, 3:i32)
                 _2 = call "snek_runner::foreign::wait"(_1)
+                _3 = call "snek_runner::foreign::link"(_0, _0)
+                _4 = call "snek_runner::foreign::spawn_at"(_0, _0, 1:i32, 2:i32, 3:i32)
+                _5 = call "snek_runner::foreign::wait_at"(_4)
+                _6 = call "snek_runner::foreign::thaw"(_0)
                 return 0:u8
             }
             fn "snek_runner::foreign::spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
@@ -536,9 +564,41 @@ mod test {
                 _1 = call "#b7e8b68afa995919"(_0)
                 return _1
             }
+            fn "snek_runner::foreign::link"(_0: t1, _1: t1) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                let _2: i32
+                _2 = call "#b4800ec154c93d90"(_0, _1)
+                return _2
+            }
+            fn "snek_runner::foreign::spawn_at"(_0: t1, _1: t1, _2: i32, _3: i32, _4: i32) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                let _5: i32
+                _5 = call "#2010d9442e58e40d"(_0, _1, _2, _3, _4)
+                return _5
+            }
+            fn "snek_runner::foreign::wait_at"(_0: i32) -> i32 {
+                let _1: i32
+                _1 = call "#751afd0782b2bf9f"(_0)
+                return _1
+            }
+            fn "snek_runner::foreign::thaw"(_0: t1) -> i32 {
+                term t0 = u8
+                term t1 = core::slice::RefSlice<t0>
+                let _1: i32
+                _1 = call "#d550ec30fcf660"(_0)
+                return _1
+            }
             "##,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn snek_runner_imports_supply_mir2llvm_signatures() {
+        let mut interface = Interface::default();
+        let mut program = runner_fixture();
         let mut wrong = program.clone();
         let wrapper = wrong
             .functions
@@ -554,13 +614,10 @@ mod test {
                 .to_string()
                 .contains("unsupported foreign call")
         );
-        add_snek_runner_imports(&mut program, &mut interface).unwrap();
+        let foreign = add_snek_runner_imports(&mut program, &mut interface).unwrap();
         let request = mir2llvm::Request {
             interface: Some(&interface),
-            foreign: &[
-                ("snek_runner::foreign::spawn", "snek_runner_spawn"),
-                ("snek_runner::foreign::wait", "snek_runner_wait"),
-            ],
+            foreign: &foreign,
             ..mir2llvm::Request::default()
         };
         let options = Options {
@@ -580,17 +637,13 @@ mod test {
     #[test]
     fn snek_runner_imports_refuse_a_changed_mir_signature() {
         let mut interface = Interface::default();
-        let mut program = rattle_ir::parse::parse(
-            r#"type core::slice::RefSlice<t0> { variant(non_null, usize) }
-            fn "snek_runner::foreign::extern-spawn"(_0: t1, _1: i32, _2: i32, _3: i32) -> i32 {
-                term t0 = u8
-                term t1 = core::slice::RefSlice<t0>
-                return 0:i32
-            }
-            fn "snek_runner::foreign::extern-wait"(_0: i32) -> i64 { return 0:i64 }
-            "#,
-        )
-        .unwrap();
+        let mut program = runner_fixture();
+        add_snek_runner_imports(&mut program, &mut interface).unwrap();
+        program
+            .functions
+            .get_mut("snek_runner::foreign::extern-wait")
+            .unwrap()
+            .result = rattle_ir::syntax::Ty::Int(rattle_ir::syntax::Int::I64);
         let error = add_snek_runner_imports(&mut program, &mut interface).unwrap_err();
         assert!(
             error
