@@ -5,48 +5,42 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>snek · Rattle in production</title>
 	<meta name="description" content="Rattle proves what your code does, but only compiles it for x86-64 Linux. snek takes the same proven code to every other platform and language.">
-	<meta name="theme-color" content="#c7f0d8">
+	<meta name="theme-color" content="#5b2ee5">
 	<link rel="canonical" href="https://snek.kixel.me/">
 	<link rel="describedby" href="/llms.txt">
 	<link rel="icon" href="snek.svg">
+	<link rel="apple-touch-icon" href="touch.png">
 	<meta property="og:title" content="snek · Rattle in production">
 	<meta property="og:description" content="Rattle proves what your code does. snek takes it to every platform and language.">
 	<meta property="og:url" content="https://snek.kixel.me/">
 	<meta property="og:image" content="https://snek.kixel.me/og.png">
-	<meta property="og:image:alt" content="A pixel snake eating platforms on a mint green field, beside the words Rattle in production.">
+	<meta property="og:image:alt" content="A lime green snake spells snek in cursive on violet, above the words Rattle in production.">
 	<meta name="twitter:card" content="summary_large_image">
-	<link rel="preload" href="fonts/Jersey15.woff2" as="font" type="font/woff2" crossorigin>
+	<link rel="preload" href="fonts/Gabarito.woff2" as="font" type="font/woff2" crossorigin>
 	<link rel="stylesheet" href="style.css">
 	<script src="snek.js" defer></script>
 </head>
 <body>
-	<div class="field">
-		<canvas aria-hidden="true"></canvas>
+	<div class="hero">
 		<header class="wrap">
-			<a class="brand" href="/" data-wall><img src="snek.svg" width="40" height="40" alt="">snek</a>
-			<a class="github" href="https://github.com/kixel-ai/snek" data-wall>GitHub</a>
+			<a class="brand" href="/" aria-label="snek"><svg viewBox="0 0 166 130" fill="none" stroke="currentColor"><path class="tongue" d="M138 12h14l10-6.6m-10 6.6l10 6.6" stroke="var(--tongue)" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M16 76C20 102 40 118 68 118C96 118 116 107 116 88C116 68 96 63 76 59C54 55 40 49 40 34C40 19 57 12 80 12C98 12 114 12 130 12" stroke-width="23"/><path transform="translate(16 76)rotate(-98.7)" stroke-width="7" stroke-linecap="round" d="M6.7 -6v12M16.9 -4.2v8.5M27.1 -2v4"/><circle cx="130" cy="12" r="11.5" stroke="none" fill="currentColor"/><circle cx="129" cy="10" r="4.4" stroke="none" fill="var(--eye)"/></svg></a>
+			<a href="https://github.com/kixel-ai/snek">GitHub</a>
 		</header>
 		<main class="wrap">
-			<h1 data-wall>Rattle in<br>production.</h1>
-			<p data-wall><a href="https://github.com/anthropics/rattle">Rattle</a> proves what your code does, but only compiles it for x86-64 Linux. snek takes the same proven code everywhere else.</p>
-			<div class="actions" data-wall>
-				<button class="primary" type="button" data-prompt="Read https://snek.kixel.me/llms.txt, then pick the small, pure, security-critical function in this repository that would gain the most from a proof. Write it in Rattle with a contract, prove it with `snek prove`, and call it from our code through `snek ffi`. Say exactly what is proven, what is only tested, and what you left out.">Copy agent prompt</button>
-				<a class="button" href="https://github.com/kixel-ai/snek#quickstart">Quickstart</a>
+			<svg class="word" viewBox="9 0 628 266" role="img" aria-label="snek, spelled by a snake" style="--path:path('M24 218C30 242 52 254 78 254C104 254 122 243 122 225C122 206 104 201 86 197C66 192 50 187 50 172C50 157 67 150 88 150C126 150 152 160 158 198C160 212 161 226 162 240C164 259 178 259 181 240C187 194 198 150 224 150C250 150 248 186 248 218C248 240 256 254 273 254C302 254 352 214 352 178C352 160 342 150 327 150C304 150 291 174 291 202C291 232 306 254 333 254C382 254 442 128 442 58C442 30 434 14 421 14C401 14 397 48 397 82C397 142 397 192 397 240C397 260 405 260 407 242C414 194 432 150 462 150C481 150 490 160 490 173C490 189 464 195 437 195C417 195 417 214 437 215C468 217 464 254 504 254C538 254 552 234 560 212C567 192 580 182 602 182')" fill="none" stroke="currentColor"><path transform="translate(24 218)rotate(-104)" stroke-width="7" stroke-linecap="round" d="M6.7 -6v12M16.9 -4.2v8.5M27.1 -2v4"/><path class="body" pathLength="1" stroke-width="22" d="M24 218C30 242 52 254 78 254C104 254 122 243 122 225C122 206 104 201 86 197C66 192 50 187 50 172C50 157 67 150 88 150C126 150 152 160 158 198C160 212 161 226 162 240C164 259 178 259 181 240C187 194 198 150 224 150C250 150 248 186 248 218C248 240 256 254 273 254C302 254 352 214 352 178C352 160 342 150 327 150C304 150 291 174 291 202C291 232 306 254 333 254C382 254 442 128 442 58C442 30 434 14 421 14C401 14 397 48 397 82C397 142 397 192 397 240C397 260 405 260 407 242C414 194 432 150 462 150C481 150 490 160 490 173C490 189 464 195 437 195C417 195 417 214 437 215C468 217 464 254 504 254C538 254 552 234 560 212C567 192 580 182 602 182"/><g class="head" transform="translate(602 182)"><path class="tongue" d="M8 0h15l10-6.6m-10 6.6l10 6.6" stroke="var(--tongue)" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/><circle r="11" stroke="none" fill="currentColor"/><circle cx="-1" cy="-2" r="4.2" stroke="none" fill="var(--eye)"/></g></svg>
+			<h1>Rattle in production.</h1>
+			<div>
+				<p><a href="https://github.com/anthropics/rattle">Rattle</a> proves what your code does, but only compiles it for <span class="whole">x86-64</span> Linux. snek takes the same proven code everywhere else.</p>
+				<div class="actions">
+					<button class="primary" type="button" data-prompt="Read https://snek.kixel.me/llms.txt, then pick the small, pure, security-critical function in this repository that would gain the most from a proof. Write it in Rattle with a contract, prove it with `snek prove`, and call it from our code through `snek ffi`. Say exactly what is proven, what is only tested, and what you left out.">Copy agent prompt</button>
+					<a href="https://github.com/kixel-ai/snek#quickstart">Quickstart</a>
+				</div>
 			</div>
 		</main>
 	</div>
-	<div class="menu">
-		<div class="wrap">
-			<ul aria-label="What snek compiles for">
-				<li>Linux</li><li>macOS</li><li>Windows</li><li>iOS</li><li>Android</li><li>Web</li><li>C</li><li>C++</li><li>Go</li><li>Swift</li><li>Python</li><li>Kotlin</li><li>Node</li><li>Rust</li>
-			</ul>
-			<div class="controls" hidden>
-				<button type="button" data-steer aria-pressed="false">Steer</button>
-				<button type="button" data-pause aria-pressed="false">Pause</button>
-				<span role="status"></span>
-			</div>
-		</div>
-	</div>
+	<ul class="targets" aria-label="What snek compiles for">
+		<li>Linux</li><li>macOS</li><li>Windows</li><li>iOS</li><li>Android</li><li>Web</li><li>C</li><li>C++</li><li>Go</li><li>Swift</li><li>Python</li><li>Kotlin</li><li>Node</li><li>Rust</li>
+	</ul>
 
 	<section class="rattle" id="rattle">
 		<div class="wrap split">
@@ -94,9 +88,9 @@ pub fn sum(bytes: &amp;[u8]) -&gt; u64
 		<div class="wrap split">
 			<div>
 				<h2>LLVM, for now.</h2>
-				<p>Rattle’s own backend is verified and targets x86-64 Linux. If that’s where you run, use it: it’s usually faster too.</p>
+				<p>Rattle’s own backend is verified and targets <span class="whole">x86-64</span> Linux. If that’s where you run, use it: it’s usually faster too.</p>
 				<p>Everywhere else, snek hands the proven MIR to LLVM. That’s just to tide us over until Anthropic officially supports the rest.</p>
-				<p class="wink"><img src="wink.svg" width="72" height="72" alt="The snek winks." loading="lazy"><span>No pressure.</span></p>
+				<p class="wink"><svg class="mark" viewBox="0 0 166 130" role="img" aria-label="The snek winks." fill="none" stroke="currentColor"><path class="tongue" d="M138 12h14l10-6.6m-10 6.6l10 6.6" stroke="var(--tongue)" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M16 76C20 102 40 118 68 118C96 118 116 107 116 88C116 68 96 63 76 59C54 55 40 49 40 34C40 19 57 12 80 12C98 12 114 12 130 12" stroke-width="23"/><path transform="translate(16 76)rotate(-98.7)" stroke-width="7" stroke-linecap="round" d="M6.7 -6v12M16.9 -4.2v8.5M27.1 -2v4"/><circle cx="130" cy="12" r="11.5" stroke="none" fill="currentColor"/><path d="M123 12q5.5-6 11 0" stroke="var(--eye)" stroke-width="3.4" stroke-linecap="round"/></svg><span>No pressure.</span></p>
 			</div>
 			<div>
 				<table>
@@ -235,7 +229,7 @@ let chunk = cache.chunk(group, 0)?;</code></pre>
 				</li>
 				<li>
 					<h3>Bits and SHA-256</h3>
-					<p><code>carryless_mul</code>, <code>bit_deposit</code>, SHA-256 rounds and <code>prefetch</code> in <code>core</code>, with contracts that say exactly what each one gives.</p>
+					<p><code>carryless_mul</code>, <code>bit_deposit</code>, <span class="whole">SHA-256</span> rounds and <code>prefetch</code> in <code>core</code>, with contracts that say exactly what each one gives.</p>
 					<a href="https://github.com/kixel-ai/rattle/pull/6">Proven in #6</a>
 				</li>
 				<li>
