@@ -718,6 +718,12 @@ impl Plan {
 
     fn o3_flags(&self) -> Vec<String> {
         let mut flags = words(["-O3", "--whole-program"]);
+        flags.extend(self.o3_diagnostics());
+        flags
+    }
+
+    fn o3_diagnostics(&self) -> Vec<String> {
+        let mut flags = Vec::new();
         if self.o3_notes {
             flags.push("--notes".to_owned());
         }
@@ -1227,6 +1233,7 @@ impl Plan {
         let executable = format!("proofs/{}", own.stem);
         let list = format!("{executable}.axioms");
         let mut options = words(["-O3", "--image", IMAGE, "--foreign-stack", stack]);
+        options.extend(self.o3_diagnostics());
         options.extend(each("--axiom", axioms.iter().cloned()));
         let joined = self.verdict(own, below, logic, &executable, options, Some(image));
         self.export(own.stem.clone(), joined, executable);
