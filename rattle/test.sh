@@ -48,7 +48,7 @@ for crate in test_double test_program test_shipped; do
 	echo 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' >"rattle/$crate/proofs/Lib.antt"
 done
 touch rattle/test_double/snek.toml
-echo 'deps = ["test_double"]' >rattle/test_program/snek.toml
+printf '%s\n' 'deps = ["test_double"]' '[rs]' 'exports = ["test_program::bytes_len", "test_program::read_once"]' 'interpreted = ["test_program::bytes_len", "test_program::read_once"]' >rattle/test_program/snek.toml
 printf '%s\n' 'deps = ["test_double"]' '[rs]' 'package = "shipped"' 'exports = ["test_shipped::main"]' 'shown = ["test_shipped::main"]' >rattle/test_shipped/snek.toml
 cat >rattle/test_double/src/lib.rt <<'RATTLE'
 #[total]
@@ -58,6 +58,12 @@ pub fn double(x: u32) -> u64
     x as u64 * 2
 }
 RATTLE
+cat >>rattle/test_double/src/lib.rt <<'RATTLE'
+
+pub fn bytes_len(input: &[u8]) -> u64 {
+    input.len() as u64
+}
+RATTLE
 cat >rattle/test_program/src/main.rt <<'RATTLE'
 use test_double::double;
 
@@ -65,6 +71,16 @@ fn main() -> u8
     ensures { result ≡ 6 }
 {
     double(3) as u8
+}
+
+pub fn bytes_len(input: &[u8]) -> u64 {
+    input.len() as u64
+}
+
+#[unconfined]
+pub fn read_once(_input: &[u8]) -> u64 {
+    let mut byte = [0; 1];
+    if std::io::Read::read(&mut std::io::stdin(), &mut byte).is_err() { 1 } else { 0 }
 }
 RATTLE
 # One that we would translate, to a package of another name, and which has to end well.
@@ -77,6 +93,8 @@ fn main() -> u8
     (double(3) - 6) as u8
 }
 RATTLE
+mkdir -p rattle/test_program/mir
+printf '%s\n' 'bytes_len 00 miri' 'bytes_len 0102' >rattle/test_program/mir/cases.txt
 double=rattle/test_double/src/lib.rt program=rattle/test_program/src/main.rt
 mir=.tmp/proofs/test_program.mir
 
@@ -162,6 +180,95 @@ says 'rattle/test_program: proven'
 [ -s "$mir" ] || fail "no MIR"
 runs test_program
 cp "$mir" "$work/mir"
+
+# `--write` plans the real print and interpreter steps. Their helper binaries are inputs to the
+# sandbox, not public proof exports, so recover the freshly recorded object by its output path.
+prove --write || fail "write answers"
+says 'rattle/test_program: proven'
+helper() {
+	local name=$1 entry digest packed
+	for entry in "$work/cache/snek/steps"/*; do
+		[ -f "$entry" ] || continue
+		digest=$(sed '1d' "$entry" | jq -r --arg path "proofs/$name" '.outputs[$path] // empty')
+		[ -n "$digest" ] || continue
+		packed="$work/cache/snek/objects/$digest.zst"
+		if [ -f "$work/cache/snek/unpacked/$digest" ]; then
+			cp "$work/cache/snek/unpacked/$digest" "$work/$name"
+		else
+			zstd -q -d -c "$packed" >"$work/$name"
+		fi
+		chmod +x "$work/$name"
+		return 0
+	done
+	fail "the cache has no $name helper"
+}
+helper mirtext
+helper interpret
+
+# The standalone interpreter accepts both the old positional seed and the explicit option. Its
+# reliable replay stays deterministic, while an IO fixture demonstrates that --unreliable really
+# injects a short read or EINTR over a small seed range.
+slice=$work/test_program.bytes_len.slice
+"$work/mirtext" slice "$mir" test_program::bytes_len "$slice" >"$work/mirtext.log" 2>&1 || {
+	cat "$work/mirtext.log" >&2
+	fail "slice for interpret"
+}
+printf '00\n0102\n' >"$work/interpreter.cases"
+for mode in positional named unreliable; do
+	case $mode in
+	positional) args=("$slice" test_program::bytes_len 1) ;;
+	named) args=(--seed 1 "$slice" test_program::bytes_len) ;;
+	unreliable) args=(--unreliable --seed 1 "$slice" test_program::bytes_len) ;;
+	esac
+	"$work/interpret" "${args[@]}" <"$work/interpreter.cases" >"$work/interpreter.$mode" 2>"$work/log" || fail "interpret $mode"
+done
+
+read_slice=$work/test_program.read_once.slice
+"$work/mirtext" slice "$mir" test_program::read_once "$read_slice" >"$work/mirtext.log" 2>&1 || {
+	cat "$work/mirtext.log" >&2
+	fail "slice for unreliable interpret"
+}
+printf '00\n' >"$work/read.cases"
+faulted=
+for seed in {0..31}; do
+	"$work/interpret" --seed "$seed" "$read_slice" test_program::read_once <"$work/read.cases" >"$work/read.reliable" 2>"$work/log" || fail "reliable read seed $seed"
+	printf '0\n' >"$work/read.expected"
+	diff -u "$work/read.expected" "$work/read.reliable" >"$work/log" || fail "reliable read seed $seed answers"
+	"$work/interpret" --unreliable --seed "$seed" "$read_slice" test_program::read_once <"$work/read.cases" >"$work/read.unreliable" 2>"$work/log" || fail "unreliable read seed $seed"
+	if grep -qx '1' "$work/read.unreliable"; then faulted=$seed; fi
+done
+[ -n "$faulted" ] || fail "unreliable mode injected no read fault over seeds 0..31"
+printf '1\n2\n' >"$work/interpreter.expected"
+for mode in positional named unreliable; do
+	diff -u "$work/interpreter.expected" "$work/interpreter.$mode" >"$work/log" || fail "interpret $mode answers"
+done
+
+# The fixture manifest above only exists to make Snek build its real interpreter helper. Return to
+# the ordinary proof-only fixture before the rest of this script exercises release and fetch flows.
+echo 'deps = ["test_double"]' >rattle/test_program/snek.toml
+
+# The write-only pass intentionally removes executable exports. Restore this output before the
+# cache-hit check below, so that the check compares two identical executable plans.
+prove --executable || fail "restore executable after write"
+says 'rattle/test_program: proven'
+
+# `--notes` deliberately reruns only diagnostic steps after a cached pass. The JSON output makes
+# that coordination observable even when this small fixture has no optimizer declines to print.
+if [ "$(uname -m)" = x86_64 ]; then
+	"$snek" prove --o3 --notes --json rattle/test_program >"$work/notes.first" 2>"$work/log" || fail "first notes run"
+	"$snek" prove --o3 --notes --json rattle/test_program >"$work/notes.second" 2>"$work/log" || fail "repeated notes run"
+	jq -e '.ran | length > 0' "$work/notes.second" >/dev/null || fail "notes did not rerun a diagnostic step"
+fi
+
+# Hosted ARM64 refuses the native-only diagnostics before it reads a crate.
+if [ "$(uname -m)" = aarch64 ]; then
+	for option in --notes --no-fallback; do
+		if "$snek" prove --o3 "$option" rattle/test_program >"$work/log" 2>&1; then
+			fail "hosted prove accepted $option"
+		fi
+		says "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend"
+	done
+fi
 
 # The same again writes neither the MIR, nor an executable, nor an unpacked object.
 inodes() { find .tmp/proofs "$work/cache/snek/unpacked" -type f -printf '%p %i\n' | sort; }

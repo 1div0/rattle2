@@ -624,6 +624,8 @@ impl Reader<'_> {
                     self.wants(")")?;
                     value
                 }
+                ("1.0", Ty::Float) => Operand::Number(1f32.to_bits().into()),
+                ("1.0", Ty::Double) => Operand::Number(1f64.to_bits().into()),
                 // A float in hexadecimal is always a `double`.
                 (_, Ty::Float | Ty::Double) => {
                     let digits = word

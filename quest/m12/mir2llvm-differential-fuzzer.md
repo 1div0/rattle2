@@ -49,7 +49,6 @@ Implementation steps:
 ## Related
 
 - [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - covers multi-target and multi-CGU validation
-- [Expand mir2llvm-tv shipping crate coverage and add optional snek tv CLI](/quest/m12/mir2llvm-tv-shipping-coverage-and-snek-tv.md) - real-crate coverage beside synthetic fuzzing
 
 ## Hosts
 

@@ -16,7 +16,7 @@ fn walk(mir: &str, module: &str) -> Result<Vec<Report>, String> {
 
 fn verdicts(mir: &str, module: &str) -> Vec<Verdict> {
     let reports = walk(mir, module).expect("both have rules");
-    let (mut all, _) = settle(&[reports], 20).expect("the solvers answer");
+    let (mut all, _) = settle(&[reports], 20, None).expect("the solvers answer");
     all.remove(0)
 }
 
@@ -112,7 +112,7 @@ fn each_mistake_has_its_place() {
     };
     let lines = Lines([("t::f".to_string(), written)].into());
     reports.iter_mut().for_each(|it| it.add_lines(&lines));
-    let (all, _) = settle(&[reports], 20).expect("the solvers answer");
+    let (all, _) = settle(&[reports], 20, None).expect("the solvers answer");
     let own = all[0].iter().find(|it| it.path == "t::f");
     let own = own.expect("it is there");
     assert_eq!(own.kind, Kind::Failed);
