@@ -1,6 +1,10 @@
 use crate::mir::{Kind, Mirs};
+use crate::store::Limits;
+use anyhow::Result;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
 
 #[path = "../../build/translator.rs"]
 mod translator;
@@ -117,4 +121,59 @@ fn library_cache_key_includes_missing_mir_and_goal() {
     );
     assert_ne!(first, second);
     assert_ne!(first, size);
+}
+
+#[test]
+fn library_emit_is_compilable_and_reuses_the_warm_cache() -> Result<()> {
+    let repo = crate::repo::Repo::find()?;
+    let source = repo.root.join("ffi");
+    let first = super::library_rust(&source, mir2rs::Goal::Speed, None)?;
+    let second = super::library_rust(&source, mir2rs::Goal::Speed, None)?;
+    assert_eq!(first, second);
+
+    let out = tempfile::tempdir()?;
+    for (name, text) in &first {
+        fs::write(out.path().join(name), text)?;
+    }
+    let status = Command::new("rustc")
+        .args(["--edition", "2024", "--crate-type", "lib"])
+        .arg(out.path().join("lib.rs"))
+        .arg("-o")
+        .arg(out.path().join("liblibrary.rlib"))
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
+
+#[test]
+fn library_and_package_only_commands_refuse_their_misuse() {
+    let limits = Limits {
+        age: Duration::ZERO,
+        size: 0,
+    };
+    let error = super::run(
+        super::Task::Emit(super::Emit {
+            program: Some("ffi".into()),
+            out: None,
+            export: vec!["anything".into()],
+            size: false,
+            entries: Vec::new(),
+        }),
+        limits,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("--export cannot be used"), "{error}");
+
+    for task in [
+        super::Task::Materialize {
+            program: "ffi".into(),
+        },
+        super::Task::VerifyPackage {
+            program: "ffi".into(),
+        },
+    ] {
+        let error = super::run(task, limits).unwrap_err().to_string();
+        assert!(error.contains("library.toml folder"), "{error}");
+    }
 }
