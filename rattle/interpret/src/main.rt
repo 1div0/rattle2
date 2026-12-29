@@ -75,7 +75,7 @@ fn execute(words: &[String]) -> Result<String, String> {
     let mut prints = false;
     for it in unit.functions() {
         if it.name().as_str() == name {
-            prints = it.item().parameters.len() == 0;
+            prints = it.item().get().parameters.len() == 0;
             break;
         }
     }
