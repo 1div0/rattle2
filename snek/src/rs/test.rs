@@ -77,3 +77,44 @@ fn the_digest_is_of_the_translator_alone() {
         before = after;
     }
 }
+
+#[test]
+fn target_resolves_a_library_folder() {
+    let repo = crate::repo::Repo::find().unwrap();
+    let manifest = repo.manifest().unwrap();
+    let target = super::target(&repo, &manifest, "ffi").unwrap();
+    match target {
+        super::Target::Library { folder, name } => {
+            assert_eq!(folder, repo.root.join("ffi"));
+            assert_eq!(name, "snek_moq");
+        }
+        super::Target::Crate { .. } => panic!("ffi is a library.toml folder"),
+    }
+}
+
+#[test]
+fn library_cache_key_includes_missing_mir_and_goal() {
+    let one = super::LibraryCrate {
+        name: "one".into(),
+        manifest: b"[rs]\n".to_vec(),
+        mir: None,
+    };
+    let two = super::LibraryCrate {
+        name: "two".into(),
+        manifest: b"[rs]\n".to_vec(),
+        mir: None,
+    };
+    let first = super::library_key(b"name = \"lib\"", &[one], mir2rs::Goal::Speed);
+    let second = super::library_key(b"name = \"lib\"", &[two], mir2rs::Goal::Speed);
+    let size = super::library_key(
+        b"name = \"lib\"",
+        &[super::LibraryCrate {
+            name: "one".into(),
+            manifest: b"[rs]\n".to_vec(),
+            mir: None,
+        }],
+        mir2rs::Goal::Size,
+    );
+    assert_ne!(first, second);
+    assert_ne!(first, size);
+}
