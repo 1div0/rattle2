@@ -1,7 +1,7 @@
 # Hosted programs on Linux and Apple Silicon macOS
 
 `mir2llvm::hosted::translate` takes a program from `rattle_ir::pkg::program` or `rattle_ir::pkg::hosted`, its lowered `fn() -> u8` entry path and the target options.
-`hosted::translate_units` splits it, and `hosted::objects` compiles the parts and `mir2llvm::RUNTIME` for a position-independent executable. A single unit is optimized with the runtime as one module.
+`hosted::translate_units` splits it, and `hosted::objects` compiles the parts and `mir2llvm::RUNTIME` for a position-independent executable. A single unit is optimized with the runtime as one module. Optimized multi-unit builds use ThinLTO through `ld.lld` on ELF and `llvm-lto2` on Apple and Windows targets, while `-O0` and sanitizer builds keep independent objects.
 Include `os::thread_local::destroy_all` when printing a program that drops thread locals.
 Link all objects with `mir2llvm::hosted::RUNTIME` (C23 with the host headers), pthreads and any required shims.
 The [hosted example](../../examples/hosted.rs) takes a hosted package by default. Pass `--program` for plain `mirtext program` input.
@@ -32,3 +32,10 @@ nix develop --command quest gate just llvm hosted
 
 The second command runs the C ABI and pthread checks in both modes, also part of `just ci`.
 These exercise all 24 calls, including 128 filenames read through a 25-byte buffer, as well as input bounds, mapping changes and thread-local destruction.
+
+The hosted example accepts `--allocator system`, `--allocator mimalloc:OBJECT`
+or `--allocator heap:OBJECT` for standalone executables. The latter two are
+explicit opt-ins and are rejected with `--asan`. Shared FFI libraries continue
+to use host `malloc`. Set `MIR2LLVM_TEST_ALLOCATOR` to a pinned allocator
+object when running the hosted C gate to exercise over-aligned, zeroed,
+reallocating and impossible-size allocations through that object.
