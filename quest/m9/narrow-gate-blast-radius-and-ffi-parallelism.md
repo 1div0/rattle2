@@ -8,7 +8,7 @@ Cut unnecessary gate re-runs and FFI wall-clock/CPU time so concurrent PRs touch
 2. Stop [`ffi/release/consume.sh`](/ffi/release/consume.sh) from calling [`ffi/release/reproduce.sh`](/ffi/release/reproduce.sh) (which clones the repo twice and builds every target twice) when `[tests.ffi-release-reproduce]` already tests two-checkout reproducibility on `slab`.
 3. Parallelize the remaining serial build/test loops in [`snek-ffi/kotlin/test.sh`](/snek-ffi/kotlin/test.sh), [`snek-ffi/javascript/test.sh`](/snek-ffi/javascript/test.sh), and [`snek-ffi/swift/test.sh`](/snek-ffi/swift/test.sh).
 
-Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing React Native / `rust2` (handled by [`remove-react-native.md`](/quest/m13/remove-react-native.md) and [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
+Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing React Native / `rust2` (handled by the completed React Native removal PR and the rust2 cleanup quest).
 
 ## Plan
 
@@ -35,6 +35,6 @@ Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-sound
 ## Related
 
 - [Cut per-worktree .tmp bloat and redundant nix develop .#llvm spawns](/quest/m9/worktree-disk-and-redundant-nix-cleanup.md) - touches overlapping FFI scripts and `quest.toml`
-- [Remove React Native target from snek ffi, snek c, and docs](/quest/m13/remove-react-native.md) - concurrent PR editing `snek-ffi/javascript/test.sh`, `ffi/release/consume.sh`, and `quest.toml`
+- React Native removal is complete in PR #642. Its overlapping files are already updated.
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR simplifying `quest.toml` `[tests.ffi]`
 - [Rewrite snek ffi pack in pure Rust and make it standalone in external repos](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling `snek ffi pack` cleanup

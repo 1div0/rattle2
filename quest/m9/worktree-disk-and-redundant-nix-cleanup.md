@@ -39,5 +39,5 @@ Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and
 ## Related
 
 - [Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts](/quest/m9/narrow-gate-blast-radius-and-ffi-parallelism.md) - touches overlapping FFI scripts and `quest.toml`
-- [Remove React Native target from snek ffi, snek c, and docs](/quest/m13/remove-react-native.md) - concurrent PR editing `snek-ffi/javascript/test.sh`, `ffi/release/consume.sh`, and `quest.toml`
+- React Native removal is complete in PR #642. Its overlapping files are already updated.
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR removing `.tmp/target-ffi` and `rust2-ffi` from `quest.toml`
