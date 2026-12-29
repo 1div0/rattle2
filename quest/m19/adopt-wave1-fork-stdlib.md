@@ -1,24 +1,21 @@
-# [S] Adopt kixel-ai/rattle sha256_* stdlib bump for rattle/sha256
+# [S] Complete SHA-256 backend acceleration after fork pin
+
+> **Status (2026-12-28):** The `kixel-ai/rattle` pin and Linux bundles are adopted. The shipped scalar SHA-256 implementation remains because the generic Rattle and hosted backends measured slower with the new operations. This quest stays open for the backend and runner work below.
 
 ## Goal
 
-Cut [`snek.toml`](/snek.toml) over to the `kixel-ai/rattle` commit exposing `sha256_rounds` / `sha256_schedule` in `core` ([`kixel-ai/rattle#2`](https://github.com/kixel-ai/rattle/issues/2)), rebuild and upload both `x86_64-linux` and `aarch64-linux` `stdlib` bundles to `mir.moq.dev`, refresh `mir/sources.sha256` across `snek`, and accelerate and prove [`rattle/sha256`](/rattle/sha256) (used by `snek_runner` / `snek_key`) using the new `core` SHA-256 ops.
+Make the default runner paths hardware-enabled, adopt `core`'s exact `sha256_rounds` / `sha256_schedule` operations in [`rattle/sha256`](/rattle/sha256), prove their FIPS 180-4 equivalence, and measure a faster compiler check on `x86_64` and `aarch64`. x86-64 currently decides with the Rattle-native runner, so its fork backend must gain SHA-NI lowering or the default must deliberately switch to a hardware-enabled `mir2llvm` runner. ARM64 currently decides with the Rust bootstrap, while its `mir2llvm` runner is comparison-only, so a SHA2-enabled hosted runner must become the default before claiming an ARM64 end-to-end gain.
+
+The fork pin from [`kixel-ai/rattle#2`](https://github.com/kixel-ai/rattle/issues/2), its `x86_64-linux` and `aarch64-linux` bundles, and their `mir/sources.sha256` entries are already landed by this branch.
 
 Non-goals: lowering or adopting uncalled ops (`carryless_mul`, bit ops), a 32-bit standard library, or `std::process`.
 
 ## Plan
 
-Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) from `kixel-ai/rattle#3` (fallible `VecDeque`/`HashMap`/`Vec::try_zeroed`) and stop coupling it with retiring `rattle/fallible_collections` (which landed in `#457` and is deleted since), keeping this quest tight and immediately actionable once `#2` lands (rejected: blocking SHA-NI acceleration on rewriting `alloc`/`std` collections and churning `#457`).
-
-- **Multi-arch pin bump:**
-  - Build and upload `stdlib-<sha>.tar.zst` bundles for **every platform currently pinned in [`snek.toml`](/snek.toml)** (`x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` if [`/quest/m19/macos-arm64-proving.md`](/quest/m19/macos-arm64-proving.md) has already landed) at the `kixel-ai/rattle#2` commit to `https://mir.moq.dev` so no pinned platform is left with stale hashes against the bumped `rattle.commit`.
-  - Update `[rattle]` in [`snek.toml`](/snek.toml) and refresh `mir/sources.sha256` (and upload any changed `.rpkg.zst` bundles) via `just mir --upload` on `azure-arm`, verifying `snek prove --check` agrees byte-for-byte on `azure-x64` (and `mini` if `aarch64-darwin` is pinned).
-- **Accelerate `rattle/sha256` & `snek_runner`:**
-  - Update [`rattle/sha256`](/rattle/sha256) (used by `snek_runner` / `snek_key`) to use `core`'s newly exposed `sha256_rounds` / `sha256_schedule`, prove equivalence against the FIPS 180-4 specification, and measure compiler-hashing latency on both `x86_64` and `aarch64`.
-  - Update [`rattle/GUIDE.md`](/rattle/GUIDE.md) and [`.agents/skills/rattle/references/features.md`](/.agents/skills/rattle/references/features.md) to document `sha256_rounds` / `sha256_schedule`.
-- **Verification (proven vs tested):**
-  - **Proven:** 64-bit MIR of `rattle/sha256` (FIPS 180-4 equivalence; no timing/constant-time claim).
-  - **Tested only:** differential parity of `rattle/sha256` and `mir2rs`/`mir2llvm` hardware SHA-NI/SHA2 paths against Rattle's MIR interpreter, `just parity`, and full `just ci` on both `azure-arm` and `azure-x64`.
+- **Backend paths:** update the x86-64 Rattle-native default or explicitly switch it to a SHA-NI-enabled `mir2llvm` runner. Make the ARM64 SHA2-enabled hosted runner the default decision path instead of leaving it comparison-only. Use explicit target selection and refuse unsupported features.
+- **SHA-256:** replace the scalar `rattle/sha256` loops with the fork operations once the backend is available, prove equivalence against FIPS 180-4, and regenerate all dependent MIR packages.
+- **Measurement:** run five alternating A/B trials with matched compiler bytes and split states on both Linux architectures. Report medians, ranges, hardware evidence, and the runner's end-to-end contribution.
+- **Verification:** Rattle proves the 64-bit MIR. Differential parity of `rattle/sha256`, the `mir2rs` / `mir2llvm` SHA-NI/SHA2 paths, and the runner is tested against Rattle's MIR interpreter. Full `just ci` is tested on `azure-arm` and `azure-x64`.
 
 ## Related
 
@@ -27,5 +24,5 @@ Decided 2026-12-26: ✅ decouple the `sha256_*` pin bump (`kixel-ai/rattle#2`) f
 ## Hosts
 
 - linux
-- aarch64 - runs `just mir --upload` and `just ci` on `azure-arm`
-- x86_64 - builds x86-64 `stdlib` bundle and verifies cross-arch parity
+- aarch64 - ARM64 backend, MIR upload, and CI on `azure-arm`
+- x86_64 - x86-64 backend and CI on `azure-x64`
