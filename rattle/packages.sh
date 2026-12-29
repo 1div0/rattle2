@@ -19,7 +19,7 @@ eval "$pins"
 
 work=$(mktemp -d "$RATTLE_CACHE/work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-mkdir "$work"/{tools,export}
+mkdir "$work"/{tools,export,tmp,home}
 if [ -e "$STDLIB/hosted_mir" ]; then
 	cp "$STDLIB"/{join,hosted_mir} "$work/tools"
 else
@@ -30,10 +30,13 @@ fi
 if [ "$(uname -s):$(uname -m)" = Darwin:arm64 ]; then
 	# macOS has no bwrap. The compiler export still stages every generated file under this run's work directory,
 	# and the pinned Rattle source and tools are read-only inputs.
-	RATTLE_STDLIB="$STDLIB" RATTLE_TOOLS="$work/tools" RATTLE_EXPORT="$work/export" RATTLE_OUT="$output" \
-		RATTLE_SOURCE="$RATTLE_CACHE/src" RATTLE_OURS="$repo/rattle" RATTLE_TMP="$work/tmp" \
-		HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$work/home/cargo" \
-		python3 -I rattle/hosted/compiler.py
+	(
+		cd "$RATTLE_CACHE/src/rattle"
+		RATTLE_STDLIB="$STDLIB" RATTLE_TOOLS="$work/tools" RATTLE_EXPORT="$work/export" RATTLE_OUT="$output" \
+			RATTLE_SOURCE="$RATTLE_CACHE/src" RATTLE_OURS="$repo/rattle" RATTLE_TMP="$work/tmp" \
+			HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$work/home/cargo" \
+			python3 -I "$repo/rattle/hosted/compiler.py"
+	)
 else
 	rattle/sandbox.sh --offline --empty-home --ro-bind "$STDLIB" /stdlib --ro-bind "$work/tools" /tools --bind "$work/export" /export \
 		--bind "$output" /out python3 -I /ours/hosted/compiler.py

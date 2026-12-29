@@ -16,7 +16,36 @@ import steps
 from hosted import make as hosted
 from lines import make as lines
 
+
+def hosted_sources():
+    source = Path(os.environ.get("RATTLE_TMP", "/tmp")) / "hosted/src"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(OURS / "hosted/src", source)
+    for name in hosted.SHARED:
+        shutil.copyfile(OURS / "mirtext/src" / f"{name}.rt", source / f"{name}.rt")
+    return source / "main.rt"
+
+
+def marked_source(folder):
+    shutil.copytree(Path(os.environ.get("RATTLE_SOURCE", "/rattle")) / "rattle/compiler/lower", folder)
+    folder.chmod(folder.stat().st_mode | 0o200)
+    for path in folder.rglob("*"):
+        path.chmod(path.stat().st_mode | 0o200)
+    file = folder / "src/emitter.rt"
+    text = file.read_text()
+    if text.count(lines.BEFORE) != 1:
+        sys.exit("error: this Rattle's compiler/lower isn't the one that this changes")
+    file.chmod(0o644)
+    file.write_text(text.replace(lines.BEFORE, lines.MARK + lines.BEFORE))
+    return folder / "src/lib.rt"
+
 LIBRARY = ",".join(steps.standard_library(Path("library")))
+
+
+def temp_path(name):
+    path = Path(os.environ.get("RATTLE_TMP", "/tmp")) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def compile_mir(name, root, dependencies, export):
@@ -24,13 +53,13 @@ def compile_mir(name, root, dependencies, export):
     words = ["--crate-name", name, "--library-crates", LIBRARY]
     for dep in dependencies:
         words.extend(["--interface", export / f"{dep}.interface", "--codegen-interface", export / f"{dep}.codegen-interface"])
-    path = Path(f"/tmp/{name}.mir")
+    path = temp_path(f"{name}.mir")
     steps.rattle("mir", path, *words, root)
     return path
 
 
 def package(name, files, join, hosted_mir, out):
-    whole = Path("/tmp/whole")
+    whole = temp_path("whole")
     subprocess.run([join, whole, name, *files], check=True)
     with (out / f"{name}.hosted.json").open("wb") as file:
         subprocess.run([hosted_mir, whole, f"{name}::main", "os::thread_local::destroy_all"], stdout=file, check=True)
@@ -112,7 +141,7 @@ def main(export=None, out=None, join=None, hosted_mir=None):
     common = "core std codegen object base encoding interpreter limits mir resolve syntax types mir_library file_header"
     programs = {
         "join": (str(OURS / "corpus/join/src/main.rt"), common),
-        "hosted_mir": (hosted.sources(), "core std foreign mir_library codegen object base encoding limits mir"),
+        "hosted_mir": (hosted_sources(), "core std foreign mir_library codegen object base encoding limits mir"),
         "mirtext": (str(OURS / "mirtext/src/main.rt"), common),
         "interpret": (str(OURS / "interpret/src/main.rt"), common),
         "lines": (str(OURS / "lines/src/main.rt"), "core std base codegen driver encoding engine files limits mir mir_library object pool resolve syntax"),
@@ -125,7 +154,7 @@ def main(export=None, out=None, join=None, hosted_mir=None):
                 needed.update(crates[crate])
         inputs = {it: files[it] for it in crates if it in needed}
         if name == "lines":
-            inputs["lower"] = compile_mir("lower", lines.marked(Path(os.environ.get("RATTLE_TMP", "/tmp")) / "lower"), crates["lower"], export)
+            inputs["lower"] = compile_mir("lower", marked_source(temp_path("lower")), crates["lower"], export)
         package(name, [*inputs.values(), compile_mir(name, root, deps, export)], join, hosted_mir, out)
 
 
