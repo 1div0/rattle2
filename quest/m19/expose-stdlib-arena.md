@@ -52,8 +52,8 @@ Implementation steps (all stdlib sites verified on `main`):
 
 5. **Rebuild per-arch `stdlib` bundles and refresh hashes:**
    - Rebuild and upload `stdlib-<sha>.tar.zst` for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
-   - Update `[rattle.hosts]` `stdlib` hashes in [`snek.toml`](/snek.toml) and refresh committed `mir/sources.sha256` across affected crates ([`snek/src/repo.rs`](/snek/src/repo.rs#L829) hashes every host's `stdlib` digest into `sources.sha256`).
-   - Coordinate stdlib bundle rebuilds if [`/quest/m19/wire-antt-solver-in-stdlib.md`](/quest/m19/wire-antt-solver-in-stdlib.md) or [`/quest/m9/snek-fmt-rattle-and-antt.md`](/quest/m9/snek-fmt-rattle-and-antt.md) is landing in parallel.
+   - Update `[rattle.hosts]` `stdlib` hashes in [`snek.toml`](/snek.toml) and refresh committed `mir/sources.sha256` across affected crates (via the host-independent stdlib-content digest once [`/quest/m9/decouple-sources-sha256-churn.md`](/quest/m9/decouple-sources-sha256-churn.md) lands, or via `[rattle.hosts]` in [`snek/src/repo.rs`](/snek/src/repo.rs) beforehand).
+   - Coordinate stdlib bundle rebuilds if [`/quest/m19/wire-antt-solver-in-stdlib.md`](/quest/m19/wire-antt-solver-in-stdlib.md) is landing in parallel.
 
 6. **Verification (proven vs tested):**
    - **Proven (64-bit Rattle MIR):**
@@ -72,10 +72,11 @@ Implementation steps (all stdlib sites verified on `main`):
 ## Related
 
 - [Wire antt/lib/solver into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - also rebuilds per-arch `stdlib` tarballs
-- [Add snek fmt wrapping Rattle's tools/format and antt fmt](/quest/m9/snek-fmt-rattle-and-antt.md) - also updates `stdlib` tarballs
+- [Decouple non-semantic host pins and interpreter inputs from mir/sources.sha256](/quest/m9/decouple-sources-sha256-churn.md) - attests host-independent stdlib build inputs in `sources.sha256` so adding `arena` without a commit bump still invalidates stale MIR
 
 ## Hosts
 
 - linux
+- macos - rebuilds/uploads `aarch64-darwin` `stdlib.tar.zst`
 - x86_64 - rebuilds/uploads `x86_64-linux` `stdlib.tar.zst`, proves `snek_plan`/`snek_builds`/`snek_runner`, and runs `just ci`
 - aarch64 - rebuilds/uploads `aarch64-linux` `stdlib.tar.zst` and runs `just ci`
