@@ -1,11 +1,11 @@
 # What other languages call.
 
-# Call what `snek ffi` writes for C, C++, Go and Swift, or only run these: boundary, moq_wire, slab, handles, messages, go, swift.
+# Call what `snek ffi` writes for C, C++, Go and Swift, or only run these: boundary, moq_wire, slab, async, handles, messages, go, swift.
 [group('ffi')]
 snek-ffi-c *names:
     quest gate snek-ffi/test.sh {{ names }}
 
-# Exercise the generated C and C++ async race and teardown contract under ASan and TSan.
+# Race the tasks of `snek ffi` with their cancellation and shutdown from C and C++, under ThreadSanitizer.
 [group('ffi')]
 snek-ffi-async:
     quest gate snek-ffi/async.sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test.sh [CRATE | handles | messages | go | swift]...
+# test.sh [CRATE | async | handles | messages | go | swift]...
 #
 # Calls every C function that `snek ffi` writes for `boundary`, `lent`, `moq_wire` and `slab` from C, and every C++ one from C++. It
 # makes each call that Rattle's interpreter recorded, in each form that the function has, and compares the answers. All of it runs with
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 crates=(boundary moq_wire slab)
-known=("${crates[@]}" handles messages go swift)
+known=("${crates[@]}" async handles messages go swift)
 for it in "$@"; do
 	[[ " ${known[*]} " = *" $it "* ]] || { echo "there is no \`$it\`, only ${known[*]}" >&2 && exit 2; }
 done
@@ -33,7 +33,7 @@ trap 'rm -rf "$out"' EXIT
 
 needed=()
 ! wants boundary handles go || needed+=(boundary=boundary_c)
-! wants handles || needed+=(lent=lent_c)
+! wants async handles || needed+=(lent=lent_c)
 ! wants moq_wire messages go swift || needed+=(moq_wire=moq_wire_c)
 ! wants slab go swift || needed+=(slab=slab_c)
 ! wants swift || needed+=(kept=kept_c)
@@ -42,6 +42,11 @@ libraries "${needed[@]}"
 # Handles, borrows and threads, as no recorded call has them. It ignores what refused calls return.
 handles() {
 	program "$1" "snek-ffi/replay/$1" -Wno-unused-result
+	run "$1"
+}
+# Tasks that race with their cancellation, and the end of the runtime. `async.sh` also runs these with ThreadSanitizer.
+async() {
+	program "$1" "snek-ffi/replay/$1"
 	run "$1"
 }
 messages() {
@@ -65,11 +70,11 @@ if wants swift; then
 fi
 all=()
 ! wants go || all+=(go)
-for it in "${crates[@]}" handles messages; do ! wants "$it" || all+=("$it.c" "$it.cpp"); done
+for it in "${crates[@]}" async handles messages; do ! wants "$it" || all+=("$it.c" "$it.cpp"); done
 for it in "${all[@]}"; do
 	case $it in
 	go) go & ;;
-	handles.* | messages.*) "${it%.*}" "$it" & ;;
+	async.* | handles.* | messages.*) "${it%.*}" "$it" & ;;
 	# Replay Signal, its payloads and Refused out parameters with short enums in C11, C23 and C++23.
 	boundary.*)
 		if [ "$it" = boundary.c ]; then

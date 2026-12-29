@@ -124,6 +124,10 @@ int main() {
 	lent::set_dispatcher(dispatch, &queue);
 	CHECK(lent::started());
 
+	// The call that a task makes.
+	CHECK(lent::routed(marks(), true).has_value());
+	CHECK(!lent::routed(marks(), false).has_value());
+
 	// Cancellation races with the operation and its completion, whose result or error is owned.
 	for (int n = 0; n < 200; n++) {
 		bool success = n % 2 == 0;
@@ -150,12 +154,15 @@ int main() {
 		CHECK(it.got(true, false, false));
 	}
 
-	// Destroying a task detaches it, and doesn't cancel it.
+	// Destroying a task detaches it, and doesn't cancel it. An empty one has nothing to cancel.
 	{
 		observation it;
 		{
-			lent::task task = routed(false, it);
+			lent::task task(nullptr);
+			task.cancel();
+			task = routed(false, it);
 			run.hold();
+			lent::task other(task.c_release());
 		}
 		run.release();
 		run.settle(it);

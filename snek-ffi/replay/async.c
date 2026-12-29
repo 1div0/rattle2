@@ -145,6 +145,15 @@ int main(void) {
 	lent_set_dispatcher(dispatch, &queue);
 	CHECK(lent_started());
 
+	// The call that a task makes.
+	for (int n = 0; n < 2; n++) {
+		lent_Vec_Mark *given = marks(), *value = NULL, *error = NULL;
+		CHECK(lent_routed(given, n == 0, &value, &error, &status) == (n == 0) && status == 0);
+		CHECK((value != NULL) == (n == 0) && (error != NULL) == (n == 1));
+		lent_Vec_Mark_free(value ? value : error);
+		lent_Vec_Mark_free(given);
+	}
+
 	// Cancellation races with the operation and its completion, whose result or error is owned.
 	for (int n = 0; n < 200; n++) {
 		bool success = n % 2 == 0;

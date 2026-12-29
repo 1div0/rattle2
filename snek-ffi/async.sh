@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Exercise the C and C++ async ABI under AddressSanitizer and ThreadSanitizer. `mir2llvm` only instruments for the first, so
-# ThreadSanitizer sees the C and C++ around the library and what the library calls of libc, but not its own accesses.
+# Race tasks against their cancellation and the end of the runtime under ThreadSanitizer, from C and C++. `test.sh` runs the same
+# programs with AddressSanitizer. `mir2llvm` doesn't instrument for this one, so it sees the C and C++ around the library and what
+# the library calls of libc, but not the library's own accesses.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -14,29 +15,11 @@ if [ -z "$snek" ]; then
 	snek=${CARGO_TARGET_DIR:-target}/debug/snek
 fi
 
-"$snek" ffi lent --lang c,cpp --out "$out/include" >/dev/null
-"$snek" c lent_c --level 1 --out "$out/asan" --sanitize >/dev/null
-"$snek" c lent_c --level 1 --out "$out/plain" >/dev/null
+"$snek" ffi lent --lang c,cpp --out "$out/headers" >/dev/null
+nix/with-llvm.sh "$snek" c lent_c --level 1 --out "$out/lib" >/dev/null
 
-for mode in address thread; do
-	case $mode in
-	address)
-		library=$out/asan
-		flags=(-fsanitize=address -fsanitize=undefined)
-		environment=(ASAN_OPTIONS=detect_leaks=1)
-		;;
-	thread)
-		library=$out/plain
-		flags=(-fsanitize=thread)
-		environment=(TSAN_OPTIONS=halt_on_error=1)
-		;;
-	esac
-	cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror "${flags[@]}" \
-		-I "$out/include/include" -I snek-ffi/replay snek-ffi/replay/async.c \
-		"$library/liblent_c.so" -Wl,-rpath,"$library" -pthread -o "$out/async-c-$mode"
-	c++ -std=c++23 -Wall -Wextra -Werror "${flags[@]}" \
-		-I "$out/include/include" -I snek-ffi/replay snek-ffi/replay/async.cpp \
-		"$library/liblent_c.so" -Wl,-rpath,"$library" -pthread -o "$out/async-cpp-$mode"
-	env "${environment[@]}" "$out/async-c-$mode"
-	env "${environment[@]}" "$out/async-cpp-$mode"
-done
+flags=(-Wall -Wextra -Werror -fsanitize=thread -I "$out/headers/include" -I snek-ffi/replay)
+library=("$out/lib/liblent_c.so" "-Wl,-rpath,$out/lib" -pthread)
+cc -std=c11 -D_GNU_SOURCE "${flags[@]}" snek-ffi/replay/async.c "${library[@]}" -o "$out/c"
+c++ -std=c++23 "${flags[@]}" snek-ffi/replay/async.cpp "${library[@]}" -o "$out/cpp"
+for it in c cpp; do TSAN_OPTIONS=halt_on_error=1 timeout -k 5 120 "$out/$it"; done
