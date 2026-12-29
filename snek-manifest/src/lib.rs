@@ -588,7 +588,7 @@ pub struct Release {
     /// `plan` enforces by default.
     #[serde(default)]
     pub policy: BTreeMap<String, Ceiling>,
-    /// What `snek ffi publish` will read. Nothing here does.
+    /// What `snek ffi pack` reads for each library, by its name.
     #[serde(default, rename = "ffi")]
     pub ffi: BTreeMap<String, LibraryRelease>,
 }
