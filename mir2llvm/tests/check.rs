@@ -1361,7 +1361,13 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
         has_debug,
         ..Options::default()
     };
-    let exports = ["small::exclusive", "small::steps", "small::through"].map(String::from);
+    let exports = [
+        "small::exclusive",
+        "small::saturated",
+        "small::steps",
+        "small::through",
+    ]
+    .map(String::from);
     // The table that this function gets last has it written twice, and with debug information its parameters too.
     let steps = Written {
         file: "small.rt".into(),
@@ -1383,11 +1389,16 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
     let (source, program) = (folder.join("small.c"), folder.join("small"));
     std::fs::write(&source, include_str!("small.c")).map_err(|it| it.to_string())?;
-    let mut clang = tools::clang(options.target);
-    clang.arg(&source).arg(tools::object(&module, 3, &options)?);
-    clang.arg(runtimes.get(options.target, false)?);
-    tools::run(clang.arg("-o").arg(&program))?;
-    tools::run(&mut Command::new(&program)).map(|_| ())
+    for level in [0, 3] {
+        let mut clang = tools::clang(options.target);
+        clang
+            .arg(&source)
+            .arg(tools::object(&module, level, &options)?);
+        clang.arg(runtimes.get(options.target, false)?);
+        tools::run(clang.arg("-o").arg(&program))?;
+        tools::run(&mut Command::new(&program))?;
+    }
+    Ok(())
 }
 
 /// Has this do something with what C can call of `stops.mir`.

@@ -30,7 +30,7 @@ You have no training data on Rattle, and it isn't Rust. Before you write any, re
 
 # Development
 
-PRs target `main`. Run `just ci` before pushing (`nix develop --command quest gate just ci`). On x86-64 and ARM64 Linux, it proves with Rattle what changed. Other hosts fetch the MIR, which proves nothing there.
+PRs target `main`. Run `just ci` before pushing (`nix develop --command quest gate just ci`). On x86-64 Linux, ARM64 Linux, and ARM64 macOS, it proves with Rattle what changed. Other hosts fetch the MIR, which proves nothing there.
 
 - **After an edit in `rattle/`**: `just mir --upload CRATE` proves it, and each program that uses it and has older MIR, writes the files in their `mir/` and uploads the MIR. Without `--upload`, `just upload` does the last. `just ci` fails without either.
 - **A new crate** has a `snek.toml` that names its dependencies, and edits no shared list, but for a new upstream commit in the root's.
