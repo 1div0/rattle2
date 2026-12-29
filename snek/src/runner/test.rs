@@ -349,3 +349,26 @@ fn what_ran_has_to_come_from_a_verdict() {
     assert!(has_passed);
     assert_eq!(said, Verdict::Wrong);
 }
+
+#[test]
+#[ignore = "it needs the toolchain and the runner: rattle/test_runner.sh"]
+fn a_pass_with_another_bundle_of_the_same_library_counts_for_nothing() {
+    let mut world = World::new(TWO);
+    let before = crate::checked::Tree::of(&world.host).expect("its files");
+    assert_eq!(
+        crate::checked::Tree::of(&world.host).expect("them again"),
+        before
+    );
+    let pinned = world.host.toolchain.clone();
+    world.host.toolchain.stdlib = "0".repeat(64);
+    assert_ne!(
+        crate::checked::Tree::of(&world.host).expect("another library"),
+        before
+    );
+    world.host.toolchain = pinned;
+    world.host.toolchain.compiler = Digest::of(b"a different compiler");
+    assert_ne!(
+        crate::checked::Tree::of(&world.host).expect("another compiler"),
+        before
+    );
+}

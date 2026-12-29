@@ -240,7 +240,8 @@ fn the_sources_are_all_that_the_mir_comes_from() {
         names.map(str::to_owned).collect()
     };
     let before = sources_of_p(&repo);
-    let programs = bundle::PRINTING.into_iter().flat_map(bundle::ours);
+    // Nothing of `p` runs in the interpreter.
+    let programs = bundle::ours("mirtext").into_iter();
     let mut expected: Vec<_> = programs.map(|it| it.0).collect();
     expected.extend([
         "rattle/a/proofs/lib/f.antt",
@@ -249,7 +250,7 @@ fn the_sources_are_all_that_the_mir_comes_from() {
     ]);
     expected.sort_unstable();
     expected.insert(0, "snek.toml");
-    expected.splice(1..1, ["SNEK_PRINT_DIGEST", "SNEK_INTERPRET_DIGEST"]);
+    expected.insert(1, "SNEK_PRINT_DIGEST");
     assert_eq!(names(&before), expected);
     // The programs are those of `snek`, whatever the repository has in their place.
     assert!(!before.contains("rattle/print.sh"));
@@ -258,6 +259,10 @@ fn the_sources_are_all_that_the_mir_comes_from() {
     let (intel, arm) = hosts.split_once("[rattle.hosts.aarch64-linux]").unwrap();
     let reordered =
         format!("{rest}[rattle.hosts.aarch64-linux]{arm}[rattle.hosts.x86_64-linux]{intel}");
+    let (compiler, stdlib) = ("c".repeat(64), "d".repeat(64));
+    let darwin = format!(
+        "{ROOT}[rattle.hosts.aarch64-darwin]\ncompiler = \"{compiler}\"\nstdlib = \"{stdlib}\"\n"
+    );
     // What the MIR and the answers depend on, and what they don't.
     for (file, text, is_same) in [
         ("rattle/a/proofs/lib/f.antt", "module g", false),
@@ -279,24 +284,25 @@ fn the_sources_are_all_that_the_mir_comes_from() {
         ("rattle/other/src/lib.rt", "fn g() {}", true),
         ("rattle/p/inner/src/lib.rt", "fn g() {}", true),
         ("snek.toml", &ROOT.replace("3237c149", "4237c149"), false),
-        // The binaries of either host, whichever this one is, but not the order that the file has them in.
-        ("snek.toml", &ROOT.replace("f33002fb", "e33002fb"), false),
-        ("snek.toml", &ROOT.replace("ed0eff63", "dd0eff63"), false),
+        // Another bundle of any host, whichever this one is, or one more or fewer. The keys of its steps have it.
+        ("snek.toml", &ROOT.replace("f33002fb", "e33002fb"), true),
+        ("snek.toml", &ROOT.replace("ed0eff63", "dd0eff63"), true),
         (
             "snek.toml",
             &ROOT.replace(&"a".repeat(64), &"c".repeat(64)),
-            false,
+            true,
         ),
         (
             "snek.toml",
             &ROOT.replace(&"b".repeat(64), &"c".repeat(64)),
-            false,
+            true,
         ),
         (
             "snek.toml",
             ROOT.split_once("[rattle.hosts.aarch64").unwrap().0,
-            false,
+            true,
         ),
+        ("snek.toml", &darwin, true),
         ("snek.toml", &reordered, true),
         ("snek.toml", &ROOT.replace("o/r", "o/s"), true),
     ] {
@@ -590,6 +596,63 @@ fn the_sources_of_foreign_code_are_all_that_git_would_have() {
     let (left, missing) = read(&["native"]).unwrap();
     assert_eq!(missing, ["rattle/p/image.sh", "rattle/p/p.axioms"]);
     assert_eq!((left.sources.len(), left.axioms.1), (1, None));
+}
+
+#[test]
+fn another_library_makes_the_mir_of_every_program_stale() {
+    let (_folder, repo) = program();
+    let before = sources_of_p(&repo);
+    let manifest = repo.manifest().unwrap();
+    let mut sources = repo.sources().unwrap();
+    assert_eq!(sources.stdlib, stdlib::digest().unwrap());
+    sources.stdlib = Digest::of(b"one with another crate");
+    let after = sources.of(&manifest, "p").unwrap();
+    let rest = |text: &str| text.split_once('\n').unwrap().1.to_owned();
+    assert_ne!(after, before);
+    assert_eq!(rest(&after), rest(&before));
+}
+
+#[test]
+fn only_what_the_interpreter_runs_has_its_sources() {
+    let (_folder, repo) = program();
+    let interpreter: Vec<_> = bundle::ours(bundle::INTERPRETING)
+        .into_iter()
+        .map(|(path, _)| format!("  {path}\n"))
+        .chain(["  SNEK_INTERPRET_DIGEST\n".to_owned()])
+        .collect();
+    assert!(interpreter.len() > 1);
+    for (table, is_run) in [
+        ("[rs]\nexports = [\"p::f\"]", false),
+        ("[js]\nexports = { \"p::f\" = \"f\" }", false),
+        ("[rs]\nexports = [\"p::f\"]\ninterpreted = [\"p::f\"]", true),
+        ("[rs]\nexports = [\"p::f\"]\nshown = [\"p::f\"]", true),
+        // The interpreter gives `calls.txt` too.
+        ("[rs]\nexports = [\"p::f\"]\ncalls = \"p::calls\"", true),
+        (
+            "[js]\nexports = { \"p::f\" = \"f\" }\ncalls = \"p::calls\"",
+            true,
+        ),
+    ] {
+        let text = format!("deps = [\"a\"]\n{table}");
+        fs::write(repo.root.join("rattle/p/snek.toml"), text).unwrap();
+        let sources = sources_of_p(&repo);
+        for line in &interpreter {
+            assert_eq!(sources.contains(line), is_run, "{table}: {line}");
+        }
+        assert!(sources.contains("  SNEK_PRINT_DIGEST\n"), "{table}");
+        assert!(
+            sources.contains("  rattle/mirtext/src/main.rt\n"),
+            "{table}"
+        );
+
+        // So an edit of the interpreter shows in those alone.
+        let manifest = repo.manifest().unwrap();
+        let mut edited = repo.sources().unwrap();
+        let edit = Cow::Borrowed(&b"// An edit."[..]);
+        let file = "rattle/interpret/src/main.rt".to_owned();
+        assert!(edited.brought.insert(file, edit).is_some());
+        assert_eq!(edited.of(&manifest, "p").unwrap() != sources, is_run);
+    }
 }
 
 /// A repository with only this at its root and these files, that Git knows of.

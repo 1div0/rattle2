@@ -21,6 +21,7 @@ use tempfile::NamedTempFile;
 
 use crate::bundle;
 use crate::seen::{Reading, Seen, Stamp};
+use crate::stdlib;
 use crate::store::{Store, hash};
 
 #[cfg(test)]
@@ -509,6 +510,7 @@ impl Repo {
         }
         Ok(Sources {
             repo: self,
+            stdlib: stdlib::digest()?,
             files,
             brought,
             owned: None,
@@ -645,10 +647,12 @@ fn adapt(root: &mut toml::Table, now: toml::Table) -> Result<()> {
 /// The files behind each program of one manifest, each hashed once.
 pub struct Sources<'a> {
     repo: &'a Repo,
+    /// What defines the standard library on every host.
+    stdlib: Digest,
     files: BTreeSet<String>,
     /// The files that `snek` has itself or wrote in this run, by the names that a `sources.sha256` has for them.
     brought: BTreeMap<String, Cow<'static, [u8]>>,
-    /// Each file by its nearest enclosing crate. The bundled printing tools are shared by every program.
+    /// Each file by its nearest enclosing crate. The bundled printing tools are of none.
     owned: Option<BTreeMap<Option<String>, Vec<String>>>,
     hashes: BTreeMap<String, Digest>,
     /// What only the program of a crate has, by the crate's folder.
@@ -676,8 +680,10 @@ impl Sources<'_> {
         let declared = manifest.declared(folder).context("it has no snek.toml")?;
         // A crate of another repository can use one that is ours or that `snek` brings.
         let chain = Self::local_closure(manifest, folder)?;
-        let mut text = format!("{}  snek.toml\n", settings(manifest, &declared, folder));
-        for marker in [snek::plan::PRINT, snek::plan::INTERPRET] {
+        let settings = settings(manifest, &declared, folder, self.stdlib);
+        let mut text = format!("{settings}  snek.toml\n");
+        let interpreting = is_run(manifest, folder).then_some(snek::plan::INTERPRET);
+        for marker in [snek::plan::PRINT].into_iter().chain(interpreting) {
             let (name, digest) = marker.split_once('=').context("missing build digest")?;
             text.push_str(&format!("{digest}  {name}\n"));
         }
@@ -768,7 +774,11 @@ impl Sources<'_> {
                 || [".md", ".c"].iter().any(|it| part.ends_with(it));
             !is_other && !is_below(part, "mir")
         };
-        let mut files: BTreeSet<_> = owned.get(&None).into_iter().flatten().cloned().collect();
+        // An edit of the interpreter's changes no file of a program that it never runs.
+        let is_run = is_run(manifest, folder);
+        let tools = owned.get(&None).into_iter().flatten();
+        let tools = tools.filter(|it| is_run || !is_interpreting(it));
+        let mut files: BTreeSet<_> = tools.cloned().collect();
         for own in chain {
             let theirs = owned.get(&Some(own.clone())).into_iter().flatten();
             files.extend(theirs.filter(|it| is_source(own, it)).cloned());
@@ -814,6 +824,17 @@ fn is_printing(inside: &str) -> bool {
     names.any(|it| inside == *it || is_below(inside, it))
 }
 
+/// Whether this file in the repository of `snek` is of the program that runs the interpreter.
+fn is_interpreting(file: &str) -> bool {
+    let inside = file.strip_prefix("rattle/");
+    inside.is_some_and(|it| is_below(it, bundle::INTERPRETING))
+}
+
+/// Whether the interpreter runs anything of this folder's program.
+fn is_run(manifest: &Manifest, folder: &str) -> bool {
+    manifest.wanted(folder).is_some_and(|it| it.is_run())
+}
+
 fn is_below(file: &str, folder: &str) -> bool {
     file.strip_prefix(folder)
         .is_some_and(|it| it.starts_with('/'))
@@ -826,14 +847,10 @@ pub fn is_of_cargo(part: &str) -> bool {
 }
 
 /// What the manifests say that decides a program's MIR and answers, and nothing of the rest.
-fn settings(manifest: &Manifest, chain: &[String], folder: &str) -> Digest {
-    let rattle = &manifest.root().rattle;
-    // Those of every host, so that each of them writes the same.
-    let mut parts = vec![rattle.commit.clone(), rattle.hosts.len().to_string()];
-    for (host, it) in &rattle.hosts {
-        parts.push(host.as_str().to_owned());
-        parts.extend([it.compiler, it.stdlib].map(|it| it.to_string()));
-    }
+fn settings(manifest: &Manifest, chain: &[String], folder: &str, stdlib: Digest) -> Digest {
+    // Not the bundle of any host, which is in the keys of its steps. So each host writes the same, and a new bundle of the same
+    // library makes no MIR stale.
+    let mut parts = vec![manifest.root().rattle.commit.clone(), stdlib.to_string()];
     for it in chain {
         parts.push(it.clone());
         if it == folder {
