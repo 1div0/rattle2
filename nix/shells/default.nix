@@ -6,7 +6,6 @@
   self,
   swole,
   nixpkgs,
-  rust2,
 }:
 
 let
@@ -84,7 +83,6 @@ in
       pkgs.rsync
       pkgs.typescript
       pkgs.wasmtime
-      rust2.packages.${system}.ffi
     ];
   shell.MIR2LLVM_CLANG = "${lib.getBin llvm.clang-unwrapped}/bin/clang";
 }

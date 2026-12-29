@@ -20,11 +20,11 @@ just ffi-measure                # measure what TypeScript and Python cost: the .
 just ffi-bench                  # time the same calls from Rust
 just snek-ffi-kotlin            # test direct JNI on HotSpot
 just snek-ffi-kotlin-android    # run the same tests on the API 36 emulator with KVM
-just snek-ffi-kotlin-measure    # time the rust2 workloads and Kotlin on HotSpot, or pass android for ART
+just snek-ffi-kotlin-measure    # time the generated Kotlin calls and Kotlin on HotSpot, or pass android for ART
 just snek-ffi-python            # test the Python that `snek ffi` writes, or name some crates and tests
-just snek-ffi-python-measure    # time the same calls through that and through rust2's Python, and count copies
+just snek-ffi-python-measure    # time the generated Python calls, and count copies
 just snek-ffi-javascript        # test what `snek ffi` writes for Node, Bun, Deno and React Native, or name one part: replay, misuse, consumer
-just snek-ffi-javascript-measure # time the same calls through that, rust2's binding and WebAssembly, count copies, and size the addons
+just snek-ffi-javascript-measure # time the native and WebAssembly JavaScript packages, count copies, and size the addons
 just snek-ffi-app make          # build an app of React Native's with the same tests. `android` runs them in an emulator, and `ios` in a simulator on a Mac
 just ffi-js                     # compare the same calls with moq's own TypeScript, and list how that differs (needs the network)
 just fanout                     # prove rattle/fanout, and run it

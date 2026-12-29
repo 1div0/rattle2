@@ -30,4 +30,4 @@ Whole packages, minified and gzipped, with their runtime, [as measured then](htt
 | `moq_wire` | 44 | 602,271 | 538,507 |
 | `moq_route` | 60 | 782,692 | 367,283 |
 
-Rattle's own `BTreeMap` was 3 to 18 times slower there than the B-tree that rust2 has for TypeScript, and `moq_route` had 74 copies of it, one for each layout of a key and a value.
+Rattle's own `BTreeMap` was 3 to 18 times slower there than the B-tree that the specialized TypeScript backend, and `moq_route` had 74 copies of it, one for each layout of a key and a value.

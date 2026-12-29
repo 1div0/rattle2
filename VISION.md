@@ -5,7 +5,7 @@
 ## Replace
 
 - **Rust & JS/TS cores** (`moq`, `kodecs`, `klaw`, our services, eventually `rind`): protocols, codecs, parsers, routing, auth, and state machines live in native Rattle; only thin OS, async, driver, and DOM shells stay outside.
-- **`rust2` & UniFFI:** `kixel-ai/rust2` is archived; jump straight to `snek ffi` and `snek js`, zero `rustc_private`.
+- **Bindings:** jump straight to `snek ffi` and `snek js`, zero `rustc_private`.
 - **`release-plz`:** fast, semver-phase-gated `snek release` (Rattle interfaces + Rust/FFI outputs) and `snek ffi publish`.
 - **C/C++ codecs, Verus & mutants:** zero-`unsafe` proven `Simd` codecs (H.264/H.265/AAC/Opus/AEC/containers) matching AVX2/NEON/Wasm SIMD, retiring Verus, mutants, and redundant tests.
 - **Rust in our toolchain:** `snek`, `mir2rs`, and Rust FFI glue are scaffolding; move the proof kernel, FFI runtime, and glue into proven native Rattle.

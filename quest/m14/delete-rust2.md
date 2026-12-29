@@ -8,7 +8,7 @@ Deleting the repository isn't part of this. That can't be undone, so it is the m
 
 ## Plan
 
-- **The web:** `snek-moq`'s TypeScript comes from `snek js`. Move [`ffi/test.ts`](/ffi/test.ts) and `ffi/measure.*` to it. Drop the `wasm32-wasip1` build of the bindings, and the facade in Rust that only rust2 still needed. [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release) packs it for npm.
+- **The web:** `snek-moq`'s TypeScript comes from `snek js`. Keep its replay harness in [`snek-ffi/javascript/snek-moq/test.ts`](/snek-ffi/javascript/snek-moq/test.ts) and its current measurements in `snek-ffi/javascript` and `snek-ffi/python`. Drop the `wasm32-wasip1` build of the bindings, and the facade in Rust that only rust2 still needed. [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release) packs it for npm.
 - **The flake:** remove the `rust2` input and `rust2-ffi` from [`flake.nix`](/flake.nix), and what [`ffi`](/ffi) and [`snek-ffi/python/measure.sh`](/snek-ffi/python/measure.sh) still run of it. `git grep rust2` then finds only text about where code came from.
 - Run `just ci` on Linux and on macOS, and build every package again.
 - **The ledger:** go through [the table](/quest/m13/README.md#where-rust2s-parts-go) once more against rust2's `main`. Port or name whatever landed there since `4c9ccf9e`.
