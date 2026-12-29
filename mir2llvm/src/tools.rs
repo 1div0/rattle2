@@ -92,6 +92,14 @@ pub fn passes(names: &str, from: &Path, to: &Path) -> Command {
     opt
 }
 
+/// Converts already-verified textual IR into bitcode without running an
+/// optimization pipeline. The caller chooses any later `opt` pipeline.
+pub fn bitcode(from: &Path, to: &Path) -> Command {
+    let mut opt = Command::new("opt");
+    opt.arg(from).arg("-o").arg(to);
+    opt
+}
+
 /// `opt` with a module summary, for a bitcode file that will enter ThinLTO.
 /// The summary is part of the pre-link artifact and is required for the
 /// linker to build an index instead of treating the input as regular LTO.

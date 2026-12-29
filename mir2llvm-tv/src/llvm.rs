@@ -3,6 +3,11 @@
 
 use std::collections::HashMap;
 
+use mir2llvm_ir::{
+    BinaryOp as TypedBinaryOp, Instruction as TypedInstruction, Type as TypedType,
+    Value as TypedValue,
+};
+
 pub type Result<T> = std::result::Result<T, String>;
 
 /// What a module is for, by its triple.
@@ -318,7 +323,7 @@ pub struct Line {
     pub text: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parameter {
     pub ty: Ty,
     pub register: usize,
@@ -1218,6 +1223,339 @@ pub fn parse(text: &str) -> Result<Module> {
     Ok(module)
 }
 
+/// Converts the shared typed syntax directly into the validator's internal
+/// representation. This path intentionally does not call [`parse`] or inspect
+/// a formatted `.ll` string. The validator retains its own instruction and
+/// target semantics after this syntax-only handoff.
+pub fn from_ir(input: &mir2llvm_ir::Module) -> Result<Module> {
+    let target = match input.triple.as_str() {
+        "x86_64-unknown-linux-gnu" => Target::X64,
+        "aarch64-unknown-linux-gnu" => Target::Arm64,
+        "wasm32-unknown-unknown" => Target::Wasm32,
+        other => return Err(format!("no mir2llvm-tv target for `{other}`")),
+    };
+    let mut has_bmi2 = false;
+    for (id, attributes) in &input.attributes {
+        if *id != 0 {
+            return Err(format!("typed IR uses unsupported attribute set #{id}"));
+        }
+        for attribute in &attributes.attributes {
+            if attribute.name == "target-features" {
+                let Some(value) = &attribute.value else {
+                    return Err("target-features has no value".into());
+                };
+                has_bmi2 =
+                    value.split(',').rfind(|feature| feature.ends_with("bmi2")) == Some("+bmi2");
+            }
+        }
+    }
+    let mut module = Module {
+        target,
+        has_bmi2,
+        ..Module::default()
+    };
+    for function in &input.functions {
+        let (function, labels) = typed_function(function)?;
+        let name = function.name.clone();
+        if module
+            .names
+            .insert(name.clone(), module.functions.len())
+            .is_some()
+        {
+            return Err(format!("two functions are called {name}"));
+        }
+        module.functions.push(function);
+        let _ = labels;
+    }
+    Ok(module)
+}
+
+fn typed_type(ty: &TypedType) -> Result<Ty> {
+    Ok(match ty {
+        TypedType::Void => Ty::Void,
+        TypedType::Integer(bits) => Ty::Int(u32::from(*bits)),
+        TypedType::Pointer => Ty::Pointer,
+        TypedType::Float => Ty::Float,
+        TypedType::Double => Ty::Double,
+        TypedType::Vector { lanes, element } => Ty::Vector(*lanes, Box::new(typed_type(element)?)),
+        TypedType::Array { elements, element } if **element == TypedType::Integer(8) => {
+            Ty::Bytes(*elements)
+        }
+        TypedType::Struct {
+            packed: false,
+            fields,
+        } => Ty::Struct(fields.iter().map(typed_type).collect::<Result<_>>()?),
+        other => return Err(format!("typed IR type {other:?} has no tv representation")),
+    })
+}
+
+fn typed_value(
+    value: &TypedValue,
+    registers: &mut HashMap<String, usize>,
+) -> Result<(Ty, Operand)> {
+    let ty = typed_type(value.ty())?;
+    let operand = match value {
+        TypedValue::Register { name, .. } => Operand::Register(register(name, registers)),
+        TypedValue::Global { name, .. } => Operand::Global(name.clone(), 0),
+        TypedValue::Integer { value, .. } => {
+            Operand::Number(u128::from_ne_bytes(value.to_ne_bytes()))
+        }
+        TypedValue::Boolean(value) => Operand::Number(u128::from(*value)),
+        TypedValue::Null(_) => Operand::Number(0),
+        TypedValue::Undef(_) => Operand::Undef,
+        TypedValue::Poison(_) => Operand::Poison,
+    };
+    Ok((ty, operand))
+}
+
+fn register(name: &str, registers: &mut HashMap<String, usize>) -> usize {
+    let next = registers.len();
+    *registers.entry(name.into()).or_insert(next)
+}
+
+fn typed_instruction(
+    instruction: &TypedInstruction,
+    registers: &mut HashMap<String, usize>,
+) -> Result<(Option<usize>, Instruction)> {
+    let line = match instruction {
+        TypedInstruction::Binary {
+            result,
+            op,
+            ty,
+            lhs,
+            rhs,
+            nuw,
+            nsw,
+        } => {
+            let ty = typed_type(ty)?;
+            let (_, lhs) = typed_value(lhs, registers)?;
+            let (_, rhs) = typed_value(rhs, registers)?;
+            let result = register(result, registers);
+            if ty.is_float() {
+                let op = match op {
+                    TypedBinaryOp::FAdd => Floating::Add,
+                    TypedBinaryOp::FSub => Floating::Sub,
+                    TypedBinaryOp::FMul => Floating::Mul,
+                    TypedBinaryOp::FDiv => Floating::Div,
+                    TypedBinaryOp::FRem => Floating::Rem,
+                    other => return Err(format!("integer operation {other:?} on a float")),
+                };
+                (Some(result), Instruction::BinaryFloats(op, ty, lhs, rhs))
+            } else {
+                let op = match op {
+                    TypedBinaryOp::Add => Integer::Add,
+                    TypedBinaryOp::Sub => Integer::Sub,
+                    TypedBinaryOp::Mul => Integer::Mul,
+                    TypedBinaryOp::UDiv => Integer::UDiv,
+                    TypedBinaryOp::SDiv => Integer::SDiv,
+                    TypedBinaryOp::URem => Integer::URem,
+                    TypedBinaryOp::SRem => Integer::SRem,
+                    TypedBinaryOp::And => Integer::And,
+                    TypedBinaryOp::Or => Integer::Or,
+                    TypedBinaryOp::Xor => Integer::Xor,
+                    TypedBinaryOp::Shl => Integer::Shl,
+                    TypedBinaryOp::LShr => Integer::LShr,
+                    TypedBinaryOp::AShr => Integer::AShr,
+                    other => return Err(format!("float operation {other:?} on an integer")),
+                };
+                (
+                    Some(result),
+                    Instruction::Binary(
+                        op,
+                        Flags {
+                            nuw: *nuw,
+                            nsw: *nsw,
+                            ..Flags::default()
+                        },
+                        ty,
+                        lhs,
+                        rhs,
+                    ),
+                )
+            }
+        }
+        TypedInstruction::Load {
+            result,
+            ty,
+            pointer,
+            align,
+        } => {
+            let result = register(result, registers);
+            let ty = typed_type(ty)?;
+            let (_, pointer) = typed_value(pointer, registers)?;
+            (
+                Some(result),
+                Instruction::Load {
+                    ty,
+                    from: pointer,
+                    align: Some(*align),
+                    order: None,
+                    range: None,
+                    nonnull: false,
+                },
+            )
+        }
+        TypedInstruction::Store {
+            value,
+            pointer,
+            align,
+        } => {
+            let value = typed_value(value, registers)?;
+            let (_, pointer) = typed_value(pointer, registers)?;
+            (
+                None,
+                Instruction::Store {
+                    value,
+                    to: pointer,
+                    align: Some(*align),
+                    order: None,
+                },
+            )
+        }
+        TypedInstruction::Call {
+            result,
+            return_type,
+            callee,
+            arguments,
+        } => {
+            let result = result.as_deref().map(|name| register(name, registers));
+            let return_type = typed_type(return_type)?;
+            let (_, callee) = typed_value(callee, registers)?;
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    Ok(Argument {
+                        value: typed_value(argument, registers)?,
+                        align: 1,
+                    })
+                })
+                .collect::<Result<_>>()?;
+            (
+                result,
+                Instruction::Call {
+                    is_fast: false,
+                    result: return_type,
+                    callee,
+                    arguments,
+                },
+            )
+        }
+        TypedInstruction::Return(value) => {
+            let value = value
+                .as_ref()
+                .map(|value| typed_value(value, registers))
+                .transpose()?;
+            (None, Instruction::Return(value))
+        }
+        TypedInstruction::Branch { condition, yes, no } => {
+            let (_, condition) = typed_value(condition, registers)?;
+            (
+                None,
+                Instruction::Branch(condition, yes.clone(), no.clone()),
+            )
+        }
+        TypedInstruction::Jump(label) => (None, Instruction::Jump(label.clone())),
+        TypedInstruction::Unreachable => (None, Instruction::Unreachable),
+    };
+    Ok(line)
+}
+
+fn typed_function(function: &mir2llvm_ir::Function) -> Result<(Function, HashMap<String, usize>)> {
+    if function.blocks.is_empty() {
+        return Err(format!("function {} has no basic blocks", function.name));
+    }
+    let mut registers = HashMap::new();
+    let parameters = function
+        .parameters
+        .iter()
+        .map(|parameter| {
+            Ok(Parameter {
+                ty: typed_type(&parameter.ty)?,
+                register: register(&parameter.name, &mut registers),
+                noalias: parameter
+                    .attributes
+                    .iter()
+                    .any(|attribute| attribute == "noalias"),
+                extension: parameter
+                    .attributes
+                    .iter()
+                    .find(|attribute| matches!(attribute.as_str(), "zeroext" | "signext"))
+                    .cloned(),
+            })
+        })
+        .collect::<Result<_>>()?;
+    let mut labels = HashMap::new();
+    for (index, block) in function.blocks.iter().enumerate() {
+        if labels.insert(block.label.clone(), index).is_some() {
+            return Err(format!("two blocks are called {}", block.label));
+        }
+    }
+    let mut blocks = Vec::new();
+    for block in &function.blocks {
+        if block.instructions.is_empty() {
+            return Err(format!("block {} has no instructions", block.label));
+        }
+        for instruction in &block.instructions {
+            let targets: Vec<&str> = match instruction {
+                TypedInstruction::Branch { yes, no, .. } => {
+                    vec![yes.as_str(), no.as_str()]
+                }
+                TypedInstruction::Jump(label) => vec![label.as_str()],
+                _ => Vec::new(),
+            };
+            for label in targets {
+                if !labels.contains_key(label) {
+                    return Err(format!(
+                        "branch from {} targets missing block {label}",
+                        block.label
+                    ));
+                }
+            }
+        }
+        if !block.instructions.last().is_some_and(|instruction| {
+            matches!(
+                instruction,
+                TypedInstruction::Branch { .. }
+                    | TypedInstruction::Jump(_)
+                    | TypedInstruction::Return(_)
+                    | TypedInstruction::Unreachable
+            )
+        }) {
+            return Err(format!("block {} has no terminator", block.label));
+        }
+        let lines = block
+            .instructions
+            .iter()
+            .map(|instruction| {
+                let (result, does) = typed_instruction(instruction, &mut registers)?;
+                Ok(Line {
+                    result,
+                    does,
+                    text: "typed IR instruction".into(),
+                })
+            })
+            .collect::<Result<_>>()?;
+        blocks.push(lines);
+    }
+    let result = Function {
+        name: function.name.clone(),
+        path: None,
+        is_fast: false,
+        is_internal: function.linkage == mir2llvm_ir::Linkage::Internal,
+        parameters,
+        result: typed_type(&function.return_type)?,
+        extension: function
+            .attributes
+            .iter()
+            .find(|attribute| matches!(attribute.as_str(), "zeroext" | "signext"))
+            .cloned(),
+        registers: registers.len(),
+        blocks,
+        labels: labels.clone(),
+    };
+    Ok((result, labels))
+}
+
 type Names = HashMap<String, usize>;
 
 fn header(line: &str, target: Target) -> Result<(Function, Names)> {
@@ -1387,4 +1725,114 @@ fn global(line: &str, target: Target) -> Result<(String, Global)> {
         align,
     };
     Ok((name, global))
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+    use mir2llvm_ir::{
+        Attribute, AttributeSet, BasicBlock, BinaryOp, Function as TypedFunction, Instruction,
+        Module as TypedModule, Parameter, Type, Value,
+    };
+
+    fn typed_add() -> TypedModule {
+        let mut module = TypedModule::new(
+            "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+            "x86_64-unknown-linux-gnu",
+        );
+        module
+            .attributes
+            .push((0, AttributeSet::new([Attribute::bare("nounwind")])));
+        let mut function = TypedFunction::new("add", Type::Integer(32));
+        function.attributes.push("#0".into());
+        function.parameters = vec![
+            Parameter {
+                ty: Type::Integer(32),
+                name: "a".into(),
+                attributes: vec![],
+            },
+            Parameter {
+                ty: Type::Integer(32),
+                name: "b".into(),
+                attributes: vec![],
+            },
+        ];
+        let mut block = BasicBlock::new("entry");
+        block.push(Instruction::Binary {
+            result: "sum".into(),
+            op: BinaryOp::Add,
+            ty: Type::Integer(32),
+            lhs: Value::register("a", Type::Integer(32)),
+            rhs: Value::register("b", Type::Integer(32)),
+            nuw: false,
+            nsw: false,
+        });
+        block.push(Instruction::Return(Some(Value::register(
+            "sum",
+            Type::Integer(32),
+        ))));
+        function.blocks.push(block);
+        module.functions.push(function);
+        module
+    }
+
+    #[test]
+    fn typed_adapter_matches_text_parser_for_a_vertical_slice() {
+        let typed = typed_add();
+        let direct_result = from_ir(&typed);
+        assert!(
+            direct_result.is_ok(),
+            "typed adapter: {:?}",
+            direct_result.as_ref().err()
+        );
+        let direct = match direct_result {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        let parsed_result = parse(&typed.to_ll());
+        assert!(
+            parsed_result.is_ok(),
+            "canonical text parser: {:?}",
+            parsed_result.as_ref().err()
+        );
+        let parsed = match parsed_result {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        assert_eq!(direct.target, parsed.target);
+        assert_eq!(direct.functions.len(), parsed.functions.len());
+        assert_eq!(direct.functions[0].name, parsed.functions[0].name);
+        assert_eq!(
+            direct.functions[0].parameters,
+            parsed.functions[0].parameters
+        );
+        assert_eq!(
+            direct.functions[0].blocks[0].len(),
+            parsed.functions[0].blocks[0].len()
+        );
+        assert_eq!(
+            direct.functions[0].blocks[0][0].does,
+            parsed.functions[0].blocks[0][0].does
+        );
+        assert_eq!(
+            direct.functions[0].blocks[0][1].does,
+            parsed.functions[0].blocks[0][1].does
+        );
+    }
+
+    #[test]
+    fn typed_adapter_refuses_an_unsupported_construct() {
+        let mut typed = typed_add();
+        typed.functions[0].return_type = Type::Named("opaque".into());
+        let result = from_ir(&typed);
+        assert!(
+            result.is_err(),
+            "named return type was accepted: {result:?}"
+        );
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => return,
+        };
+        assert!(error.contains("typed IR type"), "{error}");
+    }
 }

@@ -151,19 +151,27 @@ pub fn objects_with_lto(
     }
     let source = folder.join("runtime.c");
     let runtime = folder.join("runtime.ll");
-    run_within(
-        &mut whole::runtime(&source, options, Image::Executable, &runtime)?,
+    let runtime_bc = folder.join("runtime.bc");
+    whole::runtime_bitcode(
+        &source,
+        options,
+        Image::Executable,
+        &runtime,
+        &runtime_bc,
         limit,
     )?;
-    whole::settle(&runtime)?;
     if units.len() > 1 && level >= 2 && lto == Lto::Thin && !options.is_sanitized {
         let mut parts = crate::units::bitcode(&modules, folder, level, options, jobs, limit)?;
-        let runtime_bc = runtime.with_extension("bc");
+        let runtime_thinlto = folder.join("runtime.thinlto.bc");
         run_within(
-            &mut tools::thinlto_passes(&tools::pipeline(level, options), &runtime, &runtime_bc),
+            &mut tools::thinlto_passes(
+                &tools::pipeline(level, options),
+                &runtime_bc,
+                &runtime_thinlto,
+            ),
             limit,
         )?;
-        parts.push(runtime_bc);
+        parts.push(runtime_thinlto);
         let object = folder.join("program.o");
         return whole::thinlto(&parts, options.target, jobs.get(), level, &object, limit);
     }

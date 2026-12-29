@@ -5,6 +5,8 @@
 
 use crate::tools::{self, Image, run_within, save};
 use crate::{Options, RUNTIME, Target};
+use mir2llvm_ir::AttributeSet;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -33,6 +35,49 @@ pub(crate) fn runtime(
     ))
 }
 
+/// Builds the runtime's bitcode beside its checked textual form. The stamp is
+/// content-addressed by source, target and all options that affect clang, so a
+/// stale bitcode file is never selected silently. The textual form remains in
+/// the build directory for `check_opaque` and diagnostics.
+pub(crate) fn runtime_bitcode(
+    source: &Path,
+    options: &Options,
+    image: Image,
+    text_output: &Path,
+    bitcode_output: &Path,
+    limit: Duration,
+) -> Result<(), String> {
+    let stamp = bitcode_output.with_extension("bc.stamp");
+    let mut hash = Sha256::new();
+    hash.update(RUNTIME.as_bytes());
+    hash.update(options.target.triple().as_bytes());
+    hash.update(options.cpu.as_bytes());
+    hash.update(options.features.as_bytes());
+    hash.update([
+        u8::from(options.is_sanitized),
+        u8::from(image == Image::Executable),
+    ]);
+    let fingerprint = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let cached = std::fs::read_to_string(&stamp).ok().as_deref() == Some(fingerprint.as_str())
+        && text_output.is_file()
+        && bitcode_output.is_file();
+    if cached {
+        // Re-check the textual witness on every hit. This keeps `check_opaque`
+        // in force even if a build directory was edited between invocations.
+        settle(text_output)?;
+        return Ok(());
+    }
+    tools::run_within(&mut runtime(source, options, image, text_output)?, limit)?;
+    settle(text_output)?;
+    tools::run_within(&mut tools::bitcode(text_output, bitcode_output), limit)?;
+    std::fs::write(&stamp, fingerprint).map_err(|error| format!("{}: {error}", stamp.display()))?;
+    Ok(())
+}
+
 /// Has the runtime be for the same processor as a module of ours that names none. `clang` takes a newer one for most targets, and LLVM
 /// inlines no function into one for less.
 pub(crate) fn settle(runtime: &Path) -> Result<(), String> {
@@ -58,17 +103,12 @@ fn check_opaque(text: &str) -> Result<(), String> {
 fn without_processor(text: &str) -> Result<String, String> {
     let mut plain = String::new();
     for line in text.lines() {
-        let mut line = line.to_string();
         if line.starts_with("attributes #") {
-            for name in ["target-cpu", "target-features", "tune-cpu"] {
-                let start = format!(" \"{name}\"=\"");
-                if let Some((before, rest)) = line.split_once(&start) {
-                    let (_, after) = rest.split_once('"').ok_or("an attribute has no end")?;
-                    line = format!("{before}{after}");
-                }
-            }
+            let (id, attributes) = AttributeSet::parse_line(line)?;
+            plain.push_str(&attributes.without_processor().render_line(id));
+        } else {
+            plain.push_str(line);
         }
-        plain += &line;
         plain.push('\n');
     }
     Ok(plain)

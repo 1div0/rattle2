@@ -10,6 +10,7 @@ use crate::debug::{Debug, quoted};
 use crate::form::Form;
 use crate::value::{self, Value};
 use crate::{Module, Options, Request, Scalarized, symbol};
+use mir2llvm_ir::{Attribute, AttributeSet};
 use rattle_ir::interface;
 use rattle_ir::layout::Width;
 use rattle_ir::syntax::{Constant, Function, Inline};
@@ -303,31 +304,44 @@ impl<'t> Emitter<'t> {
 
     /// No instruction of MIR unwinds, and neither does the runtime, so nothing here does.
     fn attributes(&self) -> String {
-        let mut text = "\nattributes #0 = { nounwind".to_string();
+        let mut attributes = AttributeSet::new([Attribute::bare("nounwind")]);
         if self.options.no_builtins {
-            text += " \"no-builtins\"";
+            attributes.push(Attribute::bare("no-builtins"));
         }
         if !self.options.target.is_wasm() {
             for it in crate::whole::OPAQUE {
-                let _ = write!(text, " \"no-builtin-{it}\"");
+                attributes.push(Attribute::bare(format!("no-builtin-{it}")));
             }
         }
         if !self.options.cpu.is_empty() {
-            let _ = write!(text, " \"target-cpu\"=\"{}\"", self.options.cpu);
+            attributes.push(Attribute::valued("target-cpu", &self.options.cpu));
         }
         if !self.options.features.is_empty() {
-            let _ = write!(text, " \"target-features\"=\"{}\"", self.options.features);
+            attributes.push(Attribute::valued("target-features", &self.options.features));
         }
         if self.options.is_small {
-            text += " minsize optsize";
+            attributes.push(Attribute::bare("minsize"));
+            attributes.push(Attribute::bare("optsize"));
         }
         if self.options.is_sanitized {
-            text += " sanitize_address";
+            attributes.push(Attribute::bare("sanitize_address"));
         }
         if self.debug.is_some() {
-            text += self.options.target.traceable();
+            let traceable = self.options.target.traceable();
+            if traceable.contains("uwtable") {
+                attributes.push(Attribute::bare("uwtable"));
+            }
+            if let Some(frame_pointer) = traceable
+                .strip_prefix(" uwtable \"frame-pointer\"=\"")
+                .and_then(|value| value.strip_suffix('"'))
+            {
+                attributes.push(Attribute::valued("frame-pointer", frame_pointer));
+            }
         }
-        text += " }\n!0 = !{}\n!1 = !{i8 0, i8 2}\n";
+        let mut text = format!(
+            "\n{}\n!0 = !{{}}\n!1 = !{{i8 0, i8 2}}\n",
+            attributes.render_line(0)
+        );
         if self.is_hosted {
             text += crate::hosted::EXECUTABLE;
         }
