@@ -43,10 +43,6 @@ Implementation steps:
    - **Proven:** Re-prove affected crates if `mir/sources.sha256` changes (`just mir --upload`). Rattle proves the MIR assuming the model crate contracts; the Rust stand-ins and axiom checker are **tested only**.
    - **Tested only:** Add tests in [`mir2rs/tests/refuse.rs`](/mir2rs/tests/refuse.rs) and `snek` verifying: (a) mutating a stand-in crate's `ensures` clause fails `Library::of_crate` / `snek prove` until `stand-ins.axioms` is updated, (b) translating a crate depending on a `model-only = true` crate without `[rs.stand-ins]` fails closed, (c) substituting `core` or passing an unused stand-in or invalid Rust path fails closed, and (d) plain `snek prove` on a `[c]` crate with missing `imports.axioms` fails closed. Update [`docs/mir2rs.md`](/docs/mir2rs.md) and [`docs/proving.md`](/docs/proving.md). Run `just ci`.
 
-## Required
-
-- [Bump rpkg schema v2 to fix From/TryFrom UB, callback silent aborts, and interface blind spots](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md) - provides v2 `interface.functions[].source` declaration lines for stand-in contracts
-
 ## Hosts
 
 - linux - re-proves crates whose `mir/sources.sha256` includes `stand-ins.axioms` and runs `just ci`

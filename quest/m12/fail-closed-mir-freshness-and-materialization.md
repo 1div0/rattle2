@@ -9,7 +9,7 @@ Make it impossible for `mir2rs::build()`, `snek rs`, `snek c`, `snek js`, `snek 
 3. **Full per-file integrity for materialized Rust (`src/generated/`) and `mir/sources.sha256` inclusion in `.crate` packages:** ship `mir/sources.sha256` in materialized crates, write a per-file SHA-256 manifest covering every generated `.rs` file (`lib.rs`, `mir.rs`, `api.rs`, `rt.rs`, `simd.rs`) + `snek.toml`, and verify it in both `snek rs verify-package` and consumer `build.rs`.
 4. **Harden consumer `build.rs` and Windows `.gitattributes`:** fix missing `rerun-if-env-changed=PATH`/`XDG_CACHE_HOME`, missing `EXE_SUFFIX` (`snek.exe`), fragile `here.file_name()` crate naming, and silent `src/generated/` override in Git checkouts; fail closed on missing `-text` git attribute in `snek prove --write`.
 
-Non-goals: bumping `.rpkg.zst` `SCHEMA_VERSION` (owned by [`rpkg-v2-interface-and-mir2rs-soundness.md`](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md)) or removing `Repo::settings`'s bundled `[rattle]` pin default (preserved per [`quest/m20/README.md`](/quest/m20/README.md)).
+Non-goals: bumping `.rpkg.zst` `SCHEMA_VERSION` (owned by [the v2 package](/docs/proving.md#the-package-of-a-crate)) or removing `Repo::settings`'s bundled `[rattle]` pin default (preserved per [`quest/m20/README.md`](/quest/m20/README.md)).
 
 ## Plan
 
