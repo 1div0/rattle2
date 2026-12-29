@@ -1,6 +1,7 @@
 //! A library has one dispatcher and one linear work type, with an arm per exported call.
 //! Only owned values go into the box. Neither the dispatcher nor a worker needs the caller's stack.
 
+use super::functions::refusal;
 use super::*;
 use crate::ir::AsyncFunction;
 
@@ -38,17 +39,20 @@ struct Dispatcher {{
 
 static DISPATCH: SetOnce<Dispatcher> = SetOnce::new();
 
-pub unsafe fn {lib}_set_dispatcher(function: &'static {dispatcher}, data: Option<&'static {dispatcher}_data>)
+pub unsafe fn {lib}_set_dispatcher(function: Option<&'static {dispatcher}>, data: Option<&'static {dispatcher}_data>)
     requires {{ ⊤ }}
     panics_only_if {{ ⊤ }}
 {{
     task::mark_started();
+    let Some(function) = function else {{ missing() }};
     if DISPATCH.set(Dispatcher {{ function, data }}).is_err() {{ missing() }}
 }}
 
-pub unsafe fn {lib}_work_run(work: Box<Work>)
+pub unsafe fn {lib}_work_run(work: Option<Box<Work>>)
     requires {{ ⊤ }}
+    panics_only_if {{ work ≡ None }}
 {{
+    let Some(work) = work else {{ missing() }};
     run(*work);
 }}
 
@@ -57,9 +61,11 @@ pub(crate) fn run(work: Work) {{
 {arms}    }}
 }}
 
-pub unsafe fn {lib}_task_cancel(task: &Task)
+pub unsafe fn {lib}_task_cancel(task: Option<&Task>)
     requires {{ ⊤ }}
+    panics_only_if {{ task ≡ None }}
 {{
+    let Some(task) = task else {{ missing() }};
     task.cancel();
 }}
 
@@ -110,7 +116,7 @@ pub unsafe fn {lib}_started() -> bool
         let mut checks = String::new();
         let mut ready = String::new();
         let mut args = Vec::new();
-        let mut values = Vec::new();
+        let mut passes: Vec<Pass> = Vec::new();
         for (n, (param, (word, ty))) in f.params.iter().zip(&sig.params).enumerate() {
             fields.push(self.own(&param.ty)?);
             params.push(format!("{}: {}", raw(word), self.parameter(ty)?));
@@ -118,47 +124,46 @@ pub unsafe fn {lib}_started() -> bool
                 f,
                 Arg::Param(n),
                 &param.ty,
-                "Err(why) => {\n            refused(c_status, why);\n            return None;\n        }",
+                &refusal(&passes, " Box::new(Task::cancelled())"),
                 &mut checks,
                 &mut Vec::new(),
             )?;
-            if let Some(line) = pass.ready {
+            if let Some(line) = &pass.ready {
                 let _ = writeln!(ready, "    {line}");
             }
             args.push(format!("a{n}"));
-            values.push(pass.value);
+            passes.push(pass);
         }
         let _ = writeln!(self.work, "    Call{index}({}),", fields.join(", "));
-        params.push(format!("function: &'static {callback}"));
+        params.push(format!("function: Option<&'static {callback}>"));
         params.push(format!("data: Option<&'static {callback}_data>"));
-        let (result, some) = match sig.has_status {
-            true => {
-                params.push("c_status: Option<&mut i32>".into());
-                ("Option<Box<Task>>", "Some")
-            }
-            false => ("Box<Task>", ""),
-        };
+        if sig.has_status {
+            params.push("c_status: Option<&mut i32>".into());
+        }
         let empty = |ty: &Type| if *ty == Type::Unit { "false" } else { "None" };
         let err = f.err.as_ref().unwrap_or(&Type::Unit);
         let dispatcher = self.abi.rt("dispatcher");
-        let packed = values.iter().map(|v| format!(", {v}")).collect::<String>();
+        let packed = (passes.iter())
+            .map(|it| format!(", {}", it.value))
+            .collect::<String>();
         self.line(
             "tasks",
             format!(
-                r#"pub unsafe fn {name}({}) -> {result}
+                r#"pub unsafe fn {name}({}) -> Box<Task>
     requires {{ ⊤ }}
     panics_only_if {{ ⊤ }}
 {{
+    let Some(function) = function else {{ missing() }};
     let Some(dispatcher) = DISPATCH.get() else {{ missing() }};
 {checks}{ready}    let Some((handle, dispatch, completion)) = task::start() else {{
         let send = {deliver};
         send(true, {}, {});
-        return {some}(Box::new(Task::cancelled()));
+        return Box::new(Task::cancelled());
     }};
     let work = Work::Call{index}(completion, function, data{packed});
     {dispatcher}_call(dispatcher.function, dispatcher.data, Box::new(work));
     dispatch.returned();
-    {some}(Box::new(handle))
+    Box::new(handle)
 }}
 "#,
                 params.join(", "),

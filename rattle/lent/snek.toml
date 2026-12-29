@@ -13,6 +13,7 @@ exports = [
   "lent::cases::impl-Tally::new",
   "lent::cases::impl-Tally::page",
   "lent::cases::impl-Tally::renewed",
+  "lent::cases::either",
   "lent::cases::marked",
   "lent::cases::routed",
   "lent::cases::sum_after",
@@ -20,4 +21,8 @@ exports = [
 ]
 
 [ffi]
-async-functions = ["lent::cases::routed", "lent::cases::taken"]
+async-functions = [
+  "lent::cases::either",
+  "lent::cases::routed",
+  "lent::cases::taken",
+]

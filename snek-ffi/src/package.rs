@@ -39,6 +39,14 @@ pub enum Caller {
 struct Manifest {
     #[serde(default)]
     ffi: Ffi,
+    #[serde(default)]
+    rs: Rs,
+}
+
+#[derive(Default, Deserialize)]
+struct Rs {
+    #[serde(default)]
+    exports: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -74,6 +82,11 @@ fn manifest(folder: &Path) -> Result<Ffi> {
     let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
     let text = std::fs::read_to_string(&path).map_err(|error| failed(&error))?;
     let manifest: Manifest = toml::from_str(&text).map_err(|error| failed(&error))?;
+    // A library of several crates may leave one out, so it couldn't tell that from a mistake.
+    let (tasks, exports) = (&manifest.ffi.async_functions, &manifest.rs.exports);
+    if let Some(task) = tasks.iter().find(|it| !exports.contains(it)) {
+        return Err(failed(&format!("async-functions: no export at `{task}`")));
+    }
     Ok(manifest.ffi)
 }
 

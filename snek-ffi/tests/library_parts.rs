@@ -198,6 +198,20 @@ exports = ["lent::cases::taken"]
         .map(|it| it.function.path.join("::"))
         .collect();
     assert_eq!(paths, ["tasks::lent::taken"]);
+
+    // One that the crate itself doesn't have is a mistake.
+    let manifest = fixture.root.path().join("rattle/lent/snek.toml");
+    let text = fs::read_to_string(&manifest).expect("a manifest");
+    let text = text.replace(
+        "async-functions = [",
+        "async-functions = [\"lent::cases::takn\", ",
+    );
+    fs::write(manifest, text).expect("a manifest");
+    let error = read(&folder, Caller::C).err().expect("a refusal");
+    assert!(
+        error.contains("no export at `lent::cases::takn`"),
+        "{error}"
+    );
 }
 
 #[test]

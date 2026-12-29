@@ -211,7 +211,7 @@ typedef void (*{library}_dispatcher)(void *user_data, {library}_work *work);
 void {library}_set_dispatcher({library}_dispatcher dispatcher, void *user_data);
 void {library}_work_run({library}_work *work);
 
-/** Request cancellation. If completion already won this does nothing. */
+/** Request cancellation. If completion already won this does nothing. As anywhere but in a free, NULL ends the process. */
 void {library}_task_cancel(const {library}_task *task);
 /** Detach without cancelling. Free once, after the last use of the task pointer. NULL is allowed. */
 void {library}_task_free({library}_task *task);
@@ -318,12 +318,12 @@ bool {library}_started(void);
             false => "",
             true => {
                 params.push(declare(&crate::abi::status_out(), "status", abi));
-                " If a handle is refused, `status` says why. Then this returns NULL, takes nothing, and never calls back, so user_data stays the caller's."
+                " If a handle is refused, `status` says why. Then this takes nothing and never calls back, so user_data stays the caller's, and the task is one that was cancelled."
             }
         };
         self.out += &comment(
             &format!(
-                "Dispatch `{}` with owned arguments. Returns a non-null task.{refused} The callback runs exactly once, owns any handles it receives and releases user_data. Cancellation delivers neither error nor value. A unit slot is true when present. A callback may run before this returns. Once shutdown began it does so, cancelled. With no dispatcher this ends the process.",
+                "Dispatch `{}` with owned arguments. Returns a non-null task, which the caller frees.{refused} The callback runs exactly once, owns any handles it receives and releases user_data. Cancellation delivers neither error nor value. A unit slot is true when present. A callback may run before this returns. Once shutdown began it does so, cancelled. With no callback or no dispatcher this ends the process.",
                 async_function.function.path.join("::")
             ),
             "",

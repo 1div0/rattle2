@@ -78,7 +78,7 @@ fn parameters_like_what_a_body_uses() {
 #[test]
 fn async_exports_compile_as_raii_tasks() {
     let text = text("async", |api| {
-        assert_eq!(api.async_functions.len(), 2);
+        assert_eq!(api.async_functions.len(), 3);
     });
     has(&text, "class task {");
     has(&text, "inline void set_dispatcher(");

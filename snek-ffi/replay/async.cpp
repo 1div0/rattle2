@@ -56,6 +56,11 @@ static void observe(void *user_data, bool cancelled, lent_Vec_Mark *error, lent_
 	finish(user_data, cancelled, error != nullptr, value != nullptr);
 }
 
+static void observe_either(void *user_data, bool cancelled, bool error, lent_Vec_Mark *value) {
+	if (value) lent_Vec_Mark_free(value);
+	finish(user_data, cancelled, error, value != nullptr);
+}
+
 static void observe_taken(void *user_data, bool cancelled, bool error, lent_option_u32 value) {
 	finish(user_data, cancelled, error, value.some);
 }
@@ -154,6 +159,16 @@ int main() {
 			threw = true;
 		}
 		CHECK(threw && it.calls == 0);
+		// The one that it took before that is given back.
+		lent::Vec_Mark whole = marks();
+		threw = false;
+		try {
+			lent::task task = lent::either_async(std::move(whole), std::move(moved), true, observe_either, &kept);
+		} catch (const snek::error &) {
+			threw = true;
+		}
+		CHECK(threw && it.calls == 0);
+		lent::Vec_Mark out = lent::either(std::move(whole), marks(), true);
 	}
 
 	// Cancelled before it runs, through a task that was moved.
@@ -192,6 +207,9 @@ int main() {
 		CHECK(it.got(false, false, true));
 		task.cancel();
 		CHECK(it.got(false, false, true));
+		observation both;
+		lent::task second = lent::either_async(marks(), marks(), true, observe_either, new callback_data{&both});
+		CHECK(both.got(false, false, true));
 		queue.is_inline = false;
 	}
 

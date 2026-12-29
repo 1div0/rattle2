@@ -50,6 +50,11 @@ static void observe(void *user_data, bool cancelled, lent_Vec_Mark *error, lent_
 	finish(user_data, cancelled, error != NULL, value != NULL);
 }
 
+static void observe_either(void *user_data, bool cancelled, bool error, lent_Vec_Mark *value) {
+	if (value) lent_Vec_Mark_free(value);
+	finish(user_data, cancelled, error, value != NULL);
+}
+
 static void observe_taken(void *user_data, bool cancelled, bool error, lent_option_u32 value) {
 	finish(user_data, cancelled, error, value.some);
 }
@@ -175,8 +180,22 @@ int main(void) {
 	lent_Vec_Mark *moved = marks(), *out = NULL, *err = NULL;
 	CHECK(lent_routed(moved, true, &out, &err, &status));
 	lent_Vec_Mark_free(out);
-	CHECK(lent_routed_async(moved, true, observe, kept, &status) == NULL && status == SNEK_STATUS_MOVED);
+	lent_task *none = lent_routed_async(moved, true, observe, kept, &status);
+	CHECK(none != NULL && status == SNEK_STATUS_MOVED);
+	lent_task_cancel(none);
+	lent_task_free(none);
+	// The one that it took before that is given back, so the call itself can take it.
+	lent_Vec_Mark *whole = marks();
+	none = lent_either_async(whole, moved, true, observe_either, kept, &status);
+	CHECK(none != NULL && status == SNEK_STATUS_MOVED);
+	lent_task_free(none);
 	status = 0;
+	lent_Vec_Mark *other = marks();
+	out = lent_either(whole, other, false, &status);
+	CHECK(out != NULL && status == 0);
+	lent_Vec_Mark_free(out);
+	lent_Vec_Mark_free(other);
+	lent_Vec_Mark_free(whole);
 	CHECK(atomic_load(&refused.calls) == 0);
 	free(kept);
 	lent_Vec_Mark_free(moved);
@@ -209,6 +228,13 @@ int main(void) {
 	lent_task_cancel(task);
 	CHECK(got(&now, false, false, true));
 	lent_task_free(task);
+	struct observation both = {0};
+	lent_Vec_Mark *one = marks(), *two = marks();
+	task = lent_either_async(one, two, true, observe_either, data(&both), &status);
+	CHECK(status == 0 && got(&both, false, false, true));
+	lent_task_free(task);
+	lent_Vec_Mark_free(one);
+	lent_Vec_Mark_free(two);
 	queue.is_inline = false;
 
 	// A plain result, and shutdown while its work is still in the dispatcher's hands.

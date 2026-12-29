@@ -13,6 +13,31 @@ use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
 
+pub unsafe fn lent_either(c_one: Option<&lent_Vec_Mark>, c_other: Option<&lent_Vec_Mark>, c_first: bool, c_status: Option<&mut i32>) -> Option<lent_Vec_Mark>
+    requires { ⊤ }
+    panics_only_if { (c_status ≡ None) ⊎ (c_one ≡ None) ⊎ (c_other ≡ None) }
+{
+    let a0 = match c_one { None => missing(), Some(it) => match call::take(&it.handle) {
+        Err(why) => {
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    let a1 = match c_other { None => missing(), Some(it) => match call::take(&it.handle) {
+        Err(why) => {
+            a0.undo();
+            refused(c_status, why);
+            return None;
+        }
+        Ok(it) => it,
+    } };
+    let a0 = a0.into_value();
+    let a1 = a1.into_value();
+    let given = lent::cases::either(a0, a1, c_first);
+    Some(lent_Vec_Mark { handle: call::handle(given) })
+}
+
 pub unsafe fn lent_marked(c_marks: lent_Vec_Mark_ref, c_status: Option<&mut i32>) -> u32
     requires { ⊤ }
     panics_only_if { (c_status ≡ None) ⊎ (¬ (IsSome c_marks.lent)) }

@@ -134,6 +134,17 @@ pub(super) fn lend_for(
     Ok(out)
 }
 
+/// The arm of a check that fails: it gives back what these took, and then returns `zero`.
+pub(super) fn refusal(passes: &[Pass], zero: &str) -> String {
+    let undo: String = (passes.iter().rev())
+        .filter_map(|it| it.undo.as_ref())
+        .map(|it| format!("            {it}\n"))
+        .collect();
+    format!(
+        "Err(why) => {{\n{undo}            refused(c_status, why);\n            return{zero};\n        }}"
+    )
+}
+
 impl Writer<'_> {
     /// The closure of ours that calls a function of C's, whose declaration has this name.
     pub(super) fn closure(&mut self, name: &str, closure: &Closure) -> Result<String> {
@@ -291,15 +302,7 @@ impl Writer<'_> {
         }
         let mut passes: Vec<Pass> = Vec::new();
         for (arg, ty) in &args {
-            let undo: String = passes
-                .iter()
-                .rev()
-                .filter_map(|it| it.undo.as_ref())
-                .map(|it| format!("            {it}\n"))
-                .collect();
-            let fail = format!(
-                "Err(why) => {{\n{undo}            refused(c_status, why);\n            return{zero};\n        }}"
-            );
+            let fail = refusal(&passes, &zero);
             if let (Type::Closure(closure), Arg::Param(n)) = (ty.base(), arg) {
                 let c = raw(&parameter(&function.params[*n].name));
                 let name = format!("{}_{}", sig.name, parameter(&function.params[*n].name));

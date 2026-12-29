@@ -372,7 +372,7 @@ impl<'a> Writer<'a> {
         let mut params = Vec::new();
         let mut args = Vec::new();
         for param in &function.params {
-            let parameter = parameter(&param.name);
+            let parameter = Cpp::apart(parameter(&param.name));
             params.push(format!("{} {parameter}", cpp.takes(&param.ty, false)));
             args.extend(cpp.passes(&param.ty, &parameter, false));
         }
@@ -394,11 +394,11 @@ impl<'a> Writer<'a> {
             true => (
                 "",
                 format!(
-                    "::snek_status c_status = 0; auto c_ok = ::{}({}, &c_status); {} return ::{}::task(c_ok);",
+                    "::snek_status c_status = 0; ::{}::task c_ok(::{}({}, &c_status)); {} return c_ok;",
+                    abi.prefix,
                     sig.name,
                     args.join(", "),
-                    checked(abi, &format!("{}::{name}", abi.prefix)),
-                    abi.prefix
+                    checked(abi, &format!("{}::{name}", abi.prefix))
                 ),
             ),
         };
