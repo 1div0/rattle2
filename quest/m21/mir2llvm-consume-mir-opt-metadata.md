@@ -49,7 +49,7 @@ Steps once `Waiting` clears (if `[rattle].commit` in [`snek.toml`](/snek.toml) d
 
 ## Closes
 
-- https://github.com/kixel-ai/rattle2/issues/595
+- [#595](https://github.com/kixel-ai/rattle2/issues/595)
 
 ## Related
 

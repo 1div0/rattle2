@@ -46,7 +46,7 @@ Implementation steps:
 
 ## Closes
 
-- https://github.com/kixel-ai/snek/issues/662
+- [#662](https://github.com/kixel-ai/snek/issues/662)
 
 ## Related
 

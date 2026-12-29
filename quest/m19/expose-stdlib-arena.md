@@ -67,7 +67,7 @@ Implementation steps (all stdlib sites verified on `main`):
 
 ## Closes
 
-- https://github.com/kixel-ai/snek/issues/661
+- [#661](https://github.com/kixel-ai/snek/issues/661)
 
 ## Related
 

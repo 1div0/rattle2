@@ -39,7 +39,7 @@ Steps:
 
 ## Closes
 
-- https://github.com/kixel-ai/rattle2/issues/556
+- [#556](https://github.com/kixel-ai/rattle2/issues/556)
 
 ## Related
 
