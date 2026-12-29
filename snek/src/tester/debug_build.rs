@@ -9,7 +9,10 @@ fn main() -> std::io::Result<()> {
         _ => "speed",
     };
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let source = root.join("../../.tmp").join(goal).join(env::var("CARGO_PKG_NAME").unwrap());
+    let source = root
+        .join("../../.tmp")
+        .join(goal)
+        .join(env::var("CARGO_PKG_NAME").unwrap());
     println!("cargo::rerun-if-changed={}", source.display());
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     for entry in fs::read_dir(source)? {
