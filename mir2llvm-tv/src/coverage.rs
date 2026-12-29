@@ -114,15 +114,34 @@ impl Entry {
 /// Repository builds share native exceptions. Explicit `snek tv` ARM64 selections
 /// keep their independent list. wasm32 always has its own exceptions.
 fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
-    let text = std::fs::read_to_string(file).map_err(|it| format!("{file:?}: {it}"))?;
-    let all: toml::Table = text.parse().map_err(|it| format!("{file:?}: {it}"))?;
+    std::fs::read_to_string(file)
+        .map_err(|it| it.to_string())
+        .and_then(|text| parse(&text, targets))
+        .map_err(|it| format!("{file:?}: {it}"))
+}
+
+fn parse(text: &str, targets: &[Target]) -> Result<Vec<Entry>> {
+    let all: toml::Table = text.parse().map_err(|it| format!("{it}"))?;
     let mut entries = Vec::new();
     let gate = targets == TARGETS.as_slice();
     let sweep = targets.is_empty();
+    let repository = gate || sweep;
     for (path, own) in all {
         let toml::Value::Table(mut own) = own else {
             return Err(format!("{path} is no table"));
         };
+        // Refuse what this run would not check, instead of passing without it.
+        let ignored: &[&str] = if repository {
+            &["linux-arm64"]
+        } else {
+            &["native", "simd", "units"]
+        };
+        if let Some(key) = ignored.iter().find(|key| own.contains_key(**key)) {
+            return Err(match repository {
+                true => format!("{path}: only `snek tv` reads {key}"),
+                false => format!("{path}: only snek's own gate reads {key}"),
+            });
+        }
         let mut wasm = match own.remove("wasm32") {
             None => toml::Table::new(),
             Some(toml::Value::Table(it)) => it,
@@ -168,6 +187,9 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
             })
             .transpose()?;
         let native = Entry::read(&path, Target::LinuxX64, &own)?;
+        if native.mode == Mode::Web {
+            return Err(format!("{path}: web belongs in the wasm32 table"));
+        }
         let is_c = native.mode == Mode::C;
         if is_c && (simd || units.is_some()) {
             return Err(format!(
@@ -188,13 +210,13 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
             }
             let entry = match target {
                 Target::Wasm32 => Entry::read(&path, target, &wasm)?,
-                Target::LinuxArm64 if !is_c && !gate && !sweep => Entry::read(&path, target, &arm)?,
+                Target::LinuxArm64 if !is_c && !repository => Entry::read(&path, target, &arm)?,
                 _ => Entry {
                     target,
                     ..native.clone()
                 },
             };
-            if gate || sweep {
+            if repository {
                 if simd && matches!(target, Target::LinuxX64 | Target::Wasm32) {
                     entries.push(Entry {
                         build: if target == Target::Wasm32 {
