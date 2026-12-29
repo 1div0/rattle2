@@ -1294,7 +1294,7 @@ fn historical_library(
         let crate_folder = historical_crate_folder(archive.path(), &name)?;
         if crate_folder
             .as_ref()
-            .map_or(true, |folder| !folder.join("mir/rpkg.sha256").is_file())
+            .is_none_or(|folder| !folder.join("mir/rpkg.sha256").is_file())
         {
             continue;
         }
