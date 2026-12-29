@@ -1792,3 +1792,34 @@ fn conversions_from_what_only_they_take() {
         "its error: no safe Rust type for core::ops::range::Range<[u32; 2]>",
     );
 }
+
+#[test]
+fn targets_of_crates_reached_without_a_call() {
+    let plain = function("parameter x \"u32\"\nresult \"u32\"");
+    for mir in [
+        "fn c::f(_0: u32) -> u32 { let _1: non_null _1 = static_pointer d::S return _0 } static d::S: u32 { initial 0:u32 }",
+        "fn c::f(_0: u32) -> u32 { let _1: non_null _1 = thread_local_pointer d::S return _0 } thread_local d::S: u32 {}",
+        "fn c::f(_0: u32) -> u32 { term t0 = d::T let _1: t0 return _0 } type d::T { variant(u32) }",
+    ] {
+        cannot_export(
+            &format!("{plain}crate d x86_64-linux unknown-os\n"),
+            mir,
+            "unknown target `unknown-os`",
+        );
+        let files = export_all(&format!("{plain}crate d x86_64-linux\n"), mir, "").unwrap();
+        assert!(
+            files
+                .iter()
+                .any(|(_, text)| text.contains("Rattle proved `d` only for x86_64-linux"))
+        );
+    }
+    cannot_export(
+        &format!("{plain}crate c x86_64-other\n"),
+        IDENTITY,
+        "unknown target `x86_64-other`",
+    );
+    refuses(
+        "switch _0 { 18446744073709551616 => {} otherwise => {} }",
+        "doesn't fit in `usize`",
+    );
+}
