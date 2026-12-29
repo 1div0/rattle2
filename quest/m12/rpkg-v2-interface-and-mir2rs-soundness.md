@@ -48,7 +48,6 @@ Implementation steps:
 ## Related
 
 - [Require stand-ins.axioms, conditional standing, and model-only guards for rs.stand-ins](/quest/m12/stand-ins-axioms-and-model-only-guards.md) - consumes v2 function contract `source` lines
-- [Make mir2rs fail closed on 32-bit targets and eliminate global allow_avx2 feature leakage](/quest/m9/mir2rs-32bit-soundness-and-simd-isolation.md) - pairs with v2 64-bit layout-sensitivity flags
 - [Fail closed on snek release bump policy ceilings, archive attestation, and Rattle/FFI semver coverage](/quest/m20/fail-closed-release-policy-and-semver-coverage.md) - sibling `snek-semver` hardening
 
 ## Hosts

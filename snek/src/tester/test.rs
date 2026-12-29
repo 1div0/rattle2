@@ -549,6 +549,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi-release-reproduce",
         "mir2llvm",
         "mir2llvm-tv",
+        "mir2llvm-tv-heavy",
         "mir2llvm-web",
         "plans",
         "plans-standing",
@@ -557,6 +558,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "snek-ffi-kotlin",
         "snek-ffi-libraries",
         "snek-ffi-python",
+        "snek-tv",
         "tools",
     ];
     assert_eq!(read_the_flake, expected);

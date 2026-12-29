@@ -624,6 +624,8 @@ impl Reader<'_> {
                     self.wants(")")?;
                     value
                 }
+                ("1.0", Ty::Float) => Operand::Number(1f32.to_bits().into()),
+                ("1.0", Ty::Double) => Operand::Number(1f64.to_bits().into()),
                 // A float in hexadecimal is always a `double`.
                 (_, Ty::Float | Ty::Double) => {
                     let digits = word
@@ -1188,7 +1190,7 @@ pub fn parse(text: &str) -> Result<Module> {
             }
         } else if line == "!0 = !{}" || line == "!1 = !{i8 0, i8 2}" {
         } else if let Some(it) = line.strip_prefix("attributes #0 = { nounwind") {
-            let mut attributes = it;
+            let mut attributes = it.strip_prefix(" \"no-builtins\"").unwrap_or(it);
             // They let LLVM know less of C's allocator, which nothing here calls.
             for name in ["malloc", "calloc", "realloc", "free"] {
                 let own = format!(" \"no-builtin-{name}\"");
