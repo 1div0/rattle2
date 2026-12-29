@@ -18,17 +18,13 @@ fi
 repo=$(realpath "$(dirname "$0")/..")
 core=(prove check status explain fetch upload lookup list pins toolchain cache)
 if [ "$#" -gt 0 ] && [[ " ${core[*]} " == *" ${1} "* ]]; then
+	target_dir="${CARGO_TARGET_DIR:-$repo/.tmp/targets}/snek-core"
 	# ffi writes the crates that Git does not have whole.
 	features=(--features ffi)
 	if [ "$(uname -m)" != x86_64 ]; then
 		features=(--features "ffi,llvm")
 	fi
-	command=(cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features "${features[@]}")
-	if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-		target_dir="${CARGO_TARGET_DIR%/}/snek-core"
-		exec env CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" "${command[@]}" --target-dir "$target_dir" -- "$@"
-	fi
-	exec "$repo/just/cargo-lane.sh" "${command[@]}" -- "$@"
+	exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features "${features[@]}" --target-dir "$target_dir" -- "$@"
 fi
 command=(cargo run -q --manifest-path "$repo/Cargo.toml" -p snek)
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then

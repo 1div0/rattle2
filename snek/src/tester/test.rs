@@ -690,19 +690,19 @@ fn each_answer_is_at_its_place() {
 }
 
 #[test]
-fn a_busy_cargo_target_gets_a_private_directory() {
+fn a_same_process_reuses_a_busy_cargo_lane() {
     let folder = TempDir::new().unwrap();
     let scratch = Scratch::new(folder.path(), 1).unwrap();
-    let first = scratch.target("debug").unwrap();
-    let second = scratch.target("debug").unwrap();
-    assert!(first.folder.ends_with(".tmp/targets/crates/debug"));
-    assert!(second.folder.starts_with(&scratch.folder));
-    assert_ne!(first.folder, second.folder);
-    let private = second.folder.clone();
+    let first = scratch.target("lane-0").unwrap();
+    let persistent = first.folder.clone();
+    let second = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| scratch.target("lane-0").unwrap());
+        drop(first);
+        waiter.join().unwrap()
+    });
+    assert_eq!(second.folder, persistent);
     drop(second);
-    drop(first);
     drop(scratch);
-    assert!(!private.exists());
 }
 
 #[test]

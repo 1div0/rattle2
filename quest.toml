@@ -170,8 +170,6 @@ run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --che
 tier = "gate"
 after = ["snek"]
 paths = [
-  "just/cargo-lane.sh",
-  "just/cargo-lane.py",
   "nix/with-llvm.sh",
   "*/Cargo.toml",
   "Cargo.*",
@@ -345,7 +343,7 @@ paths = [
   "nix/shells/default.nix",
 ]
 after = ["mir"]
-run = 'just/cargo-lane.sh cargo clippy --workspace --all-targets -- -D warnings'
+run = 'just/cargo-lane.sh --lane 0 cargo clippy --workspace --all-targets -- -D warnings'
 
 # The crates that no generated one is below, with `role = "tool"` in package metadata, and `crates` tests all others.
 [tests.tools]
@@ -441,7 +439,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'just/cargo-lane.sh cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-release -p snek-semver -p snek-ts'
+run = 'just/cargo-lane.sh --lane 1 cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-release -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
@@ -453,7 +451,7 @@ paths = [
   "just/cargo-lane.py",
 ]
 run = """
-just/cargo-lane.sh bash -euo pipefail -s <<'SH'
+just/cargo-lane.sh --lane 2 bash -euo pipefail -s <<'SH'
 cargo clippy --manifest-path migrate/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path migrate/Cargo.toml
 SH
@@ -531,7 +529,7 @@ paths = [
   "nix/shells/default.nix",
 ]
 after = ["mir"]
-run = 'just/cargo-lane.sh cargo test -p parity --lib --bins --test ledger --test plan --test recorded --test scale --test schedule'
+run = 'just/cargo-lane.sh --lane 3 cargo test -p parity --lib --bins --test ledger --test plan --test recorded --test scale --test schedule'
 
 # That what the Rattle says is proven is what `snek` does: of each crate here, of made-up ones, and of plans that lie. It hashes the
 # files of all crates, so it runs after an edit of any.
@@ -613,7 +611,7 @@ paths = [
   "nix/shells/default.nix",
 ]
 after = ["mir"]
-run = 'just/cargo-lane.sh cargo test -p parity --test standing'
+run = 'just/cargo-lane.sh --lane 0 cargo test -p parity --test standing'
 
 # That LLVM's objects of `mir2llvm` compute what Rattle's interpreter recorded, keep to their memory and every fact, that C
 # calls a library of `c_abi` as `clang` would and CPython one of `cpython_bytes`, that a program in one module or several calls Rust as `rustc` would, that C uses `ffi_runtime` as `ffi_cases` lends it, that
@@ -700,7 +698,7 @@ paths = [
 ]
 after = ["mir"]
 run = """
-just/cargo-lane.sh bash -euo pipefail -s <<'SH'
+just/cargo-lane.sh --lane 1 bash -euo pipefail -s <<'SH'
 cargo test -p mir2llvm
 # The hosted allocator fixture needs the LLVM shell's mimalloc object. Darwin links ASan with its clang.
 if [ "$(uname)" = Darwin ] || [ -z "${MIR2LLVM_TEST_ALLOCATOR:-}" ]; then
@@ -776,7 +774,7 @@ after = ["mir"]
 run = """
 # The translator reads the sources of a web package, and `moq_mux_core` has some of another repository.
 .tmp/targets/setup/ffi/debug/snek fetch --sources moq_mux_core
-just/cargo-lane.sh nix/with-llvm.sh cargo test -p mir2llvm --test web
+just/cargo-lane.sh --lane 2 nix/with-llvm.sh cargo test -p mir2llvm --test web
 """
 
 # That every function that `mir2llvm` writes for these crates means what its MIR does, by Z3 and Bitwuzla, but for those that
@@ -822,7 +820,7 @@ paths = [
 ]
 after = ["mir"]
 run = """
-just/cargo-lane.sh bash -euo pipefail -s <<'SH'
+just/cargo-lane.sh --lane 1 bash -euo pipefail -s <<'SH'
 cargo test -p mir2llvm-tv --no-run
 nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv"'
 SH
@@ -862,7 +860,7 @@ paths = [
   "stand-ins/**",
 ]
 after = ["mir"]
-run = 'just/cargo-lane.sh cargo test -p snek-ts -p snek-ffi'
+run = 'just/cargo-lane.sh --lane 0 cargo test -p snek-ts -p snek-ffi'
 
 # Check the crates the scripts actually bind and compile, including glue and library-only dependencies.
 # A script adding a crate must also put its inputs in the gate key.
@@ -1242,7 +1240,7 @@ paths = [
 # It tries what the kernel does with UDP, and the code that rind chooses for the CPU, and each host has its own.
 cache = false
 run = """
-just/cargo-lane.sh bash -euo pipefail -s <<'SH'
+just/cargo-lane.sh --lane 1 bash -euo pipefail -s <<'SH'
 cargo test -p rattle-native
 cargo test --release -p rattle-native
 SH
@@ -1874,7 +1872,7 @@ paths = [
   "rattle/record/**",
 ]
 after = ["snek", "ffi-paths"]
-run = 'just/cargo-lane.sh env SNEK_FFI_TEST=ffi SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked" ffi/test.sh'
+run = 'just/cargo-lane.sh --lane 2 env SNEK_FFI_TEST=ffi SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked" ffi/test.sh'
 
 # Reads every quest and root file it links.
 [tests.quest-check]

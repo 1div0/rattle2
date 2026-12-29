@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 pub struct Scratch {
     pub folder: PathBuf,
@@ -15,6 +16,7 @@ pub struct Scratch {
     _lock: File,
     /// What holds the jobs of all our Cargos.
     _jobs: File,
+    active: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl Scratch {
@@ -52,6 +54,7 @@ impl Scratch {
             root: root.to_owned(),
             _lock: lock,
             _jobs: jobs,
+            active: Mutex::default(),
         })
     }
 
@@ -67,7 +70,21 @@ impl Scratch {
             .read(true)
             .write(true)
             .open(lock_path)?;
-        if lock.try_lock().is_ok() {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.contains(name) {
+            drop(active);
+            lock.lock()?;
+            let folder = parent.join(name);
+            Ok(CargoDir {
+                folder,
+                _lock: Some(lock),
+            })
+        } else if lock.try_lock().is_ok() {
+            active.insert(name.to_owned());
+            drop(active);
             let folder = parent.join(name);
             fs::create_dir_all(&folder)?;
             Ok(CargoDir {
@@ -75,6 +92,7 @@ impl Scratch {
                 _lock: Some(lock),
             })
         } else {
+            drop(active);
             let folder = tempfile::tempdir_in(&self.folder)?.keep();
             Ok(CargoDir {
                 folder,

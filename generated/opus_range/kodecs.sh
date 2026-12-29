@@ -9,6 +9,15 @@ cd "$(dirname "$0")/../.."
 commit=$(rattle/snek.sh pins kodecs.syntax)
 mode=${1:-}
 root=$PWD
+target_dir="${CARGO_TARGET_DIR:-$root/.tmp/targets/setup}"
+snek_bin="$target_dir/debug/snek"
+if [ ! -x "$snek_bin" ]; then
+	features=(--features ffi)
+	if [ "$(uname -m)" != x86_64 ]; then
+		features=(--features "ffi,llvm")
+	fi
+	(cd "$root" && CARGO_BUILD_BUILD_DIR="$target_dir" cargo build -q --no-default-features "${features[@]}" --target-dir "$target_dir" -p snek --bin snek)
+fi
 # Each mode has a copy of its own, so they can run at once.
 case $mode in
 debug | release | asan | sim) copy=$root/.tmp/kodecs-range/$mode ;;
@@ -47,7 +56,7 @@ debug | release)
 asan)
 	nix develop --command just fetch-tests
 	# It was built above, and that shell may have another Rust.
-	nix develop --command "${CARGO_TARGET_DIR:-$root/target}/debug/snek" test --target asan -- test --locked -p kodecs-opus -p kodecs-opus-harness --tests
+	nix develop --command "$snek_bin" test --target asan -- test --locked -p kodecs-opus -p kodecs-opus-harness --tests
 	;;
 sim)
 	printf 'kodecs-opus-harness/benches/opus.rs::%s\n' 'decode[kodecs-opus/celt-fb-stereo]' \
