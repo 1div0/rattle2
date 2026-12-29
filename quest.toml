@@ -18,7 +18,6 @@ shell = [
   "flake.nix",
   "nix/shells/default.nix",
   "nix/fmt.nix",
-  "nix/hermes.nix",
   "nix/pythons.nix",
   "nix/shells/android.nix",
   "nix/shells/bench.nix",
@@ -1285,7 +1284,7 @@ export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/debug/examples/replay"
 nix develop .#kotlin --command snek-ffi/kotlin/test.sh
 '''
 
-# The same calls from Node, Bun, Deno, and Hermes with the module for React Native, which no device runs here: `just snek-ffi-app` does.
+# The same calls from Node, Bun and Deno.
 [tests.snek-ffi-javascript]
 tier = "gate"
 paths = [
@@ -1323,7 +1322,6 @@ paths = [
   "rust-toolchain.toml",
   "snek-ffi/**",
   "snek-ts/**",
-  "nix/hermes.nix",
   "snek.toml",
   "snek/**",
   "stand-ins/**",
@@ -1441,7 +1439,7 @@ paths = [
 after = ["snek", "mir"]
 run = '''
 export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
-ffi/release/reproduce.sh slab --lang python,swift,kotlin,c,cpp,go,node,react-native,web
+ffi/release/reproduce.sh slab --lang python,swift,kotlin,c,cpp,go,node,web
 '''
 
 # The same of `moq_wire` for this host, and that each package works where it is installed, with nothing of this checkout.

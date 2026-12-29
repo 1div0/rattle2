@@ -46,6 +46,7 @@ if [ "$native" = 1 ]; then
 	# trusted Linux staged runner, without pretending that a mount namespace exists.
 	mkdir -p "$work"/{home,tmp,proofs,call-table}
 	cargo_home=${CARGO_HOME:-$HOME/.cargo}
+	rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 	sdk_env=()
 	sdk_path=""
 	if [ -n "${SDKROOT:-}" ]; then
@@ -60,7 +61,7 @@ if [ "$native" = 1 ]; then
 		(
 			cd "$folder"
 			env -i \
-				PATH="$PATH" HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$cargo_home" \
+				PATH="$PATH" HOME="$work/home" TMPDIR="$work/tmp" CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" \
 				LANG=C.UTF-8 TERM=dumb RATTLE_COMMIT="$RATTLE_COMMIT" \
 				"${sdk_env[@]}" \
 				RATTLE_STDLIB="$work/bundle/stdlib" RATTLE_PROOFS="$work/proofs" \
