@@ -8,7 +8,7 @@ Shrink per-worktree `.tmp/` disk bloat after `just ci` (measured at 6.8 GB in a 
 2. Deduplicate `snek` builds in [`quest.toml`](/quest.toml) and [`rattle/test_runner.sh`](/rattle/test_runner.sh) so `[setup.mir]`, `[tests.standalone]`, and `test_runner.sh` reuse `.tmp/targets/setup` instead of creating an extra default `target/` directory.
 3. Guard `nix develop .#llvm` and `nix shell nixpkgs#binaryen` behind tool-presence checks (since [`nix/shells/default.nix`](/nix/shells/default.nix) already ships LLVM 23 `llvmTools`, `MIR2LLVM_CLANG`, and `pkgs.binaryen`) and batch repeated Nix calls in [`ffi/release/consume.sh`](/ffi/release/consume.sh).
 
-Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and `pkgs.perf`), removing per-task Cargo target isolation needed for parallel `quest test` lanes, or changing React Native / `rust2` targets (tracked separately in [`remove-react-native.md`](/quest/m13/remove-react-native.md) and [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
+Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and `pkgs.perf`), removing per-task Cargo target isolation needed for parallel `quest test` lanes, or removing `rust2` (tracked in [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
 
 ## Plan
 
@@ -39,5 +39,4 @@ Non-goals: removing `nix/shells/llvm.nix` (still needed for standalone users and
 ## Related
 
 - [Narrow quest.toml FFI blast radius, remove double packing, and parallelize serial FFI scripts](/quest/m9/narrow-gate-blast-radius-and-ffi-parallelism.md) - touches overlapping FFI scripts and `quest.toml`
-- React Native removal is complete in PR #642. Its overlapping files are already updated.
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR removing `.tmp/target-ffi` and `rust2-ffi` from `quest.toml`

@@ -8,7 +8,7 @@ Cut unnecessary gate re-runs and FFI wall-clock/CPU time so concurrent PRs touch
 2. Stop [`ffi/release/consume.sh`](/ffi/release/consume.sh) from calling [`ffi/release/reproduce.sh`](/ffi/release/reproduce.sh) (which clones the repo twice and builds every target twice) when `[tests.ffi-release-reproduce]` already tests two-checkout reproducibility on `slab`.
 3. Parallelize the remaining serial build/test loops in [`snek-ffi/kotlin/test.sh`](/snek-ffi/kotlin/test.sh), [`snek-ffi/javascript/test.sh`](/snek-ffi/javascript/test.sh), and [`snek-ffi/swift/test.sh`](/snek-ffi/swift/test.sh).
 
-Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing React Native / `rust2` (handled by the completed React Native removal PR and the rust2 cleanup quest).
+Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing `rust2` (tracked in [`delete-rust2.md`](/quest/m14/delete-rust2.md)).
 
 ## Plan
 
@@ -25,7 +25,7 @@ Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-sound
 
 3. **Parallelize serial loops in Kotlin, JavaScript, and Swift FFI scripts:**
    - [`snek-ffi/kotlin/test.sh:20-58`](/snek-ffi/kotlin/test.sh#L20-L58), [`69-71`](/snek-ffi/kotlin/test.sh#L69-L71): run per-crate `snek ffi` + `snek c` + `replay` generation jobs in parallel (collecting per-crate logs and failing whole on any error), then compile once with `kotlinc`, and run the independent `java -Xcheck:jni` test classes in parallel.
-   - [`snek-ffi/javascript/test.sh:74-80`](/snek-ffi/javascript/test.sh#L74-L80): flatten `native()` so `node`, `asan` (and `react-native` if still present) builds run in parallel across all crates in `together` rather than serially per crate.
+   - [`snek-ffi/javascript/test.sh:65-71`](/snek-ffi/javascript/test.sh#L65-L71): flatten `native()` so the `node` and `asan` builds run in parallel across all crates in `together`.
    - [`snek-ffi/swift/test.sh:9-17`](/snek-ffi/swift/test.sh#L9-L17): run per-crate `snek ffi`, replay generation, and `snek c` builds in parallel before invoking `snek-ffi/swift/run.sh`.
 
 4. **Verification (proven vs tested):**
@@ -35,6 +35,5 @@ Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-sound
 ## Related
 
 - [Cut per-worktree .tmp bloat and redundant nix develop .#llvm spawns](/quest/m9/worktree-disk-and-redundant-nix-cleanup.md) - touches overlapping FFI scripts and `quest.toml`
-- React Native removal is complete in PR #642. Its overlapping files are already updated.
 - [Remove rust2, and say what it still holds](/quest/m14/delete-rust2.md) - concurrent PR simplifying `quest.toml` `[tests.ffi]`
 - [Rewrite snek ffi pack in pure Rust and make it standalone in external repos](/quest/m20/pure-rust-snek-ffi-pack.md) - sibling `snek ffi pack` cleanup

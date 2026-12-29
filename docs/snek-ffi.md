@@ -404,10 +404,7 @@ Run `just snek-ffi-kotlin` for HotSpot or `just snek-ffi-kotlin-android` for ART
 ```bash
 rattle/snek.sh ffi slab --lang node # the package, and the Rattle addon in rattle/slab_node and rattle/slab_node_raw
 just mir slab_node                  # prove it. Git has the result, so no later step needs Rattle
-to=.tmp/ffi/slab
-nix develop .#llvm --command bash -c "
-rattle/snek.sh c slab_node --name slab --node --out $to/node
-rattle/snek.sh c slab_node --name slab --node --target linux-x64 --out $to/node/libs"
+nix develop .#llvm --command rattle/snek.sh c slab_node --name slab --node --out .tmp/ffi/slab/node
 ```
 
 ```ts
@@ -430,7 +427,7 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 | A function that JavaScript calls uses the crate's only where its `requires` holds, stays in bounds and never overflows | **Proven** by Rattle about the MIR of [each addon](../rattle/slab_node), if [these 18 contracts](../rattle/slab_node/imports.axioms) hold. No contract says what a function gives back |
 | Who may use a value, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle) |
 | An engine keeps those 18 contracts | Assumed, from the documentation of Node-API. [`mir2llvm` writes](../mir2llvm/src/node.rs) their functions over its calls |
-| Each function of `slab` and `moq_wire` does what Rattle's interpreter does: 506 calls, and 1,164 cases of their test functions | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) through the public API in Node 24, Bun and Deno. AddressSanitizer checks both libraries in Node. It fails if nothing calls a function |
+| Each function of `slab` and `moq_wire` agrees with Rattle's interpreter across 527 calls and 1,164 test cases | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) through the public API in Node 24, Bun and Deno. AddressSanitizer checks both libraries in Node. It fails if nothing calls a function |
 | A value that borrows keeps these rules: the lender's disposal before and after its borrower's, a second disposal, a use after one, exceptions, calls within calls, other threads, and collections in any order | **Tested** by [`snek-ffi/javascript/test.sh`](../snek-ffi/javascript/test.sh) in Node 24, Bun and Deno: [`kept.mjs`](../snek-ffi/javascript/kept.mjs) over [`kept`](../rattle/kept), with 40,000 random calls. AddressSanitizer checks the library in Node. The interpreter recorded none of these calls |
 | One program compiles against the packages for Node and the web, and answers the same | **Tested** there, by `tsc --strict` on [`consumer.ts`](../snek-ffi/javascript/consumer.ts) |
 | No number is rounded, and a handle that moved, was freed, or is of another type, library or thread is refused | **Tested** there too, by [`misuse.mjs`](../snek-ffi/javascript/misuse.mjs), with `u64`s up to 2^64 - 1, and forged handles below the API |
