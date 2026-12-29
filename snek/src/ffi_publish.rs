@@ -1838,19 +1838,25 @@ fn check_tools(languages: &[Language], dry: bool) -> Result<()> {
             .context("GitHub credentials are unavailable")?;
     }
     if languages.contains(&Language::Python) {
+        let program = if command_exists("uv") { "uv" } else { "twine" };
         ensure!(
-            python_credentials_available(),
+            python_credentials_available(program),
             "Python publishing credentials are unavailable"
         );
     }
     Ok(())
 }
 
-fn python_credentials_available() -> bool {
-    ["UV_PUBLISH_TOKEN", "TWINE_PASSWORD", "PYPI_TOKEN"]
+fn python_credentials_available(program: &str) -> bool {
+    let variables = match program {
+        "uv" => ["UV_PUBLISH_TOKEN", "UV_PUBLISH_PASSWORD"].as_slice(),
+        "twine" => ["TWINE_PASSWORD"].as_slice(),
+        _ => return false,
+    };
+    variables
         .iter()
         .any(|name| std::env::var_os(name).is_some())
-        || std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some()
+        || (program == "uv" && std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some())
         || std::env::home_dir()
             .map(|home| {
                 home.join(".pypirc").is_file() || home.join(".config/pypa/.pypirc").is_file()
