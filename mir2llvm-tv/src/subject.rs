@@ -6,9 +6,10 @@ use mir2llvm::web::{Description, Source as WebSource};
 use mir2llvm::{Binding, Facts, Options, Request, Target};
 use rattle_ir::interface::Interface;
 use rattle_ir::pkg::Package;
-use rattle_ir::syntax::Program;
+use rattle_ir::syntax::{Format, Int, Program};
 use rattle_ir::types::{Type, Types};
 use rattle_lower::lines::Lines;
+use std::collections::HashSet;
 use std::path::Path;
 
 pub struct Subject {
@@ -298,8 +299,15 @@ fn validate_description(program: &Program, description: &Description) -> Result<
     let mut types = Types::new(program);
     // `Types` interns lazily.  Seed it from every web export signature before
     // resolving the description names, including all nested named fields.
+    let mut seeded = Vec::new();
     for function in &description.functions {
-        types.signature(&function.path, &[])?;
+        let (parameters, result) = types.signature(&function.path, &[])?;
+        seeded.extend(parameters);
+        seeded.push(result);
+    }
+    let mut seen = HashSet::new();
+    for id in seeded {
+        seed_type(&mut types, id, &mut seen)?;
     }
     if description.types.len() != description.names.len()
         || description.layouts.len() != description.names.len()
@@ -307,14 +315,29 @@ fn validate_description(program: &Program, description: &Description) -> Result<
         return Err("web description type, name and layout counts differ".into());
     }
     let mut layouts = crate::layout::Layouts::new(4);
+    let mut ids = Vec::with_capacity(description.names.len());
     for (index, name) in description.names.iter().enumerate() {
-        let id = find_type(&mut types, name)?
-            .ok_or_else(|| format!("web description type {index} `{name}` is not in MIR"))?;
-        let shape = layouts.of(&mut types, id)?;
         let written = description
             .layouts
             .get(index)
             .ok_or_else(|| format!("web description has no layout {index}"))?;
+        let id = find_type_for_layout(
+            &mut types,
+            &mut layouts,
+            name,
+            written,
+            &description.types[index],
+        )?
+        .ok_or_else(|| format!("web description type {index} `{name}` is not in MIR"))?;
+        ids.push(id);
+    }
+    for (index, name) in description.names.iter().enumerate() {
+        let id = ids[index];
+        let written = description
+            .layouts
+            .get(index)
+            .ok_or_else(|| format!("web description has no layout {index}"))?;
+        let shape = layouts.of(&mut types, id)?;
         let tag = (shape.tag.1 > 0).then_some(shape.tag);
         let untagged = (shape.tag.1 > 0).then_some(shape.untagged).flatten();
         if written.size != shape.size
@@ -345,14 +368,42 @@ fn validate_description(program: &Program, description: &Description) -> Result<
                 ));
             }
             for (variant, (members, offsets)) in variants.iter().zip(&shape.offsets).enumerate() {
+                let mir_type = types.get(id).clone();
+                let fields = match mir_type {
+                    Type::Named(path, arguments) => types
+                        .variants(&path, &arguments)?
+                        .get(variant)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!(
+                                "web description field references missing MIR variant {index} `{name}`"
+                            )
+                        })?,
+                    _ => {
+                        return Err(format!(
+                            "web description type {index} `{name}` has fields but MIR has no variants"
+                        ));
+                    }
+                };
                 if members.len() != offsets.len()
+                    || members.len() != fields.len()
                     || members
                         .iter()
                         .zip(offsets)
                         .any(|(member, offset)| member.at != *offset)
+                    || members.iter().zip(fields.clone()).any(|(member, field)| {
+                        !member_type_matches(
+                            &mut types,
+                            &mut layouts,
+                            &ids,
+                            &description.names,
+                            member.of,
+                            field,
+                        )
+                    })
                 {
                     return Err(format!(
-                        "web description field offsets {index} `{name}` variant {variant} differ from MIR"
+                        "web description field references or offsets {index} `{name}` variant {variant} differ from MIR"
                     ));
                 }
                 let expected_tag = shape
@@ -369,6 +420,32 @@ fn validate_description(program: &Program, description: &Description) -> Result<
             }
         }
     }
+    for (index, function) in description.functions.iter().enumerate() {
+        let (parameters, result) = types.signature(&function.path, &[]).map_err(|error| {
+            format!(
+                "web description function {index} `{}`: {error}",
+                function.path
+            )
+        })?;
+        if function.parameters.len() != parameters.len() {
+            return Err(format!(
+                "web description function {index} `{}` has another parameter count",
+                function.path
+            ));
+        }
+        if function
+            .parameters
+            .iter()
+            .zip(parameters.clone())
+            .any(|(parameter, expected)| ids.get(parameter.of) != Some(&expected))
+            || ids.get(function.result) != Some(&result)
+        {
+            return Err(format!(
+                "web description function {index} `{}` references another MIR type",
+                function.path
+            ));
+        }
+    }
     for (index, memory) in description.memories.iter().enumerate() {
         let layout = description
             .layouts
@@ -378,12 +455,25 @@ fn validate_description(program: &Program, description: &Description) -> Result<
             .names
             .get(memory.of)
             .ok_or_else(|| format!("web memory {index} names missing type {}", memory.of))?;
-        let id = find_type(&mut types, of)?
+        let id = ids
+            .get(memory.of)
+            .copied()
             .ok_or_else(|| format!("web memory {index} type `{of}` is not in MIR"))?;
         let shape = layouts.of(&mut types, id)?;
         let expected = (shape.size > 0).then_some(shape.size);
         if memory.linear != expected || layout.size != shape.size {
             return Err(format!("web memory {index} stride differs from MIR"));
+        }
+    }
+    for (name, values) in [
+        ("opaque", &description.opaque),
+        ("private", &description.private),
+        ("copy", &description.copy),
+        ("borrowed", &description.borrowed),
+        ("writable", &description.writable),
+    ] {
+        if values.iter().any(|it| *it >= ids.len()) {
+            return Err(format!("web description {name} references a missing type"));
         }
     }
     Ok(())
@@ -468,17 +558,247 @@ fn shape_size(
     Ok(layouts.of(types, id)?.size)
 }
 
-fn find_type(types: &mut Types<'_>, name: &str) -> Result<Option<rattle_ir::types::Id>, String> {
-    if name.starts_with('&') {
-        return Ok(Some(types.intern(Type::RawPointer)));
+fn seed_type(
+    types: &mut Types<'_>,
+    id: rattle_ir::types::Id,
+    seen: &mut HashSet<rattle_ir::types::Id>,
+) -> Result<(), String> {
+    if !seen.insert(id) {
+        return Ok(());
     }
+    match types.get(id).clone() {
+        Type::Array(inner, _) | Type::Simd(inner, _) | Type::MaybeUninit(inner) => {
+            seed_type(types, inner, seen)?;
+        }
+        Type::Named(path, arguments) => {
+            for argument in arguments.iter().copied() {
+                seed_type(types, argument, seen)?;
+            }
+            for fields in types.variants(&path, &arguments)? {
+                for field in fields {
+                    seed_type(types, field, seen)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn find_type_for_layout(
+    types: &mut Types<'_>,
+    layouts: &mut crate::layout::Layouts,
+    name: &str,
+    expected: &mir2llvm::web::Layout,
+    described: &mir2llvm::web::Is,
+) -> Result<Option<rattle_ir::types::Id>, String> {
+    if name.starts_with('&') {
+        return Ok(Some(types.intern(Type::NonNull)));
+    }
+    let candidates = find_type_candidates(types, name)?;
+    if candidates.len() <= 1 {
+        return Ok(candidates.into_iter().next());
+    }
+    let matching: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|id| {
+            layouts
+                .of(types, *id)
+                .is_ok_and(|shape| shape.size == expected.size && shape.align == expected.align)
+        })
+        .collect();
+    let described: Vec<_> = matching
+        .iter()
+        .copied()
+        .filter(|id| description_shape_matches(types, *id, described).unwrap_or(false))
+        .collect();
+    Ok(described
+        .into_iter()
+        .next()
+        .or_else(|| matching.into_iter().next())
+        .or_else(|| candidates.into_iter().next()))
+}
+
+fn description_shape_matches(
+    types: &mut Types<'_>,
+    id: rattle_ir::types::Id,
+    described: &mir2llvm::web::Is,
+) -> Result<bool, String> {
+    let actual = types.get(id).clone();
+    let variants = match &actual {
+        Type::Named(path, arguments) => types.variants(path, arguments)?,
+        _ => Vec::new(),
+    };
+    Ok(match described {
+        mir2llvm::web::Is::Struct(variant) => {
+            variants.len() == 1 && variants[0].len() == variant.members.len()
+        }
+        mir2llvm::web::Is::Enum(all) => {
+            variants.len() == all.len()
+                && variants
+                    .iter()
+                    .zip(all)
+                    .all(|(fields, variant)| fields.len() == variant.members.len())
+        }
+        mir2llvm::web::Is::Unit => matches!(actual, Type::Unit),
+        mir2llvm::web::Is::Boolean => matches!(actual, Type::Bool),
+        mir2llvm::web::Is::Integer(bits, _) => {
+            matches!(actual, Type::Usize | Type::Isize)
+                || matches!(actual, Type::Int(int) if int.bits() == *bits)
+        }
+        mir2llvm::web::Is::Reference(_) => matches!(actual, Type::NonNull),
+        _ => true,
+    })
+}
+
+fn member_type_matches(
+    types: &mut Types<'_>,
+    layouts: &mut crate::layout::Layouts,
+    ids: &[rattle_ir::types::Id],
+    names: &[String],
+    reference: usize,
+    field: rattle_ir::types::Id,
+) -> bool {
+    let Some(&referenced) = ids.get(reference) else {
+        return false;
+    };
+    if referenced == field {
+        return true;
+    }
+    let Some(name) = names.get(reference) else {
+        return false;
+    };
+    if !matches_type_name(types, field, name).unwrap_or(false) {
+        return false;
+    }
+    let left = layouts.of(types, referenced);
+    let right = layouts.of(types, field);
+    match (left, right) {
+        (Ok(left), Ok(right)) => left.size == right.size && left.align == right.align,
+        // A generic dependency may have allocator parameters that are
+        // intentionally absent from the public web name.  The MIR path and
+        // the independently checked field layout still identify it.
+        (Err(_), Ok(_)) => true,
+        _ => false,
+    }
+}
+
+fn find_type_candidates(
+    types: &mut Types<'_>,
+    name: &str,
+) -> Result<Vec<rattle_ir::types::Id>, String> {
+    let mut found = Vec::new();
     for index in 0..10_000 {
         let Some(id) = types.nth(index) else { break };
         if matches_type_name(types, id, name)? {
-            return Ok(Some(id));
+            found.push(id);
         }
     }
+    if found.is_empty()
+        && let Some(id) = intern_missing_name(types, name)?
+    {
+        found.push(id);
+    }
+    Ok(found)
+}
+
+fn intern_missing_name(
+    types: &mut Types<'_>,
+    name: &str,
+) -> Result<Option<rattle_ir::types::Id>, String> {
+    if name.starts_with('&') {
+        return Ok(Some(types.intern(Type::NonNull)));
+    }
+    if name == "str" {
+        return Ok(intern_named(types, "core::str::RefStr", Vec::new()));
+    }
+    let primitive = match name {
+        "bool" => Some(Type::Bool),
+        "usize" => Some(Type::Usize),
+        "isize" => Some(Type::Isize),
+        "u8" => Some(Type::Int(Int::U8)),
+        "u16" => Some(Type::Int(Int::U16)),
+        "u32" => Some(Type::Int(Int::U32)),
+        "u64" => Some(Type::Int(Int::U64)),
+        "u128" => Some(Type::Int(Int::U128)),
+        "i8" => Some(Type::Int(Int::I8)),
+        "i16" => Some(Type::Int(Int::I16)),
+        "i32" => Some(Type::Int(Int::I32)),
+        "i64" => Some(Type::Int(Int::I64)),
+        "i128" => Some(Type::Int(Int::I128)),
+        "f32" => Some(Type::Float(Format::F32)),
+        "f64" => Some(Type::Float(Format::F64)),
+        _ => None,
+    };
+    if let Some(primitive) = primitive {
+        return Ok(Some(types.intern(primitive)));
+    }
+    let generic = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .and_then(|it| it.strip_suffix('>'))
+    };
+    if let Some(inner) = generic("Option<") {
+        let Some(inner) = find_type_candidates(types, inner)?.into_iter().next() else {
+            return Ok(None);
+        };
+        return Ok(intern_named(types, "core::option::Option", vec![inner]));
+    }
+    if let Some(inner) = generic("Vec<") {
+        let Some(inner) = find_type_candidates(types, inner)?.into_iter().next() else {
+            return Ok(None);
+        };
+        return Ok(intern_named(types, "alloc::vec::Vec", vec![inner]));
+    }
+    if let Some(inner) = generic("Result<") {
+        let parts = split_type_parts(inner);
+        if parts.len() != 2 {
+            return Ok(None);
+        }
+        let Some(ok) = find_type_candidates(types, &parts[0])?.into_iter().next() else {
+            return Ok(None);
+        };
+        let Some(error) = find_type_candidates(types, &parts[1])?.into_iter().next() else {
+            return Ok(None);
+        };
+        return Ok(intern_named(types, "core::result::Result", vec![ok, error]));
+    }
+    if let Some(inner) = name.strip_prefix('[').and_then(|it| it.strip_suffix(']')) {
+        let (path, inner) = inner
+            .strip_prefix("mut ")
+            .map_or(("core::slice::RefSlice", inner), |it| {
+                ("core::slice::MutSlice", it)
+            });
+        let Some(inner) = find_type_candidates(types, inner)?.into_iter().next() else {
+            return Ok(None);
+        };
+        return Ok(intern_named(types, path, vec![inner]));
+    }
+    if types
+        .program
+        .definitions
+        .get(name)
+        .is_some_and(|it| it.generics.parameters == 0)
+    {
+        return Ok(intern_named(types, name, Vec::new()));
+    }
     Ok(None)
+}
+
+fn intern_named(
+    types: &mut Types<'_>,
+    path: &str,
+    arguments: Vec<rattle_ir::types::Id>,
+) -> Option<rattle_ir::types::Id> {
+    if types
+        .program
+        .definitions
+        .get(path)
+        .is_some_and(|it| it.generics.parameters != arguments.len())
+    {
+        return None;
+    }
+    Some(types.intern(Type::Named(path.into(), arguments)))
 }
 
 fn matches_type_name(
@@ -501,6 +821,12 @@ fn matches_type_name(
     let Type::Named(path, arguments) = types.get(id).clone() else {
         return Ok(false);
     };
+    // `web::name_of` intentionally omits generic arguments.  Resolve a bare
+    // path here, then let the independent layout check select the matching
+    // instantiation when several are present.
+    if name == path {
+        return Ok(true);
+    }
     let outer = |prefix: &str| {
         name.strip_prefix(prefix)
             .and_then(|it| it.strip_suffix('>'))
@@ -616,6 +942,16 @@ mod controls {
         );
     }
 
+    fn c_fails_reason(subject: &Subject, module: &str, reason: &str) {
+        let reports = walk_c(&subject.program, module, &subject.exports).unwrap();
+        assert!(
+            reports.iter().any(|it| {
+                matches!(&it.outcome, Outcome::Failed(why, _) if why.contains(reason))
+            }),
+            "no C export failed for {reason}: {reports:?}"
+        );
+    }
+
     #[test]
     fn catches_null_slice_without_nonzero_guard() {
         let (subject, module) = c_module();
@@ -633,6 +969,43 @@ mod controls {
         let (subject, module) = c_module();
         let wrong = module.replacen("i8 signext %a1", "i8 zeroext %a1", 1);
         c_fails(&subject, &wrong, "c_abi::picked", "wrong scalar extension");
+    }
+
+    #[test]
+    fn catches_dropped_scalar_extension() {
+        let (subject, module) = c_module();
+        let wrong = module.replacen("i8 signext %a1", "i8 %a1", 1);
+        c_fails(&subject, &wrong, "c_abi::picked", "wrong scalar extension");
+    }
+
+    #[test]
+    fn catches_flipped_zero_extension() {
+        let (subject, module) = c_module();
+        let at = module
+            .find("zeroext %a")
+            .expect("C module has no zeroext export parameter");
+        let wrong = format!(
+            "{}{}{}",
+            &module[..at],
+            module[at..].replacen("zeroext", "signext", 1),
+            ""
+        );
+        c_fails_reason(&subject, &wrong, "wrong scalar extension");
+    }
+
+    #[test]
+    fn catches_dropped_zero_extension() {
+        let (subject, module) = c_module();
+        let at = module
+            .find("zeroext %a")
+            .expect("C module has no zeroext export parameter");
+        let wrong = format!(
+            "{}{}{}",
+            &module[..at],
+            module[at..].replacen("zeroext", "", 1),
+            ""
+        );
+        c_fails_reason(&subject, &wrong, "wrong scalar extension");
     }
 
     #[test]
@@ -661,6 +1034,10 @@ mod controls {
         Subject::of_web_crate_exports(&root().join("rattle/moq_auth"), &[], &[]).unwrap()
     }
 
+    fn wire_web_subject() -> Subject {
+        Subject::of_web_crate_exports(&root().join("rattle/moq_wire"), &[], &[]).unwrap()
+    }
+
     fn web_parts(subject: &Subject) -> mir2llvm::web::Web {
         let source = subject.web.as_ref().unwrap();
         let options = Options {
@@ -684,6 +1061,67 @@ mod controls {
         web.description.layouts[index].size += 1;
         let error = validate_description(&subject.program, &web.description).unwrap_err();
         assert!(error.contains("differs from MIR"), "{error}");
+    }
+
+    #[test]
+    fn catches_wrong_web_word_stride() {
+        let subject = wire_web_subject();
+        let mut web = web_parts(&subject);
+        let usize = web
+            .description
+            .names
+            .iter()
+            .position(|it| it == "usize")
+            .expect("web description has no usize type");
+        assert_eq!(web.description.layouts[usize].size, 4);
+        // A wasm32 usize has a four-byte memory stride.  Eight bytes is the
+        // native 64-bit stride and must be rejected by the independent check.
+        web.description.layouts[usize].size = 8;
+        let error = validate_description(&subject.program, &web.description).unwrap_err();
+        assert!(error.contains("layout"), "{error}");
+    }
+
+    #[test]
+    fn catches_wrong_web_member_reference() {
+        let subject = web_subject();
+        let mut web = web_parts(&subject);
+        let mut changed = false;
+        for own in &mut web.description.types {
+            let variants = match own {
+                mir2llvm::web::Is::Struct(it) => std::slice::from_mut(it),
+                mir2llvm::web::Is::Enum(it) => it.as_mut_slice(),
+                _ => continue,
+            };
+            for variant in variants {
+                if let Some(member) = variant.members.first_mut() {
+                    member.of = member.of.saturating_add(1);
+                    changed = true;
+                    break;
+                }
+            }
+            if changed {
+                break;
+            }
+        }
+        assert!(changed, "web description has no member to mutate");
+        let error = validate_description(&subject.program, &web.description).unwrap_err();
+        assert!(error.contains("references"), "{error}");
+    }
+
+    #[test]
+    fn catches_wrong_web_function_reference() {
+        let subject = web_subject();
+        let mut web = web_parts(&subject);
+        validate_description(&subject.program, &web.description).unwrap();
+        let function = web
+            .description
+            .functions
+            .iter_mut()
+            .find(|it| !it.parameters.is_empty())
+            .expect("web description has no function parameter");
+        function.parameters[0].of = function.parameters[0].of.saturating_add(1);
+        let error = validate_description(&subject.program, &web.description).unwrap_err();
+        assert!(error.contains("function"), "{error}");
     }
 
     #[test]

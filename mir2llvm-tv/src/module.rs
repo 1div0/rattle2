@@ -22,6 +22,53 @@ use rattle_lower::lines::Lines;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+/// The source of a value in a boundary shell.  Keeping this separate from
+/// MIR's values makes the shell check an independent data-flow check of the
+/// emitted LLVM text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BoundaryOrigin {
+    Parameter(usize, u64),
+    Result,
+    CallWhole,
+    CallPart(usize),
+    Aggregate(Vec<BoundaryOrigin>),
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BoundaryPointer {
+    Parameter(usize, u64),
+    Result(u64),
+    Stack(usize, u64),
+    Substituted(usize, u64, u64),
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BoundaryBool {
+    Null(usize),
+    NonZero(usize),
+    And(Box<BoundaryBool>, Box<BoundaryBool>),
+    Unknown,
+}
+
+struct BoundaryCall {
+    result: usize,
+    origins: Vec<BoundaryOrigin>,
+    name: String,
+}
+
+#[derive(Default)]
+struct BoundaryFlow {
+    values: HashMap<usize, BoundaryOrigin>,
+    pointers: HashMap<usize, BoundaryPointer>,
+    bools: HashMap<usize, BoundaryBool>,
+    memory: HashMap<(usize, u64), BoundaryOrigin>,
+    calls: Vec<(usize, usize, Vec<BoundaryOrigin>, Vec<BoundaryPointer>)>,
+    external_calls: Vec<BoundaryCall>,
+    returns: Vec<BoundaryOrigin>,
+}
+
 /// What a function that finds its way by a table is for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
@@ -671,6 +718,366 @@ impl<'p> Module<'p> {
         reports
     }
 
+    fn boundary_flow(&self, code: &Function) -> BoundaryFlow {
+        let mut flow = BoundaryFlow::default();
+        for parameter in &code.parameters {
+            let origin = if parameter
+                .attributes
+                .iter()
+                .any(|it| matches!(it, llvm::Attribute::SRet(_)))
+            {
+                BoundaryOrigin::Result
+            } else {
+                BoundaryOrigin::Parameter(parameter.register, 0)
+            };
+            flow.values.insert(parameter.register, origin.clone());
+            if parameter.ty == Type_::Pointer {
+                let pointer = if matches!(origin, BoundaryOrigin::Result) {
+                    BoundaryPointer::Result(0)
+                } else {
+                    BoundaryPointer::Parameter(parameter.register, 0)
+                };
+                flow.pointers.insert(parameter.register, pointer);
+            }
+        }
+
+        for (block, lines) in code.blocks.iter().enumerate() {
+            for line in lines {
+                let value = |operand: &Llvm, flow: &BoundaryFlow| match operand {
+                    Llvm::Register(register) => flow
+                        .values
+                        .get(register)
+                        .cloned()
+                        .unwrap_or(BoundaryOrigin::Unknown),
+                    _ => BoundaryOrigin::Unknown,
+                };
+                let pointer = |operand: &Llvm, flow: &BoundaryFlow| match operand {
+                    Llvm::Register(register) => flow
+                        .pointers
+                        .get(register)
+                        .cloned()
+                        .unwrap_or(BoundaryPointer::Unknown),
+                    _ => BoundaryPointer::Unknown,
+                };
+                let set =
+                    |flow: &mut BoundaryFlow, line: &crate::llvm::Line, origin: BoundaryOrigin| {
+                        if let Some(register) = line.result {
+                            flow.values.insert(register, origin);
+                        }
+                    };
+                match &line.does {
+                    Instruction::Alloca(..) => {
+                        if let Some(register) = line.result {
+                            flow.pointers
+                                .insert(register, BoundaryPointer::Stack(register, 0));
+                        }
+                    }
+                    Instruction::Step(_, from, (_, Llvm::Number(offset))) => {
+                        if let Some(register) = line.result {
+                            let own = match pointer(from, &flow) {
+                                BoundaryPointer::Parameter(parameter, at) => {
+                                    BoundaryPointer::Parameter(
+                                        parameter,
+                                        at.saturating_add(*offset as u64),
+                                    )
+                                }
+                                BoundaryPointer::Result(at) => {
+                                    BoundaryPointer::Result(at.saturating_add(*offset as u64))
+                                }
+                                BoundaryPointer::Stack(root, at) => {
+                                    BoundaryPointer::Stack(root, at.saturating_add(*offset as u64))
+                                }
+                                BoundaryPointer::Substituted(parameter, at, align) => {
+                                    BoundaryPointer::Substituted(
+                                        parameter,
+                                        at.saturating_add(*offset as u64),
+                                        align,
+                                    )
+                                }
+                                BoundaryPointer::Unknown => BoundaryPointer::Unknown,
+                            };
+                            flow.pointers.insert(register, own);
+                        }
+                    }
+                    Instruction::Cast(llvm::Cast::IntToPtr, _, _, _) => {
+                        if let Some(register) = line.result {
+                            flow.pointers.insert(register, BoundaryPointer::Unknown);
+                        }
+                    }
+                    Instruction::Cast(_, _, (ty, operand), _) => {
+                        let own = value(operand, &flow);
+                        set(&mut flow, line, own);
+                        if *ty == Type_::Pointer
+                            && let Some(register) = line.result
+                        {
+                            flow.pointers.insert(register, pointer(operand, &flow));
+                        }
+                    }
+                    Instruction::Load { from, .. } => {
+                        let own = match pointer(from, &flow) {
+                            BoundaryPointer::Parameter(parameter, at) => {
+                                BoundaryOrigin::Parameter(parameter, at)
+                            }
+                            BoundaryPointer::Result(at) => {
+                                if let Some(value) = flow.memory.get(&(usize::MAX, at)) {
+                                    value.clone()
+                                } else {
+                                    BoundaryOrigin::Result
+                                }
+                            }
+                            BoundaryPointer::Stack(root, at) => flow
+                                .memory
+                                .get(&(root, at))
+                                .cloned()
+                                .or_else(|| {
+                                    flow.memory
+                                        .get(&(root, 0))
+                                        .and_then(|it| shift_origin(it, at))
+                                })
+                                .unwrap_or(BoundaryOrigin::Unknown),
+                            BoundaryPointer::Substituted(parameter, at, _) => {
+                                BoundaryOrigin::Parameter(parameter, at)
+                            }
+                            BoundaryPointer::Unknown => BoundaryOrigin::Unknown,
+                        };
+                        set(&mut flow, line, own);
+                    }
+                    Instruction::Store {
+                        value: (_, own),
+                        to,
+                        ..
+                    } => {
+                        let key = match pointer(to, &flow) {
+                            BoundaryPointer::Stack(root, at) => (root, at),
+                            BoundaryPointer::Result(at) => (usize::MAX, at),
+                            _ => continue,
+                        };
+                        flow.memory.insert(key, value(own, &flow));
+                    }
+                    Instruction::Compare(how, ty, left, right) => {
+                        let bool = match (how, ty, left, right) {
+                            (
+                                llvm::Compare::Eq,
+                                Type_::Pointer,
+                                Llvm::Register(register),
+                                Llvm::Number(0),
+                            )
+                            | (
+                                llvm::Compare::Eq,
+                                Type_::Pointer,
+                                Llvm::Number(0),
+                                Llvm::Register(register),
+                            ) => match pointer(&Llvm::Register(*register), &flow) {
+                                BoundaryPointer::Parameter(parameter, _) => {
+                                    BoundaryBool::Null(parameter)
+                                }
+                                _ => BoundaryBool::Unknown,
+                            },
+                            (
+                                llvm::Compare::Ne,
+                                Type_::Int(64),
+                                Llvm::Register(register),
+                                Llvm::Number(0),
+                            )
+                            | (
+                                llvm::Compare::Ne,
+                                Type_::Int(64),
+                                Llvm::Number(0),
+                                Llvm::Register(register),
+                            ) => match value(&Llvm::Register(*register), &flow) {
+                                BoundaryOrigin::Parameter(parameter, _) => {
+                                    BoundaryBool::NonZero(parameter)
+                                }
+                                _ => BoundaryBool::Unknown,
+                            },
+                            _ => BoundaryBool::Unknown,
+                        };
+                        if let Some(register) = line.result {
+                            flow.bools.insert(register, bool);
+                        }
+                    }
+                    Instruction::Binary(llvm::Integer::And, _, Type_::Int(1), left, right) => {
+                        let bool = BoundaryBool::And(
+                            Box::new(match left {
+                                Llvm::Register(register) => flow
+                                    .bools
+                                    .get(register)
+                                    .cloned()
+                                    .unwrap_or(BoundaryBool::Unknown),
+                                _ => BoundaryBool::Unknown,
+                            }),
+                            Box::new(match right {
+                                Llvm::Register(register) => flow
+                                    .bools
+                                    .get(register)
+                                    .cloned()
+                                    .unwrap_or(BoundaryBool::Unknown),
+                                _ => BoundaryBool::Unknown,
+                            }),
+                        );
+                        if let Some(register) = line.result {
+                            flow.bools.insert(register, bool);
+                        }
+                    }
+                    Instruction::Select((_, condition), (_, yes), (_, no)) => {
+                        let own = match (yes, no) {
+                            (Llvm::Register(yes), Llvm::Register(no)) => {
+                                let left = value(&Llvm::Register(*yes), &flow);
+                                let right = value(&Llvm::Register(*no), &flow);
+                                if left == right {
+                                    left
+                                } else {
+                                    BoundaryOrigin::Unknown
+                                }
+                            }
+                            (Llvm::Register(yes), Llvm::Number(_))
+                            | (Llvm::Number(_), Llvm::Register(yes)) => {
+                                match pointer(&Llvm::Register(*yes), &flow) {
+                                    BoundaryPointer::Parameter(parameter, at) => {
+                                        BoundaryOrigin::Parameter(parameter, at)
+                                    }
+                                    BoundaryPointer::Substituted(parameter, at, _) => {
+                                        BoundaryOrigin::Parameter(parameter, at)
+                                    }
+                                    _ => BoundaryOrigin::Unknown,
+                                }
+                            }
+                            _ => BoundaryOrigin::Unknown,
+                        };
+                        set(&mut flow, line, own);
+                        if let Some(register) = line.result {
+                            let condition = match condition {
+                                Llvm::Register(register) => flow
+                                    .bools
+                                    .get(register)
+                                    .cloned()
+                                    .unwrap_or(BoundaryBool::Unknown),
+                                _ => BoundaryBool::Unknown,
+                            };
+                            let yes_pointer = pointer(yes, &flow);
+                            let no_pointer = pointer(no, &flow);
+                            let own = match (condition, yes_pointer, no_pointer) {
+                                (
+                                    BoundaryBool::Null(parameter),
+                                    BoundaryPointer::Parameter(p, at),
+                                    BoundaryPointer::Unknown,
+                                )
+                                | (
+                                    BoundaryBool::Null(parameter),
+                                    BoundaryPointer::Unknown,
+                                    BoundaryPointer::Parameter(p, at),
+                                ) if parameter == p => BoundaryPointer::Substituted(
+                                    parameter,
+                                    at,
+                                    constant_alignment(&line.text),
+                                ),
+                                _ => BoundaryPointer::Unknown,
+                            };
+                            if !matches!(own, BoundaryPointer::Unknown) {
+                                flow.pointers.insert(register, own);
+                            }
+                        }
+                    }
+                    Instruction::ExtractValue(whole, index) => {
+                        let own = match value(whole, &flow) {
+                            BoundaryOrigin::Aggregate(values) => values
+                                .get(*index)
+                                .cloned()
+                                .unwrap_or(BoundaryOrigin::Unknown),
+                            BoundaryOrigin::CallWhole => BoundaryOrigin::CallPart(*index),
+                            _ => BoundaryOrigin::Unknown,
+                        };
+                        set(&mut flow, line, own);
+                    }
+                    Instruction::InsertValue(_, whole, (_, part), index) => {
+                        let mut values = match value(whole, &flow) {
+                            BoundaryOrigin::Aggregate(values) => values,
+                            _ => Vec::new(),
+                        };
+                        if values.len() <= *index {
+                            values.resize(*index + 1, BoundaryOrigin::Unknown);
+                        }
+                        values[*index] = value(part, &flow);
+                        set(&mut flow, line, BoundaryOrigin::Aggregate(values));
+                    }
+                    Instruction::Call {
+                        is_fast,
+                        callee,
+                        result,
+                        arguments,
+                        ..
+                    } => {
+                        let result_register = line.result.unwrap_or(usize::MAX);
+                        if let Some(register) = line.result {
+                            let own = match result {
+                                Type_::Struct(parts) => BoundaryOrigin::Aggregate(
+                                    (0..parts.len()).map(BoundaryOrigin::CallPart).collect(),
+                                ),
+                                Type_::Void => BoundaryOrigin::Unknown,
+                                _ => BoundaryOrigin::CallWhole,
+                            };
+                            flow.values.insert(register, own);
+                        }
+                        let values: Vec<_> = arguments
+                            .iter()
+                            .map(|it| value(&it.value.1, &flow))
+                            .collect();
+                        let pointers: Vec<_> = arguments
+                            .iter()
+                            .map(|it| pointer(&it.value.1, &flow))
+                            .collect();
+                        if let Llvm::Global(name, 0) = callee {
+                            flow.external_calls.push(BoundaryCall {
+                                result: result_register,
+                                origins: values.clone(),
+                                name: name.clone(),
+                            });
+                        }
+                        if *is_fast {
+                            flow.calls.push((block, result_register, values, pointers));
+                        }
+                    }
+                    Instruction::Return(own) => {
+                        let returned = own.as_ref().map_or_else(
+                            || {
+                                let mut parts: Vec<_> = flow
+                                    .memory
+                                    .iter()
+                                    .filter_map(|(&(root, at), value)| {
+                                        (root == usize::MAX).then_some((at, value.clone()))
+                                    })
+                                    .collect();
+                                parts.sort_by_key(|it| it.0);
+                                match parts.as_slice() {
+                                    [] => BoundaryOrigin::Unknown,
+                                    [(0, value)] => value.clone(),
+                                    _ => BoundaryOrigin::Aggregate(
+                                        parts.into_iter().map(|(_, value)| value).collect(),
+                                    ),
+                                }
+                            },
+                            |it| value(&it.1, &flow),
+                        );
+                        flow.returns.push(returned);
+                    }
+                    Instruction::Phi(_, values) => {
+                        let origins: Vec<_> =
+                            values.iter().map(|(it, _)| value(it, &flow)).collect();
+                        let own = origins.first().cloned().unwrap_or(BoundaryOrigin::Unknown);
+                        let same = origins.iter().all(|it| *it == own);
+                        set(
+                            &mut flow,
+                            line,
+                            if same { own } else { BoundaryOrigin::Unknown },
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        flow
+    }
+
     fn web_drop(&mut self, path: &str, name: &str) -> Step<()> {
         let code = self.code(name)?;
         if code.is_fast
@@ -803,6 +1210,7 @@ impl<'p> Module<'p> {
         if calls.len() != 1 {
             return failed("a web export has another number of fastcc calls");
         }
+        self.check_boundary_call(code, target, &types, result, true)?;
         self.bind(&Symbol::Function(path.into(), Vec::new()), &target.name)?;
         Ok(())
     }
@@ -820,7 +1228,7 @@ impl<'p> Module<'p> {
             .find(|it| it.path.as_deref() == Some(path) && it.is_fast && it.is_internal)
             .ok_or_else(|| Stop::Failed(format!("the C export has no fastcc target for {path}")))?;
         self.check_c_attributes(code, &types, result)?;
-        self.check_c_call(code, target)?;
+        self.check_boundary_call(code, target, &types, result, false)?;
         self.check_c_marshal(code, &types)?;
         self.check_c_guards(code, &types)?;
         self.check_c_result(code, target, result)?;
@@ -866,6 +1274,31 @@ impl<'p> Module<'p> {
                 })
             {
                 return failed("an import shim has another C parameter type");
+            }
+        }
+        let flow = self.boundary_flow(code);
+        let Some(call) = flow
+            .external_calls
+            .iter()
+            .find(|call| self.declaration(&call.name).is_some() && !self.is_runtime(&call.name))
+        else {
+            return failed("an import shim has no data-flow record");
+        };
+        self.check_boundary_origins(
+            code,
+            &call.origins,
+            "an import shim passes direct arguments in another order",
+            false,
+        )?;
+        let returned = flow
+            .returns
+            .last()
+            .ok_or_else(|| Stop::Failed("an import shim has no return value".into()))?;
+        if call.result != usize::MAX {
+            let right = matches!(returned, BoundaryOrigin::CallWhole)
+                || matches!(returned, BoundaryOrigin::Aggregate(parts) if parts.iter().enumerate().all(|(index, it)| matches!(it, BoundaryOrigin::CallPart(at) if *at == index)));
+            if !right {
+                return failed("an import shim fabricates its external result");
             }
         }
         let returns = code
@@ -972,38 +1405,308 @@ impl<'p> Module<'p> {
         Ok(())
     }
 
-    fn check_c_call(&self, code: &Function, target: &Function) -> Step<()> {
+    fn check_boundary_call(
+        &mut self,
+        code: &Function,
+        target: &Function,
+        types: &[Id],
+        result: Id,
+        web: bool,
+    ) -> Step<()> {
         let mut calls = Vec::new();
         for line in code.blocks.iter().flatten() {
             if let Instruction::Call {
                 is_fast: true,
                 callee: Llvm::Global(callee, 0),
-                result,
+                result: own,
                 arguments,
                 ..
             } = &line.does
             {
                 if callee != &target.name {
-                    return failed("a C export calls another fastcc function");
+                    return failed(if web {
+                        "a web export calls another fastcc function"
+                    } else {
+                        "a C export calls another fastcc function"
+                    });
                 }
-                if *result != target.result || arguments.len() != target.parameters.len() {
-                    return failed("a C export call has another signature");
+                if *own != target.result || arguments.len() != target.parameters.len() {
+                    return failed(if web {
+                        "a web export call has another signature"
+                    } else {
+                        "a C export call has another signature"
+                    });
                 }
                 if arguments.iter().any(|it| !it.attributes.is_empty()) {
-                    return failed("a C export call has ABI attributes");
+                    return failed("a boundary call has ABI attributes");
                 }
                 if arguments
                     .iter()
                     .zip(&target.parameters)
                     .any(|(argument, parameter)| argument.value.0 != parameter.ty)
                 {
-                    return failed("a C export call has another parameter type");
+                    return failed("a boundary call has another parameter type");
                 }
-                calls.push(line);
+                calls.push((line, arguments));
             }
         }
         if calls.len() != 1 {
-            return failed("a C export has another number of fastcc calls");
+            return failed(if web {
+                "a web export has another number of fastcc calls"
+            } else {
+                "a C export has another number of fastcc calls"
+            });
+        }
+        let mut flow = self.boundary_flow(code);
+        if web {
+            let arguments: HashSet<_> = calls[0]
+                .1
+                .iter()
+                .filter_map(|it| match it.value.1 {
+                    Llvm::Register(register) => Some(register),
+                    _ => None,
+                })
+                .collect();
+            for parameter in &code.parameters {
+                if parameter.ty == Type_::Pointer && !arguments.contains(&parameter.register) {
+                    flow.values
+                        .insert(parameter.register, BoundaryOrigin::Result);
+                    flow.pointers
+                        .insert(parameter.register, BoundaryPointer::Result(0));
+                }
+            }
+            let result_parameters: HashSet<_> = flow
+                .pointers
+                .iter()
+                .filter_map(|(register, pointer)| {
+                    matches!(pointer, BoundaryPointer::Result(_)).then_some(*register)
+                })
+                .collect();
+            for pointer in flow.pointers.values_mut() {
+                if let BoundaryPointer::Parameter(parameter, at) = *pointer
+                    && result_parameters.contains(&parameter)
+                {
+                    *pointer = BoundaryPointer::Result(at);
+                }
+            }
+            for line in code.blocks.iter().flatten() {
+                let Instruction::Store {
+                    value: (_, own),
+                    to: Llvm::Register(to),
+                    ..
+                } = &line.does
+                else {
+                    continue;
+                };
+                let BoundaryPointer::Result(at) = flow
+                    .pointers
+                    .get(to)
+                    .cloned()
+                    .unwrap_or(BoundaryPointer::Unknown)
+                else {
+                    continue;
+                };
+                let Some(register) = (match own {
+                    Llvm::Register(register) => Some(register),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                if let Some(origin) = flow.values.get(register).cloned() {
+                    flow.memory.insert((usize::MAX, at), origin);
+                }
+            }
+        }
+        let (_, _, origins, pointers) = flow
+            .calls
+            .iter()
+            .find(|(_, _, own, _)| own.len() == calls[0].1.len())
+            .ok_or_else(|| Stop::Failed("the boundary call has no data-flow record".into()))?;
+        self.check_boundary_origins(
+            code,
+            origins,
+            "a boundary call passes direct arguments in another order",
+            web,
+        )?;
+        self.check_boundary_result(code, target, &flow, web)?;
+        if !web {
+            self.check_c_byval(code)?;
+        } else {
+            let expected_arguments = types.iter().try_fold(0usize, |count, ty| -> Step<usize> {
+                let name = self.types.name(*ty);
+                if name.starts_with("core::slice::") || name == "core::str::RefStr" {
+                    Ok(count + 2)
+                } else {
+                    Ok(count + self.form(*ty)?.registers().map_or(1, |it| it.len()))
+                }
+            })?;
+            let result_at = usize::from(origins.len() == expected_arguments + 1);
+            self.check_web_arguments(code, types, result, origins, pointers, result_at)?;
+        }
+        Ok(())
+    }
+
+    fn check_boundary_result(
+        &self,
+        code: &Function,
+        target: &Function,
+        flow: &BoundaryFlow,
+        web: bool,
+    ) -> Step<()> {
+        let result = flow
+            .returns
+            .last()
+            .cloned()
+            .ok_or_else(|| Stop::Failed("a boundary shell has no return".into()))?;
+        let result = if web && matches!(result, BoundaryOrigin::Unknown) {
+            result_memory(flow)
+        } else {
+            result
+        };
+        if target.result == Type_::Void {
+            return Ok(());
+        }
+        let right = match result {
+            BoundaryOrigin::CallWhole => true,
+            BoundaryOrigin::Aggregate(parts) => parts
+                .iter()
+                .enumerate()
+                .all(|(index, own)| matches!(own, BoundaryOrigin::CallPart(at) if *at == index)),
+            _ => false,
+        };
+        if !right {
+            return failed(if web {
+                "a web export returns bytes other than the fastcc result"
+            } else {
+                "a C export returns bytes other than the fastcc result"
+            });
+        }
+        if !code
+            .blocks
+            .iter()
+            .flatten()
+            .any(|it| matches!(it.does, Instruction::Return(_)))
+        {
+            return failed("a boundary shell has no return");
+        }
+        Ok(())
+    }
+
+    fn check_c_byval(&mut self, code: &Function) -> Step<()> {
+        let flow = self.boundary_flow(code);
+        for parameter in &code.parameters {
+            if parameter.ty != Type_::Pointer
+                || parameter
+                    .attributes
+                    .iter()
+                    .any(|it| matches!(it, llvm::Attribute::ByVal(_)))
+            {
+                continue;
+            }
+            let dereferenced = code.blocks.iter().flatten().any(|line| match &line.does {
+                Instruction::Step(_, Llvm::Register(base), (_, Llvm::Number(_)))
+                    if *base == parameter.register =>
+                {
+                    true
+                }
+                Instruction::Load {
+                    from: Llvm::Register(base),
+                    ..
+                } if *base == parameter.register => true,
+                _ => false,
+            });
+            if !dereferenced {
+                continue;
+            }
+            let used = flow.calls.iter().any(|(_, _, origins, _)| {
+                origins.iter().any(|it| {
+                    matches!(it, BoundaryOrigin::Parameter(register, _) if *register == parameter.register)
+                })
+            });
+            if used {
+                return failed("a C aggregate argument is missing byval");
+            }
+        }
+        Ok(())
+    }
+
+    /// Direct incoming registers are not a useful ordering signal after the
+    /// shell has unpacked an aggregate.  Check the independent source origins
+    /// instead.  A source parameter may occur more than once only when it is
+    /// an explicitly copied C aggregate, and its fields must be consumed in
+    /// increasing order.
+    fn check_boundary_origins(
+        &self,
+        code: &Function,
+        origins: &[BoundaryOrigin],
+        why: &str,
+        allow_pointer_aggregate: bool,
+    ) -> Step<()> {
+        let byval = |register| {
+            code.parameters.iter().any(|parameter| {
+                parameter.register == register
+                    && parameter
+                        .attributes
+                        .iter()
+                        .any(|it| matches!(it, llvm::Attribute::ByVal(_)))
+            })
+        };
+        let mut seen: HashMap<usize, u64> = HashMap::new();
+        for origin in origins {
+            let BoundaryOrigin::Parameter(parameter, offset) = origin else {
+                continue;
+            };
+            if let Some(previous_offset) = seen.insert(*parameter, *offset)
+                && ((!byval(*parameter) && !allow_pointer_aggregate) || *offset <= previous_offset)
+            {
+                return failed(why);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_web_arguments(
+        &mut self,
+        code: &Function,
+        types: &[Id],
+        _result: Id,
+        origins: &[BoundaryOrigin],
+        pointers: &[BoundaryPointer],
+        result_at: usize,
+    ) -> Step<()> {
+        let mut at = result_at;
+        for ty in types {
+            let name = self.types.name(*ty);
+            if name.starts_with("core::slice::") || name == "core::str::RefStr" {
+                let [
+                    BoundaryOrigin::Parameter(pointer, _),
+                    BoundaryOrigin::Parameter(length, _),
+                ] = origins
+                    .get(at..at + 2)
+                    .ok_or_else(|| Stop::Failed("a web slice has no pair".into()))?
+                else {
+                    return failed("a web slice has another argument pair");
+                };
+                if !matches!(pointers.get(at), Some(BoundaryPointer::Parameter(_, _)))
+                    || code
+                        .parameters
+                        .iter()
+                        .any(|it| it.register == *length && it.ty != Type_::Int(32))
+                {
+                    return failed("a web slice loses its pointer or length");
+                }
+                let _ = pointer;
+                at += 2;
+            } else {
+                let count = self.form(*ty)?.registers().map_or(1, |it| it.len());
+                let own = origins
+                    .get(at..at + count)
+                    .ok_or_else(|| Stop::Failed("a web value is missing".into()))?;
+                if own.iter().any(|it| matches!(it, BoundaryOrigin::Unknown)) {
+                    return failed("a web value loses bytes");
+                }
+                at += count;
+            }
         }
         Ok(())
     }
@@ -1111,63 +1814,164 @@ impl<'p> Module<'p> {
     }
 
     fn check_c_guards(&self, code: &Function, types: &[Id]) -> Step<()> {
-        let mut has_abort = false;
-        let mut has_branch = false;
-        let mut has_null_test = false;
-        let mut has_nonzero_test = false;
-        let mut has_guard_and = false;
-        let mut has_null_substitution = false;
-        let mut has_variant_switch = false;
-        for block in &code.blocks {
-            for line in block {
-                match &line.does {
-                    Instruction::Call {
-                        callee: Llvm::Global(name, 0),
-                        ..
-                    } if name == "mir2llvm_abort" => has_abort = true,
-                    Instruction::Branch(..) => has_branch = true,
-                    Instruction::Compare(llvm::Compare::Eq, Type_::Pointer, _, Llvm::Number(0))
-                    | Instruction::Compare(llvm::Compare::Eq, Type_::Pointer, Llvm::Number(0), _) => {
-                        has_null_test = true
-                    }
-                    Instruction::Compare(llvm::Compare::Ne, Type_::Int(64), _, Llvm::Number(0))
-                    | Instruction::Compare(llvm::Compare::Ne, Type_::Int(64), Llvm::Number(0), _) => {
-                        has_nonzero_test = true
-                    }
-                    Instruction::Binary(llvm::Integer::And, _, Type_::Int(1), _, _) => {
-                        has_guard_and = true
-                    }
-                    Instruction::Switch(..) => has_variant_switch = true,
-                    _ => {}
+        let flow = self.boundary_flow(code);
+        let Some((call_block, _, call_origins, call_pointers)) = flow.calls.first() else {
+            return failed("a C shell has no call for its guard");
+        };
+        let slice_count = types
+            .iter()
+            .filter(|ty| {
+                let name = self.types.name(**ty);
+                name.starts_with("core::slice::RefSlice<")
+                    || name.starts_with("core::slice::MutSlice<")
+                    || name.starts_with("core::str::RefStr<")
+            })
+            .count();
+        let mut guards = 0;
+        for (block, lines) in code.blocks.iter().enumerate() {
+            let Some(Instruction::Branch(Llvm::Register(condition), yes, no)) =
+                lines.last().map(|it| &it.does)
+            else {
+                continue;
+            };
+            let Some(bool) = flow.bools.get(condition) else {
+                continue;
+            };
+            let BoundaryBool::And(left, right) = bool else {
+                continue;
+            };
+            let (pointer, length) = match (&**left, &**right) {
+                (BoundaryBool::Null(pointer), BoundaryBool::NonZero(length))
+                | (BoundaryBool::NonZero(length), BoundaryBool::Null(pointer)) => {
+                    (*pointer, *length)
                 }
-                if line.text.contains("inttoptr (i64 ") && line.text.contains(" to ptr") {
-                    has_null_substitution = true;
-                }
+                _ => continue,
+            };
+            let yes = *code
+                .labels
+                .get(yes)
+                .ok_or_else(|| Stop::Failed("a C guard names no block".into()))?;
+            let no = *code
+                .labels
+                .get(no)
+                .ok_or_else(|| Stop::Failed("a C guard names no block".into()))?;
+            let yes_abort = self.reaches_abort(code, yes);
+            let no_abort = self.reaches_abort(code, no);
+            let (abort, good) = match (yes_abort, no_abort) {
+                (true, false) => (yes, no),
+                (false, true) => (no, yes),
+                _ => continue,
+            };
+            if self.reaches(code, abort, *call_block)
+                || !self.reaches(code, good, *call_block)
+                || !self.dominates(code, block, *call_block)
+            {
+                return failed("a C slice guard does not dominate its fastcc call");
             }
+            let pointer_is_substituted = call_origins
+                .iter()
+                .zip(call_pointers)
+                .any(|(origin, pointer_value)| {
+                    matches!(origin, BoundaryOrigin::Parameter(parameter, _) if *parameter == pointer)
+                        && matches!(pointer_value, BoundaryPointer::Substituted(parameter, _, _) if *parameter == pointer)
+                });
+            if pointer_is_substituted {
+                guards += 1;
+            } else {
+                return failed("a C slice lacks its null alignment substitution");
+            }
+            let _ = length;
         }
-        // Only the MIR slice types use a pointer/length pair.  Handles and
-        // opaque pointers have the same surface registers but intentionally
-        // have no null-plus-length rule.
-        let has_slice = types.iter().any(|ty| {
-            let name = self.types.name(*ty);
-            name.starts_with("core::slice::RefSlice<")
-                || name.starts_with("core::slice::MutSlice<")
-                || name.starts_with("core::str::RefStr<")
-        });
-        if has_slice
-            && (!has_abort
-                || !has_branch
-                || !has_null_test
-                || !has_nonzero_test
-                || !has_guard_and
-                || !has_null_substitution)
-        {
+        if guards < slice_count {
             return failed("a C slice is missing its null and nonzero-length guard");
         }
-        if has_variant_switch && !has_abort {
-            return failed("a C enum check has no abort path");
+        for (block, lines) in code.blocks.iter().enumerate() {
+            let Some(Instruction::Switch(_, other, _)) = lines.last().map(|it| &it.does) else {
+                continue;
+            };
+            let other = *code
+                .labels
+                .get(other)
+                .ok_or_else(|| Stop::Failed("a C enum check names no block".into()))?;
+            if !self.reaches_abort(code, other) || self.reaches(code, other, *call_block) {
+                return failed("a C enum check has no aborting default path");
+            }
+            if !self.dominates(code, block, *call_block) {
+                return failed("a C enum check does not dominate its fastcc call");
+            }
         }
         Ok(())
+    }
+
+    fn successors(&self, code: &Function, block: usize) -> Vec<usize> {
+        let Some(line) = code.blocks.get(block).and_then(|it| it.last()) else {
+            return Vec::new();
+        };
+        let labels = |all: &[String]| {
+            all.iter()
+                .filter_map(|it| code.labels.get(it).copied())
+                .collect()
+        };
+        match &line.does {
+            Instruction::Jump(label) => labels(std::slice::from_ref(label)),
+            Instruction::Branch(_, yes, no) => labels(&[yes.clone(), no.clone()]),
+            Instruction::Switch(_, other, cases) => {
+                let mut all = vec![other.clone()];
+                all.extend(cases.iter().map(|it| it.1.clone()));
+                labels(&all)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn reaches(&self, code: &Function, from: usize, to: usize) -> bool {
+        let mut open = vec![from];
+        let mut seen = HashSet::new();
+        while let Some(block) = open.pop() {
+            if block == to {
+                return true;
+            }
+            if !seen.insert(block) {
+                continue;
+            }
+            open.extend(self.successors(code, block));
+        }
+        false
+    }
+
+    fn reaches_abort(&self, code: &Function, from: usize) -> bool {
+        let mut open = vec![from];
+        let mut seen = HashSet::new();
+        while let Some(block) = open.pop() {
+            if !seen.insert(block) {
+                continue;
+            }
+            if code.blocks[block].iter().any(|line| {
+                matches!(&line.does, Instruction::Call { callee: Llvm::Global(name, 0), .. } if name == "mir2llvm_abort")
+            }) {
+                return true;
+            }
+            open.extend(self.successors(code, block));
+        }
+        false
+    }
+
+    fn dominates(&self, code: &Function, dominator: usize, target: usize) -> bool {
+        if dominator == 0 {
+            return true;
+        }
+        let mut open = vec![0];
+        let mut seen = HashSet::new();
+        while let Some(block) = open.pop() {
+            if block == dominator || !seen.insert(block) {
+                continue;
+            }
+            if block == target {
+                return false;
+            }
+            open.extend(self.successors(code, block));
+        }
+        true
     }
 
     fn check_c_result(&self, code: &Function, target: &Function, result: Id) -> Step<()> {
@@ -1969,6 +2773,40 @@ fn is_no(code: &Function) -> Step<()> {
         }
         _ => failed("a hint that does something"),
     }
+}
+
+fn shift_origin(origin: &BoundaryOrigin, offset: u64) -> Option<BoundaryOrigin> {
+    match origin {
+        BoundaryOrigin::Parameter(parameter, at) => Some(BoundaryOrigin::Parameter(
+            *parameter,
+            at.saturating_add(offset),
+        )),
+        BoundaryOrigin::Result => Some(BoundaryOrigin::Result),
+        _ if offset == 0 => Some(origin.clone()),
+        _ => None,
+    }
+}
+
+fn result_memory(flow: &BoundaryFlow) -> BoundaryOrigin {
+    let mut parts: Vec<_> = flow
+        .memory
+        .iter()
+        .filter_map(|(&(root, at), value)| (root == usize::MAX).then_some((at, value.clone())))
+        .collect();
+    parts.sort_by_key(|it| it.0);
+    match parts.as_slice() {
+        [] => BoundaryOrigin::Unknown,
+        [(0, value)] => value.clone(),
+        _ => BoundaryOrigin::Aggregate(parts.into_iter().map(|(_, value)| value).collect()),
+    }
+}
+
+fn constant_alignment(text: &str) -> u64 {
+    text.split("inttoptr (i64 ")
+        .nth(1)
+        .and_then(|it| it.split_whitespace().next())
+        .and_then(|it| it.parse().ok())
+        .unwrap_or(0)
 }
 
 /// A static's first bytes, where some may be anything, and the addresses in it.
