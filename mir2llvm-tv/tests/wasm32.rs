@@ -871,3 +871,29 @@ fn what_is_never_reached_with_64_bits() {
         "MIR does a `transmute` between two sizes next",
     );
 }
+
+#[test]
+fn a_static_indexed_after_a_branch() {
+    let mir = "fn t::f(_0: bool) -> u8 {
+        term t0 = [u8; 2] let _1: non_null let _2: usize let _3: u8
+        _1 = static_pointer t::TABLE
+        cond _0 { _2 = 0:usize } else { _2 = 1:usize }
+        _3 = load *(_1: t0)[_2]
+        return _3
+    }
+    static t::TABLE: t0 { term t0 = [u8; 2] initial construct t0.0(1:u8, 2:u8) }";
+    catches(mir, "\\01\\02", "\\01\\03", "byte 1 of t::TABLE");
+}
+
+#[test]
+fn nearest_with_ties_away_from_zero() {
+    for ty in ["f32", "f64"] {
+        let mir = format!(
+            "fn t::f(_0: {ty}) -> {ty} {{
+            let _1: {ty} _1 = to_whole.strict.ties_away {ty} _0 return _1
+        }}"
+        );
+        catches(&mir, "fcmp oge", "fcmp ogt", "the result");
+        catches(&mir, "1.0,", "0x4000000000000000,", "the result");
+    }
+}

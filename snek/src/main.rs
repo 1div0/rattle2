@@ -59,6 +59,8 @@ mod test;
 #[cfg(all(unix, feature = "rs"))]
 mod tester;
 mod toolchain;
+#[cfg(feature = "tv")]
+mod tv;
 #[cfg(unix)]
 mod unix;
 mod upstream;
@@ -376,6 +378,9 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Validate LLVM IR against the MIR of [rs] exports with Z3 and Bitwuzla, before optimization
+    #[cfg(feature = "tv")]
+    Tv(tv::Task),
     /// Plan and bump the next release of a Cargo workspace
     ///
     /// The `[release]` of the snek.toml at the repository's root has its ceilings, groups and hooks. All of this is tested, and no
@@ -1935,6 +1940,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),
+        #[cfg(feature = "tv")]
+        Task::Tv(task) => tv::run(task),
         #[cfg(feature = "ffi")]
         Task::Ffi(task) => ffi::run(task).map(|()| ExitCode::SUCCESS),
     }
