@@ -65,6 +65,8 @@ pub enum Private {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reg {
     Term(T),
+    /// This, or poison unless the second holds. It belongs to the register, as the same term may be fine in another.
+    Lane(T, T),
     Private(Private),
     Undef,
     Poison,
@@ -299,8 +301,6 @@ pub struct Walk<'m, 'p> {
     /// Where LLVM's `noalias` parameters are, and what was read and written through each address.
     pub exclusive: Vec<T>,
     pub accesses: Vec<(T, u64, bool)>,
-    /// Lanes at an index that may be past the end, and when they aren't.
-    pub poison: HashMap<T, T>,
     /// The only object that may be written while a loop that fills one is read.
     pub filling: Option<usize>,
     /// While an operator goes through the lanes of a vector at 32 bits, what each lane needs to have a result.
@@ -584,12 +584,13 @@ impl<'p> Walk<'_, 'p> {
             let is_set = match *self.m.terms.node(atom) {
                 Node::Load(space, address, offset) => {
                     let bytes = i64::from(self.m.terms.width(atom) / 8);
-                    let mut all = 0..bytes;
-                    all.all(|at| {
-                        state
-                            .marks
-                            .contains(&Mark::Byte(space, address, offset + at))
-                    })
+                    let mut is_set = true;
+                    for at in offset..offset + bytes {
+                        is_set = is_set
+                            && (state.marks.contains(&Mark::Byte(space, address, at))
+                                || self.is_marked(state, atom, (space, address, at)));
+                    }
+                    is_set
                 }
                 _ => !self.raw.contains(&atom),
             };
@@ -602,6 +603,37 @@ impl<'p> Walk<'_, 'p> {
         }
         Rc::make_mut(&mut state.marks).insert(Mark::Term(it));
         Ok(())
+    }
+
+    /// Leaves it to the solvers whether MIR read this byte through an address that is only written in another way. It gives `false` if
+    /// MIR read nothing there is to compare with.
+    fn is_marked(&mut self, state: &State, atom: T, byte: (Space, T, i64)) -> bool {
+        let (space, address, offset) = byte;
+        let mut others: Vec<(T, i64)> = Vec::new();
+        for it in state.marks.iter() {
+            if let Mark::Byte(own, other, at) = *it
+                && own == space
+                && self.m.terms.width(other) == self.m.terms.width(address)
+            {
+                others.push((other, at));
+            }
+        }
+        others.sort_unstable();
+        let own = self.m.terms.plus(address, offset);
+        let mut any = self.m.terms.bit(false);
+        for (other, at) in others {
+            let other = self.m.terms.plus(other, at);
+            let is_it = self.m.terms.equal(own, other);
+            any = self.m.terms.or(any, is_it);
+        }
+        if self.m.terms.is_false(any) {
+            return false;
+        }
+        let name = self.m.describe(atom);
+        self.must(state, any, &|| {
+            format!("LLVM computes with {name}, which may have no value")
+        });
+        true
     }
 
     // ---- Memory of LLVM's own
@@ -844,9 +876,7 @@ impl<'p> Walk<'_, 'p> {
         let size = llvm::stored_bytes(ty, self.m.llvm.target)?;
         let mut rope = Rope::new();
         match it {
-            Reg::Term(it) if self.poison.contains_key(it) => {
-                return Err("storing what may be poison".into());
-            }
+            Reg::Lane(..) => return Err("storing what may be poison".into()),
             Reg::Term(it) if self.m.terms.width(*it).is_multiple_of(8) => {
                 rope.push_term(&self.m.terms, *it)
             }

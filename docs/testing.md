@@ -114,6 +114,29 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 - **Endless work**: a type's name could double with each level, and a function could need a copy for each of endlessly many types. The first now has a bound, and the second is refused.
 - **Refused for nothing**: a `dyn` whose code is written for each table that could be behind it, also calls what only some of them have. The others are now left out.
 
+## Random programs through all that runs MIR
+
+`just fuzz-mir` writes random programs, and compares what each way to run them answers for the same inputs. This is **tested**, and proves nothing: Rattle's proof ends at MIR, and a mistake that no seed reaches stays unseen.
+
+| | What it writes | Where | What has to agree |
+|---|---|---|---|
+| `--tier1` | MIR, as text | Any host | `mir2llvm` at `-O0` with its checks and AddressSanitizer, and at `-O3` with every fact; `mir2rs` in debug and release; both `mir2llvm` builds for wasm32, for what it takes there |
+| `--tier2` | Rattle, compiled with no proof | x86-64 and ARM64 Linux | The same but wasm32, and Rattle's interpreter |
+
+- **The validator** gets the functions too: [`mir2llvm-tv`](mir2llvm.md#each-function-against-its-mir) says whether the IR before `opt` means what the MIR does, for x86-64 Linux and in Tier 1 also for wasm32. A verdict of "wrong" or a refusal fails the run. One that no solver reaches in a second is **open**: the run counts those and goes on.
+- **Not all functions go to it.** It has no invariants for loops and guesses which of LLVM's memory is for which local, so it calls some right code wrong, such as an enum that is written in a branch. The generator marks those, and only runs them.
+- **`--validated`** has only functions that the validator can take, and fails unless it validates each one, for each target that it runs on. An open verdict fails too, and some multiplications always stay open, so not every seed passes.
+- **What Tier 1 writes**: integers of every width, strict and wrapping operators, casts, floats, SIMD, memory, calls, branches and loops. On wasm32, an operator that overflows only at 32 bits has to trap.
+- **What Tier 2 writes**: structs, enums with niches, generics, `dyn`, closures, arrays, slices, `Vec`, integers up to 128 bits, floats, `Simd`, and atomics of one thread. Every operator gets operands that it is defined for, because nothing proves that.
+- **What it never compares**: padding, and the bits of a NaN, which no two of these promise to be the same. A function gives a hash of its own variables.
+- **When they differ**, it takes parts out for as long as it still fails, and writes what is left to `.tmp/fuzz`, with the command that does it again. Fix the bug, and add that program to the tests of the crate that had it.
+- **How long**: `--seeds N` for so many programs, `--minutes M` for so much time, `--start SEED` for the first seed, and `--functions N` for how many functions each has. `just ci` runs two small programs of each tier, with fixed seeds: one with `--validated`, and one that also has functions which only run.
+
+It found no wrong answer of `mir2llvm` or `mir2rs` so far. What it did find is fixed, each with a test:
+
+- **LLVM 23 aborts without optimizations** on a signed saturating sum of 128 bits in a block that a branch on `x <= x` leaves out. Both `mir2llvm` and a debug build of `mir2rs` hit it, and now write such sums another way.
+- **`mir2llvm-tv` called right code wrong**, or never got done with it: a loop on wasm32 that would trap with its first number, a swizzle by a known index or of one number, and a byte at an index that LLVM and MIR have in two forms.
+
 ## Programs that others wrote
 
 The third-party benchmark requires x86-64 Linux because Rattle's native backend builds `/verdicts/bench.run` for x86-64.
