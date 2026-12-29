@@ -694,6 +694,25 @@ fn each_answer_is_at_its_place() {
 }
 
 #[test]
+fn a_run_reuses_its_busy_cargo_directory() {
+    let folder = TempDir::new().unwrap();
+    let scratch = Scratch::new(folder.path(), 1).unwrap();
+    let first = scratch.target("no-avx2-fma").unwrap();
+    let persistent = first.folder.clone();
+    let other = Scratch::new(folder.path(), 1).unwrap();
+    let private = other.target("no-avx2-fma").unwrap();
+    assert!(private.folder.starts_with(&other.folder));
+    drop(other);
+    assert!(!private.folder.exists());
+    let second = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| scratch.target("no-avx2-fma").unwrap());
+        drop(first);
+        waiter.join().unwrap()
+    });
+    assert_eq!(second.folder, persistent);
+}
+
+#[test]
 fn a_run_leaves_nothing() {
     let folder = TempDir::new().unwrap();
     let root = folder.path();
