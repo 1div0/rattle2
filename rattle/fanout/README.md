@@ -94,7 +94,7 @@ moq put its own ring in [a whole relay](https://github.com/moq-dev/moq/pull/1320
 
 | Claim | How we know |
 |---|---|
-| What `fanout` and `worker` promise [above](#fanout) and [below](../worker/README.md#workers) | **Proven** by Rattle, about their MIR only |
+| What [`fanout`](#fanout) and [`worker`](../worker/README.md#workers) promise | **Proven** by Rattle, about their MIR only |
 | Their translation, [`rattle-worker`](../../worker)'s queues, and [the wrapper](../../parity/relay/moq-net/designs.rs) that turns groups into messages and wakes viewers | **Tested** only. On one thread, each viewer gets each frame in order, also [with groups of many frames](../../parity/relay/tests/groups.rs), at 4 workers. That noticed all six bugs that we planted in the wrapper by hand, which no recipe repeats. With threads, only the real relay ran it, and lost no group in these runs |
 | The counts | **Measured.** In Valgrind the benchmark fails unless every group came through the log. In the real relay 94% did, and the rest came while viewers were still joining |
 

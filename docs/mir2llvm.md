@@ -11,7 +11,9 @@
 | `mir2llvm` writes the same MIR for wasm32, as [a package for JavaScript](#for-the-web) where whatever overflows at 32 bits traps | **Tested** in Node, Bun and Chromium against Rattle's interpreter. Rattle's proof is about 64 bits. [What is validated](#what-is-validated-for-wasm32) are the functions of ten crates before `opt`, and nothing of the JavaScript |
 <!-- /proven -->
 
-[`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++ and Go**, with no Rust in between, and Python is to follow. `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. [What it lacks](#what-it-lacks-for-a-binding) is below.
+**Contents:** [Hosted Rust shims](#a-program-that-calls-rust) · [SMT validation (`mir2llvm-tv`)](#each-function-against-its-mir) · [Build speed](#how-fast-it-builds) · [Runtime speed](#what-it-builds) · [Optimization facts](#what-llvm-is-told) · [Target platforms](#every-platform) · [Debug lines](#lines-for-a-debugger) · [WebAssembly (`snek js`)](#for-the-web) · [Limits](#what-it-lacks-for-a-binding)
+
+[`mir2llvm`](../mir2llvm) writes LLVM's IR, as text, from the same MIR as `mir2rs`, without `rustc`. **It builds what [`snek ffi`](snek-ffi.md#other-languages-without-rust2) writes for C, C++, Go, Swift, Python, Kotlin, Node, and React Native** with no Rust in between, plus wasm32 packages via [`snek js`](#for-the-web). `mir2rs` stays for callers in Rust, which can then move to Rattle crate by crate. [What it lacks](#what-it-lacks-for-a-binding) is below.
 
 **The goals are build time, correctness, and closing the measured runtime gap to Rattle's `-O3` compiler.** Under the hybrid LLVM-first short-term strategy (`kixel-ai/rattle#27`), `mir2llvm` is planned to carry new MIR hardware ops added in the fork and an explicit opt-in hosted x86-64 Linux execution path (not yet implemented in `snek`) while Rattle's verified `x86-model` backend stays intact for self-hosting (with the compiler binary itself trusted) and verified x86-64 defaults. Rattle's **proof** stops at 64-bit MIR. `mir2llvm-tv` **SMT-validates** the translation to LLVM IR before `opt` for the crates and MIR files in [`coverage.toml`](../mir2llvm-tv/coverage.toml) on x86-64 Linux and wasm32. For floats it checks only that the operators and operands match. Operations outside that coverage, hosted programs, LLVM lowering (`opt`/`llc`), the C runtime, and hosted shims are **tested** only.
 
@@ -204,7 +206,7 @@ Rattle's own compiler at `-O3`, which exists only for x86-64 and always uses AVX
 | `moq_track` | 67.7 M, 5.4–5.5 ms |
 
 - **On the two large crates it is a tie with `mir2rs`**, within about 3% on each host. Both are LLVM on the same MIR.
-- `h264_transform` takes 7% to 43% fewer cycles than `mir2rs` through C. LLVM's vector types took 290 lines in place of the 1,306 of [`simd.rs`](../mir2rs-rt/src/simd.rs). From Rust, `mir2rs` wins that back in two of four columns, by inlining.
+- `h264_transform` takes 7% to 43% fewer cycles than `mir2rs` through C. LLVM's vector types need far less lowering code ([`vector.rs`](../mir2llvm/src/vector.rs)) than `mir2rs`'s per-ISA intrinsics ([`simd.rs`](../mir2rs-rt/src/simd.rs)). From Rust, `mir2rs` wins that back in two of four columns, by inlining.
 - **A call through C costs small functions more than any fact gains**: with `mir2rs` on both sides, `varint` takes 28% to 45% longer through C than from Rust, by the least times above.
 - **Rattle's own compiler makes faster code than `mir2llvm` for the same processors on five of six**, by 8% to 39% of the cycles, and slower on `wire_simd`. On `moq_wire` it runs 29% fewer instructions. Its allocator is a part of that: `mimalloc` in place of glibc's took 7% off the instructions of `mir2rs`.
 
@@ -245,7 +247,7 @@ What each step changed in the whole program:
 
 **It is a store that the next load has to wait for, in LLVM's code, and not how we write the IR.** `forward` ends in one 32-byte store. LLVM's x86 backend splits it in two, as its value is two halves put together. `quant` then loads all 32 bytes at once, which the processor can't take from two stores that are still under way. On a Core Ultra 7 270K Plus, 4.8 million calls of both take 384 M cycles with `x86-64-v3` and 265 M without, and `ld_blocks.store_forward` counts one for each. With `quant` on another block it is 134.6 M against 205 M, and with the store kept whole 167 M. A Ryzen 9 9950X shows the same, with 437 M against 396 M.
 
-`mir2rs` has it too, as it is the same LLVM. A whole program doesn't, as LLVM inlines both: there `x86-64-v3` takes about a third fewer cycles. [#628](https://github.com/kixel-ai/rattle2/issues/628) has the rest.
+`mir2rs` has it too, as it is the same LLVM. A whole program doesn't, as LLVM inlines both: there `x86-64-v3` takes about a third fewer cycles. [#628](https://github.com/kixel-ai/snek/issues/628) has the rest.
 
 ### What the facts gain
 
@@ -469,7 +471,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 
 ## For the web
 
-**This is the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/rattle2/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2rs):
+**This is the backend of `snek js`**, as we recommended and [the maintainer accepted](https://github.com/kixel-ai/snek/pull/558#issuecomment-8133626148). `Target::Wasm32` writes the same MIR for `wasm32-unknown-unknown`, with a linear memory and an allocator of its own, and on MoQ's cores [it is smaller and faster at once](#beside-mir2rs):
 
 - **23% to 56% fewer gzipped bytes** for a package of the same exports, with all of its JavaScript, at `-Oz`.
 - **1.6 to 5.1 times as fast** on the recorded cases of MoQ's five larger cores at `-Oz`, and 2.5 to 8.4 at `-O3`, which is as fast as `mir2rs` through `rustc`.
@@ -491,12 +493,10 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 `just llvm-web` runs all of that, and `just ci` does when one of its files changes. To make a package:
 
 ```sh
-nix develop .#llvm --command cargo run --release -p mir2llvm --example web -- .tmp/web rattle/moq_auth rattle/moq_wire --size
+just js moq_auth moq_wire --size --out .tmp/web   # or `just js FOLDER` for a library.toml folder
 ```
 
-`just js FOLDER` builds the [library of several crates](snek-ffi.md#a-library-of-several-crates) in that folder, with only the exports that its `library.toml` picks.
-
-The example joins the crates to one module, as `snek js` does. Without `--size` it is at `-O3`. `--export PATH` leaves out all other exports, and `--features +simd128` takes 2 to 3% off `moq_auth` and `moq_wire` where an engine has SIMD.
+`snek js` joins the crates into one module (at `-O3` without `--size`). For single-export or custom-feature experiments (`--export PATH`, `--features +simd128`), use `nix develop .#llvm --command cargo run --release -p mir2llvm --example web -- ...`; `+simd128` takes 2 to 3% off `moq_auth` and `moq_wire` where an engine has SIMD.
 
 ### Handles, regions and arenas
 
@@ -528,7 +528,7 @@ An arena isn't faster for small requests: [neither below](#beside-mir2rs) gains 
 
 ### At 32 bits
 
-Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
+Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md). So nothing that a proof said goes to LLVM on this target, as with `mir2rs`:
 
 - **Each `.strict` operator, division, shift and cast is tested, and traps** in place of an overflow. The text has no `nsw`, `nuw`, `nneg`, `inbounds`, `!range` or `llvm.assume`, and `Options` refuses facts. Traps of the checks that the 64-bit proof covers never happen.
 - **Sizes and offsets are [`rattle-lower`'s](../rattle-lower) for 32 bits**, for types, statics, and constants that `size_of` gives. A lent `usize` or `isize` slice therefore has a four-byte stride, and JavaScript must fill it with `Uint32Array` or `Int32Array`-width values.
@@ -537,7 +537,7 @@ Rattle proves its library for 64 bits, and [can't for 32 yet](https://github.com
 
 By the name of the construct, and of the function that has it:
 
-- A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](https://github.com/kixel-ai/rattle2/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
+- A constant or a static of an `usize` or `isize` past 32 bits, and whatever else [needs 64](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md#what-needs-64-bits). That includes each negative constant of an `isize`, as MIR has those as large numbers.
 - A static with an address inside of another static, but for its start. Rattle counts how far in it is by the layouts of 64 bits.
 - `Atomic<u64>` and `Atomic<i64>`, and `to_le_bytes` and its like of an `usize` or `isize`, which have 8 bytes.
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so a package reads the `.rt` files of its crates, by the hashes that the proof has of them, and refuses any `BITS` that isn't of a type with a fixed size. In the library only `{:p}` reads it, which is refused where a program can reach it.
@@ -568,7 +568,7 @@ By the name of the construct, and of the function that has it:
 | `moq_track` | 73 | 165,355 / 176,014 | 98,895 / 112,523 | 146,919 / 160,547 | 36% |
 | `qmux` | 52 | 149,936 / 160,473 | 82,746 / 96,260 | 115,482 / 128,996 | 40% |
 
-The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/rattle2/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
+The `moq_wire` package with only its generic `read` and `write` exports is 44,214 bytes of Wasm and 59,139 bytes with the four files that a page loads, gzipped for wasm32 at `-Oz`. That is above [#173](https://github.com/kixel-ai/snek/issues/173)'s 40 kB lite-07 target. The package therefore also exports additive `read_*` and `write_*` entrypoints for GROUP, DATAGRAM, SETUP, ANNOUNCE, SUBSCRIBE, TRACKS and GOAWAY. Those fourteen per-message exports measure 26,309 bytes of Wasm and 39,725 bytes with the four files. The generic exports remain for compatibility.
 
 **Modules of only the recorded cases**, `-Oz` / `-O3`, with the JavaScript that lends a slice. That is 820 bytes, but the former backend's column was measured with an earlier 415. This is the only comparison with `mir2rs`, which has no JavaScript for objects:
 
