@@ -120,6 +120,16 @@ pub fn hash_of(bytes: &[u8]) -> String {
     hash.iter().map(|it| format!("{it:02x}")).collect()
 }
 
+/// The hash of these parts, each after its length, as `snek` takes that of several.
+pub fn hash_of_parts(parts: &[String]) -> String {
+    let mut whole = Vec::new();
+    for part in parts {
+        whole.extend((part.len() as u64).to_le_bytes());
+        whole.extend(part.as_bytes());
+    }
+    hash_of(&whole)
+}
+
 /// The JSON of the package of the crate in this folder, which has the hash that the folder says.
 pub fn json(folder: &Path) -> Result<Vec<u8>> {
     json_from(&store()?, folder)

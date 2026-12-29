@@ -6,9 +6,9 @@ use crate::{DOC_LINTS, LINTS, runtime};
 use rattle_ir::modules;
 use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
+use rattle_ir::stdlib;
 use rattle_lower::library::Library;
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -337,19 +337,11 @@ fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
         .and_then(toml::Value::as_table)
         .or_else(|| bundled.get("rattle").and_then(toml::Value::as_table))
         .ok_or("snek.toml has no [rattle]")?;
-    let mut parts = Vec::new();
-    parts.push(string(rattle, "commit")?);
-    let hosts = rattle
-        .get("hosts")
-        .and_then(toml::Value::as_table)
-        .ok_or("snek.toml [rattle] has no hosts")?;
-    parts.push(hosts.len().to_string());
-    for (host, value) in hosts {
-        let value = value.as_table().ok_or("a Rattle host is not a table")?;
-        parts.push(host.clone());
-        parts.push(string(value, "compiler")?);
-        parts.push(string(value, "stdlib")?);
-    }
+    // Not the bundle of any host, as in `settings` of `snek/src/repo.rs`.
+    let mut parts = vec![
+        string(rattle, "commit")?,
+        stdlib::digest(include_str!("../../rattle/steps.py"))?,
+    ];
     let crates_root = repository.join(
         root.get("crates_dir")
             .and_then(toml::Value::as_str)
@@ -413,7 +405,7 @@ fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
             parts.push(value.to_owned());
         }
     }
-    Ok(hash_parts(&parts))
+    Ok(proof::hash_of_parts(&parts))
 }
 
 fn string(table: &toml::Table, name: &str) -> Result<String> {
@@ -562,19 +554,6 @@ fn library_chain(
     repository: &Path,
 ) -> Result<Vec<String>> {
     chain(folder, crates_root, crates, external, repository, false)
-}
-
-fn hash_parts(parts: &[String]) -> String {
-    let mut hasher = Sha256::new();
-    for part in parts {
-        hasher.update((part.len() as u64).to_le_bytes());
-        hasher.update(part.as_bytes());
-    }
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// Beside `mir.rs`, where each of its lines is from, as [`crate::Map`] reads it.

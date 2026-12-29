@@ -14,7 +14,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
 1. **Bundle static `rattle_format` and `antt` binaries in `stdlib`:**
    - Build `antt` as a **static** executable on both `x86_64-linux` (`x86_64-unknown-linux-musl`) and `aarch64-linux` (`aarch64-unknown-linux-musl`) in [`rattle/stdlib.sh`](/rattle/stdlib.sh) — rather than reusing the existing dynamically linked `cargo build --release` binary — verify it with `rattle/static.sh`, and bundle it as `stdlib/antt` (recording its license notice if needed). Include native `antt` and `rattle_format` in the ARM64 macOS bundle as well.
    - Compile `rattle_format` (`tools/format/cli/src/main.rt`, depending only on `compiler/{base,base/walk,syntax}` + `library/std`) alongside `mirtext`/`interpret`/`lines` in [`rattle/steps.py`](/rattle/steps.py), [`rattle/hosted/compiler.py`](/rattle/hosted/compiler.py) (invoked by [`rattle/packages.sh`](/rattle/packages.sh)), and [`rattle/bootstrap-arm64-tools.sh`](/rattle/bootstrap-arm64-tools.sh) (verified static via `rattle/static.sh`), bundling it as `stdlib/rattle_format`.
-   - Rebuild and upload the `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` `stdlib` tarballs and update [`snek.toml`](/snek.toml) (plus affected `sources.sha256` hashes if landing before [`/quest/m9/decouple-sources-sha256-churn.md`](/quest/m9/decouple-sources-sha256-churn.md)). Note: `rattle_format` handles `#![...]` inner attributes and refuses BOMs, Unix shebang `#!` lines, or files where its token/AST equivalence check returns `WouldChangeProgram`.
+   - Rebuild and upload the `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` `stdlib` tarballs and update [`snek.toml`](/snek.toml), which changes no `sources.sha256`. Note: `rattle_format` handles `#![...]` inner attributes and refuses BOMs, Unix shebang `#!` lines, or files where its token/AST equivalence check returns `WouldChangeProgram`.
 
 2. **Implement `snek fmt [--check] [PATH...]` in [`snek/src/`](/snek/src):**
    - Accept files, crate names, or directories (defaulting to changed `.rt`/`.antt` files in git when no path is given, so callers and downstream repos like `moq`, `kodecs`, and `klaw` can run `snek fmt --check` on touched files).
@@ -31,7 +31,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`, refined in PR `#660` round-1 revi
 
 ## Related
 
-- [Decouple non-semantic host pins and interpreter inputs from mir/sources.sha256](/quest/m9/decouple-sources-sha256-churn.md) - once landed, bundling non-proving formatter binaries in `stdlib` stops churning unrelated `mir/sources.sha256` files
 - [Wire antt/lib/solver into snek stdlib bundle after kixel-ai/rattle#89](/quest/m19/wire-antt-solver-in-stdlib.md) - coordinate `stdlib` tarball rebuilds if landing concurrently
 
 ## Hosts

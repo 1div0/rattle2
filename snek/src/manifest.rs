@@ -9,23 +9,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use rattle_ir::stdlib::LIBRARY;
 use rattle_lower::library::Avx2;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
 #[cfg(test)]
 mod test;
-
-/// The crates of the standard library, each with those that it uses.
-pub const LIBRARY: [(&str, &[&str]); 7] = [
-    ("core", &[]),
-    ("os", &["core"]),
-    ("access", &["core", "os"]),
-    ("heap", &["core", "access", "os"]),
-    ("global", &["core"]),
-    ("alloc", &["core", "global"]),
-    ("std", &["core", "access", "alloc", "global", "heap", "os"]),
-];
 
 /// Where the Rust of a crate is tested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -156,8 +146,8 @@ fn host_only() -> Vec<Runner> {
 pub struct Rattle {
     /// The commit of its source.
     pub commit: String,
-    /// What each host that proves runs of it, in the order of their names. Every `sources.sha256` attests them all, so that it is the
-    /// same whichever of them wrote it.
+    /// What each host that proves runs of it, in the order of their names. The keys of a host's steps have its own, and no `sources.sha256`
+    /// has any, so that it is the same whichever of them wrote it.
     pub hosts: BTreeMap<Host, Binaries>,
 }
 
