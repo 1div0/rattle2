@@ -153,6 +153,10 @@ impl<'t> Emitter<'t> {
                 continue;
             }
             let at = code.value(format_args!("inttoptr i64 {raw} to ptr"));
+            if *self.types.get(ty) == Type::RawPointer {
+                arguments.push(format!("ptr {at}"));
+                continue;
+            }
             let nullable = option_of(&arg.ty).is_some();
             let output = is_output(option_of(&arg.ty).unwrap_or(&arg.ty));
             // A borrow's address has to be checked before reading its four-word

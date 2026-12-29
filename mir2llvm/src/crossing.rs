@@ -827,6 +827,25 @@ impl<'t> Emitter<'t> {
 
     fn check_target(&mut self, written: &interface::Type, is_field: bool) -> Result<()> {
         use interface::Type as Of;
+        if is_field && let Of::Reference { target, .. } = written {
+            let supported = match &**target {
+                Of::Pointer { .. } => true,
+                Of::Scalar(name) => matches!(name.as_str(), "u8" | "i8"),
+                Of::Named {
+                    path, arguments, ..
+                } => {
+                    arguments.is_empty()
+                        && (path == NON_NULL
+                            || self.unit.exports.exposure(path) == Exposure::Opaque)
+                }
+                _ => false,
+            };
+            if !supported {
+                return Err(format!(
+                    "nothing says that C has the layout of `{target}` because a reference field needs a concrete pointee check"
+                ));
+            }
+        }
         // C has room there for the address, which is all that one is, or null.
         if let Of::Reference {
             access: Access::Unique,
@@ -1098,7 +1117,7 @@ impl<'t> Emitter<'t> {
             let mut c_values = Vec::new();
             for way in &c_ways {
                 let mut registers = Vec::new();
-                for ty in types(way) {
+                for ty in self.boundary_types(it.ty, way) {
                     let name = format!("%a{}", own.len());
                     own.push(format!("{ty} {name}"));
                     registers.push(name);
@@ -1126,7 +1145,12 @@ impl<'t> Emitter<'t> {
                     Some((Way::Parts(parts), _)) => {
                         let raw = room(&mut code, &form.layout, end(parts), 8);
                         for (way, registers) in &c_values {
-                            if let Way::Parts(parts) = way {
+                            if self.is_raw_bool(it.ty, way) {
+                                code.line(format_args!(
+                                    "store i8 {}, ptr {raw}, align 1",
+                                    registers[0]
+                                ));
+                            } else if let Way::Parts(parts) = way {
                                 put(&mut code, parts, registers, &raw);
                             }
                         }
@@ -1176,6 +1200,11 @@ impl<'t> Emitter<'t> {
                 } else if it.lent == Some(Lent::Borrow) {
                     arguments.push(format!("ptr {}", registers[0]));
                 } else {
+                    let registers = if self.is_raw_bool(it.ty, &way) {
+                        vec![code.value(format_args!("trunc i8 {} to i1", registers[0]))]
+                    } else {
+                        registers
+                    };
                     arguments.extend(ours(&mut code, &form, &way, &registers));
                 }
             }
@@ -1285,6 +1314,37 @@ impl<'t> Emitter<'t> {
         Ok(self.defined(&head, code))
     }
 
+    fn is_raw_bool(&self, ty: Id, way: &Way) -> bool {
+        matches!(self.types.get(ty), Type::Bool)
+            && matches!(way, Way::Parts(parts) if parts.len() == 1 && ["i1", "i8"].contains(&parts[0].ty.as_str()))
+    }
+
+    fn boundary_types(&self, ty: Id, way: &Way) -> Vec<String> {
+        if self.is_raw_bool(ty, way) {
+            let Way::Parts(parts) = way else {
+                unreachable!();
+            };
+            let [part] = parts.as_slice() else {
+                unreachable!();
+            };
+            return vec![format!("i8 {}", part.attribute).trim_end().to_string()];
+        }
+        types(way)
+    }
+
+    fn imported_result_text(&self, symbol: &str, ty: Id, way: &Way) -> String {
+        if !symbol.starts_with("mir2llvm_") && self.is_raw_bool(ty, way) {
+            let Way::Parts(parts) = way else {
+                unreachable!();
+            };
+            let [part] = parts.as_slice() else {
+                unreachable!();
+            };
+            return format!("{} i8", part.attribute).trim_start().to_string();
+        }
+        result_text(way)
+    }
+
     // ---- We call C
 
     /// The body of a function that a crate only declares: it calls C's, in the place of the program's model.
@@ -1340,6 +1400,7 @@ impl<'t> Emitter<'t> {
         };
         next += usize::from(is_called);
         let mut ways = boundary.convention.parameters.iter();
+        let external_bool = !symbol.starts_with("mir2llvm_");
         // Where C may have written a value.
         let mut written = Vec::new();
         for it in boundary.parameters.iter().skip(usize::from(is_called)) {
@@ -1361,7 +1422,22 @@ impl<'t> Emitter<'t> {
                     Some(_) => vec![registers[index].clone()],
                     None => theirs(&mut code, &form, way, &registers),
                 };
-                for (ty, value) in types(way).into_iter().zip(values) {
+                let values = if external_bool && self.is_raw_bool(it.ty, way) {
+                    values
+                        .into_iter()
+                        .map(|value| code.value(format_args!("zext i1 {value} to i8")))
+                        .collect()
+                } else {
+                    values
+                };
+                for (ty, value) in (if external_bool {
+                    self.boundary_types(it.ty, way)
+                } else {
+                    types(way)
+                })
+                .into_iter()
+                .zip(values)
+                {
                     given.push(format!("{ty} {value}"));
                     declared.push(ty);
                 }
@@ -1370,12 +1446,16 @@ impl<'t> Emitter<'t> {
         let way = &boundary.convention.result;
         let call = format!(
             "call {} {callee}({}) nounwind",
-            result_text(way),
+            self.imported_result_text(symbol, result, way),
             given.join(", ")
         );
         match way {
             Way::Parts(parts) if !parts.is_empty() => {
-                let ty = whole_type(parts);
+                let ty = if !symbol.starts_with("mir2llvm_") && self.is_raw_bool(result, way) {
+                    "i8".to_string()
+                } else {
+                    whole_type(parts)
+                };
                 let value = code.value(format_args!("{call}"));
                 let values = value::split(&mut code, &ty, parts.len(), value);
                 if signature.is_result_in_memory {
@@ -1392,6 +1472,12 @@ impl<'t> Emitter<'t> {
                     self.check_written(&mut code, written)?;
                     code.line(format_args!("ret void"));
                 } else {
+                    let values =
+                        if !symbol.starts_with("mir2llvm_") && self.is_raw_bool(result, way) {
+                            vec![code.value(format_args!("trunc i8 {} to i1", values[0]))]
+                        } else {
+                            values
+                        };
                     let typed = ours(&mut code, &form, way, &values);
                     if self.needs_written_check(result)? {
                         let bare =
@@ -1432,7 +1518,7 @@ impl<'t> Emitter<'t> {
         if !is_called {
             self.imported.push(format!(
                 "declare {} @{symbol}({}) nounwind\n",
-                result_text(way),
+                self.imported_result_text(symbol, result, way),
                 declared.join(", ")
             ));
         }

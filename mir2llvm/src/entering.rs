@@ -9,6 +9,7 @@ use crate::emit::Emitter;
 use crate::value;
 use rattle_ir::types::{Id, Result, Type};
 use rattle_lower::export::Exposure;
+use std::collections::BTreeSet;
 
 /// Whether C gives a length for elements at null. A slice of none may be there.
 pub(crate) fn is_missing(code: &mut Code, address: &str, len: &str) -> String {
@@ -59,18 +60,9 @@ pub(crate) fn aborts_if(code: &mut Code, condition: &str) {
 }
 
 impl Emitter<'_> {
-    /// The alignment promised by a value at an entry boundary. Opaque values
-    /// include callback function pointers, whose ABI alignment can be four
-    /// bytes even on a target where data pointers are eight-byte aligned.
+    /// The alignment promised by storage at an entry boundary.
     pub(crate) fn entering_alignment(&mut self, ty: Id) -> u64 {
-        if matches!(self.types.get(ty), Type::NonNull)
-            || matches!(self.types.get(ty), Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque)
-            || self.is_erased_pointer(ty)
-        {
-            1
-        } else {
-            self.layout(ty).map_or(8, |layout| layout.align)
-        }
+        self.layout(ty).map_or(8, |layout| layout.align)
     }
 
     /// A transparent wrapper may have the C representation of an opaque
@@ -85,21 +77,26 @@ impl Emitter<'_> {
         {
             return false;
         }
-        self.contains_erased_pointer(ty)
+        self.contains_erased_pointer(ty, &mut BTreeSet::new())
     }
 
-    fn contains_erased_pointer(&mut self, ty: Id) -> bool {
+    fn contains_erased_pointer(&mut self, ty: Id, seen: &mut BTreeSet<Id>) -> bool {
+        if !seen.insert(ty) {
+            return false;
+        }
         match self.types.get(ty).clone() {
             Type::NonNull => true,
             Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Opaque => true,
-            Type::Array(inner, _) | Type::MaybeUninit(inner) => self.contains_erased_pointer(inner),
+            Type::Array(inner, _) | Type::MaybeUninit(inner) => {
+                self.contains_erased_pointer(inner, seen)
+            }
             Type::Named(_, arguments) if !arguments.is_empty() => arguments
                 .into_iter()
-                .any(|inner| self.contains_erased_pointer(inner)),
+                .any(|inner| self.contains_erased_pointer(inner, seen)),
             _ => self.types.variants(ty).ok().is_some_and(|variants| {
                 variants.concat().into_iter().any(|field| {
                     self.layout(field).ok().is_some_and(|layout| {
-                        layout.size > 0 && self.contains_erased_pointer(field)
+                        layout.size > 0 && self.contains_erased_pointer(field, seen)
                     })
                 })
             }),
@@ -113,10 +110,12 @@ impl Emitter<'_> {
     pub(crate) fn pointer_value_alignment(&mut self, ty: Id) -> u64 {
         match self.types.get(ty).clone() {
             Type::NonNull => 1,
+            Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Opaque => 1,
             Type::Named(path, arguments) if path == "alloc::boxed::Box" => arguments
                 .first()
-                .map_or(1, |&inner| self.entering_alignment(inner)),
+                .map_or(1, |&inner| self.pointer_value_alignment(inner)),
             Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Pointer => 1,
+            _ if self.is_erased_pointer(ty) => 1,
             _ => self.entering_alignment(ty),
         }
     }
@@ -247,7 +246,7 @@ impl Emitter<'_> {
         pointer: &str,
         nullable: bool,
     ) -> Result<()> {
-        let align = self.entering_alignment(ty);
+        let align = self.pointer_value_alignment(ty);
         self.check_pointer_value(code, pointer, align, nullable);
         if !self.needs_entry_check(ty)? {
             return Ok(());
