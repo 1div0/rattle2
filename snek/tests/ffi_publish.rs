@@ -208,9 +208,10 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
     );
     executable(&stubs.path().join("uv"), "#!/bin/sh\nexit 0\n");
     let log = artifacts.path().join("commands.log");
+    let existing = TempDir::new().expect("existing release");
     executable(
         &stubs.path().join("gh"),
-        "#!/bin/sh\nprintf 'gh %s\\n' \"$*\" >> \"$FFI_LOG\"\nif [ \"$1\" = release ] && [ \"$2\" = view ]; then exit 1; fi\nexit 0\n",
+        "#!/bin/sh\nprintf 'gh %s\\n' \"$*\" >> \"$FFI_LOG\"\nif [ \"$1\" = release ] && [ \"$2\" = view ] && [ \"${FFI_RESUME:-0}\" = 0 ]; then exit 1; fi\nif [ \"$1\" = release ] && [ \"$2\" = view ] && [ \"$4\" = --json ] && [ \"$5\" = isDraft ]; then printf 'false\\n'; exit 0; fi\nif [ \"$1\" = release ] && [ \"$2\" = view ] && [ \"$4\" = --json ] && [ \"$5\" = assets ]; then printf '%s\\n' snek_moq-0.0.0-c.tar.gz SHA256SUMS; exit 0; fi\nif [ \"$1\" = release ] && [ \"$2\" = download ]; then while [ \"$#\" -gt 0 ]; do case \"$1\" in --pattern) name=\"$2\"; shift;; --dir) dir=\"$2\"; shift;; esac; shift; done; cp \"$FFI_EXISTING/$name\" \"$dir/$name\"; exit 0; fi\nexit 0\n",
     );
     let old_path = std::env::var("PATH").expect("PATH");
     let output = Command::new(env!("CARGO_BIN_EXE_snek"))
@@ -282,7 +283,46 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let log = fs::read_to_string(log).expect("command log");
-    assert!(log.contains("gh release create"), "{log}");
-    assert!(log.contains("git push origin"), "{log}");
+    let log_text = fs::read_to_string(&log).expect("command log");
+    assert!(log_text.contains("gh release create"), "{log_text}");
+    assert!(log_text.contains("git push origin"), "{log_text}");
+
+    let checksum = Command::new("sha256sum")
+        .arg(&c_archive)
+        .output()
+        .expect("sha256sum");
+    let checksum = String::from_utf8(checksum.stdout).expect("checksum utf8");
+    fs::copy(&c_archive, existing.path().join("snek_moq-0.0.0-c.tar.gz"))
+        .expect("existing archive");
+    fs::write(existing.path().join("SHA256SUMS"), checksum).expect("existing checksums");
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args([
+            "ffi",
+            "publish",
+            "ffi",
+            "--version",
+            "0.0.0",
+            "--lang",
+            "c",
+            "--artifacts",
+            artifacts.path().to_str().expect("artifact path"),
+        ])
+        .current_dir(root)
+        .env("PATH", format!("{}:{old_path}", stubs.path().display()))
+        .env("FFI_LOG", &log)
+        .env("FFI_RESUME", "1")
+        .env("FFI_EXISTING", existing.path())
+        .output()
+        .expect("resume C publish");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log_text = fs::read_to_string(&log).expect("command log");
+    assert_eq!(
+        log_text.matches("gh release create").count(),
+        1,
+        "{log_text}"
+    );
 }

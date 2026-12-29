@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::{NamedTempFile, TempDir};
 use zip::ZipArchive;
 
@@ -259,9 +259,8 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
     }
     check_tools(&languages, request.dry_run)?;
     if !request.dry_run {
-        // Reserve this version at the attested commit before any registry can accept a
-        // package. A retry from another commit then fails closed instead of mixing bytes.
-        source_tag(&repo.root, &metadata.name, &metadata.version, &commit)?;
+        source_tag_check(&repo.root, &metadata.name, &metadata.version, &commit)?;
+        source_reservation(&repo.root, &metadata.name, &metadata.version, &commit)?;
     }
     dispatch(
         &repo,
@@ -274,6 +273,10 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         &commit,
         request.dry_run,
     )?;
+    if !request.dry_run {
+        source_tag(&repo.root, &metadata.name, &metadata.version, &commit)?;
+        source_reservation_clear(&repo.root, &metadata.name, &metadata.version)?;
+    }
     if request.dry_run {
         println!("validated {} {} (dry run)", metadata.name, metadata.version);
         return Ok(());
@@ -892,8 +895,8 @@ fn maven_has_prior(
         group.unwrap_or("ai.kixel").replace('.', "/"),
         name
     );
-    let output = Command::new("curl")
-        .args([
+    let output = maven_curl(
+        &[
             "--fail",
             "--silent",
             "--show-error",
@@ -901,9 +904,9 @@ fn maven_has_prior(
             "--proto",
             "=https",
             &metadata_url,
-        ])
-        .output()
-        .with_context(|| format!("checking Maven metadata at {metadata_url}"))?;
+        ],
+        &format!("checking Maven metadata at {metadata_url}"),
+    )?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
         ensure!(
@@ -1077,6 +1080,13 @@ fn check_baseline(
             Language::C | Language::Cpp | Language::Go | Language::Swift
         )
     });
+    let old_lock = match old_lock {
+        Ok(lock) => Some(lock),
+        Err(error) if lock.is_file() || c_required => {
+            bail!("baseline {reference} api.json cannot be loaded: {error}")
+        }
+        Err(_) => None,
+    };
     let generated = (c_required || lock.is_file())
         .then(|| {
             snek_ffi::read(folder, snek_ffi::Caller::C)
@@ -1102,7 +1112,7 @@ fn check_baseline(
         !c_required || lock.is_file(),
         "C-family publishing requires the current api.json lock"
     );
-    if let Ok(old) = &old_lock {
+    if let Some(old) = &old_lock {
         let old = Lock::read(old).map_err(anyhow::Error::msg)?;
         if let Some(generated) = generated.as_ref() {
             let changes = old.changes(generated).map_err(anyhow::Error::msg)?;
@@ -1120,11 +1130,6 @@ fn check_baseline(
                 "api: the current package has no api.json lock, so the baseline ABI cannot be preserved"
             );
         }
-    } else if lock.is_file() {
-        level = Level::Breaking;
-        println!(
-            "api: baseline has no api.json lock, so the current exported ABI is a breaking addition"
-        );
     }
     let current_source =
         rattle_lower::library::Library::read(folder).map_err(anyhow::Error::msg)?;
@@ -1192,8 +1197,17 @@ fn check_baseline(
             .filter(|module| module.of == name || module.name.as_deref() == Some(name.as_str()))
             .flat_map(|module| module.exports.clone())
             .collect();
-        let old_refused = ffi_refused_at(&repo.root, reference, old_relative_path, languages)?;
-        let new_refused = ffi_refused_now(path, languages)?;
+        let refused_path = if library {
+            relative(&repo.root, &folder)?
+        } else {
+            old_relative_path.to_owned()
+        };
+        let old_refused = ffi_refused_at(&repo.root, reference, &refused_path, languages)?;
+        let new_refused = if library {
+            ffi_refused_now(&folder, languages)?
+        } else {
+            ffi_refused_now(path, languages)?
+        };
         let old_exports: Vec<_> = old_exports
             .into_iter()
             .filter(|export| !old_refused.contains(export))
@@ -2023,7 +2037,7 @@ fn npm(file: &Path, dry: bool) -> Result<()> {
     } else if versions
         .iter()
         .filter_map(|it| Version::parse(it).ok())
-        .any(|it| it > requested)
+        .any(|it| it.pre.is_empty() && it > requested)
     {
         Some(format!("release-{}-{}", requested.major, requested.minor))
     } else {
@@ -2036,7 +2050,7 @@ fn npm(file: &Path, dry: bool) -> Result<()> {
         && (std::env::var_os("NPM_CONFIG_PROVENANCE").is_some_and(|value| value == "true")
             || std::env::var_os("ACTIONS_ID_TOKEN_REQUEST_URL").is_some())
     {
-        args.push("--provenance".into());
+        args.extend(["--provenance".into(), "--access".into(), "public".into()]);
     }
     run_required("npm", &args, None)
 }
@@ -2393,10 +2407,7 @@ fn maven_already_published(
 }
 
 fn maven_credentials_available() -> bool {
-    maven_settings_file().is_some()
-        || (std::env::var_os("MAVEN_USERNAME").is_some()
-            && (std::env::var_os("MAVEN_PASSWORD").is_some()
-                || std::env::var_os("MAVEN_TOKEN").is_some()))
+    maven_credentials().is_some()
 }
 
 fn maven_settings_file() -> Option<PathBuf> {
@@ -2507,8 +2518,8 @@ fn verify_aar_load(path: &Path) -> Result<()> {
 }
 
 fn maven_exists(url: &str) -> Result<bool> {
-    let output = Command::new("curl")
-        .args([
+    let output = maven_curl(
+        &[
             "--silent",
             "--show-error",
             "--location",
@@ -2521,9 +2532,9 @@ fn maven_exists(url: &str) -> Result<bool> {
             "--write-out",
             "%{http_code}",
             url,
-        ])
-        .output()
-        .with_context(|| format!("checking Maven artifact {url}"))?;
+        ],
+        &format!("checking Maven artifact {url}"),
+    )?;
     ensure!(
         output.status.success(),
         "Maven artifact check failed for {url}"
@@ -2536,6 +2547,72 @@ fn maven_exists(url: &str) -> Result<bool> {
     } else {
         bail!("Maven artifact check for {url} returned HTTP {status}")
     }
+}
+
+fn maven_curl(arguments: &[&str], context: &str) -> Result<std::process::Output> {
+    let credentials = maven_credentials();
+    let mut command = Command::new("curl");
+    command.args(arguments);
+    if credentials.is_some() {
+        command.arg("--config").arg("-");
+    }
+    if let Some((username, password)) = credentials {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("{context}: start curl"))?;
+        let config = format!(
+            "user = \"{}:{}\"\n",
+            curl_config_escape(&username),
+            curl_config_escape(&password)
+        );
+        child
+            .stdin
+            .take()
+            .context("curl has no stdin")?
+            .write_all(config.as_bytes())?;
+        return child
+            .wait_with_output()
+            .with_context(|| format!("{context}: wait for curl"));
+    }
+    command.output().with_context(|| context.to_owned())
+}
+
+fn maven_credentials() -> Option<(String, String)> {
+    let username = std::env::var("MAVEN_USERNAME").ok();
+    let password = std::env::var("MAVEN_PASSWORD")
+        .ok()
+        .or_else(|| std::env::var("MAVEN_TOKEN").ok());
+    if let (Some(username), Some(password)) = (username, password) {
+        return Some((username, password));
+    }
+    let path = maven_settings_file()?;
+    let text = fs::read_to_string(path).ok()?;
+    let document = roxmltree::Document::parse(&text).ok()?;
+    let server = document.descendants().find(|node| {
+        node.has_tag_name("server")
+            && node
+                .children()
+                .any(|child| child.has_tag_name("id") && child.text() == Some("central"))
+    })?;
+    let value = |name: &str| {
+        server
+            .children()
+            .find(|child| child.has_tag_name(name))
+            .and_then(|child| child.text())
+            .map(str::to_owned)
+    };
+    Some((value("username")?, value("password")?))
+}
+
+fn curl_config_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 fn maven_dns_ownership(group: &str) -> Result<()> {
@@ -2577,6 +2654,7 @@ fn github_release(
     let draft = release_draft(repo, &tag)?;
     let action = if draft.is_some() { "upload" } else { "create" };
     let mut upload = files.to_vec();
+    let mut existing_sums = None;
     let temp = if sums || (action == "upload" && files.iter().any(|file| is_swift_archive(file))) {
         let temp = TempDir::new()?;
         let existing = if action == "upload" {
@@ -2604,7 +2682,9 @@ fn github_release(
         let mut checksums = BTreeMap::new();
         if sums && action == "upload" && existing.contains("SHA256SUMS") {
             let old = download_release_asset(repo, &tag, "SHA256SUMS", temp.path())?;
-            for line in fs::read_to_string(old)?.lines() {
+            let bytes = fs::read(old)?;
+            existing_sums = Some(bytes.clone());
+            for line in String::from_utf8(bytes)?.lines() {
                 let mut fields = line.split_whitespace();
                 if let (Some(hash), Some(name)) = (fields.next(), fields.next()) {
                     checksums.insert(name.to_owned(), hash.to_owned());
@@ -2626,12 +2706,7 @@ fn github_release(
             .collect::<String>();
         fs::write(&sums_path, &text)?;
         if sums {
-            let same = if action == "upload" && existing.contains("SHA256SUMS") {
-                let old = download_release_asset(repo, &tag, "SHA256SUMS", temp.path())?;
-                fs::read(old)? == text.as_bytes()
-            } else {
-                false
-            };
+            let same = existing_sums.as_deref() == Some(text.as_bytes());
             if !same {
                 upload.push(sums_path);
             }
@@ -2640,17 +2715,18 @@ fn github_release(
     } else {
         None
     };
-    if upload.is_empty() {
-        return Ok(());
+    if !upload.is_empty() {
+        let mut args = vec!["release".into(), action.into(), tag.clone()];
+        if action == "create" {
+            args.extend(["--target".into(), commit.into()]);
+        }
+        args.extend(upload.iter().map(|it| it.display().to_string()));
+        if action == "upload" && sums {
+            args.push("--clobber".into());
+        }
+        run_required("gh", &args, Some(&repo.root))?;
     }
-    let mut args = vec!["release".into(), action.into(), tag.clone()];
-    if action == "create" {
-        args.extend(["--target".into(), commit.into()]);
-    }
-    args.extend(upload.iter().map(|it| it.display().to_string()));
-    let result = run_required("gh", &args, Some(&repo.root));
     drop(temp);
-    result?;
     if draft == Some(true) || (draft.is_none() && release_draft(repo, &tag)? == Some(true)) {
         run_required(
             "gh",
@@ -3147,6 +3223,36 @@ fn source_tag(root: &Path, name: &str, version: &str, commit: &str) -> Result<()
             "origin".into(),
             format!("{commit}:refs/tags/{tag}"),
         ],
+        Some(root),
+    )
+}
+
+fn source_reservation(root: &Path, name: &str, version: &str, commit: &str) -> Result<()> {
+    let reference = format!("refs/snek/ffi-pending/{name}-v{version}");
+    let remote = git(root, &["ls-remote", "origin", &reference])?;
+    if let Some(existing) = remote.split_once('\t').map(|(sha, _)| sha) {
+        ensure!(
+            existing == commit,
+            "release reservation {reference} already points to {existing}, expected {commit}"
+        );
+        return Ok(());
+    }
+    run_required(
+        "git",
+        &[
+            "push".into(),
+            "origin".into(),
+            format!("{commit}:{reference}"),
+        ],
+        Some(root),
+    )
+}
+
+fn source_reservation_clear(root: &Path, name: &str, version: &str) -> Result<()> {
+    let reference = format!("refs/snek/ffi-pending/{name}-v{version}");
+    run_required(
+        "git",
+        &["push".into(), "origin".into(), format!(":{reference}")],
         Some(root),
     )
 }

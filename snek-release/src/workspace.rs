@@ -146,7 +146,7 @@ pub struct Config {
     /// `plan` enforces by default.
     #[serde(default)]
     pub policy: BTreeMap<String, Ceiling>,
-    /// What `snek ffi publish` will read. Nothing here does.
+    /// The FFI publish command reads this table. Nothing in this crate does.
     #[serde(default, rename = "ffi")]
     _ffi: Option<toml::Table>,
 }
