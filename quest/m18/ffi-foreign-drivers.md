@@ -14,3 +14,9 @@ Finish native SDK validation of the [foreign-driver implementation](/docs/snek-f
 ## Related
 
 - [The thread and channel fixture](/rattle/courier/README.md)
+
+## Hosts
+
+- macos - Xcode with the macOS, iOS and iOS Simulator SDKs
+- windows - MSVC and the Windows SDK for x64 and ARM64
+- linux - Android NDK with the API 26 Clang drivers for both architectures
