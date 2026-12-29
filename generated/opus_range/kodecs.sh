@@ -9,11 +9,8 @@ cd "$(dirname "$0")/../.."
 commit=$(rattle/snek.sh pins kodecs.syntax)
 mode=${1:-}
 root=$PWD
-snek_bin="${SNEK_BIN:-${CARGO_TARGET_DIR:-$root/.tmp/targets}/snek-core/debug/snek}"
-if [ -n "${SNEK_BIN:-}" ] && [ ! -x "$snek_bin" ]; then
-	echo "SNEK_BIN is not an executable file: $snek_bin" >&2
-	exit 1
-fi
+# pins validated the override or built snek. Resolve its path before entering the copy.
+snek_bin=$(realpath "${SNEK_BIN:-${CARGO_TARGET_DIR:-$root/.tmp/targets}/snek-core/debug/snek}")
 # Each mode has a copy of its own, so they can run at once.
 case $mode in
 debug | release | asan | sim) copy=$root/.tmp/kodecs-range/$mode ;;

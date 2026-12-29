@@ -119,9 +119,9 @@ fn a_crate_is_tested_where_its_file_says_and_one_without_a_file_everywhere() {
 #[test]
 fn cargo_targets_keep_parallel_directories_and_share_simd_fallbacks() {
     let targets = all(&host("x86_64", "linux"));
-    let dirs: BTreeSet<_> = targets.iter().map(Target::cargo_dir_name).collect();
-    assert!(dirs.contains("no-avx2-fma"));
-    assert!(!dirs.contains("lane-0"));
+    for name in ["no-avx2", "no-fma"] {
+        assert!(targets.iter().any(|target| target.name == name));
+    }
     for target in targets {
         if target.name == "no-avx2" || target.name == "no-fma" {
             assert_eq!(target.cargo_dir_name(), "no-avx2-fma");

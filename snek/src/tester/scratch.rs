@@ -58,8 +58,8 @@ impl Scratch {
         })
     }
 
-    /// Opens the persistent Cargo target lane. A concurrent caller gets a
-    /// private directory so Cargo never mixes incompatible builds.
+    /// Wait for a target directory already used by this run. If another run holds
+    /// it on our first attempt, build in a private directory instead.
     pub fn target(&self, name: &str) -> Result<CargoDir> {
         let parent = self.root.join(".tmp/targets/crates");
         fs::create_dir_all(&parent)?;
@@ -77,28 +77,23 @@ impl Scratch {
         if active.contains(name) {
             drop(active);
             lock.lock()?;
-            let folder = parent.join(name);
-            Ok(CargoDir {
-                folder,
-                _lock: Some(lock),
-            })
         } else if lock.try_lock().is_ok() {
             active.insert(name.to_owned());
             drop(active);
-            let folder = parent.join(name);
-            fs::create_dir_all(&folder)?;
-            Ok(CargoDir {
-                folder,
-                _lock: Some(lock),
-            })
         } else {
             drop(active);
             let folder = tempfile::tempdir_in(&self.folder)?.keep();
-            Ok(CargoDir {
+            return Ok(CargoDir {
                 folder,
                 _lock: None,
-            })
+            });
         }
+        let folder = parent.join(name);
+        fs::create_dir_all(&folder)?;
+        Ok(CargoDir {
+            folder,
+            _lock: Some(lock),
+        })
     }
 
     /// Has whatever gets these variables use it.
