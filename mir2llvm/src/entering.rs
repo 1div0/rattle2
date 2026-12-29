@@ -62,12 +62,34 @@ impl Emitter<'_> {
     /// The alignment promised by a value at an entry boundary. Opaque values
     /// include callback function pointers, whose ABI alignment can be four
     /// bytes even on a target where data pointers are eight-byte aligned.
-    fn entering_alignment(&mut self, ty: Id) -> u64 {
+    pub(crate) fn entering_alignment(&mut self, ty: Id) -> u64 {
         if matches!(self.types.get(ty), Type::Named(path, _) if self.unit.exports.exposure(path) == Exposure::Opaque)
         {
             1
         } else {
             self.layout(ty).map_or(8, |layout| layout.align)
+        }
+    }
+
+    /// The alignment of a pointer stored in a value that crosses by value.
+    /// `NonNull` and configured pointer wrappers erase their pointee, so their
+    /// only checkable invariant is non-nullness. A `Box` keeps its pointee in
+    /// the MIR type, except when that pointee is opaque to this crate.
+    fn pointer_value_alignment(&mut self, ty: Id) -> u64 {
+        match self.types.get(ty).clone() {
+            Type::NonNull => 1,
+            Type::Named(path, arguments) if path == "alloc::boxed::Box" => arguments
+                .first()
+                .map(|&inner| {
+                    if self.is_known_by_one(inner) {
+                        1
+                    } else {
+                        self.entering_alignment(inner)
+                    }
+                })
+                .unwrap_or(1),
+            Type::Named(path, _) if self.unit.exports.exposure(&path) == Exposure::Pointer => 1,
+            _ => self.entering_alignment(ty),
         }
     }
 
@@ -224,9 +246,10 @@ impl Emitter<'_> {
         code: &mut Code,
         ty: Id,
         pointer: &str,
+        nullable: bool,
     ) -> Result<()> {
         let align = self.entering_alignment(ty);
-        self.check_pointer_value(code, pointer, align, false);
+        self.check_pointer_value(code, pointer, align, nullable);
         Ok(())
     }
 
@@ -315,9 +338,8 @@ impl Emitter<'_> {
             Type::NonNull => {
                 let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
                 // MIR has erased the pointee of `NonNull<T>`, so only its
-                // non-null invariant can be checked here. References and
-                // slices validate their concrete pointee alignment at the
-                // boundary where that type is still available.
+                // non-null invariant can be checked here. References use
+                // their concrete pointee alignment in `check_entering_pointer`.
                 self.check_pointer_value(code, &pointer, 1, false);
                 Ok(())
             }
@@ -335,7 +357,8 @@ impl Emitter<'_> {
                     || self.unit.exports.exposure(&path) == Exposure::Pointer =>
             {
                 let pointer = code.value(format_args!("load ptr, ptr {at}, align 8"));
-                self.check_pointer_value(code, &pointer, 1, false);
+                let align = self.pointer_value_alignment(ty);
+                self.check_pointer_value(code, &pointer, align, false);
                 Ok(())
             }
             Type::Named(path, _arguments)

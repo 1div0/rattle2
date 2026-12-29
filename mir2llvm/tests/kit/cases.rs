@@ -699,7 +699,7 @@ fn owner(random: &mut Random) -> Kind {
 }
 
 fn address(random: &mut Random) -> String {
-    format!("0x{:x}u", 8 * (1 + random.next() % (1 << 44)))
+    format!("0x{:x}u", 1 + random.next() % (1 << 47))
 }
 
 /// Some number of this type, as C writes it.

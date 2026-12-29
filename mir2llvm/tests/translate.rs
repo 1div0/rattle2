@@ -1330,6 +1330,22 @@ fn an_import_may_give_a_slice() {
     };
     let text = make(&interface, imported).expect("C's struct");
     assert!(text.contains("declare { ptr, i64 } @g(ptr"), "{text}");
+    let windows_binding = Binding {
+        exports: BTreeMap::from([("t::f".to_string(), "f".to_string())]),
+        imports: names(),
+        ..Binding::default()
+    };
+    let windows = Request {
+        binding: Some(&windows_binding),
+        interface: Some(&interface),
+        ..Request::default()
+    };
+    let options = Options {
+        target: Target::WindowsX64,
+        ..Options::default()
+    };
+    let text = kit::translate(&mir, &windows, &options).expect("Windows C's struct");
+    assert!(text.contains("declare void @g(ptr"), "{text}");
 }
 
 /// Nothing looks for null in a struct, so a slice is no field there, and no element.
@@ -1531,6 +1547,21 @@ fn a_value_has_the_size_of_its_numbers() {
     )
     .expect_err("a [c.values] type with UnsafeCell");
     assert!(error.contains("may not contain UnsafeCell"), "{error}");
+
+    let shape = "public_type t::T {\nderive \"Copy\"\nfield \"a\" \"Option<u64>\" private\n}\n";
+    let error = crosses(
+        "t::T",
+        "\"T\" \"t::T\"",
+        "type t::T { term t0 = u64 term t1 = core::option::Option<t0> variant(t1) } \
+         type core::option::Option<t0> { variant() variant(t0) }",
+        shape,
+        Binding {
+            values: BTreeMap::from([("t::T".into(), "[u64; 2]".into())]),
+            ..Binding::default()
+        },
+    )
+    .expect_err("a [c.values] type with an Option payload");
+    assert!(error.contains("may not contain an Option"), "{error}");
 }
 
 /// C can make an enum whose number no variant has, and no proof covers one. So each that C passes or lends is looked at first.
