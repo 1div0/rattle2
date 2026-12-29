@@ -39,7 +39,3 @@ Implementation steps:
 ## Closes
 
 - [mir2rs: allow returning borrowed references (&T) to Value structs with Vec/Option/enum fields](https://github.com/kixel-ai/snek/issues/629) - enables zero-copy borrowed lookups and `&self` methods on `Value` structs
-
-## Related
-
-- [Move mir2llvm::web onto ExportSchema and replace hardcoded JS crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - aligns `mir2llvm::web` with `rattle-lower`'s existing `ExportSchema`
