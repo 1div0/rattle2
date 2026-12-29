@@ -6,7 +6,7 @@ use snek::answers::Wanted;
 use snek::cases::{self, Case};
 use snek::explain::Record;
 use snek::ledger::Target;
-use snek::manifest::{self, Entry, Host, Manifest, Root};
+use snek::manifest::{self, Entry, Host, Manifest, Root, Targets};
 use snek::modules::{declares_foreign, of_program};
 use snek::plan::{Crate, Foreign, Logic, Tools};
 use std::borrow::Cow;
@@ -30,6 +30,8 @@ pub struct Repo {
     pub root: PathBuf,
     /// The folder in it with the crates.
     pub crates_dir: String,
+    /// An archived commit read for a `--base` comparison.
+    historical: bool,
     /// What Rattle sees of each crate that this run wrote again, by its folder. Git doesn't have those files.
     written: Mutex<BTreeMap<String, Arc<Written>>>,
 }
@@ -194,6 +196,7 @@ impl Repo {
         Ok(Repo {
             root,
             crates_dir: crates_dir.context("the `crates_dir` in snek.toml is no text")?,
+            historical: false,
             written: Mutex::default(),
         })
     }
@@ -616,7 +619,9 @@ impl Tree {
 
     /// The same as a checkout, though Git knows nothing of it.
     pub fn repo(&self) -> Result<Repo> {
-        Repo::at(self.folder.path().to_owned())
+        let mut repo = Repo::at(self.folder.path().to_owned())?;
+        repo.historical = true;
+        Ok(repo)
     }
 }
 
@@ -877,7 +882,14 @@ fn find(
     let file = folder.join("snek.toml");
     let is_crate = file.is_file();
     if is_crate {
-        let entry: Entry = read_toml(&file)?;
+        let mut entry: Entry = read_toml(&file)?;
+        // Leave the archived file in the format its own build scripts read.
+        if repo.historical
+            && let Some(rs) = &mut entry.rs
+            && matches!(&rs.targets, Some(Targets::Workspace(it)) if it.is_empty())
+        {
+            rs.targets = Some(Targets::External);
+        }
         // Or nobody could tell which of the two was proven.
         let part = PARTS.iter().find(|it| folder.join(it).exists());
         if let (Some(_), Some(part)) = (&entry.generated, part) {
