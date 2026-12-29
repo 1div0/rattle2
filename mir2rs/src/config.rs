@@ -5,7 +5,7 @@ use crate::modules::Module;
 use crate::{DOC_LINTS, LINTS, runtime};
 use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
-use rattle_lower::library::{Avx2, Library};
+use rattle_lower::library::Library;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -40,6 +40,8 @@ struct Metadata {
 /// Has the build script of a package in this repository write the crate of that name to `OUT_DIR`, whose `lib.rs` the package
 /// includes. This build script owns the regular files in that directory, including any left from older translations.
 pub fn build() -> ExitCode {
+    println!("cargo::rustc-check-cfg=cfg(mir2rs_scalar)");
+    println!("cargo::rustc-check-cfg=cfg(mir2rs_test_sets)");
     let variable = |name: &str| std::env::var_os(name).ok_or(format!("Cargo sets no {name}"));
     let run = || -> Result<()> {
         let package = variable("CARGO_PKG_NAME")?;
@@ -166,9 +168,9 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
     let library = "// Written by mir2rs. Don't edit it.\n\
          // Rattle proved the MIR that this is made of, for a 64-bit `core` and `alloc`. mir2rs and rustc are only tested.\n\
          mod api;\nmod mir;\n\
-         #[allow(dead_code, improper_ctypes_definitions, unexpected_cfgs, unused_imports, unused_macros, reason = \"no crate needs all of it, and none declares `mir2rs_scalar`\")]\n\
+         #[allow(dead_code, improper_ctypes_definitions, unused_imports, unused_macros)]\n\
          mod rt;\n\
-         #[allow(dead_code, unexpected_cfgs, unused_unsafe, reason = \"no crate needs all of it, and none declares `mir2rs_scalar`\")]\n\
+         #[allow(dead_code, unused_unsafe)]\n\
          mod simd;\n\npub use api::*;\n"
         .to_owned();
     // Each module has its own.
@@ -176,14 +178,8 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
         [Module { name: None, .. }] => "use crate::mir::{self, *};\nuse crate::rt;\n\n",
         _ => "",
     };
-    // Its own tests turn this feature on, and nobody else should. It is here for the lints, as only a module around this `cfg` can
-    // allow that a crate doesn't declare it.
-    let sets = match own.modules.iter().any(|it| it.avx2 != Avx2::Off) {
-        true => "\n#[cfg(feature = \"sets\")]\npub use crate::simd::allow_avx2;\n",
-        false => "",
-    };
     let api = format!(
-        "// Written by mir2rs. Don't edit it.\n{LINTS}{DOC_LINTS}\n{uses}{}\n{sets}",
+        "// Written by mir2rs. Don't edit it.\n{LINTS}{DOC_LINTS}\n{uses}{}\n",
         output.library.trim_end()
     );
     let [(rt, rt_text), (simd, simd_text)] = runtime();

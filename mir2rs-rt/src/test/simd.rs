@@ -643,13 +643,13 @@ fn a_copy_for_avx2_runs_only_where_the_cpu_has_all_that_it_was_compiled_for() {
     let _sets = SETS.lock().unwrap();
     #[cfg(all(
         target_arch = "x86_64",
-        not(target_feature = "avx2"),
+        not(all(target_feature = "avx2", target_feature = "fma")),
         not(mir2rs_scalar)
     ))]
     let has_both = std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma");
     #[cfg(not(all(
         target_arch = "x86_64",
-        not(target_feature = "avx2"),
+        not(all(target_feature = "avx2", target_feature = "fma")),
         not(mir2rs_scalar)
     )))]
     let has_both = false;
@@ -661,7 +661,7 @@ fn a_copy_for_avx2_runs_only_where_the_cpu_has_all_that_it_was_compiled_for() {
 #[cfg(all(
     target_arch = "x86_64",
     target_feature = "sse2",
-    not(target_feature = "avx2"),
+    not(all(target_feature = "avx2", target_feature = "fma")),
     not(mir2rs_scalar)
 ))]
 mod dispatch {

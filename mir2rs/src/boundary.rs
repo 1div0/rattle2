@@ -787,22 +787,60 @@ impl Emitter<'_, '_> {
 
     /// What has to stop a build for a target that Rattle's proof says nothing of.
     pub fn target_check(&self) -> Result<String> {
+        use rattle_lower::mono::Item;
+        let program = &self.unit.program;
+        let items = program.items.iter().map(|item| match *item {
+            Item::Function(id) => program[id].path,
+            Item::Static(id) => program[id].path,
+            Item::ThreadLocal(id) => program[id].path,
+            Item::Dispatch(id) => &program[id].dispatch.trait_name,
+        });
+        let types = self.types.ids().filter_map(|id| match self.types.get(id) {
+            Type::Named(path, _) | Type::Witness(path, _) => Some(path.as_str()),
+            _ => None,
+        });
+        let interface = self
+            .interface
+            .functions
+            .keys()
+            .chain(self.interface.imports.keys())
+            .chain(self.interface.types.keys());
+        let mut crates: BTreeSet<_> = items
+            .chain(types)
+            .chain(interface.map(String::as_str))
+            .filter_map(|path| path.split_once("::").map(|(name, _)| name))
+            .collect();
+        crates.extend(self.modules.all.iter().map(|module| module.of.as_str()));
         let mut text = String::new();
-        for name in &self.crates {
-            if LIBRARY.contains(&name.as_str()) || self.stand_ins.contains_key(name) {
+        for name in crates {
+            if LIBRARY.contains(&name) || self.stand_ins.contains_key(name) {
                 continue;
             }
-            let targets = self.interface.targets.get(name);
-            if !self.modules.is_own(name) && targets.is_none() {
+            let Some(targets) = self.interface.targets.get(name) else {
+                // Raw MIR translation has no package interface. An unrestricted root omits its own targets.
+                if self.modules.all.is_empty() || self.modules.is_own(name) {
+                    continue;
+                }
                 return Err(format!(
                     "no translation for the crate {name}, which has no interface here"
                 ));
+            };
+            // BuildTarget::named in the pinned compiler accepts just this one target.
+            // Its MIR proof constrains the layout, including on other hosts using that layout.
+            for target in targets {
+                if target != "x86_64-linux" {
+                    return Err(format!(
+                        "unknown target `{target}` in #![targets(...)] of `{name}`"
+                    ));
+                }
             }
-            if let Some(targets) = targets.filter(|it| !it.is_empty()) {
+            if !targets.is_empty() {
+                let message = format!(
+                    "Rattle proved `{name}` only for x86_64-linux, which is 64-bit little-endian"
+                );
                 let _ = writeln!(
                     text,
-                    "#[cfg(not(all(target_pointer_width = \"64\", target_endian = \"little\")))]\ncompile_error!(\"Rattle proved `{name}` only for {}, which is 64-bit little-endian\");\n",
-                    targets.join(", ")
+                    "#[cfg(not(all(target_pointer_width = \"64\", target_endian = \"little\")))]\ncompile_error!({message:?});\n"
                 );
             }
         }

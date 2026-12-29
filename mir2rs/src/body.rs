@@ -543,8 +543,15 @@ impl Body<'_, '_, '_> {
                 let (value, ty) = self.operand(operand)?;
                 let value = match Scalar::of(self.emitter.types.get(ty)) {
                     Some(Scalar::Bool) => format!("{value} as u8"),
-                    // Rattle's keys are the bits of its own `usize`.
-                    Some(Scalar::Number(it)) if it.is_word() => format!("{value} as u64"),
+                    // Keys are 64-bit bit patterns. Sign-extend a narrow isize to match a negative one.
+                    Some(Scalar::Number(it)) if it.is_word() => {
+                        for &key in arms.iter().flat_map(|(keys, _)| keys) {
+                            if let Some(check) = ops::word_check(it, key)? {
+                                self.line(&format!("const _: {} = {check};", it.rust()));
+                            }
+                        }
+                        format!("{value} as u64")
+                    }
                     Some(Scalar::Number(it)) => format!("{value} as {}", it.unsigned()),
                     _ => return Err("a switch isn't on an integer".into()),
                 };
