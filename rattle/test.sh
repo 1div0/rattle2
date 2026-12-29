@@ -81,6 +81,7 @@ double=rattle/test_double/src/lib.rt program=rattle/test_program/src/main.rt
 mir=.tmp/proofs/test_program.mir
 
 git init -q .
+printf 'rattle/** -text\n' >.gitattributes
 git add .
 
 prove() { "$snek" prove "$@" rattle/test_program >"$work/log" 2>&1; }

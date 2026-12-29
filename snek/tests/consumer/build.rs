@@ -12,12 +12,16 @@ fn main() {
         "cargo::rerun-if-changed=mir/sources.sha256",
         "cargo::rerun-if-env-changed=PATH",
         "cargo::rerun-if-env-changed=XDG_CACHE_HOME",
+        "cargo::rerun-if-env-changed=SNEK_ALLOW_MATERIALIZED",
     ] {
         println!("{line}");
     }
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let here = Path::new(&manifest_dir);
-    let name = env::var("CARGO_PKG_NAME").unwrap_or_else(|_| package_name(here));
+    let name = package_name(here);
+    let executable = format!("snek{}", env::consts::EXE_SUFFIX);
+    watch_executable(&executable);
+    watch_sources(here);
     if here.join(GENERATED).is_dir() {
         println!("cargo::rerun-if-changed={GENERATED}");
         if !here.join("Cargo.toml.orig").exists()
@@ -38,7 +42,6 @@ fn main() {
         }
         return;
     }
-    let executable = format!("snek{}", env::consts::EXE_SUFFIX);
     let out = Path::new(&env::var("OUT_DIR").unwrap()).join("generated");
     let mut command = Command::new(&executable);
     command.args(["rs", "emit", &name, "--out"]).arg(&out);
@@ -56,12 +59,63 @@ fn main() {
     }
 }
 
+fn watch_executable(executable: &str) {
+    if let Some(path) = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .map(|it| it.join(executable))
+        .find(|it| it.is_file())
+    {
+        println!("cargo::rerun-if-changed={}", path.display());
+    }
+}
+
+fn watch_sources(here: &Path) {
+    for part in ["src", "specs", "lemmas", "proofs"] {
+        if here.join(part).is_dir() {
+            println!("cargo::rerun-if-changed={}", here.join(part).display());
+        }
+    }
+    let mut root = here;
+    while let Some(parent) = root.parent() {
+        if parent.join("snek.toml").is_file() {
+            root = parent;
+        } else {
+            break;
+        }
+    }
+    let Ok(text) = fs::read_to_string(here.join("mir/sources.sha256")) else {
+        return;
+    };
+    for line in text.lines() {
+        let Some((_, path)) = line.split_once("  ") else {
+            continue;
+        };
+        if path.contains(':') || path.starts_with("SNEK_") || path == "snek.toml" {
+            continue;
+        }
+        let candidate = root.join(path);
+        if candidate.is_file() || candidate.is_dir() {
+            println!("cargo::rerun-if-changed={}", candidate.display());
+        }
+    }
+}
+
 fn package_name(here: &Path) -> String {
     let text = fs::read_to_string(here.join("snek.toml")).expect("snek.toml");
-    text.lines()
-        .find_map(|line| line.strip_prefix("package = \"")?.strip_suffix('"'))
-        .map(str::to_owned)
-        .unwrap_or_else(|| here.file_name().unwrap().to_string_lossy().into_owned())
+    let mut rs = false;
+    for line in text.lines().map(str::trim) {
+        if line == "[rs]" {
+            rs = true;
+        } else if line.starts_with('[') {
+            rs = false;
+        } else if rs
+            && let Some(package) = line
+                .strip_prefix("package = \"")
+                .and_then(|value| value.strip_suffix('"'))
+        {
+            return package.to_owned();
+        }
+    }
+    here.file_name().unwrap().to_string_lossy().into_owned()
 }
 
 fn require_snek(here: &Path, name: &str) {
@@ -110,7 +164,15 @@ fn check(here: &Path) -> Result<(), String> {
     if header(&root, "snek-rpkg-sha256")? != mir {
         return Err("mir/rpkg.sha256 has the hash of another MIR".into());
     }
-    check_sources(here, &read("mir/sources.sha256")?)?;
+    let sources = read("mir/sources.sha256")?;
+    let sources_hash = hashes
+        .lines()
+        .filter_map(|line| line.strip_suffix("  sources.sha256"))
+        .collect::<Vec<_>>();
+    if sources_hash.len() != 1 || sources_hash[0] != sha256(sources.as_bytes()) {
+        return Err("mir/rpkg.sha256 has another or no sources.sha256".into());
+    }
+    check_sources(here, &sources)?;
     if read("snek.toml")? != read("src/generated/snek.toml")? {
         return Err("snek.toml has changed since".into());
     }
@@ -130,13 +192,10 @@ fn header(root: &str, key: &str) -> Result<String, String> {
 }
 
 fn check_sources(here: &Path, text: &str) -> Result<(), String> {
-    // The Cargo package name can be an alias such as `parity_auth`, while the
-    // ledger retains the physical Rattle folder. Match that folder for source
-    // verification and keep the Cargo name only for invoking `snek`.
-    let folder = here
-        .file_name()
-        .and_then(|it| it.to_str())
-        .ok_or("the package folder isn't UTF-8")?;
+    if text.trim().is_empty() {
+        return Err("mir/sources.sha256 is empty".into());
+    }
+    let mut lines = Vec::new();
     for line in text.lines() {
         let (expected, path) = line
             .split_once("  ")
@@ -144,29 +203,91 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
         if path == "snek.toml" || path.starts_with("SNEK_") || path.contains(':') {
             continue;
         }
-        let own = format!("/{folder}/");
-        let Some(inside) = path
-            .split_once(&own)
-            .map(|(_, it)| it.to_owned())
-            .filter(|it| {
-                it.starts_with("src/")
-                    || it.starts_with("specs/")
-                    || it.starts_with("lemmas/")
-                    || it.starts_with("proofs/")
+        lines.push((expected.to_owned(), path.to_owned()));
+    }
+    let mut candidates = std::collections::BTreeSet::new();
+    for (_, path) in &lines {
+        for part in ["/src/", "/specs/", "/lemmas/", "/proofs/"] {
+            if let Some((prefix, _)) = path.split_once(part) {
+                candidates.insert(prefix.to_owned());
+            }
+        }
+    }
+    let mut local = Vec::new();
+    for part in ["src", "specs", "lemmas", "proofs"] {
+        let root = here.join(part);
+        if root.is_dir() {
+            collect_sources(&root, &mut local)?;
+        }
+    }
+    let local: std::collections::BTreeSet<_> = local
+        .iter()
+        .map(|file| {
+            file.strip_prefix(here)
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .map_err(|_| "a source is outside the package")
+        })
+        .collect::<Result<_, _>>()?;
+    let local = local
+        .into_iter()
+        .filter(|path| path != "src/lib.rs")
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut matched = false;
+    for prefix in candidates {
+        let own: Vec<_> = lines
+            .iter()
+            .filter_map(|(hash, path)| {
+                let inside = path.strip_prefix(&prefix)?.strip_prefix('/')?;
+                (inside.starts_with("src/")
+                    || inside.starts_with("specs/")
+                    || inside.starts_with("lemmas/")
+                    || inside.starts_with("proofs/"))
+                .then_some((hash, inside.to_owned(), path))
             })
-        else {
+            .collect();
+        let listed: std::collections::BTreeSet<_> = own
+            .iter()
+            .map(|(_, path, _)| path.to_owned())
+            .collect();
+        if own.is_empty() || listed != local {
             continue;
-        };
-        let file = here.join(inside);
-        if !file.is_file() {
-            return Err(format!("{path} is missing from the package"));
         }
-        let bytes =
-            fs::read(&file).map_err(|error| format!("can't read {}: {error}", file.display()))?;
-        if sha256(&bytes) != expected {
-            return Err(format!("{path} changed since its MIR was proved"));
+        for (expected, inside, path) in &own {
+            let file = here.join(inside);
+            let bytes = fs::read(&file)
+                .map_err(|error| format!("can't read {}: {error}", file.display()))?;
+            if sha256(&bytes) != expected.as_str() {
+                return Err(format!("{path} changed since its MIR was proved"));
+            }
+            println!("cargo::rerun-if-changed={}", file.display());
         }
-        println!("cargo::rerun-if-changed={}", file.display());
+        matched = true;
+        break;
+    }
+    if !matched && !local.is_empty() {
+        return Err("mir/sources.sha256 has no source files from this package".into());
+    }
+    Ok(())
+}
+
+fn collect_sources(folder: &Path, found: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
+    if folder.file_name().is_some_and(|name| name == "generated") {
+        return Ok(());
+    }
+    for entry in
+        fs::read_dir(folder).map_err(|error| format!("can't read {}: {error}", folder.display()))?
+    {
+        let entry = entry.map_err(|error| format!("can't read {}: {error}", folder.display()))?;
+        let path = entry.path();
+        if entry
+            .file_type()
+            .map_err(|error| format!("can't read {}: {error}", path.display()))?
+            .is_dir()
+        {
+            collect_sources(&path, found)?;
+        } else {
+            found.push(path);
+        }
     }
     Ok(())
 }

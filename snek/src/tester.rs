@@ -79,24 +79,32 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         return cli::run_cargo(words);
     }
     let mut environment = inherited();
+    if words.allow_stale_mir {
+        environment.insert("SNEK_ALLOW_STALE_MIR".into(), "1".into());
+    }
     let (host, rustc) = cli::host(&environment, words.wants_armv7())?;
     let chosen = choose(&host, &words.targets)?;
     let repo = Repo::find()?;
-    if !words.allow_stale_mir {
-        let manifest = repo.manifest()?;
-        let names = if words.crates.is_empty() {
-            manifest.kept().map(|(name, _)| name.to_owned()).collect()
-        } else {
-            words.crates.clone()
-        };
+    let manifest = repo.manifest()?;
+    let names: Vec<String> = if words.crates.is_empty() {
+        manifest.kept().map(|(name, _)| name.to_owned()).collect()
+    } else {
+        words
+            .crates
+            .iter()
+            .filter(|name| manifest.folder(name).is_ok())
+            .cloned()
+            .collect()
+    };
+    if !names.is_empty() {
         crate::glue::stage_for_names(&repo, &manifest, &names)?;
-        crate::ensure_named_fresh(&repo, &manifest, &names)?;
     }
     let cpus = crate::jobs::workers(thread::available_parallelism()?.get())?;
     let scratch = Scratch::new(&repo.root, cpus)?;
     scratch.join(&mut environment);
     let folder: PathBuf = scratch.folder.clone();
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
+    let freshness_repo = Repo::at(repo.root.clone())?;
     let checkout = Checkout::open(repo, &processes)?;
     let passes = Passes::new(
         caches.join("snek/tests"),
@@ -128,6 +136,16 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         );
     }
     let packages = deciding::packages(&checkout, &words.crates)?;
+    if !words.allow_stale_mir {
+        let names: Vec<_> = packages
+            .iter()
+            .filter(|name| manifest.folder(name).is_ok())
+            .cloned()
+            .collect();
+        if !names.is_empty() {
+            crate::ensure_named_fresh(&freshness_repo, &manifest, &names)?;
+        }
+    }
     let mut jobs = Vec::new();
     for it in &chosen.targets {
         let parts = deciding::parts(&checkout, it, &packages)?;

@@ -1846,6 +1846,10 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
     } else {
         words.crates.clone()
     };
+    if !words.allow_stale_mir {
+        glue::stage_for_names(&host.repo, &host.manifest, &names)?;
+        ensure_named_fresh(&host.repo, &host.manifest, &names)?;
+    }
     let chains = host.crates().chains(&names, Folders::Each)?;
     for (name, chain) in names.iter().zip(&chains) {
         ensure!(
@@ -1913,17 +1917,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
         #[cfg(all(unix, feature = "rs"))]
         Task::Test(words) => {
             words.check()?;
-            if !words.allow_stale_mir {
-                let repo = Repo::find()?;
-                let manifest = repo.manifest()?;
-                let names = if words.crates.is_empty() {
-                    manifest.kept().map(|(name, _)| name.to_owned()).collect()
-                } else {
-                    words.crates.clone()
-                };
-                glue::stage_for_names(&repo, &manifest, &names)?;
-                ensure_named_fresh(&repo, &manifest, &names)?;
-            }
             let interpreted = if words.is_interpreted() {
                 interpret(&words, limits)?
             } else {

@@ -324,7 +324,12 @@ fn a_build_takes_only_rust_that_is_not_stale() {
     let root = format!(
         "// Generated.\n// snek-rpkg-sha256: {mir}\n// snek-translator-sha256: {translator}\nmod mir;\n"
     );
-    let hashes = format!("{}  cases.txt\n{mir}  rpkg.json\n", "c".repeat(64));
+    let sources = format!("{}  SNEK_PLAN\n", "d".repeat(64));
+    let hashes = format!(
+        "{}  cases.txt\n{mir}  rpkg.json\n{}  sources.sha256\n",
+        "c".repeat(64),
+        snek::Digest::of(sources.as_bytes())
+    );
     let generated_manifest = format!(
         "{}  lib.rs\n{}  snek.toml\n",
         snek::Digest::of(root.as_bytes()),
@@ -336,7 +341,7 @@ fn a_build_takes_only_rust_that_is_not_stale() {
         write("src/generated/manifest.sha256", &generated_manifest);
         write("snek.toml", "deps = []\n");
         write("mir/rpkg.sha256", &hashes);
-        write("mir/sources.sha256", "");
+        write("mir/sources.sha256", &sources);
     };
     // A `snek` that does this, or none.
     let run = |snek: Option<&str>, stale: Option<&str>| {
@@ -532,7 +537,7 @@ fn the_cache_has_what_the_same_inputs_made() {
     let read = || fs::read(out.join("mir.rs")).unwrap();
     emit(&[], true);
     let first = read();
-    fs::write(out.join("stale.rs"), "old").unwrap();
+    fs::write(out.join("stale.rs"), "// Written by mir2rs.\nold").unwrap();
     emit(&[], true);
     assert!(
         !out.join("stale.rs").exists(),

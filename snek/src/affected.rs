@@ -24,8 +24,7 @@ pub fn is_stale(
     let was = fs::read_to_string(place.join(repo::SOURCES_FILE)).unwrap_or_default();
     let now = sources.of(manifest, folder)?;
     if manifest.is_resolved() {
-        let normalized = sources.of_normalized(manifest, folder)?;
-        return Ok(was != now && was != normalized);
+        return Ok(was != now);
     }
     // A host that proves nothing never gets the other repositories. Their commits decide what is in them, so it is enough that
     // the MIR is of those commits.
@@ -48,7 +47,19 @@ pub fn is_stale(
         .filter(|path| path.ends_with("/snek.toml"))
         .map(ToOwned::to_owned)
         .collect();
-    let is_whole = wanted.iter().all(|it| has.contains(it));
+    let roots: BTreeSet<_> = wanted
+        .iter()
+        .filter_map(|path| path.split_once(':').map(|(_, path)| path))
+        .collect();
+    let has_roots: BTreeSet<_> = has
+        .iter()
+        .filter(|path| {
+            path.split_once(':')
+                .is_some_and(|(_, path)| roots.contains(path))
+        })
+        .cloned()
+        .collect();
+    let is_whole = wanted == has_roots;
     // Nor does it know which of the crates that `snek` can bring they use, so it takes one that is there whole and as it is now.
     for it in bundle::CRATES {
         if !outside.is_empty() && !chain.iter().any(|own| own == it) {

@@ -7,8 +7,10 @@ use rattle_ir::pkg::Package;
 use rattle_ir::proof::{self, HASH, read};
 use rattle_lower::library::Library;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::{collections::BTreeSet, fs};
 
 #[cfg(test)]
 mod test;
@@ -57,7 +59,12 @@ pub fn build() -> ExitCode {
         for input in ["snek.toml", HASH, "mir/sources.sha256"] {
             println!("cargo::rerun-if-changed={}", folder.join(input).display());
         }
-        for input in source_paths(&folder)? {
+        println!("cargo::rerun-if-changed={}", folder.join("mir").display());
+        for part in ["src", "specs", "lemmas", "proofs"] {
+            println!("cargo::rerun-if-changed={}", folder.join(part).display());
+        }
+        let verify_sources = std::env::var_os("SNEK_ALLOW_STALE_MIR").is_none();
+        for input in source_paths(&folder, verify_sources)? {
             println!("cargo::rerun-if-changed={}", input.display());
         }
         // The package isn't one of them: its hash is in `HASH`, and `snek` gives it a new time whenever it is used.
@@ -122,13 +129,13 @@ fn find(here: &Path, package: &str) -> Result<PathBuf> {
 /// the package. External `COMMIT:path` entries are checked by `snek fetch` or
 /// the caller that resolved them. The two bundled build-digest markers are
 /// metadata, not filesystem paths.
-fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
+fn source_paths(folder: &Path, verify: bool) -> Result<Vec<PathBuf>> {
     let path = folder.join("mir/sources.sha256");
     let text = read(&path)?;
-    let repository = match root(folder)? {
-        own if own == folder => root(folder.parent().ok_or("the crate has no parent")?)?,
-        own => own,
-    };
+    let repository = repository_root(folder)?;
+    if verify && !text.trim().is_empty() {
+        verify_settings(folder, &repository, &text)?;
+    }
     let mut paths = Vec::new();
     for line in text.lines() {
         let (expected, name) = line
@@ -145,19 +152,369 @@ fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
             continue;
         }
         let file = repository.join(name);
-        let bytes = std::fs::read(&file).map_err(|error| {
+        let bytes = fs::read(&file).map_err(|error| {
             format!(
                 "can't read {} named by {}: {error}",
                 file.display(),
                 path.display()
             )
         })?;
-        if proof::hash_of(&bytes) != expected {
+        if verify && proof::hash_of(&bytes) != expected {
             return Err(format!("{name} changed since its MIR was proved"));
         }
         paths.push(file);
     }
+    if verify {
+        let mut crates = BTreeSet::new();
+        for line in text.lines() {
+            let Some((_, name)) = line.split_once("  ") else {
+                continue;
+            };
+            if name.contains(':') || name.starts_with("SNEK_") {
+                continue;
+            }
+            let path = Path::new(name);
+            for ancestor in path.ancestors().skip(1) {
+                if ancestor.file_name().is_some_and(|it| it == "src")
+                    || ancestor.file_name().is_some_and(|it| it == "specs")
+                    || ancestor.file_name().is_some_and(|it| it == "lemmas")
+                    || ancestor.file_name().is_some_and(|it| it == "proofs")
+                {
+                    if let Some(crate_path) = ancestor.parent() {
+                        crates.insert(crate_path.to_owned());
+                    }
+                    break;
+                }
+            }
+        }
+        let listed: BTreeSet<_> = paths
+            .iter()
+            .filter_map(|it| it.strip_prefix(&repository).ok())
+            .map(Path::to_owned)
+            .collect();
+        for crate_path in crates {
+            for part in ["src", "specs", "lemmas", "proofs"] {
+                let root = repository.join(&crate_path).join(part);
+                if !root.is_dir() {
+                    continue;
+                }
+                let mut files = Vec::new();
+                collect_files(&root, &mut files)?;
+                for file in files {
+                    let relative = file
+                        .strip_prefix(&repository)
+                        .map_err(|_| "a source is outside the repository")?;
+                    if !listed.contains(relative) {
+                        return Err(format!(
+                            "{}/{} is not in mir/sources.sha256",
+                            crate_path.display(),
+                            relative
+                                .strip_prefix(&crate_path)
+                                .unwrap_or(relative)
+                                .display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
     Ok(paths)
+}
+
+fn collect_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in
+        fs::read_dir(folder).map_err(|error| format!("can't read {}: {error}", folder.display()))?
+    {
+        let entry = entry.map_err(|error| format!("can't read {}: {error}", folder.display()))?;
+        let path = entry.path();
+        if entry
+            .file_type()
+            .map_err(|error| format!("can't read {}: {error}", path.display()))?
+            .is_dir()
+        {
+            collect_files(&path, found)?;
+        } else {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn repository_root(here: &Path) -> Result<PathBuf> {
+    for ancestor in here.ancestors() {
+        let path = ancestor.join(CARGO);
+        let snek = ancestor.join("snek.toml");
+        if !snek.is_file() {
+            continue;
+        }
+        let text = read(&snek)?;
+        let table: toml::Table =
+            toml::from_str(&text).map_err(|error| format!("{}: {error}", snek.display()))?;
+        if table.contains_key("repository") && path.is_file() {
+            return Ok(ancestor.to_owned());
+        }
+    }
+    root(here).map(Path::to_owned)
+}
+
+fn verify_settings(folder: &Path, repository: &Path, sources: &str) -> Result<()> {
+    let Some((expected, name)) = sources.lines().next().and_then(|it| it.split_once("  ")) else {
+        return Err("mir/sources.sha256 has no settings digest".into());
+    };
+    if name != "snek.toml" || !proof::is_hash(expected) {
+        return Err("mir/sources.sha256 has no valid settings digest".into());
+    }
+    let actual = settings_digest(folder, repository)?;
+    if actual != expected {
+        return Err(format!(
+            "snek.toml or its dependency closure changed since the MIR was proved ({expected} != {actual})"
+        ));
+    }
+    Ok(())
+}
+
+fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
+    let root_text = read(&repository.join("snek.toml"))?;
+    let root: toml::Table = toml::from_str(&root_text).map_err(|error| error.to_string())?;
+    let rattle = root
+        .get("rattle")
+        .and_then(toml::Value::as_table)
+        .ok_or("snek.toml has no [rattle]")?;
+    let mut parts = Vec::new();
+    parts.push(string(rattle, "commit")?);
+    let hosts = rattle
+        .get("hosts")
+        .and_then(toml::Value::as_table)
+        .ok_or("snek.toml [rattle] has no hosts")?;
+    parts.push(hosts.len().to_string());
+    for (host, value) in hosts {
+        let value = value.as_table().ok_or("a Rattle host is not a table")?;
+        parts.push(host.clone());
+        parts.push(string(value, "compiler")?);
+        parts.push(string(value, "stdlib")?);
+    }
+    let crates_root = repository.join(
+        root.get("crates_dir")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("rattle"),
+    );
+    let crates = crate_paths(&crates_root, repository)?;
+    let external = root.get("external").and_then(toml::Value::as_table);
+    let chain = chain(folder, &crates_root, &crates, external, repository, true)?;
+    let own = relative_crate(folder, &crates_root, repository)?;
+    for item in &chain {
+        parts.push(item.clone());
+        let item_path = crates.get(item);
+        let declared = match item_path {
+            Some(path) => library_chain(path, &crates_root, &crates, external, repository)?,
+            None => Vec::new(),
+        };
+        parts.push(if item == &own {
+            chain.join(" ")
+        } else {
+            declared.join(" ")
+        });
+        if let Some(value) = external.and_then(|all| all.get(item)) {
+            let value = value.as_table().ok_or("an external pin is not a table")?;
+            parts.push(format!(
+                "{}:{}",
+                string(value, "rev")?,
+                string(value, "path")?
+            ));
+        }
+    }
+    let own_manifest: toml::Table =
+        toml::from_str(&read(&folder.join("snek.toml"))?).map_err(|error| error.to_string())?;
+    let wanted = own_manifest
+        .get("rs")
+        .or_else(|| own_manifest.get("c"))
+        .or_else(|| own_manifest.get("js"))
+        .and_then(toml::Value::as_table);
+    if let Some(wanted) = wanted {
+        for key in ["exports", "interpreted", "shown"] {
+            let values = match wanted.get(key) {
+                Some(toml::Value::Array(values)) => values
+                    .iter()
+                    .filter_map(toml::Value::as_str)
+                    .collect::<Vec<_>>(),
+                Some(toml::Value::Table(values)) if key == "exports" => {
+                    values.keys().map(String::as_str).collect()
+                }
+                _ => Vec::new(),
+            };
+            parts.push(values.join(" "));
+        }
+        if let Some(toml::Value::Array(values)) = wanted.get("calls") {
+            parts.extend(
+                values
+                    .iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(str::to_owned),
+            );
+        } else if let Some(value) = wanted.get("calls").and_then(toml::Value::as_str) {
+            parts.push(value.to_owned());
+        }
+    }
+    Ok(hash_parts(&parts))
+}
+
+fn string(table: &toml::Table, name: &str) -> Result<String> {
+    table
+        .get(name)
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("missing text `{name}`"))
+}
+
+fn crate_paths(
+    root: &Path,
+    repository: &Path,
+) -> Result<std::collections::BTreeMap<String, PathBuf>> {
+    let mut found = std::collections::BTreeMap::new();
+    collect_crates(root, root, repository, &mut found)?;
+    Ok(found)
+}
+
+fn collect_crates(
+    folder: &Path,
+    crates_root: &Path,
+    repository: &Path,
+    found: &mut std::collections::BTreeMap<String, PathBuf>,
+) -> Result<()> {
+    if !folder.is_dir() {
+        return Ok(());
+    }
+    if folder.join("snek.toml").is_file() {
+        found.insert(
+            relative_crate(folder, crates_root, repository)?,
+            folder.to_owned(),
+        );
+    }
+    for entry in
+        fs::read_dir(folder).map_err(|error| format!("can't read {}: {error}", folder.display()))?
+    {
+        let entry = entry.map_err(|error| format!("can't read {}: {error}", folder.display()))?;
+        if entry
+            .file_type()
+            .map_err(|error| format!("can't read {}: {error}", entry.path().display()))?
+            .is_dir()
+        {
+            collect_crates(&entry.path(), crates_root, repository, found)?;
+        }
+    }
+    Ok(())
+}
+
+fn relative_crate(folder: &Path, crates_root: &Path, repository: &Path) -> Result<String> {
+    folder
+        .strip_prefix(crates_root)
+        .or_else(|_| folder.strip_prefix(repository))
+        .map_err(|_| format!("{} isn't below the repository", folder.display()))?
+        .to_str()
+        .map(|it| it.replace('\\', "/").trim_matches('/').to_owned())
+        .ok_or_else(|| format!("{} isn't UTF-8", folder.display()))
+}
+
+fn manifest_deps(folder: &Path, include_program: bool) -> Result<Vec<String>> {
+    let table: toml::Table =
+        toml::from_str(&read(&folder.join("snek.toml"))?).map_err(|error| error.to_string())?;
+    let mut deps = table
+        .get("deps")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if include_program {
+        deps.extend(
+            table
+                .get("program-deps")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned),
+        );
+    }
+    Ok(deps)
+}
+
+fn chain(
+    folder: &Path,
+    crates_root: &Path,
+    crates: &std::collections::BTreeMap<String, PathBuf>,
+    external: Option<&toml::Table>,
+    repository: &Path,
+    include_program: bool,
+) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    walk_chain(
+        folder,
+        crates_root,
+        crates,
+        external,
+        repository,
+        include_program,
+        &mut found,
+    )?;
+    Ok(found)
+}
+
+fn walk_chain(
+    folder: &Path,
+    crates_root: &Path,
+    crates: &std::collections::BTreeMap<String, PathBuf>,
+    external: Option<&toml::Table>,
+    repository: &Path,
+    include_program: bool,
+    found: &mut Vec<String>,
+) -> Result<()> {
+    for dep in manifest_deps(folder, include_program)? {
+        if let Some(path) = crates.get(&dep) {
+            if !found.contains(&dep) {
+                walk_chain(
+                    path,
+                    crates_root,
+                    crates,
+                    external,
+                    repository,
+                    false,
+                    found,
+                )?;
+            }
+        } else if external.is_some_and(|all| all.contains_key(&dep)) && !found.contains(&dep) {
+            found.push(dep);
+        }
+    }
+    let own = relative_crate(folder, crates_root, repository)?;
+    if !found.contains(&own) {
+        found.push(own);
+    }
+    Ok(())
+}
+
+fn library_chain(
+    folder: &Path,
+    crates_root: &Path,
+    crates: &std::collections::BTreeMap<String, PathBuf>,
+    external: Option<&toml::Table>,
+    repository: &Path,
+) -> Result<Vec<String>> {
+    chain(folder, crates_root, crates, external, repository, false)
+}
+
+fn hash_parts(parts: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Beside `mir.rs`, where each of its lines is from, as [`crate::Map`] reads it.
@@ -176,7 +533,7 @@ fn write_crate(
     exports: Option<&[String]>,
 ) -> Result<[&'static str; 6]> {
     proof::committed(folder)?;
-    source_paths(folder)?;
+    source_paths(folder, std::env::var_os("SNEK_ALLOW_STALE_MIR").is_none())?;
     let files = proof::package(folder).and_then(|it| generate(folder, it, goal, exports));
     let files = files.map_err(|error| format!("{}: {error}", folder.display()))?;
     let names = files.each_ref().map(|(name, _)| *name);

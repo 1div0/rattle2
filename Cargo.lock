@@ -765,6 +765,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "sha2",
  "tempfile",
  "toml",
 ]

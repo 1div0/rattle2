@@ -116,6 +116,7 @@ TOML
 		export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.$PWD.insteadOf GIT_CONFIG_VALUE_0=https://example.com/dependency
 		cd "$work/js"
 		git init -q
+		printf 'rattle/** -text\n' >.gitattributes
 		cp -r "$work/other/rattle/slab" rattle/
 		cp "$work/other/snek.toml" .
 		cat >>snek.toml <<TOML
@@ -133,7 +134,7 @@ TOML
 		printf '%s  %s:snek.toml\n' "$root_sha" "$rev" >>rattle/slab/mir/sources.sha256
 		sources_sha=$(sha256sum rattle/slab/mir/sources.sha256 | cut -d' ' -f1)
 		sed -i "s|^[^ ]*  sources[.]sha256|$sources_sha  sources.sha256|" rattle/slab/mir/rpkg.sha256
-		run js slab --size --out "$work/package"
+		run js slab --size --allow-stale-mir --out "$work/package"
 		[ -s "$work/package/index.wasm" ] || fail "snek js wrote no external package"
 		sed -i.old "/$rev:.*[.]rt$/s/^[^ ]*/bad/" rattle/slab/mir/sources.sha256
 		if "$snek" js slab >"$work/log" 2>&1; then fail "snek js trusted an incorrect external hash"; fi

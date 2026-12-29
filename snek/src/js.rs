@@ -67,7 +67,12 @@ pub fn run(task: Task) -> Result<()> {
     let source = if let Some(library) = library {
         let mut all = Vec::new();
         for folder in folders {
-            all.extend(texts(&repo, &externals, &place(&folder))?);
+            all.extend(texts(
+                &repo,
+                &externals,
+                &place(&folder),
+                task.allow_stale_mir,
+            )?);
         }
         let exports = library_exports(&library);
         let package = Package {
@@ -80,7 +85,7 @@ pub fn run(task: Task) -> Result<()> {
         for folder in folders {
             let path = place(&folder);
             let exports = exports(&manifest, &folder, task.include_tests)?;
-            let texts = texts(&repo, &externals, &path)?;
+            let texts = texts(&repo, &externals, &path, task.allow_stale_mir)?;
             let package = proof::package(&path).map_err(|it| anyhow!(it))?;
             sources.push(Source::new(package, exports, &texts).map_err(|it| anyhow!(it))?);
         }
@@ -149,6 +154,7 @@ fn texts(
     repo: &Repo,
     externals: &crate::external::Externals,
     folder: &Path,
+    allow_stale_mir: bool,
 ) -> Result<Vec<(String, String)>> {
     let hashes = folder.join("mir/sources.sha256");
     let all =
@@ -162,10 +168,12 @@ fn texts(
             continue;
         }
         let bytes = source_file(repo, externals, path)?;
-        ensure!(
-            proof::hash_of(&bytes) == hash,
-            "{path} isn't what the proof of its MIR read"
-        );
+        if !allow_stale_mir {
+            ensure!(
+                proof::hash_of(&bytes) == hash,
+                "{path} isn't what the proof of its MIR read"
+            );
+        }
         let text = String::from_utf8(bytes).with_context(|| format!("{path} isn't UTF-8"))?;
         texts.push((path.to_owned(), text));
     }

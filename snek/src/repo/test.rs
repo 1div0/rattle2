@@ -13,6 +13,7 @@ fn checkout() -> (TempDir, Repo, Store) {
         ("README.md", "no part"),
         ("src/generated/lib.rs", "no part"),
         ("src/generated/snek.toml", "no part"),
+        ("src/generated/manifest.sha256", "no part"),
     ] {
         let path = root.join("rattle/a").join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -204,6 +205,7 @@ fn program() -> (TempDir, Repo) {
         ("rattle/p/build.rs", ""),
         ("rattle/p/src/generated/lib.rs", ""),
         ("rattle/p/src/generated/snek.toml", ""),
+        ("rattle/p/src/generated/manifest.sha256", ""),
         // What `cargo package` leaves, whose name no crate can have.
         ("rattle/a/target/package/a-0.1.0/snek.toml", ""),
         ("rattle/other/snek.toml", ""),

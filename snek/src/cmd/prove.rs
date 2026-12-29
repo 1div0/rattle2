@@ -24,15 +24,24 @@ pub(crate) fn run(
 ) -> Result<ExitCode> {
     let mut host = Host::open()?;
     if write {
-        let crates = format!("{}/*", host.repo.crates_dir);
+        let files = host.repo.listed(&host.repo.crates_dir)?;
+        ensure!(
+            !files.is_empty(),
+            "{} has no files to prove, so its Git attributes cannot be checked",
+            host.repo.crates_dir
+        );
+        let paths: Vec<_> = files.iter().map(String::as_str).collect();
         let said = repo::output(
             std::process::Command::new("git")
-                .args(["check-attr", "text", "--", &crates])
+                .args(["check-attr", "text", "--"])
+                .args(&paths)
                 .current_dir(&host.repo.root),
         )?;
         ensure!(
-            said.lines().any(|line| line.ends_with(": unset")),
-            "Git has no `-text` attribute for {}/**. Add `rattle/** -text` to .gitattributes before `snek prove --write` so MIR hashes cannot change with Windows line endings",
+            said.lines().count() == files.len()
+                && said.lines().all(|line| line.ends_with(": unset")),
+            "Git has no `-text` attribute for {}/**. Add `{}/** -text` to .gitattributes before `snek prove --write` so MIR hashes cannot change with Windows line endings",
+            host.repo.crates_dir,
             host.repo.crates_dir
         );
     }

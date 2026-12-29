@@ -673,30 +673,14 @@ impl Sources<'_> {
     /// The hashes of all that the MIR and the answers of this folder's program come from, for its `sources.sha256`. Last come
     /// the files of other repositories, if `manifest` has them.
     pub fn of(&mut self, manifest: &Manifest, folder: &str) -> Result<String> {
-        self.of_with(manifest, folder, false)
+        self.of_with(manifest, folder)
     }
 
-    /// The same ledger with external crate names normalized to their local
-    /// names. This lets a proof made with a local dependency be checked in a
-    /// checkout that resolves that dependency externally, while the regular
-    /// form remains the attested format.
-    pub fn of_normalized(&mut self, manifest: &Manifest, folder: &str) -> Result<String> {
-        self.of_with(manifest, folder, true)
-    }
-
-    fn of_with(
-        &mut self,
-        manifest: &Manifest,
-        folder: &str,
-        normalize_external: bool,
-    ) -> Result<String> {
+    fn of_with(&mut self, manifest: &Manifest, folder: &str) -> Result<String> {
         let declared = manifest.declared(folder).context("it has no snek.toml")?;
         // A crate of another repository can use one that is ours or that `snek` brings.
         let chain = Self::local_closure(manifest, folder)?;
-        let mut text = format!(
-            "{}  snek.toml\n",
-            settings(manifest, &declared, folder, normalize_external)
-        );
+        let mut text = format!("{}  snek.toml\n", settings(manifest, &declared, folder));
         for marker in [snek::plan::PRINT, snek::plan::INTERPRET] {
             let (name, digest) = marker.split_once('=').context("missing build digest")?;
             text.push_str(&format!("{digest}  {name}\n"));
@@ -842,16 +826,18 @@ fn is_below(file: &str, folder: &str) -> bool {
 /// Whether this file of a crate is only of the package of Rust in the same folder, which Rattle sees nothing of. So neither a new
 /// version of that nor `snek rs materialize` makes the MIR stale.
 pub fn is_of_cargo(part: &str) -> bool {
-    part.ends_with(".rs") || ["Cargo.toml", "Cargo.lock", "src/generated/snek.toml"].contains(&part)
+    part.ends_with(".rs")
+        || [
+            "Cargo.toml",
+            "Cargo.lock",
+            "src/generated/snek.toml",
+            "src/generated/manifest.sha256",
+        ]
+        .contains(&part)
 }
 
 /// What the manifests say that decides a program's MIR and answers, and nothing of the rest.
-fn settings(
-    manifest: &Manifest,
-    chain: &[String],
-    folder: &str,
-    normalize_external: bool,
-) -> Digest {
+fn settings(manifest: &Manifest, chain: &[String], folder: &str) -> Digest {
     let rattle = &manifest.root().rattle;
     // Those of every host, so that each of them writes the same.
     let mut parts = vec![rattle.commit.clone(), rattle.hosts.len().to_string()];
@@ -859,37 +845,14 @@ fn settings(
         parts.push(host.as_str().to_owned());
         parts.extend([it.compiler, it.stdlib].map(|it| it.to_string()));
     }
-    let chain_names: Vec<_> = chain
-        .iter()
-        .map(|it| match (normalize_external, manifest.outside(it)) {
-            (true, Some(outside)) => manifest::name_of(&outside.from.path),
-            _ => it.as_str(),
-        })
-        .collect();
-    for (it, chain_name) in chain.iter().zip(chain_names.iter()) {
-        parts.push((*chain_name).to_owned());
+    for it in chain {
+        parts.push(it.clone());
         if it == folder {
-            parts.push(match normalize_external {
-                true => chain_names.join(" "),
-                false => chain.join(" "),
-            });
+            parts.push(chain.join(" "));
         } else {
-            let declared = manifest.library_declared(it).unwrap_or_default();
-            parts.push(match normalize_external {
-                true => declared
-                    .iter()
-                    .map(|it| match manifest.outside(it) {
-                        Some(outside) => manifest::name_of(&outside.from.path),
-                        None => it.as_str(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                false => declared.join(" "),
-            });
+            parts.push(manifest.library_declared(it).unwrap_or_default().join(" "));
         }
-        if !normalize_external {
-            parts.extend(manifest.outside(it).map(|it| it.from.place()));
-        }
+        parts.extend(manifest.outside(it).map(|it| it.from.place()));
     }
     if let Ok(it) = wanted(manifest, folder) {
         parts.extend([&it.exports, &it.interpreted, &it.shown].map(|it| it.join(" ")));
