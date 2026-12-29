@@ -102,7 +102,7 @@ fn ensure_siblings(path: &Path, written: &BTreeMap<String, String>) -> Result<()
         }
         let names: Vec<_> = names.keys().map(|it| it.as_str()).collect();
         return Err(format!(
-            "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 or ARM64 Linux, `snek prove --write` writes them again and deletes any that is no longer made",
+            "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek prove --write` writes them again, and deletes any that is no longer made",
             folder.display(),
             names.join(", ")
         ));

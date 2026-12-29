@@ -42,7 +42,6 @@ Implementation steps:
 
 ## Related
 
-- [Enforce fail-closed MIR freshness, sibling hashes, and materialized-source integrity](/quest/m12/fail-closed-mir-freshness-and-materialization.md) - builds on `proof::committed` / `VerifiedPackage`
 - [Typed mir2llvm options, ModuleMeta verification, and 128-bit/hosted ABI guards](/quest/m21/typed-mir2llvm-options-and-abi-guards.md) - companion typestate hardening in `mir2llvm`
 
 ## Hosts

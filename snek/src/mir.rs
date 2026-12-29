@@ -318,7 +318,7 @@ impl Releases<'_> {
                         .collect::<Vec<_>>()
                         .join(" ");
                     format!(
-                        "can't get the {} of {names}. On x86-64 or ARM64 Linux, `snek {} {names}` makes that, and `snek upload {names}` uploads it",
+                        "can't get the {} of {names}. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek {} {names}` makes that, and `snek upload {names}` uploads it",
                         mirs.kind.shown(),
                         mirs.kind.maker()
                     )

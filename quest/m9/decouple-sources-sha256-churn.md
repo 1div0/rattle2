@@ -41,7 +41,6 @@ Implementation steps:
 
 - [Expose Rattle's library/arena as an always-available stdlib crate](/quest/m19/expose-stdlib-arena.md) - adds `arena` to `rattle/steps.py` without bumping `[rattle].commit`, relying on the host-independent stdlib-content digest to invalidate `sources.sha256`
 - [Add snek fmt wrapping Rattle's tools/format and antt fmt](/quest/m9/snek-fmt-rattle-and-antt.md) - bundles non-proving formatter binaries in `stdlib` without needing to churn ~170 unrelated `mir/sources.sha256` files once this quest lands
-- [Enforce fail-closed MIR freshness, sibling hashes, and materialized-source integrity](/quest/m12/fail-closed-mir-freshness-and-materialization.md) - touches `sources.sha256` freshness checks (coordinate if PR `#691` is in flight)
 - [Isolate ForTests.antt from production proofs and mir/sources.sha256](/quest/m9/isolate-for-tests-proofs.md) - also edits `snek/src/repo.rs` `Sources::lines` (coordinate if PR `#696` is in flight)
 
 ## Hosts
