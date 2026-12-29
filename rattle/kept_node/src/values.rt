@@ -16,6 +16,13 @@ pub fn read_Bytes<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {
     made
 }
 
+pub fn read_String<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {
+    let own = checked(env, "the borrow", own_str(env, js, "the borrow")?.begin())?;
+    let made = give_bytes(env, own.get().as_bytes());
+    own.end();
+    made
+}
+
 pub fn make_Bytes<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {
     let it = open_Vec_u8(env, js, "the value")?;
     give_Vec_u8(env, it)
