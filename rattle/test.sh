@@ -48,7 +48,7 @@ for crate in test_double test_program test_shipped; do
 	echo 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' >"rattle/$crate/proofs/Lib.antt"
 done
 touch rattle/test_double/snek.toml
-printf '%s\n' 'deps = ["test_double"]' '[rs]' 'exports = ["test_program::bytes_len"]' 'interpreted = ["test_program::bytes_len"]' >rattle/test_program/snek.toml
+printf '%s\n' 'deps = ["test_double"]' '[rs]' 'exports = ["test_program::bytes_len", "test_program::read_once"]' 'interpreted = ["test_program::bytes_len", "test_program::read_once"]' >rattle/test_program/snek.toml
 printf '%s\n' 'deps = ["test_double"]' '[rs]' 'package = "shipped"' 'exports = ["test_shipped::main"]' 'shown = ["test_shipped::main"]' >rattle/test_shipped/snek.toml
 cat >rattle/test_double/src/lib.rt <<'RATTLE'
 #[total]
@@ -75,6 +75,12 @@ fn main() -> u8
 
 pub fn bytes_len(input: &[u8]) -> u64 {
     input.len() as u64
+}
+
+#[unconfined]
+pub fn read_once(_input: &[u8]) -> u64 {
+    let mut byte = [0; 1];
+    if std::io::Read::read(&mut std::io::stdin(), &mut byte).is_err() { 1 } else { 0 }
 }
 RATTLE
 # One that we would translate, to a package of another name, and which has to end well.
@@ -200,8 +206,8 @@ helper mirtext
 helper interpret
 
 # The standalone interpreter accepts both the old positional seed and the explicit option. Its
-# unreliable mode must preserve this deterministic, allocation-free replay while still taking the
-# option through the real interpreter binary.
+# reliable replay stays deterministic, while an IO fixture demonstrates that --unreliable really
+# injects a short read or EINTR over a small seed range.
 slice=$work/test_program.bytes_len.slice
 "$work/mirtext" slice "$mir" test_program::bytes_len "$slice" >"$work/mirtext.log" 2>&1 || {
 	cat "$work/mirtext.log" >&2
@@ -216,6 +222,22 @@ for mode in positional named unreliable; do
 	esac
 	"$work/interpret" "${args[@]}" <"$work/interpreter.cases" >"$work/interpreter.$mode" 2>"$work/log" || fail "interpret $mode"
 done
+
+read_slice=$work/test_program.read_once.slice
+"$work/mirtext" slice "$mir" test_program::read_once "$read_slice" >"$work/mirtext.log" 2>&1 || {
+	cat "$work/mirtext.log" >&2
+	fail "slice for unreliable interpret"
+}
+printf '00\n' >"$work/read.cases"
+faulted=
+for seed in {0..31}; do
+	"$work/interpret" --seed "$seed" "$read_slice" test_program::read_once <"$work/read.cases" >"$work/read.reliable" 2>"$work/log" || fail "reliable read seed $seed"
+	printf '0\n' >"$work/read.expected"
+	diff -u "$work/read.expected" "$work/read.reliable" >"$work/log" || fail "reliable read seed $seed answers"
+	"$work/interpret" --unreliable --seed "$seed" "$read_slice" test_program::read_once <"$work/read.cases" >"$work/read.unreliable" 2>"$work/log" || fail "unreliable read seed $seed"
+	if grep -qx '1' "$work/read.unreliable"; then faulted=$seed; fi
+done
+[ -n "$faulted" ] || fail "unreliable mode injected no read fault over seeds 0..31"
 printf '1\n2\n' >"$work/interpreter.expected"
 for mode in positional named unreliable; do
 	diff -u "$work/interpreter.expected" "$work/interpreter.$mode" >"$work/log" || fail "interpret $mode answers"

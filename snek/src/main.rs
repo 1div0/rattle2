@@ -1379,7 +1379,7 @@ impl Host {
         if let Some((verdicts, at)) = runner {
             verdicts.explain(at, &mut record)?;
             for (step, id) in record.steps.iter_mut().zip(&aim.needs) {
-                if session.is_forced(*id) {
+                if session.is_forced(*id) && step.why == snek::explain::Why::Absent {
                     step.why = snek::explain::Why::Asked;
                 }
             }
