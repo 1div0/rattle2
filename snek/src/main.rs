@@ -135,7 +135,7 @@ struct Cli {
     command: Task,
 }
 
-/// What the cache keeps, which every run that adds to it tidies at its end.
+/// What the cache keeps between periodic collections.
 #[derive(Args)]
 struct Keep {
     /// Delete what no run used for this many days from the cache
@@ -185,7 +185,7 @@ enum Task {
     },
     /// Prove crates, and all below them
     ///
-    /// Without a CRATE, proves all. A program's MIR goes to .tmp/proofs/NAME.mir.
+    /// Without a CRATE, proves all. A program's MIR goes to .tmp/proofs/NAME.mir unless --check is given without --out.
     Prove {
         #[command(flatten)]
         chosen: Chosen,
@@ -421,8 +421,8 @@ struct Kept {
 /// All that a command needs of this checkout and host.
 struct Host {
     repo: Repo,
-    /// Where programs and MIR go.
-    out: PathBuf,
+    /// An explicit --out also requests MIR copies during a check.
+    out: Option<PathBuf>,
     manifest: Manifest,
     externals: Externals,
     mirs: Mirs,
@@ -496,13 +496,14 @@ impl Host {
         let manifest = repo.manifest()?;
         let caches = caches()?;
         let pins = Repo::pins(manifest.root(), &caches)?;
+        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        store.toolchain(&pins.commit)?;
         ensure!(
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
         );
         ensure_host_compiler_arch(&pins.stdlib.join("rattle"))?;
         let (manifest, externals) = external::resolve(manifest, &caches.join("snek"), &[])?;
-        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
         #[cfg(feature = "llvm")]
         let hosted = if hosted_llvm::use_hosted() {
             Some(hosted_llvm::Builder::new(
@@ -543,7 +544,7 @@ impl Host {
             lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
             logic: repo::logic(&pins)?,
             tools: repo::tools(&pins, &store)?,
-            out: repo.root.join(".tmp/proofs"),
+            out: None,
             repo,
             store,
             seen,
@@ -1047,7 +1048,11 @@ impl Host {
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
         }
-        let older = take_outputs(&plan, &self.out)?;
+        let out = self
+            .out
+            .clone()
+            .unwrap_or_else(|| self.repo.root.join(".tmp/proofs"));
+        let older = take_outputs(&plan, &out)?;
 
         let toolchain = self.toolchain.clone();
         let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
@@ -1068,6 +1073,7 @@ impl Host {
         }
         let mut outcome = Outcome {
             ok: true,
+            dependencies: checked::Dependencies::default(),
             is_narrow: matches!(mode, Mode::Trial { only } if !only.is_empty()),
             ran: Vec::new(),
             reused: 0,
@@ -1080,6 +1086,18 @@ impl Host {
             outdated: BTreeSet::new(),
         };
         for (id, step) in plan.steps() {
+            // Both the Rust driver and native replay record the final keys and outputs here.
+            if answers == Answers::Check
+                && step.kind.is_reusable()
+                && let Some(outputs) = session.outputs(id)
+            {
+                let key = session
+                    .resolved(id)
+                    .context("a passing step has inputs")?
+                    .key;
+                outcome.dependencies.steps.insert(key);
+                outcome.dependencies.objects.extend(outputs.values());
+            }
             let text = printed.texts.get(&id).cloned().unwrap_or_default();
             let broken = match session.state(id) {
                 State::Reused(_) => {
@@ -1209,6 +1227,10 @@ impl Host {
         // Two crates of one name go to one place, which the last gets.
         let mut exports = BTreeMap::new();
         for export in plan.exports() {
+            // keep_answers reads the store directly. Still invalidate stale exports in take_outputs above.
+            if answers == Answers::Check && self.out.is_none() && export.name.ends_with(".mir") {
+                continue;
+            }
             if let Some(digest) = session
                 .outputs(export.step)
                 .and_then(|it| it.get(&export.path))
@@ -1218,7 +1240,7 @@ impl Host {
         }
         let exports: Vec<_> = exports.into_iter().collect();
         let copied = parallel(&exports, |(name, digest)| {
-            self.copy_out(&older, *digest, &self.out.join(name), !name.contains('.'))
+            self.copy_out(&older, *digest, &out.join(name), !name.contains('.'))
         });
         copied.into_iter().collect::<Result<()>>()?;
         if answers == Answers::Skip {
@@ -1699,12 +1721,8 @@ fn cache() -> Result<PathBuf> {
 
 /// Keeps the cache in its limits after a run that added to it.
 fn tidy(store: &Store, limits: Limits) {
-    if !store.has_grown() {
-        return;
-    }
-    let done = cache().and_then(|it| store::collect(&it, limits, SystemTime::now(), false));
     // It says nothing about what was proven, and the next run tries again.
-    if let Err(error) = done {
+    if let Err(error) = store.tidy(limits, SystemTime::now()) {
         eprintln!("snek didn't tidy its cache: {error:#}");
     }
 }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::repo::{Pins, output};
-use crate::{cache, caches, hash, toolchain};
+use crate::{caches, hash, toolchain};
 use sha2::digest::common::hazmat::SerializableState;
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -129,13 +129,12 @@ fn states(pins: &Pins) -> Result<Vec<u8>> {
     Ok(hints)
 }
 
-pub(crate) fn install(pins: &Pins) -> Result<()> {
+pub(crate) fn install(pins: &Pins, store: &Store) -> Result<()> {
     // Elsewhere the Rust decides.
     if !crate::is_native() || std::env::var_os("SNEK_RUNNER").is_some_and(|it| !it.is_empty()) {
         return Ok(());
     }
-    let store = Store::open(&cache()?, SystemTime::now())?;
-    let sandbox = Sandbox::new(&caches()?, pins, &store)?;
+    let sandbox = Sandbox::new(&caches()?, pins, store)?;
     let dir = store.runner(key(pins, &sandbox))?;
     let parent = dir.parent().context("a runner lives in the cache")?;
     fs::create_dir_all(parent)?;
@@ -151,7 +150,7 @@ pub(crate) fn install(pins: &Pins) -> Result<()> {
     let own = Repo::at(root.to_owned())?.manifest()?;
     let own = Repo::pins(own.root(), &caches()?)?;
     if own.stdlib != pins.stdlib {
-        toolchain::fetch(&own)?;
+        toolchain::fetch(&own, store)?;
     }
     let exe = std::env::current_exe()?;
     let command = |name: &std::ffi::OsStr| {

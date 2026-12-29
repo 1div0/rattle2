@@ -9,7 +9,7 @@ Eliminate four fail-open bypasses around the proven [`rattle/snek_runner`](/ratt
 3. **Verify unpacked `stdlib` contents and harden `toolchain::source()`:** verify a pinned `stdlib.manifest.sha256` inside the stdlib bundle on disk (in `snek_runner` and `snek cache verify`), reject symlinks in `rattle/snek_runner/src/job.rt::copy_out`, and apply the same git hardening (`-c core.hooksPath=/dev/null`, `.git/info/attributes`, `rev-parse HEAD == commit`) to `toolchain::source()` as `external::fetch()`.
 4. **Replace ambient `SNEK_RUNNER` env overrides and ARM64 `[foreign]` silent downgrades with fail-closed flags:** replace `SNEK_RUNNER=rust` / arbitrary ELF paths with an explicit `--unsafe-rust-runner` bootstrap flag (isolated cache root, refuses `--write`/`--upload`, tagged unverified in text/JSON output); fail closed on ARM64 Linux `snek prove --check` for `[foreign]` programs whose foreign C/axioms cannot be linked/checked unless explicitly opted out; name unproved hosted runner outputs `snek_runner-unproved`.
 
-Non-goals: deleting the Rust bootstrap path needed when editing the 6 `snek_runner` crates themselves, replacing `snek/src/plan.rs` with single-planner `snek_runner` (owned by [`spike-snek-runner-single-planner.md`](/quest/m12/spike-snek-runner-single-planner.md)), or changing `checked/` per-marker caching (owned by [`snek-cache-concurrency-and-pruning.md`](/quest/m9/snek-cache-concurrency-and-pruning.md)).
+Non-goals: deleting the Rust bootstrap path needed when editing the 6 `snek_runner` crates themselves, replacing `snek/src/plan.rs` with single-planner `snek_runner` (owned by [`spike-snek-runner-single-planner.md`](/quest/m12/spike-snek-runner-single-planner.md)), or changing `checked/` per-marker caching (landed in PR [#651](https://github.com/kixel-ai/snek/pull/651)).
 
 ## Plan
 
@@ -49,7 +49,6 @@ Implementation steps:
 ## Related
 
 - [Spike declarative crate-graph handoff making snek_runner the single proof planner](/quest/m12/spike-snek-runner-single-planner.md) - complementary `m12` work simplifying Rust↔`snek_runner` planning
-- [Eliminate snek cache lock storms, checked-cache thrashing, and 18k-file rescans](/quest/m9/snek-cache-concurrency-and-pruning.md) - owns per-marker `checked/` verification
 
 ## Hosts
 
