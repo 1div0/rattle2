@@ -13,4 +13,4 @@ Retire the four remaining Wave 1 `moq` shadow ports (`moq_msf`, `moq_json`, `moq
 
 ## Related
 
-- [Retire moq_auth shadow port after moq graduation](/quest/m14/retire-moq-auth.md) - parallel `moq` `0.24` graduation; no longer gates Wave 1 now that `moq-dev/moq` owns `rattle/{kio,paths,kixel_net,rangemap,slab_store}` on `main`
+- [Retire moq_auth shadow port after moq graduation](/quest/m14/retire-moq-auth.md) - parallel `moq` `0.24` graduation; gates only `retire-qmux` (for `rattle/kio`) now that `moq-dev/moq` owns `rattle/{kio,paths,kixel_net,rangemap,slab_store}` on `main`
