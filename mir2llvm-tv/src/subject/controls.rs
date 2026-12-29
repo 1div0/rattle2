@@ -7,7 +7,7 @@ fn root() -> std::path::PathBuf {
 
 fn c_module() -> (Subject, String) {
     let subject =
-        Subject::of_crate(&root().join("rattle/c_abi_models"), Target::LinuxX64, &[]).unwrap();
+        Subject::of_crate(&root().join("rattle/c_abi_models"), rattle_ir::proof::package(&root().join("rattle/c_abi_models")).unwrap(), Target::LinuxX64, &[]).unwrap();
     let module = subject.translate(&subject.exports).unwrap();
     (subject, module)
 }
@@ -20,7 +20,7 @@ fn c_fails(subject: &Subject, module: &str, path: &str, reason: &str) {
         subject.binding.as_ref().unwrap(),
     )
     .unwrap();
-    let (verdicts, _) = crate::verdict::settle(&[reports], 20).unwrap();
+    let (verdicts, _) = crate::verdict::settle(&[reports], 20, None).unwrap();
     assert!(
         verdicts[0].iter().any(|it| it.path.contains(path)
             && it
@@ -39,7 +39,7 @@ fn c_fails_reason(subject: &Subject, module: &str, reason: &str) {
         subject.binding.as_ref().unwrap(),
     )
     .unwrap();
-    let (verdicts, _) = crate::verdict::settle(&[reports], 20).unwrap();
+    let (verdicts, _) = crate::verdict::settle(&[reports], 20, None).unwrap();
     assert!(
         verdicts[0].iter().any(|it| it
             .findings
@@ -128,11 +128,11 @@ fn catches_mispacked_aggregate_offset() {
 }
 
 fn web_subject() -> Subject {
-    Subject::of_web_crate(&root().join("rattle/moq_auth"), &[], &[]).unwrap()
+    Subject::of_web_crate(&root().join("rattle/moq_auth"), rattle_ir::proof::package(&root().join("rattle/moq_auth")).unwrap(), &[], &[]).unwrap()
 }
 
 fn wire_web_subject() -> Subject {
-    Subject::of_web_crate(&root().join("rattle/moq_wire"), &[], &[]).unwrap()
+    Subject::of_web_crate(&root().join("rattle/moq_wire"), rattle_ir::proof::package(&root().join("rattle/moq_wire")).unwrap(), &[], &[]).unwrap()
 }
 
 fn web_parts(subject: &Subject) -> mir2llvm::web::Web {
@@ -319,7 +319,7 @@ fn rejects_other_effects_and_a_consistently_wrong_import() {
 
 #[test]
 fn catches_wrong_lent_pointer_and_borrow_length() {
-    let subject = Subject::of_crate(&root().join("rattle/slab_c"), Target::LinuxX64, &[]).unwrap();
+    let subject = Subject::of_crate(&root().join("rattle/slab_c"), rattle_ir::proof::package(&root().join("rattle/slab_c")).unwrap(), Target::LinuxX64, &[]).unwrap();
     let module = subject.translate(&subject.exports).unwrap();
     let mutate = |name: &str, from: &str, to: &str| {
         let at = module.find(&format!("@{name}(")).unwrap();

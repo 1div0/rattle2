@@ -1,6 +1,6 @@
 //! Shared plan execution used by line marking and optional benchmarks.
 
-use crate::Host;
+use crate::{Host, drive};
 use anyhow::{Result, bail};
 use snek::plan::{Plan, StepId};
 use snek::session::{Outputs, Policy, Session, State};
@@ -12,9 +12,35 @@ pub fn go(
     plan: &Plan,
     jobs: usize,
     folders: &BTreeMap<String, String>,
+    notes: bool,
 ) -> Result<BTreeMap<StepId, Outputs>> {
-    let mut session = Session::new(plan, host.toolchain.clone(), Policy::Reuse, jobs);
+    let mut session = Session::weighted(
+        plan,
+        host.toolchain.clone(),
+        Policy::Reuse,
+        jobs,
+        drive::weight,
+    );
+    if notes {
+        for (id, step) in plan.steps() {
+            if step.command.iter().any(|word| word == "--notes") {
+                session.rerun(id);
+            }
+        }
+    }
     let printed = host.drive_here(&mut session, folders)?;
+    if notes {
+        for (id, step) in plan.steps() {
+            if step.command.iter().any(|word| word == "--notes")
+                && let Some(text) = printed
+                    .texts
+                    .get(&id)
+                    .filter(|text| !text.trim().is_empty())
+            {
+                eprintln!("{}:\n{}", step.name(), text.trim_end());
+            }
+        }
+    }
     let mut made = BTreeMap::new();
     for (id, step) in plan.steps() {
         match session.state(id) {

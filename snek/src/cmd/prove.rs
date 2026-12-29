@@ -13,6 +13,8 @@ pub(crate) fn run(
     check: bool,
     executable: bool,
     o3: bool,
+    notes: bool,
+    no_fallback: bool,
     tests: bool,
     unproved: bool,
     foreign: bool,
@@ -23,10 +25,13 @@ pub(crate) fn run(
     limits: Limits,
 ) -> Result<ExitCode> {
     let mut host = Host::open()?;
-    let has_out = out.is_some();
-    if let Some(out) = out {
-        host.out = out;
+    if (notes || no_fallback) && host.uses_hosted() {
+        bail!(
+            "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend, not hosted mir2llvm"
+        );
     }
+    let has_out = out.is_some();
+    host.out = out;
     let level = match o3 {
         true => Some(Level::O3),
         false => executable.then_some(Level::Default),
@@ -68,7 +73,7 @@ pub(crate) fn run(
             runner.confirm(&host.toolchain)?;
         }
         println!(
-            "nothing changed since this host checked all of this, which said the following; --recheck does it again, and also writes .tmp/proofs"
+            "nothing changed since this host checked all of this, which said the following; --recheck does it again, and --out DIR also exports MIR"
         );
         print!("{said}");
         return Ok(ExitCode::SUCCESS);
@@ -105,7 +110,13 @@ pub(crate) fn run(
     } else {
         Policy::Reuse
     };
-    let mut ran = host.run(&chains, &mode, policy, answers);
+    let mut ran = host.run(
+        &chains,
+        &mode,
+        policy,
+        answers,
+        O3Options { notes, no_fallback },
+    );
     tidy(&host.store, limits);
     if let Ok((outcome, _)) = &mut ran {
         outcome.notes.extend(left_out);

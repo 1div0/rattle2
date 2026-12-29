@@ -30,24 +30,33 @@ impl Subject {
     /// Reads a crate's folder, without those of its exports that have no translation for this target.
     pub fn of_crate(
         folder: &Path,
+        package: Package,
         target: Target,
         untranslated: &[String],
     ) -> Result<Subject, String> {
-        Self::of_crate_kind(folder, target, untranslated, None)
+        Self::of_crate_kind(folder, package, target, untranslated, None)
     }
 
     /// Check both sets of wasm32 shells against a single graph of internal bodies.
     /// Plain exclusions never remove a requested web export.
     pub fn of_web_crate(
         folder: &Path,
+        package: Package,
         untranslated: &[String],
         selected: &[String],
     ) -> Result<Subject, String> {
-        Self::of_crate_kind(folder, Target::Wasm32, untranslated, Some(selected))
+        Self::of_crate_kind(
+            folder,
+            package,
+            Target::Wasm32,
+            untranslated,
+            Some(selected),
+        )
     }
 
     fn of_crate_kind(
         folder: &Path,
+        package: Package,
         target: Target,
         untranslated: &[String],
         selected: Option<&[String]>,
@@ -78,7 +87,7 @@ impl Subject {
         if selected.is_some() && binding.is_some() {
             return Err("a web subject cannot have a C binding".into());
         }
-        let Package { program, interface } = rattle_ir::proof::package(folder)?;
+        let Package { program, interface } = package;
         for it in untranslated {
             if let Some(index) = exports.iter().position(|own| own == it) {
                 exports.remove(index);
