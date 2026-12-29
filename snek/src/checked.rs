@@ -7,15 +7,15 @@
 use crate::glue;
 use crate::repo::{walk, write};
 use crate::seen::Stamp;
-use crate::store::hash;
+use crate::store::{Store, hash};
 use crate::{Host, parallel};
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use snek::Digest;
 use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::Seek;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
@@ -28,25 +28,44 @@ pub const FOLDER: &str = "checked";
 /// otherwise, by days, and finds what a disk lost.
 const LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The program that runs, open since it started.
-static OWN: OnceLock<File> = OnceLock::new();
+/// The program that runs, also if a build replaced its file since it started.
+const OWN: &str = "/proc/self/exe";
 
-/// Opens the program that runs, before a build replaces its file. Only Linux can still find it by a path after that.
-pub fn open_own() -> Result<()> {
-    #[cfg(target_os = "linux")]
-    let path = PathBuf::from("/proc/self/exe");
-    #[cfg(not(target_os = "linux"))]
-    let path = std::env::current_exe().context("can't locate the running snek")?;
-    let file = File::open(path).context("can't read the running snek")?;
-    OWN.get_or_init(|| file);
-    Ok(())
+/// Only reusable steps that passed or were reused, across both halves of a split proof.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Dependencies {
+    pub steps: BTreeSet<Digest>,
+    pub objects: BTreeSet<Digest>,
 }
 
-/// The hash of the program that runs.
-fn own() -> Result<Digest> {
-    let mut file = OWN.get().context("the running snek was not opened")?;
-    file.rewind()?;
-    hash(file)
+/// Bind the answer and both lists to the tree. A damaged but still parseable list must miss too.
+#[derive(Serialize, Deserialize)]
+pub struct Marker {
+    version: u8,
+    seal: Digest,
+    said: String,
+    #[serde(flatten)]
+    pub dependencies: Dependencies,
+}
+
+impl Marker {
+    fn seal(key: Digest, said: &str, used: &Dependencies) -> Digest {
+        Digest::of_parts(
+            [key.as_bytes(), said.as_bytes()]
+                .into_iter()
+                .chain(used.steps.iter().map(Digest::as_bytes))
+                .chain([b"objects".as_slice()])
+                .chain(used.objects.iter().map(Digest::as_bytes)),
+        )
+    }
+
+    pub fn parse(key: Digest, bytes: &[u8]) -> Option<Self> {
+        let marker: Self = serde_json::from_slice(bytes).ok()?;
+        (marker.version == 1
+            && !marker.dependencies.steps.is_empty()
+            && marker.seal == Self::seal(key, &marker.said, &marker.dependencies))
+        .then_some(marker)
+    }
 }
 
 /// All that decides what such a run shows.
@@ -60,7 +79,6 @@ pub struct Tree {
 impl Tree {
     pub fn of(host: &Host) -> Result<Self> {
         let (repo, manifest, tools) = (&host.repo, &host.manifest, &host.tools);
-        host.store.verify_steps()?;
         // Steps read what is there, whether Git ignores it or not, and `sources.sha256` has what Git lists.
         let listed = repo.listed(&repo.crates_dir)?;
         let mut paths = BTreeSet::from(["snek.toml".to_owned()]);
@@ -81,7 +99,9 @@ impl Tree {
                 .as_ref()
                 .map(|it| it.digest.as_bytes().to_vec())
                 .unwrap_or_default(),
-            own()?.as_bytes().to_vec(),
+            hash(&File::open(OWN).context("can't read the running snek")?)?
+                .as_bytes()
+                .to_vec(),
             toolchain.compiler.as_bytes().to_vec(),
             toolchain.stdlib.as_bytes().to_vec(),
             toolchain.checkout.as_bytes().to_vec(),
@@ -135,16 +155,33 @@ impl Tree {
     }
 
     /// What the run said that passed with all this, if one did here not long ago.
-    pub fn said(&self, folder: &Path, now: SystemTime) -> Option<String> {
+    pub fn said(&self, folder: &Path, store: &Store, now: SystemTime) -> Option<String> {
         let path = self.path(folder);
-        let at = fs::metadata(&path).and_then(|it| it.modified()).ok()?;
+        let mut file = File::open(path).ok()?;
+        let at = file.metadata().and_then(|it| it.modified()).ok()?;
         // One from the future is from another clock.
         let age = now.duration_since(at).ok()?;
-        (age < LASTS).then(|| fs::read_to_string(path).ok())?
+        if age >= LASTS {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        let marker = Marker::parse(self.key, &bytes)?;
+        store.verify_pass(&marker.dependencies).ok()?;
+        Some(marker.said)
     }
 
     /// Notes that a run passed, and what it said.
-    pub fn passed(&self, folder: &Path, said: &str) -> Result<()> {
-        write(&self.path(folder), said.as_bytes())
+    pub fn passed(&self, folder: &Path, said: String, dependencies: Dependencies) -> Result<()> {
+        if dependencies.steps.is_empty() {
+            return Ok(());
+        }
+        let marker = Marker {
+            version: 1,
+            seal: Marker::seal(self.key, &said, &dependencies),
+            said,
+            dependencies,
+        };
+        write(&self.path(folder), &serde_json::to_vec(&marker)?)
     }
 }

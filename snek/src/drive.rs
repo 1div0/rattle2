@@ -23,7 +23,6 @@ use std::collections::BTreeMap;
 #[cfg(feature = "llvm")]
 use std::fs;
 use std::fs::File;
-use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
@@ -113,7 +112,7 @@ pub fn run(
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
         let asker = asker;
-        let lookers = thread::available_parallelism().map_or(1, NonZero::get);
+        let lookers = crate::store::lookers();
         for _ in 0..lookers {
             let (sender, asked) = (sender.clone(), &asked);
             scope.spawn(move || {

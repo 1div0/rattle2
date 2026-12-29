@@ -62,8 +62,15 @@ fn a_bundle_that_is_here_needs_the_pinned_compiler() {
     fs::create_dir_all(&pins.stdlib).unwrap();
     fs::create_dir_all(&pins.checkout).unwrap();
     fs::write(pins.stdlib.join("rattle"), "compiler").unwrap();
-    fetch(&pins).unwrap();
+    let store = Store::open(folder.path(), std::time::SystemTime::now()).unwrap();
+    fetch(&pins, &store).unwrap();
+    assert!(
+        folder
+            .path()
+            .join(format!("rattle/{}.used", pins.commit))
+            .is_file()
+    );
     pins.compiler = Digest::of(b"another");
-    let refused = fetch(&pins).unwrap_err().to_string();
+    let refused = fetch(&pins, &store).unwrap_err().to_string();
     assert!(refused.contains("not the pinned"), "{refused}");
 }

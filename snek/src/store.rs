@@ -32,7 +32,12 @@ mod collect;
 pub mod test;
 mod verify;
 
-pub use collect::{Limits, collect};
+pub use collect::{Limits, collect, throttled};
+
+/// Bound contention on the shared cache even on hosts with hundreds of cores.
+pub fn lookers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(16))
+}
 
 /// Reads or writes, and hashes what goes by.
 pub struct Hashing<T> {
@@ -138,24 +143,64 @@ fn slot<T: Default>(slots: &Slots<T>, digest: Digest) -> Arc<Mutex<T>> {
 }
 
 impl Store {
-    /// Checks every cached step receipt and that each object it names remains present.
-    /// This lightweight check protects the host-wide `checked/` shortcut.
-    pub fn verify_steps(&self) -> Result<()> {
-        let files = collect::files(&self.root.join("steps"), "")?;
-        ensure!(!files.is_empty(), "the proof cache has no step receipts");
-        for (key, _) in files {
-            let path = self.entry(key);
-            let entry = Entry::parse(key, &fs::read(&path)?)
-                .with_context(|| format!("can't parse {}", path.display()))?;
-            for object in entry.objects() {
-                ensure!(
-                    self.object(object).is_file(),
-                    "{} names missing object {object}",
-                    path.display()
-                );
-            }
+    pub fn tidy(&self, limits: Limits, now: SystemTime) -> Result<()> {
+        if self.has_grown() {
+            throttled(&self.root, limits, now, || {
+                collect(&self.root, limits, now, false)
+            })?;
         }
         Ok(())
+    }
+
+    /// Pin before inspecting or installing the toolchain, including on a cache hit.
+    pub fn toolchain(&self, commit: &str) -> Result<()> {
+        let gate = gate(&self.root)?;
+        gate.lock_shared()?;
+        self.pin(&gate, [crate::toolchain::commit_key(commit)])?;
+        let rattle = self.root.join("rattle");
+        if !rattle.is_symlink() {
+            crate::repo::write(&rattle.join(format!("{commit}.used")), &[])?;
+        }
+        Ok(())
+    }
+
+    /// Pin the complete pass at once, then check it without holding up collection.
+    pub fn verify_pass(&self, used: &crate::checked::Dependencies) -> Result<()> {
+        let gate = gate(&self.root)?;
+        gate.lock_shared()?;
+        self.pin(&gate, used.steps.iter().chain(&used.objects).copied())?;
+        drop(gate);
+        let work = Mutex::new(
+            used.steps
+                .iter()
+                .map(|it| (*it, true))
+                .chain(used.objects.iter().map(|it| (*it, false))),
+        );
+        crate::chains::in_threads(
+            lookers().min(used.steps.len().saturating_add(used.objects.len())),
+            || {
+                loop {
+                    let next = work.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some((key, step)) = next else {
+                        return Ok(());
+                    };
+                    if step {
+                        let entry = Entry::parse(key, &fs::read(self.entry(key))?)?;
+                        ensure!(
+                            entry.outputs.values().all(|it| used.objects.contains(it)),
+                            "changed step {key}"
+                        );
+                    } else {
+                        // Never substitute an unpacked copy for a missing or changed packed object.
+                        let meta = self.object(key).symlink_metadata()?;
+                        ensure!(meta.is_file(), "missing object {key}");
+                        if self.seen.get(key, Stamp::of(&meta)) != Some(key) {
+                            self.unpack(&self.packed(key)?, key, &mut io::sink())?;
+                        }
+                    }
+                }
+            },
+        )
     }
 
     /// Opens the cache in this folder for a run that starts now, and deletes what runs that were killed left.
@@ -698,5 +743,13 @@ fn sweep(runs: &Path, dead: Vec<Lease>) {
         if removed {
             let _ = fs::remove_file(it.lock);
         }
+    }
+}
+
+/// None if a collection deleted it meanwhile.
+fn there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
     }
 }
