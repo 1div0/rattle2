@@ -24,14 +24,15 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tree::{Case, Items};
 
-const USAGE: &str = "usage: mir2llvm-fuzz [--tier1 | --tier2] [--start SEED] [--seeds N] [--minutes M]
+const USAGE: &str = "usage: mir2llvm-fuzz [--tier1 | --tier2] [--start SEED] [--seeds N] [--minutes M] [--functions N] [--validated]
 
   --tier1    MIR that this writes itself (the default)
   --tier2    Rattle that its compiler makes MIR from, which Rattle's interpreter also runs. It needs the toolchain
   --start    the first seed, or 0
   --seeds    how many seeds, each a program of many functions. 1 if there is no --minutes, and else no limit
   --minutes  start no other seed after this time
-  --functions  how many functions a program has, 96 if it isn't given and at most 256";
+  --functions  how many functions a program has, 96 if it isn't given and at most 256
+  --validated  only functions that `mir2llvm-tv` can take, and each of them has to be validated";
 
 /// How many functions a program has. LLVM and `rustc` take most of the time to start.
 const FUNCTIONS: usize = 96;
@@ -44,6 +45,7 @@ struct Arguments {
     seeds: Option<u64>,
     time: Option<Duration>,
     functions: usize,
+    is_strict: bool,
 }
 
 fn main() -> ExitCode {
@@ -68,6 +70,7 @@ fn arguments(words: &[String]) -> Result<Arguments> {
         seeds: None,
         time: None,
         functions: FUNCTIONS,
+        is_strict: false,
     };
     let mut words = words.iter();
     while let Some(word) = words.next() {
@@ -79,6 +82,7 @@ fn arguments(words: &[String]) -> Result<Arguments> {
         match word.as_str() {
             "--tier1" => all.is_rattle = false,
             "--tier2" => all.is_rattle = true,
+            "--validated" => all.is_strict = true,
             "--start" => all.start = number(value()?)?,
             "--seeds" => {
                 all.seeds = match number(value()?)? {
@@ -118,6 +122,7 @@ fn campaign(arguments: &Arguments) -> Result<()> {
         // The harness for wasm32 only passes numbers, and these functions take bytes.
         has_wasm: !arguments.is_rattle,
         tamper: None,
+        is_strict: arguments.is_strict,
         undecided: Default::default(),
     };
     let rattle = match arguments.is_rattle {
@@ -146,6 +151,9 @@ fn campaign(arguments: &Arguments) -> Result<()> {
     // A report has all that it needs in its text.
     let _ = std::fs::remove_dir_all(&folder);
     done?;
+    if arguments.is_strict {
+        println!("`mir2llvm-tv` validated each function of these.");
+    }
     println!(
         "{seeds} programs of {} functions had the same answers everywhere, in {:.1?}. This proves nothing. Of the \
          validator's verdicts, {} are open, as no solver answered in time.",
@@ -178,23 +186,52 @@ fn inputs(seed: u64) -> Inputs {
     Inputs::Numbers(edges.into_iter().chain(random).collect())
 }
 
+/// How many functions to make for each that has to be validated.
+const SPARE: usize = 8;
+
+/// The functions of a seed. With `is_strict` they are the first that the validator can take, for each target that they run on.
+fn picked(
+    setup: &Setup,
+    functions: usize,
+    make: impl FnOnce(usize) -> Vec<Case>,
+) -> Result<Vec<Case>> {
+    if !setup.is_strict {
+        return Ok(make(functions));
+    }
+    let mut cases = make((SPARE * functions).min(rt::FUNCTIONS));
+    cases.retain(|it| {
+        it.is_modeled
+            && (!setup.has_wasm || it.wasm == tree::Wasm::Refused || it.is_modeled_on_wasm)
+    });
+    if cases.len() < functions {
+        let count = cases.len();
+        return Err(format!(
+            "only {count} functions of this seed can be validated"
+        ));
+    }
+    cases.truncate(functions);
+    Ok(cases)
+}
+
 fn tier1(setup: &Setup, seed: u64, functions: usize) -> Result<()> {
     let mut items = mir::items();
-    let cases = mir::cases(seed, functions, &mut items);
+    let cases = picked(setup, functions, |it| mir::cases(seed, it, &mut items))?;
     let inputs = inputs(seed);
     let probe = |cases: &[&Case], inputs: &Inputs, only: Option<&Wrong>| {
         check_mir(setup, cases, &items, inputs, only)
     };
     let text = |cases: &[&Case]| mir::program(cases, &items);
-    settle("--tier1", seed, &cases, &inputs, &probe, &text)
+    settle(setup, "tier1", seed, &cases, &inputs, &probe, &text)
 }
 
 fn tier2(setup: &Setup, rattle: &Rattle, seed: u64, functions: usize) -> Result<()> {
     let mut items = rt::items();
-    let cases = rt::cases(seed, functions, &mut items);
+    let cases = picked(setup, functions, |it| rt::cases(seed, it, &mut items))?;
     let mut rng = Rng::new(!seed);
     let mut inputs = Vec::new();
-    for number in 0..functions {
+    // The first byte is the number of the function.
+    let numbers = (0..rt::FUNCTIONS).filter(|&it| cases.iter().any(|own| own.name == rt::path(it)));
+    for number in numbers {
         for length in [0, 1, 3, 8, 21] {
             let bytes = (0..length).map(|_| rng.edge(8) as u8);
             inputs.push(std::iter::once(number as u8).chain(bytes).collect());
@@ -217,7 +254,7 @@ fn tier2(setup: &Setup, rattle: &Rattle, seed: u64, functions: usize) -> Result<
     };
     let text = |cases: &[&Case]| rt::program(cases, &items);
     let inputs = Inputs::Bytes(inputs);
-    settle("--tier2", seed, &cases, &inputs, &probe, &text)
+    settle(setup, "tier2", seed, &cases, &inputs, &probe, &text)
 }
 
 fn check_rattle(
@@ -246,6 +283,7 @@ fn check_rattle(
 
 /// Checks all of them at once, and looks for the smallest that fails if they do.
 fn settle(
+    setup: &Setup,
     tier: &str,
     seed: u64,
     cases: &[Case],
@@ -262,7 +300,13 @@ fn settle(
         failure.wrong, failure.details
     );
     let shrunk = shrink::shrink(cases, inputs, &failure, probe);
-    Err(report(tier, seed, cases, inputs, &failure, shrunk, text))
+    let options = match setup.is_strict {
+        true => format!("--{tier} --validated"),
+        false => format!("--{tier}"),
+    };
+    Err(report(
+        &options, seed, cases, inputs, &failure, shrunk, text,
+    ))
 }
 
 fn check_mir(
@@ -287,7 +331,7 @@ fn check_mir(
 
 /// Writes the program of a failure to a file, and says how to run it again.
 fn report(
-    tier: &str,
+    options: &str,
     seed: u64,
     cases: &[Case],
     inputs: &Inputs,
@@ -303,9 +347,12 @@ fn report(
     let input = failure
         .input
         .map_or("all inputs".into(), |it| inputs.show(it));
-    let name = format!(".tmp/fuzz/{}-{seed}.txt", tier.trim_start_matches('-'));
+    let name = format!(
+        ".tmp/fuzz/{}-{seed}.txt",
+        options.trim_start_matches('-').replace(" --", "-")
+    );
     let head = format!(
-        "{:?} at {input}: {}\nAgain: just fuzz-mir {tier} --start {seed} --functions {}",
+        "{:?} at {input}: {}\nAgain: just fuzz-mir {options} --start {seed} --functions {}",
         failure.wrong,
         failure.details,
         cases.len()

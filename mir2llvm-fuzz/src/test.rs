@@ -120,6 +120,7 @@ fn a_miscompilation_is_found_and_made_small() {
         folder: folder.clone(),
         has_wasm: false,
         tamper: Some(lies),
+        is_strict: false,
         undecided: Default::default(),
     };
     let wrong = Wrong::Answer(Backend::Optimized.name());

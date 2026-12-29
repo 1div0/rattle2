@@ -123,11 +123,12 @@ It found four bugs in `mir2rs`, all fixed, each with a [test](../mir2rs/tests/ru
 
 - **The validator** gets the functions too: [`mir2llvm-tv`](mir2llvm.md#each-function-against-its-mir) says whether the IR before `opt` means what the MIR does, for x86-64 Linux and in Tier 1 also for wasm32. A verdict of "wrong" or a refusal fails the run. One that no solver reaches in a second is **open**: the run counts those and goes on.
 - **Not all functions go to it.** It has no invariants for loops and guesses which of LLVM's memory is for which local, so it calls some right code wrong, such as an enum that is written in a branch. The generator marks those, and only runs them.
+- **`--validated`** has only functions that the validator can take, and fails unless it validates each one, for each target that it runs on. An open verdict fails too, and some multiplications always stay open, so not every seed passes.
 - **What Tier 1 writes**: integers of every width, strict and wrapping operators, casts, floats, SIMD, memory, calls, branches and loops. On wasm32, an operator that overflows only at 32 bits has to trap.
 - **What Tier 2 writes**: structs, enums with niches, generics, `dyn`, closures, arrays, slices, `Vec`, integers up to 128 bits, floats, `Simd`, and atomics of one thread. Every operator gets operands that it is defined for, because nothing proves that.
 - **What it never compares**: padding, and the bits of a NaN, which no two of these promise to be the same. A function gives a hash of its own variables.
 - **When they differ**, it takes parts out for as long as it still fails, and writes what is left to `.tmp/fuzz`, with the command that does it again. Fix the bug, and add that program to the tests of the crate that had it.
-- **How long**: `--seeds N` for so many programs, `--minutes M` for so much time, `--start SEED` for the first seed, and `--functions N` for how many functions each has. `just ci` runs one small program of each tier, with a fixed seed.
+- **How long**: `--seeds N` for so many programs, `--minutes M` for so much time, `--start SEED` for the first seed, and `--functions N` for how many functions each has. `just ci` runs two small programs of each tier, with fixed seeds: one with `--validated`, and one that also has functions which only run.
 
 It found no wrong answer of `mir2llvm` or `mir2rs` so far. What it did find is fixed, each with a test:
 

@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How long each solver has for a goal.
 const SECONDS: u64 = 1;
+/// The same where each function has to be validated. None needs a second on a free host, and a busy one shouldn't fail for that.
+const PATIENT: u64 = 5;
 
 /// What was wrong, by who found it. A reduction keeps this the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +62,8 @@ pub struct Setup {
     /// Whether there is a wasm32 to compare with.
     pub has_wasm: bool,
     pub tamper: Option<Tamper>,
+    /// Whether each function has to be validated, so that one that isn't settled in time is a failure too.
+    pub is_strict: bool,
     /// How many functions no solver settled in time. **Nothing is known of them**, and it isn't a failure.
     pub undecided: AtomicUsize,
 }
@@ -250,13 +254,14 @@ impl Setup {
             exports,
             ..Request::default()
         };
+        let seconds = if self.is_strict { PATIENT } else { SECONDS };
         let module = mir2llvm::translate(program, &request, &options).map_err(wrong)?;
         let reports = subject::walk(program, &module.text, exports).map_err(wrong)?;
-        let (all, _) = verdict::settle(&[reports], SECONDS).map_err(wrong)?;
+        let (all, _) = verdict::settle(&[reports], seconds).map_err(wrong)?;
         let mut found = Vec::new();
         for it in all.iter().flatten() {
             // Nothing that is validated reaches it, such as a branch that a generic argument rules out.
-            if it.kind == Kind::Timeout {
+            if it.kind == Kind::Timeout && !self.is_strict {
                 self.undecided.fetch_add(1, Ordering::Relaxed);
             } else if !matches!(it.kind, Kind::Validated | Kind::Unreached) {
                 let why: Vec<&str> = it.findings.iter().map(|it| it.why.as_str()).collect();
@@ -268,9 +273,13 @@ impl Setup {
         }
         // Each export has to be there, or nothing was checked.
         for export in exports {
-            let is_found = all.iter().flatten().any(|it| it.path == *export);
+            let mut own = all.iter().flatten().filter(|it| it.path == *export);
+            let is_found = match self.is_strict {
+                true => own.any(|it| it.kind == Kind::Validated),
+                false => own.next().is_some(),
+            };
             if !is_found {
-                found.push((export.clone(), format!("{export} has no verdict")));
+                found.push((export.clone(), format!("{export} has no such verdict")));
             }
         }
         match found.is_empty() {
