@@ -503,6 +503,17 @@ fn drop_name(number: usize) -> String {
     format!("drop {number}")
 }
 
+fn visibility(shape: &rattle_ir::interface::Shape) -> (bool, bool) {
+    let has_private = shape.fields.iter().any(|field| !field.is_public);
+    let has_ghosts = {
+        let mut all = shape.variants.iter().flatten();
+        shape.has_owns || !shape.ghosts.is_empty() || all.any(|variant| !variant.ghosts.is_empty())
+    };
+    let opaque = has_private || has_ghosts;
+    let own_drop = shape.drop.is_some() && !shape.derives.iter().any(|it| it == "Drop");
+    (opaque, has_private || own_drop)
+}
+
 /// The register of a number, a `bool` or a reference, and how it is extended, with a space after that.
 fn by_value(emitter: &Emitter, ty: Id) -> Option<(String, String)> {
     let is_plain = !matches!(emitter.types.get(ty), Type::Simd(..));
@@ -693,21 +704,12 @@ impl Describer<'_> {
         if matches!(&own.written, Surface::Named { .. })
             && let Ok(named) = emitter.unit.exports.named_type(own.ty)
         {
-            let has_private = named.shape.fields.iter().any(|field| !field.is_public);
-            let has_ghosts = {
-                let mut all = named.shape.variants.iter().flatten();
-                named.shape.has_owns
-                    || !named.shape.ghosts.is_empty()
-                    || all.any(|it| !it.ghosts.is_empty())
-            };
-            let is_opaque = has_private || has_ghosts;
+            let (is_opaque, is_private) = visibility(named.shape);
             if is_opaque {
                 to.opaque.push(number);
             }
             // Its crate's own `drop` may do more than to drop each field.
-            let has_own_drop =
-                named.shape.drop.is_some() && !named.shape.derives.iter().any(|it| it == "Drop");
-            if is_opaque || has_own_drop {
+            if is_private {
                 to.private.push(number);
             }
             if named.is_copy {
