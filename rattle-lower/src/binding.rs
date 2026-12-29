@@ -124,9 +124,24 @@ impl Binding {
         program: &Program,
         interface: &Interface,
     ) -> Result<CheckedBinding> {
+        check_axioms(folder, &self, interface)?;
+        self.seal(program, interface)
+    }
+
+    /// The same for imports whose axioms are in no crate's folder, as those of a host. This is the text of that file.
+    pub fn verify_text(
+        self,
+        axioms: &str,
+        program: &Program,
+        interface: &Interface,
+    ) -> Result<CheckedBinding> {
+        self.check_axioms(interface, axioms)?;
+        self.seal(program, interface)
+    }
+
+    fn seal(self, program: &Program, interface: &Interface) -> Result<CheckedBinding> {
         self.check(Some(interface))?;
         self.check_types(program, Some(interface))?;
-        check_axioms(folder, &self, interface)?;
         Ok(CheckedBinding { binding: self })
     }
 

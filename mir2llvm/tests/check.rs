@@ -818,8 +818,9 @@ fn bound(
     let Package { program, interface } = proof::package(own)?;
     library::check_axioms(own, &foreign.binding, &interface)?;
     changes(&mut foreign);
+    let binding = kit::checked(&foreign.binding, &program, &interface)?;
     let request = Request {
-        binding: Some(&foreign.binding),
+        binding: Some(&binding),
         interface: Some(&interface),
         ..Request::default()
     };
@@ -1093,8 +1094,9 @@ fn node_abi(root: &Path, folder: &Path, target: Target) -> Result<String> {
         facts: Facts::ALL,
         ..Options::default()
     };
+    let binding = kit::checked(&foreign.binding, &program, &interface)?;
     let request = Request {
-        binding: Some(&foreign.binding),
+        binding: Some(&binding),
         interface: Some(&interface),
         ..Request::default()
     };
@@ -1303,6 +1305,7 @@ fn crossings(folder: &Path, runtimes: &Runtimes) -> Result<String> {
     let (mir, interface, binding) = (cases.mir(), cases.interface(), cases.binding());
     let source = folder.join("cases.c");
     std::fs::write(&source, cases.c()).map_err(|it| it.to_string())?;
+    let binding = kit::checked(&binding, &rattle_ir::parse::parse(&mir)?, &interface)?;
     let translate = |options: &Options| {
         let request = Request {
             binding: Some(&binding),
@@ -1463,6 +1466,8 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
         borrows: ["stops::Lent".to_string()].into(),
         ..Binding::default()
     };
+    let program = rattle_ir::parse::parse(include_str!("stops.mir"))?;
+    let binding = kit::checked(&binding, &program, &interface)?;
     let request = Request {
         binding: Some(&binding),
         interface: Some(&interface),

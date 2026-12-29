@@ -226,14 +226,7 @@ fn snek_runner_imports_supply_mir2llvm_signatures() {
             .to_string()
             .contains("unsupported foreign call")
     );
-    let foreign = add_snek_runner_imports(&mut program, &mut interface).unwrap();
-    let binding = mir2llvm::Binding {
-        imports: foreign
-            .iter()
-            .map(|(path, symbol)| ((*path).into(), (*symbol).into()))
-            .collect(),
-        ..mir2llvm::Binding::default()
-    };
+    let binding = add_snek_runner_imports(&mut program, &mut interface).unwrap();
     let request = mir2llvm::Request {
         interface: Some(&interface),
         binding: Some(&binding),

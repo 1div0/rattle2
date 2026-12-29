@@ -150,8 +150,7 @@ impl Subject {
     fn translate(&self, exports: &[String]) -> Result<String, String> {
         let request = Request {
             exports: if self.binding.is_some() { &[] } else { exports },
-            binding: self.binding.as_deref(),
-            checked_binding: self.binding.as_ref(),
+            binding: self.binding.as_ref(),
             interface: self.interface.as_ref(),
             stand_ins: &self.stand_ins,
             ..Request::default()
@@ -199,6 +198,8 @@ impl Subject {
     }
 }
 
+/// Goes through all of a module and the MIR that it should be. What it reports is only true once [`settle`](crate::verdict::settle)
+/// has every goal proved.
 pub fn walk(program: &Program, module: &str, exports: &[String]) -> Result<Vec<Report>, String> {
     let module = llvm::parse(module)?;
     Ok(Module::new(Types::new(program), &module).check(exports))

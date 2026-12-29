@@ -30,7 +30,7 @@ Non-goals: publishing the initial bundles to `https://snek.kixel.me/mir` or comm
     - Register `~/.cache/snek/tools/` with `snek cache prune` age-based cleanup (sparing the active pinned hash, matching toolchain expiry rules in [`snek/src/store.rs`](/snek/src/store.rs)).
     - Fail closed with an actionable message if offline (`SNEK_NO_DOWNLOAD=1`), hash mismatches, or host has no pinned tools bundle.
 - **Verification (tested only; Rattle proofs stop at 64-bit MIR):**
-  - Unit tests in `snek` for `[tools.hosts]` parsing, inherited-vs-declared URL resolution (verifying a repo with `mir_url = "https://example.invalid"` still fetches inherited `[tools]` from bundled `mir-url`), SHA-256 mismatch rejection, `PATH`-first zero-download precedence, `SNEK_NO_DOWNLOAD=1` refusal, incompatible-glibc/startup-probe refusal, macOS `SDKROOT` resolution when unset, and cache pruning of stale tool bundles.
+  - Unit tests in `snek` for `[tools.hosts]` parsing, inherited-vs-declared URL resolution (verifying a repo with `mir-url = "https://example.invalid"` still fetches inherited `[tools]` from bundled `mir-url`), SHA-256 mismatch rejection, `PATH`-first zero-download precedence, `SNEK_NO_DOWNLOAD=1` refusal, incompatible-glibc/startup-probe refusal, macOS `SDKROOT` resolution when unset, and cache pruning of stale tool bundles.
   - Local end-to-end test constructing a fake/local `tools-<sha>.tar.zst` over loopback HTTP, running with an empty `PATH` (no Nix LLVM/Binaryen), and confirming `snek` downloads, verifies, unpacks, and invokes the cached tools cleanly.
 
 ## Related

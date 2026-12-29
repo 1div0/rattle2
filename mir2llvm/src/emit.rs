@@ -103,7 +103,11 @@ pub fn lowered<'t>(
         of: &interface.name,
         interface,
     });
-    let mut exports = ExportSchema::new(modules.collect(), request.binding, request.stand_ins);
+    let mut exports = ExportSchema::new(
+        modules.collect(),
+        request.binding.map(|it| &**it),
+        request.stand_ins,
+    );
     let named = request.binding.iter().flat_map(|it| it.exports.keys());
     for path in request.exports.iter().chain(named) {
         check_callbacks(&exports, path)
@@ -120,11 +124,9 @@ pub fn lowered<'t>(
     let own = mono::Request {
         entries: &entries,
         hooks: &[RuntimeHook::HasKept],
-        extern_policy: match (request.checked_binding, request.binding) {
-            (Some(it), _) => mono::ExternPolicy::Checked(it),
-            (None, Some(it)) => mono::ExternPolicy::Unchecked(it),
-            (None, None) => mono::ExternPolicy::Refuse,
-        },
+        extern_policy: request
+            .binding
+            .map_or(mono::ExternPolicy::Refuse, mono::ExternPolicy::Checked),
     };
     mono::lower(types, exports, &own).finalize()
 }

@@ -491,6 +491,13 @@ fn maven_coordinates_and_central_metadata() -> Tested {
         "com.example"
     );
     assert!(kotlin::group(Some("../bad"), None, "demo").is_err());
+    let flag: snek_manifest::Release = toml::from_str("[ffi]\ndemo = true")?;
+    let error = kotlin::group(None, Some(&flag), "demo").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("release.ffi.demo must be a table")
+    );
     let facts = facts();
     let mut pack = pack(Path::new("."), &facts);
     pack.maven_group = kotlin::group(None, Some(&release), "demo")?;

@@ -49,6 +49,7 @@ fn checkout() -> (TempDir, PathBuf) {
         ("mir2rs/src/lib.rs", ""),
         ("rattle-ir/src/proof.rs", ""),
         ("rattle-lower/src/library.rs", ""),
+        ("snek-manifest/src/lib.rs", ""),
         ("rattle/low/snek.toml", "[rs]\nexports = []\n"),
         ("rattle/low/mir/calls.txt", "1"),
         ("README.md", ""),
@@ -92,6 +93,7 @@ fn embedded_rattle_paths(root: &Path) -> BTreeSet<String> {
         "mir2rs-rt",
         "rattle-ir",
         "rattle-lower",
+        "snek-manifest",
         "record",
         "snek",
     ] {
@@ -222,6 +224,7 @@ fn all_that_a_test_depends_on_is_in_its_key() {
         "generated/low/src/lib.rs",
         "generated/build.rs",
         "rattle-lower/src/library.rs",
+        "snek-manifest/src/lib.rs",
         "rattle/low/mir/calls.txt",
     ] {
         fs::write(root.join(file), "// changed").unwrap();

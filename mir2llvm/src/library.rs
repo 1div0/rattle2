@@ -64,7 +64,6 @@ pub fn module(folder: &Path, binding: &Binding, options: &Options) -> Result<Mod
     let lines = lines.transpose()?;
     let request = Request {
         binding: Some(&binding),
-        checked_binding: Some(&binding),
         interface: Some(&package.interface),
         lines: lines.as_ref(),
         ..Request::default()

@@ -73,7 +73,7 @@ else
 	# A clean external repository with the bundled Rattle pin. Only Git and the requested target's
 	# tools are on PATH. Even the Python wheels must be built without running Python.
 	(
-		mkdir -p "$work/pack/rattle" "$work/tools"
+		mkdir -p "$work/pack/rattle/corpus" "$work/tools"
 		cp -r rattle/{slab,slab_store,slab_c,slab_py,slab_pyraw} "$work/pack/rattle"
 		cp snek.toml .gitignore "$work/pack"
 		cd "$work/pack"

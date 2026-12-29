@@ -65,8 +65,8 @@ fn module(items: &str) -> String {
     )
 }
 
-/// Translate synthetic MIR in tests. Production callers should use [`generate`],
-/// which starts from a verified package and a checked manifest.
+/// Translates MIR that no verified package has, and runs the program's own models for what a crate only declares. It is for tests,
+/// and for the commands of `snek` that print or time such MIR. What ships comes of [`generate`].
 pub fn translate_for_testing(program: &Program, entries: &[String]) -> Result<String, String> {
     let roots: Vec<_> = entries.iter().map(|it| (it.clone(), Vec::new())).collect();
     let unit = rattle_lower::mono::lower(

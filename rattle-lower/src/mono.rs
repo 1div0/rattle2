@@ -74,8 +74,6 @@ pub enum ExternPolicy<'t> {
     Refuse,
     /// The imports of a binding whose axioms the crate's folder accounts for.
     Checked(&'t crate::binding::CheckedBinding),
-    /// Imports whose axioms nothing checked: those that a host links for itself, and tests.
-    Unchecked(&'t crate::binding::Binding),
     /// Declared functions run the program's own models.
     AllowModelsForTesting,
 }
@@ -493,11 +491,10 @@ fn kind_of(path: &str, program: &Program, request: &Request, exports: &ExportSch
         return FuncKind::Hook(*it);
     }
     let binding = match request.extern_policy {
-        ExternPolicy::Checked(it) => Some(&**it),
-        ExternPolicy::Unchecked(it) => Some(it),
+        ExternPolicy::Checked(it) => Some(it),
         ExternPolicy::Refuse | ExternPolicy::AllowModelsForTesting => None,
     };
-    let mut imports = binding.iter().flat_map(|it| &it.imports);
+    let mut imports = binding.into_iter().flat_map(|it| &it.imports);
     if let Some((path, symbol)) = imports.find(|(own, _)| declared(own) == path) {
         return FuncKind::ForeignImport {
             path: path.clone(),

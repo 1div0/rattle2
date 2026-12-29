@@ -1,6 +1,6 @@
 //! Compile the wrappers with the caller's Kotlin distribution. Never ship the compile-only Android stub.
 use super::{DESKTOP, Entries, Language, Pack, archive, run_tool};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::env;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -17,7 +17,10 @@ pub(super) fn group<'a>(
 ) -> Result<&'a str> {
     let configured = match release.and_then(|it| it.ffi.get(name)) {
         Some(snek_manifest::ReleaseFfi::Library(library)) => library.maven_group.as_deref(),
-        _ => None,
+        Some(snek_manifest::ReleaseFfi::Enabled(_)) => {
+            bail!("release.ffi.{name} must be a table")
+        }
+        None => None,
     };
     let group = cli.or(configured).unwrap_or("ai.kixel");
     ensure!(

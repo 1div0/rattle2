@@ -171,10 +171,8 @@ impl fmt::Display for Scalarized {
 /// What to translate.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Request<'t> {
-    /// The functions that cross to C and from it.
-    pub binding: Option<&'t Binding>,
-    /// The same binding, checked with its proven package. Without it, nothing checked the axioms of the imports.
-    pub checked_binding: Option<&'t CheckedBinding>,
+    /// The functions that cross to C and from it, checked against this program and the axioms of its imports.
+    pub binding: Option<&'t CheckedBinding>,
     /// More functions that become C's, by path, with the names that [`symbol`] gives. None may have a generic parameter.
     pub exports: &'t [String],
     /// The public items of the exports' crate, if it is at hand. MIR doesn't say that a parameter is a callback, or that C knows how
@@ -233,11 +231,6 @@ fn check(request: &Request, options: &Options) -> Result<Options, String> {
         if !symbols.insert(symbol(path)) {
             return Err(format!("two exports are called {}", symbol(path)));
         }
-    }
-    if let Some(it) = request.checked_binding
-        && request.binding != Some(&**it)
-    {
-        return Err("the checked binding isn't the one that crosses to C".into());
     }
     if let Some(it) = request.binding {
         it.check(request.interface)?;
