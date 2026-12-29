@@ -8,7 +8,7 @@ Cut unnecessary gate re-runs and FFI wall-clock/CPU time so concurrent PRs touch
 2. Stop [`ffi/release/consume.sh`](/ffi/release/consume.sh) from calling [`ffi/release/reproduce.sh`](/ffi/release/reproduce.sh) (which clones the repo twice and builds every target twice) when `[tests.ffi-release-reproduce]` already tests two-checkout reproducibility on `slab`.
 3. Parallelize the remaining serial build/test loops in [`snek-ffi/kotlin/test.sh`](/snek-ffi/kotlin/test.sh), [`snek-ffi/javascript/test.sh`](/snek-ffi/javascript/test.sh), and [`snek-ffi/swift/test.sh`](/snek-ffi/swift/test.sh).
 
-Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing React Native / `rust2` (handled by [`remove-react-native.md`](/quest/m13/remove-react-native.md) and `delete-rust2.md`).
+Non-goals: dropping any FFI language coverage, weakening `quest.toml` path-soundness checks, or removing React Native / `rust2` (handled by [`remove-react-native.md`](/quest/m13/remove-react-native.md) and the [`rust2 audit`](/quest/m13/README.md)).
 
 ## Plan
 
