@@ -251,12 +251,14 @@ fn proven_is_said_only_of_the_plan_for_these_crates() {
     assert!(ran[0] > 10 && ran[1] > 10, "{ran:?}");
     let nothing = seen.remove("nothing").expect("the plans as they are");
     assert!(nothing[0] > 10 && nothing[1] == 0, "{nothing:?}");
-    // Each damaged claim that still settles as proven is rejected by the plan checker. A changed
-    // step output fails the ledger before the plan checker can make a claim about it.
+    // The ledger refuses a claim that rests on a step with another's output, before the plan checker can. The claims of the same plan
+    // that don't rest on it stay proven.
+    let others = seen.remove("another step's output").unwrap_or_default();
+    assert_eq!(others[1], 0, "{others:?}");
+    // Each other damaged claim that still settles as proven is rejected by the plan checker.
     let deciding = seen.iter().filter(|it| it.1[1] > 0);
     let deciding: BTreeSet<_> = deciding.map(|it| *it.0).collect();
     let never: Vec<_> = seen.keys().filter(|it| !deciding.contains(*it)).collect();
-    assert!(!seen.contains_key("another step's output"), "{seen:?}");
     assert!(never.is_empty(), "{seen:?}");
     assert_eq!(deciding.len(), 26, "{seen:?}");
 }

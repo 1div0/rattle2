@@ -258,11 +258,6 @@ done
 echo 'deps = ["test_double"]' >rattle/test_program/snek.toml
 cp "$work/main.rt" "$program"
 
-# The write-only pass intentionally removes executable exports. Restore this output before the
-# cache-hit check below, so that the check compares two identical executable plans.
-prove --executable || fail "restore executable after write"
-says 'rattle/test_program: proven'
-
 # `--notes` deliberately reruns only diagnostic steps after a cached pass. The JSON output makes
 # that coordination observable even when this small fixture has no optimizer declines to print.
 if [ "$(uname -m)" = x86_64 ]; then
@@ -285,6 +280,11 @@ if [ "$(uname -m)" = aarch64 ]; then
 		says "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend"
 	done
 fi
+
+# The write-only pass removes executable exports, and `--o3` makes another one. Restore this output before the
+# cache-hit check below, so that the check compares two identical executable plans.
+prove --executable || fail "restore executable after write"
+says 'rattle/test_program: proven'
 
 # The same again writes neither the MIR, nor an executable, nor an unpacked object.
 inodes() { find .tmp/proofs "$work/cache/snek/unpacked" -type f -printf '%p %i\n' | sort; }

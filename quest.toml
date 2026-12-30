@@ -443,14 +443,11 @@ fi
 # nothing proven. ARM64 macOS proves, but only Linux has the `bwrap` that this runs their programs with.
 [tests.prove-end-to-end]
 tier = "gate"
-# The build of `snek` and all that is bundled in it, and the runner that `prove` has set up.
+# The inputs of `snek` are in this key, with all that is bundled in it and what its runner is made of. `prove` has set that up.
 after = ["prove", "snek"]
 paths = [
-  "*/Cargo.toml",
-  "Cargo.*",
   "flake.lock",
   "flake.nix",
-  "generated/*/Cargo.toml",
   "nix/rattle-root.nix",
   "nix/shells/llvm.nix",
   "rattle/ffi_free/**",
@@ -459,11 +456,9 @@ paths = [
   "rattle/history/**",
   "rattle/sandbox.sh",
   "rattle/snek.sh",
-  "rattle/snek_*/**",
   "rattle/test.sh",
-  "snek-ffi/**",
   "snek.toml",
-  "snek/**",
+  "snek/src/mir/curl.sh",
 ]
 run = '''
 if [ "$(uname -s)" = Linux ] && SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh toolchain --can-prove; then
