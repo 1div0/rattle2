@@ -32,7 +32,6 @@ Implementation steps:
 ## Related
 
 - [Require stand-ins.axioms, conditional standing, and model-only guards for rs.stand-ins](/quest/m12/stand-ins-axioms-and-model-only-guards.md) - introduces `stand-ins.axioms` and `conditional` Rust translation standing
-- [Expand mir2llvm-tv gate to all permanent crates with fail-closed coverage](/quest/m12/full-corpus-mir2llvm-tv-gate.md) - expands `mir2llvm-tv/coverage.toml`
 
 ## Hosts
 

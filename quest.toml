@@ -861,7 +861,7 @@ nix/with-llvm.sh cargo test -p mir2llvm --test web
 """
 
 # That every function that `mir2llvm` writes for these crates means what its MIR does, by Z3 and Bitwuzla, but for those that
-# `coverage.toml` lists. The three large cores and the solver controls have their own key below.
+# `coverage.toml` lists. This is the quick part, for the usual targets without the three largest crates.
 [tests.mir2llvm-tv]
 tier = "gate"
 paths = [
@@ -881,38 +881,9 @@ paths = [
   "rattle-lower/**",
   "snek-manifest/**",
   "snek-ts/**",
-  "rattle/boundary/mir/**",
-  "rattle/boundary/snek.toml",
-  "rattle/c_abi_models/mir/**",
-  "rattle/c_abi_models/snek.toml",
-  "rattle/ffi_runtime/mir/**",
-  "rattle/ffi_runtime/snek.toml",
-  "rattle/slab_c/mir/**",
-  "rattle/slab_c/snek.toml",
-  "rattle/flate/mir/**",
-  "rattle/flate/snek.toml",
-  "rattle/h264_transform/mir/**",
-  "rattle/h264_transform/snek.toml",
-  "rattle/kodecs_h264/mir/**",
-  "rattle/kodecs_h264/snek.toml",
-  "rattle/kuic_wire/mir/**",
-  "rattle/kuic_wire/snek.toml",
-  "rattle/moq_auth/mir/**",
-  "rattle/moq_auth/snek.toml",
-  "rattle/moq_track/mir/**",
-  "rattle/moq_track/snek.toml",
-  "rattle/moq_wire/mir/**",
-  "rattle/moq_wire/snek.toml",
-  "rattle/spike/mir/**",
-  "rattle/spike/snek.toml",
-  "rattle/mir2llvm_wasm_rt/mir/**",
-  "rattle/mir2llvm_wasm_rt/snek.toml",
-  "rattle/mir2llvm_wide/mir/**",
-  "rattle/mir2llvm_wide/snek.toml",
-  "rattle/varint/mir/**",
-  "rattle/varint/snek.toml",
-  "rattle/wire_simd/mir/**",
-  "rattle/wire_simd/snek.toml",
+  "rattle/**/imports.axioms",
+  "rattle/**/mir/**",
+  "rattle/**/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]
@@ -922,8 +893,8 @@ cargo build -p mir2llvm-tv
 nix develop .#tv --command "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --fast
 """
 
-# The bit-operation controls alone took 31s on Azure x64. Run all validator tests
-# here so a change to a small crate's MIR need only run the fast walk above.
+# All of it: that `coverage.toml` has every crate with a binding, and each of those for every target, feature and unit configuration,
+# which share their solver queries. The validator's own tests and negative controls run first.
 [tests.mir2llvm-tv-heavy]
 tier = "gate"
 paths = [
@@ -935,33 +906,25 @@ paths = [
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
   "mir2llvm/tests/bits.mir",
+  "mir2llvm/tests/local.mir",
+  "mir2llvm/tests/pointers.mir",
   "mir2llvm/tests/small.mir",
+  "mir2llvm/tests/wide.mir",
   "mir2llvm/web.mjs",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
   "snek-ts/**",
-  "rattle/c_abi_models/mir/**",
-  "rattle/c_abi_models/snek.toml",
-  "rattle/slab_c/mir/**",
-  "rattle/slab_c/snek.toml",
-  "rattle/moq_wire/mir/**",
-  "rattle/moq_wire/snek.toml",
-  "rattle/moq_auth/mir/**",
-  "rattle/moq_auth/snek.toml",
-  "rattle/kuic_connection/mir/**",
-  "rattle/kuic_connection/snek.toml",
-  "rattle/moq_model/mir/**",
-  "rattle/moq_model/snek.toml",
-  "rattle/moq_route/mir/**",
-  "rattle/moq_route/snek.toml",
+  "rattle/**/imports.axioms",
+  "rattle/**/mir/**",
+  "rattle/**/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]
 run = """
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-tv"
 cargo test -p mir2llvm-tv --no-run
-nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --heavy'
+nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --check-coverage --all-targets'
 """
 
 # Exercise the optional CLI in an isolated consumer with spike's committed MIR.
